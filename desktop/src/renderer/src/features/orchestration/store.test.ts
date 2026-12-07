@@ -114,7 +114,7 @@ describe('globalAttentionSummary', () => {
     expect(summary.decisions[0].parent?.id).toBe('p1')
     expect(summary.problems.map((a) => a.id)).toEqual(['p1'])
     expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-iso-done', 'w-done'])
-    expect(summary.doneConversations.map((a) => a.id)).toEqual(['top-done'])
+    expect(summary.total).toBe(summary.decisions.length + summary.problems.length + summary.readyWorkers.length)
   })
 })
 

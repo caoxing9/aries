@@ -3,7 +3,7 @@
 // page that asks).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { IslandBridge, IslandPlace, IslandState } from '../shared/island'
+import type { IslandBridge, IslandPlace, IslandState, TrayDraw } from '../shared/island'
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T) => listener(value)
@@ -18,8 +18,11 @@ const bridge: IslandBridge = {
   onPlace: (listener) => on<IslandPlace>('island:place', listener),
   setInteractive: (interactive) => ipcRenderer.send('island:interactive', interactive),
   ask: (ask) => ipcRenderer.send('island:ask', ask),
+  openAries: () => ipcRenderer.send('island:openAries'),
   ready: () => ipcRenderer.send('island:ready'),
   setSize: (height) => ipcRenderer.send('island:size', height),
+  onTrayDraw: (listener) => on<TrayDraw>('island:trayDraw', listener),
+  trayImage: (key, dataUrl) => ipcRenderer.send('island:trayImage', key, dataUrl),
 }
 
 contextBridge.exposeInMainWorld('island', bridge)

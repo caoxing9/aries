@@ -23,7 +23,14 @@ describe('layout explorer tabs', () => {
     expect(useLayout.getState().explorerTab).toBe('changes')
 
     closeExplorerTab('changes')
+    expect(useLayout.getState().explorerOpen).toBe(true)
     expect(useLayout.getState().explorerTabs).toEqual(['files'])
     expect(useLayout.getState().explorerTab).toBe('files')
+
+    // Closing the last open tab automatically folds the explorer panel away.
+    closeExplorerTab('files')
+    expect(useLayout.getState().explorerTabs).toEqual([])
+    expect(useLayout.getState().explorerTab).toBeNull()
+    expect(useLayout.getState().explorerOpen).toBe(false)
   })
 })

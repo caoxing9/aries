@@ -12,7 +12,13 @@ import { updateSettings, useSettings } from '@/store/settings'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
 import { messagePictures } from '@aries/core/conversation'
-import { extOf, fileOf, isPicture, nameOf, type Note } from '@aries/core/text'
+import { extOf, fileOf, isPicture, nameOf, type Note, type QuotedContext } from '@aries/core/text'
+
+export interface ComposerQuote extends QuotedContext {
+  id: string
+  agentId: string
+  createdAt: number
+}
 
 type Json = Record<string, unknown>
 
@@ -56,6 +62,8 @@ interface TimelineUi {
   openThoughts: Record<string, boolean>
   /** Notes on replies, by agent, for its next message. */
   notes: Record<string, Note[]>
+  /** Editable quoted excerpts (from workers / reviews / board items), keyed by quote ID for conflict-free multi-window sync. */
+  quotes: Record<string, ComposerQuote>
   /** What is known of paths replies name, on this Mac. */
   stats: Record<string, FileStat>
   /** A web link waiting for where links open to be chosen. */
@@ -80,6 +88,7 @@ export const useTimelineUi = create<TimelineUi>(() => ({
   openTools: {},
   openThoughts: {},
   notes: {},
+  quotes: {},
   stats: {},
   askLink: null,
   browser: { source: '', url: '', title: '', loading: false, canBack: false, canForward: false },
@@ -97,6 +106,7 @@ const set = useTimelineUi.setState
 const get = useTimelineUi.getState
 
 share('notes', useTimelineUi, { keys: ['notes'] })
+share('quotes', useTimelineUi, { keys: ['quotes'] })
 
 export function setFold(agentId: string, id: string, open: boolean): void {
   set((s) => ({ folds: { ...s.folds, [agentId]: { ...s.folds[agentId], [id]: open } } }))
@@ -137,6 +147,84 @@ export function takeNotes(agentId: string): Note[] {
   const list = notesOf(agentId)
   const sent = list.filter((n) => !n.draft)
   if (sent.length) set((s) => ({ notes: { ...s.notes, [agentId]: list.filter((n) => n.draft) } }))
+  return sent
+}
+
+// ---------------------------------------------------------------------------
+// Editable quoted excerpts in the composer (keyed by quote ID for conflict-free window sync)
+
+export function quotesFromRecord(record: Record<string, ComposerQuote>, agentId: string): ComposerQuote[] {
+  const out: ComposerQuote[] = []
+  for (const q of Object.values(record)) {
+    if (q.agentId === agentId) out.push(q)
+  }
+  if (out.length > 1) out.sort((a, b) => a.createdAt - b.createdAt)
+  return out
+}
+
+export function hasQuotesFor(record: Record<string, ComposerQuote>, agentId: string): boolean {
+  for (const q of Object.values(record)) {
+    if (q.agentId === agentId && q.text.trim()) return true
+  }
+  return false
+}
+
+export const quotesOf = (agentId: string): ComposerQuote[] => quotesFromRecord(get().quotes, agentId)
+
+let quoteSeq = 0
+
+export function addQuote(agentId: string, quote: QuotedContext): void {
+  const id = crypto.randomUUID()
+  const entry: ComposerQuote = { ...quote, id, agentId, createdAt: Date.now() * 1000 + (++quoteSeq % 1000) }
+  set((s) => ({ quotes: { ...s.quotes, [id]: entry } }))
+}
+
+export function updateQuote(_agentId: string, id: string, text: string): void {
+  set((s) => {
+    const existing = s.quotes[id]
+    if (!existing || existing.text === text) return s
+    return { quotes: { ...s.quotes, [id]: { ...existing, text } } }
+  })
+}
+
+export function removeQuote(_agentId: string, id: string): void {
+  set((s) => {
+    if (!(id in s.quotes)) return s
+    const next = { ...s.quotes }
+    delete next[id]
+    return { quotes: next }
+  })
+}
+
+/** Removes only the exact quote snapshots that were submitted (preserving any quote added or edited concurrently). */
+export function consumeQuotes(agentId: string, submitted: readonly { id: string; text: string }[]): void {
+  if (!submitted.length) return
+  const expected = new Map(submitted.map((q) => [q.id, q.text]))
+  set((s) => {
+    let changed = false
+    const next = { ...s.quotes }
+    for (const [id, text] of expected) {
+      const cur = next[id]
+      if (cur && cur.agentId === agentId && cur.text === text) {
+        delete next[id]
+        changed = true
+      }
+    }
+    return changed ? { quotes: next } : s
+  })
+}
+
+/** Takes all non-empty pending composer quotes for `agentId` to serialize into the outgoing plain-text message. */
+export function takeQuotes(agentId: string): ComposerQuote[] {
+  const list = quotesOf(agentId)
+  const sent = list.filter((q) => q.text.trim())
+  if (list.length) {
+    set((s) => {
+      const next = { ...s.quotes }
+      for (const q of list) delete next[q.id]
+      return { quotes: next }
+    })
+  }
   return sent
 }
 

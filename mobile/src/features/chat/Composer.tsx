@@ -10,8 +10,8 @@ import * as Haptics from 'expo-haptics'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import { memo, useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
 import { filterMentionableProviders, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Agent, isRunning, type Model, type Provider, providerFamily } from '@aries/core/model'
@@ -23,8 +23,9 @@ import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { session, useApp } from '@/lib/app'
-import { t, tf } from '@/lib/i18n'
+import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { playSound } from '@/lib/sounds'
 import {
   addFile,
   addImage,
@@ -44,12 +45,16 @@ import {
   useChat,
 } from './store'
 import { planPicked } from './picked'
+import { cancelDictation, useDictation } from './dictation'
+import { DictationBar, DictationWords, MicButton, useDictating } from './DictationBar'
 import { SentChip } from './Rows'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
-import { dispatchMentionedModels, openCrossModelSheet } from '@/features/orchestration/store'
+import { dispatchMentionedModels } from '@/features/orchestration/store'
 
 const NO_LIST: never[] = []
+/** Android's round ripple under a small icon button (these have no pressed look of their own; iOS ignores it). */
+const ICON_RIPPLE = { borderless: true, radius: 16 } as const
 
 /**
  * Pictures from the library or the camera, as the service takes them (base64);
@@ -102,6 +107,12 @@ async function pickFiles(key: string): Promise<void> {
   }
 }
 
+/** A message left: a light tap, and its sound. */
+export function sent(): void {
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+  playSound('sent')
+}
+
 /** Whether draft `key` has anything to send: words, a chip, or a fork's conversation. */
 export const useCanSend = (key: string, contextKey?: string) =>
   useChat(
@@ -149,6 +160,7 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
           <Pressable
             onPress={() => removeAttachment(chatKey, a.id)}
             hitSlop={8}
+            android_ripple={ICON_RIPPLE}
             className="size-6 items-center justify-center"
           >
             <Icon sf="xmark.circle.fill" md="cancel" size={16} color="faint" />
@@ -179,16 +191,23 @@ function Queue({ agent }: { agent: Agent }) {
           <QueuedLine item={q} onOpen={setShown} />
           <Pressable
             hitSlop={6}
+            android_ripple={ICON_RIPPLE}
             onPress={() => editQueued(agent.id, q.id)}
             className="size-8 items-center justify-center"
           >
             <Icon sf="pencil" md="edit" size={14} color="muted-foreground" />
           </Pressable>
-          <Pressable hitSlop={6} onPress={() => steerNow(agent, q.id)} className="size-8 items-center justify-center">
+          <Pressable
+            hitSlop={6}
+            android_ripple={ICON_RIPPLE}
+            onPress={() => steerNow(agent, q.id)}
+            className="size-8 items-center justify-center"
+          >
             <Icon sf="arrow.up" md="arrow-upward" size={14} color="muted-foreground" />
           </Pressable>
           <Pressable
             hitSlop={6}
+            android_ripple={ICON_RIPPLE}
             onPress={() => removeFromQueue(agent.id, q.id)}
             className="size-8 items-center justify-center"
           >
@@ -363,21 +382,39 @@ export const FIELD = 52
 /**
  * A composer's row: one glass pill, the + at its start, the field, then what
  * goes at its end (the model, the microphone, send / stop), the ends kept at
- * the last line as the field grows. 16 from each side of the screen.
+ * the last line as the field grows. 16 from each side of the screen. While
+ * composer `chatKey` is dictated into, the pill is the recording instead
+ * (`DictationBar.tsx`), what was said so far floating over it; the field stays
+ * under it (and keeps the keyboard), unseen.
  */
 export function ComposerBar({
+  chatKey,
   attach,
   field,
   trailing,
 }: {
+  chatKey?: string
   attach: React.ReactNode
   field: React.ReactNode
   trailing: React.ReactNode
 }) {
+  const dictating = useDictating(chatKey)
+  // Gone (another screen, another conversation) while dictated into: the dictation with it.
+  useEffect(
+    () => () => {
+      if (chatKey && useDictation.getState().key === chatKey) cancelDictation()
+    },
+    [chatKey],
+  )
   return (
     <View className="mx-4">
+      {dictating && <DictationWords />}
       <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
-        <View className="flex-row items-end">
+        <View
+          className="flex-row items-end"
+          style={dictating ? { opacity: 0 } : undefined}
+          pointerEvents={dictating ? 'none' : 'auto'}
+        >
           <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
             {attach}
           </View>
@@ -386,6 +423,11 @@ export function ComposerBar({
             {trailing}
           </View>
         </View>
+        {dictating && (
+          <View style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
+            <DictationBar height={FIELD} />
+          </View>
+        )}
       </Glass>
     </View>
   )
@@ -424,7 +466,12 @@ export function SendButton({
  */
 export const restingBottom = (inset: number): number => Math.max(inset - 6, 8)
 
-export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
+/**
+ * Memoized on its agent and inset: the conversation's stream (the timeline) never reaches it.
+ * It follows the app's language itself, the parent no longer re-rendering it for that.
+ */
+export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
+  useZh()
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
   const commands = useChat((s) => s.commands[key])
@@ -507,7 +554,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     if (cmd) {
       setSendNextAs(null)
       setDraft(key, '', 0)
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+      sent()
       void runNativeOnPhone(cmd, agent, cwd, providers)
       return
     }
@@ -515,14 +562,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     if (direct) {
       setSendNextAs(null)
       if (!direct.prompt.trim()) {
-        setDraft(key, '', 0)
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-        openCrossModelSheet({
-          agentId: agent.id,
-          tab: 'collaborate',
-          defaultProviders: direct.targets.map((x) => x.provider),
-          defaultTargets: direct.targets,
-        })
+        notify(t('Add a prompt after @model'))
         return
       }
       const submittedDraft = useChat.getState().drafts[key] ?? ''
@@ -530,7 +570,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
         if (failedTargets.length === 0 && created.length > 0) {
           setDraft(key, '', 0)
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+          sent()
         } else if (created.length > 0 && failedTargets.length > 0) {
           const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
           const next = `${retryTokens} ${direct.prompt}`.trim()
@@ -539,7 +579,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
       })
       return
     }
-    if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    if (sendFromComposer(agent)) sent()
   }
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
@@ -622,6 +662,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
       )}
       <RecentPhoto chatKey={key}>
         <ComposerBar
+          chatKey={key}
           attach={<AttachButton chatKey={key} />}
           field={
             <ChipInput
@@ -644,6 +685,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
                 label={chip}
                 onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
               />
+              <MicButton chatKey={key} />
               {running && !canSend ? (
                 <Pressable
                   onPress={() => session()?.stopAgent(agent.id)}
@@ -662,4 +704,4 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
       </RecentPhoto>
     </View>
   )
-}
+})

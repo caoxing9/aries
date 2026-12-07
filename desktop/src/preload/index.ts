@@ -64,6 +64,7 @@ const settings = {
   file: call('settings:file'),
   writeFile: call('settings:writeFile'),
   openFile: call('settings:openFile'),
+  openServiceConfig: call('settings:openServiceConfig'),
   onFileChanged: (listener: (keys: Record<string, unknown>) => void) =>
     on<Record<string, unknown>>('settings:fileChanged', listener),
   openLogs: call('settings:openLogs'),

@@ -26,8 +26,9 @@
 //! before and the gateway answers every push `NotConfigured`.
 //!
 //! `/feedback` (`feedback.rs`) files an issue reported from Aries by
-//! someone with no GitHub account, with the relay's own token
-//! (`FEEDBACK_GITHUB_TOKEN`); without one it answers `NotConfigured`. The
+//! someone with no GitHub account, as the relay's GitHub App
+//! (`FEEDBACK_GITHUB_APP_ID`, `FEEDBACK_GITHUB_APP_KEY_FILE`) or with its
+//! token (`FEEDBACK_GITHUB_TOKEN`); without either it answers `NotConfigured`. The
 //! files attached to them are kept beside the push key
 //! (`$RELAY_STATE_DIR/feedback/`) and served over plain HTTP at
 //! `/feedback/files/<name>`, which the issues link.

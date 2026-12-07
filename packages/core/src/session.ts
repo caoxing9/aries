@@ -132,6 +132,27 @@ export const emptySession = (): SessionState => ({
 
 export type Session = ReturnType<typeof createSession>
 
+/**
+ * The `agent` of a request starting one (`create_agent_request`,
+ * `workspace.create.request`): its config, first message, and the
+ * pictures and files sent with it.
+ */
+export function agentInput(input: NewAgent, cwd: string): Json {
+  const config: Json = { provider: input.provider, cwd }
+  if (input.model) config.model = input.model
+  if (input.modeId) config.modeId = input.modeId
+  if (input.thinkingId) config.thinkingOptionId = input.thinkingId
+  if (input.features && Object.keys(input.features).length) config.featureValues = input.features
+  const agent: Json = { config, labels: {} }
+  if (input.images?.length) agent.images = input.images
+  if (input.attachments?.length) agent.attachments = input.attachments
+  if (input.prompt.trim()) {
+    agent.initialPrompt = input.prompt
+    agent.clientMessageId = input.messageId ?? uuid()
+  }
+  return agent
+}
+
 export function createSession(client: ServiceClient, hooks: SessionHooks, initial: Partial<SessionState> = {}) {
   const store: StoreApi<SessionState> = createStore<SessionState>(() => ({ ...emptySession(), ...initial }))
   const set = store.setState
@@ -154,9 +175,43 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       const { [id]: _gone, ...boards } = s.boards
       return { boards }
     })
+  const STREAM_COALESCE_MS = 32
+  const pendingStream = new Map<string, Timeline>()
+  let streamTimer: ReturnType<typeof setTimeout> | null = null
+  let lastStreamFlushAt = 0
+
+  function flushStream(): void {
+    if (streamTimer) {
+      clearTimeout(streamTimer)
+      streamTimer = null
+    }
+    if (pendingStream.size === 0) return
+    lastStreamFlushAt = Date.now()
+    const batch = Object.fromEntries(pendingStream)
+    pendingStream.clear()
+    set((s) => ({ timelines: { ...s.timelines, ...batch } }))
+  }
+
+  function queueStreamTimeline(agentId: string, next: Timeline): void {
+    const now = Date.now()
+    if (pendingStream.size === 0 && now - lastStreamFlushAt >= STREAM_COALESCE_MS) {
+      lastStreamFlushAt = now
+      set((s) => ({ timelines: { ...s.timelines, [agentId]: next } }))
+      return
+    }
+    pendingStream.set(agentId, next)
+    if (!streamTimer) {
+      const wait = Math.max(4, STREAM_COALESCE_MS - (now - lastStreamFlushAt))
+      streamTimer = setTimeout(flushStream, wait)
+    }
+  }
+
   const patchTimeline = (agentId: string, patch: (t: Timeline) => Partial<Timeline>) =>
     set((s) => {
-      const current = s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
+      const buffered = pendingStream.get(agentId)
+      if (buffered) pendingStream.delete(agentId)
+      const current = buffered ??
+        s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
       return { timelines: { ...s.timelines, [agentId]: { ...current, ...patch(current) } } }
     })
 
@@ -202,6 +257,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   let started = false
   const watched = new Set<string>()
+  const peekCounts = new Map<string, number>()
+  const subscribedIds = (): string[] => [...new Set([...watched, ...peekCounts.keys()])]
 
   function start(): void {
     if (started) return
@@ -228,6 +285,10 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
     for (const agentId of Object.keys(get().timelines))
       if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+    if (peekCounts.size > 0) {
+      client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
+      for (const agentId of peekCounts.keys()) void fetchTimelineTail(agentId, { quiet: true })
+    }
     client
       .request('session.events.set_subscription.request', {
         events: [
@@ -355,15 +416,16 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         switch (event.type) {
           case 'timeline': {
             const item = itemOf(event.item)
-            const t = get().timelines[agentId]
+            const t = pendingStream.get(agentId) ?? get().timelines[agentId]
             const next = item && t ? joinLive(t, item, payload) : null
-            if (next) patchTimeline(agentId, () => next)
+            if (next) queueStreamTimeline(agentId, { ...t, ...next })
             return
           }
           // A finished turn: the service's own record replaces the rows the deltas built.
           case 'turn_completed':
           case 'turn_failed':
           case 'turn_canceled':
+            if (pendingStream.has(agentId)) flushStream()
             if (hooks.watching(agentId)) {
               void loadTimeline(agentId, { quiet: true })
               clearAttention(agentId)
@@ -397,8 +459,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
   }
 
-  async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
-    watched.add(agentId)
+  async function fetchTimelineTail(agentId: string, { quiet = false } = {}): Promise<void> {
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
     try {
       const [payload] = await Promise.all([
@@ -408,7 +469,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           limit: TIMELINE_PAGE,
           projection: 'projected',
         }),
-        client.request('agent.timeline.set_subscription.request', { agentIds: [...watched] }),
+        client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }),
       ])
       const page = pageOf(payload)
       patchTimeline(agentId, (t) => ({
@@ -423,6 +484,38 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       if (agent) upsertAgent(agent)
     } catch (error) {
       patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
+    }
+  }
+
+  async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
+    watched.add(agentId)
+    await fetchTimelineTail(agentId, { quiet })
+  }
+
+  /**
+   * Reference-counted transient timeline subscription (e.g. peeking at running
+   * supervised workers in a header bar or overview sheet) that cleans up on
+   * release without ever disturbing explicitly opened timelines in `watched`.
+   */
+  function peekTimeline(agentId: string): () => void {
+    const prev = peekCounts.get(agentId) ?? 0
+    peekCounts.set(agentId, prev + 1)
+    if (prev === 0 && (!watched.has(agentId) || !get().timelines[agentId])) {
+      void fetchTimelineTail(agentId, { quiet: true })
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const cur = peekCounts.get(agentId) ?? 0
+      if (cur <= 1) {
+        peekCounts.delete(agentId)
+        if (!watched.has(agentId) && !hooks.watching(agentId)) {
+          client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
+        }
+      } else {
+        peekCounts.set(agentId, cur - 1)
+      }
     }
   }
 
@@ -566,22 +659,6 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         return false
       })
 
-  function agentInput(input: NewAgent, cwd: string): Json {
-    const config: Json = { provider: input.provider, cwd }
-    if (input.model) config.model = input.model
-    if (input.modeId) config.modeId = input.modeId
-    if (input.thinkingId) config.thinkingOptionId = input.thinkingId
-    if (input.features && Object.keys(input.features).length) config.featureValues = input.features
-    const agent: Json = { config, labels: {} }
-    if (input.images?.length) agent.images = input.images
-    if (input.attachments?.length) agent.attachments = input.attachments
-    if (input.prompt.trim()) {
-      agent.initialPrompt = input.prompt
-      agent.clientMessageId = input.messageId ?? uuid()
-    }
-    return agent
-  }
-
   /** A new agent in an existing workspace; its id, or null. */
   async function createAgent(workspaceId: string, input: NewAgent): Promise<string | null> {
     const workspace = get().workspaces[workspaceId]
@@ -628,10 +705,15 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client,
     messagePictures: (agentId: string, messageId: string) => messagePictures(client, agentId, messageId),
     start,
-    stop: () => client.stop(),
+    flushStream,
+    stop: () => {
+      flushStream()
+      client.stop()
+    },
     onServiceEvent,
     onConnected,
     loadTimeline,
+    peekTimeline,
     cutTimeline,
     loadOlder,
     openAgent,

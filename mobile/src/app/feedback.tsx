@@ -9,7 +9,7 @@ import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useState } from 'react'
-import { Linking, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
+import { Linking, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useCSSVariable } from 'uniwind'
 import {
@@ -257,6 +257,8 @@ export default function Feedback() {
           value={withEnv}
           onValueChange={setWithEnv}
           trackColor={{ true: typeof primary === 'string' ? primary : undefined }}
+          // Android tints an on switch's thumb with the theme's accent, not the track's colour: white on it instead.
+          thumbColor={Platform.OS === 'android' && withEnv ? '#ffffff' : undefined}
         />
       </View>
       {why ? <Text className="px-1 text-sm text-destructive">{why}</Text> : null}

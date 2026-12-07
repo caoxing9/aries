@@ -3,7 +3,15 @@
 // plan to approve, a question). Found by comparing the agents before and
 // after a change, so it does not matter which event brought it.
 
-import { type Agent, folderName, isSupervisedWorker, type Permission, type Project, type Workspace } from './model'
+import {
+  type Agent,
+  folderName,
+  isSupervisedWorker,
+  isWorkerActionableForApply,
+  type Permission,
+  type Project,
+  type Workspace,
+} from './model'
 
 export type Alert =
   | { kind: 'finished' | 'failed'; agent: Agent }
@@ -74,7 +82,6 @@ export interface GlobalAttentionSummary {
   decisions: AttentionDecision[]
   problems: Agent[]
   readyWorkers: Agent[]
-  doneConversations: Agent[]
   total: number
 }
 
@@ -86,15 +93,17 @@ export const MAX_CONSECUTIVE_WORKER_FAILURES = 3
  * supervised workers (shared by Desktop's "Needs you" page and Mobile's Decisions screen):
  * - `decisions`: pending permissions / questions across both top-level threads and workers
  * - `problems`: errored turns, stopped collaboration, or tripped circuit breakers
- * - `readyWorkers`: idle supervised workers with unapplied git worktree diffs, unapplied
- *   `isolated-dir` artifacts, or unread completed non-notifying / reviewer outputs
- * - `doneConversations`: unread finished top-level conversations
+ * - `readyWorkers`: idle supervised workers with unapplied git worktree diffs or unapplied
+ *   `isolated-dir` artifacts (finishing alone never counts)
  */
+const summaryCache = new WeakMap<Record<string, Agent>, GlobalAttentionSummary>()
+
 export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAttentionSummary {
+  const cached = summaryCache.get(agents)
+  if (cached) return cached
   const decisions: AttentionDecision[] = []
   const problems: Agent[] = []
   const readyWorkers: Agent[] = []
-  const doneConversations: Agent[] = []
 
   for (const a of Object.values(agents)) {
     if (a.archived) continue
@@ -103,40 +112,22 @@ export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAtt
       decisions.push({ agent: a, parent, permission })
     }
     const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
-    if ((a.requiresAttention && a.status === 'error') || a.collaborationStopped || breakerTripped) {
+    const interrupted = a.requiresAttention && a.attentionReason === 'interrupted'
+    if ((a.requiresAttention && a.status === 'error') || interrupted || a.collaborationStopped || breakerTripped) {
       problems.push(a)
     }
-    const isSupervised = isSupervisedWorker(a)
-    if (isSupervised && a.status === 'idle') {
-      const hasUnappliedWorktree =
-        a.lineage?.isolation === 'worktree' &&
-        !a.lineage.appliedAt &&
-        !a.lineage.worktreeRemoved &&
-        ((a.lineage.diffStat?.files.length ?? 0) > 0 ||
-          (a.lineage.diffStat?.additions ?? 0) > 0 ||
-          (a.lineage.diffStat?.deletions ?? 0) > 0)
-      const hasUnappliedArtifacts =
-        a.lineage?.isolation === 'isolated-dir' &&
-        !a.lineage.appliedAt &&
-        !a.lineage.worktreeRemoved &&
-        (a.lineage.artifacts?.length ?? 0) > 0
-      const hasUnreadCompletedOutput =
-        a.requiresAttention &&
-        a.attentionReason !== 'error' &&
-        (a.lineage?.role === 'reviewer' || a.lineage?.notifyParent === false)
-      if (hasUnappliedWorktree || hasUnappliedArtifacts || hasUnreadCompletedOutput) {
-        readyWorkers.push(a)
-      }
-    } else if (!isSupervised && a.requiresAttention && a.status === 'idle' && a.pending.length === 0) {
-      doneConversations.push(a)
+    // Only unapplied changes count; a worker merely finishing is not a decision.
+    if (isSupervisedWorker(a) && a.status === 'idle' && isWorkerActionableForApply(a, parent)) {
+      readyWorkers.push(a)
     }
   }
 
   problems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   readyWorkers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  doneConversations.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const total = decisions.length + problems.length + readyWorkers.length + doneConversations.length
-  return { decisions, problems, readyWorkers, doneConversations, total }
+  const total = decisions.length + problems.length + readyWorkers.length
+  const result: GlobalAttentionSummary = { decisions, problems, readyWorkers, total }
+  summaryCache.set(agents, result)
+  return result
 }
 
 /** Total count of items currently needing user attention across all conversations & workers. */

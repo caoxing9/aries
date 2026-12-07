@@ -295,6 +295,69 @@ impl Timeline {
         self.last_reply().map(str::to_owned)
     }
 
+    /// Detects when a turn ended abruptly on a policy/permission denial (or with
+    /// zero assistant output after a failed tool call) without any follow-up
+    /// assistant reply, so orchestration can report `interrupted` instead of
+    /// falsely marking the worker `completed`.
+    pub fn last_turn_interruption(&self) -> Option<String> {
+        let start = self
+            .rows
+            .iter()
+            .rposition(|row| row.item["type"] == "user_message")
+            .map_or(0, |idx| idx + 1);
+        let slice = &self.rows[start..];
+        let mut last_assistant_idx: Option<usize> = None;
+        let mut last_failed_tool: Option<(usize, String, bool)> = None;
+        for (idx, row) in slice.iter().enumerate() {
+            match row.item["type"].as_str() {
+                Some("assistant_message")
+                    if row.item["text"]
+                        .as_str()
+                        .is_some_and(|t| !t.trim().is_empty()) =>
+                {
+                    last_assistant_idx = Some(idx);
+                }
+                Some("tool_call") => {
+                    let is_failed = row.item["status"] == "failed";
+                    let err_field = row.item["error"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty());
+                    if is_failed || err_field.is_some() {
+                        let err_str = err_field.or_else(|| {
+                            row.item
+                                .pointer("/detail/output")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                        });
+                        let msg = err_str.unwrap_or("Tool call failed").trim().to_owned();
+                        let low = msg.to_ascii_lowercase();
+                        let is_policy_denial = low.contains("permission check failed")
+                            || low.contains("user denied permission")
+                            || low.contains("denied by")
+                            || low.contains("not permitted");
+                        last_failed_tool = Some((idx, msg, is_policy_denial));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (fail_idx, msg, is_policy_denial) = last_failed_tool?;
+        let recovered = last_assistant_idx.is_some_and(|a_idx| a_idx > fail_idx);
+        if recovered {
+            return None;
+        }
+        if is_policy_denial || last_assistant_idx.is_none() {
+            let first_line = msg.lines().next().unwrap_or(&msg).trim();
+            let capped: String = first_line.chars().take(180).collect();
+            return Some(if capped.is_empty() {
+                "Interrupted before completing response".to_owned()
+            } else {
+                capped
+            });
+        }
+        None
+    }
+
     /// Calls still shown as running, which nothing is running any more
     /// (their turn was stopped, or their agent's process ended): each as
     /// `status`, for the stream.

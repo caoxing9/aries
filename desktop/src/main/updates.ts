@@ -3,12 +3,15 @@
 // `publish` entry in `electron-builder.yml`): the newest `v*` release on
 // GitHub, its `latest-mac.yml` and zip. An update downloads quietly; the sidebar then offers
 // to restart into it (`window.aries.updates`), and quitting installs it.
+// An app with Sophon's old bundle id moves to the new one itself (newId.ts).
 
 import { execFile } from 'node:child_process'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { app, dialog, ipcMain, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { ReleaseNotes, UpdateState } from '../shared/bridge'
+import { download, findNewer, NEW_ID, ownBundleId, replaceOnExit } from './newId'
 import { changesOf, compareVersions, releasesOfFeed } from './releaseNotes'
 import { focusedWindow, mainWindow, sendToAll } from './window'
 
@@ -74,6 +77,15 @@ function signedWithDeveloperId(): Promise<boolean> {
   })
 }
 
+/** The channel the packaged app reads (`app-update.yml`): `aries` with the new id, else `latest`. */
+function packagedChannel(): string | undefined {
+  try {
+    return /^channel:\s*(\S+)/m.exec(readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'))?.[1]
+  } catch {
+    return undefined
+  }
+}
+
 // ---------------------------------------------------------------------------
 // What changed
 
@@ -122,15 +134,51 @@ async function changelog(from: string, to: string): Promise<ReleaseNotes[] | nul
   )
 }
 
+// ---------------------------------------------------------------------------
+// From the old bundle id to the new
+
+/** Whether this is a Mac app with an id other than the new one (Sophon's `dev.sophon.app`). */
+let oldId: Promise<boolean> = Promise.resolve(false)
+/** The new app, downloaded and checked, waiting for this one to quit. */
+let fresh: string | null = null
+let replacing = false
+
+/**
+ * The new id's feed, for an app with the old one: a newer version there is
+ * downloaded and checked. False when it has none, for the old feed to be
+ * looked at as before.
+ */
+async function checkNewId(): Promise<boolean> {
+  setState({ status: 'checking' })
+  const newer = await findNewer(app.getVersion())
+  if (!newer) return false
+  setState({ status: 'downloading', version: newer.version, percent: 0 })
+  fresh = await download(newer.version, newer.zip, (percent) => {
+    if (state.status === 'downloading') setState({ ...state, percent })
+  })
+  setState({ status: 'ready', version: newer.version })
+  return true
+}
+
+/** The new app in this one's place once this one quits; opened again when `reopen`. */
+function replaceWithNewId(reopen: boolean): void {
+  if (!fresh || replacing) return
+  replacing = true
+  replaceOnExit(fresh, reopen)
+}
+
+// ---------------------------------------------------------------------------
+
 let checking: Promise<void> | null = null
 
 /** Looks for an update; one found starts downloading. */
 export function checkForUpdates(): Promise<void> {
   if (state.status === 'unsupported' || state.status === 'ready' || state.status === 'downloading')
     return Promise.resolve()
-  checking ??= autoUpdater
-    .checkForUpdates()
-    .then(() => undefined)
+  checking ??= (async () => {
+    if ((await oldId) && (await checkNewId())) return
+    await autoUpdater.checkForUpdates()
+  })()
     .catch((error: Error) => setState({ status: 'error', message: error.message }))
     .finally(() => {
       checking = null
@@ -140,6 +188,11 @@ export function checkForUpdates(): Promise<void> {
 
 export function installUpdate(): void {
   if (state.status !== 'ready') return
+  if (fresh) {
+    replaceWithNewId(true)
+    setImmediate(() => app.quit())
+    return
+  }
   // Quits (closing the window keeps its place first), installs, opens again.
   setImmediate(() => autoUpdater.quitAndInstall(false, true))
 }
@@ -199,13 +252,17 @@ export function setUpUpdates(): void {
     return
   }
 
+  if (process.platform === 'darwin') oldId = ownBundleId().then((id) => !!id && id !== NEW_ID)
+  // Quitting installs the new app as it does an update.
+  app.on('will-quit', () => replaceWithNewId(false))
+
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.logger = null
   // A feed of one's own, for trying an update locally (`npx http-server dist`).
   if (process.env.ARIES_UPDATE_URL) {
     autoUpdater.forceDevUpdateConfig = true
-    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ARIES_UPDATE_URL })
+    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ARIES_UPDATE_URL, channel: packagedChannel() })
   }
 
   autoUpdater.on('checking-for-update', () => setState({ status: 'checking' }))

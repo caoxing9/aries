@@ -1,18 +1,16 @@
 // What the agent has going outside its turn, as T3 Code has it on the
 // phone: one line at the conversation's end (a terminal or a dashed
 // circle, what runs, how long one has run, Stop), and, tapped, a sheet
-// with each piece (its command, Open sub-agent, Stop). Not a mark of its
-// own by the composer.
+// with each piece (its command, Open sub-agent, Stop). Supervised Aries
+// orchestration workers surface in the top `CollabHeaderBar` instead.
 
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@aries/core/conversation'
-import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
-import { conversationTitle } from '@aries/core/sidebar'
 import { runTime } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
-import { session, useApp } from '@/lib/app'
+import { subscribeTick } from '@/features/orchestration/activity'
 import { t, useZh } from '@/lib/i18n'
 import { stopBackground, useChat } from './store'
 
@@ -37,97 +35,51 @@ function stopAll(agentId: string, pieces: WorkPiece[]): void {
   for (const p of pieces) if (p.stopToken) stopBackground(agentId, p.id, p.stopToken)
 }
 
-/** The line at the conversation's end; tapped, the sheet. Also shows live Aries-orchestrated workers. */
-export function BackgroundWorkLine({ agent }: { agent: Agent }) {
-  const work = useWork(agent.id)
-  const agents = useApp((s) => s.agents)
-  const activeWorkers = useMemo(
-    () => supervisedWorkersOf(agents, agent.id).filter((w) => isRunning(w) || w.pending.length > 0),
-    [agents, agent.id],
-  )
+/** The line at the conversation's end; tapped, the sheet. By id alone: the conversation's stream never re-renders it. */
+export const BackgroundWorkLine = memo(function BackgroundWorkLine({ agentId }: { agentId: string }) {
+  const work = useWork(agentId)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
-  const ticking = !!only || activeWorkers.length > 0
   const [, tick] = useState(0)
   useEffect(() => {
-    if (!ticking) return
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [ticking])
-  if (!work && activeWorkers.length === 0) return null
-  const commandsOnly = work ? work.pieces.every((p) => p.kind === 'command') : false
-  const schedulesOnly = work ? work.pieces.every((p) => p.kind === 'schedule') : false
-  const stoppable = work ? work.pieces.some((p) => p.stopToken) : false
+    if (!only) return
+    return subscribeTick(() => tick((n) => n + 1))
+  }, [only])
+  if (!work) return null
+  const commandsOnly = work.pieces.every((p) => p.kind === 'command')
+  const schedulesOnly = work.pieces.every((p) => p.kind === 'schedule')
+  const stoppable = work.pieces.some((p) => p.stopToken)
   const secs = only ? Math.max(1, Math.floor((Date.now() - (firstSeen.get(only.id) ?? Date.now())) / 1000)) : 0
   return (
-    <View className="mt-1 mb-2 gap-1.5">
-      {activeWorkers.map((w) => {
-        const started = Date.parse(w.lastUserMessageAt || w.createdAt)
-        const wSecs = Number.isFinite(started) ? Math.max(1, Math.floor((Date.now() - started) / 1000)) : 0
-        const label = w.lineage?.label || conversationTitle(w)
-        return (
+    <View className="mt-1 mb-2">
+      <Pressable
+        accessibilityLabel={work.title}
+        onPress={() => router.push({ pathname: '/background', params: { agentId } })}
+        className="flex-row items-center gap-2 rounded-xl py-1.5 active:opacity-60"
+      >
+        <Icon
+          sf={commandsOnly ? 'terminal' : schedulesOnly ? 'clock' : 'circle.dashed'}
+          md={commandsOnly ? 'terminal' : schedulesOnly ? 'schedule' : 'data-usage'}
+          size={14}
+          color="muted-foreground"
+        />
+        <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
+          {work.title}
+        </Text>
+        <View className="flex-1" />
+        {!!only && <Text className="text-xs text-faint tabular-nums">{runTime(secs)}</Text>}
+        {stoppable && (
           <Pressable
-            key={w.id}
-            accessibilityLabel={label}
-            onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: w.id } })}
-            className="flex-row items-center gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-2 active:opacity-60"
+            hitSlop={8}
+            onPress={() => stopAll(agentId, work.pieces)}
+            className="rounded-full px-2 py-1 active:bg-accent"
           >
-            <Icon sf="circle.dashed" md="data-usage" size={14} color="primary" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
-                {label}
-              </Text>
-              <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                {w.pending.length > 0
-                  ? t('Waiting approval')
-                  : w.lineage?.notifyParent
-                    ? t('Auto-delivers to main')
-                    : t('Working…')}
-              </Text>
-            </View>
-            {wSecs > 0 && <Text className="text-xs text-faint tabular-nums">{runTime(wSecs)}</Text>}
-            {isRunning(w) && (
-              <Pressable
-                hitSlop={8}
-                onPress={() => session()?.stopAgent(w.id)}
-                className="rounded-full px-2 py-1 active:bg-accent"
-              >
-                <Text className="text-xs font-medium text-muted-foreground">{t('Stop')}</Text>
-              </Pressable>
-            )}
+            <Text className="text-xs font-medium text-muted-foreground">{t('Stop')}</Text>
           </Pressable>
-        )
-      })}
-      {work && (
-        <Pressable
-          accessibilityLabel={work.title}
-          onPress={() => router.push({ pathname: '/background', params: { agentId: agent.id } })}
-          className="flex-row items-center gap-2 rounded-xl py-1.5 active:opacity-60"
-        >
-          <Icon
-            sf={commandsOnly ? 'terminal' : schedulesOnly ? 'clock' : 'circle.dashed'}
-            md={commandsOnly ? 'terminal' : schedulesOnly ? 'schedule' : 'data-usage'}
-            size={14}
-            color="muted-foreground"
-          />
-          <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
-            {work.title}
-          </Text>
-          <View className="flex-1" />
-          {!!only && <Text className="text-xs text-faint tabular-nums">{runTime(secs)}</Text>}
-          {stoppable && (
-            <Pressable
-              hitSlop={8}
-              onPress={() => stopAll(agent.id, work.pieces)}
-              className="rounded-full px-2 py-1 active:bg-accent"
-            >
-              <Text className="text-xs font-medium text-muted-foreground">{t('Stop')}</Text>
-            </Pressable>
-          )}
-        </Pressable>
-      )}
+        )}
+      </Pressable>
     </View>
   )
-}
+})
 
 /** The sheet: each piece of the work, its command, Open sub-agent and Stop. */
 export function BackgroundWorkSheet({ agentId }: { agentId: string }) {

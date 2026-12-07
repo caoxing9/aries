@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
 import { formatModelDisplay } from '@aries/core/mentions'
+import { isWorkerActionableForApply } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { client, notify, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
@@ -59,6 +60,7 @@ export function resolveWorkerDiffApplyPaths(
 function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   useZh()
   const worker = useApp((s) => s.agents[state.worker.id]) ?? state.worker
+  const parent = useApp((s) => (worker.parentId ? s.agents[worker.parentId] : undefined))
   const layout = useSettings((s) => s.diffLayout)
   const [loading, setLoading] = useState(true)
   const [files, setFiles] = useState<DiffFile[]>([])
@@ -105,7 +107,14 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   const sum = useMemo(() => totals(selectedFiles), [selectedFiles])
   const single = files.length > 0 && files.every(oneSided)
   const allSelected = files.length > 0 && selected.size === files.length
-  const alreadyApplied = !!worker.lineage?.appliedAt
+  const canApply = isWorkerActionableForApply(worker, parent)
+  const settledLabel = worker.lineage?.appliedAt
+    ? t('Applied')
+    : worker.lineage?.settledReason === 'merged'
+      ? t('Merged')
+      : worker.lineage?.settledAt
+        ? t('Settled')
+        : null
 
   const toggleFile = (path: string) => {
     setApplyError(null)
@@ -274,10 +283,16 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
             </div>
           )}
           <div className="flex items-center justify-end gap-2.5">
+            {settledLabel && (
+              <span className="mr-auto flex items-center gap-1 text-[12px] text-muted-foreground">
+                <Check className="size-3.5" />
+                {settledLabel}
+              </span>
+            )}
             <Button variant="secondary" size="sm" className="h-8 px-3.5 text-[12.5px]" onClick={closeWorkerDiffDialog}>
               {t('Close')}
             </Button>
-            {!alreadyApplied && files.length > 0 && (
+            {canApply && files.length > 0 && (
               <Button
                 size="sm"
                 className="h-8 px-3.5 text-[12.5px]"

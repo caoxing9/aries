@@ -184,6 +184,8 @@ pub struct Host {
     pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
     /// Last time waiting parent sessions were sent `Command::KeepAlive`.
     last_keepalive: Instant,
+    /// Prevents overlapping background worktree GC sweeps.
+    pub(crate) worktree_sweep_running: bool,
 }
 
 /// Keeps the workspaces' branch and uncommitted lines (`gitRuntime.
@@ -459,6 +461,7 @@ impl Host {
             inbox_retry: HashMap::new(),
             pending_worker_spawns: HashMap::new(),
             last_keepalive: Instant::now(),
+            worktree_sweep_running: false,
         };
         // A run the last service left underway ended with it: it would
         // count as at work for good, and its automation start nothing.
@@ -530,6 +533,34 @@ impl Host {
 
     pub(crate) fn publish(&self, kind: &str, payload: Value) {
         let _ = self.events.send(envelope(kind, payload));
+    }
+
+    pub(crate) fn has_live_session(&self, id: &str) -> bool {
+        self.sessions.contains_key(id)
+    }
+
+    /// Archives an active workspace along with its active agents and unpromoted
+    /// child workers, persists state, and publishes updates. Returns the
+    /// archived workspace record and any archived child worker ids.
+    pub(crate) fn archive_workspace_now(&mut self, id: &str) -> Option<(Value, Vec<String>)> {
+        let workspace = self.state.workspaces.get_mut(id)?;
+        if !workspace["archivedAt"].is_null() {
+            return None;
+        }
+        let at = now();
+        workspace["archivedAt"] = at.clone();
+        let workspace = workspace.clone();
+        let ids = HashSet::from([id.to_owned()]);
+        let (changed, children) = archive_workspace_agents(self, &ids, &at);
+        if self.persist().is_err() {
+            return None;
+        }
+        tell_codex(self, &changed, &Told::Archived(true));
+        for agent in &changed {
+            self.update_agent(agent);
+        }
+        self.publish("workspace_update", json!({"kind":"remove","id":id}));
+        Some((workspace, children))
     }
 
     pub(crate) fn drop_session(&mut self, agent: &str) {
@@ -1766,6 +1797,23 @@ pub(crate) fn send_turn(
         .map(str::to_owned)
         .unwrap_or_else(id);
     let receipt = |seq: u64| json!({"agentId":agent_id,"messageId":message_id,"seq":seq});
+    if let Some(worker) = host.state.agents.get_mut(agent_id)
+        && let Some(lineage) = worker["lineage"].as_object_mut()
+    {
+        if lineage.get("cleaning").and_then(Value::as_bool) == Some(true) {
+            return Err("Worker is currently being cleaned up".into());
+        }
+        if lineage.get("worktreeRemoved").and_then(Value::as_bool) == Some(true)
+            && matches!(
+                lineage.get("isolation").and_then(Value::as_str),
+                Some("worktree" | "isolated-dir")
+            )
+        {
+            return Err("Worker workspace was already cleaned up".into());
+        }
+        lineage.remove("settledAt");
+        lineage.remove("settledReason");
+    }
     if let Some(seq) = host.timeline(agent_id)?.sent(&message_id) {
         return Ok(receipt(seq));
     }
@@ -1807,6 +1855,9 @@ pub(crate) fn send_turn(
     let mut said = json!({"type":"user_message","text":prompt,"messageId":message_id,"at":now()});
     if let Some(src) = source {
         said["source"] = json!(src);
+    }
+    if input["orchestration"].is_object() {
+        said["orchestration"] = input["orchestration"].clone();
     }
     if !pictures.is_empty() {
         said["images"] = json!(pictures);
@@ -2326,6 +2377,15 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 } else {
                     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
                 }
+                {
+                    let mut host = shared.borrow_mut();
+                    if let Some(ws) = host.state.workspaces.get_mut(id)
+                        && let Some(obj) = ws.as_object_mut()
+                        && obj.remove("worktreeCleanedAt").is_some()
+                    {
+                        let _ = host.persist();
+                    }
+                }
                 Ok(reply(json!({"workspaceId":id})))
             }
             .await
@@ -2776,6 +2836,8 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             Ok(reply(json!({"agentIds": gone})))
         }
         .await,
+        "worktrees.storage.request" => crate::worktree_gc::storage_report(shared).await.map(reply),
+        "worktrees.cleanup.request" => crate::worktree_gc::cleanup_all_eligible(shared).await.map(reply),
         _ => return None,
     })
 }
@@ -2814,12 +2876,12 @@ fn activate_workspace_ancestors(host: &mut Host, workspace_id: &str) -> (Option<
 
 /// Archives every active agent belonging to any workspace in `workspace_ids`,
 /// drops their running sessions, and cascades archival to unpromoted child
-/// workers. Returns the ids of the archived workspace agents.
+/// workers. Returns `(archived_workspace_agents, archived_child_workers)`.
 fn archive_workspace_agents(
     host: &mut Host,
     workspace_ids: &HashSet<String>,
     at: &Value,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let mut changed = Vec::new();
     for (agent_id, agent) in host.state.agents.iter_mut().filter(|(_, agent)| {
         agent["workspaceId"]
@@ -2832,11 +2894,12 @@ fn archive_workspace_agents(
         agent["pendingPermissions"] = json!([]);
         changed.push(agent_id.clone());
     }
+    let mut archived_children = Vec::new();
     for agent_id in &changed {
         host.drop_session(agent_id);
-        crate::orchestration::on_parent_archive(host, agent_id);
+        archived_children.extend(crate::orchestration::on_parent_archive(host, agent_id));
     }
-    changed
+    (changed, archived_children)
 }
 
 /// `made`: the worktree checked out for the workspace this request
@@ -2847,6 +2910,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
     let mut response = kind.replace("request", "response");
     let mut force_canceled: Vec<String> = Vec::new();
     let mut flush_parents: Vec<String> = Vec::new();
+    let mut archived_workspaces_cleanup: Vec<String> = Vec::new();
+    let mut archived_workers_cleanup: Vec<String> = Vec::new();
+    let mut trigger_worktree_sweep = false;
     let mut payload = match kind {
         "session.events.set_subscription.request" | "agent.timeline.set_subscription.request" => {
             json!({})
@@ -2899,6 +2965,13 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .collect();
             host.sessions.retain(|agent, _| busy.contains(agent));
             host.publish("providers_snapshot_update", provider::snapshot(&config));
+            if request["config"].get("archivedWorktreeCleanup").is_some()
+                || request["config"]
+                    .pointer("/orchestration/autoCleanupSettledWorktrees")
+                    .is_some()
+            {
+                trigger_worktree_sweep = true;
+            }
             json!({"config":config})
         }
         // What a conversation made (`scope` "agent"), or every conversation
@@ -3287,7 +3360,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             if archived {
                 host.drop_session(agent_id);
-                crate::orchestration::on_parent_archive(host, agent_id);
+                let children = crate::orchestration::on_parent_archive(host, agent_id);
+                archived_workers_cleanup.extend(children);
+                if host.state.agents[agent_id]["lineage"].is_object() {
+                    archived_workers_cleanup.push(agent_id.to_owned());
+                }
                 if let Some(parent_id) = archived_parent {
                     flush_parents.push(parent_id);
                 }
@@ -3416,7 +3493,10 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 (changed, project)
             } else {
                 let ids = HashSet::from([id.to_owned()]);
-                (archive_workspace_agents(host, &ids, &at), None)
+                let (changed, children) = archive_workspace_agents(host, &ids, &at);
+                archived_workspaces_cleanup.push(id.to_owned());
+                archived_workers_cleanup.extend(children);
+                (changed, None)
             };
             host.persist().map_err(|error| error.to_string())?;
             tell_codex(host, &changed, &Told::Archived(!at.is_null()));
@@ -3590,7 +3670,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     removed_workspaces.push(workspace_id.clone());
                 }
             }
-            let archived_agents = archive_workspace_agents(host, &workspace_ids, &at);
+            let (archived_agents, archived_children) =
+                archive_workspace_agents(host, &workspace_ids, &at);
+            archived_workers_cleanup.extend(archived_children);
             host.persist().map_err(|error| error.to_string())?;
             tell_codex(host, &archived_agents, &Told::Archived(true));
             for agent in &archived_agents {
@@ -3598,6 +3680,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             host.publish("project.update", json!({"kind":"remove","projectId":key}));
             for workspace_id in removed_workspaces {
+                archived_workspaces_cleanup.push(workspace_id.clone());
                 host.publish(
                     "workspace_update",
                     json!({"kind":"remove","id":workspace_id}),
@@ -3799,6 +3882,15 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
     for parent_id in flush_parents {
         crate::orchestration::maybe_flush_inbox(shared, &parent_id);
         shared.borrow_mut().update_agent(&parent_id);
+    }
+    for ws_id in archived_workspaces_cleanup {
+        crate::worktree_gc::maybe_cleanup_archived_workspace(shared, ws_id);
+    }
+    if !archived_workers_cleanup.is_empty() {
+        crate::worktree_gc::spawn_cleanup_workers(shared, archived_workers_cleanup, true);
+    }
+    if trigger_worktree_sweep {
+        crate::worktree_gc::spawn_periodic_sweep(shared);
     }
     payload["requestId"] = request["requestId"].clone();
     Ok(envelope(&response, payload))

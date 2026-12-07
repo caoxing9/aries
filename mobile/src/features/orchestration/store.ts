@@ -1,9 +1,7 @@
-// Mobile orchestration store & RPC actions: Meta-Router preview, worker spawn
-// (explicit targets or auto-route), follow-up, stop, diff/artifacts preview,
-// selective apply/copy, cleanup, Shared Board read/publish, collaboration
-// resume, and structured handoff.
+// Mobile orchestration store & RPC actions: lightweight `@model` direct
+// dispatch, worker follow-up, stop, diff/artifacts preview, selective
+// apply/copy, cleanup, read/delete Shared Notes, and collaboration resume.
 
-import { router } from 'expo-router'
 import { create } from 'zustand'
 import {
   type AttentionDecision,
@@ -20,56 +18,92 @@ import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import {
   type BoardItemReadPayload,
-  buildForwardAttachments,
+  type BubbledPendingEntry,
+  cachedAttentionCount,
+  cachedBubbledPending,
+  cachedDeliveryCandidates,
+  cachedSupervisedIndex,
+  cachedSupervisedWorkers,
+  cachedWorkspaceAgents,
+  conciseReplyExcerpt,
   type ContextAttachment,
   type ContextMode,
-  type CrossModelDraft,
-  type CrossModelTab,
+  type ConversationSquadSummary,
   defaultOtherProvider,
   type DelegateTargetChoice,
+  type DeliveryEntry,
+  type DeliveryStatus,
   formatBytes,
   formatOrchStats,
+  indexSupervisedWorkers,
+  matchDeliveredWorker,
   parseDeliveryHeadline,
-  parseRoutePreview,
+  parseDeliveryMessage,
+  type ParsedDelivery,
   planWorkerSpawns,
   resolveSelectiveApplyPaths,
-  type RouteCandidatePreview,
-  type RoutePreview,
+  resolveWorkerPrimaryAction,
   type RouteSpec,
   type RouteStrategy,
+  rowStatusFromWorkers,
+  sortWorkersForDisplay,
+  summarizeConversationSquad,
+  summarizeSquadFromWorkers,
   type WorkerArtifactPreview,
   type WorkerArtifactsPayload,
   type WorkerContextSpec,
   type WorkerDiffPayload,
+  workerHasUnappliedArtifacts,
+  workerHasUnappliedDiff,
+  type WorkerPrimaryAction,
+  type WorkerSubtreeIndex,
 } from './helpers'
 
 export {
   type AttentionDecision,
   type BoardItemReadPayload,
-  buildForwardAttachments,
+  type BubbledPendingEntry,
+  cachedAttentionCount,
+  cachedBubbledPending,
+  cachedDeliveryCandidates,
+  cachedSupervisedIndex,
+  cachedSupervisedWorkers,
+  cachedWorkspaceAgents,
+  conciseReplyExcerpt,
   type ContextAttachment,
   type ContextMode,
-  type CrossModelDraft,
-  type CrossModelTab,
+  type ConversationSquadSummary,
   defaultOtherProvider,
   type DelegateTargetChoice,
+  type DeliveryEntry,
+  type DeliveryStatus,
   formatBytes,
   formatOrchStats,
   globalAttentionCount,
   globalAttentionSummary,
   type GlobalAttentionSummary,
+  indexSupervisedWorkers,
+  matchDeliveredWorker,
   parseDeliveryHeadline,
-  parseRoutePreview,
+  parseDeliveryMessage,
+  type ParsedDelivery,
   planWorkerSpawns,
   resolveSelectiveApplyPaths,
-  type RouteCandidatePreview,
-  type RoutePreview,
+  resolveWorkerPrimaryAction,
   type RouteSpec,
   type RouteStrategy,
+  rowStatusFromWorkers,
+  sortWorkersForDisplay,
+  summarizeConversationSquad,
+  summarizeSquadFromWorkers,
   type WorkerArtifactPreview,
   type WorkerArtifactsPayload,
   type WorkerContextSpec,
   type WorkerDiffPayload,
+  workerHasUnappliedArtifacts,
+  workerHasUnappliedDiff,
+  type WorkerPrimaryAction,
+  type WorkerSubtreeIndex,
 }
 
 export interface BoardPreviewState {
@@ -78,25 +112,14 @@ export interface BoardPreviewState {
 }
 
 interface MobileOrchState {
-  crossModelDraft: CrossModelDraft | null
   boardPreview: BoardPreviewState | null
 }
 
 export const useMobileOrch = create<MobileOrchState>(() => ({
-  crossModelDraft: null,
   boardPreview: null,
 }))
 
 const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
-
-export function openCrossModelSheet(draft: CrossModelDraft): void {
-  useMobileOrch.setState({ crossModelDraft: draft })
-  router.push('/cross-model')
-}
-
-export function closeCrossModelSheet(): void {
-  useMobileOrch.setState({ crossModelDraft: null })
-}
 
 export function openBoardPreview(boardId: string, item: BoardItem): void {
   useMobileOrch.setState({ boardPreview: { boardId, item } })
@@ -104,86 +127,6 @@ export function openBoardPreview(boardId: string, item: BoardItem): void {
 
 export function closeBoardPreview(): void {
   useMobileOrch.setState({ boardPreview: null })
-}
-
-/** Dry-run Meta-Router preview (`agent.orchestration.route.request`). */
-export async function fetchRoutePreview(agent: Agent, route: RouteSpec): Promise<RoutePreview> {
-  const s = session()
-  if (!s) throw new Error(t('Not connected'))
-  const payload = await s.client.request(
-    'agent.orchestration.route.request',
-    {
-      agentId: agent.id,
-      callerProvider: agent.provider,
-      route,
-    },
-    15_000,
-  )
-  const parsed = parseRoutePreview(payload)
-  if (!parsed) throw new Error(t('No matching provider available'))
-  return parsed
-}
-
-/** Spawns 1 or more supervised workers (explicit targets OR Meta-Router `route`). */
-export async function spawnWorker(
-  parent: Agent,
-  opts: {
-    prompt: string
-    label?: string
-    role?: 'worker' | 'reviewer' | 'side' | 'compare'
-    isolation: 'isolated' | 'readonly'
-    notifyParent: boolean
-    context?: WorkerContextSpec
-    targets?: readonly DelegateTargetChoice[]
-    route?: RouteSpec
-  },
-): Promise<Agent[]> {
-  const s = session()
-  if (!s) {
-    notify(t('Not connected'), 'error')
-    return []
-  }
-  const providers = s.store.getState().providers
-  const requests = planWorkerSpawns({
-    parent,
-    prompt: opts.prompt,
-    label: opts.label,
-    role: opts.role,
-    isolation: opts.isolation,
-    notifyParent: opts.notifyParent,
-    context: opts.context,
-    targets: opts.targets,
-    route: opts.route,
-    providers,
-  })
-  if (requests.length === 0) return []
-
-  const results = await Promise.allSettled(
-    requests.map((body) => s.client.request('agent.worker.spawn.request', body, 60_000)),
-  )
-  const created: Agent[] = []
-  let firstError: unknown = null
-  for (const res of results) {
-    if (res.status === 'fulfilled') {
-      const worker = agentOf(res.value.agent)
-      if (worker) {
-        s.upsertAgent(worker)
-        created.push(worker)
-      }
-    } else if (!firstError) {
-      firstError = res.reason
-    }
-  }
-  if (created.length === 1) {
-    const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
-    notify(tf('Delegated to {}', pLabel))
-  } else if (created.length > 1) {
-    notify(tf('Delegated to {} models', created.length))
-  }
-  if (firstError) {
-    failed(t('Could not delegate subtask'))(firstError)
-  }
-  return created
 }
 
 export interface MentionDispatchResult {
@@ -435,85 +378,6 @@ export async function readBoardItem(boardId: string, itemId: string): Promise<Bo
   }
 }
 
-/** Publishes a durable note, verdict, or file onto the conversation's Shared Board. */
-export async function publishBoardItem(
-  agent: Agent,
-  opts: {
-    title: string
-    kind?: 'note' | 'file' | 'diff' | 'verdict'
-    summary?: string
-    content?: string
-    sourcePath?: string
-  },
-): Promise<BoardItem | null> {
-  const s = session()
-  if (!s) {
-    notify(t('Not connected'), 'error')
-    return null
-  }
-  try {
-    const payload = await s.client.request(
-      'agent.board.publish.request',
-      {
-        agentId: agent.id,
-        title: opts.title,
-        kind: opts.kind ?? 'note',
-        ...(opts.summary ? { summary: opts.summary } : {}),
-        ...(opts.content !== undefined ? { content: opts.content } : {}),
-        ...(opts.sourcePath ? { sourcePath: opts.sourcePath } : {}),
-      },
-      30_000,
-    )
-    const board = boardOf(payload.board)
-    if (board) s.upsertBoard(board)
-    const item = boardItemOf(payload.item)
-    notify(t('Saved to shared notes'))
-    return item
-  } catch (error) {
-    failed(t('Could not save shared note'))(error)
-    return null
-  }
-}
-
-/** Updates a text/markdown Shared Note in place (e.g. correcting an off-track AI conclusion). */
-export async function updateBoardItem(
-  boardId: string,
-  itemId: string,
-  opts: { content: string; title?: string; summary?: string; expectedUpdatedAt?: string },
-): Promise<BoardItem | null> {
-  const s = session()
-  if (!s) {
-    notify(t('Not connected'), 'error')
-    return null
-  }
-  try {
-    const payload = await s.client.request(
-      'agent.board.update.request',
-      {
-        boardId,
-        itemId,
-        content: opts.content,
-        ...(opts.title?.trim() ? { title: opts.title.trim() } : {}),
-        ...(opts.summary?.trim() ? { summary: opts.summary.trim() } : {}),
-        ...(opts.expectedUpdatedAt ? { expectedUpdatedAt: opts.expectedUpdatedAt } : {}),
-      },
-      30_000,
-    )
-    const board = boardOf(payload.board)
-    if (board) s.upsertBoard(board)
-    const item = boardItemOf(payload.item)
-    const cur = useMobileOrch.getState().boardPreview
-    if (item && cur?.boardId === boardId && cur.item.id === itemId) {
-      useMobileOrch.setState({ boardPreview: { boardId, item } })
-    }
-    notify(t('Saved changes'))
-    return item
-  } catch (error) {
-    failed(t('Could not update shared note'))(error)
-    return null
-  }
-}
-
 /** Deletes a single Shared Note and its backing file on disk. */
 export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
   const s = session()
@@ -556,81 +420,6 @@ export async function clearBoard(boardId: string): Promise<boolean> {
   } catch (error) {
     failed(t('Could not clear shared notes'))(error)
     return false
-  }
-}
-
-/** Opens the Cross-Model sheet pre-attached with a Shared Note so another model can verify it. */
-export function openAskFromBoardItem(boardId: string, item: BoardItem): void {
-  const s = session()
-  if (!s) return
-  const state = s.store.getState()
-  const parent = state.agents[boardId]
-  if (!parent) return
-  const other = defaultOtherProvider(state.providers, item.provider || parent.provider)
-  closeBoardPreview()
-  openCrossModelSheet({
-    agentId: parent.id,
-    tab: 'collaborate',
-    title: t('Ask another model'),
-    isolation: 'readonly',
-    contextMode: 'attach',
-    attachments: [{ kind: 'board', itemId: item.id }],
-    notifyParent: false,
-    defaultProviders: other ? [other.provider] : undefined,
-  })
-}
-
-/** Prepares an editable handoff brief (`agent.handoff.prepare.request`). */
-export async function prepareHandoffBrief(agentId: string): Promise<string> {
-  const s = session()
-  if (!s) throw new Error(t('Not connected'))
-  const payload = await s.client.request('agent.handoff.prepare.request', { agentId }, 30_000)
-  return typeof payload.brief === 'string' ? payload.brief : ''
-}
-
-/** Hands off a conversation in-place or into a clean conversation (`agent.handoff.request`). */
-export async function handoffAgent(
-  agentId: string,
-  provider: string,
-  opts: {
-    model?: string
-    mode?: 'in_place' | 'new_conversation'
-    brief?: string
-    initialPrompt?: string
-  } = {},
-): Promise<Agent | null> {
-  const s = session()
-  if (!s) {
-    notify(t('Not connected'), 'error')
-    return null
-  }
-  const mode = opts.mode ?? 'in_place'
-  try {
-    const payload = await s.client.request(
-      'agent.handoff.request',
-      {
-        agentId,
-        provider,
-        mode,
-        ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.brief !== undefined ? { brief: opts.brief } : {}),
-        ...(opts.initialPrompt?.trim() ? { initialPrompt: opts.initialPrompt.trim() } : {}),
-      },
-      60_000,
-    )
-    const updated = agentOf(payload.agent)
-    if (updated) s.upsertAgent(updated)
-    const pLabel = s.store.getState().providers.find((p) => p.id === provider)?.label ?? provider
-    if (mode === 'new_conversation' && updated) {
-      notify(tf('Started clean conversation in {}', pLabel))
-    } else if (updated) {
-      void s.loadTimeline(updated.id, { quiet: true })
-      notify(tf('Handed off to {}', pLabel))
-    }
-    return updated
-  } catch (error) {
-    failed(t('Could not hand off'))(error)
-    return null
   }
 }
 

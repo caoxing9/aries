@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
 import { globalAttentionSummary } from '@aries/core/attention'
-import { type DirectModelTarget, inferMentionIsolation } from '@aries/core/mentions'
+import { cleanModelId, type DirectModelTarget, inferMentionIsolation } from '@aries/core/mentions'
 import {
   type Agent,
   agentOf,
@@ -14,8 +14,11 @@ import {
   boardOf,
   type Provider,
   providerAvailable,
+  providerDefaultModel,
   providerFamily,
 } from '@aries/core/model'
+import { orchestrationTargetOf } from '../pages/agentsLib'
+import { usePages } from '../pages/store'
 import {
   client,
   failed,
@@ -30,7 +33,7 @@ import {
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
 import { viewOf } from '../composer/editor'
 import { reloadChanges } from '../review/store'
-import { quoteInComposer } from '../conversation/MessageActions'
+import { addQuote } from '../timeline/store'
 
 export const WORKERS_PANEL_ID = 'workers'
 
@@ -177,16 +180,31 @@ let handoffPrepareSeq = 0
 const applyingWorkers = new Set<string>()
 const resumingAgents = new Set<string>()
 
-/** Picks a default target provider (preferring a different signed-in provider from `current`). */
+/** Resolves a user-configured default target (`reviewDefault` / `sideChatDefault`) if currently available. */
+export function configuredOrchestrationTarget(
+  key: 'reviewDefault' | 'sideChatDefault',
+  config = usePages.getState().config,
+  providers = useApp.getState().providers,
+): { provider: string; model?: string } | null {
+  const chosen = orchestrationTargetOf(config, key)
+  if (!chosen) return null
+  const p = providers.find((x) => x.id === chosen.provider && providerAvailable(x))
+  if (!p) return null
+  return { provider: p.id, model: chosen.model ?? providerDefaultModel(p)?.id }
+}
+
+/** Picks a default target provider (preferring an auto-routable, signed-in different provider from `current`). */
 export function defaultOtherProvider(currentProvider: string): { provider: string; model?: string } | null {
   const ready = useApp.getState().providers.filter(providerAvailable)
+  const routable = ready.filter((p) => p.allowAutoRoute !== false)
+  const pool = routable.length > 0 ? routable : ready
   const picked =
-    ready.find((p) => p.id !== currentProvider && p.signedIn) ??
-    ready.find((p) => p.id !== currentProvider) ??
-    ready.find((p) => p.signedIn) ??
-    ready[0]
+    pool.find((p) => p.id !== currentProvider && p.signedIn) ??
+    pool.find((p) => p.id !== currentProvider) ??
+    pool.find((p) => p.signedIn) ??
+    pool[0]
   if (!picked) return null
-  const def = picked.models.find((m) => m.isDefault) ?? picked.models[0]
+  const def = providerDefaultModel(picked)
   return { provider: picked.id, model: def?.id }
 }
 
@@ -735,7 +753,7 @@ export async function dispatchMentionedModels(
 
   const resolvedTargets: DelegateTargetChoice[] = targets.map((target) => {
     const p = providers.find((x) => x.id === target.provider)
-    const defModel = p?.models.find((m) => m.isDefault)?.id ?? p?.models[0]?.id
+    const defModel = providerDefaultModel(p)?.id
     return {
       provider: target.provider,
       model: target.model || defModel,
@@ -914,11 +932,17 @@ export async function clearBoard(boardId: string): Promise<boolean> {
   }
 }
 
-/** Quotes a Shared Note into the root conversation's composer so the user can steer the main agent. */
+/** Quotes a Shared Note into the root conversation's composer as an editable quote strip. */
 export function quoteBoardItemToParent(boardId: string, item: BoardItem, content: string): void {
   const clean = content.trim()
   if (!clean) return
-  quoteInComposer(boardId, clean, `${t('Shared note')}: ${item.title}`)
+  addQuote(boardId, {
+    source: item.title?.trim() || t('Shared note'),
+    provider: item.provider,
+    model: item.model ? cleanModelId(item.model) : undefined,
+    kind: 'board',
+    text: clean,
+  })
   closeBoardItemPreview()
   viewOf(boardId)?.focus()
   notify(t('Added to main composer'))
@@ -1006,8 +1030,12 @@ export async function spawnSideChat(
     openSideChatDialog(parent, '')
     return null
   }
-  const targetProvider = provider || parent.provider
-  const targetModel = model ?? (targetProvider === parent.provider ? parent.model : undefined)
+  const configured = !provider ? configuredOrchestrationTarget('sideChatDefault') : null
+  const targetProvider = provider || configured?.provider || parent.provider
+  const targetModel =
+    model ??
+    (!provider && configured?.model ? configured.model : undefined) ??
+    (targetProvider === parent.provider ? parent.model : undefined)
   try {
     const payload = await client.request(
       'agent.worker.spawn.request',
@@ -1037,7 +1065,7 @@ export async function spawnSideChat(
 /** Applies a worktree worker's diff or copies an isolated-dir worker's files into its parent's workspace. */
 export async function applyWorkerChanges(
   worker: Agent,
-  removeWorktree = false,
+  removeWorktree?: boolean,
   paths?: string[],
   overwrite = false,
 ): Promise<{ ok: boolean; error?: string }> {
@@ -1048,7 +1076,7 @@ export async function applyWorkerChanges(
       'agent.worker.apply.request',
       {
         workerId: worker.id,
-        removeWorktree,
+        ...(typeof removeWorktree === 'boolean' ? { removeWorktree } : {}),
         ...(paths && paths.length > 0 ? { paths } : {}),
         ...(overwrite ? { overwrite: true } : {}),
       },
@@ -1088,6 +1116,39 @@ export async function cleanupWorker(workerId: string, force = false): Promise<bo
   }
 }
 
+const reconcilingParents = new Set<string>()
+
+/** Silently reconciles worktree workers against the parent repo so manually applied or merged worktrees settle automatically. */
+export async function reconcileWorkers(parentAgentId: string): Promise<void> {
+  if (!parentAgentId || reconcilingParents.has(parentAgentId)) return
+  reconcilingParents.add(parentAgentId)
+  try {
+    await client.request('agent.worker.reconcile.request', { parentAgentId }, 20_000)
+  } catch {
+    // Non-fatal background check.
+  } finally {
+    reconcilingParents.delete(parentAgentId)
+  }
+}
+
+/** One-click reclamation of all settled/applied worktrees under a parent conversation. */
+export async function cleanupSettledWorkers(parentAgentId: string): Promise<number> {
+  try {
+    const res = await client.request('agent.worker.cleanup_settled.request', { parentAgentId }, 60_000)
+    const ids = Array.isArray(res.cleanedWorkerIds) ? res.cleanedWorkerIds : []
+    const failedList = Array.isArray(res.failed) ? (res.failed as { workerId?: string; error?: string }[]) : []
+    if (ids.length > 0) {
+      notify(tf(ids.length === 1 ? 'Cleaned up {} worktree' : 'Cleaned up {} worktrees', ids.length))
+    } else if (failedList.length > 0) {
+      notify(failedList[0]?.error || t('Could not clean up worker'))
+    }
+    return ids.length
+  } catch (error) {
+    failed(t('Could not clean up worker'))(error)
+    return 0
+  }
+}
+
 /** Resumes collaboration / clears circuit breaker and flushes waiting inbox deliveries. */
 export async function resumeCollaboration(agentId: string): Promise<boolean> {
   if (resumingAgents.has(agentId)) return false
@@ -1104,17 +1165,27 @@ export async function resumeCollaboration(agentId: string): Promise<boolean> {
   }
 }
 
-/** Sends a worker's findings (review or side-chat excerpt) back to the parent composer so user can approve & send. */
+/** Sends a worker's findings (review, side-chat, or subtask output) back to the parent composer as an editable quote strip. */
 export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string, closeAfter = false): void {
   const clean = words.trim()
   if (!clean) {
     notify(t('No reply from this worker yet'))
     return
   }
-  const fam = providerFamily(worker.provider, useApp.getState().providers)
-  const tag = worker.lineage?.role === 'reviewer' ? t('Review feedback') : t('Side chat note')
-  const source = `${tag} (${worker.model || worker.provider || fam}):`
-  quoteInComposer(parentId, clean, source)
+  const source =
+    worker.lineage?.label?.trim() ||
+    (worker.lineage?.role === 'reviewer'
+      ? t('Review feedback')
+      : worker.lineage?.role === 'side'
+        ? t('Side chat note')
+        : t('Worker output'))
+  addQuote(parentId, {
+    source,
+    provider: worker.provider,
+    model: worker.model ? cleanModelId(worker.model) : undefined,
+    kind: worker.lineage?.role || 'worker',
+    text: clean,
+  })
   if (closeAfter) closeWorkerView()
   viewOf(parentId)?.focus()
   notify(t('Added to main composer'))

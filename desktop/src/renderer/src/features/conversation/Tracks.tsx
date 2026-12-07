@@ -25,7 +25,13 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
+import {
+  type Agent,
+  groupWorkersByPhase,
+  isRunning,
+  isWorkerActionableForApply,
+  supervisedWorkersOf,
+} from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { activeTodos, type TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
@@ -76,11 +82,17 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const parts: Part[] = []
   // One authoritative active checklist pinned over the composer (while running and while paused mid-way).
   if (todos) parts.push('todo')
-  // Avoid duplicating a single running worker that is already shown right above in `LiveWorkers`.
+  // OpenCode-style Live Activity Pill: only surfaces above the composer while workers are
+  // actively running, awaiting approval, or have genuinely actionable user-owned deliverables.
+  // Historical completed subtasks live in the folded timeline run and Summary card (never duplicated here).
+  const liveOrActionableWorkers = useMemo(
+    () => managedWorkers.filter((w) => isRunning(w) || w.pending.length > 0 || isWorkerActionableForApply(w, agent)),
+    [managedWorkers, agent],
+  )
   const showWorkersTray =
-    managedWorkers.length > 0 &&
+    liveOrActionableWorkers.length > 0 &&
     display === 'inline' &&
-    (managedWorkers.length > 1 || managedWorkers.some((w) => !isRunning(w) && w.pending.length === 0))
+    (liveOrActionableWorkers.length > 1 || liveOrActionableWorkers.some((w) => !isRunning(w) && w.pending.length === 0))
   if (showWorkersTray) parts.push('workers')
   if (swarmWorkers.length > 0) parts.push('swarm')
   if (!parts.length && !paused) return null
@@ -97,18 +109,17 @@ export function WorkTracks({ agent }: { agent: Agent }) {
     ...(swarmDone > 0 ? [tf('{} done', swarmDone)] : []),
     ...(swarmFailed > 0 ? [tf('{} failed', swarmFailed)] : []),
   ].join(' · ')
-  const wNeeds = managedWorkers.filter((w) => w.pending.length > 0).length
-  const wRunning = managedWorkers.filter((w) => isRunning(w)).length
-  const wDone = managedWorkers.filter((w) => !isRunning(w) && w.status !== 'error').length
-  const wFailed = managedWorkers.filter((w) => w.status === 'error').length
+  const wNeeds = liveOrActionableWorkers.filter((w) => w.pending.length > 0).length
+  const wRunning = liveOrActionableWorkers.filter((w) => isRunning(w) && w.pending.length === 0).length
+  const wReady = liveOrActionableWorkers.filter((w) => !isRunning(w) && w.pending.length === 0).length
   const workerStats = [
     ...(wNeeds > 0 ? [tf('{} needs you', wNeeds)] : []),
-    ...(wRunning > 0 ? [tf('{} working', wRunning)] : []),
-    ...(wDone > 0 ? [tf('{} done', wDone)] : []),
-    ...(wFailed > 0 ? [tf('{} failed', wFailed)] : []),
+    ...(wRunning > 0 ? [tf('{} active', wRunning)] : []),
+    ...(wRunning > 0 && pendingInbox > 0 ? [tf('{} finished', pendingInbox)] : []),
+    ...(wReady > 0 ? [tf('{} ready', wReady)] : []),
   ].join(' · ')
   return (
-    <div className="mb-1" data-testid="work-tracks">
+    <div className="mb-2" data-testid="work-tracks">
       {paused && (
         <div
           className="mb-1 flex items-center gap-2 rounded-xl border border-(--dot-warning)/40 bg-(--warn)/8 px-3 py-1.5 text-[12px]"
@@ -150,10 +161,15 @@ export function WorkTracks({ agent }: { agent: Agent }) {
             </TrackTab>
           )}
           {parts.includes('workers') && (
-            <TrackTab open={open === 'workers'} onClick={() => toggle('workers')} shrink>
+            <TrackTab
+              open={open === 'workers'}
+              onClick={() => toggle('workers')}
+              shrink
+              testId="work-tracks-workers-toggle"
+            >
               {wRunning > 0 ? <Spark size={12} /> : <Users className="size-3.5 shrink-0 text-primary" />}
               <span className="shrink-0 font-medium text-foreground/80">
-                {tf('Workers · {}', managedWorkers.length)}
+                {wRunning > 0 || wNeeds > 0 ? t('Live activity') : tf('Workers · {}', liveOrActionableWorkers.length)}
               </span>
               {workerStats && (
                 <span className={cn('min-w-0 shrink truncate', wRunning > 0 ? 'text-primary' : 'text-(--fg-faint)')}>
@@ -171,14 +187,24 @@ export function WorkTracks({ agent }: { agent: Agent }) {
               {swarmStats && <span className="min-w-0 shrink truncate text-(--fg-faint)">{swarmStats}</span>}
             </TrackTab>
           )}
+          {open === 'workers' && liveOrActionableWorkers.length >= 2 && (wReady > 0 || pendingInbox > 0) && (
+            <button
+              type="button"
+              onClick={() => openWorkersCompare(agent.id)}
+              className="ml-auto flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
+            >
+              <Columns2 className="size-3 text-primary" />
+              <span>{t('Compare')}</span>
+            </button>
+          )}
         </div>
       )}
       {open && (
-        <div className="scroll-thin mt-1 max-h-[300px] overflow-y-auto rounded-xl border bg-card p-1.5 shadow-sm">
+        <div className="scroll-thin mt-1 max-h-[320px] overflow-y-auto rounded-xl border bg-card p-1.5 shadow-sm">
           {open === 'todo' && todos && (
             <TodoRows lines={todos} running={running} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
           )}
-          {open === 'workers' && <ManagedWorkersBoard parentId={agent.id} workers={managedWorkers} />}
+          {open === 'workers' && <ManagedWorkersBoard parent={agent} workers={liveOrActionableWorkers} />}
           {open === 'swarm' && <SwarmBoard agentId={agent.id} workers={swarmWorkers} />}
         </div>
       )}
@@ -186,119 +212,116 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   )
 }
 
-/** Interactive board of Aries-orchestrated supervised workers (cross-provider review, side chats, worktree/isolated workers). */
-function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers: Agent[] }) {
+/** Interactive board of active or actionable Aries-orchestrated supervised workers (grouped by phase when concurrent). */
+function ManagedWorkersBoard({ parent, workers }: { parent: Agent; workers: Agent[] }) {
   const providers = useApp((s) => s.providers)
+  const phases = useMemo(() => groupWorkersByPhase(workers, parent), [workers, parent])
+  const showPhaseHeaders = phases.length > 1 || (phases.length === 1 && !!phases[0]?.wakeGroupId)
   return (
     <div className="flex flex-col gap-1" data-testid="workers-board">
-      {workers.length >= 2 && (
-        <div className="flex items-center justify-end px-2 pt-0.5 pb-1">
-          <button
-            type="button"
-            onClick={() => openWorkersCompare(parentId)}
-            className="flex h-6 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
-          >
-            <Columns2 className="size-3 text-primary" />
-            <span>{t('Compare workers')}</span>
-          </button>
-        </div>
-      )}
-      {workers.map((w) => {
-        const running = isRunning(w)
-        const dot = w.pending.length ? 'needs-you' : running ? 'running' : w.status === 'error' ? 'failed' : 'done'
-        const lineage = w.lineage
-        const diff = lineage?.diffStat
-        const artifacts = lineage?.artifacts ?? []
-        const isIsoDir = lineage?.isolation === 'isolated-dir'
-        const canApply =
-          lineage?.isolation === 'worktree' &&
-          !running &&
-          !lineage.appliedAt &&
-          !lineage.worktreeRemoved &&
-          ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
-        const canCopy = isIsoDir && !running && !lineage?.appliedAt && !lineage?.worktreeRemoved && artifacts.length > 0
-        return (
-          <div
-            key={w.id}
-            className="group/w flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] hover:bg-(--hl)"
-          >
-            <button
-              type="button"
-              onClick={() => openWorkerView(parentId, w.id)}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
-            >
-              <StatusDot status={dot} />
-              <Mark provider={w.provider} size={17} />
-              <span className="min-w-0 flex-1 truncate font-medium text-foreground">{lineage?.label || w.title}</span>
-              {w.model && (
-                <span className="hidden max-w-44 shrink-0 truncate text-[11.5px] text-muted-foreground sm:inline">
-                  {formatModelDisplay(w.provider, w.model, providers)}
-                </span>
-              )}
-              {lineage?.isolation === 'shared-readonly' && (
-                <span className="flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                  <ShieldCheck className="size-3" />
-                  {t('Read-only')}
-                </span>
-              )}
-              {lineage?.isolation === 'worktree' && (
-                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                  <GitBranch className="size-3" />
-                  {t('Worktree')}
-                </span>
-              )}
-              {isIsoDir && (
-                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                  <FolderOutput className="size-3" />
-                  {t('Isolated folder')}
-                </span>
-              )}
-              {diff && (diff.additions > 0 || diff.deletions > 0) && (
-                <span className="shrink-0 font-mono text-[11px]">
-                  <span className="text-(--success)">+{diff.additions}</span>{' '}
-                  <span className="text-(--danger)">−{diff.deletions}</span>
-                </span>
-              )}
-              {lineage?.appliedAt && <span className="shrink-0 text-[11px] text-(--success)">{t('Applied')}</span>}
-            </button>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {canApply && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-6 px-2 text-[11.5px]"
-                  onClick={() => void applyWorkerChanges(w)}
-                >
-                  <Check className="size-3" />
-                  {t('Apply')}
-                </Button>
-              )}
-              {canCopy && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-6 px-2 text-[11.5px]"
-                  onClick={() => void applyWorkerChanges(w)}
-                >
-                  <Copy className="size-3" />
-                  {t('Copy')}
-                </Button>
-              )}
-              {running && (
+      {phases.map((phase) => (
+        <div key={phase.id} className="flex flex-col gap-0.5">
+          {showPhaseHeaders && (
+            <div className="flex items-center gap-1.5 px-2.5 pt-1 text-[10.5px] font-medium text-muted-foreground">
+              <span className="truncate">{phase.label}</span>
+              <span className="tabular-nums opacity-75">· {phase.workers.length}</span>
+            </div>
+          )}
+          {phase.workers.map((w) => {
+            const running = isRunning(w)
+            const dot = w.pending.length ? 'needs-you' : running ? 'running' : w.status === 'error' ? 'failed' : 'done'
+            const lineage = w.lineage
+            const diff = lineage?.diffStat
+            const isIsoDir = lineage?.isolation === 'isolated-dir'
+            const actionable = isWorkerActionableForApply(w, parent)
+            const canApply = lineage?.isolation === 'worktree' && actionable
+            const canCopy = isIsoDir && actionable
+            return (
+              <div
+                key={w.id}
+                className="group/w flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] hover:bg-(--hl)"
+              >
                 <button
                   type="button"
-                  title={t('Stop')}
-                  aria-label={t('Stop')}
-                  onClick={() => stopAgent(w.id)}
-                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-(--danger)"
+                  onClick={() => openWorkerView(parent.id, w.id)}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
                 >
-                  <Square className="size-3 fill-current" />
+                  <StatusDot status={dot} />
+                  <Mark provider={w.provider} size={17} />
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    {lineage?.label || w.title}
+                  </span>
+                  {w.model && (
+                    <span className="hidden max-w-44 shrink-0 truncate text-[11.5px] text-muted-foreground sm:inline">
+                      {formatModelDisplay(w.provider, w.model, providers)}
+                    </span>
+                  )}
+                  {lineage?.isolation === 'shared-readonly' && (
+                    <span className="flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                      <ShieldCheck className="size-3" />
+                      {t('Read-only')}
+                    </span>
+                  )}
+                  {lineage?.isolation === 'worktree' && (
+                    <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                      <GitBranch className="size-3" />
+                      {t('Worktree')}
+                    </span>
+                  )}
+                  {isIsoDir && (
+                    <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                      <FolderOutput className="size-3" />
+                      {t('Isolated folder')}
+                    </span>
+                  )}
+                  {canApply && diff && (diff.additions > 0 || diff.deletions > 0) && (
+                    <span className="shrink-0 font-mono text-[11px]">
+                      <span className="text-(--success)">+{diff.additions}</span>{' '}
+                      <span className="text-(--danger)">−{diff.deletions}</span>
+                    </span>
+                  )}
+                  {lineage?.appliedAt && <span className="shrink-0 text-[11px] text-(--success)">{t('Applied')}</span>}
                 </button>
-              )}
-            </div>
-          </div>
-        )
-      })}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {canApply && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-6 px-2 text-[11.5px]"
+                      onClick={() => void applyWorkerChanges(w)}
+                    >
+                      <Check className="size-3" />
+                      {t('Apply')}
+                    </Button>
+                  )}
+                  {canCopy && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-6 px-2 text-[11.5px]"
+                      onClick={() => void applyWorkerChanges(w)}
+                    >
+                      <Copy className="size-3" />
+                      {t('Copy')}
+                    </Button>
+                  )}
+                  {running && (
+                    <button
+                      type="button"
+                      title={t('Stop')}
+                      aria-label={t('Stop')}
+                      onClick={() => stopAgent(w.id)}
+                      className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-(--danger)"
+                    >
+                      <Square className="size-3 fill-current" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      ))}
     </div>
   )
 }
@@ -384,16 +407,19 @@ function LiveWorkerRow({ parentId, worker: w }: { parentId: string; worker: Agen
         onClick={() => openWorkerView(parentId, w.id)}
         className="flex min-w-0 flex-1 items-start gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
-        <span className="mt-1 flex size-3.5 shrink-0 items-center justify-center">
+        <span className="mt-[3px] flex size-3.5 shrink-0 items-center justify-center">
           {waiting ? <span className="size-2 rounded-full bg-(--dot-warning)" /> : <Spark size={12} />}
         </span>
-        <span className="mt-0.5 shrink-0">
+        <span className="mt-[2px] flex shrink-0 items-center">
           <Mark provider={w.provider} size={16} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             <span
-              className={cn('min-w-0 truncate text-[13px] font-medium', activeRun ? 'shimmer-text' : 'text-foreground')}
+              className={cn(
+                'min-w-0 truncate text-[13px] leading-5 font-medium',
+                activeRun ? 'shimmer-text' : 'text-foreground',
+              )}
               title={w.model ? `${lineage?.label || conversationTitle(w)} (${w.model})` : undefined}
             >
               {lineage?.label || conversationTitle(w)}
@@ -421,7 +447,7 @@ function LiveWorkerRow({ parentId, worker: w }: { parentId: string; worker: Agen
           )}
         </span>
       </button>
-      <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+      <div className="flex h-5 shrink-0 items-center gap-1.5">
         {elapsed && <span className="text-[11.5px] text-(--fg-faint) tabular-nums">{elapsed}</span>}
         <button
           type="button"
@@ -459,19 +485,25 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const background = useConversation((s) => s.background[agent.id] ?? NO_WORK)
   const work = useMemo(() => backgroundWork(background, subs), [background, subs])
+  const display = useSettings((s) => s.orchestrationDisplay)
   const activeWorkers = useMemo(
     () => supervisedWorkersOf(agents, agent.id).filter((w) => isRunning(w) || w.pending.length > 0),
     [agents, agent.id],
   )
+  // Avoid duplicating multi-worker lists when the compact Live Activity Pill above the composer owns 2+ live workers.
+  const inlineLiveWorkers = display === 'inline' && activeWorkers.length >= 2 ? [] : activeWorkers
+  const activeNotifyingWorkers = activeWorkers.filter((w) => w.lineage?.notifyParent).length
   const pendingInbox = agent.pendingInboxCount ?? 0
   const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
-  const showPendingInbox = pendingInbox > 0 && !isRunning(agent) && !paused
+  // Only surface the manual "Summarize now" recovery bar when NO notifying workers are still running
+  // (during a normal cohort wait, siblings are still running and auto-summarize happens once they finish).
+  const showPendingInbox = pendingInbox > 0 && activeNotifyingWorkers === 0 && !isRunning(agent) && !paused
   const [details, setDetails] = useState(false)
   const now = Date.now()
   for (const p of work?.pieces ?? []) if (!firstSeen.has(p.id)) firstSeen.set(p.id, now)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
   useSecondTick(!!only)
-  if (!work && activeWorkers.length === 0 && !showPendingInbox) return null
+  if (!work && inlineLiveWorkers.length === 0 && !showPendingInbox) return null
   const commandsOnly = work ? work.pieces.every((p) => p.kind === 'command') : false
   const schedulesOnly = work ? work.pieces.every((p) => p.kind === 'schedule') : false
   const Icon = commandsOnly ? SquareTerminal : schedulesOnly ? Clock : CircleDashed
@@ -484,10 +516,10 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
     'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
   return (
     <div className="flex flex-col gap-2 px-6 pt-1 pb-2" data-find-skip="" data-testid="background-work">
-      {activeWorkers.length > 0 && (
+      {inlineLiveWorkers.length > 0 && (
         <div className="rounded-xl border border-border/80 bg-card/75 p-1 shadow-2xs" data-testid="live-workers">
           <div className="flex flex-col gap-0.5">
-            {activeWorkers.map((w) => (
+            {inlineLiveWorkers.map((w) => (
               <LiveWorkerRow key={w.id} parentId={agent.id} worker={w} />
             ))}
           </div>
@@ -500,7 +532,10 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
         >
           <Spark size={12} />
           <span className="min-w-0 flex-1 truncate text-foreground">
-            {tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)}
+            {tf(
+              pendingInbox === 1 ? '{} subtask finished, awaiting summary' : '{} subtasks finished, awaiting summary',
+              pendingInbox,
+            )}
           </span>
           <Button
             size="sm"
@@ -509,7 +544,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
             onClick={() => void resumeCollaboration(agent.id)}
           >
             <Play className="size-3" />
-            {t('Deliver now')}
+            {t('Summarize now')}
           </Button>
         </div>
       )}
@@ -675,11 +710,13 @@ function TrackTab({
   open,
   onClick,
   shrink,
+  testId,
   children,
 }: {
   open: boolean
   onClick: () => void
   shrink?: boolean
+  testId?: string
   children: React.ReactNode
 }) {
   return (
@@ -687,6 +724,7 @@ function TrackTab({
       type="button"
       onClick={onClick}
       aria-expanded={open}
+      data-testid={testId}
       className={cn(
         'flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] outline-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40',
         shrink ? 'shrink' : 'shrink-0',

@@ -28,11 +28,14 @@
 //! `GET /feedback/files/<name>`); the issue links them under
 //! "Attachments", images shown. Past `STORE_MAX` the oldest are deleted.
 //!
-//! Configuration (environment): `FEEDBACK_GITHUB_TOKEN` (a fine-grained
-//! token with Issues: write on the repository alone), `FEEDBACK_REPO`
+//! Configuration (environment): a GitHub App the issues are filed as
+//! (`FEEDBACK_GITHUB_APP_ID` and `FEEDBACK_GITHUB_APP_KEY_FILE`, its
+//! private key's `.pem`; installed on the repository with Issues: write),
+//! or else `FEEDBACK_GITHUB_TOKEN` (a fine-grained token with Issues:
+//! write on the repository alone, filing as its account), `FEEDBACK_REPO`
 //! (default `caoxing9/aries`), `FEEDBACK_FILES_URL` (where the files are
 //! seen from outside, e.g. `https://relay.example.com/feedback/files`;
-//! default `http://` + the host the app connected to). Without a token
+//! default `http://` + the host the app connected to). Without either
 //! every report is answered `NotConfigured`. `FEEDBACK_GITHUB_API` puts a
 //! stand-in in place of `https://api.github.com` (`desktop/e2e/feedback.mjs`).
 
@@ -220,8 +223,128 @@ struct GitHub {
     /// `https://api.github.com`, or a test's.
     api: String,
     repo: String,
-    token: String,
+    auth: Auth,
     client: reqwest::Client,
+}
+
+/// How the relay signs in to GitHub.
+enum Auth {
+    /// A token of an account's: issues are filed as that account.
+    Token(String),
+    /// A GitHub App's: issues are filed as the app (`<name>[bot]`).
+    App(Box<App>),
+}
+
+/// A GitHub App: its id, its private key, and the token of its
+/// installation on the repository while it is good.
+pub struct App {
+    id: String,
+    key: ring::signature::RsaKeyPair,
+    token: tokio::sync::Mutex<Option<(String, Instant)>>,
+}
+
+/// How long an installation token is used: GitHub's last an hour.
+const APP_TOKEN_FOR: Duration = Duration::from_secs(50 * 60);
+
+impl App {
+    /// From the app's id and its private key as GitHub gives it (PEM,
+    /// PKCS#1 or PKCS#8).
+    pub fn new(id: &str, pem: &str) -> Result<Self, String> {
+        let id = id.trim();
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("the app id is not a number".into());
+        }
+        let der = pem_der(pem).ok_or("the key is not PEM")?;
+        let key = ring::signature::RsaKeyPair::from_der(&der)
+            .or_else(|_| ring::signature::RsaKeyPair::from_pkcs8(&der))
+            .map_err(|e| format!("the key is not an RSA private key: {e}"))?;
+        Ok(Self { id: id.to_owned(), key, token: tokio::sync::Mutex::new(None) })
+    }
+
+    /// The app's own token (a JWT, RS256), good for nine minutes from
+    /// `now` (seconds since 1970), issued a minute back for clocks behind.
+    fn jwt(&self, now: u64) -> String {
+        use base64::Engine;
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let head = b64(br#"{"alg":"RS256","typ":"JWT"}"#);
+        let claims = b64(json!({ "iat": now.saturating_sub(60), "exp": now + 9 * 60, "iss": self.id }).to_string().as_bytes());
+        let signed = format!("{head}.{claims}");
+        let mut signature = vec![0; self.key.public().modulus_len()];
+        self.key
+            .sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), signed.as_bytes(), &mut signature)
+            .expect("an RSA key signs");
+        format!("{signed}.{}", b64(&signature))
+    }
+}
+
+/// The DER bytes of the first PEM block in `pem`.
+fn pem_der(pem: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let body: String = pem
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| !l.starts_with("-----BEGIN "))
+        .skip(1)
+        .take_while(|l| !l.starts_with("-----END "))
+        .collect();
+    base64::engine::general_purpose::STANDARD.decode(body).ok().filter(|d| !d.is_empty())
+}
+
+impl GitHub {
+    /// A request to the API, with what GitHub asks every one to carry.
+    fn request(&self, method: reqwest::Method, path: &str, token: &str) -> reqwest::RequestBuilder {
+        self.client
+            .request(method, format!("{}{path}", self.api))
+            .header("authorization", format!("Bearer {token}"))
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", "aries-relay")
+    }
+
+    /// The token issues are filed with: the account's, or one the app's
+    /// installation on the repository is given.
+    async fn token(&self) -> Result<String, &'static str> {
+        let app = match &self.auth {
+            Auth::Token(token) => return Ok(token.clone()),
+            Auth::App(app) => app,
+        };
+        let mut kept = app.token.lock().await;
+        if let Some((token, until)) = kept.as_ref()
+            && Instant::now() < *until
+        {
+            return Ok(token.clone());
+        }
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let jwt = app.jwt(now);
+        let installation = self.json(self.request(reqwest::Method::GET, &format!("/repos/{}/installation", self.repo), &jwt)).await?;
+        let id = installation.get("id").and_then(Value::as_u64).ok_or("Unreachable")?;
+        let given = self.json(self.request(reqwest::Method::POST, &format!("/app/installations/{id}/access_tokens"), &jwt)).await?;
+        let token = given.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or("Unreachable")?.to_owned();
+        *kept = Some((token.clone(), Instant::now() + APP_TOKEN_FOR));
+        Ok(token)
+    }
+
+    /// Forgets the installation's token, after GitHub refused it.
+    async fn forget_token(&self) {
+        if let Auth::App(app) = &self.auth {
+            *app.token.lock().await = None;
+        }
+    }
+
+    /// What GitHub answered `request`, if it took it.
+    async fn json(&self, request: reqwest::RequestBuilder) -> Result<Value, &'static str> {
+        let answer = request.send().await.map_err(|e| {
+            log::warn!("feedback: GitHub unreachable: {e}");
+            "Unreachable"
+        })?;
+        let status = answer.status();
+        let bytes = answer.bytes().await.map_err(|_| "Unreachable")?;
+        if !status.is_success() {
+            log::warn!("feedback: GitHub answered {status}: {}", String::from_utf8_lossy(&bytes).chars().take(300).collect::<String>());
+            return Err(if status == reqwest::StatusCode::UNAUTHORIZED { "Unauthorized" } else { "Unreachable" });
+        }
+        serde_json::from_slice(&bytes).map_err(|_| "Unreachable")
+    }
 }
 
 /// Where attachments are kept, and where they are seen from outside.
@@ -241,25 +364,57 @@ pub struct Desk {
 
 impl Desk {
     pub fn from_env() -> Self {
-        let token = std::env::var("FEEDBACK_GITHUB_TOKEN").ok().filter(|t| !t.trim().is_empty());
-        let repo = std::env::var("FEEDBACK_REPO").ok().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "caoxing9/aries".into());
-        if token.is_none() {
-            log::info!("feedback: no FEEDBACK_GITHUB_TOKEN: reports are answered NotConfigured");
-        }
-        let state = std::env::var("RELAY_STATE_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| crate::push::DEFAULT_STATE_DIR.into());
-        let url = std::env::var("FEEDBACK_FILES_URL").ok().filter(|u| !u.trim().is_empty());
+        let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let repo = var("FEEDBACK_REPO").unwrap_or_else(|| "caoxing9/aries".into());
+        // An app whose key is there (the service's credential file may be
+        // left empty), else a token.
+        let key = var("FEEDBACK_GITHUB_APP_KEY_FILE").and_then(|file| std::fs::read_to_string(file).ok()).filter(|k| !k.trim().is_empty());
+        let app = match (var("FEEDBACK_GITHUB_APP_ID"), key) {
+            (Some(id), Some(key)) => match App::new(&id, &key) {
+                Ok(app) => Some(app),
+                Err(e) => {
+                    log::warn!("feedback: GitHub App {id} not used: {e}");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let auth = match (app, var("FEEDBACK_GITHUB_TOKEN")) {
+            (Some(app), _) => {
+                log::info!("feedback: filing as GitHub App {}", app.id);
+                Some(Auth::App(Box::new(app)))
+            }
+            (None, Some(token)) => Some(Auth::Token(token)),
+            (None, None) => {
+                log::info!("feedback: no GitHub App or FEEDBACK_GITHUB_TOKEN: reports are answered NotConfigured");
+                None
+            }
+        };
+        let state = var("RELAY_STATE_DIR").unwrap_or_else(|| crate::push::DEFAULT_STATE_DIR.into());
+        let url = var("FEEDBACK_FILES_URL");
         // Another API than GitHub's: a test's stand-in.
-        let api = std::env::var("FEEDBACK_GITHUB_API").ok().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "https://api.github.com".into());
-        Self::new(token.map(|t| (api, repo, t))).with_files(Path::new(&state).join("feedback"), url)
+        let api = var("FEEDBACK_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into());
+        Self::with_auth(auth.map(|a| (api, repo, a))).with_files(Path::new(&state).join("feedback"), url)
     }
 
     /// `github`: the API's base URL, the repository (`owner/name`) and the
     /// token; `None`: not configured. It keeps no attachments until
     /// `with_files`.
+    #[cfg(test)]
     pub fn new(github: Option<(String, String, String)>) -> Self {
-        let github = github.and_then(|(api, repo, token)| {
+        Self::with_auth(github.map(|(api, repo, token)| (api, repo, Auth::Token(token.trim().to_owned()))))
+    }
+
+    /// As [`Desk::new`], filing as a GitHub App.
+    #[cfg(test)]
+    pub fn as_app(api: String, repo: String, app: App) -> Self {
+        Self::with_auth(Some((api, repo, Auth::App(Box::new(app)))))
+    }
+
+    fn with_auth(github: Option<(String, String, Auth)>) -> Self {
+        let github = github.and_then(|(api, repo, auth)| {
             let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
-            Some(GitHub { api: api.trim_end_matches('/').to_owned(), repo, token: token.trim().to_owned(), client })
+            Some(GitHub { api: api.trim_end_matches('/').to_owned(), repo, auth, client })
         });
         Self { github, files: None, from: Mutex::new(HashMap::new()), all: Mutex::new(Hour::default()) }
     }
@@ -334,28 +489,19 @@ impl Desk {
         let gh = self.github.as_ref().ok_or("NotConfigured")?;
         let body = format!("{body}\n\n_Filed by Aries's relay for someone without a GitHub account._\n");
         let payload = json!({ "title": report.title, "body": body, "labels": [report.label] });
-        let answer = gh
-            .client
-            .post(format!("{}/repos/{}/issues", gh.api, gh.repo))
-            .header("authorization", format!("Bearer {}", gh.token))
-            .header("accept", "application/vnd.github+json")
-            .header("x-github-api-version", "2022-11-28")
-            .header("user-agent", "aries-relay")
-            .header("content-type", "application/json")
-            .body(payload.to_string())
-            .send()
-            .await
-            .map_err(|e| {
-                log::warn!("feedback: GitHub unreachable: {e}");
-                "Unreachable"
-            })?;
-        let status = answer.status();
-        let bytes = answer.bytes().await.map_err(|_| "Unreachable")?;
-        if !status.is_success() {
-            log::warn!("feedback: GitHub answered {status}: {}", String::from_utf8_lossy(&bytes).chars().take(300).collect::<String>());
-            return Err("Unreachable");
+        let post = |token: &str| gh.request(reqwest::Method::POST, &format!("/repos/{}/issues", gh.repo), token).header("content-type", "application/json").body(payload.to_string());
+        let token = gh.token().await.map_err(|_| "Unreachable")?;
+        let v = match gh.json(post(&token)).await {
+            // An installation token GitHub no longer takes (revoked, or the
+            // clock was off): a new one, once.
+            Err("Unauthorized") if matches!(gh.auth, Auth::App(_)) => {
+                gh.forget_token().await;
+                let token = gh.token().await.map_err(|_| "Unreachable")?;
+                gh.json(post(&token)).await
+            }
+            other => other,
         }
-        let v: Value = serde_json::from_slice(&bytes).map_err(|_| "Unreachable")?;
+        .map_err(|_| "Unreachable")?;
         v.get("html_url").and_then(Value::as_str).map(str::to_owned).ok_or("Unreachable")
     }
 }
@@ -637,6 +783,12 @@ mod tests {
     /// A stand-in for GitHub's API: one request at a time, recorded,
     /// answered `status` with `body`.
     async fn github(status: u16, body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        github_by(move |_| (status, body.to_owned())).await
+    }
+
+    /// A stand-in for GitHub's API that answers each request as `answer`
+    /// says for its request line: its address, and the requests it was sent.
+    async fn github_by(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -663,7 +815,9 @@ mod tests {
                         }
                     }
                 }
-                kept.lock().unwrap().push(String::from_utf8_lossy(&buf).to_string());
+                let request = String::from_utf8_lossy(&buf).to_string();
+                let (status, body) = answer(request.lines().next().unwrap_or_default());
+                kept.lock().unwrap().push(request);
                 let reply = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
                 let _ = stream.write_all(reply.as_bytes()).await;
             }
@@ -707,6 +861,101 @@ mod tests {
         let mut ws = connect(&addr, "/feedback").await;
         send(&mut ws, json!({ "type": "report", "title": "t", "body": "b", "label": "bug" })).await;
         assert_eq!(next_json(&mut ws).await["reason"], "NotConfigured");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A throwaway RSA key, as GitHub gives an app's (PKCS#1 PEM). Made
+    /// here, with `openssl`, so that no private key is kept in the repository.
+    fn app_key() -> String {
+        let made = std::process::Command::new("openssl").args(["genrsa", "-traditional", "2048"]).output();
+        let made = match made {
+            Ok(out) if out.status.success() => out,
+            // OpenSSL before 3 has no `-traditional`, and writes PKCS#1 already.
+            _ => std::process::Command::new("openssl").args(["genrsa", "2048"]).output().expect("openssl makes the test key"),
+        };
+        String::from_utf8(made.stdout).unwrap()
+    }
+
+    #[test]
+    fn an_app_signs_its_token_with_its_key() {
+        use base64::Engine;
+        let app = App::new("123456", &app_key()).unwrap();
+        let jwt = app.jwt(1_700_000_000);
+        let parts: Vec<&str> = jwt.split('.').collect();
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let head: Value = serde_json::from_slice(&b64.decode(parts[0]).unwrap()).unwrap();
+        let claims: Value = serde_json::from_slice(&b64.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(head, json!({ "alg": "RS256", "typ": "JWT" }));
+        assert_eq!(claims, json!({ "iat": 1_700_000_000 - 60, "exp": 1_700_000_000 + 540, "iss": "123456" }));
+        let public = ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, app.key.public().as_ref());
+        public.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64.decode(parts[2]).unwrap()).unwrap();
+
+        assert!(App::new("not a number", &app_key()).is_err());
+        assert!(App::new("1", "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n").is_err());
+        assert!(App::new("1", "").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_app_files_with_its_installation_s_token_and_keeps_it() {
+        use crate::tests::{connect, next_json, send, start_with, temp_dir};
+        let given = Arc::new(Mutex::new(0));
+        let count = given.clone();
+        let (api, seen) = github_by(move |line| match line.split(' ').take(2).collect::<Vec<_>>()[..] {
+            ["GET", "/repos/o/r/installation"] => (200, r#"{"id":42}"#.into()),
+            ["POST", "/app/installations/42/access_tokens"] => {
+                *count.lock().unwrap() += 1;
+                (201, format!(r#"{{"token":"ghs_{}","expires_at":"2099-01-01T00:00:00Z"}}"#, count.lock().unwrap()))
+            }
+            ["POST", "/repos/o/r/issues"] => (201, r#"{"html_url":"https://github.com/o/r/issues/9"}"#.into()),
+            _ => (404, "{}".into()),
+        })
+        .await;
+        let dir = temp_dir("feedback-app");
+        let desk = Desk::as_app(api, "o/r".into(), App::new("7", &app_key()).unwrap());
+        let addr = start_with(crate::push::Gateway::new(&dir, None), desk).await;
+        for _ in 0..2 {
+            let mut ws = connect(&addr, "/feedback").await;
+            send(&mut ws, json!({ "type": "report", "title": "bug: t", "body": "b", "label": "bug" })).await;
+            assert_eq!(next_json(&mut ws).await, json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/9" }));
+        }
+        let seen = seen.lock().unwrap().clone();
+        let lines: Vec<&str> = seen.iter().map(|r| r.lines().next().unwrap()).collect();
+        // The installation's token is asked for once, with the app's JWT, and used for both.
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].starts_with("GET /repos/o/r/installation ") && lines[1].starts_with("POST /app/installations/42/access_tokens "));
+        assert!(seen[0].to_ascii_lowercase().contains("authorization: bearer ey"));
+        for issue in &seen[2..] {
+            assert!(issue.starts_with("POST /repos/o/r/issues ") && issue.to_ascii_lowercase().contains("authorization: bearer ghs_1"), "{issue}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_app_whose_token_is_refused_gets_a_new_one_once() {
+        use crate::tests::{connect, next_json, send, start_with, temp_dir};
+        let given = Arc::new(Mutex::new(0));
+        let count = given.clone();
+        let (api, seen) = github_by(move |line| match line.split(' ').take(2).collect::<Vec<_>>()[..] {
+            ["GET", "/repos/o/r/installation"] => (200, r#"{"id":42}"#.into()),
+            ["POST", "/app/installations/42/access_tokens"] => {
+                *count.lock().unwrap() += 1;
+                (201, format!(r#"{{"token":"ghs_{}"}}"#, count.lock().unwrap()))
+            }
+            // The first token is refused, as a revoked one is.
+            ["POST", "/repos/o/r/issues"] if *count.lock().unwrap() < 2 => (401, r#"{"message":"Bad credentials"}"#.into()),
+            ["POST", "/repos/o/r/issues"] => (201, r#"{"html_url":"https://github.com/o/r/issues/10"}"#.into()),
+            _ => (404, "{}".into()),
+        })
+        .await;
+        let dir = temp_dir("feedback-app-refused");
+        let desk = Desk::as_app(api, "o/r".into(), App::new("7", &app_key()).unwrap());
+        let addr = start_with(crate::push::Gateway::new(&dir, None), desk).await;
+        let mut ws = connect(&addr, "/feedback").await;
+        send(&mut ws, json!({ "type": "report", "title": "bug: t", "body": "b", "label": "bug" })).await;
+        assert_eq!(next_json(&mut ws).await["url"], "https://github.com/o/r/issues/10");
+        assert_eq!(*given.lock().unwrap(), 2);
+        let issues = seen.lock().unwrap().iter().filter(|r| r.starts_with("POST /repos/o/r/issues ")).count();
+        assert_eq!(issues, 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 

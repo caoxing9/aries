@@ -4,21 +4,25 @@
 // rows the width of their column, as T3 Code's phone app lists threads.
 
 import { router } from 'expo-router'
-import { useMemo, type ComponentProps } from 'react'
+import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
-import { globalAttentionSummary } from '@aries/core/attention'
-import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
-import { ago } from '@aries/core/time'
+import { placeName } from '@aries/core/attention'
+import { conversationTitle, hiddenRuns, type RowStatus } from '@aries/core/sidebar'
 import type { Agent } from '@aries/core/model'
+import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { archiveWithUndo } from '@/features/chat/store'
+import { ProviderStack } from '@/features/orchestration/ProviderStack'
+import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useLink } from '@/lib/link'
+
+const NO_WORKERS: Agent[] = []
 
 /** A new conversation, pushed over what is open. */
 export function compose() {
@@ -72,90 +76,125 @@ export function ChatList({
   const sections = useChatSections(query)
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
-  const link = useLink()
-  const loaded = useApp((s) => s.loaded)
-  const attention = useMemo(() => globalAttentionSummary(agents), [agents])
-  const showNeedsYou = !query.trim() && attention.total > 0
+  const projects = useApp((s) => s.projects)
+  const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: Section }) =>
+      section.title ? (
+        <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">
+          {t(section.title)}
+        </Text>
+      ) : null,
+    [],
+  )
+
+  const renderItem = useCallback(
+    ({ item, index, section }: { item: Agent; index: number; section: Section }) => {
+      const childWorkers = workersByParent.get(item.id) ?? NO_WORKERS
+      const status = rowStatusFromWorkers(item, childWorkers)
+      const squad = summarizeSquadFromWorkers(item, childWorkers)
+      const hasSquad = squad.workers.length > 0 || squad.paused
+
+      let squadText = ''
+      let squadTone = 'text-muted-foreground'
+      if (squad.paused) {
+        squadText = t('Paused')
+        squadTone = 'font-medium text-destructive'
+      } else if (squad.waitingCount > 0) {
+        squadText = tf('{} needs you', squad.waitingCount)
+        squadTone = 'font-medium text-warning'
+      } else if (squad.runningCount > 0) {
+        squadText = tf('{} running', squad.runningCount)
+        squadTone = 'font-medium text-primary'
+      } else if (squad.failedCount > 0) {
+        squadText = t('Failed')
+        squadTone = 'font-medium text-destructive'
+      } else if (squad.workers.length > 0) {
+        const countLabel = tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+        squadText =
+          squad.additions > 0 || squad.deletions > 0
+            ? `${countLabel} · +${squad.additions} −${squad.deletions}`
+            : countLabel
+      }
+
+      return (
+        <Row
+          agentId={item.id}
+          title={conversationTitle(item)}
+          timestamp={item.updatedAt || item.createdAt}
+          ownPinned={item.pinned}
+          pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
+          // Where it runs as the desktop says it: the project (renamed or not), a worktree's branch; not the workspace's
+          // own name, which for a project's folder is only the first conversation it was made for.
+          workspaceName={
+            item.workspaceId && workspaces[item.workspaceId] ? placeName(workspaces[item.workspaceId], projects) : ''
+          }
+          status={status}
+          hasSquad={hasSquad}
+          squadText={squadText}
+          squadTone={squadTone}
+          participantKey={squad.participantProviders.slice(0, 3).join(',')}
+          last={index === section.data.length - 1}
+          selected={item.id === selected}
+          onOpen={onOpen}
+        />
+      )
+    },
+    [workersByParent, workspaces, projects, selected, onOpen],
+  )
+
   return (
     <SectionList
       className="flex-1 bg-background"
       sections={sections}
-      keyExtractor={(a) => a.id}
+      keyExtractor={keyOf}
       keyboardDismissMode="on-drag"
       stickySectionHeadersEnabled={false}
       contentContainerClassName="pb-8"
-      ListHeaderComponent={
-        showNeedsYou ? (
-          <Pressable
-            onPress={() => router.push('/decisions')}
-            className="mx-4 mt-2 mb-1 flex-row items-center gap-2.5 rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 active:opacity-75"
-          >
-            <Icon sf="bell.badge.fill" md="notifications-active" size={16} color="primary" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm font-semibold text-foreground">{t('Needs you')}</Text>
-              <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                {[
-                  attention.decisions.length > 0 && `${t('Decisions')} ${attention.decisions.length}`,
-                  attention.problems.length > 0 && `${t('Problems')} ${attention.problems.length}`,
-                  attention.readyWorkers.length + attention.doneConversations.length > 0 &&
-                    `${t('Ready to review')} ${attention.readyWorkers.length + attention.doneConversations.length}`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-            </View>
-            <View className="rounded-full bg-primary px-2 py-0.5">
-              <Text className="text-xs font-bold text-primary-foreground" style={{ fontVariant: ['tabular-nums'] }}>
-                {tf('{}', attention.total)}
-              </Text>
-            </View>
-            <Icon sf="chevron.right" md="chevron-right" size={13} color="primary" />
-          </Pressable>
-        ) : undefined
-      }
-      renderSectionHeader={({ section }) =>
-        section.title ? (
-          <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">
-            {t(section.title)}
-          </Text>
-        ) : null
-      }
-      renderItem={({ item, index, section }) => (
-        <Row
-          agent={item}
-          last={index === section.data.length - 1}
-          selected={item.id === selected}
-          onOpen={onOpen}
-          pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
-          workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''}
-        />
-      )}
-      ListEmptyComponent={
-        <View className="items-center gap-3 px-8 pt-20">
-          {link.conn.status !== 'open' || !loaded ? (
-            <>
-              {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
-              <Text className="text-center text-sm text-muted-foreground">
-                {link.phase === 'open' ? t('Connecting…') : link.label}
-              </Text>
-              {!!link.detail && (
-                <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
-                  {link.detail}
-                </Text>
-              )}
-            </>
-          ) : (
-            <Text className="text-center text-sm text-muted-foreground">
-              {query.trim() ? t('No results') : t('No conversations yet')}
-            </Text>
-          )}
-        </View>
-      }
+      windowSize={9}
+      maxToRenderPerBatch={12}
+      updateCellsBatchingPeriod={40}
+      initialNumToRender={16}
+      renderSectionHeader={renderSectionHeader}
+      renderItem={renderItem}
+      ListEmptyComponent={<ChatListEmpty searching={!!query.trim()} />}
       {...props}
     />
   )
 }
 
+/**
+ * The empty list's words: connecting, or nothing there. The only part that reads the link (its state,
+ * its round trip), so the link's updates never re-render a list that has conversations in it.
+ */
+function ChatListEmpty({ searching }: { searching: boolean }) {
+  const link = useLink()
+  const loaded = useApp((s) => s.loaded)
+  return (
+    <View className="items-center gap-3 px-8 pt-20">
+      {link.conn.status !== 'open' || !loaded ? (
+        <>
+          {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
+          <Text className="text-center text-sm text-muted-foreground">
+            {link.phase === 'open' ? t('Connecting…') : link.label}
+          </Text>
+          {!!link.detail && (
+            <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+              {link.detail}
+            </Text>
+          )}
+        </>
+      ) : (
+        <Text className="text-center text-sm text-muted-foreground">
+          {searching ? t('No results') : t('No conversations yet')}
+        </Text>
+      )}
+    </View>
+  )
+}
+
+const keyOf = (a: Agent) => a.id
 const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId: id } })
 
 /**
@@ -164,44 +203,70 @@ const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', pa
  * under it. Pinned ones carry a pin. Picked (open beside the sidebar): on a
  * rounded fill, as a sidebar's selection is drawn.
  */
-function Row({
-  agent,
+const Row = memo(function Row({
+  agentId,
+  title,
+  timestamp,
+  ownPinned,
+  pinned,
+  workspaceName,
+  status,
+  hasSquad,
+  squadText,
+  squadTone,
+  participantKey,
   last,
   selected,
   onOpen,
-  pinned,
-  workspaceName,
 }: {
-  agent: Agent
+  agentId: string
+  title: string
+  timestamp: string
+  ownPinned: boolean
+  pinned: boolean
+  workspaceName: string
+  status: RowStatus
+  hasSquad: boolean
+  squadText: string
+  squadTone: string
+  participantKey: string
   last: boolean
   selected: boolean
   onOpen: (id: string) => void
-  pinned: boolean
-  workspaceName: string
 }) {
-  const s = session()
-  const status = rowStatus(agent)
+  useZh()
+  const pinLabel = ownPinned ? t('Unpin') : t('Pin')
+  const archiveLabel = t('Archive')
+  const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
+  const leading = useMemo(
+    () => [
+      {
+        label: pinLabel,
+        icon: ownPinned
+          ? { sf: 'pin.slash.fill' as const, md: 'push-pin' as const }
+          : { sf: 'pin.fill' as const, md: 'push-pin' as const },
+        tone: 'bg-primary',
+        run: () => session()?.pinAgent(agentId, !ownPinned),
+      },
+    ],
+    [agentId, ownPinned, pinLabel],
+  )
+  const trailing = useMemo(
+    () => [
+      {
+        label: archiveLabel,
+        icon: { sf: 'archivebox.fill' as const, md: 'archive' as const },
+        tone: 'bg-destructive',
+        run: () => void archiveWithUndo(agentId),
+      },
+    ],
+    [agentId, archiveLabel],
+  )
+
   return (
-    <SwipeRow
-      leading={[
-        {
-          label: agent.pinned ? t('Unpin') : t('Pin'),
-          icon: agent.pinned ? { sf: 'pin.slash.fill', md: 'push-pin' } : { sf: 'pin.fill', md: 'push-pin' },
-          tone: 'bg-primary',
-          run: () => s?.pinAgent(agent.id, !agent.pinned),
-        },
-      ]}
-      trailing={[
-        {
-          label: t('Archive'),
-          icon: { sf: 'archivebox.fill', md: 'archive' },
-          tone: 'bg-destructive',
-          run: () => void archiveWithUndo(agent.id),
-        },
-      ]}
-    >
+    <SwipeRow leading={leading} trailing={trailing}>
       <Pressable
-        onPress={() => onOpen(agent.id)}
+        onPress={() => onOpen(agentId)}
         className="bg-background active:bg-accent"
         accessibilityState={{ selected }}
       >
@@ -213,26 +278,47 @@ function Row({
                   <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
                 </>
               )}
-              {conversationTitle(agent)}
+              {title}
             </Text>
             <View className="h-[22px] min-w-5 items-end justify-center">
               {status === 'idle' ? (
-                <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-                  {ago(agent.updatedAt || agent.createdAt)}
-                </Text>
+                <AgoText at={timestamp} className="text-[13px] text-faint" />
               ) : (
                 <StatusGlyph status={status} />
               )}
             </View>
           </View>
-          {!!workspaceName && (
-            <Text className="text-[13px] text-muted-foreground" numberOfLines={1}>
-              {workspaceName}
-            </Text>
+          {(!!workspaceName || hasSquad) && (
+            <View className="flex-row items-center gap-1.5">
+              {!!workspaceName && (
+                <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
+                  {workspaceName}
+                </Text>
+              )}
+              {!!workspaceName && hasSquad && <Text className="text-[13px] text-faint">·</Text>}
+              {hasSquad && (
+                <View className="flex-row items-center gap-1.5">
+                  {participantProviders.length > 0 && (
+                    <ProviderStack
+                      providerIds={participantProviders}
+                      size={12}
+                      ringClass={selected ? 'border-accent' : 'border-background'}
+                    />
+                  )}
+                  <Text
+                    className={`text-[12.5px] ${squadTone}`}
+                    numberOfLines={1}
+                    style={{ fontVariant: ['tabular-nums'] }}
+                  >
+                    {squadText}
+                  </Text>
+                </View>
+              )}
+            </View>
           )}
         </View>
         {!last && <View className={`ml-5 h-px ${selected ? '' : 'bg-border'}`} />}
       </Pressable>
     </SwipeRow>
   )
-}
+})

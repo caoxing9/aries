@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Model, Provider } from './model'
+import { type Model, type Provider, providerDefaultModel } from './model'
 import {
   filterMentionableProviders,
   formatModelDisplay,
@@ -7,6 +7,7 @@ import {
   modelDisplayParts,
   modelMentionPath,
   modelShortLabel,
+  orderedModelsOf,
   parseLeadingModelMentions,
   parseModelMentionPath,
   splitModelMentions,
@@ -69,6 +70,12 @@ describe('filterMentionableProviders', () => {
 
     const byFileQuery = filterMentionableProviders(providers, 'claude', 'auth.ts')
     expect(byFileQuery).toEqual([])
+  })
+
+  it('honors provider.defaultModel over CLI isDefault in providerDefaultModel and orderedModelsOf', () => {
+    const custom = { ...providers[1], defaultModel: 'o4-mini' }
+    expect(providerDefaultModel(custom)?.id).toBe('o4-mini')
+    expect(orderedModelsOf(custom).map((m) => m.id)).toEqual(['o4-mini', 'gpt-5.3-codex', 'gpt-5.4'])
   })
 })
 

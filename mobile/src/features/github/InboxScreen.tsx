@@ -9,7 +9,7 @@ import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { t, tn, useZh } from '@/lib/i18n'
-import { HeaderButton } from '@/features/changes/parts'
+import { HeaderButton, useRefreshColors } from '@/features/changes/parts'
 import { byRepository, INBOX_MAX, type InboxItem, inboxOf, localOf } from './model'
 import { Chip, Message, Segmented, stateMark } from './parts'
 import {
@@ -33,6 +33,7 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
   const key = listKey(filter.state, root, mine)
   const answer = useGitHub((s) => s.data[key])
   const loading = useGitHub((s) => !!s.loading[key])
+  const refreshColors = useRefreshColors()
   useGitHub((s) => s.limits)
 
   useFocusEffect(useCallback(() => inboxOpened(root), [root]))
@@ -82,7 +83,7 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
         stickySectionHeadersEnabled={false}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="pb-16"
-        refreshControl={<RefreshControl refreshing={false} onRefresh={() => refreshInbox(root)} />}
+        refreshControl={<RefreshControl {...refreshColors} refreshing={false} onRefresh={() => refreshInbox(root)} />}
         ListHeaderComponent={
           <View className="px-4 pt-3 pb-1">
             <Segmented<Pick>

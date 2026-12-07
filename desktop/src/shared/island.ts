@@ -2,6 +2,10 @@
 // it to show, and what it asks back. The page works it out from its agents,
 // as the phone's Live Activity is worked out by the service.
 
+/** In English and Chinese, said alike on the island and in the menu of Aries's mark in the menu bar. */
+export const OPEN_ARIES = ['Open Aries', '打开 Aries'] as const
+export const NEW_CONVERSATION = ['New conversation', '新建会话'] as const
+
 /** `waiting` for an approval, `question` for an answer, `running`, `failed`, `done` (finished, not read). */
 export type IslandStage = 'waiting' | 'question' | 'running' | 'failed' | 'done'
 
@@ -51,6 +55,19 @@ export type IslandAsk =
   | { kind: 'new' }
   | { kind: 'answer'; agentId: string; permissionId: string; allow: boolean; actionId?: string }
 
+/** Main asks the popover's page to draw Aries's mark with the counts beside it (`island/trayImage.ts`). */
+export interface TrayDraw {
+  waiting: number
+  running: number
+  done: number
+  /** The menu bar is dark (the system's appearance, not the app's). */
+  dark: boolean
+  /** The mark (its template picture at twice its size), as a data URL. */
+  mark: string
+  /** Handed back with the picture, so a late one is let go. */
+  key: number
+}
+
 /** The island page's bridge (`src/preload/island.ts`). */
 export interface IslandBridge {
   onState: (listener: (state: IslandState) => void) => () => void
@@ -58,8 +75,14 @@ export interface IslandBridge {
   /** The pointer is over the island (it takes clicks) or not (they go through to what is under it). */
   setInteractive: (on: boolean) => void
   ask: (ask: IslandAsk) => void
+  /** Aries's window in front, as it was left. */
+  openAries: () => void
   /** Listening: the latest state and place, again. */
   ready: () => void
   /** In the menu bar's popover: how tall what it draws is (its window follows). */
   setSize: (height: number) => void
+  /** In the menu bar's popover: main asks for the mark's picture with the counts. */
+  onTrayDraw: (listener: (ask: TrayDraw) => void) => () => void
+  /** That picture, as a PNG data URL at twice its size. */
+  trayImage: (key: number, dataUrl: string) => void
 }

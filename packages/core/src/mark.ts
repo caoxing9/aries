@@ -771,13 +771,13 @@ export function lotusLightAt(growing: number, t: number): number {
 // The suspenders. The icon (gen_icon.py's suspenders_art) is the back of them: a white Y on a black top,
 // buttoned to a grey waist. Waiting, whoever wears them is seen whole, from behind: grey hair parted in
 // the middle, the black top with the Y across it (a leather patch where the straps meet, an orange button
-// at the waist), the arms hanging, wide grey trousers over their shoes, a ball dribbled beside. They sway:
-// one shoulder goes up as the other drops, the chest with the one that is up and the hips the other way,
-// the knees giving a little on each beat, the hair swinging a moment behind; held a moment each side. They
-// step in time: going over to a side, that side's foot comes off the floor (its knee out, its hem and its
-// shoe with it) and is down again as they get there. The ball lands on every beat, turning. Drawn on a grid of 120, set in the square. Drawn small (under
-// SWAY_FINE_FROM px) it is its shapes alone; from there up, with what is fine in it: the seams, the folds,
-// the strands of hair, the ball's lines.
+// at the waist), the arms hanging, slim grey trousers over their shoes, a ball on the floor beside. Working,
+// they dance the green-screen loop from the 2018 trainee clip, from behind as it is (`danceAt`): on one
+// leg, the right knee up; the foot down wide, the hair whipped; down into a wide squat, the top thrown right
+// and then left (铁山靠), the right strap slipping off its shoulder; up straight, the hair whipped again; down and right once more; and a hop back up
+// onto one leg. Drawn on a grid of 120, set in the square. The apps show it typed out in a console's
+// characters (markAscii.ts types these shapes); drawn, small (under SWAY_FINE_FROM px) it is its shapes
+// alone, and from there up with what is fine in it: the seams, the folds, the strands of hair, the ball's lines.
 
 /** A grid unit in the square; (67.75, 65) of the grid is the square's middle. */
 export const SWAY_UNIT = 8.8
@@ -787,9 +787,45 @@ const swayX = (x: number) => SWAY_OX + x * SWAY_UNIT
 const swayY = (y: number) => SWAY_OY + y * SWAY_UNIT
 type SwayPoint = readonly [number, number]
 type SwayLine = readonly [SwayPoint, SwayPoint]
-/** A path written on the grid (its numbers in pairs: an x, then a y), in the square. */
+/**
+ * The figure is worked out on the grid with a big head, a broad top and short legs, and drawn as the
+ * dancer is: the head made `SWAY_HEAD.k` as big about the foot of the hair (`swayHead`); above the waist
+ * all of it `top` as tall about the top of the hair (`crown`, drawn at `to`) and `slim` as wide; below it
+ * the legs drawn out to reach the floor, as narrow at the waist as the top and as wide as worked out at the
+ * floor. So it can stand in an A and squat as the clip does.
+ */
+export const SWAY_LEGS = { top: 0.84, slim: 0.6, crown: 24, to: 12, waist: 85, floor: 115 } as const
+const SWAY_WAIST_TO = SWAY_LEGS.to + (SWAY_LEGS.waist - SWAY_LEGS.crown) * SWAY_LEGS.top
+/** Where a point worked out on the grid is drawn (on the grid). */
+function swayWarp(x: number, y: number): SwayPoint {
+  'worklet'
+  const L = SWAY_LEGS
+  if (y <= L.waist) return [60 + (x - 60) * L.slim, L.to + (y - L.crown) * L.top]
+  const t = Math.min(1, (y - L.waist) / (L.floor - L.waist))
+  const k = L.slim + (1 - L.slim) * t
+  return [60 + (x - 60) * k, SWAY_WAIST_TO + ((y - L.waist) * (L.floor - SWAY_WAIST_TO)) / (L.floor - L.waist)]
+}
+/** The head, worked out big: drawn `k` as big about `at`, the foot of the hair, so it sits on the neck. */
+export const SWAY_HEAD = { k: 0.68, at: [60, 44] } as const
+/** Where a point of the head worked out on the grid is (on the grid, before `swayWarp`). */
+function swayHead(x: number, y: number): SwayPoint {
+  'worklet'
+  const H = SWAY_HEAD
+  return [H.at[0] + (x - H.at[0]) * H.k, H.at[1] + (y - H.at[1]) * H.k]
+}
+/** A grid point, drawn, in the square. */
+function swaySquare(x: number, y: number): SwayPoint {
+  'worklet'
+  const q = swayWarp(x, y)
+  return [SWAY_OX + q[0] * SWAY_UNIT, SWAY_OY + q[1] * SWAY_UNIT]
+}
+/** A path of the head written on the grid (its numbers in pairs: an x, then a y), drawn in the square. */
 const swayPath = (d: string) =>
-  d.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => `${f1(swayX(Number(x)))},${f1(swayY(Number(y)))}`)
+  d.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => {
+    const h = swayHead(Number(x), Number(y))
+    const q = swaySquare(h[0], h[1])
+    return `${f1(q[0])},${f1(q[1])}`
+  })
 
 /** From this size (px) it is drawn with what is fine in it. */
 export const SWAY_FINE_FROM = 40
@@ -806,9 +842,12 @@ export const SWAY_HAIR_SHINE = swayPath(
   'M41.5,24.5 C43.5,18.5 48.5,15.6 54,16.2 M78.5,24.5 C76.5,18.5 71.5,15.6 66,16.2',
 )
 /** Where the top's and the trousers' colours go from their first to their second: from this height to that. */
-export const SWAY_SHADES = { top: [swayY(43), swayY(88)], pants: [swayY(85), swayY(111)] } as const
+export const SWAY_SHADES = {
+  top: [swaySquare(60, 43)[1], swaySquare(60, 88)[1]],
+  pants: [swaySquare(60, 85)[1], swaySquare(60, 111)[1]],
+} as const
 /** What the hair swings from: the crown. */
-export const SWAY_CROWN: SwayPoint = [swayX(60), swayY(22)]
+export const SWAY_CROWN: SwayPoint = swaySquare(...swayHead(60, 22))
 /** Fine: the figure's own shadow on the floor. */
 export const SWAY_FLOOR = {
   cx: swayX(60),
@@ -817,8 +856,8 @@ export const SWAY_FLOOR = {
   ry: 1.8 * SWAY_UNIT,
   opacity: 0.1,
 } as const
-/** The ball: where it is, its radius, the floor under it and how high it comes back up. */
-export const SWAY_BALL = { cx: swayX(106), r: 7 * SWAY_UNIT, floor: swayY(114.5), rise: 14 * SWAY_UNIT } as const
+/** The ball: where it is (out past the right foot at its widest), its radius, the floor under it and how high it would bounce. */
+export const SWAY_BALL = { cx: swayX(112), r: 7 * SWAY_UNIT, floor: swayY(114.5), rise: 14 * SWAY_UNIT } as const
 /** Fine: the ball's lines, drawn about (0, 0); they turn with it. */
 export const SWAY_BALL_LINES = (() => {
   const r = SWAY_BALL.r
@@ -832,10 +871,10 @@ export const SWAY_BALL_LINES = (() => {
 export const SWAY_SHADOW = { cy: swayY(115.2), rx: 7 * SWAY_UNIT, ry: 1.6 * SWAY_UNIT, opacity: 0.2 } as const
 /** How wide things are drawn: the arms, the shoes, the round edge of the top, a hand's and the button's radius, the fine lines. */
 export const SWAY_WIDTHS = {
-  arm: 9 * SWAY_UNIT,
+  arm: 7 * SWAY_UNIT,
   shoe: 5 * SWAY_UNIT,
-  edge: 6 * SWAY_UNIT,
-  hand: 3.3 * SWAY_UNIT,
+  edge: 5 * SWAY_UNIT,
+  hand: 2.8 * SWAY_UNIT,
   button: 2.1 * SWAY_UNIT,
   patch: 1.6 * SWAY_UNIT,
   line: 0.9 * SWAY_UNIT,
@@ -847,18 +886,14 @@ export const SWAY_WIDTHS = {
 const SWAY_STRAP = 5.5
 const SWAY_STRAP_MOST = 1.9
 
-/** How long one sway takes (ms): there and back, the ball landing twice and turning once round. */
-export const SWAY_TIMING = { sway: 800 } as const
-/** The cycle in even steps, the holds' ends on them: what a renderer with no clock of its own is given (`swayFilm`). */
-export const SWAY_STEPS = 24
+/** How long the dance takes (ms), as the GIF it is drawn from. */
+export const SWAY_TIMING = { dance: 2080 } as const
 /**
- * The sway (grid units, degrees): how long each side is held (of the cycle) and how far behind the hair
- * is; how far the chest goes across, a shoulder up, the hips the other way, the knees down; the hair's swing;
- * a step: how far the foot comes off the floor and in under the knee, the knee out, the shin's lean.
+ * The sway (grid units, degrees), what `swayFrame` takes for `s` and `step`: how far the chest goes across,
+ * a shoulder up, the hips the other way, the knees down; the hair's swing; a step: how far the foot comes
+ * off the floor and in under the knee, the knee out, the shin's lean.
  */
 export const SWAY = {
-  hold: 1 / SWAY_STEPS,
-  lag: 0.1,
   chest: 2,
   up: 5,
   hips: 2,
@@ -870,33 +905,74 @@ export const SWAY = {
   lean: 8,
 } as const
 
-/** The sway at `p` (0..1): -1 the left shoulder up, 1 the right, held at each, eased between. */
-export function swayAt(p: number): number {
-  'worklet'
-  const q = p < 0.5 ? p : 1 - p
-  return 2 * ease(Math.min(1, Math.max(0, (q - SWAY.hold) / (0.5 - 2 * SWAY.hold)))) - 1
-}
-
 /**
- * The step at `p` (0..1): which foot is off the floor and how far (0..1 of `SWAY.step`), below zero the
- * left and above it the right. The foot of the side they are going over to, up between the beats and down on each.
+ * What else the figure does dancing (grid units): how far it goes down at the deepest squat, how much wider
+ * the feet go and how far the knees bow out. Standing wide, the crotch goes up this much for each unit the
+ * feet go apart, so the legs stand as an A.
  */
-export function stepAt(p: number): number {
-  'worklet'
-  const s = swayAt(p)
-  return (p % 1 < 0.5 ? -1 : 1) * (1 - s * s)
-}
+export const DANCE_SQUAT = { drop: 8, spread: 4, knee: 8 } as const
+export const DANCE_WIDE = { fork: 0.6 } as const
+/** The trouser legs (the shoes with them) are this much as wide as worked out, so wide apart they read as legs, not a skirt. */
+export const SWAY_SLIM = 0.58
+/**
+ * A knee drawn up (the clip's one-legged pose from behind): the thigh goes forward, so what shows is the
+ * knee out to the side and the shin across, the hem up and in to the other leg: how far in and up the hem
+ * goes, how far the shin turns (degrees, near across), how far the knee goes out and how low it sits.
+ */
+export const DANCE_KNEE = { in: 6, up: 19, lean: -62, out: 9, low: 2 } as const
+/** The arms folded, the hands in front of the chest (hidden by the back): the elbow out by the side, the wrist in behind the top. */
+export const DANCE_FOLD = { elbow: [7.5, 15], wrist: [-14, 17] } as const
 
-/** A ball at `p` (0..1) of its bounce, as it falls and comes back: 1 at the top, 0 on the floor (at a half). */
-export function bounceAt(p: number): number {
-  'worklet'
-  const q = p < 0.5 ? 2 * p : 2 * (1 - p)
-  return 1 - q * q
+/** What the figure does besides its sway (`swayFrame`), all zero standing. */
+export interface SwayMore {
+  /** Knees bent wide, the body down (0..1 of `DANCE_SQUAT`). */
+  squat: number
+  /** The feet further apart, the legs straight (grid units). */
+  wide: number
+  /** The top bent forward from the waist, so from behind its shoulders come down (grid units). */
+  bow: number
+  /** All of it off the floor (grid units). */
+  lift: number
+  /** The top tilted from the waist (degrees, to the right above zero). */
+  lean: number
+  /** A knee drawn up, the foot tucked in to the other leg (below zero the left, above it the right; 0..1). */
+  knee: number
+  /** The arms folded, the hands in front of the chest (0..1). */
+  fold: number
+  /** The hair swung further, flung up as it goes (degrees). */
+  whip: number
+  /** The right strap slipped off its shoulder: out onto the arm, then hanging down to the hip (0..1). */
+  slip: number
+  /** How far behind the top's lean what hangs off it is (degrees): the head, the hair, a slipped strap. */
+  trail: number
 }
+const SWAY_STILL: SwayMore = {
+  squat: 0,
+  wide: 0,
+  bow: 0,
+  lift: 0,
+  lean: 0,
+  knee: 0,
+  fold: 0,
+  whip: 0,
+  slip: 0,
+  trail: 0,
+}
+/**
+ * What comes after the top as it leans (`SwayMore.trail`): how many frames of the dance behind it, and how
+ * far each part goes for each degree it is behind: the head (about the neck), the hair, a slipped strap.
+ */
+export const DANCE_FOLLOW = { lag: 2.5, head: 0.7, hair: 1.4, strap: 1.2 } as const
+/**
+ * A slipped strap: past the shoulder its end goes out over the arm (this far out and down from the
+ * shoulder's corner) and comes to hang at the hip (this far in and up from the waist's corner).
+ */
+const SWAY_SLIP = { arm: [11, 4], hip: [-6, -2] } as const
 
 function swayPt(q: SwayPoint): string {
   'worklet'
-  return `${(SWAY_OX + q[0] * SWAY_UNIT).toFixed(1)},${(SWAY_OY + q[1] * SWAY_UNIT).toFixed(1)}`
+  const at = swaySquare(q[0], q[1])
+  return `${at[0].toFixed(1)},${at[1].toFixed(1)}`
 }
 function swayShape(points: SwayPoint[]): string {
   'worklet'
@@ -915,16 +991,17 @@ function swayLine(a: SwayPoint, b: SwayPoint): string {
 /**
  * A leg below the knee, `side` -1 the left and 1 the right, its foot `a` (0..1) of a step off the floor:
  * where something is `along` the shin from the hem's middle (down it) and `across` (outwards). Stepping,
- * the foot comes up and in, the shin leaning out to the knee.
+ * the foot comes up and in, the shin leaning out to the knee. Its feet `spread` further apart, the whole of
+ * it `lift` off the floor; its knee drawn up (`n`, 0..1) the foot comes up and in to the other leg.
  */
-function swayShin(side: number, a: number, along: number, across: number): SwayPoint {
+function swayShin(side: number, a: number, along: number, across: number, spread = 0, lift = 0, n = 0): SwayPoint {
   'worklet'
-  const lean = (SWAY.lean * a * Math.PI) / 180
+  const lean = ((SWAY.lean * a - DANCE_KNEE.lean * n) * Math.PI) / 180
   const sin = Math.sin(lean)
   const cos = Math.cos(lean)
   return [
-    60 + side * (22 - SWAY.tuck * a) - side * sin * along + side * cos * across,
-    110.5 - SWAY.step * a + cos * along + sin * across,
+    60 + side * (22 + spread - SWAY.tuck * a - DANCE_KNEE.in * n) - side * sin * along + side * cos * across,
+    110.5 - SWAY.step * a - DANCE_KNEE.up * n - lift + cos * along + sin * across,
   ]
 }
 /** The line a→b moved `by` to its right, as one goes along it. */
@@ -975,7 +1052,7 @@ export interface SwayPose {
   folds: string
   /** Fine: the button the Y ends at, on the waistband. */
   button: { cx: number; cy: number }
-  /** The arms, each a line (drawn `SWAY_WIDTHS.arm` wide, round ended), a hand out of each sleeve. */
+  /** The arms, each two lines bent at the elbow (drawn `SWAY_WIDTHS.arm` wide, round ended and joined), a hand out of each sleeve. */
   armL: string
   armR: string
   handL: { cx: number; cy: number }
@@ -995,20 +1072,64 @@ export interface SwayPose {
   shadow: { rx: number; opacity: number }
 }
 
+/** Twice the area a shape closes, its sign the way it goes round. */
+function swayArea(points: SwayPoint[]): number {
+  'worklet'
+  let a = 0
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]
+    const q = points[(i + 1) % points.length]
+    a += p[0] * q[1] - q[0] * p[1]
+  }
+  return a
+}
+
+/** `q` turned `deg` degrees about `o` (clockwise on the screen above zero). */
+function swayTurn(q: SwayPoint, o: SwayPoint, deg: number): SwayPoint {
+  'worklet'
+  if (deg === 0) return q
+  const a = (deg * Math.PI) / 180
+  const c = Math.cos(a)
+  const n = Math.sin(a)
+  const dx = q[0] - o[0]
+  const dy = q[1] - o[1]
+  return [o[0] + dx * c - dy * n, o[1] + dx * n + dy * c]
+}
+
 /**
  * The figure with its sway at `s` (-1..1), the hair's at `behind`, the ball `up` (0 on the floor, 1 at
- * its top) and turned `turn` degrees, its strap as thick as line weight `m` asks; a foot `step` off the
- * floor (0..1 of a step; below zero the left, above it the right).
+ * its top) and turned `turn` degrees, its strap as thick as line weight `m` asks; a foot
+ * `step` off the floor (0..1 of a step; below zero the left, above it the right); whatever else it is
+ * doing dancing in `more`. When `fine` is false, fine-only detail paths (`patch`, `folds`, `band`,
+ * `seams`, `soles`, `cuffs`) are skipped and returned as empty strings.
  */
-export function swayFrame(s: number, behind: number, up: number, m: number, turn = 0, step = 0): SwayPose {
+export function swayFrame(
+  s: number,
+  behind: number,
+  up: number,
+  m: number,
+  turn = 0,
+  step = 0,
+  fine = true,
+  more: SwayMore = SWAY_STILL,
+): SwayPose {
   'worklet'
   const dip = SWAY.dip * s * s
   const chest = SWAY.chest * s
   const hips = -SWAY.hips * s
-  const tl: SwayPoint = [33 + chest, 48 + dip + SWAY.up * s]
-  const tr: SwayPoint = [87 + chest, 48 + dip - SWAY.up * s]
-  const br: SwayPoint = [80 + hips, 84 + dip]
-  const bl: SwayPoint = [40 + hips, 84 + dip]
+  const lift = more.lift
+  // How far the body is down: by its sway, its squat, its feet apart, less what it is off the floor.
+  const squat = DANCE_SQUAT.drop * more.squat + 0.25 * more.wide
+  const drop = dip + squat - lift
+  const spread = DANCE_SQUAT.spread * more.squat + more.wide
+  // The top leans from the middle of its waist, its shoulders down as far as it bows.
+  const pivot: SwayPoint = [60 + hips, 84 + drop]
+  const lean = more.lean
+  const bow = more.bow
+  const tl = swayTurn([33 + chest, 48 + drop + bow + SWAY.up * s], pivot, lean)
+  const tr = swayTurn([87 + chest, 48 + drop + bow - SWAY.up * s], pivot, lean)
+  const br: SwayPoint = [80 + hips + spread * 0.2, 84 + drop]
+  const bl: SwayPoint = [40 + hips - spread * 0.2, 84 + drop]
   // The shoulders slope from the neck: the top's upper edge bends up at its middle.
   const nape = swayBeside(tl, tr, -2.6)
   const collar = swayBetween(nape[0], nape[1], 0.5)
@@ -1027,130 +1148,318 @@ export function swayFrame(s: number, behind: number, up: number, m: number, turn
   const end = swayBetween(bl, br, 0.5)
   const spine = swayAlong(tl, collar, tr, 0.5)[0]
   const join = swayBetween(spine, end, 0.46)
+  // Slipped, the right strap's end goes off the shoulder out over the arm, then down to hang at the hip,
+  // swinging behind as the top leans; once off the shoulder its end is cut square.
+  const slip = more.slip
+  const overArm: SwayPoint = [tr[0] + SWAY_SLIP.arm[0], tr[1] + SWAY_SLIP.arm[1]]
+  const atHip: SwayPoint = [br[0] + SWAY_SLIP.hip[0], br[1] + SWAY_SLIP.hip[1]]
+  const topR =
+    slip > 0
+      ? swayTurn(swayAlong(overR[0], overArm, atHip, slip)[0], join, DANCE_FOLLOW.strap * more.trail * slip)
+      : overR[0]
   const lOut = swayBeside(overL[0], join, w)
   const lIn = swayBeside(overL[0], join, -w)
-  const rOut = swayBeside(overR[0], join, -w)
-  const rIn = swayBeside(overR[0], join, w)
+  const rOut = swayBeside(topR, join, -w)
+  const rIn = swayBeside(topR, join, w)
   const stemL = swayBeside(join, end, w)
   const stemR = swayBeside(join, end, -w)
-  const strap = swayShape([
+  // The right strap's end: the shoulder's edge on it, turning to square across it as it slips off.
+  const square = Math.min(1, slip * 4)
+  const ax = topR[0] - join[0]
+  const ay = topR[1] - join[1]
+  const al = Math.sqrt(ax * ax + ay * ay)
+  const ex = cutR[1][0] - cutR[0][0]
+  const ey = cutR[1][1] - cutR[0][1]
+  const el = Math.sqrt(ex * ex + ey * ey)
+  // Across the strap, the way the shoulder's edge goes.
+  const flip = ex * -ay + ey * ax < 0 ? -1 : 1
+  const cx = (ex / el) * (1 - square) + ((flip * -ay) / al) * square
+  const cy = (ey / el) * (1 - square) + ((flip * ax) / al) * square
+  // Through the shoulder's edge (the strap's end set in from it as on the shoulder), then through its end.
+  const cutX = topR[0] + (cutR[0][0] - overR[0][0]) * (1 - square)
+  const cutY = topR[1] + (cutR[0][1] - overR[0][1]) * (1 - square)
+  const cutEnd: SwayLine = [
+    [cutX, cutY],
+    [cutX + cx, cutY + cy],
+  ]
+  // Square across the strap where it meets the others.
+  const atJoin: SwayLine = [join, [join[0] - ay, join[1] + ax]]
+  // The left strap and the stem, one shape; the right strap its own, over them, wound the same way.
+  const left: SwayPoint[] = [
     swayCross(lOut, cutL),
     swayCross(lIn, cutL),
-    swayCross(lIn, rIn),
-    swayCross(rIn, cutR),
-    swayCross(rOut, cutR),
-    swayCross(rOut, stemR),
+    swayCross(lIn, stemR),
     swayCross(stemR, waist),
     swayCross(stemL, waist),
     swayCross(lOut, stemL),
-  ])
-  // The leather: a shield over the join, its point down the stem.
-  const k = w * 1.05
-  const len = Math.sqrt((end[0] - join[0]) ** 2 + (end[1] - join[1]) ** 2)
-  const ux = (end[0] - join[0]) / len
-  const uy = (end[1] - join[1]) / len
-  const patch = swayShape([
-    [join[0] + uy * k - ux * k * 0.8, join[1] - ux * k - uy * k * 0.8],
-    [join[0] - uy * k - ux * k * 0.8, join[1] + ux * k - uy * k * 0.8],
-    [join[0] + ux * k * 1.5, join[1] + uy * k * 1.5],
-  ])
-  // Tucked in: a crease each side, running into the waist.
-  const folds =
-    `M${swayPt([bl[0] + 2.5, bl[1] - 13])} Q${swayPt([bl[0] + 4, bl[1] - 7])} ${swayPt([bl[0] + 7.5, bl[1] - 2.5])} ` +
-    `M${swayPt([br[0] - 2.5, br[1] - 13])} Q${swayPt([br[0] - 4, br[1] - 7])} ${swayPt([br[0] - 7.5, br[1] - 2.5])}`
-  // An arm from the shoulder to the wrist, the hand a little past it.
+  ]
+  const right: SwayPoint[] = [
+    swayCross(rIn, cutEnd),
+    swayCross(rOut, cutEnd),
+    swayCross(rOut, atJoin),
+    swayCross(rIn, atJoin),
+  ]
+  if (swayArea(left) * swayArea(right) < 0) right.reverse()
+  const strap = `${swayShape(left)} ${swayShape(right)}`
+  let patch = ''
+  let folds = ''
+  if (fine) {
+    // The leather: a shield over the join, its point down the stem.
+    const k = w * 1.05
+    const len = Math.sqrt((end[0] - join[0]) ** 2 + (end[1] - join[1]) ** 2)
+    const ux = (end[0] - join[0]) / len
+    const uy = (end[1] - join[1]) / len
+    patch = swayShape([
+      [join[0] + uy * k - ux * k * 0.8, join[1] - ux * k - uy * k * 0.8],
+      [join[0] - uy * k - ux * k * 0.8, join[1] + ux * k - uy * k * 0.8],
+      [join[0] + ux * k * 1.5, join[1] + uy * k * 1.5],
+    ])
+    // Tucked in: a crease each side, running into the waist.
+    folds =
+      `M${swayPt([bl[0] + 2.5, bl[1] - 13])} Q${swayPt([bl[0] + 4, bl[1] - 7])} ${swayPt([bl[0] + 7.5, bl[1] - 2.5])} ` +
+      `M${swayPt([br[0] - 2.5, br[1] - 13])} Q${swayPt([br[0] - 4, br[1] - 7])} ${swayPt([br[0] - 7.5, br[1] - 2.5])}`
+  }
+  // An arm from the shoulder to the wrist, the hand a little past it; hanging, the wrist rides with the
+  // shoulder a little less than all the way. Folded, the elbow comes out by the side and the forearm goes
+  // in front, the hand behind the top; each arm is two lines, from the shoulder to the elbow and on to the
+  // wrist (hanging, the elbow halfway).
   const fromL: SwayPoint = [tl[0] - 0.5, tl[1] + 5]
   const fromR: SwayPoint = [tr[0] + 0.5, tr[1] + 5]
-  const wristL: SwayPoint = [27 + chest * 0.5, 80 + dip + SWAY.up * s * 0.7]
-  const wristR: SwayPoint = [97 + chest * 0.5, 78 + dip - SWAY.up * s * 0.7]
-  const reachL = 1 + 3.4 / Math.sqrt((wristL[0] - fromL[0]) ** 2 + (wristL[1] - fromL[1]) ** 2)
-  const reachR = 1 + 3.4 / Math.sqrt((wristR[0] - fromR[0]) ** 2 + (wristR[1] - fromR[1]) ** 2)
-  const handL = swayBetween(fromL, wristL, reachL)
-  const handR = swayBetween(fromR, wristR, reachR)
+  const hangL: SwayPoint = [fromL[0] - 5.5 - chest * 0.5, fromL[1] + 27 - SWAY.up * s * 0.3]
+  const hangR: SwayPoint = [fromR[0] + 9.5 - chest * 0.5, fromR[1] + 25 + SWAY.up * s * 0.3]
+  const fold = more.fold
+  const elbowL = swayBetween(
+    swayBetween(fromL, hangL, 0.5),
+    [fromL[0] - DANCE_FOLD.elbow[0], fromL[1] + DANCE_FOLD.elbow[1]],
+    fold,
+  )
+  const elbowR = swayBetween(
+    swayBetween(fromR, hangR, 0.5),
+    [fromR[0] + DANCE_FOLD.elbow[0], fromR[1] + DANCE_FOLD.elbow[1]],
+    fold,
+  )
+  const wristL = swayBetween(hangL, [fromL[0] - DANCE_FOLD.wrist[0], fromL[1] + DANCE_FOLD.wrist[1]], fold)
+  const wristR = swayBetween(hangR, [fromR[0] + DANCE_FOLD.wrist[0], fromR[1] + DANCE_FOLD.wrist[1]], fold)
+  const reachL = 1 + 3.4 / Math.sqrt((wristL[0] - elbowL[0]) ** 2 + (wristL[1] - elbowL[1]) ** 2)
+  const reachR = 1 + 3.4 / Math.sqrt((wristR[0] - elbowR[0]) ** 2 + (wristR[1] - elbowR[1]) ** 2)
+  const handL = swayBetween(elbowL, wristL, reachL)
+  const handR = swayBetween(elbowR, wristR, reachR)
   // The trousers hang from the hips to their hems, which stay on the shoes: a foot off the floor takes
-  // its hem up with it, the knee above it going out.
+  // its hem up with it, the knee above it going out. Squatting, the knees go out and the feet apart;
+  // kicked, a leg swings out to its side.
   const stepL = Math.max(0, -step)
   const stepR = Math.max(0, step)
+  const bowed = DANCE_SQUAT.knee * more.squat
+  const upL = Math.max(0, -more.knee)
+  const upR = Math.max(0, more.knee)
   const kneeL = SWAY.knee * stepL
   const kneeR = SWAY.knee * stepR
-  const wl: SwayPoint = [36 + hips, 85 + dip]
-  const wr: SwayPoint = [84 + hips, 85 + dip]
-  const fork: SwayPoint = [60 + hips * 0.55, 97.5 + dip * 0.5]
-  const inL = swayShin(-1, stepL, 0, -12.5)
-  const inR = swayShin(1, stepR, 0, -12.5)
+  // How far each leg's outer side bows out past the straight line from the hip to the hem.
+  const outL = 2.25 + kneeL + bowed + DANCE_KNEE.out * upL
+  const outR = 2.25 + kneeR + bowed + DANCE_KNEE.out * upR
+  const shinL = (along: number, across: number) => swayShin(-1, stepL, along, across * SWAY_SLIM, spread, lift, upL)
+  const shinR = (along: number, across: number) => swayShin(1, stepR, along, across * SWAY_SLIM, spread, lift, upR)
+  const wl: SwayPoint = [36 + hips - spread * 0.2, 85 + drop]
+  const wr: SwayPoint = [84 + hips + spread * 0.2, 85 + drop]
+  const fork: SwayPoint = [60 + hips * 0.55, 97.5 + dip * 0.5 + squat * 0.5 - DANCE_WIDE.fork * more.wide - lift]
+  const knees = 97 + dip * 0.5 + squat * 0.6 - lift
+  const inL = shinL(0, -12.5)
+  const inR = shinR(0, -12.5)
+  const hemOutL = shinL(0, 12.5)
+  const hemOutR = shinR(0, 12.5)
   const pants =
     `M${swayPt(wl)} L${swayPt(wr)} ` +
-    `Q${swayPt([91.5 + hips * 0.4 + kneeR, 97 + dip * 0.5 - kneeR])} ${swayPt(swayShin(1, stepR, 0, 12.5))} ` +
-    `L${swayPt(inR)} Q${swayPt([(fork[0] + inR[0]) / 2 + kneeR, (fork[1] + inR[1]) / 2])} ${swayPt(fork)} ` +
-    `Q${swayPt([(fork[0] + inL[0]) / 2 - kneeL, (fork[1] + inL[1]) / 2])} ${swayPt(inL)} ` +
-    `L${swayPt(swayShin(-1, stepL, 0, 12.5))} ` +
-    `Q${swayPt([28.5 + hips * 0.4 - kneeL, 97 + dip * 0.5 - kneeL])} ${swayPt(wl)} Z`
-  const band = swayShape([wl, wr, [wr[0] + 1.3, wr[1] + 3.2], [wl[0] - 1.3, wl[1] + 3.2]])
-  const creaseL: SwayPoint = [46.5 + hips * 0.8, 92 + dip]
-  const creaseR: SwayPoint = [73.5 + hips * 0.8, 92 + dip]
-  const hemL = swayShin(-1, stepL, -3.5, -0.5)
-  const hemR = swayShin(1, stepR, -3.5, -0.5)
-  const seams =
-    `M${swayPt([60 + hips, 88.2 + dip])} L${swayPt(fork)} ` +
-    `M${swayPt(creaseL)} Q${swayPt([(creaseL[0] + hemL[0]) / 2 - kneeL * 0.3, (creaseL[1] + hemL[1]) / 2])} ${swayPt(hemL)} ` +
-    `M${swayPt(creaseR)} Q${swayPt([(creaseR[0] + hemR[0]) / 2 + kneeR * 0.3, (creaseR[1] + hemR[1]) / 2])} ${swayPt(hemR)}`
+    `Q${swayPt([(wr[0] + hemOutR[0]) / 2 + outR, knees - kneeR + DANCE_KNEE.low * upR])} ${swayPt(hemOutR)} ` +
+    `L${swayPt(inR)} Q${swayPt([(fork[0] + inR[0]) / 2 + kneeR + bowed, (fork[1] + inR[1]) / 2])} ${swayPt(fork)} ` +
+    `Q${swayPt([(fork[0] + inL[0]) / 2 - kneeL - bowed, (fork[1] + inL[1]) / 2])} ${swayPt(inL)} ` +
+    `L${swayPt(hemOutL)} ` +
+    `Q${swayPt([(wl[0] + hemOutL[0]) / 2 - outL, knees - kneeL + DANCE_KNEE.low * upL])} ${swayPt(wl)} Z`
+  let band = ''
+  let seams = ''
+  if (fine) {
+    band = swayShape([wl, wr, [wr[0] + 1.3, wr[1] + 3.2], [wl[0] - 1.3, wl[1] + 3.2]])
+    const creaseL: SwayPoint = [46.5 + hips * 0.8 - spread * 0.3, 92 + drop]
+    const creaseR: SwayPoint = [73.5 + hips * 0.8 + spread * 0.3, 92 + drop]
+    const hemL = shinL(-3.5, -0.5)
+    const hemR = shinR(-3.5, -0.5)
+    seams =
+      `M${swayPt([60 + hips, 88.2 + drop])} L${swayPt(fork)} ` +
+      `M${swayPt(creaseL)} Q${swayPt([(creaseL[0] + hemL[0]) / 2 - kneeL * 0.3 - bowed * 0.5, (creaseL[1] + hemL[1]) / 2])} ${swayPt(hemL)} ` +
+      `M${swayPt(creaseR)} Q${swayPt([(creaseR[0] + hemR[0]) / 2 + kneeR * 0.3 + bowed * 0.5, (creaseR[1] + hemR[1]) / 2])} ${swayPt(hemR)}`
+  }
   // Each leg's own line across it: `along` its shin from the hem, from `inner` to `outer` across.
   const across = (along: number, inner: number, outer: number) =>
-    `${swayLine(swayShin(-1, stepL, along, inner), swayShin(-1, stepL, along, outer))} ` +
-    swayLine(swayShin(1, stepR, along, inner), swayShin(1, stepR, along, outer))
-  // Pressed flat as it lands: a little wider, a little lower.
+    `${swayLine(shinL(along, inner), shinL(along, outer))} ` + swayLine(shinR(along, inner), shinR(along, outer))
+  // The head goes with the top: the hair's crown and the neck's top, behind by the hair's sway, leaning with
+  // it; whipped, the hair is flung up a little as it swings.
+  const headX = SWAY.chest * behind
+  const headY = drop - dip + bow
+  // Trailing the top, the head turns about the neck's foot, after it.
+  const nod = DANCE_FOLLOW.head * more.trail
+  const top = swayHead(60, 22)
+  const crown = swayTurn(
+    swayTurn([top[0] + headX, top[1] + SWAY.dip * behind * behind + headY], pivot, lean),
+    collar,
+    nod,
+  )
+  const napeY = swayHead(60, 38)[1] + headY
+  const napeL = swayTurn(swayTurn([56 + headX, napeY], pivot, lean), collar, nod)
+  const napeR = swayTurn(swayTurn([64 + headX, napeY], pivot, lean), collar, nod)
+  const flung = DANCE_WHIP_FLING * Math.abs(more.whip)
+  // The ball, on the floor at `up` 0, pressed flat as it lands: a little wider, a little lower.
   const flat = 1 - Math.min(1, up / 0.12)
   const ry = SWAY_BALL.r * (1 - 0.08 * flat)
+  const buttonAt = swaySquare(end[0], end[1] + 1.7)
+  const handLAt = swaySquare(handL[0], handL[1])
+  const handRAt = swaySquare(handR[0], handR[1])
+  const crownAt = swaySquare(crown[0], crown[1] - flung)
   return {
-    neck: swayShape([
-      [55.5 + SWAY.chest * behind, 36],
-      [64.5 + SWAY.chest * behind, 36],
-      [collar[0] + 5, collar[1] + 3],
-      [collar[0] - 5, collar[1] + 3],
-    ]),
+    neck: swayShape([napeL, napeR, [collar[0] + 5, collar[1] + 3], [collar[0] - 5, collar[1] + 3]]),
     torso,
     strap,
     patch,
     folds,
-    button: { cx: SWAY_OX + end[0] * SWAY_UNIT, cy: SWAY_OY + (end[1] + 1.7) * SWAY_UNIT },
-    armL: `M${swayPt(fromL)} L${swayPt(wristL)}`,
-    armR: `M${swayPt(fromR)} L${swayPt(wristR)}`,
-    handL: { cx: SWAY_OX + handL[0] * SWAY_UNIT, cy: SWAY_OY + handL[1] * SWAY_UNIT },
-    handR: { cx: SWAY_OX + handR[0] * SWAY_UNIT, cy: SWAY_OY + handR[1] * SWAY_UNIT },
+    button: { cx: buttonAt[0], cy: buttonAt[1] },
+    armL: `M${swayPt(fromL)} L${swayPt(elbowL)} L${swayPt(wristL)}`,
+    armR: `M${swayPt(fromR)} L${swayPt(elbowR)} L${swayPt(wristR)}`,
+    handL: { cx: handLAt[0], cy: handLAt[1] },
+    handR: { cx: handRAt[0], cy: handRAt[1] },
     pants,
     shoes: across(1.5, -8.5, 7.5),
-    soles: across(3.3, -9, 8),
-    cuffs: across(-1.2, -13.2, 11.7),
+    soles: fine ? across(3.3, -9, 8) : '',
+    cuffs: fine ? across(-1.2, -13.2, 11.7) : '',
     band,
     seams,
     hair: {
-      x: SWAY.chest * behind * SWAY_UNIT,
-      y: SWAY.dip * behind * behind * SWAY_UNIT,
-      turn: -SWAY.hair * behind,
+      x: crownAt[0] - SWAY_CROWN[0],
+      y: crownAt[1] - SWAY_CROWN[1],
+      turn: -SWAY.hair * behind + lean + more.whip + DANCE_FOLLOW.hair * more.trail,
     },
-    ball: { cy: SWAY_BALL.floor - ry - SWAY_BALL.rise * up, rx: SWAY_BALL.r * (1 + 0.06 * flat), ry, turn },
-    shadow: { rx: SWAY_SHADOW.rx * (1 - 0.55 * up), opacity: SWAY_SHADOW.opacity * (1 - 0.7 * up) },
+    ball: {
+      cy: SWAY_BALL.floor - ry - SWAY_BALL.rise * up,
+      rx: SWAY_BALL.r * (1 + 0.06 * flat),
+      ry,
+      turn,
+    },
+    shadow: {
+      rx: SWAY_SHADOW.rx * (1 - 0.55 * up),
+      opacity: SWAY_SHADOW.opacity * (1 - 0.7 * up),
+    },
   }
 }
 
+/** Standing still: upright, the ball on the floor. */
+export const swayRest = (m: number, fine = true): SwayPose => swayFrame(0, 0, 0, m, 0, 0, fine)
+
+// ---- The dance ----
+// The green-screen loop from the trainee clip (偶像练习生, 2018): 2.08 s, `DANCE_FRAMES` frames of 40 ms,
+// seen from behind as the mark is, the arms folded in front all the way through:
+//   0–3    on the left leg, the right knee up and its foot tucked in behind the left knee (金鸡独立)
+//   3–7    the right foot down and out, landing wide
+//   7–12   wide, the legs straight, the hair whipped
+//   9–26   the right strap pulled out over the arm, caught on the shoulder's edge, then off it, hanging
+//   12–25  down into a deep wide squat, bent forward, the top thrown right, then left (铁山靠)
+//   25–36  up straight and wide again, the hair whipped again
+//   36–46  down once more, the top thrown right
+//   46–52  a hop off the left foot, the right knee coming up: on one leg again, the strap back on
+// Each move is a track of keys (frame, value, frame, value, …) from 0 to `DANCE_FRAMES`, eased between;
+// the frames are the GIF's own. The head, the hair and a slipped strap come after the top as it leans
+// (`DANCE_FOLLOW`). The ball waits on the floor.
+
+export const DANCE_FRAMES = 52
+/** How far the hair is flung up for each degree it is whipped (grid units). */
+const DANCE_WHIP_FLING = 0.05
+
 /**
- * The figure at `p` (0..1) of its sway: the hair `SWAY.lag` behind, the ball on the floor at each side,
- * turning once round, a foot coming down with it.
+ * A track ready to play: each key as (frame, value, slope), the slopes such that the value goes on through
+ * a key it passes rather than stopping there, never overshooting it, and comes to rest only where it turns
+ * or holds (monotone cubic); the loop going round, the first key's slope is the last's.
  */
-export function swayPose(p: number, m: number): SwayPose {
-  'worklet'
-  return swayFrame(swayAt(p), swayAt((p - SWAY.lag + 1) % 1), bounceAt((2 * p + 0.5) % 1), m, 360 * p, stepAt(p))
+function danceTrack(keys: readonly number[]): number[] {
+  const n = keys.length / 2
+  const slope: number[] = []
+  for (let i = 0; i + 1 < n; i++) slope.push((keys[2 * i + 3] - keys[2 * i + 1]) / (keys[2 * i + 2] - keys[2 * i]))
+  const out: number[] = []
+  for (let i = 0; i < n; i++) {
+    const a = i === 0 ? slope[n - 2] : slope[i - 1]
+    const b = i === n - 1 ? slope[0] : slope[i]
+    out.push(keys[2 * i], keys[2 * i + 1], a * b <= 0 ? 0 : (2 * a * b) / (a + b))
+  }
+  return out
 }
 
-/** Standing still: upright, the ball on the floor. */
-export const swayRest = (m: number): SwayPose => swayFrame(0, 0, 0, m)
+const DANCE_KNEE_KEYS = danceTrack([0, 1, 3, 1, 6.5, 0, 46, 0, 50, 1, 52, 1])
+const DANCE_WIDE_KEYS = danceTrack([0, 0, 3, 0, 6.5, 9, 45.5, 9, 49, 0, 52, 0])
+const DANCE_LIFT = danceTrack([0, 0, 46, 0, 48.5, 3, 51, 0, 52, 0])
+// Held down in the squat, the body comes up a little as the top is thrown from one side to the other.
+const DANCE_SQUAT_KEYS = danceTrack([
+  0, 0, 6.5, 0.2, 8.5, 0, 11, 0, 16.5, 1, 20.5, 0.9, 25, 1, 29.5, 0.1, 35.5, 0, 42.5, 1, 46, 0.8, 48.5, 0, 52, 0,
+])
+const DANCE_BOW = danceTrack([0, 0, 11, 0, 16.5, 5, 20.5, 4, 25, 5, 29.5, 0, 36, 0, 42.5, 5, 46, 4, 48.5, 0, 52, 0])
+const DANCE_LEAN = danceTrack([
+  0, 0, 9, 0, 15, 14, 19, 16, 24, -14, 27.5, -5, 30, 0, 36, 0, 42.5, 15, 46, 13, 49, 5, 52, 0,
+])
+const DANCE_WHIP = danceTrack([0, 0, 7, 0, 8.5, -22, 10.5, 16, 12.5, 0, 31, 0, 32.5, -22, 34.5, 16, 36.5, 0, 52, 0])
+// The right strap: pulled out over the arm as the hair is whipped, caught on the shoulder's edge, off it
+// with the squat's first throw and hanging by the next; back on with the hop.
+const DANCE_SLIP = danceTrack([0, 0, 9, 0, 12.5, 0.42, 15, 0.38, 19, 0.5, 22, 0.72, 26, 1, 47.5, 1, 51, 0, 52, 0])
 
-/** The sway as `SWAY_STEPS` + 1 poses: the last the first again, but for the ball, turned once round. */
-export const swayFilm = (m: number): SwayPose[] =>
-  Array.from({ length: SWAY_STEPS + 1 }, (_, i) => {
-    const pose = swayPose((i % SWAY_STEPS) / SWAY_STEPS, m)
-    return i === SWAY_STEPS ? { ...pose, ball: { ...pose.ball, turn: 360 } } : pose
-  })
+/** A track's value at frame `f` (0..`DANCE_FRAMES`): a cubic from each key to the next, by their slopes. */
+function danceKey(track: readonly number[], f: number): number {
+  'worklet'
+  for (let i = 0; i + 5 < track.length; i += 3) {
+    if (f <= track[i + 3]) {
+      const h = track[i + 3] - track[i]
+      const t = (f - track[i]) / h
+      const t2 = t * t
+      const t3 = t2 * t
+      return (
+        (2 * t3 - 3 * t2 + 1) * track[i + 1] +
+        (t3 - 2 * t2 + t) * h * track[i + 2] +
+        (3 * t2 - 2 * t3) * track[i + 4] +
+        (t3 - t2) * h * track[i + 5]
+      )
+    }
+  }
+  return track[track.length - 2]
+}
+
+/** What the figure does at `p` (0..1) of the dance: what `swayFrame` takes besides its sway, all of which is still. */
+export function danceAt(p: number): SwayMore {
+  'worklet'
+  const f = (((p % 1) + 1) % 1) * DANCE_FRAMES
+  const lean = danceKey(DANCE_LEAN, f)
+  const before = danceKey(DANCE_LEAN, (f - DANCE_FOLLOW.lag + DANCE_FRAMES) % DANCE_FRAMES)
+  return {
+    squat: danceKey(DANCE_SQUAT_KEYS, f),
+    wide: danceKey(DANCE_WIDE_KEYS, f),
+    bow: danceKey(DANCE_BOW, f),
+    lift: danceKey(DANCE_LIFT, f),
+    lean,
+    knee: danceKey(DANCE_KNEE_KEYS, f),
+    fold: 1,
+    whip: danceKey(DANCE_WHIP, f),
+    slip: Math.min(1, Math.max(0, danceKey(DANCE_SLIP, f))),
+    trail: before - lean,
+  }
+}
+
+/** The figure at `p` (0..1) of the dance. */
+export function dancePose(p: number, m: number, fine = true): SwayPose {
+  'worklet'
+  return swayFrame(0, 0, 0, m, 0, 0, fine, danceAt(p))
+}
+
+/** How many poses the film has for each frame of the GIF: between them a renderer goes evenly. */
+export const DANCE_FILM_STEPS = 2
+/**
+ * The dance as poses, `DANCE_FILM_STEPS` for each frame of the GIF, for a renderer with no clock of its own:
+ * the last the first again.
+ */
+export const danceFilm = (m: number): SwayPose[] => {
+  const n = DANCE_FRAMES * DANCE_FILM_STEPS
+  return Array.from({ length: n + 1 }, (_, i) => dancePose((i % n) / n, m))
+}
 
 /**
  * What whoever wears them is drawn in. Each of hair, top, trousers and ball goes from its first colour

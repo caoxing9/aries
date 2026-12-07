@@ -266,12 +266,12 @@ export function select(repo: string, number: number): void {
 }
 
 export function act(repo: string, number: number, action: string): void {
-  void fetchOp({ op: 'act', repo, number, action })
-  // What its checks and the inbox say may change with it.
-  setTimeout(() => {
+  // What its checks and the inbox say may change with it, once it is done.
+  void fetchOp({ op: 'act', repo, number, action }).then((ok) => {
+    if (!ok) return
     void fetchOp({ op: 'checks', repo, number }, { keepOnError: true })
     if (STATES.some((s) => get().data[`inbox:${s}`]?.ok)) refreshInbox()
-  }, 4000)
+  })
 }
 
 export function commentOnPr(repo: string, number: number, body: string): Promise<boolean> {

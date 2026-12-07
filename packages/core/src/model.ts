@@ -182,6 +182,14 @@ export interface Provider {
   models: Model[]
   modes: Opt[]
   defaultMode?: string
+  /** User-chosen default model id for this provider (`config.providers[id].defaultModel`). */
+  defaultModel?: string
+  /** User-chosen default thinking level id (`config.providers[id].defaultThinking`). */
+  defaultThinking?: string
+  /** Whether lead agents / Meta-Router may pick this provider automatically (`false` = manual only). */
+  allowAutoRoute?: boolean
+  /** Optional short specialty/role note surfaced to orchestration target discovery. */
+  orchestrationNote?: string
   capabilities?: ProviderCapabilities
 }
 
@@ -222,6 +230,10 @@ export function providerOf(v: unknown): Provider | null {
     })
     .filter((m): m is Model => !!m)
   const capabilities = capabilitiesOf(v)
+  const defaultModel = str(v, 'defaultModel')
+  const defaultThinking = str(v, 'defaultThinking')
+  const allowAutoRoute = bool(v, 'allowAutoRoute')
+  const orchestrationNote = str(v, 'orchestrationNote')
   return {
     id,
     family: str(v, 'family'),
@@ -233,8 +245,22 @@ export function providerOf(v: unknown): Provider | null {
     models,
     modes: opts(v, 'modes'),
     defaultMode: str(v, 'defaultModeId'),
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(defaultThinking ? { defaultThinking } : {}),
+    ...(allowAutoRoute !== undefined ? { allowAutoRoute } : {}),
+    ...(orchestrationNote ? { orchestrationNote } : {}),
     ...(capabilities ? { capabilities } : {}),
   }
+}
+
+/** Resolves `provider`'s preferred default model (user-configured defaultModel, else CLI default, else first). */
+export function providerDefaultModel(provider: Provider | undefined): Model | undefined {
+  if (!provider?.models.length) return undefined
+  if (provider.defaultModel) {
+    const exact = provider.models.find((m) => m.id === provider.defaultModel)
+    if (exact) return exact
+  }
+  return provider.models.find((m) => m.isDefault) ?? provider.models[0]
 }
 
 /** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), preferring snapshot metadata over id prefix. */
@@ -556,6 +582,8 @@ export interface AgentLineage {
   visibility?: string
   /** `shared-readonly` | `worktree` | `isolated-dir` | `shared-rw` */
   isolation?: string
+  /** Who owns consuming this worker's deliverables: `'agent'` (orchestrated scaffolding) | `'user'` (explicit UI launch). */
+  managedBy?: string
   depth?: number
   label?: string
   wakeGroupId?: string
@@ -568,6 +596,12 @@ export interface AgentLineage {
   workspaceDir?: string
   appliedAt?: string
   appliedPaths?: string[]
+  /** Set when worktree/artifacts were objectively settled (`applied` | `merged` | `empty` | `cleaned` | `removed`). */
+  settledAt?: string
+  settledReason?: string
+  /** Honest terminal outcome: `'completed'` | `'interrupted'` | `'failed'` | `'canceled'`. */
+  outcome?: string
+  interruptedReason?: string
   worktreeRemoved?: boolean
   diffStat?: WorkerDiffStat
   artifacts?: WorkerArtifact[]
@@ -672,6 +706,7 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     role: str(l, 'role'),
     visibility: str(l, 'visibility'),
     isolation: str(l, 'isolation'),
+    managedBy: str(l, 'managedBy'),
     depth: num(l, 'depth'),
     label: str(l, 'label'),
     wakeGroupId: str(l, 'wakeGroupId'),
@@ -684,6 +719,10 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     workspaceDir: str(l, 'workspaceDir'),
     appliedAt: str(l, 'appliedAt'),
     ...(appliedPaths.length ? { appliedPaths } : {}),
+    settledAt: str(l, 'settledAt'),
+    settledReason: str(l, 'settledReason'),
+    outcome: str(l, 'outcome'),
+    interruptedReason: str(l, 'interruptedReason'),
     worktreeRemoved: bool(l, 'worktreeRemoved'),
     contextMode: str(l, 'contextMode'),
     routeReason: str(l, 'routeReason'),
@@ -781,6 +820,196 @@ export function agentOf(v: unknown): Agent | null {
 }
 
 export const isRunning = (a: Agent): boolean => a.status === 'running' || a.status === 'initializing'
+
+export type WorkerOutcome = 'running' | 'waiting' | 'interrupted' | 'failed' | 'canceled' | 'completed'
+
+/** Honest lifecycle outcome for a supervised worker, separating policy/empty-reply interruptions from clean completions. */
+export function workerOutcome(a: Agent): WorkerOutcome {
+  if (a.pending.length > 0) return 'waiting'
+  if (isRunning(a)) return 'running'
+  if (a.status === 'error' || a.lineage?.outcome === 'failed') return 'failed'
+  if (a.lineage?.outcome === 'interrupted' || a.attentionReason === 'interrupted') return 'interrupted'
+  if (a.lineage?.outcome === 'canceled') return 'canceled'
+  return 'completed'
+}
+
+/** True when a worker's isolated output has already been applied, merged, emptied, or removed. */
+export function isWorkerSettled(a: Agent): boolean {
+  const l = a.lineage
+  return !!(l?.appliedAt || l?.settledAt || l?.worktreeRemoved)
+}
+
+/** True when a worktree worker has a non-empty recorded diffStat. */
+export function hasWorkerWorktreeDiff(a: Agent): boolean {
+  const d = a.lineage?.diffStat
+  return (d?.files.length ?? 0) > 0 || (d?.additions ?? 0) > 0 || (d?.deletions ?? 0) > 0
+}
+
+/**
+ * Single source of truth for whether a worker should surface a human-facing "Apply / Copy"
+ * affordance or "Ready to apply" attention indicator:
+ * - Never while running, archived, or already settled (`appliedAt` / `settledAt` / `worktreeRemoved`).
+ * - Agent-managed worktrees (`managedBy === 'agent'`) belong to the orchestrating lead agent and
+ *   only escalate to human Apply if the parent conversation stopped/errored with stranded changes.
+ */
+export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
+  if (a.archived || isRunning(a) || isWorkerSettled(a)) return false
+  const l = a.lineage
+  if (!l) return false
+  const hasOutput =
+    (l.isolation === 'worktree' && hasWorkerWorktreeDiff(a)) ||
+    (l.isolation === 'isolated-dir' && (l.artifacts?.length ?? 0) > 0)
+  if (!hasOutput) return false
+  if (l.managedBy === 'agent') {
+    const parentStranded = !!parent?.collaborationStopped || parent?.status === 'error'
+    return parentStranded
+  }
+  return true
+}
+
+/** True when an idle settled worker still has an on-disk worktree or runDir that can be reclaimed. */
+export function hasCleanableWorkerWorktree(a: Agent): boolean {
+  const l = a.lineage
+  if (a.archived || isRunning(a) || !l || l.worktreeRemoved) return false
+  const hasDir = !!(l.worktreeDir || l.runDir)
+  return hasDir && !!(l.appliedAt || l.settledAt)
+}
+
+export interface WorkerPhaseGroup {
+  id: string
+  /** Display label for this wave/phase (humanized from `wakeGroupId` when present). */
+  label: string
+  /** Raw `wakeGroupId` when workers belong to an explicit wake group. */
+  wakeGroupId?: string
+  workers: Agent[]
+  activeCount: number
+  waitingCount: number
+  doneCount: number
+  interruptedCount: number
+  failedCount: number
+  createdAt: string
+  running: boolean
+}
+
+const UPPER_TOKENS = new Set(['ui', 'api', 'pr', 'ci', 'db', 'ios', 'rpc', 'mcp', 'ux', 'ts', 'js'])
+
+function humanizeGroupId(raw: string): string {
+  const clean = raw
+    .replace(/([a-zA-Z]{2,})(\d+)/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+  if (!clean) return raw
+  return clean
+    .split(/\s+/)
+    .map((word) => {
+      const lower = word.toLowerCase()
+      if (UPPER_TOKENS.has(lower)) return lower.toUpperCase()
+      return word.replace(/^([a-z])/, (_, first: string) => first.toUpperCase())
+    })
+    .join(' ')
+}
+
+/** Lower number = higher attention urgency inside a phase list (anomalies & active work always surface first). */
+export function workerUrgencyRank(w: Agent, parent?: Agent): number {
+  const out = workerOutcome(w)
+  if (out === 'waiting') return 0
+  if (out === 'running') return 1
+  if (out === 'failed') return 2
+  if (out === 'interrupted') return 3
+  if (isWorkerActionableForApply(w, parent)) return 4
+  return 5
+}
+
+/**
+ * Groups supervised workers into chronological waves/phases:
+ * - Workers sharing a `wakeGroupId` stay together as one phase.
+ * - Adjacent ungrouped workers created within 90s share a wave; standalone older workers
+ *   keep their own compact phase so multi-PR sessions stay structured instead of flat.
+ * - Within each phase, urgent/active/interrupted/actionable workers sort ahead of calm
+ *   settled history so problems are never truncated out of view.
+ */
+export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): WorkerPhaseGroup[] {
+  const sorted = [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const groups: WorkerPhaseGroup[] = []
+  const byWakeId = new Map<string, WorkerPhaseGroup>()
+  const WAVE_GAP_MS = 90_000
+
+  for (const w of sorted) {
+    const gid = w.lineage?.wakeGroupId?.trim() || undefined
+    let target: WorkerPhaseGroup | undefined
+    if (gid) {
+      target = byWakeId.get(gid)
+      if (!target) {
+        target = {
+          id: `g:${gid}`,
+          label: humanizeGroupId(gid),
+          wakeGroupId: gid,
+          workers: [],
+          activeCount: 0,
+          waitingCount: 0,
+          doneCount: 0,
+          interruptedCount: 0,
+          failedCount: 0,
+          createdAt: w.createdAt,
+          running: false,
+        }
+        byWakeId.set(gid, target)
+        groups.push(target)
+      }
+    } else {
+      const prev = groups[groups.length - 1]
+      const prevTime = prev ? Date.parse(prev.workers[prev.workers.length - 1]?.createdAt || prev.createdAt) : NaN
+      const curTime = Date.parse(w.createdAt)
+      if (
+        prev &&
+        !prev.wakeGroupId &&
+        Number.isFinite(prevTime) &&
+        Number.isFinite(curTime) &&
+        Math.abs(curTime - prevTime) <= WAVE_GAP_MS
+      ) {
+        target = prev
+      } else {
+        target = {
+          id: `w:${w.id}`,
+          label: w.lineage?.label || w.title || 'Subtask',
+          workers: [],
+          activeCount: 0,
+          waitingCount: 0,
+          doneCount: 0,
+          interruptedCount: 0,
+          failedCount: 0,
+          createdAt: w.createdAt,
+          running: false,
+        }
+        groups.push(target)
+      }
+    }
+    target.workers.push(w)
+    const out = workerOutcome(w)
+    if (out === 'running') {
+      target.activeCount++
+      target.running = true
+    } else if (out === 'waiting') {
+      target.waitingCount++
+      target.running = true
+    } else if (out === 'interrupted') {
+      target.interruptedCount++
+    } else if (out === 'failed') {
+      target.failedCount++
+    } else {
+      target.doneCount++
+    }
+  }
+  for (const g of groups) {
+    g.workers.sort((a, b) => {
+      const ra = workerUrgencyRank(a, parent)
+      const rb = workerUrgencyRank(b, parent)
+      if (ra !== rb) return ra - rb
+      return a.createdAt.localeCompare(b.createdAt)
+    })
+  }
+  return groups
+}
 
 /** True when `a` is a supervised child worker rolled up under its parent instead of cluttering the sidebar. */
 export const isSupervisedWorker = (a: Agent): boolean => !!a.parentId && a.lineage?.visibility !== 'promoted'

@@ -8,7 +8,10 @@ import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import type { ConnState } from '@aries/core/client'
 import { useApp } from './app'
-import { t, useZh } from './i18n'
+import { useZh } from './i18n'
+import { type Link, linkOf } from './linkOf'
+
+export { FAST_MS, SLOW_MS, type Link, type LinkPhase, latencyTone, linkOf } from './linkOf'
 
 /** How long a session that was up may be lost before the screen says so. */
 export const SHOW_AFTER_MS = 1200
@@ -18,9 +21,17 @@ interface LinkStore {
   online: boolean
   /** When the session last went down after being up; 0 when it never was (nothing to hide). Null while up. */
   downSince: number | null
+  /** The round trip to the computer (ms), while one is known. */
+  latencyMs: number | null
 }
 
-export const useLinkStore = create<LinkStore>(() => ({ online: true, downSince: 0 }))
+export const useLinkStore = create<LinkStore>(() => ({ online: true, downSince: 0, latencyMs: null }))
+
+/** Notes the round trip as the session measures it. */
+export function noteLatency(ms: number | undefined): void {
+  const latencyMs = ms ?? null
+  if (useLinkStore.getState().latencyMs !== latencyMs) useLinkStore.setState({ latencyMs })
+}
 
 /** Notes the session's state as it changes: when a session that was up went down. */
 export function noteConn(conn: ConnState): void {
@@ -32,24 +43,11 @@ export function noteConn(conn: ConnState): void {
 
 /** A new session (another computer): nothing to hide until it has been up. */
 export function resetLink(): void {
-  useLinkStore.setState({ downSince: 0 })
+  useLinkStore.setState({ downSince: 0, latencyMs: null })
 }
 
 export function setOnline(online: boolean): void {
   if (useLinkStore.getState().online !== online) useLinkStore.setState({ online })
-}
-
-/** `settling`: just lost, not shown yet (it looks connected). */
-export type LinkPhase = 'open' | 'settling' | 'connecting' | 'reconnecting' | 'offline' | 'failed'
-
-export interface Link {
-  phase: LinkPhase
-  /** A line to show for it: "Connected · through the relay", "Reconnecting…". */
-  label: string
-  /** Why it is not connected, when known. */
-  detail?: string
-  tone: 'success' | 'warning' | 'destructive'
-  conn: ConnState
 }
 
 /** Re-renders once `at` (ms since the epoch) has passed; whether it has. */
@@ -64,32 +62,13 @@ function usePassed(at: number | null): boolean {
   return passed
 }
 
-export function linkOf(conn: ConnState, online: boolean, shown: boolean): Omit<Link, 'conn'> {
-  if (conn.status === 'open')
-    return {
-      phase: 'open',
-      tone: 'success',
-      label:
-        conn.via === 'lan'
-          ? t('Connected · over the local network')
-          : conn.via === 'relay'
-            ? t('Connected · through the relay')
-            : t('Connected'),
-    }
-  if (!shown) return { phase: 'settling', tone: 'success', label: t('Reconnecting…') }
-  if (!online) return { phase: 'offline', tone: 'destructive', label: t('This phone is offline') }
-  if (conn.status === 'closed')
-    return { phase: 'failed', tone: 'destructive', label: t("Can't reach your computer"), detail: conn.error }
-  if (conn.attempt === 0 && !conn.error) return { phase: 'connecting', tone: 'warning', label: t('Connecting…') }
-  return { phase: 'reconnecting', tone: 'warning', label: t('Reconnecting…'), detail: conn.error }
-}
-
 /** The connection as the screen shows it. */
 export function useLink(): Link {
   useZh()
   const conn = useApp((s) => s.conn)
   const online = useLinkStore((s) => s.online)
   const downSince = useLinkStore((s) => s.downSince)
+  const latencyMs = useLinkStore((s) => s.latencyMs)
   const shown = usePassed(downSince === null ? null : downSince + SHOW_AFTER_MS)
-  return { ...linkOf(conn, online, conn.status !== 'open' && shown), conn }
+  return { ...linkOf(conn, online, conn.status !== 'open' && shown, latencyMs), conn }
 }

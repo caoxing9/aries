@@ -14,20 +14,26 @@ const NAMES = [
   'muted-foreground',
   'faint',
   'border',
+  'accent',
   'primary',
   'warning',
   'destructive',
 ] as const
+const VARS = NAMES.map((n) => `--color-${n}`)
+/** A colour the theme does not set (not a string), in the memo's key. */
+const MISSING = '\u0000'
 
 /** The theme's colours by name (`primary`, `grouped`…), as the current light or dark look has them. */
 export function useColors(): Record<(typeof NAMES)[number], string> {
-  const values = useCSSVariable(NAMES.map((n) => `--color-${n}`))
-  const key = values.join('|')
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new array each render; the same colours, the same object
-  return useMemo(
-    () => Object.fromEntries(NAMES.map((n, i) => [n, typeof values[i] === 'string' ? values[i] : '#888888'])),
-    [key],
-  ) as Record<(typeof NAMES)[number], string>
+  const values = useCSSVariable(VARS)
+  // A new array each render: the same colours, the same key, the same object.
+  const key = values.map((v) => (typeof v === 'string' ? v : MISSING)).join('|')
+  return useMemo(() => {
+    const parts = key.split('|')
+    return Object.fromEntries(
+      NAMES.map((n, i) => [n, parts[i] === undefined || parts[i] === MISSING ? '#888888' : parts[i]]),
+    )
+  }, [key]) as Record<(typeof NAMES)[number], string>
 }
 
 /** React Navigation's theme in Aries's colours: a header's title in the text colour, its buttons in clay. */

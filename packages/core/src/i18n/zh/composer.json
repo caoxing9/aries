@@ -9,5 +9,12 @@
   "Could not change the model": "无法切换模型",
   "Could not change the thinking level": "无法切换推理强度",
   "Could not change the mode": "无法切换模式",
-  "Could not change the setting": "无法更改设置"
+  "Could not change the setting": "无法更改设置",
+  "Writing what you said…": "正在转写…",
+  "Listening": "正在听",
+  "Stop dictating": "结束听写",
+  "Listening… press the microphone again when you are done": "正在听…说完再点一下麦克风",
+  "{} is not downloaded yet": "{} 还没有下载",
+  "Could not use the microphone: {}": "无法使用麦克风：{}",
+  "The cloud speech service has no API key yet": "云端语音服务还没有填 API 密钥"
 }

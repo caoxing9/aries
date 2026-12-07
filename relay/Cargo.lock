@@ -119,6 +119,7 @@ dependencies = [
  "rand 0.9.5",
  "rcgen",
  "reqwest 0.12.28",
+ "ring",
  "rustls",
  "serde_json",
  "tokio",

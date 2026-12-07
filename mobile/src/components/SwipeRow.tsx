@@ -3,10 +3,11 @@
 // A press on an action runs it and closes the row. Swiped on past half the
 // row, the outermost action stretches across, a tick says it is armed, and
 // letting go runs it, no press needed; back short of there, it is not.
+// Driven entirely with GPU transforms (no per-frame `width` layout animations).
 
 import * as Haptics from 'expo-haptics'
-import { type ReactNode, useRef } from 'react'
-import { Pressable, Text, useWindowDimensions, View } from 'react-native'
+import { type ReactNode, useRef, useState } from 'react'
+import { Dimensions, Pressable, Text, View } from 'react-native'
 import Swipeable, { type SwipeableMethods, SwipeDirection } from 'react-native-gesture-handler/ReanimatedSwipeable'
 import Animated, {
   type SharedValue,
@@ -27,6 +28,7 @@ export interface SwipeAction {
 }
 
 const WIDTH = 78
+const OVERSCROLL_PAD = 120
 
 /** The row open now: opening another closes it, as in Mail. */
 let openRow: SwipeableMethods | null = null
@@ -59,25 +61,31 @@ function Actions({
   actions,
   side,
   translation,
+  rowWidth,
+  backdropWidth,
   armed,
   methods,
 }: {
   actions: SwipeAction[]
   side: 'leading' | 'trailing'
   translation: SharedValue<number>
+  rowWidth: SharedValue<number>
+  backdropWidth: number
   armed: Armed
   methods: SwipeableMethods
 }) {
-  const { width: rowWidth } = useWindowDimensions()
   const sign = side === 'leading' ? 1 : -1
   const rest = actions.length * WIDTH
-  const threshold = Math.max(rowWidth * 0.5, rest + 48)
   // The one at the edge of the screen is the one a long swipe runs.
   const outer = side === 'leading' ? 0 : actions.length - 1
+  const outerAction = actions[outer]
   const lift = useSharedValue(0)
 
   useAnimatedReaction(
-    () => sign * translation.value > threshold,
+    () => {
+      const threshold = Math.max(rowWidth.value * 0.5, rest + 48)
+      return sign * translation.value > threshold
+    },
     (now, before) => {
       if (now === before) return
       if (now) armed.value = sign
@@ -92,50 +100,70 @@ function Actions({
     'worklet'
     return Math.max(0, sign * translation.value - rest)
   }
-  const strip = useAnimatedStyle(() => ({ width: rest + extra() }))
-  const grow = useAnimatedStyle(() => ({ width: WIDTH + extra() }))
-  // Armed, its icon springs from the screen edge to the row's.
+
+  // GPU-only backdrop fill sized to >= measured row width: translated into the uncovered gap without animating `width`.
+  const outerBackdrop = useAnimatedStyle(() => {
+    const ext = Math.max(0, sign * translation.value - rest)
+    const offset = sign === 1 ? -(backdropWidth - WIDTH) + ext : backdropWidth - WIDTH - ext
+    return {
+      opacity: sign * translation.value > 0.5 ? 1 : 0,
+      transform: [{ translateX: offset }],
+    }
+  }, [backdropWidth, sign, rest])
+
+  // Any inner action slides smoothly outward with the row's edge.
+  const innerSlide = useAnimatedStyle(() => ({
+    transform: [{ translateX: sign * extra() }],
+  }))
+
+  // Armed, the outermost action's icon springs from the screen edge to the row's.
   const face = useAnimatedStyle(() => ({
     transform: [{ translateX: sign * lift.value * extra() }],
   }))
 
   return (
     <View style={{ width: rest }}>
+      {/* Outer action's full-stretch GPU backdrop */}
       <Animated.View
-        className="absolute bottom-0 top-0 flex-row"
-        style={[side === 'leading' ? { left: 0 } : { right: 0 }, strip]}
+        pointerEvents="none"
+        className={`absolute top-0 bottom-0 ${outerAction.tone}`}
+        style={[side === 'leading' ? { left: 0 } : { right: 0 }, { width: backdropWidth }, outerBackdrop]}
+      />
+      {/* Outer action's tap target & icon */}
+      <Animated.View
+        className="absolute top-0 bottom-0"
+        style={[side === 'leading' ? { left: 0 } : { right: 0 }, { width: WIDTH }, face]}
       >
-        {actions.map((a, i) =>
-          i === outer ? (
-            <Animated.View key={a.label} style={grow}>
-              <Pressable
-                onPress={() => press(a, methods)}
-                accessibilityRole="button"
-                accessibilityLabel={a.label}
-                className={`flex-1 ${a.tone} active:opacity-80`}
-              >
-                <Animated.View
-                  className="absolute bottom-0 top-0 items-center justify-center gap-1"
-                  style={[{ width: WIDTH }, side === 'leading' ? { left: 0 } : { right: 0 }, face]}
-                >
-                  <Face a={a} />
-                </Animated.View>
-              </Pressable>
-            </Animated.View>
-          ) : (
+        <Pressable
+          onPress={() => press(outerAction, methods)}
+          accessibilityRole="button"
+          accessibilityLabel={outerAction.label}
+          className="flex-1 items-center justify-center gap-1 active:opacity-80"
+        >
+          <Face a={outerAction} />
+        </Pressable>
+      </Animated.View>
+      {/* Inner actions (when > 1 action on a side) */}
+      {actions.map((a, i) => {
+        if (i === outer) return null
+        const edgeOffset = side === 'leading' ? { left: i * WIDTH } : { right: (actions.length - 1 - i) * WIDTH }
+        return (
+          <Animated.View
+            key={a.label}
+            className="absolute top-0 bottom-0"
+            style={[edgeOffset, { width: WIDTH }, innerSlide]}
+          >
             <Pressable
-              key={a.label}
               onPress={() => press(a, methods)}
               accessibilityRole="button"
               accessibilityLabel={a.label}
-              className={`items-center justify-center gap-1 ${a.tone} active:opacity-80`}
-              style={{ width: WIDTH }}
+              className={`flex-1 items-center justify-center gap-1 ${a.tone} active:opacity-80`}
             >
               <Face a={a} />
             </Pressable>
-          ),
-        )}
-      </Animated.View>
+          </Animated.View>
+        )
+      })}
     </View>
   )
 }
@@ -151,51 +179,83 @@ export function SwipeRow({
 }) {
   const ref = useRef<SwipeableMethods>(null)
   const armed = useSharedValue(0)
+  const rowWidth = useSharedValue(Math.max(Math.ceil(Dimensions.get('window').width), WIDTH))
+  const [backdropWidth, setBackdropWidth] = useState(() =>
+    Math.max(Math.ceil(Dimensions.get('window').width) + OVERSCROLL_PAD, WIDTH),
+  )
   return (
-    <Swipeable
-      ref={ref}
-      friction={1}
-      leftThreshold={WIDTH * 0.6}
-      rightThreshold={WIDTH * 0.6}
-      overshootLeft={leading.length > 0}
-      overshootRight={trailing.length > 0}
-      onSwipeableWillOpen={(direction) => {
-        const side = armed.value
-        const long =
-          side === 1 && direction === SwipeDirection.RIGHT
-            ? leading[0]
-            : side === -1 && direction === SwipeDirection.LEFT
-              ? trailing[trailing.length - 1]
-              : undefined
-        if (openRow && openRow !== ref.current) openRow.close()
-        if (long) {
-          armed.value = 0
-          ref.current?.close()
-          long.run()
-          return
+    <View
+      style={{ overflow: 'hidden' }}
+      onLayout={(e) => {
+        const w = Math.ceil(e.nativeEvent.layout.width)
+        if (w > 0) {
+          rowWidth.value = w
+          const needed = Math.max(w + OVERSCROLL_PAD, WIDTH)
+          if (needed > backdropWidth) setBackdropWidth(needed)
         }
-        void Haptics.selectionAsync()
-        openRow = ref.current
       }}
-      onSwipeableClose={() => {
-        if (openRow === ref.current) openRow = null
-      }}
-      renderLeftActions={
-        leading.length
-          ? (_p, translation, methods) => (
-              <Actions actions={leading} side="leading" translation={translation} armed={armed} methods={methods} />
-            )
-          : undefined
-      }
-      renderRightActions={
-        trailing.length
-          ? (_p, translation, methods) => (
-              <Actions actions={trailing} side="trailing" translation={translation} armed={armed} methods={methods} />
-            )
-          : undefined
-      }
     >
-      {children}
-    </Swipeable>
+      <Swipeable
+        ref={ref}
+        friction={1}
+        leftThreshold={WIDTH * 0.6}
+        rightThreshold={WIDTH * 0.6}
+        overshootLeft={leading.length > 0}
+        overshootRight={trailing.length > 0}
+        onSwipeableWillOpen={(direction) => {
+          const side = armed.value
+          const long =
+            side === 1 && direction === SwipeDirection.RIGHT
+              ? leading[0]
+              : side === -1 && direction === SwipeDirection.LEFT
+                ? trailing[trailing.length - 1]
+                : undefined
+          if (openRow && openRow !== ref.current) openRow.close()
+          if (long) {
+            armed.value = 0
+            ref.current?.close()
+            long.run()
+            return
+          }
+          void Haptics.selectionAsync()
+          openRow = ref.current
+        }}
+        onSwipeableClose={() => {
+          if (openRow === ref.current) openRow = null
+        }}
+        renderLeftActions={
+          leading.length
+            ? (_p, translation, methods) => (
+                <Actions
+                  actions={leading}
+                  side="leading"
+                  translation={translation}
+                  rowWidth={rowWidth}
+                  backdropWidth={backdropWidth}
+                  armed={armed}
+                  methods={methods}
+                />
+              )
+            : undefined
+        }
+        renderRightActions={
+          trailing.length
+            ? (_p, translation, methods) => (
+                <Actions
+                  actions={trailing}
+                  side="trailing"
+                  translation={translation}
+                  rowWidth={rowWidth}
+                  backdropWidth={backdropWidth}
+                  armed={armed}
+                  methods={methods}
+                />
+              )
+            : undefined
+        }
+      >
+        {children}
+      </Swipeable>
+    </View>
   )
 }

@@ -16,7 +16,7 @@ import type {
   PairingProgress,
   PairRequest,
 } from '../../shared/hosts'
-import { daemon, endpoint, endpointIn, serviceHome } from '../service'
+import { daemon, endpoint, endpointIn, p2pProgram, serviceHome } from '../service'
 import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
 import { b64, unb64 } from '@aries/bridge/channel'
@@ -198,6 +198,7 @@ function devices(): DevicesState {
       deviceId: c.deviceId,
       space: spaceName(c.space),
       relayed: c.relayed,
+      p2p: c.p2p,
     })),
     paired: bridge.devices().map((d) => ({ id: d.id, name: d.name, space: spaceName(d.space), folder: d.folder })),
   }
@@ -432,6 +433,7 @@ function startBridge(): void {
   bridge = new Bridge({
     host: process.env.ARIES_BRIDGE_HOST || (isolated ? '127.0.0.1' : '0.0.0.0'),
     bonjour: !isolated,
+    p2pProgram: isolated ? null : p2pProgram(),
   })
   bridge.on('event', onBridgeEvent)
   bridge.start().catch((error: Error) => {

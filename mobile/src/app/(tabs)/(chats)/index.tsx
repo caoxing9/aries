@@ -3,28 +3,26 @@
 // sidebar beside this tab, which then says what to do.
 
 import { router, Stack } from 'expo-router'
-import { useMemo, useState } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
-import { globalAttentionCount } from '@aries/core/attention'
 import { HostChip } from '@/components/HostChip'
 import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { ChatList, compose } from '@/features/chats/ChatList'
 import { EmptyDetail } from '@/features/layout/EmptyDetail'
+import { cachedAttentionCount } from '@/features/orchestration/store'
 import { useApp } from '@/lib/app'
 import { usePullToSearch } from '@/lib/pullToSearch'
 import { t, useZh } from '@/lib/i18n'
 import { useLayout } from '@/lib/useLayout'
 
 const openDecisions = () => router.push('/decisions')
+const openSearch = () => router.push({ pathname: '/search', params: { scope: 'chats' } })
 
 export default function Chats() {
   useZh()
-  const [query, setQuery] = useState('')
   const pull = usePullToSearch('chats')
   const { mode } = useLayout()
-  const agents = useApp((s) => s.agents)
-  const attentionCount = useMemo(() => globalAttentionCount(agents), [agents])
+  const attentionCount = useApp((s) => cachedAttentionCount(s.agents))
   if (mode !== 'phone') return <EmptyDetail />
 
   return (
@@ -34,7 +32,7 @@ export default function Chats() {
       <Stack.Screen
         options={{
           title: t('Chats'),
-          // iOS: the computer, Needs you (with badge when non-empty), then a new conversation.
+          // iOS: the computer, Needs you bell (badged when non-empty), then a new conversation.
           unstable_headerRightItems: () =>
             hostFirst([
               {
@@ -51,18 +49,12 @@ export default function Chats() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions badge={attentionCount} />,
-          // iOS: none taking room under the title; a pull on the list opens the search over it. Android: in the bar.
-          headerSearchBarOptions:
-            Platform.OS === 'ios'
-              ? undefined
-              : {
-                  placeholder: t('Search'),
-                  onChangeText: (e) => setQuery(e.nativeEvent.text),
-                  onCancelButtonPress: () => setQuery(''),
-                },
+          // No search field taking room under the title: on iOS a pull on the list opens the search over it, on
+          // Android (whose lists do not pull past their top) the magnifier in the bar opens the same one, not the
+          // bar's own search field, which draws in the system's colours rather than the app's.
         }}
       />
-      <ChatList query={query} contentInsetAdjustmentBehavior="automatic" {...pull} />
+      <ChatList query="" contentInsetAdjustmentBehavior="automatic" {...pull} />
     </>
   )
 }
@@ -70,7 +62,18 @@ export default function Chats() {
 function AndroidActions({ badge }: { badge: number }) {
   return (
     <View className="flex-row items-center gap-2">
-      <HostChip />
+      {/* Narrower than the chip's own most: beside three buttons it left the title no room on a phone. */}
+      <View className="max-w-[128px]">
+        <HostChip />
+      </View>
+      <Pressable
+        onPress={openSearch}
+        accessibilityRole="button"
+        accessibilityLabel={t('Search')}
+        className="size-9 items-center justify-center rounded-full bg-secondary active:opacity-60"
+      >
+        <Icon sf="magnifyingglass" md="search" size={18} />
+      </Pressable>
       <Pressable
         onPress={openDecisions}
         accessibilityRole="button"

@@ -1256,7 +1256,8 @@ fn is_aries_orch_argv(argv: &[String]) -> bool {
         ["delegate", ..]
             | [
                 "worker",
-                "status" | "list" | "read" | "send" | "cancel" | "diff" | "artifacts",
+                "status" | "list" | "read" | "send" | "cancel" | "diff" | "artifacts" | "apply"
+                    | "cleanup",
                 ..
             ]
             | ["board", "list" | "read" | "publish", ..]
@@ -1299,7 +1300,7 @@ fn is_safe_readonly_segment(argv: &[String]) -> bool {
         "git" => is_safe_readonly_git(rest, false),
         "ls" | "cat" | "head" | "tail" | "wc" | "pwd" | "which" | "stat" | "file" | "tree"
         | "grep" | "ag" | "nl" | "cut" | "uniq" | "tr" | "diff" | "basename" | "dirname"
-        | "realpath" | "uname" | "date" | "true" | "false" => true,
+        | "realpath" | "uname" | "date" | "true" | "false" | "echo" | "printf" => true,
         "rg" => !rest
             .iter()
             .any(|a| *a == "--pre" || a.starts_with("--pre=")),
@@ -1395,12 +1396,99 @@ fn is_safe_readonly_sed(rest: &[&str]) -> bool {
         };
         expressions.push(expr);
     }
-    expressions.iter().all(|expr| {
-        !expr.is_empty()
-            && expr
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, ',' | '$' | ';' | ' ' | 'p' | 'q' | 'd' | '='))
-    })
+    expressions.iter().all(|expr| is_safe_readonly_sed_expr(expr))
+}
+
+/// Validates a `sed -n` expression permits only read-only printing/quitting/deleting
+/// (`p`, `q`, `d`, `=`), supporting both line-number ranges (`1,20p`) and regex address
+/// ranges (`'/pattern/,$p'`, `'/start/,/end/p'`), while rejecting all write/execute/file
+/// commands (`w`, `W`, `e`, `r`, `R`, `s`).
+fn is_safe_readonly_sed_expr(expr: &str) -> bool {
+    if expr.is_empty() {
+        return false;
+    }
+    let bytes = expr.as_bytes();
+    let mut i = 0;
+    let mut saw_cmd = false;
+    while i < bytes.len() {
+        // Skip whitespace and statement separators.
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b';') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        // Optional address 1 (number, `$`, or `/regex/`).
+        let parse_addr = |idx: &mut usize| -> Result<bool, ()> {
+            if *idx >= bytes.len() {
+                return Ok(false);
+            }
+            if bytes[*idx] == b'$' {
+                *idx += 1;
+                return Ok(true);
+            }
+            if bytes[*idx].is_ascii_digit() {
+                while *idx < bytes.len() && bytes[*idx].is_ascii_digit() {
+                    *idx += 1;
+                }
+                return Ok(true);
+            }
+            if bytes[*idx] == b'/' {
+                *idx += 1;
+                let mut closed = false;
+                while *idx < bytes.len() {
+                    let b = bytes[*idx];
+                    *idx += 1;
+                    if b == b'\\' {
+                        if *idx < bytes.len() {
+                            *idx += 1;
+                        }
+                    } else if b == b'/' {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return Err(());
+                }
+                return Ok(true);
+            }
+            Ok(false)
+        };
+
+        let Ok(has_a1) = parse_addr(&mut i) else {
+            return false;
+        };
+        if has_a1 {
+            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b',' {
+                i += 1;
+                while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+                    i += 1;
+                }
+                match parse_addr(&mut i) {
+                    Ok(true) => {}
+                    _ => return false,
+                }
+            }
+        }
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'!') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return false;
+        }
+        // Only pure read-only display/flow commands are permitted.
+        if matches!(bytes[i], b'p' | b'q' | b'd' | b'=') {
+            saw_cmd = true;
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    saw_cmd
 }
 
 fn is_safe_git_config_override(kv: &str, allow_identity: bool) -> bool {

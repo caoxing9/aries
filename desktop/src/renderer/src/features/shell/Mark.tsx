@@ -6,9 +6,10 @@
 // another icon picked (Settings › App icon) it is that icon's mark, on its
 // backdrop: WorkingMark's drawing of it.
 
-import { type CSSProperties, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AppIconId } from '@aries/core/appIcons'
 import * as small from '@aries/core/mark'
+import * as ascii from '@aries/core/markAscii'
 import { cn } from '@/lib/utils'
 import { useSettings } from '@/store/settings'
 import { darkQuery } from '@/features/terminal/xtermTheme'
@@ -161,7 +162,7 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
  * between them the other way, the star cast in its one stroke, held, let go,
  * again; for the slime icons the circle as goo, wobbling, dripping; for Inky
  * the pet, hopping; for the lotus its rings of petals, growing from the heart; for the suspenders
- * whoever wears them, from behind, swaying. In the icon's
+ * whoever wears them, from behind, typed out in a console's characters, dancing. In the icon's
  * colours: its neon's deeper stops on a light ground, its neon on a dark one. A colour in `className`
  * paints it the circle in that colour. Sized by `className` (16px by
  * default), its lines thicker the smaller it is. Still where motion is
@@ -252,7 +253,7 @@ export function WorkingMark({
       ) : motif === 'lotus' ? (
         <LotusDrawing id={id} px={px} dark={ground ? ground === 'dark' : prefersDark} />
       ) : motif === 'sway' ? (
-        <SwayDrawing id={id} px={px} m={m} dark={ground ? ground === 'dark' : prefersDark} still={!!still} />
+        <SwayDrawing dark={ground ? ground === 'dark' : prefersDark} still={!!still} px={px} />
       ) : (
         <CircleDrawing id={id} paint={paint} m={m} />
       )}
@@ -412,170 +413,90 @@ const subscribeMotion = (onChange: () => void) => {
 }
 const motionReduced = () => lessMotion.matches || document.documentElement.dataset.motion === 'reduced'
 
-/** One of the sway's attributes through its cycle: a value a step (`swayFilm`), each going evenly to the next. */
-function Sway({ attr, values, type }: { attr: string; values: (string | number)[]; type?: 'translate' | 'rotate' }) {
-  const timing = { dur: `${small.SWAY_TIMING.sway}ms`, repeatCount: 'indefinite', values: values.join(';') }
-  return type ? (
-    <animateTransform attributeName={attr} type={type} {...timing} />
-  ) : (
-    <animate attributeName={attr} {...timing} />
-  )
-}
+/**
+ * The typed dance's clock: one timer for all the marks, a step every frame of the GIF, so they dance
+ * together; running only while some mark is watching it.
+ */
+const typing = (() => {
+  const listeners = new Set<() => void>()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let tick = ascii.asciiTick(Date.now())
+  return {
+    subscribe(onChange: () => void) {
+      listeners.add(onChange)
+      timer ??= setInterval(() => {
+        tick = ascii.asciiTick(Date.now())
+        listeners.forEach((l) => l())
+      }, ascii.ASCII_FRAME)
+      return () => {
+        listeners.delete(onChange)
+        if (!listeners.size) {
+          clearInterval(timer)
+          timer = undefined
+        }
+      }
+    },
+    now: () => tick,
+  }
+})()
+const typingStill = () => () => {}
 
 /**
- * The suspenders' mark: whoever wears them, from behind (grey hair parted in the middle, the black top with
- * the Y across it, the arms hanging, wide grey trousers, a ball beside), swaying: a shoulder up each side as
- * the other drops, the hips the other way, a foot off the floor between the beats, the hair swinging a
- * moment behind, the ball landing on every beat, turning (@aries/core/mark's swayPose). Its shapes change, which no stylesheet moves, so the drawing
- * animates itself, from the film of its poses; still (or where less motion is asked for) it stands upright.
- * In its own colours: on a dark ground the top light and the straps dark. From SWAY_FINE_FROM px up with
- * what is fine in it: the seams and folds, the leather and the button, the strands of hair, the ball's lines.
+ * The suspenders' mark, typed out: whoever wears them in a console's characters, from behind (the hair
+ * '@', the top the code it runs, the Y of the straps in bold slashes, the legs' own slants, the shoes
+ * '=', a ball by them), dancing the trainee clip's green-screen loop a frame at a time, as the GIF does:
+ * on one leg; down wide, the hair whipped; the deep squat, the top thrown right and left, the right strap
+ * slipping off; up, the hair whipped again; down once more and a hop back onto one leg (@aries/core's
+ * markAscii, from mark's danceAt). Still (or where less motion is asked for) it stands, typed out. Each
+ * row is stretched across the square, so it is the same in any monospace font. Small (under
+ * ASCII_TYPED_MIN, a character well under a pixel and only a faint grey), each cell is a block instead.
  */
-function SwayDrawing({ id, px, m, dark, still }: { id: string; px: number; m: number; dark: boolean; still: boolean }) {
+function SwayDrawing({ dark, still, px }: { dark: boolean; still: boolean; px: number }) {
   const reduced = useSyncExternalStore(subscribeMotion, motionReduced)
   const moving = !still && !reduced
-  // The strap alone is thicker drawn small: a film for each weight, to a tenth.
-  const weight = Math.round(m * 10) / 10
-  const rest = useMemo(() => small.swayRest(weight), [weight])
-  const film = useMemo(() => (moving ? small.swayFilm(weight) : null), [moving, weight])
-  const fine = px >= small.SWAY_FINE_FROM
-  const ink = small.swayInk(dark)
-  const [cx, cy] = small.SWAY_CROWN
-  const W = small.SWAY_WIDTHS
-  const B = small.SWAY_BALL
-  const S = small.SWAY_SHADOW
-  const F = small.SWAY_FLOOR
-  const n = (v: number) => v.toFixed(1)
-  const paint = (name: string) => `url(#${id}-${name})`
-  /** One of the figure's shapes, changing with the film. */
-  const d = (
-    key:
-      | 'neck'
-      | 'torso'
-      | 'strap'
-      | 'patch'
-      | 'folds'
-      | 'armL'
-      | 'armR'
-      | 'pants'
-      | 'shoes'
-      | 'soles'
-      | 'cuffs'
-      | 'band'
-      | 'seams',
-  ) => ({
-    d: rest[key],
-    children: film && <Sway attr="d" values={film.map((f) => f[key])} />,
-  })
-  const hand = (key: 'handL' | 'handR') => (
-    <circle cx={rest[key].cx} cy={rest[key].cy} r={W.hand} fill={ink.skin}>
-      {film && <Sway attr="cx" values={film.map((f) => n(f[key].cx))} />}
-      {film && <Sway attr="cy" values={film.map((f) => n(f[key].cy))} />}
-    </circle>
-  )
-  return (
-    <>
-      <defs>
-        <linearGradient id={`${id}-hair`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor={ink.hair[0]} />
-          <stop offset="1" stopColor={ink.hair[1]} />
-        </linearGradient>
-        {(['top', 'pants'] as const).map((part) => (
-          <linearGradient
-            key={part}
-            id={`${id}-${part}`}
-            gradientUnits="userSpaceOnUse"
-            x1="0"
-            y1={small.SWAY_SHADES[part][0]}
-            x2="0"
-            y2={small.SWAY_SHADES[part][1]}
-          >
-            <stop offset="0" stopColor={ink[part][0]} />
-            <stop offset="1" stopColor={ink[part][1]} />
-          </linearGradient>
-        ))}
-        <radialGradient id={`${id}-ball`} cx=".36" cy=".3" r=".8">
-          <stop offset="0" stopColor={ink.ball[0]} />
-          <stop offset="1" stopColor={ink.ball[1]} />
-        </radialGradient>
-      </defs>
-      {fine && <ellipse cx={F.cx} cy={F.cy} rx={F.rx} ry={F.ry} fill="#000" opacity={F.opacity} />}
-      <ellipse cx={B.cx} cy={S.cy} rx={rest.shadow.rx} ry={S.ry} fill="#000" opacity={rest.shadow.opacity}>
-        {film && <Sway attr="rx" values={film.map((f) => n(f.shadow.rx))} />}
-        {film && <Sway attr="opacity" values={film.map((f) => f.shadow.opacity.toFixed(3))} />}
-      </ellipse>
-      <path fill="none" stroke={ink.shoes} strokeWidth={W.shoe} strokeLinecap="round" {...d('shoes')} />
-      {fine && <path fill="none" stroke={ink.soles} strokeWidth={W.sole} strokeLinecap="round" {...d('soles')} />}
-      <path fill={paint('pants')} {...d('pants')} />
-      {fine && (
-        <>
-          <path fill="none" stroke={ink.pantsShade} strokeWidth={W.cuff} {...d('cuffs')} />
-          <path fill="none" stroke={ink.pantsShade} strokeWidth={W.line} strokeLinecap="round" {...d('seams')} />
-          <path fill={ink.pantsShade} {...d('band')} />
-        </>
-      )}
-      {hand('handL')}
-      {hand('handR')}
-      <g fill="none" stroke={paint('top')} strokeWidth={W.arm} strokeLinecap="round">
-        <path {...d('armL')} />
-        <path {...d('armR')} />
-      </g>
-      <path fill={ink.skin} {...d('neck')} />
-      <path fill={paint('top')} stroke={paint('top')} strokeWidth={W.edge} strokeLinejoin="round" {...d('torso')} />
-      {fine && <path fill="none" stroke={ink.topShade} strokeWidth={W.line} strokeLinecap="round" {...d('folds')} />}
-      <path fill={ink.strap} {...d('strap')} />
-      {fine && (
-        <>
-          <path fill={ink.patch} stroke={ink.patch} strokeWidth={W.patch} strokeLinejoin="round" {...d('patch')} />
-          <circle
-            cx={rest.button.cx}
-            cy={rest.button.cy}
-            r={W.button}
-            fill={ink.button}
-            stroke={ink.top[1]}
-            strokeWidth={W.line * 0.8}
-          >
-            {film && <Sway attr="cx" values={film.map((f) => n(f.button.cx))} />}
-            {film && <Sway attr="cy" values={film.map((f) => n(f.button.cy))} />}
-          </circle>
-        </>
-      )}
+  const tick = useSyncExternalStore(moving ? typing.subscribe : typingStill, moving ? typing.now : () => -1)
+  const frame = tick < 0 ? ascii.asciiRest() : ascii.asciiDanceAt(tick)
+  if (px < ascii.ASCII_TYPED_MIN) {
+    const ink = ascii.ASCII_BLOCK_INK[dark ? 'dark' : 'light']
+    return (
       <g>
-        {film && <Sway attr="transform" type="translate" values={film.map((f) => `${n(f.hair.x)} ${n(f.hair.y)}`)} />}
-        <g>
-          {film && (
-            <Sway attr="transform" type="rotate" values={film.map((f) => `${f.hair.turn.toFixed(2)} ${cx} ${cy}`)} />
-          )}
-          <path d={small.SWAY_HAIR} fill={paint('hair')} />
-          {fine && (
-            <g fill="none" strokeLinecap="round">
-              <path d={small.SWAY_HAIR_STRANDS} stroke={ink.hairShade} strokeWidth={W.line} />
-              <path d={small.SWAY_HAIR_SHINE} stroke={ink.hairShine} strokeWidth={W.shine} />
-            </g>
-          )}
-        </g>
+        {ascii.asciiBlocks(frame).map((b) => (
+          <path key={b.part} d={b.d} fill={ink[b.part]} />
+        ))}
       </g>
-      <ellipse cx={B.cx} cy={rest.ball.cy} rx={rest.ball.rx} ry={rest.ball.ry} fill={paint('ball')}>
-        {film && <Sway attr="cy" values={film.map((f) => n(f.ball.cy))} />}
-        {film && <Sway attr="rx" values={film.map((f) => n(f.ball.rx))} />}
-        {film && <Sway attr="ry" values={film.map((f) => n(f.ball.ry))} />}
-      </ellipse>
-      {fine && (
-        <g transform={`translate(${B.cx} ${n(rest.ball.cy)})`}>
-          {film && <Sway attr="transform" type="translate" values={film.map((f) => `${B.cx} ${n(f.ball.cy)}`)} />}
-          <g>
-            {film && <Sway attr="transform" type="rotate" values={film.map((f) => f.ball.turn.toFixed(1))} />}
-            <path
-              d={small.SWAY_BALL_LINES}
-              fill="none"
-              stroke={ink.ballShade}
-              strokeWidth={W.line}
-              strokeLinecap="round"
-            />
-          </g>
-        </g>
+    )
+  }
+  const ink = ascii.ASCII_INK[dark ? 'dark' : 'light']
+  const h = small.MARK_VIEW / ascii.ASCII_GRID.rows
+  return (
+    <g fontFamily="Menlo, ui-monospace, SFMono-Regular, monospace" fontSize={h * 0.98} style={{ whiteSpace: 'pre' }}>
+      {frame.runs.map((runs, r) =>
+        runs.length === 1 && runs[0].part === ' ' ? null : (
+          <text
+            key={r}
+            x={0}
+            y={(r + 0.78) * h}
+            textLength={small.MARK_VIEW}
+            lengthAdjust="spacingAndGlyphs"
+            xmlSpace="preserve"
+          >
+            {runs.map((run, k) =>
+              run.part === ' ' ? (
+                <tspan key={k}>{run.text}</tspan>
+              ) : (
+                <tspan
+                  key={k}
+                  fill={ink[run.part]}
+                  fontWeight={run.part === 'strap' || run.part === 'shoe' ? 700 : undefined}
+                >
+                  {run.text}
+                </tspan>
+              ),
+            )}
+          </text>
+        ),
       )}
-    </>
+    </g>
   )
 }
 

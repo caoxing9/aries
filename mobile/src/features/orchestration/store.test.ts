@@ -1,16 +1,38 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { globalAttentionCount, globalAttentionSummary } from '@aries/core/attention'
-import type { Agent, Provider } from '@aries/core/model'
+import { type Agent, type Provider, supervisedWorkersOf } from '@aries/core/model'
+import { rowStatus } from '@aries/core/sidebar'
+import type { Item } from '@aries/core/timeline'
+import { useActive } from '@/lib/app'
+import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
 import {
-  buildForwardAttachments,
+  cachedAttentionCount,
+  cachedBubbledPending,
+  cachedDeliveryCandidates,
+  cachedSupervisedWorkers,
+  cachedWorkspaceAgents,
+  conciseReplyExcerpt,
   defaultOtherProvider,
   formatBytes,
   formatOrchStats,
+  indexSupervisedWorkers,
+  matchDeliveredWorker,
   parseDeliveryHeadline,
-  parseRoutePreview,
+  parseDeliveryMessage,
   planWorkerSpawns,
   resolveSelectiveApplyPaths,
+  resolveWorkerPrimaryAction,
+  rowStatusFromWorkers,
+  sortWorkersForDisplay,
+  summarizeConversationSquad,
+  summarizeSquadFromWorkers,
 } from './helpers'
+
+// The app's foreground state alone (no native modules): what the shared 1 s ticker listens to.
+vi.mock('@/lib/app', async () => {
+  const { create } = await import('zustand')
+  return { useActive: create(() => ({ session: null, onScreen: null, foreground: true })) }
+})
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -97,13 +119,268 @@ describe('mobile orchestration attention integration', () => {
     expect(summary.decisions[0].agent.id).toBe('w1')
     expect(summary.decisions[0].parent?.id).toBe('root')
     expect(summary.problems.map((a) => a.id)).toEqual(['root'])
-    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w3', 'w2'])
-    expect(summary.doneConversations.map((a) => a.id)).toEqual(['chat-2'])
-    expect(globalAttentionCount(agents)).toBe(5)
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w2'])
+    expect(summary.total).toBe(3)
+    expect(globalAttentionCount(agents)).toBe(3)
+    // Parent list row bubbles child waiting-approval status when `agents` is passed.
+    expect(rowStatus(parent, agents)).toBe('needs-you')
   })
 })
 
-describe('mobile route preview & worker spawn payload helpers', () => {
+describe('mobile display-first squad summary, priority ordering, and primary CTA', () => {
+  it('orders workers by urgency and summarizes squad providers, counts, and diffs cleanly', () => {
+    const parent = makeAgent({ id: 'root', provider: 'claude', pendingInboxCount: 2 })
+    const done = makeAgent({
+      id: 'w-done',
+      parentId: 'root',
+      provider: 'gemini',
+      updatedAt: '2026-12-04T01:00:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+    })
+    const diffReady = makeAgent({
+      id: 'w-diff',
+      parentId: 'root',
+      provider: 'codex',
+      updatedAt: '2026-12-04T01:10:00Z',
+      lineage: {
+        parentAgentId: 'root',
+        visibility: 'supervised',
+        role: 'worker',
+        isolation: 'worktree',
+        diffStat: { additions: 38, deletions: 12, files: ['src/auth.ts', 'src/auth.test.ts'] },
+      },
+    })
+    const failed = makeAgent({
+      id: 'w-fail',
+      parentId: 'root',
+      provider: 'grok',
+      status: 'error',
+      updatedAt: '2026-12-04T01:05:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+    })
+    const running = makeAgent({
+      id: 'w-run',
+      parentId: 'root',
+      provider: 'codex',
+      status: 'running',
+      updatedAt: '2026-12-04T01:20:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'worktree' },
+    })
+    const waiting = makeAgent({
+      id: 'w-wait',
+      parentId: 'root',
+      provider: 'antigravity',
+      status: 'running',
+      updatedAt: '2026-12-04T01:15:00Z',
+      pending: [{ id: 'p1', kind: 'tool', title: 'Bash', description: 'cargo test', actions: [] }],
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'worktree' },
+    })
+
+    const agents = {
+      root: parent,
+      'w-done': done,
+      'w-diff': diffReady,
+      'w-fail': failed,
+      'w-run': running,
+      'w-wait': waiting,
+    }
+    expect(sortWorkersForDisplay([done, diffReady, failed, running, waiting]).map((w) => w.id)).toEqual([
+      'w-wait',
+      'w-run',
+      'w-fail',
+      'w-diff',
+      'w-done',
+    ])
+
+    const squad = summarizeConversationSquad(parent, agents)
+    const indexed = indexSupervisedWorkers(agents)
+    expect(summarizeSquadFromWorkers(parent, indexed.get(parent.id) ?? [])).toEqual(squad)
+    expect(rowStatusFromWorkers(parent, indexed.get(parent.id) ?? [])).toBe(rowStatus(parent, agents))
+    expect(squad.workers.map((w) => w.id)).toEqual(['w-wait', 'w-run', 'w-fail', 'w-diff', 'w-done'])
+    expect(squad.featuredWorker?.id).toBe('w-wait')
+    expect(squad.runningCount).toBe(2)
+    expect(squad.waitingCount).toBe(1)
+    expect(squad.failedCount).toBe(1)
+    expect(squad.additions).toBe(38)
+    expect(squad.deletions).toBe(12)
+    expect(squad.queuedCount).toBe(2)
+    expect(squad.paused).toBe(false)
+    expect(squad.participantProviders).toEqual(['claude', 'antigravity', 'codex', 'grok', 'gemini'])
+
+    // Plain single-agent conversation returns empty squad and zero providers.
+    const solo = makeAgent({ id: 'solo', provider: 'claude' })
+    const soloSquad = summarizeConversationSquad(solo, { solo })
+    expect(soloSquad.workers).toHaveLength(0)
+    expect(soloSquad.participantProviders).toEqual([])
+  })
+
+  it('indexes multi-level root -> worker -> grandchild subtrees and promoted direct children identically to supervisedWorkersOf', () => {
+    const root = makeAgent({ id: 'root', provider: 'claude', status: 'idle' })
+    const worker = makeAgent({
+      id: 'w1',
+      parentId: 'root',
+      provider: 'codex',
+      status: 'idle',
+      createdAt: '2026-12-04T00:01:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'worktree' },
+    })
+    const grandchild = makeAgent({
+      id: 'w1-child',
+      parentId: 'w1',
+      provider: 'gemini',
+      status: 'running',
+      createdAt: '2026-12-04T00:02:00Z',
+      pending: [{ id: 'p-grand', kind: 'tool', title: 'Bash', description: 'npm test', actions: [] }],
+      lineage: { parentAgentId: 'w1', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+    })
+    const promoted = makeAgent({
+      id: 'promoted-1',
+      parentId: 'root',
+      provider: 'grok',
+      status: 'idle',
+      createdAt: '2026-12-04T00:03:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'promoted', role: 'side', isolation: 'shared-readonly' },
+    })
+    const promotedChild = makeAgent({
+      id: 'promoted-child',
+      parentId: 'promoted-1',
+      provider: 'claude',
+      status: 'running',
+      createdAt: '2026-12-04T00:04:00Z',
+      lineage: { parentAgentId: 'promoted-1', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+    })
+    const agents = { root, w1: worker, 'w1-child': grandchild, 'promoted-1': promoted, 'promoted-child': promotedChild }
+
+    const indexed = indexSupervisedWorkers(agents)
+    expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
+    expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(['w1', 'w1-child', 'promoted-1'])
+    expect(summarizeSquadFromWorkers(root, indexed.get('root') ?? [])).toEqual(summarizeConversationSquad(root, agents))
+    // Grandchild waiting approval bubbles up to the root list row.
+    expect(rowStatusFromWorkers(root, indexed.get('root') ?? [])).toBe('needs-you')
+    expect(cachedAttentionCount(agents)).toBe(globalAttentionCount(agents))
+    // Cached bubbled pending reflects fresh permission details when agents map updates.
+    const firstPending = cachedBubbledPending(agents, 'root')
+    expect(firstPending?.permission.title).toBe('Bash')
+    const refreshedAgents = {
+      ...agents,
+      'w1-child': {
+        ...grandchild,
+        pending: [
+          { id: 'p-grand', kind: 'tool' as const, title: 'Updated Bash Warning', description: 'npm test', actions: [] },
+        ],
+      },
+    }
+    expect(cachedBubbledPending(refreshedAgents, 'root')?.permission.title).toBe('Updated Bash Warning')
+    // Workspace agents cache reuses a single array reference across unrelated agent updates.
+    const wsFirst = cachedWorkspaceAgents(agents, 'w1')
+    expect(cachedWorkspaceAgents(agents, 'w1')).toBe(wsFirst)
+    expect(cachedWorkspaceAgents({ ...agents, other: makeAgent({ id: 'other', workspaceId: 'w2' }) }, 'w1')).toBe(
+      wsFirst,
+    )
+  })
+
+  it('resolves the single contextual primary CTA for WorkerScreen by lifecycle state', () => {
+    const running = makeAgent({ id: 'w1', status: 'running' })
+    expect(resolveWorkerPrimaryAction(running, { hasParent: true, hasReply: true })).toEqual({ kind: 'stop' })
+
+    const unappliedDiff = makeAgent({
+      id: 'w2',
+      lineage: {
+        isolation: 'worktree',
+        diffStat: { additions: 14, deletions: 3, files: ['a.ts', 'b.ts'] },
+      },
+    })
+    expect(resolveWorkerPrimaryAction(unappliedDiff, { hasParent: true, hasReply: true })).toEqual({
+      kind: 'diff',
+      fileCount: 2,
+      emphasized: true,
+    })
+
+    const appliedDiff = makeAgent({
+      id: 'w3',
+      lineage: {
+        isolation: 'worktree',
+        appliedAt: '2026-12-04T02:00:00Z',
+        diffStat: { additions: 14, deletions: 3, files: ['a.ts'] },
+      },
+    })
+    expect(resolveWorkerPrimaryAction(appliedDiff, { hasParent: true, hasReply: true })).toEqual({
+      kind: 'diff',
+      fileCount: 1,
+      emphasized: false,
+    })
+
+    const unappliedArtifacts = makeAgent({
+      id: 'w4',
+      lineage: {
+        isolation: 'isolated-dir',
+        artifacts: [{ relativePath: 'report.md', sizeBytes: 120, modifiedAt: '' }],
+      },
+    })
+    expect(resolveWorkerPrimaryAction(unappliedArtifacts, { hasParent: true, hasReply: true })).toEqual({
+      kind: 'artifacts',
+      count: 1,
+      emphasized: true,
+    })
+
+    const textOnly = makeAgent({
+      id: 'w5',
+      lineage: { isolation: 'shared-readonly' },
+    })
+    expect(resolveWorkerPrimaryAction(textOnly, { hasParent: true, hasReply: true })).toEqual({
+      kind: 'send-to-main',
+      emphasized: false,
+    })
+    expect(resolveWorkerPrimaryAction(textOnly, { hasParent: true, hasReply: false })).toBeNull()
+  })
+})
+
+describe('mobile live worker activity summaries', () => {
+  it('formats elapsed durations and extracts crisp 1-line worker activity', () => {
+    expect(formatElapsed(4_200)).toBe('4s')
+    expect(formatElapsed(72_000)).toBe('1m 12s')
+    expect(formatElapsed(3_660_000)).toBe('1h 1m')
+
+    const waiting = makeAgent({
+      status: 'running',
+      pending: [{ id: 'p1', kind: 'tool', title: 'Edit auth.ts', description: '', actions: [] }],
+    })
+    expect(workerActivitySummary(waiting)).toBe('Waiting approval: Edit auth.ts')
+
+    const running = makeAgent({ status: 'running' })
+    const toolItems: Item[] = [
+      { kind: 'reasoning', text: 'Checking locks' },
+      {
+        kind: 'tool',
+        callId: 'c1',
+        name: 'bash',
+        detailType: 'shell',
+        summary: 'Running cargo test --test webhook',
+        status: 'running',
+        detail: {},
+      },
+    ]
+    expect(workerActivitySummary(running, toolItems)).toBe('Running cargo test --test webhook')
+    expect(workerActivitySummary(running, [{ kind: 'reasoning', text: 'Thinking about edge cases' }])).toBe('Thinking…')
+    expect(workerActivitySummary(running, [])).toBe('Working…')
+    // Follow-up turn boundary: never bleed prior-turn tools or replies while the new turn is starting.
+    expect(
+      workerActivitySummary(running, [
+        ...toolItems,
+        { kind: 'assistant', text: 'Previous turn answer' },
+        { kind: 'user', text: 'Please also verify retries' },
+      ]),
+    ).toBe('Working…')
+
+    const doneWithDiff = makeAgent({
+      status: 'idle',
+      lineage: { diffStat: { additions: 22, deletions: 5, files: ['a.ts'] } },
+    })
+    expect(workerActivitySummary(doneWithDiff)).toBe('Completed · +22 −5')
+  })
+})
+
+describe('mobile worker spawn planning, delivery parsing, and worker matching', () => {
   const providers: Provider[] = [
     makeProvider('claude', 'claude', true),
     makeProvider('codex', 'codex', true),
@@ -115,75 +392,8 @@ describe('mobile route preview & worker spawn payload helpers', () => {
     expect(defaultOtherProvider(providers, 'codex')).toEqual({ provider: 'claude', model: 'claude-default' })
   })
 
-  it('parses Meta-Router route previews including candidates, quota, and fallback flag', () => {
-    const parsed = parseRoutePreview({
-      provider: 'codex',
-      family: 'codex',
-      label: 'Codex',
-      model: 'gpt-5.4',
-      reason: 'different_family · highest remaining quota (76%)',
-      usedFallback: true,
-      candidates: [
-        {
-          provider: 'codex',
-          family: 'codex',
-          label: 'Codex',
-          model: 'gpt-5.4',
-          signedIn: true,
-          remainingQuotaPct: 76,
-          eligible: true,
-        },
-        {
-          provider: 'claude',
-          family: 'claude',
-          label: 'Claude',
-          signedIn: true,
-          eligible: false,
-          excludedReason: 'same family as caller',
-        },
-      ],
-    })
-    expect(parsed).toMatchObject({
-      provider: 'codex',
-      model: 'gpt-5.4',
-      usedFallback: true,
-      reason: 'different_family · highest remaining quota (76%)',
-    })
-    expect(parsed?.candidates).toHaveLength(2)
-    expect(parsed?.candidates[0].remainingQuotaPct).toBe(76)
-    expect(parseRoutePreview({})).toBeNull()
-  })
-
-  it('builds explicit single, multi-target fan-out, reviewer, and Meta-Router auto-route spawn payloads', () => {
+  it('builds explicit single, multi-target fan-out, and reviewer spawn payloads', () => {
     const parent = makeAgent({ id: 'root-9', provider: 'claude' })
-
-    const autoRouted = planWorkerSpawns({
-      parent,
-      prompt: 'Cross-check these numbers',
-      isolation: 'readonly',
-      notifyParent: false,
-      context: {
-        mode: 'attach',
-        attachments: [{ kind: 'message', text: 'Draft reply', label: 'Claude' }],
-      },
-      route: { strategy: 'different_family', preferQuota: true },
-      providers,
-    })
-    expect(autoRouted).toEqual([
-      {
-        parentAgentId: 'root-9',
-        route: { strategy: 'different_family', preferQuota: true },
-        role: 'worker',
-        isolation: 'shared-readonly',
-        notifyParent: false,
-        label: 'Cross-check these numbers',
-        prompt: 'Cross-check these numbers',
-        context: {
-          mode: 'attach',
-          attachments: [{ kind: 'message', text: 'Draft reply', label: 'Claude' }],
-        },
-      },
-    ])
 
     const fanout = planWorkerSpawns({
       parent,
@@ -225,9 +435,7 @@ describe('mobile route preview & worker spawn payload helpers', () => {
     expect(reviewer[0].isolation).toBe('shared-readonly')
     expect(reviewer[0].context).toEqual({ mode: 'diff', includeDiff: true })
   })
-})
 
-describe('mobile selective apply, forward attachments, and formatting helpers', () => {
   it('resolves explicit selected paths in displayed order without leaking unselected or duplicate entries', () => {
     const displayed = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/b.ts']
     expect(resolveSelectiveApplyPaths(displayed, new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']))).toEqual([
@@ -239,48 +447,234 @@ describe('mobile selective apply, forward attachments, and formatting helpers', 
     expect(resolveSelectiveApplyPaths(displayed, new Set())).toEqual([])
   })
 
-  it('builds forward attachments from reply and up to 4 isolated-dir artifacts', () => {
-    const worker = makeAgent({
-      id: 'w-iso',
-      provider: 'codex',
-      lineage: {
-        isolation: 'isolated-dir',
-        runDir: '/home/boards/root/runs/w-iso/',
-        label: 'Research',
-        artifacts: [
-          { relativePath: '1.md', sizeBytes: 10, modifiedAt: '' },
-          { relativePath: '2.md', sizeBytes: 10, modifiedAt: '' },
-          { relativePath: '3.md', sizeBytes: 10, modifiedAt: '' },
-          { relativePath: '4.md', sizeBytes: 10, modifiedAt: '' },
-          { relativePath: '5.md', sizeBytes: 10, modifiedAt: '' },
-        ],
-      },
-    })
-    const atts = buildForwardAttachments(worker, 'Findings ready', 'Codex')
-    expect(atts).toHaveLength(5)
-    expect(atts[0]).toEqual({ kind: 'message', label: 'Codex · Research', text: 'Findings ready' })
-    expect(atts[4]).toEqual({ kind: 'file', path: '/home/boards/root/runs/w-iso/4.md' })
-  })
-
-  it('parses structured delivery headlines and formats stats/bytes cleanly', () => {
+  it('parses single and coalesced delivery messages, matches live workers, and cleans reply excerpts', () => {
     expect(parseDeliveryHeadline('Worker result: Tests (codex, completed)')).toEqual({
       kind: 'single',
       label: 'Tests',
+      provider: 'codex',
       status: 'completed',
     })
-    expect(parseDeliveryHeadline('Worker result: Audit (grok, failed)')).toEqual({
+    expect(parseDeliveryHeadline('Worker result: Fix (auth) (codex/gpt-5.4, failed)')).toEqual({
       kind: 'single',
-      label: 'Audit',
+      label: 'Fix (auth)',
+      provider: 'codex',
+      model: 'gpt-5.4',
       status: 'failed',
     })
-    expect(parseDeliveryHeadline('Coalesced results from 3 workers')).toEqual({
+    expect(parseDeliveryHeadline('Coalesced results from 2 workers')).toEqual({
       kind: 'multi',
-      count: 3,
+      count: 2,
     })
+
+    const multiText = [
+      'Coalesced results from 2 workers',
+      '- Concurrency audit (codex/gpt-5.4) · completed',
+      '- Retry check (gemini) · canceled',
+    ].join('\n')
+    const parsedMulti = parseDeliveryMessage(multiText)
+    expect(parsedMulti).toEqual({
+      kind: 'multi',
+      count: 2,
+      entries: [
+        { label: 'Concurrency audit', provider: 'codex', model: 'gpt-5.4', status: 'completed' },
+        { label: 'Retry check', provider: 'gemini', model: undefined, status: 'canceled' },
+      ],
+      extraText: '',
+    })
+
+    const uniqueWorkers = [
+      makeAgent({
+        id: 'w-codex',
+        provider: 'codex',
+        model: 'gpt-5.4',
+        updatedAt: '2026-12-04T02:00:00Z',
+        lineage: { label: 'Concurrency audit' },
+      }),
+      makeAgent({
+        id: 'w-gemini',
+        provider: 'gemini',
+        updatedAt: '2026-12-04T02:00:00Z',
+        lineage: { label: 'Retry check' },
+      }),
+    ]
+    expect(matchDeliveredWorker(parsedMulti.entries[0], uniqueWorkers)?.id).toBe('w-codex')
+    expect(matchDeliveredWorker(parsedMulti.entries[1], uniqueWorkers)?.id).toBe('w-gemini')
+    // Provider or model mismatch must never cross-link to a different worker.
+    expect(
+      matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex', model: 'other-model' }, uniqueWorkers),
+    ).toBeUndefined()
+    expect(matchDeliveredWorker({ label: 'Concurrency audit', provider: 'claude' }, uniqueWorkers)).toBeUndefined()
+    // Ambiguous repeated-label workers remain safely unlinked.
+    const duplicateWorkers = [
+      ...uniqueWorkers,
+      makeAgent({
+        id: 'w-codex-older',
+        provider: 'codex',
+        model: 'gpt-5.4',
+        updatedAt: '2026-12-04T01:00:00Z',
+        lineage: { label: 'Concurrency audit' },
+      }),
+    ]
+    expect(matchDeliveredWorker(parsedMulti.entries[0], duplicateWorkers)).toBeUndefined()
+    // Archived predecessor + newer worker with same label/provider/model must never link historical delivery to the newer worker.
+    const archivedAndNewer = [
+      makeAgent({
+        id: 'w-archived',
+        provider: 'codex',
+        model: 'gpt-5.4',
+        archived: true,
+        createdAt: '2026-12-04T01:00:00Z',
+        lineage: { label: 'Concurrency audit' },
+      }),
+      makeAgent({
+        id: 'w-newer',
+        provider: 'codex',
+        model: 'gpt-5.4',
+        archived: false,
+        createdAt: '2026-12-04T03:00:00Z',
+        lineage: { label: 'Concurrency audit' },
+      }),
+    ]
+    expect(matchDeliveredWorker(parsedMulti.entries[0], archivedAndNewer, '2026-12-04T02:00:00Z')).toBeUndefined()
+    // Even without the archived record, a worker created after the delivery timestamp cannot match it.
+    expect(matchDeliveredWorker(parsedMulti.entries[0], [archivedAndNewer[1]], '2026-12-04T02:00:00Z')).toBeUndefined()
+
+    const excerpt = conciseReplyExcerpt(
+      '### Summary\nFound **2** lock bugs in [auth.ts](file:///auth.ts)\n```ts\nconst x = 1\n```',
+    )
+    expect(excerpt).toBe('Summary Found 2 lock bugs in auth.ts')
+
     expect(formatOrchStats({ totalWorkers: 2, activeWorkers: 0, totalDurationMs: 74_000, totalCostUsd: 0.12 })).toBe(
       '1m 14s · $0.12',
     )
     expect(formatBytes(512)).toBe('512 B')
     expect(formatBytes(2048)).toBe('2.0 KB')
+  })
+})
+
+describe('mobile cached worker lookups for streaming-hot selectors', () => {
+  const root = makeAgent({ id: 'root' })
+  const worker = (over: Partial<Agent>): Agent =>
+    makeAgent({
+      parentId: 'root',
+      provider: 'codex',
+      model: 'gpt-5.4',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+      ...over,
+    })
+
+  it('serves supervised workers from a cached index, reference-stable across unrelated updates', () => {
+    const w1 = worker({ id: 'w1', createdAt: '2026-12-04T00:01:00Z' })
+    const w2 = worker({ id: 'w2', createdAt: '2026-12-04T00:02:00Z', status: 'running' })
+    const gone = worker({ id: 'gone', archived: true, createdAt: '2026-12-04T00:03:00Z' })
+    const agents = { root, w1, w2, gone }
+
+    const first = cachedSupervisedWorkers(agents, 'root')
+    expect(first.map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
+    expect(cachedSupervisedWorkers(agents, 'root')).toBe(first)
+    // Another conversation changing: the same workers, the same array (no re-render downstream).
+    const unrelated = { ...agents, other: makeAgent({ id: 'other', workspaceId: 'w2' }) }
+    expect(cachedSupervisedWorkers(unrelated, 'root')).toBe(first)
+    // One of its workers changing: a fresh array with the fresh worker.
+    const changed = { ...unrelated, w2: { ...w2, status: 'idle' as const } }
+    const next = cachedSupervisedWorkers(changed, 'root')
+    expect(next).not.toBe(first)
+    expect(next.find((a) => a.id === 'w2')?.status).toBe('idle')
+    // No workers: one shared empty array.
+    expect(cachedSupervisedWorkers({ solo: makeAgent({ id: 'solo' }) }, 'solo')).toBe(
+      cachedSupervisedWorkers({ other: makeAgent({ id: 'other' }) }, 'other'),
+    )
+    expect(summarizeConversationSquad(root, changed)).toEqual(
+      summarizeSquadFromWorkers(root, supervisedWorkersOf(changed, 'root')),
+    )
+  })
+
+  it('keeps archived predecessors among delivery candidates so historical cards never cross-link', () => {
+    const archived = worker({
+      id: 'w-archived',
+      archived: true,
+      createdAt: '2026-12-04T01:00:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', label: 'Concurrency audit' },
+    })
+    const newer = worker({
+      id: 'w-newer',
+      createdAt: '2026-12-04T01:30:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', label: 'Concurrency audit' },
+    })
+    const promoted = worker({
+      id: 'promoted',
+      lineage: { parentAgentId: 'root', visibility: 'promoted', role: 'worker', label: 'Concurrency audit' },
+    })
+    const elsewhere = worker({ id: 'elsewhere', parentId: 'other-root', lineage: { parentAgentId: 'other-root' } })
+    const agents = { root, archived, newer, promoted, elsewhere }
+
+    const candidates = cachedDeliveryCandidates(agents, 'root')
+    // Same set as the row's former full scan: supervised direct children, archived included.
+    const scanned = Object.values(agents).filter(
+      (a) =>
+        !!a.parentId &&
+        a.lineage?.visibility !== 'promoted' &&
+        (a.parentId === 'root' || a.lineage?.parentAgentId === 'root'),
+    )
+    expect(candidates.map((a) => a.id).sort()).toEqual(scanned.map((a) => a.id).sort())
+    expect(candidates.map((a) => a.id)).toContain('w-archived')
+    // Reference-stable across unrelated updates (the next snapshot of the same children).
+    expect(cachedDeliveryCandidates({ ...agents, x: makeAgent({ id: 'x' }) }, 'root')).toBe(candidates)
+    expect(
+      matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex' }, candidates, '2026-12-04T02:00:00Z'),
+    ).toBeUndefined()
+    // Without the archived one, the newer worker alone matches.
+    const withoutArchived = { root, newer, promoted, elsewhere }
+    expect(
+      matchDeliveredWorker(
+        { label: 'Concurrency audit', provider: 'codex' },
+        cachedDeliveryCandidates(withoutArchived, 'root'),
+        '2026-12-04T02:00:00Z',
+      )?.id,
+    ).toBe('w-newer')
+  })
+})
+
+describe('mobile shared 1 s ticker', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    useActive.setState({ foreground: true })
+  })
+
+  it('stops while the app is in the background and catches up once on return', () => {
+    vi.useFakeTimers()
+    const cb = vi.fn()
+    const release = subscribeTick(cb)
+    vi.advanceTimersByTime(2000)
+    expect(cb).toHaveBeenCalledTimes(2)
+
+    useActive.setState({ foreground: false })
+    vi.advanceTimersByTime(5000)
+    expect(cb).toHaveBeenCalledTimes(2)
+
+    useActive.setState({ foreground: true })
+    // An immediate tick on return, then every second again.
+    expect(cb).toHaveBeenCalledTimes(3)
+    vi.advanceTimersByTime(1000)
+    expect(cb).toHaveBeenCalledTimes(4)
+
+    release()
+    vi.advanceTimersByTime(3000)
+    expect(cb).toHaveBeenCalledTimes(4)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not start in the background, and starts when the app comes to the front', () => {
+    vi.useFakeTimers()
+    useActive.setState({ foreground: false })
+    const cb = vi.fn()
+    const release = subscribeTick(cb)
+    vi.advanceTimersByTime(3000)
+    expect(cb).not.toHaveBeenCalled()
+    useActive.setState({ foreground: true })
+    expect(cb).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(cb).toHaveBeenCalledTimes(2)
+    release()
   })
 })

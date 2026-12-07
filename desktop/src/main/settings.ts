@@ -115,6 +115,13 @@ function openSettingsFile(): void {
   execFile('/usr/bin/open', ['-t', settingsFile()], () => {})
 }
 
+function openServiceConfigFile(): void {
+  const file = join(serviceHome(), 'config.json')
+  if (!existsSync(file)) writePrivate(file, {})
+  if (process.platform === 'darwin') execFile('/usr/bin/open', ['-t', file], () => {})
+  else void shell.openPath(file)
+}
+
 // ---------------------------------------------------------------------------
 // Storage: the pictures of sent messages (`bridge/pictures.ts`)
 
@@ -447,6 +454,7 @@ export function registerSettings(): void {
   ipcMain.handle('settings:file', () => readSettingsFile())
   ipcMain.handle('settings:writeFile', (_event, patch: unknown) => writeSettingsFile(patch))
   ipcMain.handle('settings:openFile', () => openSettingsFile())
+  ipcMain.handle('settings:openServiceConfig', () => openServiceConfigFile())
   ipcMain.handle('settings:openLogs', () => {
     const log = join(serviceHome(), 'service.log')
     if (existsSync(log)) shell.showItemInFolder(log)

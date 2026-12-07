@@ -12,6 +12,7 @@ const {
   draftTyped,
   insertChips,
   insertText,
+  insertSaid,
   pickMention,
   messageOf,
   chipsFromNames,
@@ -85,6 +86,18 @@ describe('a draft with chips', () => {
   it('takes object characters out of pasted words', () => {
     insertText(K, `x${OBJECT}y`)
     expect(useChat.getState().drafts[K]).toBe('xy')
+  })
+
+  it('puts what was dictated at the caret, spaced from a word before it and run on after Chinese', () => {
+    setDraft(K, 'fix it')
+    noteCaret(K, 3)
+    insertSaid(K, 'the test and')
+    expect(useChat.getState().drafts[K]).toBe('fix the test and it')
+    expect(useChat.getState().carets[K]).toBe(16)
+    setDraft(K, '改一下')
+    noteCaret(K, 3)
+    insertSaid(K, 'composer 的状态')
+    expect(useChat.getState().drafts[K]).toBe('改一下composer 的状态')
   })
 })
 

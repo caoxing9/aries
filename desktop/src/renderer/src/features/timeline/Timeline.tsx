@@ -1,26 +1,70 @@
-import { ArrowRight, ChevronDown, CircleAlert, Copy, File, ImageIcon, RotateCw, Users } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowUpRight,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  File,
+  ImageIcon,
+  Layers,
+  RotateCw,
+  XCircle,
+} from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isZh, t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
-import type { Item } from '@aries/core/timeline'
+import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
+import { type Item, type OrchestrationDeliveryWorker, parseOrchestrationDelivery } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { loadOlder, notify, retryRecovery, stopAgent, type Timeline as TimelineState, useApp } from '@/store/app'
+import {
+  loadOlder,
+  notify,
+  openAgent,
+  retryRecovery,
+  stopAgent,
+  type Timeline as TimelineState,
+  useApp,
+} from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
 import { deliver, sentOf, useConversation } from '../conversation/store'
 import { ArtifactCards, ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
-import { foldAs, type Row, rowKey, turnArtifacts, turnMade } from '@aries/core/fold'
+import { foldAs, type Row, rowKey, summarizeOrchRun, turnArtifacts, turnMade } from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
-import { type DirectModelTarget, formatModelDisplay, modelDisplayParts, splitModelMentions } from '@aries/core/mentions'
+import {
+  cleanModelId,
+  type DirectModelTarget,
+  formatModelDisplay,
+  modelDisplayParts,
+  splitModelMentions,
+} from '@aries/core/mentions'
 import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
-import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
-import { chatTime, CONTEXT_MARK, gist, quotePieces, retryWords, sentAt, splitNotes } from '@aries/core/text'
+import { SentQuotes } from './Quotes'
+import { findPictures, picturesKey, setFold, toggleThought, useTimelineUi } from './store'
+import {
+  chatTime,
+  CONTEXT_MARK,
+  gist,
+  referredNames,
+  splitConversationMentions,
+  quotePieces,
+  retryWords,
+  sentAt,
+  splitNotes,
+  splitQuotes,
+  tookLabel,
+} from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
+import { Spark } from '@/features/shell/StatusMark'
+import { openWorkerView } from '../orchestration/store'
 import { Mark } from '../composer/marks'
 
 /** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood. */
@@ -78,6 +122,35 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
   )
 }
 
+/**
+ * Another conversation a sent message refers to, as the composer's chip was: a robot and its name, in the bubble's
+ * colours as a pull request's chip is; pressed, that conversation (the latest by that name, while it is here).
+ */
+function SentConversationChip({ name }: { name: string }) {
+  const agentId = useApp((s) => {
+    let best: Agent | undefined
+    for (const a of Object.values(s.agents)) {
+      if (a.title === name && (!best || a.updatedAt > best.updatedAt)) best = a
+    }
+    return best?.id
+  })
+  return (
+    <span
+      role={agentId ? 'button' : undefined}
+      title={name}
+      data-testid="conversation-chip"
+      onClick={agentId ? () => openAgent(agentId) : undefined}
+      className={cn(
+        'mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border border-current/20 bg-current/[0.08] px-1.5 align-baseline transition-colors',
+        agentId && 'cursor-pointer hover:bg-current/[0.15]',
+      )}
+    >
+      <Bot className="size-3 shrink-0 opacity-75" />
+      <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">{name}</span>
+    </span>
+  )
+}
+
 /** A subtle inline brand pill for a sent `@Provider:model` mention inside a user bubble. */
 function SentModelChip({ mention }: { mention: DirectModelTarget }) {
   const providers = useApp((s) => s.providers)
@@ -108,77 +181,207 @@ function MessageTime({ at }: { at?: string }) {
   ) : null
 }
 
-function parseDeliveryHeadline(firstLine: string): { title: string; status?: 'completed' | 'failed' | 'canceled' } {
-  const single = /^Worker result:\s*(.+?)\s*\([^,]+,\s*(completed|failed|canceled)\)\s*$/i.exec(firstLine)
-  if (single) {
-    return {
-      title: tf('Worker result · {}', single[1].trim()),
-      status: single[2].toLowerCase() as 'completed' | 'failed' | 'canceled',
-    }
-  }
-  const multi = /^Coalesced results from (\d+) workers$/i.exec(firstLine)
-  if (multi) {
-    return { title: tf('{} worker results delivered', Number(multi[1])) }
-  }
-  return { title: firstLine || t('Worker results delivered') }
+function resolveDeliveredWorkerId(
+  parentId: string,
+  entry: OrchestrationDeliveryWorker,
+  agents: Record<string, Agent>,
+): string | undefined {
+  if (entry.workerId && agents[entry.workerId] && !agents[entry.workerId].archived) return entry.workerId
+  const children = supervisedWorkersOf(agents, parentId)
+  const norm = (s?: string) => (s ?? '').trim().toLowerCase()
+  const targetLabel = norm(entry.label)
+  const targetProv = norm(entry.provider)
+  const exact = children.find(
+    (c) => norm(c.lineage?.label || c.title) === targetLabel && (!targetProv || norm(c.provider) === targetProv),
+  )
+  if (exact) return exact.id
+  const byPrefix = children.find(
+    (c) =>
+      targetLabel.length >= 4 &&
+      norm(c.lineage?.label || c.title).startsWith(targetLabel) &&
+      (!targetProv || norm(c.provider) === targetProv),
+  )
+  return byPrefix?.id
 }
 
-function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
-  const [orchOpen, setOrchOpen] = useState(false)
-  const firstLine = item.text.split('\n')[0] || ''
-  const hasMore = item.text.includes('\n')
-  const parsed = parseDeliveryHeadline(firstLine)
-  const statusLabel =
-    parsed.status === 'completed'
-      ? t('Completed')
-      : parsed.status === 'failed'
-        ? t('Failed')
-        : parsed.status === 'canceled'
-          ? t('Stopped')
-          : null
-  const content = (
-    <>
-      <Users className="size-3.5 shrink-0 text-primary" />
-      <span className="min-w-0 flex-1 truncate font-medium text-foreground/85" title={firstLine}>
-        {parsed.title}
-      </span>
-      {statusLabel && (
-        <span
-          className={cn(
-            'shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium',
-            parsed.status === 'completed'
-              ? 'bg-(--dot-success)/12 text-(--dot-success)'
-              : parsed.status === 'failed'
-                ? 'bg-(--danger)/12 text-(--danger)'
-                : 'bg-muted text-muted-foreground',
-          )}
-        >
-          {statusLabel}
-        </span>
-      )}
-      {hasMore && <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', orchOpen && 'rotate-180')} />}
-    </>
-  )
+function deliveryStatusMeta(status: string): {
+  label: string
+  tone: string
+  icon: 'ok' | 'interrupted' | 'failed' | 'canceled'
+} {
+  switch (status) {
+    case 'interrupted':
+      return { label: t('Interrupted'), tone: 'bg-(--warn)/12 text-(--warn)', icon: 'interrupted' }
+    case 'failed':
+      return { label: t('Failed'), tone: 'bg-(--danger)/12 text-(--danger)', icon: 'failed' }
+    case 'canceled':
+      return { label: t('Stopped'), tone: 'bg-muted text-muted-foreground', icon: 'canceled' }
+    default:
+      return { label: t('Completed'), tone: 'bg-(--dot-success)/12 text-(--dot-success)', icon: 'ok' }
+  }
+}
+
+/**
+ * Compact, Lody/T3-style 32px clickable delivery row(s) for orchestration worker results:
+ * zero raw English prompt leakage, zero parenthesized-label truncation, direct side-pane jump.
+ */
+function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Extract<Item, { kind: 'user' }> }) {
+  const agents = useApp((s) => s.agents)
+  const providers = useApp((s) => s.providers)
+  const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
+  if (!workers.length) return null
+
   return (
-    <div className="my-1" data-testid="orchestration-delivery">
-      {hasMore ? (
-        <button
-          type="button"
-          onClick={() => setOrchOpen(!orchOpen)}
-          className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground hover:bg-muted/70"
-        >
-          {content}
-        </button>
-      ) : (
-        <div className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground">
-          {content}
-        </div>
-      )}
-      {orchOpen && hasMore && (
-        <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-3 py-2 text-[12px] whitespace-pre-wrap text-muted-foreground">
-          {item.text}
-        </div>
-      )}
+    <div className="my-0.5 flex flex-col gap-0.5" data-testid="orchestration-delivery">
+      {workers.map((w, idx) => {
+        const targetId = resolveDeliveredWorkerId(agentId, w, agents)
+        const liveAgent = targetId ? agents[targetId] : undefined
+        const effectiveStatus =
+          liveAgent?.lineage?.outcome === 'interrupted' || liveAgent?.attentionReason === 'interrupted'
+            ? 'interrupted'
+            : w.status
+        const meta = deliveryStatusMeta(effectiveStatus)
+        const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
+        const provDisplay = w.provider ? formatModelDisplay(w.provider, modelText, providers) : modelText
+        const errorText = w.error || liveAgent?.lineage?.interruptedReason
+        const inner = (
+          <>
+            <span className="flex size-3.5 shrink-0 items-center justify-center">
+              {meta.icon === 'interrupted' ? (
+                <AlertTriangle className="size-3.5 text-(--warn)" />
+              ) : meta.icon === 'failed' ? (
+                <XCircle className="size-3.5 text-(--danger)" />
+              ) : (
+                <CheckCircle2
+                  className={cn('size-3.5', meta.icon === 'ok' ? 'text-(--dot-success)' : 'text-muted-foreground')}
+                />
+              )}
+            </span>
+            {w.provider && <Mark provider={w.provider} size={13} />}
+            <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground/85" title={w.label}>
+              {w.label}
+            </span>
+            {provDisplay && (
+              <span className="hidden min-w-0 shrink truncate text-[11.5px] text-muted-foreground sm:inline">
+                · {provDisplay}
+              </span>
+            )}
+            {errorText && (effectiveStatus === 'interrupted' || effectiveStatus === 'failed') && (
+              <span className="min-w-0 flex-1 truncate text-[11.5px] text-(--warn)" title={errorText}>
+                — {errorText}
+              </span>
+            )}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              <span className={cn('rounded px-1.5 py-0.5 text-[10.5px] font-medium', meta.tone)}>{meta.label}</span>
+              {targetId && (
+                <ArrowUpRight className="size-3 text-muted-foreground/70 transition-opacity group-hover/del:text-foreground" />
+              )}
+            </span>
+          </>
+        )
+        const baseCls =
+          'group/del flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border border-border/50 bg-muted/20 px-2.5 text-left transition-colors'
+        return targetId ? (
+          <button
+            key={`${w.workerId || w.label}-${idx}`}
+            type="button"
+            onClick={() => openWorkerView(agentId, targetId)}
+            className={cn(baseCls, 'hover:border-border hover:bg-muted/50')}
+          >
+            {inner}
+          </button>
+        ) : (
+          <div key={`${w.workerId || w.label}-${idx}`} className={baseCls}>
+            {inner}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Single collapsible summary row for a multi-agent orchestration run within a human turn:
+ * collapses multi-wave callbacks and interim narrations into one O(1) scan line once settled,
+ * and opens smoothly to show phased worker links & steps on demand.
+ */
+function OrchestrationRunRow({
+  agentId,
+  items,
+  row,
+}: {
+  agentId: string
+  items: Item[]
+  row: Extract<Row, { kind: 'orch' }>
+}) {
+  const summary = useMemo(() => summarizeOrchRun(items, row.start, row.end), [items, row.start, row.end])
+  const uniqueProviders = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const w of summary.workers) {
+      if (w.provider && !seen.has(w.provider)) {
+        seen.add(w.provider)
+        out.push(w.provider)
+      }
+    }
+    return out.slice(0, 4)
+  }, [summary.workers])
+  const namedPhases = summary.phases.filter((p) => p.label).length
+  const parts: string[] = []
+  if (namedPhases > 1) parts.push(tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases))
+  parts.push(tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length))
+  if (row.took !== undefined && row.took > 0) parts.push(tookLabel(row.took))
+
+  return (
+    <div className="my-1" data-testid="orchestration-run-row" data-open={row.open || undefined}>
+      <button
+        type="button"
+        onClick={() => setFold(agentId, row.id, !row.open)}
+        className={cn(
+          'group flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 text-left text-[12px] transition-colors',
+          row.live
+            ? 'border-primary/25 bg-primary/5 text-foreground hover:bg-primary/8'
+            : 'border-border/60 bg-muted/30 text-muted-foreground hover:border-border hover:bg-muted/55 hover:text-foreground',
+        )}
+      >
+        <span className="flex size-3.5 shrink-0 items-center justify-center text-primary">
+          {row.live ? <Spark size={12} /> : <Layers className="size-3.5" />}
+        </span>
+        <span className="shrink-0 font-medium text-foreground/90">{t('Orchestration run')}</span>
+        {uniqueProviders.length > 0 && (
+          <span className="flex shrink-0 items-center -space-x-1">
+            {uniqueProviders.map((p) => (
+              <span
+                key={p}
+                className="flex size-[18px] items-center justify-center rounded-full bg-background ring-1 ring-border/75"
+              >
+                <Mark provider={p} size={11} />
+              </span>
+            ))}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{parts.join(' · ')}</span>
+        {summary.unrecoveredInterruptedCount > 0 && (
+          <span className="shrink-0 rounded bg-(--warn)/12 px-1.5 py-0.5 text-[10.5px] font-medium text-(--warn)">
+            {tf('{} interrupted', summary.unrecoveredInterruptedCount)}
+          </span>
+        )}
+        {summary.unrecoveredInterruptedCount === 0 && summary.recoveredInterruptedCount > 0 && (
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+            {tf('{} retried', summary.recoveredInterruptedCount)}
+          </span>
+        )}
+        {summary.failedCount > 0 && (
+          <span className="shrink-0 rounded bg-(--danger)/12 px-1.5 py-0.5 text-[10.5px] font-medium text-(--danger)">
+            {tf('{} failed', summary.failedCount)}
+          </span>
+        )}
+        {row.open ? (
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+      </button>
     </div>
   )
 }
@@ -189,9 +392,11 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
   const providers = useApp((s) => s.providers)
   const [shown, setShown] = useState<string | null>(null)
-  const [notes, rest] = splitNotes(item.text)
+  const [notes, afterNotes] = splitNotes(item.text)
+  const [quotes, rest] = splitQuotes(afterNotes)
   const at = rest.indexOf(CONTEXT_MARK)
   const body = at >= 0 ? rest.slice(0, at).trimEnd() : rest
+  const referred = referredNames(rest)
   const parts = segments(body)
   const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
@@ -211,6 +416,15 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
     <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {notes.length > 0 && <SentNotes notes={notes} />}
+        {quotes.length > 0 &&
+          (body.trim() ? (
+            <SentQuotes quotes={quotes} />
+          ) : (
+            <div className="group/user flex flex-col items-end gap-1">
+              <SentQuotes quotes={quotes} />
+              <UserActions item={item} />
+            </div>
+          ))}
         {!body.trim() && unnamed.length > 0 && (
           <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
             {unnamed.map((url, i) => (
@@ -225,17 +439,23 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
           </div>
         )}
         {body.trim() && (
-          <div className="group/user flex flex-col items-end gap-1">
-            <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] whitespace-pre-wrap break-words text-(--bubble-fg)">
+          <div className="group/user flex max-w-full min-w-0 flex-col items-end gap-1">
+            <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] max-w-full whitespace-pre-wrap break-words text-(--bubble-fg) [overflow-wrap:anywhere]">
               {parts.map((p, i) => {
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      splitModelMentions(part.text, providers).map((seg, k) =>
-                        'text' in seg ? (
-                          <span key={`${i}-${j}-${k}`}>{seg.text}</span>
+                      splitConversationMentions(part.text, referred).map((c, l) =>
+                        'text' in c ? (
+                          splitModelMentions(c.text, providers).map((seg, k) =>
+                            'text' in seg ? (
+                              <span key={`${i}-${j}-${l}-${k}`}>{seg.text}</span>
+                            ) : (
+                              <SentModelChip key={`${i}-${j}-${l}-${k}`} mention={seg.mention} />
+                            ),
+                          )
                         ) : (
-                          <SentModelChip key={`${i}-${j}-${k}`} mention={seg.mention} />
+                          <SentConversationChip key={`${i}-${j}-${l}`} name={c.conversation} />
                         ),
                       )
                     ) : (
@@ -520,6 +740,8 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
     case 'work':
       // While the agent works, the desktop says what it does at the conversation's end instead.
       return row.group.live ? null : <WorkLine agentId={agentId} items={items} group={row.group} />
+    case 'orch':
+      return <OrchestrationRunRow agentId={agentId} items={items} row={row} />
     case 'group':
       return <GroupLine agentId={agentId} items={items} group={row.group} />
     case 'changes':
@@ -535,12 +757,13 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
   switch (item.kind) {
     case 'user':
       return item.source === 'orchestration' ? (
-        <OrchestrationDeliveryRow item={item} />
+        <OrchestrationDeliveryRow agentId={agentId} item={item} />
       ) : (
         <UserRow item={item} cwd={cwd} agentId={agentId} />
       )
     case 'assistant': {
-      const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
+      const turnLive =
+        running && !items.slice(row.index + 1).some((i) => i.kind === 'user' && i.source !== 'orchestration')
       return (
         <AssistantRow
           item={item}
@@ -559,7 +782,8 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
     case 'tool':
       return <ToolRow tool={item} />
     case 'todo': {
-      const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
+      const turnLive =
+        running && !items.slice(row.index + 1).some((i) => i.kind === 'user' && i.source !== 'orchestration')
       return <TodoCard lines={item.lines} running={turnLive} />
     }
     case 'error':
@@ -757,7 +981,9 @@ export function Timeline({
       <div ref={body} className="rail-gutter relative mx-auto w-full max-w-(--content-width) pt-4 pb-4">
         {rows.map((row, i) => {
           const prev = rows[i - 1]
-          const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
+          const rowItem = row.kind === 'item' ? items[row.index] : undefined
+          const kind = rowItem?.kind
+          const isHumanUser = rowItem?.kind === 'user' && rowItem.source !== 'orchestration'
           const step =
             row.kind === 'group' ||
             row.kind === 'work' ||
@@ -765,10 +991,13 @@ export function Timeline({
             kind === 'tool' ||
             kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
+          const orchNested = (row.kind === 'item' || row.kind === 'group') && !!row.orchNested
+          const orchNarration = row.kind === 'item' && !!row.orchNested && kind === 'assistant'
           return (
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
+              data-orch-nested={orchNested || undefined}
               className={cn(
                 'relative px-6',
                 step
@@ -777,12 +1006,21 @@ export function Timeline({
                     : 'py-px'
                   : 'py-0.5',
                 row.kind === 'time' && i > 0 && 'pt-4',
-                kind === 'user' && row.kind === 'item' && row.index > 0 && prev?.kind !== 'time' && 'pt-5',
+                isHumanUser && row.kind === 'item' && row.index > 0 && prev?.kind !== 'time' && 'pt-5',
                 grouped && 'pl-12',
+                orchNested && !grouped && 'pl-10',
+                orchNarration && 'opacity-80',
               )}
             >
               {/* Under an opened line, a turn's steps hang off a thread down its left. */}
-              {grouped && <span className="absolute inset-y-0 left-[30px] w-px bg-border" />}
+              {(grouped || orchNested) && (
+                <span
+                  className={cn(
+                    'absolute inset-y-0 left-[30px] w-px',
+                    orchNested && !grouped ? 'bg-border/75' : 'bg-border',
+                  )}
+                />
+              )}
               <RowView
                 row={row}
                 items={items}

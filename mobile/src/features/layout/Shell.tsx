@@ -7,7 +7,7 @@
 // layout: folding or turning the phone keeps where one is.
 
 import { useEffect, type ReactNode } from 'react'
-import { Pressable, StyleSheet, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, View } from 'react-native'
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler'
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -173,6 +173,7 @@ function Grip({
 
 /** The sidebar over the content, sliding in from its edge; a tap beside it puts it away. */
 function Floating({ width }: { width: number }) {
+  const c = useColors()
   const open = useSidebar((s) => s.open)
   const shown = useSharedValue(0)
   useEffect(() => {
@@ -205,6 +206,8 @@ function Floating({ width }: { width: number }) {
             shadowRadius: 24,
             shadowOffset: { width: 4, height: 0 },
           },
+          // Android draws no shadow* props: its own elevation, which needs a fill to cast from.
+          Platform.OS === 'android' && { elevation: 16, backgroundColor: c.background },
           panel,
         ]}
         accessibilityViewIsModal={open}

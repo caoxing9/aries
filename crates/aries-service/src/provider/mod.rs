@@ -1028,19 +1028,64 @@ pub fn snapshot(config: &Value) -> Value {
             // The models its settings list, if they list any (a
             // provider set up for another endpoint names its own);
             // else what its CLI lists on this host.
-            let models = match (settings["models"].as_array(), family) {
+            let mut models = match (settings["models"].as_array(), family) {
                 (Some(named), _) if !named.is_empty() => settings["models"].clone(),
                 (_, Some(family)) => json!(crate::models::list(family, settings)),
                 _ => json!([]),
             };
+            let default_model = settings["defaultModel"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let default_thinking = settings["defaultThinking"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let (Some(wanted), Some(list)) = (default_model, models.as_array_mut())
+                && list.iter().any(|m| m["id"].as_str() == Some(wanted))
+            {
+                for m in list.iter_mut() {
+                    let is_wanted = m["id"].as_str() == Some(wanted);
+                    m["isDefault"] = json!(is_wanted);
+                    if is_wanted
+                        && let Some(think) = default_thinking
+                    {
+                        let ok = m["thinkingOptions"]
+                            .as_array()
+                            .is_none_or(|opts| {
+                                opts.is_empty()
+                                    || opts.iter().any(|o| o["id"].as_str() == Some(think))
+                            });
+                        if ok {
+                            m["defaultThinkingOptionId"] = json!(think);
+                        }
+                    }
+                }
+            }
+            let allow_auto_route = settings["allowAutoRoute"].as_bool().unwrap_or(true);
+            let orchestration_note = settings["orchestrationNote"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let label = settings["label"].as_str().or_else(|| (provider == "grok").then_some("Grok Build"));
             let caps = family.map(capabilities);
-            json!({"provider":provider,"family":family,"label":label,
+            let mut entry = json!({"provider":provider,"family":family,"label":label,
                 "enabled":settings["enabled"].as_bool().unwrap_or(true),"models":models,
                 "defaultModeId":family.map(offered_mode),"modes":modes,
                 "capabilities":caps,
                 "signedIn":signed_in,
-                "status":if ready {"ready"} else {"unavailable"}})
+                "allowAutoRoute":allow_auto_route,
+                "status":if ready {"ready"} else {"unavailable"}});
+            if let Some(dm) = default_model {
+                entry["defaultModel"] = json!(dm);
+            }
+            if let Some(dt) = default_thinking {
+                entry["defaultThinking"] = json!(dt);
+            }
+            if let Some(note) = orchestration_note {
+                entry["orchestrationNote"] = json!(note);
+            }
+            entry
         })
         .collect();
     json!({"entries":entries})

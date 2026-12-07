@@ -9,7 +9,7 @@ import { fileSize } from '@aries/core/conversation'
 import { Icon } from '@/components/Icon'
 import { useActive, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
-import { Note, TwoLineTitle } from '@/features/changes/parts'
+import { Note, TwoLineTitle, useRefreshColors } from '@/features/changes/parts'
 import { type Entry, kindOf, listDir, nameOf, ROOT } from './api'
 import { WorkingMark } from '@/components/WorkingMark'
 
@@ -38,6 +38,7 @@ export default function FolderScreen({ workspaceId, dir }: { workspaceId: string
   const [entries, setEntries] = useState<Entry[] | null>(null)
   const [error, setError] = useState<string>()
   const [refreshing, setRefreshing] = useState(false)
+  const refreshColors = useRefreshColors()
 
   const load = useCallback(async () => {
     if (!cwd) return
@@ -67,6 +68,7 @@ export default function FolderScreen({ workspaceId, dir }: { workspaceId: string
         contentContainerClassName="pt-4 pb-12"
         refreshControl={
           <RefreshControl
+            {...refreshColors}
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true)

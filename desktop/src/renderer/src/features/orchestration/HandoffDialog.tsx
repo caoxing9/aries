@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
-import { providerAvailable } from '@aries/core/model'
+import { providerAvailable, providerDefaultModel } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
@@ -40,11 +40,11 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
 
   const selectProvider = (providerId: string) => {
     const p = providers.find((x) => x.id === providerId)
-    const def = p?.models.find((m) => m.isDefault) ?? p?.models[0]
+    const def = providerDefaultModel(p)
     patchHandoff({
       provider: providerId,
       model: def?.id,
-      thinkingId: def?.defaultThinking,
+      thinkingId: p?.defaultThinking && def?.id === p.defaultModel ? p.defaultThinking : def?.defaultThinking,
       modeId: defaultHandoffMode(handoff.agent, p, handoff.mode, allProviders),
     })
   }

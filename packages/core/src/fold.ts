@@ -4,7 +4,7 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
-import { type Item, visibleInlineTodos } from './timeline'
+import { type Item, type OrchestrationDeliveryWorker, parseOrchestrationDelivery, visibleInlineTodos } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -28,8 +28,8 @@ export interface Group {
 export type Row =
   /** Centered timestamp divider above a turn when separated from the previous turn by enough time (or a new day). */
   | { kind: 'time'; at: string; id: string }
-  /** `grouped`: under an open group's line, indented. `turnEnd`: nothing of the agent's follows it in the turn. */
-  | { kind: 'item'; index: number; grouped: boolean; turnEnd: boolean; turnTook?: number }
+  /** `grouped`: under an open group's line, indented. `orchNested`: inside an expanded orchestration run trace. `turnEnd`: nothing of the agent's follows it in the turn. */
+  | { kind: 'item'; index: number; grouped: boolean; orchNested?: boolean; turnEnd: boolean; turnTook?: number }
   /**
    * A turn's thinking, folded, where it began (as Lody's and T3 Code's): "工作中 12s" while the turn runs, the
    * same line "用时 12s >" once it is done, so nothing comes in above the reply when it ends. `took` is 0 while live.
@@ -44,8 +44,24 @@ export type Row =
       hasThought: boolean
       live?: boolean
     }
-  | { kind: 'group'; group: Group }
+  | { kind: 'group'; group: Group; orchNested?: boolean }
   | { kind: 'work'; group: Group }
+  /**
+   * Multi-agent orchestration run within a single human turn: aggregates worker
+   * dispatches, callbacks, and interim status narrations into one collapsible block.
+   */
+  | {
+      kind: 'orch'
+      start: number
+      end: number
+      id: string
+      live: boolean
+      open: boolean
+      took?: number
+      workerCount: number
+      problemCount: number
+      deliveries: number[]
+    }
   | { kind: 'changes'; start: number; end: number; id: string }
   | { kind: 'made'; start: number; end: number; id: string }
   | { kind: 'artifacts'; start: number; end: number; id: string }
@@ -64,6 +80,8 @@ export function rowKey(row: Row): string {
       return `g:${row.group.id}`
     case 'work':
       return row.group.id
+    case 'orch':
+      return `o:${row.id}`
     case 'changes':
       return `c:${row.id}`
     case 'made':
@@ -99,6 +117,115 @@ const GROUP_MIN = 3
 const isTool = (i: Item | undefined): i is Tool => i?.kind === 'tool'
 const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
 
+const isHumanTurnStart = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
+  i?.kind === 'user' && i.source !== 'orchestration'
+const isOrchDelivery = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
+  i?.kind === 'user' && i.source === 'orchestration'
+
+export interface OrchRunSummary {
+  workers: OrchestrationDeliveryWorker[]
+  phases: { id: string; label: string; workers: OrchestrationDeliveryWorker[] }[]
+  completedCount: number
+  problemCount: number
+  interruptedCount: number
+  /** Interrupted workers later superseded by a completed worker in the same phase or role. */
+  recoveredInterruptedCount: number
+  /** Interrupted workers with no subsequent completed replacement in the same phase or role. */
+  unrecoveredInterruptedCount: number
+  failedCount: number
+}
+
+/** Aggregates all orchestration delivery items inside `items[start..end)` into phased worker rows. */
+export function summarizeOrchRun(items: Item[], start: number, end: number): OrchRunSummary {
+  const workers: OrchestrationDeliveryWorker[] = []
+  const seenKey = new Map<string, number>()
+  for (let i = start; i < end; i++) {
+    const it = items[i]
+    if (!isOrchDelivery(it)) continue
+    for (const w of parseOrchestrationDelivery(it)) {
+      const key = w.workerId ? `id:${w.workerId}` : `lbl:${w.label}:${w.provider}:${i}`
+      const existing = seenKey.get(key)
+      if (existing !== undefined) {
+        workers[existing] = w
+      } else {
+        seenKey.set(key, workers.length)
+        workers.push(w)
+      }
+    }
+  }
+  const phases: { id: string; label: string; workers: OrchestrationDeliveryWorker[] }[] = []
+  const byGroup = new Map<string, { id: string; label: string; workers: OrchestrationDeliveryWorker[] }>()
+  for (const w of workers) {
+    const gid = w.group?.trim()
+    if (gid) {
+      let ph = byGroup.get(gid)
+      if (!ph) {
+        const label = gid
+          .replace(/[-_]+/g, ' ')
+          .trim()
+          .replace(/\b([a-z])(\w*)/g, (_, a: string, b: string) => `${a.toUpperCase()}${b}`)
+        ph = { id: gid, label: label || gid, workers: [] }
+        byGroup.set(gid, ph)
+        phases.push(ph)
+      }
+      ph.workers.push(w)
+    } else {
+      const prev = phases[phases.length - 1]
+      if (prev && prev.id === '__ungrouped__') {
+        prev.workers.push(w)
+      } else {
+        phases.push({ id: '__ungrouped__', label: '', workers: [w] })
+      }
+    }
+  }
+  const baseTaskLabel = (label: string): string =>
+    label
+      .replace(/\s*\([^)]*\)\s*$/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+  let completedCount = 0
+  let interruptedCount = 0
+  let recoveredInterruptedCount = 0
+  let failedCount = 0
+  for (let i = 0; i < workers.length; i++) {
+    const w = workers[i]
+    if (w.status === 'interrupted') {
+      interruptedCount++
+      const wBase = baseTaskLabel(w.label)
+      const recovered = workers.slice(i + 1).some((later) => {
+        if (later.status !== 'completed') return false
+        // Case 1: The exact same worker was resumed/retried and finished.
+        if (w.workerId && later.workerId && later.workerId === w.workerId) return true
+        // Case 2: A successor in a compatible wave & role completed the same task label.
+        if (w.role && later.role && later.role !== w.role) return false
+        if (w.group && later.group && later.group !== w.group) return false
+        const laterBase = baseTaskLabel(later.label)
+        return (
+          wBase.length > 0 &&
+          (laterBase === wBase || laterBase.startsWith(`${wBase} `) || wBase.startsWith(`${laterBase} `))
+        )
+      })
+      if (recovered) recoveredInterruptedCount++
+    } else if (w.status === 'failed') {
+      failedCount++
+    } else if (w.status === 'completed') {
+      completedCount++
+    }
+  }
+  const unrecoveredInterruptedCount = interruptedCount - recoveredInterruptedCount
+  return {
+    workers,
+    phases,
+    completedCount,
+    problemCount: unrecoveredInterruptedCount + failedCount,
+    interruptedCount,
+    recoveredInterruptedCount,
+    unrecoveredInterruptedCount,
+    failedCount,
+  }
+}
+
 /** The display rows for `items`. `running`: the agent's turn goes on. `choice`: what the user opened or closed, by id. */
 export function foldAs(
   items: Item[],
@@ -114,7 +241,7 @@ export function foldAs(
   let prevActivityMs: number | undefined
   while (start < items.length) {
     let end = start + 1
-    while (end < items.length && items[end].kind !== 'user') end++
+    while (end < items.length && !isHumanTurnStart(items[end])) end++
     let leadAt: string | undefined
     let leadMs: number | undefined
     for (let i = start; i < end; i++) {
@@ -163,12 +290,97 @@ function turn(
   rows: Row[],
 ): void {
   let body = start
-  if (items[start].kind === 'user') {
+  if (isHumanTurnStart(items[start])) {
     rows.push({ kind: 'item', index: start, grouped: false, turnEnd: false })
     body++
   }
   const live = running && end === items.length
   const took = live ? undefined : turnDuration(items, start, end)
+
+  // Multi-agent orchestration run inside this human turn: aggregate all worker callbacks,
+  // dispatches, and interim status narrations under one collapsible run header so the
+  // human conversation stays clean at O(1) reading cost regardless of worker count.
+  const deliveries: number[] = []
+  for (let i = body; i < end; i++) {
+    if (isOrchDelivery(items[i])) deliveries.push(i)
+  }
+  if (deliveries.length > 0) {
+    const lastDelivery = deliveries[deliveries.length - 1]
+    let finalReply: number | undefined
+    for (let i = end - 1; i > lastDelivery; i--) {
+      if (items[i].kind === 'assistant') {
+        if (!items.slice(i + 1, end).some(work)) finalReply = i
+        break
+      }
+    }
+    const orchEnd = !live && finalReply !== undefined ? finalReply : end
+    const summary = summarizeOrchRun(items, body, orchEnd)
+    const lead = items[start]
+    const firstDel = items[deliveries[0]]
+    const id =
+      lead?.kind === 'user' && lead.messageId
+        ? `orch:${lead.messageId}`
+        : firstDel?.kind === 'user' && firstDel.messageId
+          ? `orch:${firstDel.messageId}`
+          : `orch:#${body}`
+    // Expanded by default while live (or awaiting final reply); auto-collapses once settled.
+    const defaultOpen = live || finalReply === undefined
+    const open = choice[id] ?? defaultOpen
+    rows.push({
+      kind: 'orch',
+      start: body,
+      end: orchEnd,
+      id,
+      live,
+      open,
+      took: finalReply !== undefined ? undefined : took,
+      workerCount: summary.workers.length,
+      problemCount: summary.problemCount,
+      deliveries,
+    })
+    if (open) {
+      const before = rows.length
+      if (display === 'quiet') {
+        quietRange(items, body, orchEnd, running, choice, hiddenTodo, rows)
+      } else {
+        foldRange(items, body, orchEnd, running, choice, hiddenTodo, rows)
+      }
+      for (let i = before; i < rows.length; i++) {
+        const r = rows[i]
+        if (r.kind === 'item') {
+          r.orchNested = true
+          // Interim assistant narrations inside an orchestration run are trace notes, not the turn's final reply:
+          // clearing `turnEnd` suppresses empty ReplyActions/TurnStats spacers inside the vertical trace rail.
+          r.turnEnd = false
+        } else if (r.kind === 'group') {
+          r.orchNested = true
+        }
+      }
+    } else {
+      for (let i = body; i < orchEnd; i++) {
+        const k = items[i].kind
+        if (k === 'error' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i))) {
+          rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
+        }
+      }
+    }
+    if (!live && finalReply !== undefined) {
+      rows.push({
+        kind: 'item',
+        index: finalReply,
+        grouped: false,
+        turnEnd: true,
+        ...(took !== undefined ? { turnTook: took } : {}),
+      })
+      if (display === 'quiet') {
+        quietRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
+      } else {
+        foldRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
+      }
+    }
+    if (!live) cards(items, body, end, rows)
+    return
+  }
   if (display === 'quiet') {
     const before = rows.length
     quietRange(items, body, end, running, choice, hiddenTodo, rows)
@@ -274,14 +486,27 @@ function tookUnderReply(rows: Row[], from: number, took: number): boolean {
 
 const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'
 
-/** A done turn's cards: the files it changed, the files it made, and user-facing artifacts. */
+type CardKind = 'changes' | 'made' | 'artifacts'
+const turnCards = new WeakMap<Item, { run: Item[]; callId?: string; kinds: CardKind[] }>()
+
+/** Cache only card decisions. Indices, fallback ids and mutable rows belong to the current fold. */
 function cards(items: Item[], start: number, end: number, rows: Row[]): void {
-  const run = items.slice(start, end)
-  const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
-  const id = first ? `w:${first.callId}` : `w:#${start}`
-  if (workChanges(run).length) rows.push({ kind: 'changes', start, end, id })
-  if (made(run).length) rows.push({ kind: 'made', start, end, id })
-  if (artifacts(run).length) rows.push({ kind: 'artifacts', start, end, id })
+  if (start === end) return
+  const key = items[start]
+  let cached = turnCards.get(key)
+  if (!cached || cached.run.length !== end - start || !cached.run.every((item, i) => item === items[start + i])) {
+    const run = items.slice(start, end)
+    const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
+    const files = made(run)
+    const kinds: CardKind[] = []
+    if (changesExceptMade(run, files).length) kinds.push('changes')
+    if (files.length) kinds.push('made')
+    if (artifacts(run).length) kinds.push('artifacts')
+    cached = { run, callId: first?.callId, kinds }
+    turnCards.set(key, cached)
+  }
+  const id = cached.callId ? `w:${cached.callId}` : `w:#${start}`
+  for (const kind of cached.kinds) rows.push({ kind, start, end, id })
 }
 
 /**
@@ -384,7 +609,7 @@ export function rowOf(rows: Row[], index: number): number {
   return rows.findIndex(
     (r) =>
       ((r.kind === 'group' || r.kind === 'work') && !r.group.open && index >= r.group.start && index < r.group.end) ||
-      (r.kind === 'elapsed' && !r.open && index >= r.start && index < r.end),
+      ((r.kind === 'elapsed' || r.kind === 'orch') && !r.open && index >= r.start && index < r.end),
   )
 }
 
@@ -470,9 +695,12 @@ export function changes(run: Item[]): FileChange[] {
 
 /** The changes card's files: what `run` changed less what it made for the user. */
 export function workChanges(run: Item[]): FileChange[] {
-  const m = made(run)
+  return changesExceptMade(run, made(run))
+}
+
+function changesExceptMade(run: Item[], files: string[]): FileChange[] {
   const same = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
-  return changes(run).filter((c) => !m.some((x) => same(c.path, x)))
+  return changes(run).filter((c) => !files.some((x) => same(c.path, x)))
 }
 
 /** The kinds of file made for the user to open, by extension. */
@@ -496,6 +724,22 @@ const withoutLinks = (text: string) =>
     .filter((w) => w && !w.includes('://'))
     .join(' ')
 
+const textByTool = new WeakMap<Tool, { summary: string; detail: Tool['detail']; text: string }>()
+
+/**
+ * Caches tokenized tool summary + serialized detail per immutable `Tool` item
+ * (recomputing if `summary` or `detail` references are replaced).
+ */
+function callText(item: Tool): string {
+  const cached = textByTool.get(item)
+  if (cached && cached.summary === item.summary && cached.detail === item.detail) {
+    return cached.text
+  }
+  const text = `${withoutLinks(item.summary)}\n${withoutLinks(JSON.stringify(item.detail))}\n`
+  textByTool.set(item, { summary: item.summary, detail: item.detail, text })
+  return text
+}
+
 /** The files `run` (a turn) made for the user, each once, as written. */
 export function made(run: Item[]): string[] {
   const out: string[] = []
@@ -506,7 +750,7 @@ export function made(run: Item[]): string[] {
   for (const item of run) {
     if (item.kind !== 'tool') continue
     if (item.status === 'failed' || item.detailType === 'fetch' || item.detailType === 'search') continue
-    saidByCalls += `${withoutLinks(item.summary)}\n${withoutLinks(JSON.stringify(item.detail))}\n`
+    saidByCalls += callText(item)
     if (item.detailType === 'write') {
       const path = field(item.detail, 'filePath') ?? item.summary
       if (madeKind(path)) add(path)
@@ -736,9 +980,9 @@ export function workSummary(items: Item[], start: number, end: number): [Summary
   return [summarize(run), a, r]
 }
 
-/** The start of the turn the item at `index` is in (after its user message). */
+/** The start of the turn the item at `index` is in (after its human user message). */
 export function turnStart(items: Item[], index: number): number {
-  for (let i = index - 1; i >= 0; i--) if (items[i].kind === 'user') return i + 1
+  for (let i = index - 1; i >= 0; i--) if (isHumanTurnStart(items[i])) return i + 1
   return 0
 }
 
@@ -760,21 +1004,22 @@ export function turnMade(items: Item[], start: number, end: number, cwd: string)
   return [...new Set(paths)]
 }
 
-/** The conversation's turns, for the rail beside it: each user message's row, first line, and how the reply begins. */
+/** The conversation's turns, for the rail beside it: each human message's row, first line, and its reply preview. */
 export function turns(
   items: Item[],
   firstLine: (text: string) => string,
 ): { index: number; message: string; reply: string }[] {
   const out: { index: number; message: string; reply: string }[] = []
   items.forEach((item, n) => {
-    if (item.kind === 'user') out.push({ index: n, message: firstLine(item.text), reply: '' })
+    if (isHumanTurnStart(item)) out.push({ index: n, message: firstLine(item.text), reply: '' })
     else if (item.kind === 'assistant') {
       const last = out[out.length - 1]
-      if (last && !last.reply) {
+      if (last) {
         const plain = Array.from(item.text.replace(/[#*`>]/g, ''))
           .slice(0, 220)
           .join('')
-        last.reply = plain.split(/\s+/).filter(Boolean).join(' ')
+        const cleaned = plain.split(/\s+/).filter(Boolean).join(' ')
+        if (cleaned) last.reply = cleaned
       }
     }
   })

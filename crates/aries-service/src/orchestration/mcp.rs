@@ -1,24 +1,26 @@
 use super::*;
 
-/// Compact tool schema for `aries mcp-orch`, strictly < 800 bytes so ACP hosts
+/// Compact tool schema for `aries mcp-orch`, strictly < 850 bytes so ACP hosts
 /// that drop large tool schemas (e.g. Antigravity) always accept it cleanly.
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider collab (native subagents for same-provider). to: target|route:*.",
+        "description": "Cross-provider collab (native for same-provider).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "diff", "artifacts", "cancel", "board"]},
+                "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "diff", "artifacts", "apply", "cleanup", "cancel", "board"]},
                 "to": {"type": "string"},
                 "route": {"type": "object"},
                 "prompt": {"type": "string"},
+                "effort": {"type": "string"},
                 "workerId": {"type": "string"},
                 "role": {"type": "string", "enum": ["worker", "reviewer"]},
                 "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                 "group": {"type": "string"},
                 "label": {"type": "string"},
                 "full": {"type": "boolean"},
+                "force": {"type": "boolean"},
                 "timeoutSecs": {"type": "integer"},
                 "op": {"type": "string"},
                 "itemId": {"type": "string"},
@@ -102,6 +104,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "isolation": args["isolation"],
                         "wakeGroupId": args["group"],
                         "label": args["label"],
+                        "thinkingOptionId": args["effort"],
                         "timeoutSecs": args["timeoutSecs"],
                         "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
                     })),
@@ -132,6 +135,29 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "token": token,
                         "workerId": args["workerId"],
                         "path": args["path"],
+                    })),
+                    "apply" => {
+                        let paths = if args["paths"].is_array() {
+                            args["paths"].clone()
+                        } else if let Some(p) = args["path"].as_str().filter(|s| !s.is_empty()) {
+                            json!([p])
+                        } else {
+                            Value::Null
+                        };
+                        Ok(json!({
+                            "type": "agent.worker.apply.request",
+                            "token": token,
+                            "workerId": args["workerId"],
+                            "removeWorktree": args["removeWorktree"].as_bool().unwrap_or(true),
+                            "overwrite": args["overwrite"].as_bool().unwrap_or(false),
+                            "paths": paths,
+                        }))
+                    }
+                    "cleanup" => Ok(json!({
+                        "type": "agent.worker.cleanup.request",
+                        "token": token,
+                        "workerId": args["workerId"],
+                        "force": args["force"].as_bool().unwrap_or(false),
                     })),
                     "cancel" => Ok(json!({
                         "type": "agent.worker.cancel.request",

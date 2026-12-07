@@ -4,6 +4,7 @@
 
 import { Directory, File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
+import { Platform } from 'react-native'
 import { notify } from '@/lib/notice'
 import { tf } from '@/lib/i18n'
 import { fetchBytes, mimeOf, nameOf } from './api'
@@ -37,6 +38,7 @@ export function cacheCopy(cwd: string, path: string, bytes: Uint8Array): File {
 
 /** Fetches `path` and keeps it in the app's documents; says where it went. */
 export async function download(cwd: string, path: string, by?: string): Promise<File | null> {
+  if (Platform.OS === 'android') return downloadToPicked(cwd, path, by)
   const name = nameOf(path)
   notify(tf('Downloading “{}”…', name))
   try {
@@ -45,6 +47,35 @@ export async function download(cwd: string, path: string, by?: string): Promise<
     file.create()
     await file.write(bytes)
     notify(tf('Saved “{}” to Files › Aries', file.name))
+    return file
+  } catch (error) {
+    notify(tf('Could not download “{}”: {}', name, (error as Error).message), 'error')
+    return null
+  }
+}
+
+/**
+ * Android's Files app does not show an app's own documents, so a file kept there could not be found: on
+ * Android it goes to a folder the user picks in the system's picker (Downloads, a drive…). Fetched only
+ * once a folder is picked; a picker closed unpicked says nothing.
+ */
+async function downloadToPicked(cwd: string, path: string, by?: string): Promise<File | null> {
+  const name = nameOf(path)
+  let dir: Directory
+  try {
+    dir = await Directory.pickDirectoryAsync()
+  } catch (error) {
+    if (!/cancel/i.test((error as Error).message ?? ''))
+      notify(tf('Could not download “{}”: {}', name, (error as Error).message), 'error')
+    return null
+  }
+  notify(tf('Downloading “{}”…', name))
+  try {
+    const bytes = await fetchBytes(cwd, path, undefined, by)
+    const file = dir.createFile(name, mimeOf(path))
+    await file.write(bytes)
+    // A picked folder's file is a content URI, its last part no name to show.
+    notify(tf('Saved “{}”', name))
     return file
   } catch (error) {
     notify(tf('Could not download “{}”: {}', name, (error as Error).message), 'error')

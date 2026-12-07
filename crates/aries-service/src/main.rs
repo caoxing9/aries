@@ -18,10 +18,12 @@ mod projects;
 mod provider;
 mod push;
 mod schedule;
+mod speech;
 mod state;
 mod terminal;
 mod timeline;
 mod transfer;
+mod worktree_gc;
 
 use futures_util::{SinkExt, StreamExt};
 use host::{Host, Shared, envelope};
@@ -261,6 +263,25 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                             }
                             kind if kind.starts_with("schedule/") => schedule::handle(&shared,request),
+                            // A dictation's audio as it is recorded: taken in the order it comes.
+                            "speech/start" | "speech/audio" | "speech/abort" => {
+                                let (home, done) = (shared.borrow().home.clone(), done.clone());
+                                match speech::live(&home, request, move |event| { let _ = done.send(Done::Reply(event)); }) {
+                                    Some(result) => result,
+                                    None => continue,
+                                }
+                            }
+                            // A model downloaded, a dictation's last words: answered when done.
+                            kind if kind.starts_with("speech/") => {
+                                let (home, request, done) = (shared.borrow().home.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let reply = speech::handle(home, &request).await.unwrap_or_else(|error| {
+                                        envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
+                                    });
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
                             // A plugin comes from wherever git reaches.
                             kind if kind.starts_with("plugin/") => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
@@ -340,7 +361,8 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             "subscribe_terminals_request" | "create_terminal_request" | "kill_terminal_request" | "terminal_input" => terminal::dispatch(&shared,request),
                             "provider_diagnostic_request" | "provider.install.request" | "refresh_providers_snapshot_request" | "fetch_recent_provider_sessions_request" | "workspace.recovery.restore.request" | "import.projects.request" | "import_agent_request" | "refresh_agent_request"
                             | "provider.login.start.request" | "provider.login.wait.request" | "provider.login.cancel.request"
-                            | "provider.login.callback.request" | "provider.logout.request" | "delete_agents_request" => {
+                            | "provider.login.callback.request" | "provider.logout.request" | "delete_agents_request"
+                            | "worktrees.storage.request" | "worktrees.cleanup.request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
                                 tokio::task::spawn_local(async move {
                                     let reply = match host::slow(&shared, &request).await {
@@ -359,7 +381,9 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             | "agent.worker.diff.request"
                             | "agent.worker.artifacts.request"
                             | "agent.worker.apply.request"
-                            | "agent.worker.cleanup.request" => {
+                            | "agent.worker.cleanup.request"
+                            | "agent.worker.reconcile.request"
+                            | "agent.worker.cleanup_settled.request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
                                 tokio::task::spawn_local(async move {
                                     let reply = match orchestration::handle_async(&shared, &request).await {
@@ -410,7 +434,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                         })
                                 };
                                 if known {
-                                    let (kind, mut request, done) = (kind.to_owned(), request.clone(), done.clone());
+                                    let (shared_git, kind, mut request, done) = (shared.clone(), kind.to_owned(), request.clone(), done.clone());
                                     // A worktree's base is on record here, not in the request.
                                     if kind == "checkout_merge_request" && request["baseRef"].is_null() {
                                         request["baseRef"] = shared.borrow().state.workspaces.values()
@@ -420,7 +444,17 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     }
                                     tokio::task::spawn_local(async move {
                                         let result = git::execute(&kind,&cwd,&request).await;
+                                        let auto_archived = if result.is_ok()
+                                            && matches!(kind.as_str(), "checkout_merge_request" | "checkout_pr_merge_request")
+                                        {
+                                            worktree_gc::after_workspace_merge(&shared_git, &cwd).await
+                                        } else {
+                                            None
+                                        };
                                         let mut payload = result.clone().unwrap_or_else(|error|json!({"cwd":cwd,"error":{"message":error}}));
+                                        if let Some(ws_id) = auto_archived {
+                                            payload["autoArchivedWorkspaceId"] = json!(ws_id);
+                                        }
                                         payload["requestId"] = request["requestId"].clone();
                                         let reply = envelope(&kind.replace("request","response"),payload);
                                         let _ = done.send(if kind == "subscribe_checkout_diff_request" {
@@ -550,11 +584,16 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     orchestration::reconcile_inboxes(&host);
     let mut inboxes = interval(Duration::from_secs(2));
     inboxes.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Periodic safe reclamation of archived workspace worktrees and settled worker dirs.
+    worktree_gc::spawn_periodic_sweep(&host);
+    let mut worktree_gc_tick = interval(Duration::from_secs(600));
+    worktree_gc_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = schedules.tick() => schedule::due(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
             _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
+            _ = worktree_gc_tick.tick() => worktree_gc::spawn_periodic_sweep(&host),
             _ = pushes.tick() => {
                 let host = &mut *host.borrow_mut();
                 host.push.tick();
@@ -969,6 +1008,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut isolation: Option<String> = None;
     let mut group: Option<String> = None;
     let mut label: Option<String> = None;
+    let mut effort: Option<String> = None;
     let mut timeout_secs: Option<u64> = None;
     let mut from_dirty: Option<bool> = None;
     let mut notify_parent = true;
@@ -984,7 +1024,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                    "Usage: aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
                      Use `aries delegate --list [--json]` to list ready providers, models, capabilities, and cached quota.\n\
                      Reads prompt from stdin when piped."
                 );
@@ -1023,6 +1063,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--group" => group = Some(rest.next().ok_or("--group needs a value")?.clone()),
             "--label" => label = Some(rest.next().ok_or("--label needs a value")?.clone()),
+            "--effort" => effort = Some(rest.next().ok_or("--effort needs a value")?.clone()),
             "--timeout" => {
                 timeout_secs = Some(
                     rest.next()
@@ -1161,6 +1202,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "isolation": isolation,
             "wakeGroupId": group,
             "label": label,
+            "thinkingOptionId": effort,
             "timeoutSecs": timeout_secs,
             "fromDirty": from_dirty,
             "prompt": prompt,
@@ -1191,17 +1233,21 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
 async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut as_json = false;
     let mut full = false;
+    let mut force = false;
+    let mut overwrite = false;
+    let mut remove_worktree = true;
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut tail: Option<u64> = None;
     let mut path_arg: Option<String> = None;
+    let mut paths_arg: Vec<String> = Vec::new();
     let mut words: Vec<&str> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker cancel WORKER_ID"
+                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker apply WORKER_ID [--keep-worktree] [--path REL_PATH]... [--overwrite] [--json]\n  aries worker cleanup WORKER_ID [--force] [--json]\n  aries worker cancel WORKER_ID"
                 );
                 return Ok(());
             }
@@ -1210,11 +1256,21 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--json" => as_json = true,
             "--full" => full = true,
+            "--force" => force = true,
+            "--overwrite" => overwrite = true,
+            "--remove-worktree" => remove_worktree = true,
+            "--keep-worktree" => remove_worktree = false,
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
             "--parent" => parent = Some(rest.next().ok_or("--parent needs a value")?.clone()),
-            "--path" => path_arg = Some(rest.next().ok_or("--path needs a value")?.clone()),
+            "--path" => {
+                let p = rest.next().ok_or("--path needs a value")?.clone();
+                if path_arg.is_none() {
+                    path_arg = Some(p.clone());
+                }
+                paths_arg.push(p);
+            }
             "--tail" => {
                 tail = Some(
                     rest.next()
@@ -1397,6 +1453,44 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["apply", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.apply.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "removeWorktree": remove_worktree,
+                    "overwrite": overwrite,
+                    "paths": if paths_arg.is_empty() { Value::Null } else { json!(paths_arg) },
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Applied worker {worker_id}");
+            }
+            Ok(())
+        }
+        ["cleanup", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.cleanup.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "force": force,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Cleaned up worker {worker_id}");
+            }
+            Ok(())
+        }
         ["cancel", worker_id] => {
             let answer = request(
                 home,
@@ -1414,7 +1508,7 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        _ => Err("Usage: aries worker status|send|read|diff|artifacts|cancel ...".into()),
+        _ => Err("Usage: aries worker status|send|read|diff|artifacts|apply|cleanup|cancel ...".into()),
     }
 }
 
@@ -1717,6 +1811,16 @@ async fn run() -> Result<(), Error> {
         directory.mode(0o700);
     }
     directory.create(&home)?;
+    // The process a speech model runs in (`speech::worker`), started by the service.
+    if args.first().is_some_and(|action| action == "speech-worker") {
+        let value = |flag: &str| {
+            args.windows(2)
+                .find(|pair| pair[0] == flag)
+                .map(|pair| pair[1].as_str())
+                .unwrap_or_default()
+        };
+        return Ok(speech::work(&home, value("--model"), value("--terms"))?);
+    }
     if args.first().is_some_and(|action| action == "import") {
         let source = args
             .get(1)

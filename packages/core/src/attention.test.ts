@@ -7,7 +7,7 @@ import {
   placeName,
   waitingCount,
 } from './attention'
-import type { Agent, Permission, Workspace } from './model'
+import { type Agent, groupWorkersByPhase, isWorkerActionableForApply, type Permission, type Workspace } from './model'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -249,9 +249,83 @@ describe('globalAttentionSummary', () => {
       'w-ask:perm-1:p1',
     ])
     expect(summary.problems.map((a) => a.id)).toEqual(['p2', 'p1'])
-    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-pause', 'w-iso', 'w-del'])
-    expect(summary.doneConversations.map((a) => a.id)).toEqual(['top-done'])
-    expect(summary.total).toBe(7)
-    expect(globalAttentionCount(map)).toBe(7)
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-iso', 'w-del'])
+    expect(summary.total).toBe(5)
+    expect(globalAttentionCount(map)).toBe(5)
+  })
+
+  it('excludes agent-managed and settled worktrees from human readyWorkers while surfacing interrupted workers', () => {
+    const parent = agent({ id: 'p-main', status: 'idle' })
+    const agentManagedWt = agent({
+      id: 'w-agent-wt',
+      parentId: 'p-main',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'p-main',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        managedBy: 'agent',
+        wakeGroupId: 'stage-1',
+        diffStat: { additions: 120, deletions: 10, files: ['a.ts'] },
+      },
+    })
+    const settledMergedWt = agent({
+      id: 'w-merged',
+      parentId: 'p-main',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'p-main',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        managedBy: 'user',
+        settledAt: '2026-12-05T05:00:00Z',
+        settledReason: 'merged',
+        diffStat: { additions: 50, deletions: 2, files: ['b.ts'] },
+      },
+    })
+    const userUnmergedWt = agent({
+      id: 'w-user-wt',
+      parentId: 'p-main',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'p-main',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        managedBy: 'user',
+        diffStat: { additions: 30, deletions: 5, files: ['c.ts'] },
+      },
+    })
+    const interruptedRev = agent({
+      id: 'w-int',
+      parentId: 'p-main',
+      status: 'idle',
+      requiresAttention: true,
+      attentionReason: 'interrupted',
+      lineage: {
+        parentAgentId: 'p-main',
+        visibility: 'supervised',
+        role: 'reviewer',
+        managedBy: 'agent',
+        outcome: 'interrupted',
+        interruptedReason: 'permission check failed',
+      },
+    })
+
+    expect(isWorkerActionableForApply(agentManagedWt, parent)).toBe(false)
+    expect(isWorkerActionableForApply(settledMergedWt, parent)).toBe(false)
+    expect(isWorkerActionableForApply(userUnmergedWt, parent)).toBe(true)
+
+    const summary = globalAttentionSummary({
+      'p-main': parent,
+      'w-agent-wt': agentManagedWt,
+      'w-merged': settledMergedWt,
+      'w-user-wt': userUnmergedWt,
+      'w-int': interruptedRev,
+    })
+    expect(summary.readyWorkers.map((w) => w.id)).toEqual(['w-user-wt'])
+    expect(summary.problems.map((w) => w.id)).toEqual(['w-int'])
+
+    const phases = groupWorkersByPhase([agentManagedWt, userUnmergedWt])
+    expect(phases.map((p) => p.wakeGroupId ?? p.id)).toEqual(['stage-1', 'w:w-user-wt'])
   })
 })

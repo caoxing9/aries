@@ -124,14 +124,18 @@ export function showExplorerTab(id: string): void {
   }))
 }
 
-/** Closes a panel's tab; the one shown, its neighbour shows (none left, the launcher). */
+/** Closes a panel's tab; reveals its neighbour, or automatically folds the explorer away when the last tab closes. */
 export function closeExplorerTab(id: string): void {
   useLayout.setState((l) => {
     const at = l.explorerTabs.indexOf(id)
     if (at < 0) return {}
     const tabs = l.explorerTabs.filter((t) => t !== id)
     const tab = l.explorerTab === id ? (tabs[at] ?? tabs[tabs.length - 1] ?? null) : l.explorerTab
-    return { explorerTabs: tabs, explorerTab: tab }
+    return {
+      explorerTabs: tabs,
+      explorerTab: tab,
+      ...(tabs.length === 0 ? { explorerOpen: false } : {}),
+    }
   })
 }
 

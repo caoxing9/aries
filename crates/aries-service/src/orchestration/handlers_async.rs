@@ -538,6 +538,9 @@ pub(crate) async fn handle_async(
 
                 let config =
                     crate::config::read(&host.home).map_err(|e| e.to_string())?;
+                if from_token.is_some() && !orchestration_enabled(&config) {
+                    return Err("Cross-provider orchestration is disabled in settings".into());
+                }
                 let parent_prov = parent["provider"].as_str().unwrap_or("claude");
                 let raw_to = request["to"]
                     .as_str()
@@ -912,12 +915,14 @@ pub(crate) async fn handle_async(
                     Some(&child_cwd),
                     &inherited_feature_values,
                 );
+                let managed_by = if from_token.is_some() { "agent" } else { "user" };
                 let mut lineage = json!({
                     "parentAgentId": parent_id,
                     "rootAgentId": root_id,
                     "role": role,
                     "visibility": "supervised",
                     "isolation": isolation,
+                    "managedBy": managed_by,
                     "depth": child_depth,
                     "label": label,
                     "wakeGroupId": wake_group,
@@ -1071,6 +1076,24 @@ pub(crate) async fn handle_async(
                     push_extra(shared_dir);
                 }
 
+                let effective_thinking = requested_thinking.or_else(|| {
+                    let cfg = crate::config::read(&host.home).ok()?;
+                    let pcfg = &cfg["providers"][&target_provider];
+                    let configured_model = pcfg["defaultModel"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if configured_model.is_some()
+                        && configured_model != target_model.as_deref()
+                    {
+                        return None;
+                    }
+                    pcfg["defaultThinking"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                });
                 let mut child = json!({
                     "id": worker_id,
                     "provider": target_provider,
@@ -1079,7 +1102,7 @@ pub(crate) async fn handle_async(
                     "parentAgentId": parent_id,
                     "status": "idle",
                     "model": target_model,
-                    "thinkingOptionId": requested_thinking,
+                    "thinkingOptionId": effective_thinking,
                     "labels": {},
                     "currentModeId": child_mode,
                     "availableModes": provider::modes(target_family),
@@ -1223,11 +1246,13 @@ pub(crate) async fn handle_async(
             let assistant_cap = if full { 120_000 } else { 24_000 };
             let (worker_info, wt_info) = {
                 let mut host = shared.borrow_mut();
+                let mut token_caller: Option<String> = None;
                 if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
                     let caller = agent_by_token(&host.state, tok)?;
                     if root_of(&host.state, &caller) != root_of(&host.state, &worker_id) {
                         return Err("Cannot read a conversation outside this orchestration tree".into());
                     }
+                    token_caller = Some(caller);
                 }
                 let record = host
                     .state
@@ -1260,6 +1285,27 @@ pub(crate) async fn handle_async(
                     .last_turn_reply()
                     .map(|s| truncate_chars(&s, assistant_cap))
                     .unwrap_or_default();
+                // Lody-style read-receipt deduplication: once the parent explicitly reads a
+                // settled child's transcript (and timeline load succeeds), consume any queued
+                // delivery for that child so the parent is not redundantly woken up with stale
+                // duplicate results.
+                if let Some(ref caller) = token_caller
+                    && !matches!(record["status"].as_str(), Some("running" | "initializing"))
+                    && record.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                    && record.pointer("/lineage/parentAgentId").and_then(Value::as_str)
+                        == Some(caller.as_str())
+                    && let Some(queue) = host.state.inbox.get_mut(caller)
+                {
+                    let before = queue.len();
+                    queue.retain(|entry| entry["workerId"].as_str() != Some(worker_id.as_str()));
+                    if queue.is_empty() {
+                        host.state.inbox.remove(caller);
+                    }
+                    if before != host.state.inbox.get(caller).map_or(0, Vec::len) {
+                        let _ = host.persist();
+                        host.update_agent(caller);
+                    }
+                }
                 let wt = record
                     .pointer("/lineage/worktreeDir")
                     .and_then(Value::as_str)
@@ -1435,7 +1481,9 @@ pub(crate) async fn handle_async(
 
         "agent.worker.apply.request" => async {
             let worker_id = text(request, "workerId")?.to_owned();
-            let remove_after = request["removeWorktree"].as_bool().unwrap_or(false);
+            let remove_after = request["removeWorktree"].as_bool().unwrap_or_else(|| {
+                crate::worktree_gc::auto_cleanup_settled_enabled(&shared.borrow().home)
+            });
             let overwrite = request["overwrite"].as_bool().unwrap_or(false);
             let selected_paths: Option<Vec<String>> = match request.get("paths") {
                 Some(Value::Array(arr)) => {
@@ -1471,9 +1519,22 @@ pub(crate) async fn handle_async(
 
             let target = {
                 let host = shared.borrow();
+                if let Some(tok) = request["token"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if caller == worker_id || !is_ancestor(&host.state, &worker_id, &caller) {
+                        return Err("Cannot apply a worker outside your subordinate subtree".into());
+                    }
+                }
                 let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
                 if worker["status"] == "running" {
                     return Err("Worker is still running: stop it before applying changes".into());
+                }
+                if worker.pointer("/lineage/cleaning").and_then(Value::as_bool) == Some(true) {
+                    return Err("Worker is currently being cleaned up".into());
                 }
                 let parent_id = worker
                     .pointer("/lineage/parentAgentId")
@@ -1580,10 +1641,32 @@ pub(crate) async fn handle_async(
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
                         worker["lineage"]["appliedPaths"] = json!(merged_applied);
                         if fully_applied {
-                            worker["lineage"]["appliedAt"] = now();
+                            let ts = now();
+                            worker["lineage"]["appliedAt"] = ts.clone();
+                            worker["lineage"]["settledAt"] = ts;
+                            worker["lineage"]["settledReason"] = json!("applied");
                             if remove_after {
                                 worker["lineage"]["worktreeRemoved"] = json!(true);
                             }
+                        }
+                    }
+                    if fully_applied
+                        && let Some(parent_id) = host
+                            .state
+                            .agents
+                            .get(&worker_id)
+                            .and_then(|w| w.pointer("/lineage/parentAgentId"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                        && let Some(queue) = host.state.inbox.get_mut(&parent_id)
+                    {
+                        let before = queue.len();
+                        queue.retain(|entry| entry["workerId"].as_str() != Some(worker_id.as_str()));
+                        if queue.is_empty() {
+                            host.state.inbox.remove(&parent_id);
+                        }
+                        if before != host.state.inbox.get(&parent_id).map_or(0, Vec::len) {
+                            host.update_agent(&parent_id);
                         }
                     }
                     if let Some(ws) = parent_ws {
@@ -1662,10 +1745,32 @@ pub(crate) async fn handle_async(
                             worker["lineage"]["diffStat"] = diff_stat_clean.clone();
                         }
                         if fully_applied {
-                            worker["lineage"]["appliedAt"] = now();
+                            let ts = now();
+                            worker["lineage"]["appliedAt"] = ts.clone();
+                            worker["lineage"]["settledAt"] = ts;
+                            worker["lineage"]["settledReason"] = json!("applied");
                             if remove_after {
                                 worker["lineage"]["worktreeRemoved"] = json!(true);
                             }
+                        }
+                    }
+                    if fully_applied
+                        && let Some(parent_id) = host
+                            .state
+                            .agents
+                            .get(&worker_id)
+                            .and_then(|w| w.pointer("/lineage/parentAgentId"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                        && let Some(queue) = host.state.inbox.get_mut(&parent_id)
+                    {
+                        let before = queue.len();
+                        queue.retain(|entry| entry["workerId"].as_str() != Some(worker_id.as_str()));
+                        if queue.is_empty() {
+                            host.state.inbox.remove(&parent_id);
+                        }
+                        if before != host.state.inbox.get(&parent_id).map_or(0, Vec::len) {
+                            host.update_agent(&parent_id);
                         }
                     }
                     if let Some(ws) = parent_ws {
@@ -1691,10 +1796,23 @@ pub(crate) async fn handle_async(
             let worker_id = text(request, "workerId")?.to_owned();
             let force = request["force"].as_bool().unwrap_or(false);
             let (home, wt_info, run_dir_info, already_applied) = {
-                let host = shared.borrow();
+                let mut host = shared.borrow_mut();
+                if let Some(tok) = request["token"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if caller == worker_id || !is_ancestor(&host.state, &worker_id, &caller) {
+                        return Err("Cannot clean up a worker outside your subordinate subtree".into());
+                    }
+                }
                 let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
-                if worker["status"] == "running" {
+                if matches!(worker["status"].as_str(), Some("running" | "initializing")) {
                     return Err("Worker is still running: stop it first".into());
+                }
+                if worker.pointer("/lineage/cleaning").and_then(Value::as_bool) == Some(true) {
+                    return Err("Worker is already being cleaned up".into());
                 }
                 let applied = !worker["lineage"]["appliedAt"].is_null();
                 let wt = worker
@@ -1724,30 +1842,48 @@ pub(crate) async fn handle_async(
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
+                if let Some(w) = host.state.agents.get_mut(&worker_id)
+                    && let Some(lineage) = w["lineage"].as_object_mut()
+                {
+                    lineage.insert("cleaning".into(), json!(true));
+                }
                 (host.home.clone(), wt, run_dir, applied)
             };
-            if let Some((root, dir, branch, base_sha)) = wt_info {
-                let saved_backup = git::remove_worker_worktree(&root, &dir, force).await?;
-                // Only delete the temporary `aries/worker-*` branch when forced,
-                // fully applied, or when the branch has zero commits/changes
-                // relative to `baseSha` (never drop committed-but-unapplied work).
-                if let Some(br) = branch {
-                    let should_delete = if force || already_applied {
-                        true
-                    } else if saved_backup {
-                        false
-                    } else {
-                        !git::branch_has_changes_since(&root, &br, base_sha.as_deref()).await
-                    };
-                    if should_delete {
-                        let _ = git::delete_worker_branch(&root, &br).await;
+            let cleanup_result: Result<(), String> = async {
+                if let Some((root, dir, branch, base_sha)) = wt_info {
+                    let saved_backup = git::remove_worker_worktree(&root, &dir, force).await?;
+                    // Only delete the temporary `aries/worker-*` branch when forced,
+                    // fully applied, or when the branch has zero commits/changes
+                    // relative to `baseSha` (never drop committed-but-unapplied work).
+                    if let Some(br) = branch {
+                        let should_delete = if force || already_applied {
+                            true
+                        } else if saved_backup {
+                            false
+                        } else {
+                            !git::branch_has_changes_since(&root, &br, base_sha.as_deref()).await
+                        };
+                        if should_delete {
+                            let _ = git::delete_worker_branch(&root, &br).await;
+                        }
                     }
                 }
+                if let Some(run_dir) = run_dir_info
+                    && (force || already_applied)
+                {
+                    remove_isolated_run_dir(&home, &run_dir);
+                }
+                Ok(())
             }
-            if let Some(run_dir) = run_dir_info
-                && (force || already_applied)
-            {
-                remove_isolated_run_dir(&home, &run_dir);
+            .await;
+            if let Err(err) = cleanup_result {
+                let mut host = shared.borrow_mut();
+                if let Some(worker) = host.state.agents.get_mut(&worker_id)
+                    && let Some(lineage) = worker["lineage"].as_object_mut()
+                {
+                    lineage.remove("cleaning");
+                }
+                return Err(err);
             }
             let parent_id = {
                 let mut host = shared.borrow_mut();
@@ -1767,8 +1903,18 @@ pub(crate) async fn handle_async(
                         obj.remove("timeoutBaseAt");
                     }
                     if let Some(lineage) = worker["lineage"].as_object_mut() {
+                        lineage.remove("cleaning");
                         lineage.remove("settling");
                         lineage.insert("worktreeRemoved".into(), json!(true));
+                        if lineage.get("settledAt").is_none_or(Value::is_null) {
+                            lineage.insert("settledAt".into(), now());
+                        }
+                        if lineage.get("settledReason").is_none_or(Value::is_null) {
+                            lineage.insert(
+                                "settledReason".into(),
+                                json!(if already_applied { "applied" } else { "cleaned" }),
+                            );
+                        }
                     }
                 }
                 host.drop_session(&worker_id);
@@ -1782,6 +1928,344 @@ pub(crate) async fn handle_async(
                 shared.borrow_mut().update_agent(&parent_id);
             }
             Ok(reply(json!({"workerId": worker_id, "cleaned": true})))
+        }
+        .await,
+
+        "agent.worker.reconcile.request" => async {
+            let parent_id_filter = request["parentAgentId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let single_worker_id = request["workerId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let candidates: Vec<(String, String, String, String, String)> = {
+                let host = shared.borrow();
+                let token_caller = if let Some(tok) = request["token"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if let Some(ref wid) = single_worker_id
+                        && (caller == *wid || !is_ancestor(&host.state, wid, &caller))
+                    {
+                        return Err("Cannot reconcile a worker outside your subordinate subtree".into());
+                    }
+                    if let Some(ref pid) = parent_id_filter
+                        && caller != *pid
+                        && !is_ancestor(&host.state, pid, &caller)
+                    {
+                        return Err("Cannot reconcile workers outside your subordinate subtree".into());
+                    }
+                    Some(caller)
+                } else {
+                    None
+                };
+                host.state
+                    .agents
+                    .values()
+                    .filter(|w| {
+                        let Some(wid) = w["id"].as_str() else {
+                            return false;
+                        };
+                        if let Some(ref caller) = token_caller
+                            && (*caller == wid || !is_ancestor(&host.state, wid, caller))
+                        {
+                            return false;
+                        }
+                        w["archivedAt"].is_null()
+                            && !matches!(w["status"].as_str(), Some("running" | "initializing"))
+                            && w.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                            && w.pointer("/lineage/cleaning").and_then(Value::as_bool) != Some(true)
+                            && w.pointer("/lineage/isolation").and_then(Value::as_str)
+                                == Some("worktree")
+                            && w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
+                            && w.pointer("/lineage/settledAt").is_none_or(Value::is_null)
+                            && w.pointer("/lineage/worktreeRemoved").and_then(Value::as_bool)
+                                != Some(true)
+                            && match (&single_worker_id, &parent_id_filter) {
+                                (Some(target), _) => wid == target.as_str(),
+                                (None, Some(pid)) => {
+                                    w.pointer("/lineage/parentAgentId").and_then(Value::as_str)
+                                        == Some(pid.as_str())
+                                }
+                                (None, None) => true,
+                            }
+                    })
+                    .filter_map(|w| {
+                        let wid = w["id"].as_str()?.to_owned();
+                        let pid = w.pointer("/lineage/parentAgentId").and_then(Value::as_str)?;
+                        let parent_cwd = host
+                            .state
+                            .agents
+                            .get(pid)
+                            .and_then(|p| p["cwd"].as_str())
+                            .or_else(|| w.pointer("/lineage/repoRoot").and_then(Value::as_str))
+                            .or_else(|| w.pointer("/lineage/workspaceDir").and_then(Value::as_str))?
+                            .to_owned();
+                        let wt_dir = w
+                            .pointer("/lineage/worktreeDir")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let base_sha = w
+                            .pointer("/lineage/baseSha")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let stamp = format!(
+                            "{}|{}",
+                            w["updatedAt"].as_str().unwrap_or_default(),
+                            w["lastUserMessageAt"].as_str().unwrap_or_default()
+                        );
+                        Some((wid, parent_cwd, wt_dir, base_sha, stamp))
+                    })
+                    .collect()
+            };
+            let mut reconciled: Vec<Value> = Vec::new();
+            let mut merged_to_clean: Vec<String> = Vec::new();
+            for (wid, parent_cwd, wt_dir, base_sha, expected_stamp) in candidates {
+                let reason = if wt_dir.is_empty() || !std::path::Path::new(&wt_dir).is_dir() {
+                    Some("removed")
+                } else if git::worktree_changes_already_in_target(&parent_cwd, &wt_dir, &base_sha)
+                    .await
+                    .unwrap_or(false)
+                {
+                    Some("merged")
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    let mut host = shared.borrow_mut();
+                    let still_eligible = host.state.agents.get(&wid).is_some_and(|w| {
+                        let cur_stamp = format!(
+                            "{}|{}",
+                            w["updatedAt"].as_str().unwrap_or_default(),
+                            w["lastUserMessageAt"].as_str().unwrap_or_default()
+                        );
+                        cur_stamp == expected_stamp
+                            && w["archivedAt"].is_null()
+                            && !matches!(w["status"].as_str(), Some("running" | "initializing"))
+                            && w.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                            && w.pointer("/lineage/cleaning").and_then(Value::as_bool) != Some(true)
+                            && w.pointer("/lineage/worktreeDir").and_then(Value::as_str)
+                                == Some(wt_dir.as_str())
+                            && w.pointer("/lineage/baseSha").and_then(Value::as_str)
+                                == Some(base_sha.as_str())
+                    });
+                    if !still_eligible {
+                        continue;
+                    }
+                    if let Some(worker) = host.state.agents.get_mut(&wid) {
+                        if let Some(lineage) = worker["lineage"].as_object_mut() {
+                            lineage.insert("settledAt".into(), now());
+                            lineage.insert("settledReason".into(), json!(reason));
+                            if reason == "removed" {
+                                lineage.insert("worktreeRemoved".into(), json!(true));
+                            }
+                        }
+                        let _ = host.persist();
+                        host.update_agent(&wid);
+                        if reason == "merged" {
+                            merged_to_clean.push(wid.clone());
+                        }
+                        reconciled.push(json!({"workerId": wid, "reason": reason}));
+                    }
+                }
+            }
+            if !merged_to_clean.is_empty() {
+                crate::worktree_gc::spawn_cleanup_workers(shared, merged_to_clean, false);
+            }
+            Ok(reply(json!({"reconciled": reconciled})))
+        }
+        .await,
+
+        "agent.worker.cleanup_settled.request" => async {
+            let parent_id = text(request, "parentAgentId")?.to_owned();
+            let candidate_ids: Vec<String> = {
+                let host = shared.borrow();
+                if let Some(tok) = request["token"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if caller != parent_id && !is_ancestor(&host.state, &parent_id, &caller) {
+                        return Err("Cannot clean up settled workers outside your subordinate subtree".into());
+                    }
+                }
+                host.state
+                    .agents
+                    .values()
+                    .filter(|w| {
+                        w["archivedAt"].is_null()
+                            && !matches!(w["status"].as_str(), Some("running" | "initializing"))
+                            && w.pointer("/lineage/cleaning").and_then(Value::as_bool) != Some(true)
+                            && w.pointer("/lineage/parentAgentId").and_then(Value::as_str)
+                                == Some(parent_id.as_str())
+                            && w.pointer("/lineage/worktreeRemoved").and_then(Value::as_bool)
+                                != Some(true)
+                            && (!w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
+                                || !w.pointer("/lineage/settledAt").is_none_or(Value::is_null))
+                            && (w
+                                .pointer("/lineage/worktreeDir")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.is_empty())
+                                || w
+                                    .pointer("/lineage/runDir")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| !s.is_empty()))
+                    })
+                    .filter_map(|w| w["id"].as_str().map(str::to_owned))
+                    .collect()
+            };
+            let home = shared.borrow().home.clone();
+            let mut cleaned_ids: Vec<String> = Vec::new();
+            let mut failed_items: Vec<Value> = Vec::new();
+            for wid in candidate_ids {
+                // Re-verify live eligibility and reserve `cleaning = true` before every await
+                // so a resumed worker or concurrent cleanup cannot race.
+                let reserved = {
+                    let mut host = shared.borrow_mut();
+                    let parent_cwd = host
+                        .state
+                        .agents
+                        .get(&parent_id)
+                        .and_then(|p| p["cwd"].as_str())
+                        .map(str::to_owned);
+                    let Some(w) = host.state.agents.get(&wid) else {
+                        continue;
+                    };
+                    if !w["archivedAt"].is_null()
+                        || matches!(w["status"].as_str(), Some("running" | "initializing"))
+                        || w.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+                        || w.pointer("/lineage/cleaning").and_then(Value::as_bool) == Some(true)
+                        || w.pointer("/lineage/worktreeRemoved").and_then(Value::as_bool) == Some(true)
+                        || (w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
+                            && w.pointer("/lineage/settledAt").is_none_or(Value::is_null))
+                    {
+                        continue;
+                    }
+                    let wt = w
+                        .pointer("/lineage/worktreeDir")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(|dir| {
+                            (
+                                w.pointer("/lineage/repoRoot")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(dir)
+                                    .to_owned(),
+                                dir.to_owned(),
+                                w.pointer("/lineage/worktreeBranch")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned),
+                                w.pointer("/lineage/baseSha")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                parent_cwd
+                                    .clone()
+                                    .or_else(|| {
+                                        w.pointer("/lineage/repoRoot")
+                                            .and_then(Value::as_str)
+                                            .map(str::to_owned)
+                                    })
+                                    .unwrap_or_else(|| dir.to_owned()),
+                            )
+                        });
+                    let run_dir = w
+                        .pointer("/lineage/runDir")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    if wt.is_none() && run_dir.is_none() {
+                        continue;
+                    }
+                    if let Some(worker) = host.state.agents.get_mut(&wid)
+                        && let Some(lineage) = worker["lineage"].as_object_mut()
+                    {
+                        lineage.insert("cleaning".into(), json!(true));
+                    }
+                    (wt, run_dir)
+                };
+
+                let (wt_info, run_dir_info) = reserved;
+                let mut err_msg: Option<String> = None;
+                let mut had_new_changes = false;
+
+                if let Some((root, dir, branch, base_sha, target_cwd)) = wt_info {
+                    if std::path::Path::new(&dir).is_dir() {
+                        // Re-verify live on disk before removing so any edit made after
+                        // settlement (e.g. after `--keep-worktree`) is NEVER silently lost.
+                        let still_settled =
+                            git::worktree_changes_already_in_target(&target_cwd, &dir, &base_sha)
+                                .await
+                                .unwrap_or(false);
+                        if !still_settled {
+                            had_new_changes = true;
+                            err_msg = Some(
+                                "Worktree has new unapplied changes since settlement; skipped".into(),
+                            );
+                        }
+                    }
+                    if err_msg.is_none() {
+                        match git::remove_worker_worktree(&root, &dir, true).await {
+                            Ok(_) => {
+                                if let Some(br) = branch {
+                                    let _ = git::delete_worker_branch(&root, &br).await;
+                                }
+                            }
+                            Err(e) => {
+                                err_msg = Some(e);
+                            }
+                        }
+                    }
+                }
+                if err_msg.is_none()
+                    && let Some(run_dir) = run_dir_info
+                {
+                    remove_isolated_run_dir(&home, &run_dir);
+                    if std::path::Path::new(&run_dir).exists() {
+                        err_msg = Some("Could not remove worker run directory".into());
+                    }
+                }
+
+                let mut host = shared.borrow_mut();
+                if let Some(worker) = host.state.agents.get_mut(&wid)
+                    && let Some(lineage) = worker["lineage"].as_object_mut()
+                {
+                    lineage.remove("cleaning");
+                    if err_msg.is_none() {
+                        lineage.insert("worktreeRemoved".into(), json!(true));
+                    } else if had_new_changes {
+                        lineage.remove("settledAt");
+                        lineage.remove("settledReason");
+                    }
+                }
+                if let Some(e) = err_msg {
+                    host.update_agent(&wid);
+                    failed_items.push(json!({"workerId": wid, "error": e}));
+                } else {
+                    remove_review_diff_artifact(&host.home, &wid);
+                    host.update_agent(&wid);
+                    cleaned_ids.push(wid);
+                }
+            }
+            if !cleaned_ids.is_empty() || !failed_items.is_empty() {
+                let mut host = shared.borrow_mut();
+                host.persist().map_err(|e| e.to_string())?;
+                host.update_agent(&parent_id);
+            }
+            Ok(reply(json!({
+                "parentAgentId": parent_id,
+                "cleanedWorkerIds": cleaned_ids,
+                "failed": failed_items,
+            })))
         }
         .await,
 

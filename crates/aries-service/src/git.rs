@@ -943,36 +943,45 @@ pub async fn diff_summary(cwd: &str, base: Option<&str>) -> Option<Value> {
     {
         return None;
     }
+    let root = command(cwd, "git", &["rev-parse", "--show-toplevel"])
+        .await
+        .ok()?;
+    let root = root.trim();
+    if root.is_empty() {
+        return None;
+    }
     let target = base.filter(|s| !s.is_empty()).unwrap_or("HEAD");
     let mut additions: u64 = 0;
     let mut deletions: u64 = 0;
     let mut files: Vec<String> = Vec::new();
-    if let Ok(stats) = command(cwd, "git", &["diff", "--no-renames", "--numstat", target, "--"]).await {
-        for row in stats.lines() {
-            let mut fields = row.splitn(3, '\t');
-            let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
-                continue;
-            };
-            additions += add.parse::<u64>().unwrap_or(0);
-            deletions += del.parse::<u64>().unwrap_or(0);
-            if files.len() < 100 {
-                files.push(path.to_owned());
-            }
+    let stats = command(root, "git", &["diff", "--no-renames", "--numstat", target, "--"])
+        .await
+        .ok()?;
+    for row in stats.lines() {
+        let mut fields = row.splitn(3, '\t');
+        let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        additions += add.parse::<u64>().unwrap_or(0);
+        deletions += del.parse::<u64>().unwrap_or(0);
+        if files.len() < 100 {
+            files.push(path.to_owned());
         }
     }
-    if let Ok(untracked) = command(cwd, "git", &["ls-files", "--others", "--exclude-standard"]).await {
-        for path in untracked.lines().filter(|l| !l.is_empty()) {
-            if !files.iter().any(|f| f == path) && files.len() < 100 {
-                let full = Path::new(cwd).join(path);
-                if let Ok(meta) = std::fs::symlink_metadata(&full)
-                    && meta.is_file()
-                    && meta.len() < 512_000
-                    && let Ok(text) = tokio::fs::read_to_string(&full).await
-                {
-                    additions += text.lines().count() as u64;
-                }
-                files.push(path.to_owned());
+    let untracked = command(root, "git", &["ls-files", "--others", "--exclude-standard"])
+        .await
+        .ok()?;
+    for path in untracked.lines().filter(|l| !l.is_empty()) {
+        if !files.iter().any(|f| f == path) && files.len() < 100 {
+            let full = Path::new(root).join(path);
+            if let Ok(meta) = std::fs::symlink_metadata(&full)
+                && meta.is_file()
+                && meta.len() < 512_000
+                && let Ok(text) = tokio::fs::read_to_string(&full).await
+            {
+                additions += text.lines().count() as u64;
             }
+            files.push(path.to_owned());
         }
     }
     Some(json!({
@@ -1194,9 +1203,155 @@ async fn run_git_apply(
         .map_err(|error| error.to_string())
 }
 
-/// Applies all or selected `paths` made inside a worker worktree (both committed
-/// commits since `base_sha` and uncommitted tracked/untracked files) into
-/// `target_cwd`, running conflict pre-flight checks first so a conflicting apply
+/// Compares two untracked filesystem entries strictly by entry type, Unix executable mode,
+/// symlink target, or bounded-memory byte-for-byte streaming (never following symlinks or opening FIFOs).
+fn untracked_entries_identical(src: &Path, dst: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(src_meta), Ok(dst_meta)) = (std::fs::symlink_metadata(src), std::fs::symlink_metadata(dst)) else {
+        return false;
+    };
+    let src_ty = src_meta.file_type();
+    let dst_ty = dst_meta.file_type();
+    if src_ty.is_symlink() {
+        return dst_ty.is_symlink()
+            && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
+    }
+    if !src_ty.is_file() || !dst_ty.is_file() {
+        return false;
+    }
+    if src_meta.len() != dst_meta.len() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if (src_meta.permissions().mode() & 0o111) != (dst_meta.permissions().mode() & 0o111) {
+            return false;
+        }
+    }
+    let (Ok(mut f_src), Ok(mut f_dst)) = (std::fs::File::open(src), std::fs::File::open(dst)) else {
+        return false;
+    };
+    let mut buf_a = [0u8; 64 * 1024];
+    let mut buf_b = [0u8; 64 * 1024];
+    loop {
+        let Ok(n_a) = f_src.read(&mut buf_a) else {
+            return false;
+        };
+        if n_a == 0 {
+            let Ok(n_b) = f_dst.read(&mut buf_b[..1]) else {
+                return false;
+            };
+            return n_b == 0;
+        }
+        if f_dst.read_exact(&mut buf_b[..n_a]).is_err() {
+            return false;
+        }
+        if buf_a[..n_a] != buf_b[..n_a] {
+            return false;
+        }
+    }
+}
+
+/// Read-only check verifying whether every edit in `worker_cwd` (relative to `base_sha`)
+/// is already present in `target_cwd` (e.g. applied manually via `git apply` or squash-merged
+/// into the parent branch). Never mutates either working tree, and conservatively returns
+/// `Ok(false)` on any incomplete or failed Git inspection.
+pub async fn worktree_changes_already_in_target(
+    target_cwd: &str,
+    worker_cwd: &str,
+    base_sha: &str,
+) -> Result<bool, String> {
+    if !Path::new(worker_cwd).is_dir() || !Path::new(target_cwd).is_dir() {
+        return Ok(false);
+    }
+    if base_sha.is_empty() || base_sha.starts_with('-') {
+        return Ok(false);
+    }
+
+    // Resolve repository top-level worktree roots so subdirectory `cwd`s never cause
+    // `git apply --check` or untracked path joins to inspect the wrong directory.
+    let Ok(worker_root) = command(worker_cwd, "git", &["rev-parse", "--show-toplevel"]).await else {
+        return Ok(false);
+    };
+    let Ok(target_root) = command(target_cwd, "git", &["rev-parse", "--show-toplevel"]).await else {
+        return Ok(false);
+    };
+    let worker_root = worker_root.trim().to_owned();
+    let target_root = target_root.trim().to_owned();
+    if worker_root.is_empty() || target_root.is_empty() {
+        return Ok(false);
+    }
+
+    // 1. Check untracked files in `worker_root`: if inspection fails, never treat as settled.
+    let Ok(untracked) = command(
+        &worker_root,
+        "git",
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    .await
+    else {
+        return Ok(false);
+    };
+    let mut untracked_paths: Vec<String> = Vec::new();
+    for rel in untracked.split('\0').filter(|s| !s.is_empty()) {
+        if validate_relative_git_path(rel).is_err() {
+            return Ok(false);
+        }
+        untracked_paths.push(rel.to_owned());
+    }
+    if !untracked_paths.is_empty() {
+        let w_root = worker_root.clone();
+        let t_root = target_root.clone();
+        let all_match = tokio::task::spawn_blocking(move || {
+            untracked_paths.iter().all(|rel| {
+                untracked_entries_identical(&Path::new(&w_root).join(rel), &Path::new(&t_root).join(rel))
+            })
+        })
+        .await
+        .unwrap_or(false);
+        if !all_match {
+            return Ok(false);
+        }
+    }
+
+    // 2. Compute tracked diff (committed + staged/unstaged working-tree edits) relative to `base_sha`.
+    //    A diff exceeding the 16 MiB cap (`Ok(None)`) is an incomplete inspection -> return `false`.
+    let Some(patch) = capped(
+        &worker_root,
+        "git",
+        &[
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            base_sha,
+            "--",
+        ],
+        16 * 1024 * 1024,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+
+    if patch.trim().is_empty() {
+        // Either empty worktree or every untracked file already matched identically.
+        return Ok(true);
+    }
+
+    // 3. If the worker's full tracked diff reverse-applies cleanly against `target_root`,
+    //    every hunk (committed or uncommitted) is already present in `target_root`.
+    let rev_check = run_git_apply(
+        &target_root,
+        &["apply", "--reverse", "--check", "--whitespace=nowarn", "-"],
+        patch.as_bytes(),
+        None,
+    )
+    .await?;
+    Ok(rev_check.status.success())
+}
+
 /// NEVER mutates `target_cwd` or leaves `<<<<<<<` conflict markers behind.
 pub async fn apply_worker_worktree(
     target_cwd: &str,
@@ -1538,6 +1693,188 @@ pub async fn delete_worker_branch(root: &str, branch: &str) -> Result<(), String
     }
 }
 
+/// Returns `true` iff `dir` resolves strictly inside `<home>/worktrees/`.
+/// Never allows `<home>/worktrees` itself, relative/parent traversal, or user repos.
+pub fn is_managed_worktree_path(home: &Path, dir: &str) -> bool {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_absolute()
+        || candidate
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let root = home.join("worktrees");
+    let canon_root = std::fs::canonicalize(&root).unwrap_or(root);
+    let canon_dir = std::fs::canonicalize(candidate).unwrap_or_else(|_| {
+        candidate
+            .parent()
+            .and_then(|p| std::fs::canonicalize(p).ok())
+            .and_then(|p| candidate.file_name().map(|name| p.join(name)))
+            .unwrap_or_else(|| candidate.to_path_buf())
+    });
+    canon_dir != canon_root && canon_dir.starts_with(&canon_root)
+}
+
+/// Returns `Ok(true)` when `cwd` is a git worktree with no staged, unstaged, or untracked files.
+pub async fn is_worktree_clean(cwd: &str) -> Result<bool, String> {
+    if !Path::new(cwd).is_dir() {
+        return Ok(true);
+    }
+    let out = command(cwd, "git", &["status", "--porcelain"]).await?;
+    Ok(out.trim().is_empty())
+}
+
+/// Returns `true` when `worktree_cwd`'s `HEAD` is an ancestor of its base branch
+/// (or default main/master/origin/HEAD) in `root`, so deleting the checkout never
+/// abandons unmerged commits.
+pub async fn is_branch_merged(root: &str, worktree_cwd: &str, base_branch: Option<&str>) -> bool {
+    let Some(head) = head_sha(worktree_cwd).await else {
+        return false;
+    };
+    let check_root = if Path::new(root).is_dir() {
+        root
+    } else {
+        worktree_cwd
+    };
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(base) = base_branch
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && !b.starts_with('-'))
+    {
+        let short = base.trim_start_matches("origin/");
+        candidates.push(base.to_owned());
+        if short != base {
+            candidates.push(short.to_owned());
+        } else {
+            candidates.push(format!("origin/{short}"));
+        }
+    }
+    if let Ok(sym) = command(
+        check_root,
+        "git",
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    {
+        let s = sym.trim();
+        if !s.is_empty() {
+            candidates.push(s.to_owned());
+            if let Some(short) = s.strip_prefix("refs/remotes/origin/") {
+                candidates.push(short.to_owned());
+            }
+        }
+    }
+    for fallback in ["main", "master", "origin/main", "origin/master"] {
+        candidates.push(fallback.to_owned());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for target in candidates {
+        if !seen.insert(target.clone()) {
+            continue;
+        }
+        let Ok(status) = timeout(
+            Duration::from_secs(15),
+            Command::new("git")
+                .args(["merge-base", "--is-ancestor", &head, &target])
+                .current_dir(check_root)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await
+        else {
+            continue;
+        };
+        if let Ok(s) = status
+            && s.success()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Safely removes an archived managed user worktree directory under `<home>/worktrees/`.
+/// Refuses to remove anything outside `<home>/worktrees/` or any dirty worktree.
+/// Keeps the local git branch intact so `workspace.recovery.restore.request` can restore it.
+pub async fn remove_archived_workspace_worktree(
+    home: &Path,
+    root: &str,
+    worktree_dir: &str,
+) -> Result<(), String> {
+    if !is_managed_worktree_path(home, worktree_dir) {
+        return Err("Refusing to remove unmanaged directory outside Aries worktrees".into());
+    }
+    if !Path::new(worktree_dir).is_dir() {
+        if Path::new(root).is_dir() {
+            let _ = command(root, "git", &["worktree", "prune"]).await;
+        }
+        return Ok(());
+    }
+    if !is_worktree_clean(worktree_dir).await? {
+        return Err("Worktree has uncommitted changes".into());
+    }
+    if Path::new(root).is_dir() {
+        match command(root, "git", &["worktree", "remove", "--", worktree_dir]).await {
+            Ok(_) => {
+                let _ = command(root, "git", &["worktree", "prune"]).await;
+                return Ok(());
+            }
+            Err(err) => {
+                // If git already forgot about this worktree (e.g. broken/orphaned checkout),
+                // remove only after confirming it is strictly inside `<home>/worktrees/` and clean.
+                if err.contains("is not a working tree") {
+                    std::fs::remove_dir_all(worktree_dir).map_err(|e| e.to_string())?;
+                    let _ = command(root, "git", &["worktree", "prune"]).await;
+                    return Ok(());
+                }
+                return Err(err);
+            }
+        }
+    }
+    std::fs::remove_dir_all(worktree_dir).map_err(|e| e.to_string())
+}
+
+/// Computes approximate disk usage of `path` in bytes without following symlinks.
+pub fn dir_size_bytes(path: &Path) -> u64 {
+    const MAX_ENTRIES: usize = 200_000;
+    let mut total: u64 = 0;
+    let mut visited: usize = 0;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_ENTRIES {
+                return total;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1861,5 +2198,66 @@ mod tests {
         assert_eq!(after, "alpha_main\nbeta\ngamma\n");
         assert!(!after.contains("<<<<<<<"));
         assert_eq!(run(&repo, &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn archived_worktree_cleanup_enforces_containment_cleanliness_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+
+        assert!(!is_managed_worktree_path(&home, repo.to_str().unwrap()));
+        assert!(!is_managed_worktree_path(&home, home.join("worktrees").to_str().unwrap()));
+        assert!(!is_managed_worktree_path(
+            &home,
+            &format!("{}/../repo", home.join("worktrees").display())
+        ));
+
+        let project = json!({"projectId": "p1", "projectRootPath": repo});
+        let ws = worktree(&home, &project, &json!({})).await.unwrap();
+        let wt_dir = ws["workspaceDirectory"].as_str().unwrap().to_owned();
+        let branch = ws["gitRuntime"]["currentBranch"].as_str().unwrap().to_owned();
+        assert!(is_managed_worktree_path(&home, &wt_dir));
+        assert_eq!(is_worktree_clean(&wt_dir).await, Ok(true));
+        assert!(is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);
+
+        // Dirty worktree MUST be refused.
+        std::fs::write(Path::new(&wt_dir).join("dirty.txt"), "unsaved\n").unwrap();
+        assert_eq!(is_worktree_clean(&wt_dir).await, Ok(false));
+        assert!(
+            remove_archived_workspace_worktree(&home, repo.to_str().unwrap(), &wt_dir)
+                .await
+                .is_err()
+        );
+        assert!(Path::new(&wt_dir).exists());
+
+        // Commit unmerged work -> not merged yet.
+        run(Path::new(&wt_dir), &["add", "dirty.txt"]);
+        run(Path::new(&wt_dir), &["commit", "-q", "-m", "wip"]);
+        assert_eq!(is_worktree_clean(&wt_dir).await, Ok(true));
+        assert!(!is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);
+
+        // Merge into main -> now merged and safe to clean while keeping the branch for restore.
+        run(&repo, &["merge", "--no-edit", &branch]);
+        assert!(is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);
+        remove_archived_workspace_worktree(&home, repo.to_str().unwrap(), &wt_dir)
+            .await
+            .expect("clean merged worktree removes safely");
+        assert!(!Path::new(&wt_dir).exists());
+
+        // Branch stays intact so `restore` brings it right back.
+        restore(repo.to_str().unwrap(), &wt_dir, &branch)
+            .await
+            .expect("restore branch");
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&wt_dir).join("dirty.txt")).unwrap(),
+            "unsaved\n"
+        );
     }
 }

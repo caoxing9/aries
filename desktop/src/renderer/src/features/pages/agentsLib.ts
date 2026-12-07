@@ -83,6 +83,62 @@ export const accentPatch = (id: string, color: string | null): Json => ({ provid
 export const removePatch = (id: string): Json => ({ removeProviders: [id] })
 export const labelPatch = (id: string, label: string): Json => ({ providers: { [id]: { label: label.trim() } } })
 
+export function defaultModelOf(config: Json | null, id: string): { model: string | null; thinking: string | null } {
+  const e = entryOf(config, id)
+  const model = s(e?.defaultModel)?.trim() || null
+  const thinking = model ? s(e?.defaultThinking)?.trim() || null : null
+  return { model, thinking }
+}
+
+export const defaultModelPatch = (id: string, model: string | null, thinking: string | null = null): Json => ({
+  providers: { [id]: { defaultModel: model, defaultThinking: model ? thinking : null } },
+})
+
+export function allowAutoRouteOf(config: Json | null, id: string): boolean {
+  const v = entryOf(config, id)?.allowAutoRoute
+  return typeof v === 'boolean' ? v : true
+}
+
+export const allowAutoRoutePatch = (id: string, allow: boolean): Json => ({
+  providers: { [id]: { allowAutoRoute: allow } },
+})
+
+export function orchestrationNoteOf(config: Json | null, id: string): string {
+  return s(entryOf(config, id)?.orchestrationNote)?.trim() ?? ''
+}
+
+export const orchestrationNotePatch = (id: string, note: string): Json => ({
+  providers: { [id]: { orchestrationNote: note.trim() || null } },
+})
+
+export interface OrchestrationTarget {
+  provider: string
+  model?: string
+}
+
+export function orchestrationTargetOf(
+  config: Json | null,
+  key: 'reviewDefault' | 'sideChatDefault',
+): OrchestrationTarget | null {
+  const raw = o(o(config).orchestration)[key]
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const provider = s((raw as Json).provider)?.trim()
+  if (!provider) return null
+  const model = s((raw as Json).model)?.trim() || undefined
+  return model ? { provider, model } : { provider }
+}
+
+export function orchestrationTargetPatch(
+  key: 'reviewDefault' | 'sideChatDefault',
+  choice: OrchestrationTarget | null,
+): Json {
+  return {
+    orchestration: {
+      [key]: choice ? { provider: choice.provider, model: choice.model ?? null } : null,
+    },
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Adding
 

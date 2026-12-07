@@ -20,6 +20,9 @@ import { FIND_EVENT } from '@aries/core/conversation'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
+import { ComposerQuotes } from '../timeline/Quotes'
+import { consumeQuotes, quotesOf } from '../timeline/store'
+import { withQuotes } from '@aries/core/text'
 import {
   clearAttachments,
   closeSubagent,
@@ -118,7 +121,9 @@ export function AgentView({ agent }: { agent: Agent }) {
   // `@model` or plain spoken requests go straight to the main agent.
   const submit = async (out: Outgoing): Promise<boolean> => {
     const allProviders = useApp.getState().providers
-    const command = out.attachments.length ? null : native(out.message, providerFamily(agent.provider, allProviders))
+    const pendingQuotes = quotesOf(agent.id).filter((q) => q.text.trim())
+    const rawCommand = out.attachments.length ? null : native(out.message, providerFamily(agent.provider, allProviders))
+    const command = rawCommand?.kind === 'clear' && pendingQuotes.length ? null : rawCommand
     if (command) {
       setSendNextAs(null)
       void runNative(command, agent, cwd)
@@ -127,10 +132,14 @@ export function AgentView({ agent }: { agent: Agent }) {
     const direct = out.attachments.length ? null : parseLeadingModelMentions(out.message, allProviders)
     if (direct) {
       setSendNextAs(null)
+      const submittedQuotes = pendingQuotes.map((q) => ({ id: q.id, text: q.text }))
       let prompt = direct.prompt
       for (const id of out.conversations) {
         const context = conversationContext(id)
         if (context) prompt = prompt ? `${prompt}\n\n${context}` : context
+      }
+      if (pendingQuotes.length) {
+        prompt = withQuotes(pendingQuotes, prompt)
       }
       if (!prompt.trim()) {
         openDelegateDialog(agent, {
@@ -143,9 +152,12 @@ export function AgentView({ agent }: { agent: Agent }) {
       setDispatching(true)
       try {
         const { created, failedTargets } = await dispatchMentionedModels(agent, direct.targets, prompt)
-        if (failedTargets.length === 0 && created.length > 0) return true
+        if (failedTargets.length === 0 && created.length > 0) {
+          if (submittedQuotes.length) consumeQuotes(agent.id, submittedQuotes)
+          return true
+        }
         if (created.length > 0 && failedTargets.length > 0) {
-          // Keep only the failed targets and original prompt so retrying does not duplicate successful workers.
+          // Keep pending quotes intact alongside retry tokens so retrying failed targets sends the exact same context.
           const retryTokens = failedTargets
             .map((x) => `@${MODEL_MENTION_PREFIX}${x.provider}${x.model ? `:${x.model}` : ''}`)
             .join(' ')
@@ -257,7 +269,12 @@ export function AgentView({ agent }: { agent: Agent }) {
           busy={dispatching}
           autoFocus
           suggestion={agent.promptSuggestion}
-          inside={<ComposerNotes agentId={agent.id} />}
+          inside={
+            <>
+              <ComposerQuotes agentId={agent.id} />
+              <ComposerNotes agentId={agent.id} />
+            </>
+          }
           left={
             <div className="flex min-w-0 flex-1 items-center gap-0.5">
               <WhereChip workspaceId={agent.workspaceId} cwd={cwd} />

@@ -13,13 +13,12 @@ import {
   FolderOutput,
   GitBranch,
   Play,
-  Sparkles,
 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
-import { isSupervisedWorker } from '@aries/core/model'
+import { isSupervisedWorker, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
 import { PermissionCard } from '../agent/PermissionCard'
@@ -36,10 +35,7 @@ function DecisionsPage() {
   useZh()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
-  const { decisions, problems, readyWorkers, doneConversations } = useMemo(
-    () => globalAttentionSummary(agents),
-    [agents],
-  )
+  const { decisions, problems, readyWorkers } = useMemo(() => globalAttentionSummary(agents), [agents])
 
   const jumpTo = (agentId: string, parentId?: string) => {
     const target = agents[agentId]
@@ -76,7 +72,7 @@ function DecisionsPage() {
     return w ? w.projectName || w.name : ''
   }
 
-  const total = decisions.length + problems.length + readyWorkers.length + doneConversations.length
+  const total = decisions.length + problems.length + readyWorkers.length
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="decisions-page">
@@ -153,12 +149,15 @@ function DecisionsPage() {
               </h2>
               {problems.map((a) => {
                 const paused = a.collaborationStopped || (a.consecutiveWorkerFailures ?? 0) >= 3
+                const interrupted = !paused && workerOutcome(a) === 'interrupted'
                 return (
                   <div
                     key={a.id}
-                    className="flex flex-wrap items-center gap-3 rounded-xl border border-(--danger)/30 bg-card px-4 py-3"
+                    className={`flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 ${
+                      interrupted ? 'border-(--dot-warning)/40' : 'border-(--danger)/30'
+                    }`}
                   >
-                    <AlertTriangle className="size-4 shrink-0 text-(--danger)" />
+                    <AlertTriangle className={`size-4 shrink-0 ${interrupted ? 'text-(--warn)' : 'text-(--danger)'}`} />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-[13.5px] font-medium text-foreground">
                         {a.lineage?.label || conversationTitle(a)}
@@ -166,7 +165,9 @@ function DecisionsPage() {
                       <span className="text-[12px] text-muted-foreground">
                         {paused
                           ? t('Worker orchestration paused — click Resume to deliver queued results')
-                          : t('Last turn failed')}
+                          : interrupted
+                            ? a.lineage?.interruptedReason || t('Interrupted')
+                            : t('Last turn failed')}
                       </span>
                     </div>
                     {paused && (
@@ -194,14 +195,12 @@ function DecisionsPage() {
             </section>
           )}
 
-          {/* 3. Ready (finished workers with diffs/reviews + unseen finished conversations) */}
-          {(readyWorkers.length > 0 || doneConversations.length > 0) && (
+          {/* 3. Ready (finished workers with diffs/reviews) */}
+          {readyWorkers.length > 0 && (
             <section className="flex flex-col gap-2">
               <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
                 <span>{t('Ready to review')}</span>
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10.5px]">
-                  {readyWorkers.length + doneConversations.length}
-                </span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10.5px]">{readyWorkers.length}</span>
               </h2>
               {readyWorkers.map((w) => {
                 const diff = w.lineage?.diffStat
@@ -238,7 +237,7 @@ function DecisionsPage() {
                       </span>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {w.lineage?.isolation === 'worktree' && !w.lineage.appliedAt && (
+                      {w.lineage?.isolation === 'worktree' && isWorkerActionableForApply(w, parent) && (
                         <>
                           <Button
                             size="sm"
@@ -259,7 +258,7 @@ function DecisionsPage() {
                           </Button>
                         </>
                       )}
-                      {isIsoDir && !w.lineage?.appliedAt && artifacts.length > 0 && (
+                      {isIsoDir && isWorkerActionableForApply(w, parent) && artifacts.length > 0 && (
                         <Button size="sm" className="h-8 px-3 text-[12.5px]" onClick={() => void applyWorkerChanges(w)}>
                           <Copy className="size-3.5" />
                           {t('Copy to workspace')}
@@ -277,20 +276,6 @@ function DecisionsPage() {
                   </div>
                 )
               })}
-              {doneConversations.map((a) => (
-                <div key={a.id} className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
-                  <Sparkles className="size-4 shrink-0 text-primary" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-[13.5px] font-medium text-foreground">{conversationTitle(a)}</span>
-                    <span className="truncate text-[12px] text-muted-foreground">
-                      {workspaceLabel(a.workspaceId)} · {a.model || a.provider}
-                    </span>
-                  </div>
-                  <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={() => jumpTo(a.id)}>
-                    {t('Open')}
-                  </Button>
-                </div>
-              ))}
             </section>
           )}
         </div>

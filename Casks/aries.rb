@@ -18,5 +18,12 @@ cask "aries" do
 
   app "Aries.app"
 
-  zap trash: ["~/.aries", "~/Library/Application Support/dev.aries.desktop"]
+  zap trash: [
+    "~/.aries",
+    "~/Library/Application Support/dev.aries.desktop",
+    "~/Library/Caches/dev.aries.app",
+    "~/Library/Caches/dev.aries.app.ShipIt",
+    "~/Library/Preferences/dev.aries.app.plist",
+    "~/Library/Saved Application State/dev.aries.app.savedState",
+  ]
 end

@@ -8,7 +8,7 @@
 
 import { type EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { CircleAlert, Info, Mic, MicOff, Plus } from 'lucide-react'
+import { CircleAlert, Info, Mic, Plus } from 'lucide-react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -20,6 +20,9 @@ import { draftChangeSpec, isEmpty, MODEL, type Outgoing, outgoing, setTextSpec }
 import { bindView, configure, conversationLabel, modelMentionLabel, session, setHandlers } from '../composer/editor'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
+import { DictationStatus } from '../composer/DictationStatus'
+import { cancelDictation } from '../composer/speech'
+import { hasQuotesFor, useTimelineUi } from '../timeline/store'
 
 export type ComposerContext = SuggestContext
 
@@ -68,14 +71,21 @@ export function Composer({
   const [state, setState] = useState<EditorState | null>(null)
   const dropping = useComposerUi((s) => s.dropping)
   const dictating = useComposerUi((s) => s.dictating)
+  const transcribing = useComposerUi((s) => s.transcribing)
   const draft = useApp((s) => s.drafts[key] ?? '')
   const file = useRef<HTMLInputElement>(null)
   useZh()
 
+  const hasQuotes = useTimelineUi((s) => hasQuotesFor(s.quotes, key))
   const out = state ? outgoing(state) : null
-  const empty = !out || isEmpty(out)
-  const offered = !!suggestion && empty && !running
-  const shownPlaceholder = offered ? (suggestion ?? '') : placeholder
+  const textEmpty = !out || isEmpty(out)
+  const empty = textEmpty && !hasQuotes
+  const offered = !!suggestion && textEmpty && !hasQuotes && !running && !dictating
+  const shownPlaceholder = dictating
+    ? t('Listening… press the microphone again when you are done')
+    : offered
+      ? (suggestion ?? '')
+      : placeholder
 
   const suggest = useSuggestions(state, ctx, (spec) => {
     const view = viewRef.current
@@ -121,7 +131,8 @@ export function Composer({
         if (went) clear()
       })
     },
-    escape: () => onEscape?.() ?? false,
+    // A recording stopped without its words, before what Esc does here.
+    escape: () => cancelDictation() || (onEscape?.() ?? false),
     menu: suggest.menu,
     editModelChip: suggest.editModelChip,
     take: () => {
@@ -217,7 +228,12 @@ export function Composer({
         )}
         // A press on the card that nothing else takes is a press on the text.
         onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest('button, .cm-content, input')) return
+          if (
+            (e.target as HTMLElement).closest(
+              'button, .cm-content, input, textarea, [data-testid="composer-quote-editor"]',
+            )
+          )
+            return
           e.preventDefault()
           viewRef.current?.focus()
         }}
@@ -261,17 +277,25 @@ export function Composer({
               </button>
             )}
           </div>
+          <DictationStatus />
           <button
             type="button"
-            aria-label={t('Dictate')}
-            title={t('Dictate')}
+            aria-label={dictating ? t('Stop dictating') : t('Dictate')}
+            title={dictating ? t('Stop dictating') : t('Dictate')}
+            disabled={transcribing}
+            // The text keeps the keys: macOS's dictation ends when it loses
+            // them, and the press that should stop it would start it again.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => dictate(key)}
             className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-accent/70',
-              dictating ? 'bg-destructive/[0.14] text-destructive' : 'text-muted-foreground',
+              'flex size-7 shrink-0 items-center justify-center rounded-full disabled:opacity-40',
+              dictating
+                ? 'bg-primary/[0.16] text-primary hover:bg-primary/[0.22]'
+                : 'text-muted-foreground hover:bg-accent/70',
             )}
           >
-            {dictating ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+            {/* Filled while it listens. */}
+            <Mic className={cn('size-4', dictating && '[&>rect]:fill-current')} />
           </button>
           {running && !empty && onSubmitAs && (
             <SendAs

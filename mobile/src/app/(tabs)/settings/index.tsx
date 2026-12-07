@@ -8,10 +8,12 @@ import * as Haptics from 'expo-haptics'
 import { Image } from 'expo-image'
 import { Stack, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/text'
+import { Latency, LinkDot } from '@/components/LinkDot'
 import { withHostChip } from '@/components/TabStack'
 import { AgentsCard } from '@/features/settings/agents'
+import { DictationSection } from '@/features/settings/dictation'
 import { type Kept, cacheUsage, clearCache, clearSentPictures, sentPicturesUsage } from '@/features/settings/storage'
 import {
   DEFAULT_TEXT_SIZE,
@@ -22,11 +24,13 @@ import {
   setPush,
   setPushEvent,
   setSendBehavior,
+  setSounds,
   setTextSize,
   setToolDisplay,
   useSettings,
 } from '@/features/settings/store'
-import { ChoiceRow, Dot, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
+import { promptName } from '@/components/NamePrompt'
+import { ChoiceRow, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
 import {
   APP_ICONS,
   APP_ICON_THUMBS,
@@ -40,6 +44,7 @@ import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { liveActivitySupported } from '../../../../modules/aries-live-activity'
 import { notify } from '@/lib/notice'
+import { hasSounds, playSound } from '@/lib/sounds'
 
 export default function Settings() {
   useZh()
@@ -51,6 +56,7 @@ export default function Settings() {
           <AppearanceSection />
           <TextSection />
           <SendingSection />
+          <DictationSection />
           <NotificationsSection />
           <StorageSection />
           <ComputerSection />
@@ -165,6 +171,7 @@ function TextSection() {
 function SendingSection() {
   const tools = useSettings((s) => s.toolDisplay)
   const behavior = useSettings((s) => s.sendBehavior)
+  const sounds = useSettings((s) => s.sounds)
   return (
     <Section title={t('Sending')}>
       <ChoiceRow
@@ -188,6 +195,19 @@ function SendingSection() {
           { id: 'queue', label: t('Queue'), subtitle: t('Holds it until the turn ends') },
         ]}
       />
+      {hasSounds ? (
+        <SwitchRow
+          title={t('Sounds')}
+          hint={t(
+            'A short sound as a message is sent and as dictation begins and ends; none while the phone is silenced',
+          )}
+          value={sounds}
+          onChange={(on) => {
+            setSounds(on)
+            if (on) playSound('sent')
+          }}
+        />
+      ) : null}
     </Section>
   )
 }
@@ -302,33 +322,31 @@ function ComputerSection() {
   const host = currentHost()
   if (!host) return null
   const how = link.detail ? `${link.label} · ${link.detail}` : link.label
-  const rename = () => {
-    if (Platform.OS === 'ios')
-      Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
-    else notify('Renaming is not available on Android yet')
-  }
+  const rename = () => promptName(t('Rename this computer'), host.name, (name) => renameHost(host.id, name))
   const forget = () =>
     Alert.alert(tf('Forget {}?', host.name), t('Pair it again to use it from this phone.'), [
       { text: t('Cancel'), style: 'cancel' },
       { text: t('Forget'), style: 'destructive', onPress: () => removeHost(host.id) },
     ])
   return (
-    <Section title={t('Computer')}>
-      <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
-        <Dot tone={link.tone} />
-      </Row>
-      <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
-        <Text selectable className="font-mono text-sm text-muted-foreground">
-          {conn.status === 'open' && conn.version ? conn.version : '—'}
-        </Text>
-      </Row>
-      <Row title={t('Name')} hint={host.name}>
-        <RowButton label={t('Rename')} onPress={rename} />
-      </Row>
-      <Row title={t('Forget this computer')} hint={t('Pair it again from its QR code')}>
-        <RowButton label={t('Forget')} danger onPress={forget} />
-      </Row>
-    </Section>
+    <>
+      <Section title={t('Computer')}>
+        <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
+          {link.latencyMs !== undefined ? <Latency ms={link.latencyMs} /> : <LinkDot link={link} />}
+        </Row>
+        <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
+          <Text selectable className="font-mono text-sm text-muted-foreground">
+            {conn.status === 'open' && conn.version ? conn.version : '—'}
+          </Text>
+        </Row>
+        <Row title={t('Name')} hint={host.name}>
+          <RowButton label={t('Rename')} onPress={rename} />
+        </Row>
+        <Row title={t('Forget this computer')} hint={t('Pair it again from its QR code')}>
+          <RowButton label={t('Forget')} danger onPress={forget} />
+        </Row>
+      </Section>
+    </>
   )
 }
 

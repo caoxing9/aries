@@ -18,7 +18,15 @@ import {
   insertNewline,
   invertedEffects,
 } from '@codemirror/commands'
-import { Compartment, EditorSelection, type EditorState, type Extension, Prec } from '@codemirror/state'
+import {
+  Compartment,
+  EditorSelection,
+  type EditorState,
+  type Extension,
+  Prec,
+  StateEffect,
+  StateField,
+} from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
@@ -271,6 +279,41 @@ const chipDecorations = EditorView.decorations.compute([chipField, 'selection'],
   )
 })
 
+/**
+ * What dictation makes of the words being said, as far as they go: shown at
+ * the caret, grey and slanted, and no part of the text (it is replaced as
+ * more is said, and by the words themselves when the speaker pauses).
+ */
+export const setUnsettled = StateEffect.define<string>()
+
+const unsettledField = StateField.define<string>({
+  create: () => '',
+  update: (value, tr) => tr.effects.reduce((v, e) => (e.is(setUnsettled) ? e.value : v), value),
+})
+
+class UnsettledWidget extends WidgetType {
+  constructor(readonly text: string) {
+    super()
+  }
+  eq(other: UnsettledWidget): boolean {
+    return other.text === this.text
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement('span')
+    span.className = 'cm-unsettled'
+    span.textContent = this.text
+    return span
+  }
+}
+
+const unsettledDecorations = EditorView.decorations.compute([unsettledField, 'selection'], (state): DecorationSet => {
+  const text = state.field(unsettledField)
+  if (!text) return Decoration.none
+  return Decoration.set(
+    Decoration.widget({ widget: new UnsettledWidget(text), side: 1 }).range(state.selection.main.from),
+  )
+})
+
 const atomic = EditorView.atomicRanges.of((view) => view.state.field(chipField))
 
 /** An arrow beside a chip stops on it first, selecting it; the next press goes past. */
@@ -376,6 +419,9 @@ const theme = EditorView.theme({
     backgroundColor: 'color-mix(in oklab, var(--primary) 30%, transparent) !important',
   },
   '.cm-placeholder': { color: 'color-mix(in oklab, var(--muted-foreground) 78%, transparent)' },
+  '.cm-unsettled': { color: 'var(--muted-foreground)', fontStyle: 'italic' },
+  // Words are coming: nothing asks for them any more.
+  '.cm-content:has(.cm-unsettled) .cm-placeholder': { display: 'none' },
 })
 
 /** What every composer state is made with (portable between views: no view's closures in it). */
@@ -391,6 +437,8 @@ const base: Extension = [
   events,
   listener,
   chipDecorations,
+  unsettledField,
+  unsettledDecorations,
   atomic,
   theme,
   EditorView.lineWrapping,

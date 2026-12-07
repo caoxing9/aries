@@ -9,8 +9,8 @@ import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import { applyLive, type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { notesOf, takeNotes } from '../timeline/store'
-import { withNotes } from '@aries/core/text'
+import { notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
+import { withNotes, withQuotes } from '@aries/core/text'
 import {
   client,
   cutTimeline,
@@ -430,13 +430,16 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   const key = agent.id
   const list = attachmentsOf(key)
   const noted = notesOf(agent.id).some((n) => !n.draft)
-  if (!text.trim() && list.length === 0 && !noted) return false
+  const quoted = quotesOf(agent.id).some((q) => q.text.trim())
+  if (!text.trim() && list.length === 0 && !noted && !quoted) return false
   if (uploading(key)) {
     notify(t('Wait for the files to finish uploading'))
     return false
   }
-  if (list.length === 0 && native(agent, text)) return true
-  // The notes on replies go ahead of it (`withNotes`).
+  if (list.length === 0 && !quoted && native(agent, text)) return true
+  // Quoted excerpts and reply notes serialize into plain Markdown ahead of the user's message.
+  const quotes = takeQuotes(agent.id)
+  if (quotes.length) text = withQuotes(quotes, text)
   const notes = takeNotes(agent.id)
   if (notes.length) text = withNotes(notes, text)
   const { images, attachments } = payloadOf(list)

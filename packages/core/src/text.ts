@@ -251,11 +251,153 @@ export function splitNotes(text: string): [Note[], string] {
   return [notes, rest.slice(end + END.length).replace(/^\n+/, '')]
 }
 
-/** A message as its words: without the notes ahead of it. */
-export const bodyOf = (text: string): string => splitNotes(text)[1]
+// ---------------------------------------------------------------------------
+// Quoted context blocks (worker / review / side-chat / board excerpts sent as plain text)
+
+export interface QuotedContext {
+  /** Human-readable source label, e.g. worker label or board item title. */
+  source: string
+  /** Optional provider id for visual attribution (`codex`, `claude`, `antigravity`, `parker`, ...). */
+  provider?: string
+  /** Optional cleaned model id for visual attribution (`gpt-6.2-sol`, `gemini-4-neon`, ...). */
+  model?: string
+  /** Optional origin role (`worker` | `reviewer` | `side` | `board`). */
+  kind?: string
+  /** Editable plain-text excerpt actually sent to the model. */
+  text: string
+}
+
+const QUOTE_HEAD = 'Referenced context:\n\n'
+const QUOTE_END = '\n\n(End of referenced context)'
+
+/** Serializes editable quoted contexts ahead of `message` as clean LLM-friendly plain Markdown text. */
+export function withQuotes(quotes: readonly QuotedContext[], message: string): string {
+  const valid = quotes.filter((q) => q.text.trim())
+  if (!valid.length) return message
+  const blocks = valid.map((q) => {
+    const label = (q.source || 'Context').replace(/\s+/g, ' ').trim()
+    const prov = q.provider?.trim() ?? ''
+    const mod = q.model?.trim() ?? ''
+    const kind = q.kind?.trim() ?? ''
+    const attrParts: string[] = []
+    if (prov && mod) attrParts.push(`${prov}/${mod}`)
+    else if (prov) attrParts.push(prov)
+    else if (mod) attrParts.push(`/${mod}`)
+    if (kind) attrParts.push(`kind:${kind}`)
+    const header = attrParts.length ? `### ${label} [by: ${attrParts.join('; ')}]` : `### ${label}`
+    const normalized = q.text.replace(/^(?:[ \t]*\n)+/, '').replace(/[ \t\n]+$/, '')
+    const quoted = normalized
+      .split('\n')
+      .map((l) => (l.length > 0 ? `> ${l}` : '>'))
+      .join('\n')
+    return `${header}\n${quoted}`
+  })
+  const body = message.trim()
+  return `${QUOTE_HEAD}${blocks.join('\n\n')}${QUOTE_END}${body ? `\n\n${body}` : ''}`
+}
+
+/** Extracts visual `QuotedContext` items from a plain-text message serialized by `withQuotes`. */
+export function splitQuotes(text: string): [QuotedContext[], string] {
+  if (!text.startsWith(QUOTE_HEAD)) return [[], text]
+  const rest = text.slice(QUOTE_HEAD.length)
+  const end = rest.indexOf(QUOTE_END)
+  if (end < 0) return [[], text]
+  const quotes: QuotedContext[] = []
+  let current: { meta: Omit<QuotedContext, 'text'>; lines: string[] } | null = null
+  const flush = () => {
+    if (!current) return
+    while (current.lines.length && !current.lines[current.lines.length - 1].trim()) current.lines.pop()
+    const body = current.lines.join('\n')
+    if (body.trim()) quotes.push({ ...current.meta, text: body })
+    current = null
+  }
+  for (const line of rest.slice(0, end).split('\n')) {
+    if (line.startsWith('### ')) {
+      flush()
+      const raw = line.slice(4).trim()
+      const metaMatch = /^(.*?)\s+\[by:\s*([^\]]+)\]$/.exec(raw)
+      if (metaMatch) {
+        const source = metaMatch[1].trim() || raw
+        let provider: string | undefined
+        let model: string | undefined
+        let kind: string | undefined
+        for (const seg of metaMatch[2].split(';').map((s) => s.trim())) {
+          if (!seg) continue
+          if (seg.startsWith('kind:')) {
+            kind = seg.slice(5).trim() || undefined
+          } else if (seg.startsWith('/')) {
+            model = seg.slice(1).trim() || undefined
+          } else {
+            const slash = seg.indexOf('/')
+            if (slash >= 0) {
+              provider = seg.slice(0, slash).trim() || undefined
+              model = seg.slice(slash + 1).trim() || undefined
+            } else {
+              provider = seg
+            }
+          }
+        }
+        current = {
+          meta: {
+            source,
+            ...(provider ? { provider } : {}),
+            ...(model ? { model } : {}),
+            ...(kind ? { kind } : {}),
+          },
+          lines: [],
+        }
+      } else {
+        current = { meta: { source: raw || 'Context' }, lines: [] }
+      }
+      continue
+    }
+    const quoted = line.startsWith('> ') ? line.slice(2) : line === '>' ? '' : null
+    if (quoted !== null) {
+      if (!current) current = { meta: { source: 'Context' }, lines: [] }
+      current.lines.push(quoted)
+    }
+  }
+  flush()
+  return [quotes, rest.slice(end + QUOTE_END.length).replace(/^\n+/, '')]
+}
+
+/** A message as its words: without notes or quoted-context blocks ahead of it. */
+export const bodyOf = (text: string): string => {
+  const [, afterNotes] = splitNotes(text)
+  const [, afterQuotes] = splitQuotes(afterNotes)
+  const [, finalBody] = splitNotes(afterQuotes)
+  return finalBody
+}
 
 /** Where another conversation's words begin in a message that refers to it. */
 export const CONTEXT_MARK = '\n\n--- The conversation "'
+
+/** The conversations a sent message refers to, by the names their words after it carry (`--- The conversation "…"`). */
+export function referredNames(text: string): Set<string> {
+  const names = new Set<string>()
+  const at = text.indexOf(CONTEXT_MARK)
+  if (at < 0) return names
+  for (const m of text.slice(at).matchAll(/--- The conversation "(.*?)" \(/g)) names.add(m[1])
+  return names
+}
+
+/** A message's words with each `《name》` of a conversation it refers to (`names`) cut out, for a chip. */
+export function splitConversationMentions(
+  text: string,
+  names: ReadonlySet<string>,
+): ({ text: string } | { conversation: string })[] {
+  if (!names.size) return [{ text }]
+  const out: ({ text: string } | { conversation: string })[] = []
+  let at = 0
+  for (const m of text.matchAll(/《([^《》\n]{1,200})》/g)) {
+    if (!names.has(m[1])) continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index) })
+    out.push({ conversation: m[1] })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
+}
 
 /** A user message as shown and copied: its words, without notes or another conversation's words. */
 export function messageWords(text: string): string {

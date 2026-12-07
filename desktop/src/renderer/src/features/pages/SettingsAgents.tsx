@@ -13,6 +13,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Cpu,
@@ -59,7 +60,11 @@ import {
   agyBrowser,
   agyPatch,
   agyProblem,
+  allowAutoRouteOf,
+  allowAutoRoutePatch,
   createdByAries,
+  defaultModelOf,
+  defaultModelPatch,
   enabledOf,
   enablePatch,
   familyOf,
@@ -76,6 +81,8 @@ import {
   newer,
   newId,
   offeredModels,
+  orchestrationNoteOf,
+  orchestrationNotePatch,
   parseModels,
   PRESETS,
   removePatch,
@@ -85,7 +92,7 @@ import {
   throughGateway,
   versionOf,
 } from './agentsLib'
-import { SCard, Select, SRow, Seg } from './settingsKit'
+import { SCard, Select, SResetButton, SRow, Seg } from './settingsKit'
 import { localModels, useLocal } from '../composer/controls'
 import {
   type AgentUpdate,
@@ -264,6 +271,7 @@ function AgentRow({
   }, [d?.path])
   const latest = update?.latest && installed && newer(installed, update.latest) ? update.latest : null
   const accent = accentOf(config, p.id)
+  const manualOnly = !allowAutoRouteOf(config, p.id)
   const models = offeredModels(p, localModels(p.id, local)).length
 
   const summary: string[] = []
@@ -324,6 +332,11 @@ function AgentRow({
                   )}
                 >
                   {t('Through a gateway')}
+                </span>
+              )}
+              {manualOnly && (
+                <span className="rounded-full border px-2 text-[11px] leading-5 text-muted-foreground">
+                  {t('Manual only')}
                 </span>
               )}
             </span>
@@ -414,6 +427,7 @@ function Details({
   const on = enabledOf(config, p)
   const install = usePages((s) => s.agentInstalls[p.id])
   const [removing, setRemoving] = useState(false)
+  const [runtimeOpen, setRuntimeOpen] = useState(false)
   const settings = useSettings()
   const way = signInWay(p, d, config, family)
   // Signed in with an account (not a key) by the CLI's own sign-in: its own sign-out.
@@ -422,6 +436,8 @@ function Details({
     ((family === 'antigravity' && !!d.login.method?.startsWith('oauth')) ||
       (family === 'grok' && d.login.method === 'grok.com'))
   const hasFavorites = settings.favoriteModels.some((k) => k.startsWith(`${p.id}:`))
+  const hasModels = offeredModels(p, localModels(p.id, local)).length > 0
+  const hasRuntime = !!(d?.path || d?.files)
   const installableHere = on && p.status === 'unavailable' && installable(family)
   return (
     <div className="flex flex-col gap-3 pl-10">
@@ -483,18 +499,46 @@ function Details({
       <Field label={t('Color')}>
         <AccentSwatches id={p.id} current={accentOf(config, p.id)} />
       </Field>
-      {d?.path && (
-        <Field label={t('Executable')}>
-          <Mono>{d.path}</Mono>
+      <div className="mt-1 flex flex-col gap-3 border-t pt-3">
+        <div className="text-[12px] font-medium">{t('Model & routing')}</div>
+        {hasModels && (
+          <Field label={t('Preferred model')} center>
+            <ProviderDefaultModelField provider={p} config={config} />
+          </Field>
+        )}
+        <Field label={t('Auto-routing')}>
+          <ProviderRoutingField id={p.id} config={config} />
         </Field>
-      )}
-      {d?.files && (
-        <Field label={t('Config folder')}>
-          <Mono>{d.files}</Mono>
-        </Field>
-      )}
-      {(providerAvailable(p) || offeredModels(p, localModels(p.id, local)).length > 0 || hasFavorites) && (
-        <ModelsSection provider={p} family={family} />
+      </div>
+      {(providerAvailable(p) || hasModels || hasFavorites) && <ModelsSection provider={p} family={family} />}
+      {hasRuntime && (
+        <div className="mt-1 border-t pt-2">
+          <button
+            type="button"
+            aria-expanded={runtimeOpen}
+            onClick={() => setRuntimeOpen((o) => !o)}
+            className="flex h-7 items-center gap-1.5 rounded-md px-1 text-[12px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ChevronRight
+              className={cn('size-3.5 shrink-0 transition-transform duration-150', runtimeOpen && 'rotate-90')}
+            />
+            <span>{t('Runtime')}</span>
+          </button>
+          {runtimeOpen && (
+            <div className="mt-2 flex flex-col gap-2.5 pl-5">
+              {d?.path && (
+                <Field label={t('Executable')}>
+                  <Mono>{d.path}</Mono>
+                </Field>
+              )}
+              {d?.files && (
+                <Field label={t('Config folder')}>
+                  <Mono>{d.files}</Mono>
+                </Field>
+              )}
+            </div>
+          )}
+        </div>
       )}
       {install?.error && (
         <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
@@ -577,6 +621,121 @@ function NameField({ id, label }: { id: string; label: string }) {
           {t('Save')}
         </Button>
       )}
+    </div>
+  )
+}
+
+/** Per-provider default model and optional reasoning level. */
+function ProviderDefaultModelField({ provider: p, config }: { provider: Provider; config: Json | null }) {
+  const local = useLocal((st) => st.models)
+  const s = useSettings()
+  const list = sortProviderModels(
+    offeredModels(p, localModels(p.id, local)),
+    (m) => m.id,
+    (id) => s.favoriteModels.includes(`${p.id}:${id}`),
+    s.modelOrder[p.id] ?? [],
+    true,
+  )
+  const current = defaultModelOf(config, p.id)
+  const chosen = current.model ? list.find((m) => m.id === current.model) : undefined
+  const modelLabel = !current.model ? t('CLI default') : (chosen?.name ?? current.model)
+  const levelNow =
+    chosen &&
+    (current.thinking && chosen.levels.some(([id]) => id === current.thinking) ? current.thinking : chosen.defaultLevel)
+  const levelLabel = chosen?.levels.find(([id]) => id === levelNow)?.[1] ?? ''
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        icon={<Cpu />}
+        label={modelLabel}
+        ariaLabel={tf('{} preferred model', p.label)}
+        groups={[
+          {
+            items: [
+              {
+                id: 'cli-default',
+                label: t('CLI default'),
+                hint: t("Use this provider's own default model"),
+                checked: !current.model,
+                onSelect: () => void patchConfig(defaultModelPatch(p.id, null, null), t('Could not save the setting')),
+              },
+            ],
+          },
+          {
+            items: list.map((m) => ({
+              id: m.id,
+              label: m.name,
+              checked: current.model === m.id,
+              onSelect: () =>
+                void patchConfig(
+                  defaultModelPatch(p.id, m.id, m.defaultLevel ?? null),
+                  t('Could not save the setting'),
+                ),
+            })),
+          },
+        ]}
+      />
+      {chosen && chosen.levels.length > 0 && (
+        <Select
+          icon={<Brain />}
+          label={levelLabel || t('Default')}
+          ariaLabel={tf('{} preferred reasoning', p.label)}
+          groups={[
+            {
+              items: chosen.levels.map(([id, l]) => ({
+                id,
+                label: l,
+                checked: id === levelNow,
+                onSelect: () =>
+                  void patchConfig(defaultModelPatch(p.id, chosen.id, id), t('Could not save the setting')),
+              })),
+            },
+          ]}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Whether lead agents may auto-route tasks to this provider, plus an optional 1-line specialty note. */
+function ProviderRoutingField({ id, config }: { id: string; config: Json | null }) {
+  const allowed = allowAutoRouteOf(config, id)
+  const savedNote = orchestrationNoteOf(config, id)
+  const [note, setNote] = useState(savedNote)
+  useEffect(() => setNote(savedNote), [savedNote])
+  const changed = note.trim() !== savedNote
+  const saveNote = () => {
+    void patchConfig(orchestrationNotePatch(id, note), t('Could not save the setting'))
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2.5">
+        <Switch
+          checked={allowed}
+          onCheckedChange={(next) => void patchConfig(allowAutoRoutePatch(id, next), t('Could not save the setting'))}
+          aria-label={t('Allow automatic routing')}
+        />
+        <Muted>
+          {allowed
+            ? t('Lead agents may discover and delegate tasks here automatically')
+            : t('Manual selection only: excluded from automatic routing')}
+        </Muted>
+      </div>
+      <div className="flex items-center gap-2">
+        <Input
+          className="h-8 flex-1 text-[12px]"
+          value={note}
+          maxLength={120}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && changed && saveNote()}
+          placeholder={t('Optional role note (e.g. Strict code review, backup account)')}
+        />
+        {changed && (
+          <Button size="sm" variant="secondary" onClick={saveNote}>
+            {t('Save')}
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -1663,8 +1822,14 @@ export function DefaultModelCard() {
   return (
     <SCard>
       <SRow
+        id="default-model"
         title={t('Default model')}
         hint={t('What a new conversation starts with. It can still be changed in the conversation')}
+        reset={
+          d ? (
+            <SResetButton label={t('Reset to default')} onClick={() => updateSettings({ defaultModel: null })} />
+          ) : null
+        }
       >
         <Select icon={<Cpu />} label={label} groups={groups} ariaLabel={t('Default model')} />
       </SRow>
@@ -1688,8 +1853,17 @@ export function DefaultModelCard() {
         </SRow>
       )}
       <SRow
+        id="default-permission"
         title={t('Permissions')}
         hint={t('Default permission for new conversations. Can still be changed in each chat')}
+        reset={
+          s.defaultPermission !== 'default' ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() => updateSettings({ defaultPermission: 'default' })}
+            />
+          ) : null
+        }
       >
         <Select
           icon={permChoice.icon}
@@ -1770,8 +1944,10 @@ export function TextGenerationCard() {
   return (
     <SCard>
       <SRow
+        id="text-generation"
         title={t('Text generation model')}
         hint={t('Names chats and branches. A small, fast model is plenty and costs less')}
+        reset={first ? <SResetButton label={t('Reset to default')} onClick={() => set(null)} /> : null}
       >
         {config ? (
           <Select icon={<Cpu />} label={label} groups={groups} ariaLabel={t('Text generation model')} />

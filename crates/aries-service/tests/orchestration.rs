@@ -526,7 +526,7 @@ fn mcp_orch_stdio_exposes_single_compact_tool() {
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "aries_orch");
-    assert!(serde_json::to_string(&tools[0]).unwrap().len() < 800);
+    assert!(serde_json::to_string(&tools[0]).unwrap().len() < 850);
 }
 
 #[tokio::test]
@@ -1840,7 +1840,7 @@ done
         writeln!(
             stdin,
             "{}",
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"spawn","to":"codex","role":"reviewer","label":"via-mcp","prompt":"Check via MCP"}}})
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"spawn","to":"codex","role":"reviewer","label":"via-mcp","effort":"high","prompt":"Check via MCP"}}})
         )
         .unwrap();
     }
@@ -1859,6 +1859,12 @@ done
     assert!(mcp_lines[3]["result"]["isError"].is_null(), "{}", mcp_lines[3]);
     let spawn_text = mcp_lines[3]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(spawn_text.contains("\"workerId\""), "{spawn_text}");
+    // `effort` reaches the worker as its reasoning strength.
+    let spawned: Value = serde_json::from_str(spawn_text).unwrap();
+    let worker_id = spawned["workerId"].as_str().unwrap();
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    assert_eq!(state_json["agents"][worker_id]["thinkingOptionId"], "high");
 
     // Restore `aries.pid` and verify `daemon stop` cleans up `aries.sock`.
     fs::write(svc.0.path().join("aries.pid"), saved_pid).unwrap();

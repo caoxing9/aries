@@ -124,7 +124,8 @@ const config: ExpoConfig = {
     [
       'expo-speech-recognition',
       {
-        microphonePermission: 'Aries listens while you hold the message box, to write what you say.',
+        // The message box's microphone (`modules/aries-mic`): what is said goes to the computer, which writes it.
+        microphonePermission: 'Aries listens while you dictate a message, and your computer writes what you say.',
         speechRecognitionPermission: 'Aries turns what you say into the message you send.',
       },
     ],

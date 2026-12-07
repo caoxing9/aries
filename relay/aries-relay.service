@@ -43,8 +43,15 @@ StateDirectoryMode=0700
 # pushes are answered NotConfigured.
 LoadCredential=apns.p8:/etc/aries-relay-apns.p8
 Environment=APNS_KEY_FILE=%d/apns.p8
+# The private key of the GitHub App /feedback files issues as, handed over
+# the same way (deploy.sh makes an empty one; while it is empty, issues are
+# filed with FEEDBACK_GITHUB_TOKEN, if there is one). FEEDBACK_GITHUB_APP_ID
+# goes in the environment file.
+LoadCredential=github-app.pem:/etc/aries-relay-github-app.pem
+Environment=FEEDBACK_GITHUB_APP_KEY_FILE=%d/github-app.pem
 # APNS_KEY_ID, APNS_TEAM_ID and, if not dev.sophon.app, APNS_TOPIC;
-# FEEDBACK_GITHUB_TOKEN (and FEEDBACK_REPO) for /feedback. Keep it 0600.
+# FEEDBACK_GITHUB_APP_ID or FEEDBACK_GITHUB_TOKEN (and FEEDBACK_REPO) for
+# /feedback. Keep it 0600.
 EnvironmentFile=-/etc/aries-relay.env
 
 [Install]

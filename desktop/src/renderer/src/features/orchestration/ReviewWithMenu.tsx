@@ -7,13 +7,15 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { t, tf, useZh } from '@/i18n'
 import { modelShortLabel } from '@aries/core/mentions'
-import { type Agent, providerAvailable, type Workspace } from '@aries/core/model'
+import { type Agent, providerAvailable, providerDefaultModel, type Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
+import { usePages } from '../pages/store'
 import { Mark } from '../composer/marks'
 import {
   closeReviewDialog,
   closeSideChatDialog,
+  configuredOrchestrationTarget,
   type ReviewDialogState,
   type SideChatDialogState,
   spawnReviewWorker,
@@ -43,12 +45,16 @@ function ProviderChoiceList({
   currentProvider: string
   onPick: (provider: string, model?: string) => void
 }) {
-  const providers = useApp((s) => s.providers).filter(providerAvailable)
-  // Put different signed-in providers first for independent second-opinion reviews.
+  const allProviders = useApp((s) => s.providers)
+  const config = usePages((s) => s.config)
+  const providers = allProviders.filter(providerAvailable)
+  const configured = configuredOrchestrationTarget('reviewDefault', config, allProviders)
+  // Put configured default reviewer first, then signed-in other providers for independent second opinions.
   const ordered = [
-    ...providers.filter((p) => p.id !== currentProvider && p.signedIn),
-    ...providers.filter((p) => p.id !== currentProvider && !p.signedIn),
-    ...providers.filter((p) => p.id === currentProvider),
+    ...providers.filter((p) => p.id === configured?.provider),
+    ...providers.filter((p) => p.id !== configured?.provider && p.id !== currentProvider && p.signedIn),
+    ...providers.filter((p) => p.id !== configured?.provider && p.id !== currentProvider && !p.signedIn),
+    ...providers.filter((p) => p.id !== configured?.provider && p.id === currentProvider),
   ]
   if (!ordered.length) {
     return <p className="px-2 py-2 text-[12px] text-muted-foreground">{t('No ready providers available')}</p>
@@ -56,19 +62,29 @@ function ProviderChoiceList({
   return (
     <div className="flex flex-col gap-1">
       {ordered.map((p) => {
-        const def = p.models.find((m) => m.isDefault) ?? p.models[0]
+        const isConfigured = configured?.provider === p.id
+        const def =
+          (isConfigured && configured?.model ? p.models.find((m) => m.id === configured.model) : undefined) ??
+          providerDefaultModel(p)
+        const modelId = isConfigured && configured?.model ? configured.model : def?.id
+        const modelText = def ? modelShortLabel(p, def) : modelId
         return (
           <button
             key={p.id}
             type="button"
-            onClick={() => onPick(p.id, def?.id)}
+            onClick={() => onPick(p.id, modelId)}
             className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors hover:bg-(--hl)"
           >
             <Mark provider={p.id} size={18} />
-            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{p.label}</span>
-            {def && (
-              <span className="max-w-44 truncate text-[12px] text-muted-foreground">{modelShortLabel(p, def)}</span>
-            )}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="truncate font-medium text-foreground">{p.label}</span>
+              {isConfigured && (
+                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  {t('Default')}
+                </span>
+              )}
+            </span>
+            {modelText && <span className="max-w-44 truncate text-[12px] text-muted-foreground">{modelText}</span>}
           </button>
         )
       })}
@@ -273,15 +289,24 @@ export function ReviewPromptDialog() {
 }
 
 function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
-  const providers = useApp((s) => s.providers).filter(providerAvailable)
+  const allProviders = useApp((s) => s.providers)
+  const config = usePages((s) => s.config)
+  const providers = allProviders.filter(providerAvailable)
+  const configured = configuredOrchestrationTarget('sideChatDefault', config, allProviders)
   const [prompt, setPrompt] = useState(state.prompt)
-  const [chosenProvider, setChosenProvider] = useState(state.agent.provider)
+  const [chosenProvider, setChosenProvider] = useState(configured?.provider ?? state.agent.provider)
 
   const submit = () => {
     const q = prompt.trim()
     if (!q) return
     closeSideChatDialog()
-    void spawnSideChat(state.agent, q, chosenProvider)
+    const chosenModel =
+      configured && chosenProvider === configured.provider
+        ? configured.model
+        : chosenProvider !== state.agent.provider
+          ? providerDefaultModel(providers.find((p) => p.id === chosenProvider))?.id
+          : undefined
+    void spawnSideChat(state.agent, q, chosenProvider, chosenModel)
   }
 
   return (

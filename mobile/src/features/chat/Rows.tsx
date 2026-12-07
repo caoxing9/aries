@@ -7,10 +7,12 @@
 import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
@@ -25,6 +27,7 @@ import {
   type Row,
   shortPath,
   summarize,
+  summarizeOrchRun,
   targetShown,
   turnArtifacts,
   turnStats,
@@ -32,22 +35,44 @@ import {
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning } from '@aries/core/model'
-import { chatTime, retryWords, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
-import type { Item } from '@aries/core/timeline'
+import { type Agent, isRunning, providerFamily } from '@aries/core/model'
+import {
+  chatTime,
+  CONTEXT_MARK,
+  type Note,
+  type QuotedContext,
+  referredNames,
+  retryWords,
+  secondsSince,
+  splitConversationMentions,
+  splitNotes,
+  splitQuotes,
+  tookLabel,
+  workingLabel,
+} from '@aries/core/text'
+import { type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
+import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
+import { subscribeTick } from '@/features/orchestration/activity'
+import { ProviderStack } from '@/features/orchestration/ProviderStack'
+import {
+  cachedDeliveryCandidates,
+  conciseReplyExcerpt,
+  type DeliveryStatus,
+  matchDeliveredWorker,
+  parseDeliveryMessage,
+} from '@/features/orchestration/helpers'
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
-import { useApp } from '@/lib/app'
-import { isZh, t, tf } from '@/lib/i18n'
+import { useApp, useAppActive } from '@/lib/app'
+import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { parseDeliveryHeadline } from '@/features/orchestration/helpers'
 import { rewind } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -96,14 +121,27 @@ export function choose(
     )
     return
   }
-  Alert.alert(title ?? '', undefined, [
-    ...options.map((o) => ({
-      text: o.label,
-      style: o.destructive ? ('destructive' as const) : ('default' as const),
-      onPress: o.run,
-    })),
-    { text: t('Cancel'), style: 'cancel' as const },
-  ])
+  chooseOnAndroid(title, options)
+}
+
+/**
+ * Android's alert holds three buttons and drops the others without a word: two options a page, the third
+ * button More (the next page) or, on the last, Cancel. Tapping outside puts it away as Cancel would.
+ */
+function chooseOnAndroid(title: string | undefined, options: { label: string; run: () => void }[]): void {
+  const last = options.length <= 2
+  const page = last ? options : options.slice(0, 2)
+  Alert.alert(
+    title ?? '',
+    undefined,
+    [
+      ...page.map((o) => ({ text: o.label, onPress: o.run })),
+      last
+        ? { text: t('Cancel'), style: 'cancel' as const }
+        : { text: t('More'), onPress: () => chooseOnAndroid(title, options.slice(2)) },
+    ],
+    { cancelable: true },
+  )
 }
 
 const REWIND_LABELS: Record<RewindMode, string> = {
@@ -112,47 +150,222 @@ const REWIND_LABELS: Record<RewindMode, string> = {
   both: 'Rewind conversation and files',
 }
 
-function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
-  const [expanded, setExpanded] = useState(false)
-  const firstLine = item.text.split('\n')[0] || ''
-  const hasMore = item.text.includes('\n')
-  const parsed = parseDeliveryHeadline(firstLine)
-  const headline =
-    parsed.kind === 'single'
-      ? tf('Worker result · {}', parsed.label ?? '')
-      : parsed.kind === 'multi'
-        ? tf('{} worker results delivered', parsed.count ?? 0)
-        : firstLine || t('Worker results delivered')
-  const statusLabel =
-    parsed.status === 'completed'
-      ? t('Completed')
-      : parsed.status === 'failed'
-        ? t('Failed')
-        : parsed.status === 'canceled'
-          ? t('Stopped')
-          : null
-  const statusTone =
-    parsed.status === 'completed'
-      ? 'bg-success/15 text-success'
-      : parsed.status === 'failed'
-        ? 'bg-destructive/15 text-destructive'
-        : 'bg-secondary text-muted-foreground'
+function deliveryStatusStyle(status?: DeliveryStatus): { label: string; bg: string; text: string } | null {
+  if (status === 'completed') return { label: t('Completed'), bg: 'bg-success/15', text: 'text-success' }
+  if (status === 'interrupted') return { label: t('Interrupted'), bg: 'bg-warning/15', text: 'text-warning' }
+  if (status === 'failed') return { label: t('Failed'), bg: 'bg-destructive/15', text: 'text-destructive' }
+  if (status === 'canceled') return { label: t('Stopped'), bg: 'bg-secondary', text: 'text-muted-foreground' }
+  return null
+}
 
+/**
+ * A delivered worker's latest reply, a line or two: the only part of the card that reads
+ * that worker's timeline, so no other conversation's stream reaches the card.
+ */
+function DeliveryExcerpt({ workerId }: { workerId: string }) {
+  const items = useApp((s) => s.timelines[workerId]?.items)
+  const excerpt = useMemo(() => {
+    if (!items) return ''
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'assistant' && it.text.trim()) return conciseReplyExcerpt(it.text, 150)
+    }
+    return ''
+  }, [items])
+  if (!excerpt) return null
+  return (
+    <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={2}>
+      {excerpt}
+    </Text>
+  )
+}
+
+function OrchestrationDeliveryRow({
+  item,
+  parentAgent,
+}: {
+  item: Extract<Item, { kind: 'user' }>
+  parentAgent: Agent
+}) {
+  const providers = useApp((s) => s.providers)
+  // The parent's direct supervised children, archived ones included (so an archived same-label
+  // predecessor keeps a historical card unmatched): one cached O(N) index per `agents` snapshot,
+  // reference-stable across timeline commits and other conversations' updates.
+  const workers = useApp((s) => cachedDeliveryCandidates(s.agents, parentAgent.id))
+  const [expanded, setExpanded] = useState(false)
+
+  const parsed = useMemo(() => {
+    const structured = item.orchestration?.workers?.length ? parseOrchestrationDelivery(item) : []
+    if (structured.length > 0) {
+      const toStatus = (s?: string): DeliveryStatus | undefined =>
+        s === 'completed' || s === 'interrupted' || s === 'failed' || s === 'canceled' ? s : undefined
+      const entries = structured.map((w) => ({
+        workerId: w.workerId || undefined,
+        label: w.label,
+        provider: w.provider,
+        model: w.model,
+        status: toStatus(w.status),
+      }))
+      return {
+        kind: entries.length === 1 ? ('single' as const) : ('multi' as const),
+        count: entries.length,
+        entries,
+        extraText: '',
+      }
+    }
+    return parseDeliveryMessage(item.text)
+  }, [item])
+
+  const resolveWorker = (entry: { workerId?: string; label: string; provider?: string; model?: string }) => {
+    if (entry.workerId) {
+      const direct = workers.find((w) => w.id === entry.workerId && !w.archived)
+      if (direct) return direct
+    }
+    return matchDeliveredWorker(entry, workers, item.at)
+  }
+
+  const openWorker = (workerId: string) =>
+    router.push({ pathname: '/worker', params: { parentId: parentAgent.id, workerId } })
+
+  if (parsed.kind === 'single' && parsed.entries[0]) {
+    const entry = parsed.entries[0]
+    const matched = resolveWorker(entry)
+    const providerId = matched?.provider || entry.provider
+    const fam = providerId ? providerFamily(providerId, providers) : ''
+    const badge = deliveryStatusStyle(entry.status)
+    const diff = matched?.lineage?.diffStat
+    const artifacts = matched?.lineage?.artifacts ?? []
+    const metaParts = [
+      providerId ? formatModelDisplay(providerId, matched?.model || entry.model, providers) : '',
+      diff && (diff.additions > 0 || diff.deletions > 0)
+        ? `+${diff.additions} −${diff.deletions}${diff.files.length > 0 ? ` · ${tf(diff.files.length === 1 ? '{} file' : '{} files', diff.files.length)}` : ''}`
+        : '',
+      matched?.lineage?.isolation === 'isolated-dir' && artifacts.length > 0
+        ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
+        : '',
+      matched?.lineage?.appliedAt ? t('Applied') : '',
+    ].filter(Boolean)
+
+    const canExpand = !matched && !!parsed.extraText
+    return (
+      <View className="my-1.5">
+        <Pressable
+          onPress={matched ? () => openWorker(matched.id) : canExpand ? () => setExpanded((was) => !was) : undefined}
+          className="gap-1.5 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
+        >
+          <View className="flex-row items-center gap-2">
+            {providerId ? (
+              <ProviderMark family={fam} provider={providerId} size={15} />
+            ) : (
+              <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
+            )}
+            <Text className="min-w-0 flex-1 text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+              {entry.label || t('Worker results delivered')}
+            </Text>
+            {badge && (
+              <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
+                <Text className={`text-[10.5px] font-semibold ${badge.text}`}>{badge.label}</Text>
+              </View>
+            )}
+          </View>
+          {!!matched && <DeliveryExcerpt workerId={matched.id} />}
+          {(metaParts.length > 0 || matched || canExpand) && (
+            <View className="flex-row items-center justify-between gap-2 pt-0.5">
+              <Text
+                className="min-w-0 flex-1 text-[11.5px] text-faint"
+                numberOfLines={1}
+                style={{ fontVariant: ['tabular-nums'] }}
+              >
+                {metaParts.join(' · ')}
+              </Text>
+              {matched ? (
+                <View className="flex-row items-center gap-0.5">
+                  <Text className="text-xs font-medium text-primary">{t('View details')}</Text>
+                  <Icon sf="chevron.right" md="chevron-right" size={11} color="primary" />
+                </View>
+              ) : canExpand ? (
+                <Icon
+                  sf={expanded ? 'chevron.down' : 'chevron.right'}
+                  md={expanded ? 'expand-more' : 'chevron-right'}
+                  size={11}
+                  color="faint"
+                />
+              ) : null}
+            </View>
+          )}
+        </Pressable>
+        {expanded && canExpand && (
+          <View className="mt-1 rounded-2xl border border-border bg-secondary/60 px-3.5 py-2.5">
+            <Markdown text={parsed.extraText} />
+          </View>
+        )}
+      </View>
+    )
+  }
+
+  if (parsed.kind === 'multi' && parsed.entries.length > 0) {
+    const providerIds = parsed.entries.map((e) => e.provider).filter((p): p is string => !!p)
+    return (
+      <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
+        <View className="flex-row items-center gap-2 px-3.5 py-2.5">
+          {providerIds.length > 0 ? (
+            <ProviderStack providerIds={providerIds} size={14} ringClass="border-card" />
+          ) : (
+            <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
+          )}
+          <Text className="min-w-0 flex-1 text-[13px] font-semibold text-foreground" numberOfLines={1}>
+            {tf('{} worker results delivered', parsed.count ?? parsed.entries.length)}
+          </Text>
+        </View>
+        {parsed.entries.map((entry, idx) => {
+          const matched = resolveWorker(entry)
+          const providerId = matched?.provider || entry.provider
+          const fam = providerId ? providerFamily(providerId, providers) : ''
+          const badge = deliveryStatusStyle(entry.status)
+          const diff = matched?.lineage?.diffStat
+          return (
+            <Pressable
+              key={`${entry.label}:${idx}`}
+              onPress={matched ? () => openWorker(matched.id) : undefined}
+              disabled={!matched}
+              className="flex-row items-center gap-2 border-t border-border px-3.5 py-2 active:bg-accent"
+            >
+              {providerId && <ProviderMark family={fam} provider={providerId} size={14} />}
+              <View className="min-w-0 flex-1">
+                <Text className="text-xs font-medium text-foreground" numberOfLines={1}>
+                  {entry.label}
+                </Text>
+                {diff && (diff.additions > 0 || diff.deletions > 0) && (
+                  <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+                    +{diff.additions} −{diff.deletions}
+                  </Text>
+                )}
+              </View>
+              {badge && (
+                <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
+                  <Text className={`text-[10px] font-semibold ${badge.text}`}>{badge.label}</Text>
+                </View>
+              )}
+              {matched && <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />}
+            </Pressable>
+          )
+        })}
+      </View>
+    )
+  }
+
+  const headline = parsed.entries[0]?.label || t('Worker results delivered')
+  const hasMore = !!parsed.extraText
   return (
     <View className="my-1.5">
       <Pressable
         onPress={hasMore ? () => setExpanded((was) => !was) : undefined}
-        className="flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 active:opacity-80"
+        className="flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:opacity-80"
       >
         <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
         <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
           {headline}
         </Text>
-        {statusLabel && (
-          <View className={`rounded-md px-1.5 py-0.5 ${statusTone.split(' ')[0]}`}>
-            <Text className={`text-[10.5px] font-semibold ${statusTone.split(' ')[1]}`}>{statusLabel}</Text>
-          </View>
-        )}
         {hasMore && (
           <Icon
             sf={expanded ? 'chevron.down' : 'chevron.right'}
@@ -163,10 +376,109 @@ function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user'
         )}
       </Pressable>
       {expanded && hasMore && (
-        <View className="mt-1 rounded-xl border border-border bg-secondary/60 px-3 py-2">
-          <Text selectable className="text-xs leading-[18px] text-muted-foreground">
-            {item.text}
-          </Text>
+        <View className="mt-1 rounded-2xl border border-border bg-secondary/60 px-3.5 py-2.5">
+          <Markdown text={parsed.extraText} />
+        </View>
+      )}
+    </View>
+  )
+}
+
+function SentQuotesMobile({ quotes }: { quotes: readonly QuotedContext[] }) {
+  const providers = useApp((s) => s.providers)
+  const [open, setOpen] = useState(false)
+  useZh()
+  if (!quotes.length) return null
+  const first = quotes[0]
+  const label = quotes.length === 1 ? `${t('Quoted')} · ${first.source}` : tf('{} quotes', quotes.length)
+  return (
+    <View className="max-w-[85%] items-end gap-1.5">
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        className="flex-row items-center gap-1.5 rounded-xl border border-border bg-secondary/70 px-2.5 py-1.5 active:bg-accent"
+      >
+        {first.provider ? (
+          <ProviderMark family={providerFamily(first.provider, providers)} provider={first.provider} size={13} />
+        ) : (
+          <Icon sf="text.quote" md="format-quote" size={12} color="muted-foreground" />
+        )}
+        <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+          {label}
+        </Text>
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={10}
+          color="muted-foreground"
+        />
+      </Pressable>
+      {open && (
+        <View className="w-full gap-1.5">
+          {quotes.map((q, i) => {
+            const modelDisplay = q.provider ? formatModelDisplay(q.provider, q.model, providers) : q.model || ''
+            return (
+              <View key={`${q.source}-${i}`} className="gap-1 rounded-xl border border-border bg-card px-3 py-2">
+                <View className="flex-row items-center gap-1.5">
+                  {q.provider ? (
+                    <ProviderMark family={providerFamily(q.provider, providers)} provider={q.provider} size={12} />
+                  ) : (
+                    <Icon sf="text.quote" md="format-quote" size={11} color="muted-foreground" />
+                  )}
+                  <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+                    {q.source}
+                  </Text>
+                  {!!modelDisplay && (
+                    <Text className="shrink text-[11px] text-muted-foreground" numberOfLines={1}>
+                      · {modelDisplay}
+                    </Text>
+                  )}
+                </View>
+                <View className="border-l-2 border-border pl-2">
+                  <Text className="text-xs leading-[18px] text-muted-foreground">{q.text}</Text>
+                </View>
+              </View>
+            )
+          })}
+        </View>
+      )}
+    </View>
+  )
+}
+
+function SentNotesMobile({ notes }: { notes: readonly Note[] }) {
+  const [open, setOpen] = useState(false)
+  useZh()
+  if (!notes.length) return null
+  const label = notes.length === 1 ? t('1 note') : tf('{} notes', notes.length)
+  return (
+    <View className="max-w-[85%] items-end gap-1.5">
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        className="flex-row items-center gap-1.5 rounded-xl border border-border bg-secondary/70 px-2.5 py-1.5 active:bg-accent"
+      >
+        <Icon sf="text.bubble" md="comment" size={12} color="muted-foreground" />
+        <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+          {label}
+        </Text>
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={10}
+          color="muted-foreground"
+        />
+      </Pressable>
+      {open && (
+        <View className="w-full gap-1.5">
+          {notes.map((n, i) => (
+            <View key={i} className="gap-1 rounded-xl border border-border bg-card px-3 py-2">
+              <View className="border-l-2 border-border pl-2">
+                <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={3}>
+                  {n.quote}
+                </Text>
+              </View>
+              {!!n.comment && <Text className="text-xs leading-[18px] text-foreground">{n.comment}</Text>}
+            </View>
+          ))}
         </View>
       )}
     </View>
@@ -177,18 +489,23 @@ function UserBubble({
   item,
   agent,
   onAttach,
-  onAskOther,
 }: {
   item: Extract<Item, { kind: 'user' }>
   agent: Agent
   onAttach: (text: string) => void
-  onAskOther?: (text: string) => void
 }) {
   // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
   const [shown, setShown] = useState<string | null>(null)
+  const [notes, afterNotes] = splitNotes(item.text)
+  const [quotes, afterQuotes] = splitQuotes(afterNotes)
+  // Another conversation's words, sent after the message for the agent to read, are not shown: its name stands in
+  // the message as a chip.
+  const contextAt = afterQuotes.indexOf(CONTEXT_MARK)
+  const plainText = contextAt >= 0 ? afterQuotes.slice(0, contextAt).trimEnd() : afterQuotes
+  const referred = referredNames(afterQuotes)
   // Pictures alone: their names were sent as the words, the pictures say it.
-  const words = pictures.length && onlyPictureNames(item.text, item.images ?? []) ? '' : item.text
+  const words = pictures.length && onlyPictureNames(plainText, item.images ?? []) ? '' : plainText
   // The pictures and files its words name stand in them as chips, as the composer had them; the pictures it does
   // not name, over it.
   const parts = sentSegments(words)
@@ -200,12 +517,42 @@ function UserBubble({
   const actions: Record<string, () => void> = {
     copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
     attach: () => onAttach(item.text),
-    ...(onAskOther ? { askOther: () => onAskOther(item.text) } : {}),
   }
   const modes = item.messageId ? rewindModes(agent.provider) : []
   for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
+  const menuActions = [
+    { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
+    { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
+    ...modes.map((mode) => ({
+      id: `rewind:${mode}`,
+      title: t(REWIND_LABELS[mode]),
+      image: 'arrow.uturn.backward',
+      attributes: { destructive: true },
+    })),
+  ]
+  const hasBody = !!words.trim()
+  const hasMeta = notes.length > 0 || quotes.length > 0
   return (
     <View className="items-end gap-1.5 py-2">
+      {hasMeta &&
+        (hasBody ? (
+          <>
+            {notes.length > 0 && <SentNotesMobile notes={notes} />}
+            {quotes.length > 0 && <SentQuotesMobile quotes={quotes} />}
+          </>
+        ) : (
+          <MenuView
+            shouldOpenOnLongPress
+            style={{ maxWidth: '85%' }}
+            actions={menuActions}
+            onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
+          >
+            <View className="items-end gap-1.5">
+              {notes.length > 0 && <SentNotesMobile notes={notes} />}
+              {quotes.length > 0 && <SentQuotesMobile quotes={quotes} />}
+            </View>
+          </MenuView>
+        ))}
       {above.length > 0 && (
         <View className="max-w-[85%] flex-row flex-wrap justify-end gap-1.5">
           {above.map((uri) => (
@@ -216,21 +563,11 @@ function UserBubble({
         </View>
       )}
       <PictureViewer uri={shown} onClose={() => setShown(null)} />
-      {!!words.trim() && (
+      {hasBody && (
         <MenuView
           shouldOpenOnLongPress
           style={{ maxWidth: '85%' }}
-          actions={[
-            { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
-            { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
-            ...(onAskOther ? [{ id: 'askOther', title: t('Ask another model'), image: 'sparkles' }] : []),
-            ...modes.map((mode) => ({
-              id: `rewind:${mode}`,
-              title: t(REWIND_LABELS[mode]),
-              image: 'arrow.uturn.backward',
-              attributes: { destructive: true },
-            })),
-          ]}
+          actions={menuActions}
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
           <View className="rounded-[18px] bg-bubble px-4 py-2.5">
@@ -250,7 +587,17 @@ function UserBubble({
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      part.text
+                      splitConversationMentions(part.text, referred).map((c, k, pieces) => {
+                        if ('text' in c) return c.text
+                        // As an attachment's chip: a zero-width space before one opening a line carries its height.
+                        const prev = k > 0 ? pieces[k - 1] : j > 0 ? undefined : parts[i - 1]
+                        const opens =
+                          (k === 0 && j === 0 && !prev) || (!!prev && 'text' in prev && prev.text.endsWith('\n'))
+                        return [
+                          opens ? '\u200B' : null,
+                          <SentConversationChip key={`${i}-${j}-${k}`} name={c.conversation} scale={scale} />,
+                        ]
+                      })
                     ) : (
                       <Text
                         key={`${i}-${j}`}
@@ -295,6 +642,49 @@ function UserBubble({
         </MenuView>
       )}
     </View>
+  )
+}
+
+/**
+ * Another conversation a sent message refers to, as the Mac's bubble shows it: a chip with its name; pressed, that
+ * conversation (the latest by that name, while it is here).
+ */
+function SentConversationChip({ name, scale }: { name: string; scale: number }) {
+  const agentId = useApp((s) => {
+    let best: Agent | undefined
+    for (const a of Object.values(s.agents)) {
+      if (a.title === name && (!best || a.updatedAt > best.updatedAt)) best = a
+    }
+    return best?.id
+  })
+  const chip = (
+    <View
+      className="flex-row items-center rounded-md border border-foreground/15 bg-foreground/[0.06]"
+      style={{
+        height: 20 * scale,
+        gap: 4,
+        paddingLeft: 5,
+        paddingRight: 7,
+        marginHorizontal: 1,
+        maxWidth: 240 * scale,
+        transform: [{ translateY: 4 * scale }],
+      }}
+    >
+      <Icon sf="bubble.left.and.bubble.right" md="forum" size={11 * scale} color="muted-foreground" />
+      <Text className="shrink font-medium text-foreground" style={{ fontSize: 12.5 * scale }} numberOfLines={1}>
+        {name}
+      </Text>
+    </View>
+  )
+  if (!agentId) return chip
+  return (
+    <Pressable
+      onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId } })}
+      accessibilityRole="link"
+      accessibilityLabel={name}
+    >
+      {chip}
+    </Pressable>
   )
 }
 
@@ -360,33 +750,27 @@ function Reply({
   footer,
   agentId,
   onAttach,
-  onAskOther,
 }: {
   text: string
   streaming: boolean
   footer?: string
   agentId: string
   onAttach: (text: string) => void
-  onAskOther?: (text: string) => void
 }) {
+  // The text streams in: read when Attach is pressed, so the menu (and the native view's
+  // `contextMenuItems`) stays the same object for every chunk while still updating on language change.
+  const textRef = useRef(text)
+  textRef.current = text
+  const attachLabel = t('Attach as context')
   const menu = useMemo(
     () => [
       {
-        text: t('Attach as context'),
+        text: attachLabel,
         icon: 'text.quote',
-        onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text),
+        onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || textRef.current),
       },
-      ...(onAskOther
-        ? [
-            {
-              text: t('Ask another model'),
-              icon: 'sparkles',
-              onPress: ({ text: picked }: { text: string }) => onAskOther(picked.trim() || text),
-            },
-          ]
-        : []),
     ],
-    [onAttach, onAskOther, text],
+    [onAttach, attachLabel],
   )
   return (
     <View className="py-1.5">
@@ -413,10 +797,7 @@ function WorkingLine({
 }) {
   const [mounted] = useState(() => Date.now())
   const [, tick] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  useEffect(() => subscribeTick(() => tick((n) => n + 1)), [])
   const lead = items[start - 1]
   const label = workingLabel(secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted), isZh())
   return (
@@ -522,7 +903,15 @@ export function Dots() {
 
 function Dot({ delay }: { delay: number }) {
   const o = useSharedValue(0.3)
+  const active = useAppActive()
+  const still = useReducedMotion()
   useEffect(() => {
+    // Backgrounded or with reduced motion: no endless loop running unseen (or unwanted).
+    if (!active || still) {
+      cancelAnimation(o)
+      if (still) o.value = 0.6
+      return
+    }
     o.value = withDelay(
       delay,
       withRepeat(
@@ -534,7 +923,8 @@ function Dot({ delay }: { delay: number }) {
         -1,
       ),
     )
-  }, [o, delay])
+    return () => cancelAnimation(o)
+  }, [o, delay, active, still])
   const style = useAnimatedStyle(() => ({ opacity: o.value }))
   return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
 }
@@ -545,10 +935,8 @@ const clock = (secs: number) => (secs < 60 ? tf('{}s', secs) : tf('{}m {}s', Mat
 function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   const [, tick] = useState(0)
   const [mounted] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  // The shared 1 s clock (stopped while the app is in the background), not an interval of its own.
+  useEffect(() => subscribeTick(() => tick((n) => n + 1)), [])
   const doing = nowDoing(agent, items)
   const began = turnBegan(items) ?? mounted
   const secs = Math.max(0, Math.floor((Date.now() - began) / 1000))
@@ -567,6 +955,7 @@ function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   )
 }
 
+/** The files a turn changed or made: folded to its title and line totals, a tap opens the list. */
 function FilesCard({
   title,
   files,
@@ -576,25 +965,38 @@ function FilesCard({
   files: { path: string; added?: number; removed?: number }[]
   icon: Pick<IconProps, 'sf' | 'md'>
 }) {
+  const [open, setOpen] = useState(false)
+  const added = files.reduce((n, f) => n + (f.added ?? 0), 0)
+  const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0)
   return (
     <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
-      <View className="flex-row items-center gap-2 px-3 py-2.5">
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        className="flex-row items-center gap-2 px-3 py-2.5 active:bg-accent"
+      >
         <Icon {...icon} size={14} color="muted-foreground" />
-        <Text className="text-xs font-semibold text-foreground">{title}</Text>
-      </View>
-      {files.slice(0, 8).map((f) => (
-        <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
-          <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
-            {shortPath(f.path)}
-          </Text>
-          <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
-        </View>
-      ))}
-      {files.length > 8 && (
-        <Text className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-          {tf('{} more', files.length - 8)}
+        <Text className="flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
+          {title}
         </Text>
-      )}
+        <Lines added={added} removed={removed} />
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={11}
+          color="faint"
+        />
+      </Pressable>
+      {open &&
+        files.map((f) => (
+          <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
+            <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
+              {shortPath(f.path)}
+            </Text>
+            <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
+          </View>
+        ))}
     </View>
   )
 }
@@ -612,24 +1014,117 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   )
 }
 
-export function RowView({
-  row,
-  items,
-  agent,
-  onToggle,
-  onAttach,
-  onAskOther,
-  subId,
-}: {
+interface RowViewProps {
   row: Row
   items: Item[]
   agent: Agent
   onToggle: (id: string) => void
   onAttach: (text: string) => void
-  onAskOther?: (text: string) => void
   /** A sub-agent's conversation: its rows open its own calls. */
   subId?: string
-}) {
+}
+
+function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
+  if (
+    prev.row.kind !== next.row.kind ||
+    prev.agent.id !== next.agent.id ||
+    prev.agent.provider !== next.agent.provider ||
+    prev.onToggle !== next.onToggle ||
+    prev.onAttach !== next.onAttach ||
+    prev.subId !== next.subId
+  ) {
+    return false
+  }
+  switch (prev.row.kind) {
+    case 'live':
+      return false
+    case 'time':
+      return prev.row.at === (next.row as Extract<Row, { kind: 'time' }>).at
+    case 'elapsed': {
+      const n = next.row as Extract<Row, { kind: 'elapsed' }>
+      if (
+        prev.row.id !== n.id ||
+        prev.row.start !== n.start ||
+        prev.row.end !== n.end ||
+        prev.row.took !== n.took ||
+        prev.row.open !== n.open ||
+        prev.row.hasThought !== n.hasThought ||
+        prev.row.live !== n.live
+      ) {
+        return false
+      }
+      return prev.row.live ? prev.items[prev.row.start - 1] === next.items[n.start - 1] : true
+    }
+    case 'group':
+    case 'work': {
+      const n = next.row as Extract<Row, { kind: 'group' | 'work' }>
+      const pg = prev.row.group
+      const ng = n.group
+      return (
+        pg.id === ng.id &&
+        pg.start === ng.start &&
+        pg.end === ng.end &&
+        pg.live === ng.live &&
+        pg.open === ng.open &&
+        pg.took === ng.took &&
+        sameSlice(prev.items, next.items, pg.start, pg.end)
+      )
+    }
+    case 'orch': {
+      const n = next.row as Extract<Row, { kind: 'orch' }>
+      return (
+        prev.row.id === n.id &&
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        prev.row.live === n.live &&
+        prev.row.open === n.open &&
+        prev.row.took === n.took &&
+        prev.row.workerCount === n.workerCount &&
+        prev.row.problemCount === n.problemCount &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+      )
+    }
+    case 'changes':
+    case 'made':
+    case 'artifacts': {
+      const n = next.row as Extract<Row, { kind: 'changes' | 'made' | 'artifacts' }>
+      return (
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+      )
+    }
+    case 'item': {
+      const n = next.row as Extract<Row, { kind: 'item' }>
+      if (
+        prev.row.index !== n.index ||
+        prev.row.grouped !== n.grouped ||
+        prev.row.turnEnd !== n.turnEnd ||
+        prev.row.turnTook !== n.turnTook
+      ) {
+        return false
+      }
+      const prevItem = prev.items[prev.row.index]
+      const nextItem = next.items[n.index]
+      if (prevItem !== nextItem) return false
+      const prevIsLast = prev.row.index === prev.items.length - 1
+      const nextIsLast = n.index === next.items.length - 1
+      if (prevIsLast !== nextIsLast) return false
+      if (prevItem?.kind === 'retry' && isRunning(prev.agent) !== isRunning(next.agent)) return false
+      return true
+    }
+  }
+}
+
+export const RowView = memo(function RowView({ row, items, agent, onToggle, onAttach, subId }: RowViewProps) {
+  useZh()
   switch (row.kind) {
     case 'time': {
       const label = chatTime(row.at, undefined, isZh())
@@ -676,6 +1171,56 @@ export function RowView({
           <Icon
             sf={row.group.open ? 'chevron.down' : 'chevron.right'}
             md={row.group.open ? 'expand-more' : 'chevron-right'}
+            size={11}
+            color="faint"
+          />
+        </Pressable>
+      )
+    }
+    case 'orch': {
+      const summary = summarizeOrchRun(items, row.start, row.end)
+      const providerIds = summary.workers.map((w) => w.provider).filter(Boolean)
+      const namedPhases = summary.phases.filter((p) => p.label).length
+      const meta = [
+        namedPhases > 1 ? tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases) : '',
+        tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length),
+        row.took !== undefined && row.took > 0 ? tookLabel(row.took, isZh()) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return (
+        <Pressable
+          onPress={() => onToggle(row.id)}
+          className="my-1 flex-row items-center gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-2 active:opacity-70"
+        >
+          {row.live ? (
+            <Dots />
+          ) : providerIds.length > 0 ? (
+            <ProviderStack providerIds={providerIds} size={13} ringClass="border-secondary" />
+          ) : (
+            <Icon sf="person.2.fill" md="groups" size={13} color="primary" />
+          )}
+          <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
+            {t('Orchestration run')}
+            {meta ? ` · ${meta}` : ''}
+          </Text>
+          {summary.unrecoveredInterruptedCount > 0 && (
+            <View className="rounded-full bg-warning/15 px-1.5 py-0.5">
+              <Text className="text-[10px] font-semibold text-warning">
+                {tf('{} interrupted', summary.unrecoveredInterruptedCount)}
+              </Text>
+            </View>
+          )}
+          {summary.unrecoveredInterruptedCount === 0 && summary.recoveredInterruptedCount > 0 && (
+            <View className="rounded-full bg-muted px-1.5 py-0.5">
+              <Text className="text-[10px] font-medium text-muted-foreground">
+                {tf('{} retried', summary.recoveredInterruptedCount)}
+              </Text>
+            </View>
+          )}
+          <Icon
+            sf={row.open ? 'chevron.down' : 'chevron.right'}
+            md={row.open ? 'expand-more' : 'chevron-right'}
             size={11}
             color="faint"
           />
@@ -742,9 +1287,9 @@ export function RowView({
       switch (item.kind) {
         case 'user':
           return item.source === 'orchestration' ? (
-            <OrchestrationDeliveryRow item={item} />
+            <OrchestrationDeliveryRow item={item} parentAgent={agent} />
           ) : (
-            <UserBubble item={item} agent={agent} onAttach={onAttach} onAskOther={onAskOther} />
+            <UserBubble item={item} agent={agent} onAttach={onAttach} />
           )
         case 'assistant': {
           const footer =
@@ -756,7 +1301,6 @@ export function RowView({
               footer={footer}
               agentId={agent.id}
               onAttach={onAttach}
-              onAskOther={onAskOther}
             />
           )
         }
@@ -789,4 +1333,4 @@ export function RowView({
       }
     }
   }
-}
+}, areRowPropsEqual)

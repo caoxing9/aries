@@ -1,0 +1,219 @@
+use super::*;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// An endpoint on loopback only: no relay, no address lookup.
+async fn local(secret: Option<[u8; 32]>) -> Endpoint {
+    let mut b = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind_addr("127.0.0.1:0")
+        .unwrap();
+    if let Some(secret) = secret {
+        b = b
+            .secret_key(SecretKey::from_bytes(&secret))
+            .alpns(vec![ALPN.to_vec()]);
+    }
+    b.bind().await.unwrap()
+}
+
+/// What stands for the bridge: a loopback port that answers each line
+/// with `echo <line>`.
+async fn echo_bridge() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                while let Ok(n) = tcp.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut out = b"echo ".to_vec();
+                    out.extend_from_slice(&buf[..n]);
+                    if tcp.write_all(&out).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    at
+}
+
+/// A session through the device's loopback port: what it says comes back.
+async fn say(port: u16, what: &str) -> String {
+    let mut tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    tcp.write_all(what.as_bytes()).await.unwrap();
+    let mut buf = vec![0u8; 256];
+    let n = tokio::time::timeout(Duration::from_secs(10), tcp.read(&mut buf))
+        .await
+        .expect("an answer in time")
+        .unwrap();
+    String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// The device's loopback port reaches the bridge's, each connection a
+/// session of its own over one connection to the computer, which is known
+/// by the id its kept key makes.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_go_peer_to_peer() {
+    let secret = new_secret();
+    let computer = local(Some(secret)).await;
+    assert_eq!(computer.id().to_string(), id_of(&secret));
+    let at = computer
+        .bound_sockets()
+        .into_iter()
+        .find(|a| a.is_ipv4())
+        .unwrap();
+    let bridge = echo_bridge().await;
+    let serving = computer.clone();
+    tokio::spawn(async move { serve(&serving, bridge).await });
+
+    let dialer = Dialer::default();
+    dialer.use_endpoint(None, local(None).await).await;
+    let id = id_of(&secret);
+    let to = EndpointAddr::new(id.parse().unwrap()).with_ip_addr(at);
+    let port = dialer
+        .forward_to((id.clone(), None), to, None, 5000)
+        .await
+        .unwrap();
+    assert_eq!(say(port, "one").await, "echo one");
+    assert_eq!(say(port, "two").await, "echo two");
+    // Asked again: the same port.
+    assert_eq!(dialer.forward(&id, None, 5000).await.unwrap(), port);
+
+    // The connection gone (the computer's app restarted, the network
+    // changed): the next session makes it again.
+    let held = dialer
+        .forwards
+        .lock()
+        .await
+        .values()
+        .next()
+        .unwrap()
+        .connection
+        .lock()
+        .await
+        .clone()
+        .unwrap();
+    held.close(0u32.into(), b"gone");
+    assert_eq!(say(port, "three").await, "echo three");
+}
+
+/// Another endpoint at the computer's address is not the computer paired:
+/// it is not reached.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_id_is_not_the_computer() {
+    let computer = local(Some(new_secret())).await;
+    let at = computer
+        .bound_sockets()
+        .into_iter()
+        .find(|a| a.is_ipv4())
+        .unwrap();
+    let bridge = echo_bridge().await;
+    let serving = computer.clone();
+    tokio::spawn(async move { serve(&serving, bridge).await });
+
+    let dialer = Dialer::default();
+    dialer.use_endpoint(None, local(None).await).await;
+    let other = id_of(&new_secret());
+    let to = EndpointAddr::new(other.parse().unwrap()).with_ip_addr(at);
+    assert!(
+        dialer
+            .forward_to((other, None), to, None, 3000)
+            .await
+            .is_err()
+    );
+}
+
+/// Through a relay of one's own alone (as the relay server's, in China):
+/// neither side asks n0 anything, the device is given no address of the
+/// computer, only its id and relay, and finds it there.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_go_through_a_relay_of_ones_own() {
+    let (map, relay, _server) = iroh::test_utils::run_relay_server().await.unwrap();
+    let own = |secret: Option<[u8; 32]>| {
+        let map = map.clone();
+        async move {
+            let mut b = Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Custom(map))
+                .ca_tls_config(iroh_relay::tls::CaTlsConfig::insecure_skip_verify());
+            if let Some(secret) = secret {
+                b = b
+                    .secret_key(SecretKey::from_bytes(&secret))
+                    .alpns(vec![ALPN.to_vec()]);
+            }
+            b.bind().await.unwrap()
+        }
+    };
+    let secret = new_secret();
+    let computer = own(Some(secret)).await;
+    computer.online().await;
+    let bridge = echo_bridge().await;
+    let serving = computer.clone();
+    tokio::spawn(async move { serve(&serving, bridge).await });
+
+    let relay = relay.to_string();
+    let dialer = Dialer::default();
+    dialer.use_endpoint(Some(&relay), own(None).await).await;
+    let port = dialer
+        .forward(&id_of(&secret), Some(&relay), 10_000)
+        .await
+        .unwrap();
+    assert_eq!(say(port, "hi").await, "echo hi");
+}
+
+/// Through the deployed relay server's relay (`ARIES_P2P_RELAY`, e.g.
+/// `https://47.119.154.134:3443`), as Aries sets it up: its certificate
+/// checked, nothing else asked, the computer found by its id there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn sessions_go_through_the_deployed_relay_live() {
+    let relay = std::env::var("ARIES_P2P_RELAY").unwrap_or_else(|_| DEFAULT_RELAY.to_owned());
+    let secret = new_secret();
+    let started = std::time::Instant::now();
+    let computer = bind_host(secret, Some(&relay)).await.unwrap();
+    computer.online().await;
+    println!(
+        "computer on the relay in {} ms",
+        started.elapsed().as_millis()
+    );
+    let bridge = echo_bridge().await;
+    let serving = computer.clone();
+    tokio::spawn(async move { serve(&serving, bridge).await });
+    let started = std::time::Instant::now();
+    let port = Dialer::default()
+        .forward(&id_of(&secret), Some(&relay), 15_000)
+        .await
+        .unwrap();
+    assert_eq!(say(port, "hi").await, "echo hi");
+    println!(
+        "device reached it, a round trip done, in {} ms",
+        started.elapsed().as_millis()
+    );
+}
+
+/// The id a key makes, as the desktop app works it out from `bridge.json`
+/// on its own (`desktop/src/main/bridge/p2p.test.ts` has the same pair).
+#[test]
+fn an_id_is_the_public_key_in_hex() {
+    let id = id_of(&[7u8; 32]);
+    assert_eq!(
+        id,
+        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
+    );
+    assert_eq!(id_of(&[7u8; 32]), id);
+    assert_ne!(id_of(&new_secret()), id);
+    assert!(id.parse::<EndpointId>().is_ok());
+}
+
+#[test]
+fn a_kept_key_is_read_back() {
+    use base64::Engine;
+    let secret = new_secret();
+    let text = base64::engine::general_purpose::STANDARD.encode(secret);
+    assert_eq!(secret_from_b64(&text), Some(secret));
+    assert_eq!(secret_from_b64("not a key"), None);
+    assert_eq!(secret_from_b64("AAAA"), None);
+}

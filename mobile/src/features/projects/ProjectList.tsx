@@ -7,19 +7,12 @@
 // when it was last active. A project with no workspace yet offers a new
 // conversation in its own folder.
 
-import { useEffect, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { router } from 'expo-router'
 import type { Agent, Project, Workspace } from '@aries/core/model'
-import { agentsOfWorkspace } from '@aries/core/session'
-import {
-  conversationTitle,
-  type RowStatus,
-  rowStatus,
-  workspaceConversations,
-  workspaceStatus,
-} from '@aries/core/sidebar'
-import { ago } from '@aries/core/time'
+import { conversationTitle, type RowStatus, workspaceConversations, workspaceStatus } from '@aries/core/sidebar'
+import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
 import { useLink } from '@/lib/link'
 import type { usePullToSearch } from '@/lib/pullToSearch'
@@ -28,6 +21,10 @@ import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
 import { StatusGlyph } from '@/components/StatusGlyph'
+import { ProviderStack } from '@/features/orchestration/ProviderStack'
+import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
+
+const NO_WORKERS: Agent[] = []
 
 type Item =
   | { kind: 'workspace'; workspace: Workspace }
@@ -88,11 +85,13 @@ export function ProjectList({
   const projects = useApp((s) => s.projects)
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
-  const link = useLink()
-  const loaded = useApp((s) => s.loaded)
   const folded = useFolded((s) => s.folded)
   useEffect(loadFolded, [])
   const searching = !!query.trim()
+  const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
+  // Each workspace's conversations counted in one pass (as `agentsOfWorkspace` counts them), not a scan of
+  // every agent for each workspace row.
+  const workspaceCounts = useMemo(() => countWorkspaceAgents(agents), [agents])
 
   const sections = useMemo<Section[]>(
     () =>
@@ -143,6 +142,73 @@ export function ProjectList({
     [projects, workspaces, agents, query, folded, searching, conversations],
   )
 
+  const renderSectionHeader = useCallback(({ section }: { section: Section }) => <GroupHeader section={section} />, [])
+  const renderSectionFooter = useCallback(() => <View className="h-2" />, [])
+  const renderItem = useCallback(
+    ({ item, index, section }: { item: Item; index: number; section: Section }) => {
+      const first = index === 0
+      const last = index === section.data.length - 1
+      if (item.kind === 'start')
+        return <StartRow project={item.project} first={first} last={last} onProject={onProject} />
+      if (item.kind === 'conversation') {
+        const childWorkers = workersByParent.get(item.agent.id) ?? NO_WORKERS
+        const status = rowStatusFromWorkers(item.agent, childWorkers)
+        const squad = summarizeSquadFromWorkers(item.agent, childWorkers)
+        const hasSquad = squad.workers.length > 0 || squad.paused
+        const squadText = squad.paused
+          ? t('Paused')
+          : squad.waitingCount > 0
+            ? tf('{} needs you', squad.waitingCount)
+            : squad.runningCount > 0
+              ? tf('{} running', squad.runningCount)
+              : squad.failedCount > 0
+                ? t('Failed')
+                : squad.workers.length > 0
+                  ? tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+                  : ''
+        const squadTone =
+          squad.paused || squad.failedCount > 0
+            ? 'font-medium text-destructive'
+            : squad.waitingCount > 0
+              ? 'font-medium text-warning'
+              : squad.runningCount > 0
+                ? 'font-medium text-primary'
+                : 'text-muted-foreground'
+        const w = item.workspace
+        return (
+          <ConversationRow
+            agentId={item.agent.id}
+            title={conversationTitle(item.agent)}
+            pinned={item.agent.pinned}
+            timestamp={item.agent.updatedAt || item.agent.createdAt}
+            workspaceLabel={w ? w.name || w.branch || w.projectName : ''}
+            workspaceIsBranch={!!w?.branch}
+            status={status}
+            hasSquad={hasSquad}
+            squadText={squadText}
+            squadTone={squadTone}
+            participantKey={squad.participantProviders.slice(0, 3).join(',')}
+            first={first}
+            last={last}
+            onConversation={onConversation}
+          />
+        )
+      }
+      const w = item.workspace
+      return (
+        <WorkspaceRow
+          workspace={w}
+          count={workspaceCounts.get(w.id) ?? 0}
+          status={workspaceStatus(w, agents)}
+          first={first}
+          last={last}
+          onWorkspace={onWorkspace}
+        />
+      )
+    },
+    [agents, workersByParent, workspaceCounts, onConversation, onProject, onWorkspace],
+  )
+
   return (
     <SectionList
       sections={sections}
@@ -153,58 +219,56 @@ export function ProjectList({
       stickySectionHeadersEnabled={false}
       contentInsetAdjustmentBehavior={underBar ? 'automatic' : 'never'}
       contentContainerStyle={{ paddingBottom: bottomInset }}
+      windowSize={9}
+      maxToRenderPerBatch={12}
+      updateCellsBatchingPeriod={40}
+      initialNumToRender={16}
       ListHeaderComponent={header}
-      renderSectionHeader={({ section }) => <GroupHeader section={section} />}
-      renderSectionFooter={() => <View className="h-2" />}
-      renderItem={({ item, index, section }) => {
-        const first = index === 0
-        const last = index === section.data.length - 1
-        if (item.kind === 'start')
-          return <StartRow project={item.project} first={first} last={last} onPress={() => onProject(item.project)} />
-        if (item.kind === 'conversation')
-          return (
-            <ConversationRow
-              agent={item.agent}
-              workspace={item.workspace}
-              first={first}
-              last={last}
-              onPress={() => onConversation(item.agent.id)}
-            />
-          )
-        const w = item.workspace
-        return (
-          <WorkspaceRow
-            workspace={w}
-            count={agentsOfWorkspace(agents, w.id).length}
-            status={workspaceStatus(w, agents)}
-            first={first}
-            last={last}
-            onPress={() => onWorkspace(w)}
-          />
-        )
-      }}
-      ListEmptyComponent={
-        <View className="items-center gap-3 px-8 pt-20">
-          {link.conn.status !== 'open' || !loaded ? (
-            <>
-              {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
-              <Text className="text-center text-sm text-muted-foreground">
-                {link.phase === 'open' ? t('Connecting…') : link.label}
-              </Text>
-              {!!link.detail && (
-                <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
-                  {link.detail}
-                </Text>
-              )}
-            </>
-          ) : (
-            <Text className="text-center text-sm text-muted-foreground">
-              {searching ? t('No results') : t('No projects yet')}
+      renderSectionHeader={renderSectionHeader}
+      renderSectionFooter={renderSectionFooter}
+      renderItem={renderItem}
+      ListEmptyComponent={<ProjectListEmpty searching={searching} />}
+    />
+  )
+}
+
+/** How many conversations each workspace has, as `agentsOfWorkspace` has them (live, top-level), in O(N). */
+function countWorkspaceAgents(agents: Record<string, Agent>): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const a of Object.values(agents)) {
+    if (!a.workspaceId || a.archived || a.parentId) continue
+    counts.set(a.workspaceId, (counts.get(a.workspaceId) ?? 0) + 1)
+  }
+  return counts
+}
+
+/**
+ * The empty list's words: connecting, or nothing there. The only part that reads the link (its state,
+ * its round trip), so the link's updates never re-render a list that has projects in it.
+ */
+function ProjectListEmpty({ searching }: { searching: boolean }) {
+  const link = useLink()
+  const loaded = useApp((s) => s.loaded)
+  return (
+    <View className="items-center gap-3 px-8 pt-20">
+      {link.conn.status !== 'open' || !loaded ? (
+        <>
+          {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
+          <Text className="text-center text-sm text-muted-foreground">
+            {link.phase === 'open' ? t('Connecting…') : link.label}
+          </Text>
+          {!!link.detail && (
+            <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+              {link.detail}
             </Text>
           )}
-        </View>
-      }
-    />
+        </>
+      ) : (
+        <Text className="text-center text-sm text-muted-foreground">
+          {searching ? t('No results') : t('No projects yet')}
+        </Text>
+      )}
+    </View>
   )
 }
 
@@ -240,26 +304,27 @@ const TONE: Record<RowStatus, { fill: string; color: string }> = {
 const cardRow = (first: boolean, last: boolean) =>
   `mx-4 bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`
 
-function WorkspaceRow({
+const WorkspaceRow = memo(function WorkspaceRow({
   workspace: w,
   count,
   status,
   first,
   last,
-  onPress,
+  onWorkspace,
 }: {
   workspace: Workspace
   count: number
   status: RowStatus
   first: boolean
   last: boolean
-  onPress: () => void
+  onWorkspace: (w: Workspace) => void
 }) {
+  useZh()
   const tone = TONE[status]
   const name = w.name || w.branch || w.projectName
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => onWorkspace(w)}
       className={`${cardRow(first, last)} flex-row items-center gap-3 pl-4 active:bg-accent`}
     >
       <View className={`size-9 items-center justify-center rounded-full ${tone.fill}`}>
@@ -280,83 +345,113 @@ function WorkspaceRow({
             {count === 1 ? t('1 agent') : tf('{} agents', count)}
           </Text>
         </View>
-        <Text className="text-xs text-faint">{ago(w.activityAt)}</Text>
+        <AgoText at={w.activityAt} className="text-xs text-faint" />
         <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" weight="semibold" />
       </View>
     </Pressable>
   )
-}
+})
 
 /**
  * A conversation, one row the whole of which opens it (as Claude's list): its title, under it the workspace it
  * runs in (when its project has more than one) and how long ago; at the right, what it is doing.
  */
-function ConversationRow({
-  agent,
-  workspace: w,
+const ConversationRow = memo(function ConversationRow({
+  agentId,
+  title,
+  pinned,
+  timestamp,
+  workspaceLabel,
+  workspaceIsBranch,
+  status,
+  hasSquad,
+  squadText,
+  squadTone,
+  participantKey,
   first,
   last,
-  onPress,
+  onConversation,
 }: {
-  agent: Agent
-  workspace?: Workspace
+  agentId: string
+  title: string
+  pinned: boolean
+  timestamp: string
+  workspaceLabel: string
+  workspaceIsBranch: boolean
+  status: RowStatus
+  hasSquad: boolean
+  squadText: string
+  squadTone: string
+  participantKey: string
   first: boolean
   last: boolean
-  onPress: () => void
+  onConversation: (agentId: string) => void
 }) {
-  const status = rowStatus(agent)
+  useZh()
+  const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
+
   return (
-    <Pressable onPress={onPress} className={`${cardRow(first, last)} pl-4 active:bg-accent`}>
+    <Pressable onPress={() => onConversation(agentId)} className={`${cardRow(first, last)} pl-4 active:bg-accent`}>
       <View className={`min-h-[56px] flex-row items-center gap-3 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}>
         <View className="flex-1 gap-0.5">
           <Text className="text-base text-foreground" numberOfLines={2}>
-            {agent.pinned && (
+            {pinned && (
               <>
                 <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
               </>
             )}
-            {conversationTitle(agent)}
+            {title}
           </Text>
-          <View className="flex-row items-center gap-1">
-            {w && (
+          <View className="flex-row items-center gap-1.5">
+            {!!workspaceLabel && (
               <>
                 <Icon
-                  sf={w.branch ? 'arrow.triangle.branch' : 'folder'}
-                  md={w.branch ? 'call-split' : 'folder'}
+                  sf={workspaceIsBranch ? 'arrow.triangle.branch' : 'folder'}
+                  md={workspaceIsBranch ? 'call-split' : 'folder'}
                   size={11}
                   color="faint"
                 />
                 <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
-                  {w.name || w.branch || w.projectName}
+                  {workspaceLabel}
                 </Text>
                 <Text className="text-[13px] text-faint">·</Text>
               </>
             )}
-            <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-              {ago(agent.updatedAt || agent.createdAt)}
-            </Text>
+            {hasSquad ? (
+              <View className="flex-row items-center gap-1.5">
+                {participantProviders.length > 0 && (
+                  <ProviderStack providerIds={participantProviders} size={12} ringClass="border-card" />
+                )}
+                <Text className={`text-[12.5px] ${squadTone}`} numberOfLines={1}>
+                  {squadText}
+                </Text>
+              </View>
+            ) : (
+              <AgoText at={timestamp} className="text-[13px] text-faint" />
+            )}
           </View>
         </View>
         {status !== 'idle' && <StatusGlyph status={status} />}
       </View>
     </Pressable>
   )
-}
+})
 
-function StartRow({
+const StartRow = memo(function StartRow({
   project,
   first,
   last,
-  onPress,
+  onProject,
 }: {
   project: Project
   first: boolean
   last: boolean
-  onPress: () => void
+  onProject: (p: Project) => void
 }) {
+  useZh()
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => onProject(project)}
       className={`${cardRow(first, last)} flex-row items-center gap-3 pl-4 active:bg-accent`}
       accessibilityLabel={`${t('New conversation')} · ${project.name}`}
     >
@@ -376,4 +471,4 @@ function StartRow({
       </View>
     </Pressable>
   )
-}
+})

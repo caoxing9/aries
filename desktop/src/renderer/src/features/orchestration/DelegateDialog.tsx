@@ -27,7 +27,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
-import { providerAvailable, providerFamily } from '@aries/core/model'
+import { providerAvailable, providerDefaultModel, providerFamily } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
@@ -115,7 +115,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const [modelsByProvider, setModelsByProvider] = useState<Record<string, string | undefined>>(() => {
     const init: Record<string, string | undefined> = {}
     for (const p of ordered) {
-      const def = p.models.find((m) => m.isDefault) ?? p.models[0]
+      const def = providerDefaultModel(p)
       init[p.id] = def?.id
     }
     for (const t of initialTargets) {

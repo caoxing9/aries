@@ -105,6 +105,8 @@ export interface SettingsBridge {
   writeFile(patch: Record<string, unknown>): Promise<void>
   /** Opens it in the text editor. */
   openFile(): Promise<void>
+  /** Opens `~/.aries/service/config.json` in the text editor. */
+  openServiceConfig(): Promise<void>
   /** Shows the service's log in the Finder. */
   openLogs(): Promise<void>
   /** This Mac's home folder. */

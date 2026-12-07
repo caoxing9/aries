@@ -2,8 +2,15 @@
 // picture and login), a message, and a pull request's state mark.
 
 import { Image } from 'expo-image'
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import { t } from '@/lib/i18n'
+
+// The chosen segment stands a little off the track. Android draws no shadow from iOS's shadow props: its
+// own elevation, the lowest step.
+const LIFT =
+  Platform.OS === 'android'
+    ? { elevation: 1 }
+    : { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } }
 
 export function Segmented<T extends string>({
   options,
@@ -23,11 +30,7 @@ export function Segmented<T extends string>({
             key={o.value}
             onPress={() => onChange(o.value)}
             className={`flex-1 flex-row items-center justify-center gap-1 rounded-lg py-1.5 ${on ? 'bg-card' : 'active:opacity-60'}`}
-            style={
-              on
-                ? { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } }
-                : undefined
-            }
+            style={on ? LIFT : undefined}
           >
             <Text
               className={`text-[13px] ${on ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`}

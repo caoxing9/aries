@@ -5,14 +5,14 @@
 // conversation open beside the sidebar covers.
 
 import { router, usePathname } from 'expo-router'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { SFSymbol } from 'expo-symbols'
-import { globalAttentionCount } from '@aries/core/attention'
 import { HostChip } from '@/components/HostChip'
 import { Icon, type IconProps } from '@/components/Icon'
 import { ChatList, compose } from '@/features/chats/ChatList'
+import { cachedAttentionCount } from '@/features/orchestration/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
@@ -25,8 +25,7 @@ export function Sidebar() {
   const c = useColors()
   const { mode, atFold } = useLayout()
   const pathname = usePathname()
-  const agents = useApp((s) => s.agents)
-  const attentionCount = useMemo(() => globalAttentionCount(agents), [agents])
+  const attentionCount = useApp((s) => cachedAttentionCount(s.agents))
   const [query, setQuery] = useState('')
   const selected = pathname.startsWith('/chat/') ? decodeURIComponent(pathname.slice('/chat/'.length)) : undefined
   const openDecisions = () => {
@@ -40,7 +39,7 @@ export function Sidebar() {
           {t('Chats')}
         </Text>
         <BarButton
-          sf="bell"
+          sf={attentionCount > 0 ? 'bell.badge' : 'bell'}
           md="notifications-none"
           label={t('Needs you')}
           badge={attentionCount}

@@ -9,27 +9,50 @@ import { useStore } from 'zustand'
 import { ServiceClient } from '@aries/core/client'
 import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
 import { readCache, writeCache } from './cache'
-import { opener } from './connection'
-import { type Host, learnHostName, useHosts } from './hosts'
+import { opener, p2pAgain } from './connection'
+import { type Host, learnHostDictates, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
-import { noteConn, resetLink, setOnline } from './link'
+import { clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
+import { noteConn, noteLatency, resetLink, setOnline } from './link'
 import { notify } from './notice'
 
 interface Active {
   session: Session | null
   /** The conversation on screen. */
   onScreen: string | null
+  /** Whether the app is currently in the foreground (used to pause background spinner animations). */
+  foreground: boolean
 }
 
-export const useActive = create<Active>(() => ({ session: null, onScreen: null }))
+export const useActive = create<Active>(() => ({
+  session: null,
+  onScreen: null,
+  foreground: AppState.currentState === 'active',
+}))
+
+/** True while the app is foregrounded; shared single AppState subscription for animations. */
+export const useAppActive = (): boolean => useActive((a) => a.foreground)
 
 let foreground = AppState.currentState === 'active'
+let flushCurrentCache: (() => void) | null = null
 
 /** The conversations opened lately, newest first: their last pages are kept offline. */
 const recent: string[] = []
 
-function sessionFor(host: Host): Session {
+function cacheableChanged(a: SessionState, b: SessionState): boolean {
+  return (
+    a.projects !== b.projects ||
+    a.workspaces !== b.workspaces ||
+    a.agents !== b.agents ||
+    a.boards !== b.boards ||
+    a.providers !== b.providers ||
+    a.labelColors !== b.labelColors ||
+    a.timelines !== b.timelines
+  )
+}
+
+function sessionFor(host: Host): { session: Session; flushCache: () => void } {
   // Pings every 10 s; 25 s of silence is a dead link (a relay that lost it, sleep).
   const client = new ServiceClient(opener(host), {
     pingMs: 10_000,
@@ -50,13 +73,29 @@ function sessionFor(host: Host): Session {
     { notify, watching: (agentId) => foreground && useActive.getState().onScreen === agentId },
     readCache(host.id),
   )
-  // Kept as it changes, a few seconds after it settles.
+  // Persist cache only when cacheable slices actually change, debounced well
+  // after streaming/scrolling settles (8 s) and flushed immediately on background.
   let timer: ReturnType<typeof setTimeout> | undefined
-  s.store.subscribe(() => {
-    clearTimeout(timer)
-    timer = setTimeout(() => writeCache(host.id, s.store.getState(), recent), 3000)
+  let dirty = false
+  const flushCache = () => {
+    // Commit any coalesced streaming chunk before taking the cache snapshot so
+    // switching hosts or backgrounding never truncates the latest received delta.
+    s.flushStream()
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    if (!dirty) return
+    dirty = false
+    writeCache(host.id, s.store.getState(), recent)
+  }
+  s.store.subscribe((state, prev) => {
+    if (!cacheableChanged(state, prev)) return
+    dirty = true
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(flushCache, 8000)
   })
-  return s
+  return { session: s, flushCache }
 }
 
 useActive.subscribe((a, before) => {
@@ -82,16 +121,29 @@ export function startApp(): void {
     return (reply.data ?? {}) as Record<string, unknown>
   })
   const use = (id: string | null) => {
+    flushCurrentCache?.()
+    flushCurrentCache = null
     useActive.getState().session?.stop()
+    clearOrchestrationSelectorCaches()
     const host = useHosts.getState().hosts.find((h) => h.id === id)
-    const session = host ? sessionFor(host) : null
+    const built = host ? sessionFor(host) : null
+    const session = built?.session ?? null
+    flushCurrentCache = built?.flushCache ?? null
     useActive.setState({ session })
     resetLink()
     session?.client.onState(noteConn)
+    session?.client.onLatency(noteLatency)
     bindSession(session)
     session?.store.subscribe((state, before) => {
       if (host && state.conn.status === 'open' && before.conn.status !== 'open') {
         learnHostName(host.id, state.conn.hostname)
+        // Whether it dictates (the composers' microphone): an Aries older
+        // than dictation refuses the question. One not answered says nothing.
+        const { client } = session
+        client.request('speech/status').then(
+          () => learnHostDictates(host.id, true),
+          () => client.state.status === 'open' && learnHostDictates(host.id, false),
+        )
       }
     })
     session?.start()
@@ -104,11 +156,17 @@ export function startApp(): void {
     )
       use(s.current)
   })
-  // Back in front, or on another network: the connection checks itself.
+  // Back in front, or on another network: the connection checks itself; going to background flushes cache.
   AppState.addEventListener('change', (state) => {
     const was = foreground
     foreground = state === 'active'
-    if (foreground && !was) useActive.getState().session?.client.check()
+    if (foreground !== was) useActive.setState({ foreground })
+    if (!foreground && was) {
+      flushCurrentCache?.()
+    } else if (foreground && !was) {
+      p2pAgain()
+      useActive.getState().session?.client.check()
+    }
   })
   // Another network, or the network back: at once, not after the backoff.
   let lastType: string | undefined
@@ -117,7 +175,10 @@ export function startApp(): void {
     const online = net.isConnected !== false
     setOnline(online)
     const changed = lastType !== undefined && (net.type !== lastType || (online && lastOnline === false))
-    if (changed) useActive.getState().session?.client.check()
+    if (changed) {
+      p2pAgain()
+      useActive.getState().session?.client.check()
+    }
     lastType = net.type
     lastOnline = online
   })
