@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -11,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -80,6 +83,10 @@ if repo_dir and os.environ.get("FAKE_OCR_CHECK_NO_WORKTREE_RULE") == "1":
     if (Path(repo_dir) / ".opencodereview" / "rule.json").exists():
         print("unexpected worktree rule.json on disk", file=sys.stderr)
         sys.exit(9)
+
+if args[:1] == ["--version"]:
+    print("ocr v1.14.9-fake")
+    sys.exit(0)
 
 if args[:1] == ["review"]:
     if os.environ.get("FAKE_OCR_NO_ANALYSIS") == "1" and "--analysis" in args:
@@ -152,6 +159,13 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertEqual(ocr["type"], "switch")
         self.assertIs(ocr["value"], False)
         self.assertEqual(ocr["var"], "ocr")
+        self.assertIn("--check", ocr["check"])
+        self.assertIn("--install", ocr["install"])
+        self.assertIn("--remove", ocr["remove"])
+        self.assertTrue(ocr["guide"]["installLabel"])
+        self.assertTrue(ocr["guide"]["removeLabel"])
+        self.assertTrue(ocr["guide"]["commands"])
+        self.assertTrue(ocr["guide"]["docsUrl"].startswith("https://"))
         self.assertTrue(ocr["prompt"]["yes"])
         self.assertTrue(ocr["prompt"]["no"])
 
@@ -767,6 +781,169 @@ sys.exit(0)
             repo_arg = entry["args"][entry["args"].index("--repo") + 1]
             self.assertTrue(os.path.isabs(repo_arg), f"expected absolute --repo, got {repo_arg!r}")
             self.assertEqual(Path(repo_arg).resolve(), Path(entry["cwd"]).resolve())
+
+    def test_check_mode_reports_missing_old_git_delegate_and_native_states(self) -> None:
+        # 1) Missing ocr
+        res_missing = self.run_script(["--check"], self.base_env(with_ocr=False))
+        self.assertEqual(res_missing.returncode, 0, res_missing.stderr)
+        d1 = json.loads(res_missing.stdout)
+        self.assertFalse(d1["ok"])
+        self.assertFalse(d1["installed"])
+        self.assertEqual(d1["tone"], "warning")
+        self.assertIn("尚未安装 ocr", d1["status"])
+
+        # 2) Git too old (ocr IS installed, so installed=True while ok=False)
+        old_git = self.tmp / "old-git-check"
+        write_executable(old_git, "#!/bin/sh\necho 'git version 2.39.5'\n")
+        res_git = self.run_script(["--check"], self.base_env(with_ocr=True, custom_git=old_git))
+        self.assertEqual(res_git.returncode, 0, res_git.stderr)
+        d2 = json.loads(res_git.stdout)
+        self.assertFalse(d2["ok"])
+        self.assertTrue(d2["installed"])
+        self.assertEqual(d2["tone"], "warning")
+        self.assertIn("2.39.5", d2["status"])
+
+        # 3) Installed ocr, no model config -> delegate mode ready (reuses Aries model)
+        res_delegate = self.run_script(["--check"], self.base_env(with_ocr=True))
+        self.assertEqual(res_delegate.returncode, 0, res_delegate.stderr)
+        d3 = json.loads(res_delegate.stdout)
+        self.assertTrue(d3["ok"])
+        self.assertTrue(d3["installed"])
+        self.assertEqual(d3["tone"], "ready")
+        self.assertIn("v1.14.9-fake", d3["status"])
+        self.assertIn("复用当前 Aries 模型", d3["status"])
+
+        # 4) Installed ocr + provider configured -> native mode ready
+        (self.ocr_home / "config.json").write_text(json.dumps({"provider": "anthropic"}), encoding="utf-8")
+        res_native = self.run_script(["--check"], self.base_env(with_ocr=True))
+        self.assertEqual(res_native.returncode, 0, res_native.stderr)
+        d4 = json.loads(res_native.stdout)
+        self.assertTrue(d4["ok"])
+        self.assertTrue(d4["installed"])
+        self.assertEqual(d4["tone"], "ready")
+        self.assertIn("独立多轮审查", d4["status"])
+
+    def test_install_and_remove_modes_via_npm(self) -> None:
+        sandbox_bin = self.tmp / "npm-sandbox-bin"
+        sandbox_bin.mkdir()
+        git_real = shutil.which("git")
+        self.assertIsNotNone(git_real)
+        os.symlink(git_real, sandbox_bin / "git")
+
+        env = dict(os.environ)
+        env["OCR_PR_PATH_ONLY"] = "1"
+        env["OCR_HOME"] = str(self.ocr_home)
+        env["PATH"] = str(sandbox_bin)
+
+        # 1) Missing npm -> clean failure JSON on --install
+        res_no_npm = self.run_script(["--install"], env)
+        self.assertEqual(res_no_npm.returncode, 1)
+        d_no_npm = json.loads(res_no_npm.stdout)
+        self.assertFalse(d_no_npm["ok"])
+        self.assertIn("未找到 npm", d_no_npm["message"])
+
+        # 2) Fake npm that installs & uninstalls ocr inside sandbox_bin
+        write_executable(
+            sandbox_bin / "npm",
+            textwrap.dedent(
+                f"""\
+                #!{sys.executable}
+                import os, stat, sys
+                from pathlib import Path
+                target = Path({str(sandbox_bin / "ocr")!r})
+                args = sys.argv[1:]
+                if args == ["install", "-g", "@alibaba-group/open-code-review"]:
+                    target.write_text("#!/bin/sh\\necho 'ocr v1.14.9-installed'\\n", encoding="utf-8")
+                    target.chmod(target.stat().st_mode | stat.S_IXUSR)
+                    sys.exit(0)
+                if args == ["uninstall", "-g", "@alibaba-group/open-code-review"]:
+                    if os.environ.get("FAKE_NPM_KEEP_OCR") != "1":
+                        target.unlink(missing_ok=True)
+                    sys.exit(0)
+                sys.stderr.write(f"unexpected npm args: {{args}}\\n")
+                sys.exit(1)
+                """
+            ),
+        )
+
+        # Install succeeds and makes --check report installed=True
+        res_install = self.run_script(["--install"], env)
+        self.assertEqual(res_install.returncode, 0, res_install.stdout + res_install.stderr)
+        d_inst = json.loads(res_install.stdout)
+        self.assertTrue(d_inst["ok"])
+        self.assertIn("v1.14.9-installed", d_inst["message"])
+
+        chk_after_inst = json.loads(self.run_script(["--check"], env).stdout)
+        self.assertTrue(chk_after_inst["installed"])
+        self.assertTrue(chk_after_inst["ok"])
+
+        # If npm uninstall exits 0 but ocr still exists (e.g. another package manager), --remove fails honestly
+        keep_env = dict(env, FAKE_NPM_KEEP_OCR="1")
+        res_stuck = self.run_script(["--remove"], keep_env)
+        self.assertEqual(res_stuck.returncode, 1)
+        d_stuck = json.loads(res_stuck.stdout)
+        self.assertFalse(d_stuck["ok"])
+        self.assertIn("仍检测到 ocr", d_stuck["message"])
+
+        # Real remove succeeds and flips --check back to installed=False
+        res_remove = self.run_script(["--remove"], env)
+        self.assertEqual(res_remove.returncode, 0, res_remove.stdout + res_remove.stderr)
+        d_rem = json.loads(res_remove.stdout)
+        self.assertTrue(d_rem["ok"])
+
+        chk_after_rem = json.loads(self.run_script(["--check"], env).stdout)
+        self.assertFalse(chk_after_rem["installed"])
+        self.assertFalse(chk_after_rem["ok"])
+
+        # Removing again when already absent succeeds cleanly
+        res_again = self.run_script(["--remove"], env)
+        self.assertEqual(res_again.returncode, 0)
+        self.assertTrue(json.loads(res_again.stdout)["ok"])
+
+    def test_check_reports_unusable_ocr_executable_and_setup_exceptions_exit_nonzero(self) -> None:
+        # 1) Unusable ocr executable (e.g. missing node runtime / broken CLI) must report installed=True, ok=False
+        broken_bin = self.tmp / "broken-ocr-bin"
+        broken_bin.mkdir()
+        git_real = shutil.which("git")
+        self.assertIsNotNone(git_real)
+        os.symlink(git_real, broken_bin / "git")
+        write_executable(
+            broken_bin / "ocr",
+            "#!/bin/sh\necho 'env: node: No such file or directory' >&2\nexit 127\n",
+        )
+        env = dict(os.environ)
+        env["OCR_PR_PATH_ONLY"] = "1"
+        env["OCR_HOME"] = str(self.ocr_home)
+        env["PATH"] = str(broken_bin)
+
+        res_broken = self.run_script(["--check"], env)
+        self.assertEqual(res_broken.returncode, 0, res_broken.stderr)
+        d_broken = json.loads(res_broken.stdout)
+        self.assertTrue(d_broken["installed"])
+        self.assertFalse(d_broken["ok"])
+        self.assertEqual(d_broken["tone"], "warning")
+        self.assertIn("无法正常启动", d_broken["status"])
+        self.assertIn("node", d_broken["detail"])
+
+        # 2) Unexpected exceptions in --check / --install / --remove must emit ok=False and exit 1
+        mod = load_module()
+        orig_run = mod.run
+        try:
+            def boom(_args):
+                raise RuntimeError("simulated crash")
+
+            mod.run = boom
+            for flag in ("--check", "--install", "--remove"):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = mod.main([flag])
+                self.assertEqual(rc, 1, f"expected rc=1 for {flag}")
+                payload = json.loads(buf.getvalue())
+                self.assertFalse(payload["ok"], f"expected ok=False for {flag}: {payload}")
+                if flag == "--check":
+                    self.assertFalse(payload["installed"])
+        finally:
+            mod.run = orig_run
 
     def test_merge_rule_groups_deduplicates_across_batches(self) -> None:
         mod = load_module()

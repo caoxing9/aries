@@ -4,12 +4,12 @@
 // is (`trigger/<name>`, `automation/<name>`), and goes with the automation
 // when it is saved.
 
-import { Check, ListFilter, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Check, Copy, Download, ExternalLink, ListFilter, RotateCw, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { client } from '@/store/app'
+import { client, onConnected } from '@/store/app'
 import { Input, Modal, SearchField, Spinner, Switch } from '@/components/blocks'
 import { type PluginChoice, type PluginParam, paramKey } from './records'
 
@@ -64,18 +64,20 @@ function ParamRow({
   const words = (
     <div className="min-w-0 flex-1">
       <div className="text-[14px]">{param.label}</div>
-      {param.hint && <div className="mt-0.5 text-[12.5px] text-muted-foreground">{param.hint}</div>}
+      {param.hint && <div className="selectable mt-0.5 text-[12.5px] text-muted-foreground">{param.hint}</div>}
     </div>
   )
   if (param.kind === 'switch') {
+    const checked = ['yes', 'true', '1', 'on'].includes(value)
     return (
-      <div className="flex items-center gap-4 border-t px-4 py-3">
-        {words}
-        <Switch
-          checked={['yes', 'true', '1', 'on'].includes(value)}
-          onCheckedChange={(on) => onChange(on ? 'yes' : 'no')}
-          aria-label={param.label}
-        />
+      <div className="border-t px-4 py-3">
+        <div className="flex items-center gap-4">
+          {words}
+          <Switch checked={checked} onCheckedChange={(on) => onChange(on ? 'yes' : 'no')} aria-label={param.label} />
+        </div>
+        {checked && (param.checkable || param.installable || param.removable || param.guide) && (
+          <ParamGuide plugin={plugin} param={param} />
+        )}
       </div>
     )
   }
@@ -241,5 +243,327 @@ function ChoicesDialog({
         )}
       </div>
     </Modal>
+  )
+}
+
+interface CheckResult {
+  ok: boolean
+  installed: boolean
+  tone: 'ready' | 'warning' | 'muted'
+  status: string
+  detail: string
+}
+
+interface ParamGuideEntry {
+  result: CheckResult | null
+  checkError: string | null
+  checking: boolean
+  action: 'install' | 'remove' | null
+  actionError: string | null
+  seq: number
+}
+
+const emptyGuideEntry = (): ParamGuideEntry => ({
+  result: null,
+  checkError: null,
+  checking: false,
+  action: null,
+  actionError: null,
+  seq: 0,
+})
+
+// Module-level store preserves in-flight install/remove actions across switch off/on
+// remounts and prevents overlapping host mutations for the same parameter.
+let connectionGeneration = 0
+const guideEntries = new Map<string, ParamGuideEntry>()
+const guideListeners = new Map<string, Set<() => void>>()
+
+function getGuideEntry(key: string): ParamGuideEntry {
+  return guideEntries.get(key) ?? emptyGuideEntry()
+}
+
+function updateGuideEntry(key: string, patch: Partial<ParamGuideEntry>): ParamGuideEntry {
+  const next: ParamGuideEntry = { ...getGuideEntry(key), ...patch }
+  guideEntries.set(key, next)
+  for (const listener of guideListeners.get(key) ?? []) listener()
+  return next
+}
+
+function subscribeGuideEntry(key: string, listener: () => void): () => void {
+  let set = guideListeners.get(key)
+  if (!set) {
+    set = new Set()
+    guideListeners.set(key, set)
+  }
+  set.add(listener)
+  return () => {
+    set?.delete(listener)
+    if (set?.size === 0) guideListeners.delete(key)
+  }
+}
+
+onConnected(() => {
+  connectionGeneration += 1
+  guideEntries.clear()
+  for (const listeners of guideListeners.values()) {
+    for (const listener of listeners) listener()
+  }
+})
+
+async function refreshParamCheck(
+  key: string,
+  req: { pluginId: string; name: string; trigger?: string; automation?: string },
+  opts: { showSpinner: boolean; clearError: boolean },
+): Promise<void> {
+  const gen = connectionGeneration
+  const seq = getGuideEntry(key).seq + 1
+  updateGuideEntry(key, {
+    seq,
+    ...(opts.showSpinner ? { checking: true } : {}),
+    ...(opts.clearError ? { actionError: null } : {}),
+  })
+  try {
+    const res = await client.request('plugin/param-check', req)
+    if (connectionGeneration !== gen || getGuideEntry(key).seq !== seq) return
+    const ok = res.ok === true
+    const installed = typeof res.installed === 'boolean' ? res.installed : ok
+    const tone =
+      res.tone === 'ready' || res.tone === 'warning' || res.tone === 'muted' ? res.tone : ok ? 'ready' : 'warning'
+    updateGuideEntry(key, {
+      result: {
+        ok,
+        installed,
+        tone,
+        status: typeof res.status === 'string' ? res.status : '',
+        detail: typeof res.detail === 'string' ? res.detail : '',
+      },
+      checkError: null,
+      checking: false,
+    })
+  } catch (error: unknown) {
+    if (connectionGeneration !== gen || getGuideEntry(key).seq !== seq) return
+    updateGuideEntry(key, {
+      checkError: error instanceof Error ? error.message : String(error),
+      checking: false,
+    })
+  }
+}
+
+async function runParamAction(
+  key: string,
+  req: { pluginId: string; name: string; trigger?: string; automation?: string },
+  kind: 'install' | 'remove',
+  checkable: boolean,
+): Promise<void> {
+  if (getGuideEntry(key).action !== null) return
+  const gen = connectionGeneration
+  updateGuideEntry(key, { action: kind, actionError: null })
+  try {
+    const res = await client.request(
+      'plugin/param-action',
+      { ...req, action: kind },
+      kind === 'install' ? 190_000 : 130_000,
+    )
+    if (connectionGeneration !== gen) return
+    if (res.ok === false) {
+      updateGuideEntry(key, {
+        actionError: typeof res.message === 'string' && res.message ? res.message : t('Action failed'),
+      })
+    }
+  } catch (error: unknown) {
+    if (connectionGeneration !== gen) return
+    updateGuideEntry(key, { actionError: error instanceof Error ? error.message : String(error) })
+  }
+  if (connectionGeneration !== gen) return
+  // Refresh status before clearing `action` so mounted or remounted guides swap atomically.
+  if (checkable) {
+    await refreshParamCheck(key, req, { showSpinner: false, clearError: false })
+  }
+  if (connectionGeneration === gen) {
+    updateGuideEntry(key, { action: null })
+  }
+}
+
+/** Live readiness check, explicit install/remove controls, and copyable guidance rendered beneath an enabled switch parameter. */
+function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
+  const ofKind = param.of.kind
+  const ofId = param.of.kind === 'own' ? '' : param.of.id
+  const cacheKey = `${plugin}:${ofKind}:${ofId}:${param.name}`
+
+  const [, setTick] = useState(0)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  useEffect(() => subscribeGuideEntry(cacheKey, () => setTick((n) => n + 1)), [cacheKey])
+
+  const entry = getGuideEntry(cacheKey)
+  const { result, checkError, checking, action, actionError } = entry
+  const gen = connectionGeneration
+
+  const requestTarget = useCallback(
+    () => ({
+      pluginId: plugin,
+      name: param.name,
+      ...(ofKind === 'trigger' ? { trigger: ofId } : ofKind === 'automation' ? { automation: ofId } : {}),
+    }),
+    [plugin, param.name, ofKind, ofId],
+  )
+
+  useEffect(() => {
+    if (!param.checkable) return
+    const cur = getGuideEntry(cacheKey)
+    // If an install/remove action is already running (e.g. switch toggled off/on mid-action),
+    // wait for it to finish and refresh rather than starting a competing check.
+    if (cur.action !== null) return
+    void refreshParamCheck(cacheKey, requestTarget(), { showSpinner: !cur.result, clearError: true })
+  }, [cacheKey, param.checkable, requestTarget, gen])
+
+  const copyCommand = (command: string) => {
+    void navigator.clipboard
+      ?.writeText(command)
+      .then(() => {
+        setCopiedKey(command)
+        window.setTimeout(() => setCopiedKey((cur) => (cur === command ? null : cur)), 1500)
+      })
+      .catch(() => {})
+  }
+
+  const busy = action !== null || checking
+  const showInstall =
+    param.installable &&
+    (action === 'install' || (action === null && (!param.checkable || (result !== null && !result.installed))))
+  const showRemove =
+    param.removable &&
+    (action === 'remove' || (action === null && (!param.checkable || (result !== null && result.installed))))
+  const installLabel = param.guide?.installLabel || t('Install')
+  const removeLabel = param.guide?.removeLabel || t('Remove')
+  const visibleCommands = (param.guide?.commands ?? []).filter((item) => {
+    if (!item.when || item.when === 'always') return true
+    if (!result) return false
+    return item.when === 'installed' ? result.installed : !result.installed
+  })
+
+  const dotClass = checkError
+    ? 'bg-destructive'
+    : result
+      ? result.tone === 'ready'
+        ? 'bg-emerald-500'
+        : result.tone === 'warning'
+          ? 'bg-amber-500'
+          : 'bg-muted-foreground/60'
+      : 'bg-muted-foreground/60'
+
+  const statusText =
+    action === 'install'
+      ? t('Installing…')
+      : action === 'remove'
+        ? t('Removing…')
+        : checkError
+          ? checkError
+          : result
+            ? result.status
+            : checking
+              ? t('Checking…')
+              : ''
+
+  return (
+    <div className="mt-3 flex flex-col gap-2.5 rounded-lg border bg-muted/35 p-3">
+      {(param.checkable || param.installable || param.removable) && (
+        <div className="flex items-start gap-2.5">
+          <div className="mt-1.5 flex size-2 shrink-0 items-center justify-center">
+            {action !== null || (checking && !result) ? (
+              <Spinner className="size-3 text-muted-foreground" />
+            ) : (
+              <span className={cn('size-2 rounded-full', dotClass)} />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="selectable text-[13px] font-medium">{statusText}</div>
+            {result?.detail && !checkError && (
+              <div className="selectable mt-0.5 text-[12px] text-muted-foreground">{result.detail}</div>
+            )}
+            {actionError && <div className="selectable mt-1 text-[12px] text-destructive">{actionError}</div>}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {showInstall && (
+              <Button
+                variant="default"
+                size="sm"
+                className="h-7 px-2.5 text-[12px]"
+                disabled={busy}
+                onClick={() => void runParamAction(cacheKey, requestTarget(), 'install', param.checkable)}
+              >
+                <Download className="size-3.5" />
+                {installLabel}
+              </Button>
+            )}
+            {showRemove && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 text-muted-foreground hover:text-destructive"
+                disabled={busy}
+                aria-label={removeLabel}
+                title={removeLabel}
+                onClick={() => void runParamAction(cacheKey, requestTarget(), 'remove', param.checkable)}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
+            {param.checkable && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[12px]"
+                disabled={busy}
+                onClick={() =>
+                  void refreshParamCheck(cacheKey, requestTarget(), { showSpinner: true, clearError: true })
+                }
+              >
+                <RotateCw className={cn('size-3', checking && 'animate-spin')} />
+                {t('Check again')}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {visibleCommands.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {visibleCommands.map((item) => {
+            const copied = copiedKey === item.command
+            return (
+              <div key={item.command} className="flex flex-col gap-1">
+                {item.label && <div className="text-[12px] text-muted-foreground">{item.label}</div>}
+                <div className="flex items-center gap-2 rounded-md border bg-background/80 px-2.5 py-1.5">
+                  <code className="selectable min-w-0 flex-1 overflow-x-auto font-mono text-[12px] text-foreground">
+                    {item.command}
+                  </code>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 shrink-0 px-2 text-[11.5px]"
+                    onClick={() => copyCommand(item.command)}
+                  >
+                    {copied ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
+                    {copied ? t('Copied') : t('Copy')}
+                  </Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {param.guide?.docsUrl && (
+        <div>
+          <button
+            type="button"
+            onClick={() => void window.aries?.openExternal(param.guide!.docsUrl)}
+            className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
+          >
+            <span>{param.guide.docsLabel || param.guide.docsUrl}</span>
+            <ExternalLink className="size-3" />
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

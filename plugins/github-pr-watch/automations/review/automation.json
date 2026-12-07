@@ -33,9 +33,30 @@
       "name": "ocr",
       "type": "switch",
       "label": "启用 Open Code Review（ocr）辅助审查",
-      "hint": "关闭时按默认流程审查；开启前需在本机安装 ocr（npm i -g @alibaba-group/open-code-review，要求 git >= 2.41）。配过 ocr 模型时跑完整引擎，没配时用它的文件筛选和语言规则；未装或失败时自动退回默认审查，随时可关",
+      "hint": "关闭时按默认流程审查，开启后可检测并一键安装/移除 ocr；未安装或失败时自动退回默认审查，随时可关",
       "value": false,
       "var": "ocr",
+      "check": "python3 skills/pr-review-guide/scripts/ocr_pr.py --check",
+      "install": "python3 skills/pr-review-guide/scripts/ocr_pr.py --install",
+      "remove": "python3 skills/pr-review-guide/scripts/ocr_pr.py --remove",
+      "guide": {
+        "installLabel": "安装 ocr",
+        "removeLabel": "移除 ocr",
+        "commands": [
+          {
+            "label": "或手动在终端安装（要求 Node.js / npm 与 git >= 2.41）",
+            "command": "npm install -g @alibaba-group/open-code-review",
+            "when": "missing"
+          },
+          {
+            "label": "可选：给 ocr 单独配置模型以启用独立多轮审查（不配则直接复用当前 Aries 模型）",
+            "command": "ocr config provider",
+            "when": "installed"
+          }
+        ],
+        "docsUrl": "https://github.com/alibaba/open-code-review",
+        "docsLabel": "查看 Open Code Review 安装与配置文档"
+      },
       "prompt": {
         "yes": "本次已开启 Open Code Review（ocr）辅助审查：按技能里的「使用 ocr 辅助审查」一节运行 `scripts/ocr_pr.py`，再逐条核实并结合 PR 上下文完成 review；若脚本回报不可用，自动退回默认流程并在最后总结里写明原因。",
         "no": "本次未开启 ocr 辅助审查，不要运行 ocr，直接按默认流程 review。"

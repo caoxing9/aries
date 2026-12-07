@@ -182,4 +182,61 @@ describe('records', () => {
     expect(dateGroup(new Date(2025, 6, 5).toISOString(), now)).toBe('July 2025')
     expect(dateGroup('nope', now)).toBe('Older')
   })
+
+  it('reads plugin parameter checkable/installable/removable flags and https-only guide metadata', () => {
+    const plugin = pluginOf({
+      id: 'github-pr-watch',
+      kind: 'plugin',
+      name: 'PR Watch',
+      automations: [
+        {
+          id: 'review',
+          params: [
+            {
+              name: 'ocr',
+              type: 'switch',
+              label: 'Enable OCR',
+              value: 'no',
+              checkable: true,
+              installable: true,
+              removable: true,
+              guide: {
+                installLabel: 'Install ocr',
+                removeLabel: 'Remove ocr',
+                commands: [
+                  { label: 'Install', command: 'npm install -g @alibaba-group/open-code-review', when: 'missing' },
+                  { label: 'Config', command: 'ocr config provider', when: 'installed' },
+                ],
+                docsUrl: 'https://github.com/alibaba/open-code-review',
+                docsLabel: 'Docs',
+              },
+            },
+            {
+              name: 'unsafe',
+              type: 'switch',
+              guide: {
+                commands: [],
+                docsUrl: 'javascript:alert(1)',
+              },
+            },
+          ],
+        },
+      ],
+    })!
+    const ocr = plugin.automations[0].params[0]
+    expect(ocr.checkable).toBe(true)
+    expect(ocr.installable).toBe(true)
+    expect(ocr.removable).toBe(true)
+    expect(ocr.guide).toEqual({
+      installLabel: 'Install ocr',
+      removeLabel: 'Remove ocr',
+      commands: [
+        { label: 'Install', command: 'npm install -g @alibaba-group/open-code-review', when: 'missing' },
+        { label: 'Config', command: 'ocr config provider', when: 'installed' },
+      ],
+      docsUrl: 'https://github.com/alibaba/open-code-review',
+      docsLabel: 'Docs',
+    })
+    expect(plugin.automations[0].params[1].guide).toBeUndefined()
+  })
 })

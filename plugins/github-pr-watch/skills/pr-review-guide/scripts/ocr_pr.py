@@ -82,8 +82,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run Open Code Review (ocr) against a GitHub PR in an isolated git cache."
     )
-    parser.add_argument("--repo", required=True, help="GitHub repository in OWNER/REPO format")
-    parser.add_argument("--pr", required=True, help="Pull request number")
+    parser.add_argument("--repo", default="", help="GitHub repository in OWNER/REPO format")
+    parser.add_argument("--pr", default="", help="Pull request number")
+    action_group = parser.add_mutually_exclusive_group()
+    action_group.add_argument(
+        "--check",
+        action="store_true",
+        help="Check local ocr/git availability and model configuration, emit one status JSON object, and exit 0",
+    )
+    action_group.add_argument(
+        "--install",
+        action="store_true",
+        help="Install @alibaba-group/open-code-review globally via npm, emit one result JSON object",
+    )
+    action_group.add_argument(
+        "--remove",
+        action="store_true",
+        help="Uninstall @alibaba-group/open-code-review globally via npm, emit one result JSON object",
+    )
     parser.add_argument("--base", default="", help="Diff start commit SHA (40-hex; defaults to PR baseRefOid)")
     parser.add_argument("--head", default="", help="PR head commit SHA (40-hex; defaults to PR headRefOid)")
     parser.add_argument(
@@ -118,6 +134,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write full JSON output to a private per-invocation temporary directory and print summary",
     )
     args = parser.parse_args(argv)
+
+    if args.check or args.install or args.remove:
+        return args
+
+    if not args.repo:
+        parser.error("--repo is required unless --check/--install/--remove is set")
+    if not args.pr:
+        parser.error("--pr is required unless --check/--install/--remove is set")
 
     repo_err = validate_repo(args.repo)
     if repo_err:
@@ -220,7 +244,7 @@ def parse_git_version(text: str) -> tuple[int, int] | None:
 
 def check_git_version(git_bin: str, env: dict[str, str]) -> tuple[bool, str]:
     try:
-        res = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=10, env=env)
+        res = run_cmd([git_bin, "--version"], env=env, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
     raw = (res.stdout or res.stderr or "").strip()
@@ -284,14 +308,18 @@ def run_cmd(
     *,
     cwd: str | Path | None = None,
     env: dict[str, str] | None = None,
-    timeout: int = 120,
+    timeout: int | None = 120,
 ) -> subprocess.CompletedProcess[str]:
+    # Keep subprocesses in the caller's process group (no start_new_session) so a
+    # parent supervisor such as aries-service can terminate the entire tree on timeout
+    # or cancellation without stranding child/npm processes.
     return subprocess.run(
         argv,
         cwd=str(cwd) if cwd is not None else None,
         env=env,
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=timeout,
     )
 
@@ -1027,7 +1055,265 @@ def fallback(reason: str, message: str, hint: str = "", **extra: Any) -> dict[st
     return data
 
 
+def _probe_ocr_version(ocr_bin: str, env: dict[str, str]) -> tuple[bool, str, str]:
+    try:
+        ver_res = run_cmd([ocr_bin, "--version"], env=env, timeout=5)
+    except subprocess.TimeoutExpired:
+        return False, "", "ocr --version 超时"
+    except OSError as exc:
+        return False, "", str(exc)
+    if ver_res.returncode != 0:
+        detail = short_err(ver_res.stderr or ver_res.stdout or f"退出码 {ver_res.returncode}")
+        return False, "", detail
+    first_line = (ver_res.stdout or ver_res.stderr or "").strip().splitlines()
+    return True, (first_line[0].strip() if first_line else ""), ""
+
+
+def _npm_runtime_env(npm_bin: str, raw_env: dict[str, str]) -> dict[str, str]:
+    runtime_dirs = [os.path.dirname(npm_bin)]
+    node_bin = find_bin("node", raw_env)
+    if node_bin:
+        runtime_dirs.append(os.path.dirname(node_bin))
+    return prepend_path(raw_env, runtime_dirs)
+
+
+def check_local_environment() -> int:
+    raw_env = dict(os.environ)
+    cache_env = clean_git_env(raw_env, strip_config_overrides=False)
+    ocr_base_env = clean_git_env(raw_env, strip_config_overrides=True)
+
+    ocr_bin = find_bin("ocr", raw_env)
+    if not ocr_bin:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "installed": False,
+                    "tone": "warning",
+                    "status": "本机尚未安装 ocr",
+                    "detail": "未安装时会自动按 Aries 默认流程审查；可点右侧按钮直接安装，或用下方命令在终端安装",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    git_bin = find_bin("git", raw_env)
+    if not git_bin:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "installed": True,
+                    "tone": "warning",
+                    "status": "本机未检测到 git",
+                    "detail": "ocr 需要 git >= 2.41，请先安装 git",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    git_ok, git_ver = check_git_version(git_bin, cache_env)
+    if not git_ok:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "installed": True,
+                    "tone": "warning",
+                    "status": f"git 版本过低（{git_ver}）",
+                    "detail": "ocr 需要 git >= 2.41，请先升级 git",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    runtime_dirs = [os.path.dirname(ocr_bin), os.path.dirname(git_bin)]
+    node_bin = find_bin("node", raw_env)
+    if node_bin:
+        runtime_dirs.append(os.path.dirname(node_bin))
+    probe_env = prepend_path(ocr_base_env, runtime_dirs)
+
+    probe_ok, version_label, probe_err = _probe_ocr_version(ocr_bin, probe_env)
+    if not probe_ok:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "installed": True,
+                    "tone": "warning",
+                    "status": "已检测到 ocr，但无法正常启动",
+                    "detail": f"执行 ocr --version 失败（{probe_err}）；请检查 Node.js 环境或点右侧垃圾桶移除后重装",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    ver_suffix = f"（{version_label}）" if version_label else ""
+    if has_native_config(raw_env):
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "installed": True,
+                    "tone": "ready",
+                    "status": f"已安装 ocr{ver_suffix} · 独立多轮审查已就绪",
+                    "detail": "已检测到 ocr 独立模型配置；不想用时随时关掉上方开关，或点右侧垃圾桶移除",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "installed": True,
+                "tone": "ready",
+                "status": f"已安装 ocr{ver_suffix} · 已就绪（复用当前 Aries 模型）",
+                "detail": "现在已可直接审查，ocr 会负责文件过滤与仓库规则分组；点右侧垃圾桶可移除",
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+def install_ocr() -> int:
+    raw_env = dict(os.environ)
+    npm_bin = find_bin("npm", raw_env)
+    if not npm_bin:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "message": "未找到 npm，请先安装 Node.js（建议 >= 18）后再试，或手动在终端安装。",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 1
+
+    npm_env = _npm_runtime_env(npm_bin, raw_env)
+    # When launched by aries-service (`ARIES_PLUGIN_DATA` is set), let the service's
+    # process-group timeout own the deadline so expiration kills npm and all lifecycle children.
+    npm_timeout = None if raw_env.get("ARIES_PLUGIN_DATA") else 170
+    try:
+        res = run_cmd([npm_bin, "install", "-g", "@alibaba-group/open-code-review"], env=npm_env, timeout=npm_timeout)
+    except subprocess.TimeoutExpired:
+        print(json.dumps({"ok": False, "message": "安装超时（超过 170 秒），请检查网络或手动在终端执行安装命令。"}, ensure_ascii=False))
+        return 1
+    except OSError as exc:
+        print(json.dumps({"ok": False, "message": f"无法启动 npm：{exc}"}, ensure_ascii=False))
+        return 1
+
+    if res.returncode != 0:
+        detail = short_err(res.stderr or res.stdout or f"npm 退出码 {res.returncode}")
+        print(json.dumps({"ok": False, "message": f"安装失败：{detail}"}, ensure_ascii=False))
+        return 1
+
+    ocr_bin = find_bin("ocr", raw_env)
+    if not ocr_bin:
+        prefix_hint = ""
+        try:
+            prefix_res = run_cmd([npm_bin, "prefix", "-g"], env=npm_env, timeout=5)
+            prefix = (prefix_res.stdout or "").strip()
+            if prefix_res.returncode == 0 and prefix:
+                prefix_hint = f"（请确认 {os.path.join(prefix, 'bin')} 已加入 PATH）"
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "message": f"npm install 已完成，但当前环境尚未检测到 ocr 命令{prefix_hint}。",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 1
+
+    ocr_env = prepend_path(clean_git_env(raw_env, strip_config_overrides=True), [os.path.dirname(ocr_bin), os.path.dirname(npm_bin)])
+    probe_ok, version_label, probe_err = _probe_ocr_version(ocr_bin, ocr_env)
+    if not probe_ok:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "message": f"npm install 已完成，但 ocr 无法正常启动（{probe_err}）。",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 1
+    ver_suffix = f"（{version_label}）" if version_label else ""
+    print(json.dumps({"ok": True, "message": f"已安装 ocr{ver_suffix}"}, ensure_ascii=False))
+    return 0
+
+
+def remove_ocr() -> int:
+    raw_env = dict(os.environ)
+    ocr_bin = find_bin("ocr", raw_env)
+    if not ocr_bin:
+        print(json.dumps({"ok": True, "message": "本机未检测到 ocr"}, ensure_ascii=False))
+        return 0
+
+    npm_bin = find_bin("npm", raw_env)
+    if not npm_bin:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "message": f"未找到 npm，无法自动移除，请手动删除已安装的 ocr（{ocr_bin}）。",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 1
+
+    npm_env = _npm_runtime_env(npm_bin, raw_env)
+    npm_timeout = None if raw_env.get("ARIES_PLUGIN_DATA") else 110
+    try:
+        res = run_cmd([npm_bin, "uninstall", "-g", "@alibaba-group/open-code-review"], env=npm_env, timeout=npm_timeout)
+    except subprocess.TimeoutExpired:
+        print(json.dumps({"ok": False, "message": "移除超时（超过 110 秒），请手动执行 npm uninstall -g @alibaba-group/open-code-review。"}, ensure_ascii=False))
+        return 1
+    except OSError as exc:
+        print(json.dumps({"ok": False, "message": f"无法启动 npm：{exc}"}, ensure_ascii=False))
+        return 1
+
+    if res.returncode != 0:
+        detail = short_err(res.stderr or res.stdout or f"npm 退出码 {res.returncode}")
+        print(json.dumps({"ok": False, "message": f"移除失败：{detail}"}, ensure_ascii=False))
+        return 1
+
+    remaining = find_bin("ocr", raw_env)
+    if remaining:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "message": f"已执行 npm uninstall -g，但本机仍检测到 ocr（{remaining}），可能由其他包管理器（如 pnpm / yarn）或不同 Node 版本安装，请手动移除。",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 1
+
+    print(json.dumps({"ok": True, "message": "已移除 ocr"}, ensure_ascii=False))
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
+    if args.check:
+        return check_local_environment()
+    if args.install:
+        return install_ocr()
+    if args.remove:
+        return remove_ocr()
     raw_env = dict(os.environ)
     cache_env = clean_git_env(raw_env, strip_config_overrides=False)
     ocr_base_env = clean_git_env(raw_env, strip_config_overrides=True)
@@ -1308,6 +1594,31 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return run(args)
     except Exception as exc:
+        if args.check:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "installed": False,
+                        "tone": "warning",
+                        "status": "ocr 环境检测异常",
+                        "detail": short_err(str(exc)),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 1
+        if args.install or args.remove:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "message": f"操作异常：{short_err(str(exc))}",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 1
         print(
             json.dumps(
                 fallback("unexpected_error", f"ocr 辅助脚本运行异常（{exc}），已退回默认 review 流程"),
