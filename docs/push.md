@@ -190,6 +190,7 @@ Computer → gateway:
 {
   "token": "<APNs device token, hex>",
   "env": "production" | "development",
+  "app": "<the app's bundle id, its APNs topic; optional>",
   "title": "修登录页",
   "body": "需要授权 · aries\nnpm test",
   "category": "PERMISSION" | "FINISHED" | "ATTENTION" | "USAGE",
@@ -216,15 +217,21 @@ the notification's fields (`token` is the push-to-start token for a
 }
 ```
 
+`app` is the bundle id the device registered with: the iPhone app moved
+from `dev.sophon.app` to `dev.aries.app`, and builds of both are out. It
+must be the gateway's topic or one of its others (`APNS_TOPICS`), else the
+push is answered `BadTopic`; without it (an older computer, an older app)
+the push goes to the gateway's own topic.
+
 `type` and `attributes` are a start's (and needed by it), and so is
 `alert` (Apple asks a start to say something); `dismissal` an end's.
 
 Gateway → computer: `{ "type": "pushed", "ref": 7, "ok": true }` or
 `{ ..., "ok": false, "reason": "BadDeviceToken" }` (APNs' reason, or
-`NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`); `{ "type": "pong" }`.
+`NotConfigured`, `BadRequest`, `BadTopic`, `RateLimited`, `Unreachable`); `{ "type": "pong" }`.
 
 The APNs request: `POST https://api.push.apple.com/3/device/<token>`
-(`api.sandbox.push.apple.com` for `development`), `apns-topic: dev.sophon.app`,
+(`api.sandbox.push.apple.com` for `development`), `apns-topic: <app>` (or the gateway's own),
 `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` when given,
 `authorization: bearer <ES256 JWT: iss team id, iat, kid key id>` (kept for
 50 minutes), body:
@@ -237,7 +244,7 @@ The APNs request: `POST https://api.push.apple.com/3/device/<token>`
 
 `interruption-level` is `time-sensitive` for `PERMISSION` only.
 
-A Live Activity's: `apns-topic: dev.sophon.app.push-type.liveactivity`,
+A Live Activity's: `apns-topic: <app>.push-type.liveactivity`,
 `apns-push-type: liveactivity`, `apns-priority: 10` for a start, an end or
 one said aloud and `5` for a mere update (Apple keeps a budget of the
 others), body:
@@ -261,7 +268,8 @@ Limits: a frame is at most 16 KB; a socket sends at most 60 pushes a
 minute; one device token receives at most 30 a minute.
 
 Configuration (environment): `APNS_KEY_FILE` (the `.p8`), `APNS_KEY_ID`,
-`APNS_TEAM_ID`, `APNS_TOPIC` (default `dev.sophon.app`), `RELAY_STATE_DIR`
+`APNS_TEAM_ID`, `APNS_TOPIC` (default `dev.sophon.app`), `APNS_TOPICS` (the
+other bundle ids a push may name, comma separated; default `dev.aries.app`), `RELAY_STATE_DIR`
 (default `/var/lib/aries-relay`: the gateway's own key, `push.key`, made
 on the first start).
 
@@ -269,8 +277,8 @@ on the first start).
 
 Over the bridge (already encrypted), after the device authenticated:
 
-- Device → computer: `{ "type": "aries_push_register", "device": "<its own id>", "token": "<hex>", "env": "production", "lang": "zh", "icon": "synthwave", "hide": false, "events": { "finished": true, "permission": true, "attention": true, "usage": true }, "activity": { "start": "<hex>", "live": "<hex>" } }`
-  (no `events`, an older app: all of them; no `activity`, or empty
+- Device → computer: `{ "type": "aries_push_register", "device": "<its own id>", "token": "<hex>", "env": "production", "app": "dev.aries.app", "lang": "zh", "icon": "synthwave", "hide": false, "events": { "finished": true, "permission": true, "attention": true, "usage": true }, "activity": { "start": "<hex>", "live": "<hex>" } }`
+  (no `app`, an older app: the gateway's own topic; no `events`, an older app: all of them; no `activity`, or empty
   tokens: no Live Activity; `icon`, the Home Screen icon's id, whose
   colours the Live Activity's mark is drawn in: none, the default's)
   (an empty token: it no longer wants any).

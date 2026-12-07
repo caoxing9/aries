@@ -25,6 +25,11 @@ concurrency:
   group: ios-release
   cancel-in-progress: false
 
+env:
+  # The iPhone app's bundle id (app.config.ts's), an App Store Connect app
+  # of its own; Sophon's old one, dev.sophon.app, is no longer built.
+  APP_ID: dev.aries.app
+
 jobs:
   # Whether the phone app changed since the last tag built here (not the
   # last release: one whose build was skipped for a newer one is not on
@@ -68,7 +73,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && secrets.IOS_PROFILE != '' }}
+      HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && (secrets.ASC_KEY_P8 != '' || secrets.IOS_PROFILE != '') }}
       HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
     outputs:
       # The build number, when the build is on TestFlight.
@@ -110,14 +115,14 @@ jobs:
         if: env.HAS_SIGNING == 'true'
         run: scripts/set-version.sh "$GITHUB_REF_NAME"
       # Device build and TestFlight: set IOS_CERT_P12 (base64 .p12),
-      # IOS_CERT_PASSWORD, IOS_PROFILE (base64 .mobileprovision) and, for
-      # the upload, ASC_APP_ID, ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_P8.
+      # IOS_CERT_PASSWORD and ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_P8 (the
+      # profiles, the upload; or IOS_PROFILE, a base64 .mobileprovision of
+      # $APP_ID, for a build without the key).
       - name: Signing identity
         if: env.HAS_SIGNING == 'true'
         env:
           P12: ${{ secrets.IOS_CERT_P12 }}
           P12_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_PROFILE }}
         run: |
           KC="$RUNNER_TEMP/sign.keychain-db"
           security create-keychain -p ci "$KC"
@@ -127,9 +132,27 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
           security set-key-partition-list -S apple-tool:,apple: -k ci "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
           echo "IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)" >> "$GITHUB_ENV"
-      # The Live Activity's extension (dev.sophon.app.LiveActivity) signs
+      # The app's profile, made with the App Store Connect key (which then
+      # needs the Admin or App Manager role): the bundle id registered and
+      # its push notifications turned on when they are not. Without the key,
+      # IOS_PROFILE.
+      - name: App profile
+        if: env.HAS_SIGNING == 'true'
+        env:
+          PROFILE: ${{ secrets.IOS_PROFILE }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          OUT="$RUNNER_TEMP/app.mobileprovision"
+          if [ -n "$ASC_KEY_P8" ]; then
+            SERIAL=$(security find-certificate -c "$IDENTITY" -p "$RUNNER_TEMP/sign.keychain-db" | openssl x509 -noout -serial | cut -d= -f2)
+            node mobile/scripts/asc-profile.mjs "$APP_ID" "Aries" "$SERIAL" "$OUT" PUSH_NOTIFICATIONS
+          else
+            echo "$PROFILE" | base64 --decode > "$OUT"
+          fi
+      # The Live Activity's extension ($APP_ID.LiveActivity) signs
       # with a profile of its own: IOS_WIDGET_PROFILE (base64 .mobileprovision)
       # when set, else made with the App Store Connect key (which then needs
       # the Admin or App Manager role). Neither: the app is built without it.
@@ -147,7 +170,7 @@ jobs:
             echo "$WIDGET_PROFILE" | base64 --decode > "$OUT"
           elif [ -n "$ASC_KEY_P8" ]; then
             SERIAL=$(security find-certificate -c "$IDENTITY" -p "$RUNNER_TEMP/sign.keychain-db" | openssl x509 -noout -serial | cut -d= -f2)
-            node mobile/scripts/asc-profile.mjs dev.sophon.app.LiveActivity "Aries Live Activity" "$SERIAL" "$OUT" \
+            node mobile/scripts/asc-profile.mjs "$APP_ID.LiveActivity" "Aries Live Activity" "$SERIAL" "$OUT" \
               || { echo "::warning::No profile for the Live Activity: the iPhone app is built without it"; rm -f "$OUT"; }
           fi
       # The Expo app (mobile/): its native project from app.config.ts, an
@@ -207,4 +230,4 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           BUILD: ${{ needs.build.outputs.uploaded }}
-        run: node mobile/scripts/asc-quiet-build.mjs dev.sophon.app "$BUILD"
+        run: node mobile/scripts/asc-quiet-build.mjs "$APP_ID" "$BUILD"

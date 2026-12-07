@@ -1,5 +1,8 @@
-// Aries for iPhone and Android. The bundle id is the one the phone app has
-// always had, so an installed one takes this as an update.
+// Aries for iPhone and Android. The iPhone app is `dev.aries.app`, an App
+// Store Connect app of its own: builds with Sophon's old id (`dev.sophon.app`)
+// do not take it as an update, it is installed beside them (the relay pushes
+// to each by the id it registers with, `docs/push.md`). Android keeps the old
+// package, so an installed one still takes this as an update.
 import type { ExpoConfig } from 'expo/config'
 import { type ConfigPlugin, withAndroidManifest } from 'expo/config-plugins'
 
@@ -62,7 +65,7 @@ const config: ExpoConfig = {
   scheme: 'aries',
   userInterfaceStyle: 'automatic',
   ios: {
-    bundleIdentifier: 'dev.sophon.app',
+    bundleIdentifier: 'dev.aries.app',
     // The team that signs it (the release script reads it from the profile).
     appleTeamId: process.env.APPLE_TEAM_ID || undefined,
     // The release's run number (CI), so each upload is a new build.

@@ -39,6 +39,10 @@ const JWT_LIFE: Duration = Duration::from_secs(50 * 60);
 const APNS_PRODUCTION: &str = "https://api.push.apple.com";
 const APNS_DEVELOPMENT: &str = "https://api.sandbox.push.apple.com";
 const DEFAULT_TOPIC: &str = "dev.sophon.app";
+/// The other bundle ids a notification may name (`app`), by default: the
+/// iPhone app moved to `dev.aries.app`, while builds with the old id are
+/// still out.
+const DEFAULT_OTHER_TOPICS: &str = "dev.aries.app";
 pub(crate) const DEFAULT_STATE_DIR: &str = "/var/lib/aries-relay";
 
 // ---------------------------------------------------------------- the URL
@@ -174,6 +178,9 @@ impl Window {
 struct Notification {
     token: String,
     development: bool,
+    /// The bundle id of the app the token is for (its APNs topic); none: the
+    /// gateway's own (`APNS_TOPIC`), as an older app's.
+    app: Option<String>,
     what: What,
 }
 
@@ -249,6 +256,11 @@ impl Activity {
     }
 }
 
+/// What a bundle id can be (it becomes a header).
+fn bundle_id(v: &str) -> bool {
+    (1..=155).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
 impl Notification {
     fn parse(bytes: &[u8]) -> Option<Self> {
         let v: Value = serde_json::from_slice(bytes).ok()?;
@@ -264,8 +276,14 @@ impl Notification {
             "development" => true,
             _ => return None,
         };
+        let app = match v.get("app") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(a)) if a.is_empty() => None,
+            Some(Value::String(a)) if bundle_id(a) => Some(a.clone()),
+            Some(_) => return None,
+        };
         if let Some(activity) = v.get("activity") {
-            return Some(Self { token, development, what: What::Activity(Activity::parse(activity)?) });
+            return Some(Self { token, development, app, what: What::Activity(Activity::parse(activity)?) });
         }
         let data = match v.get("data") {
             None | Some(Value::Null) => None,
@@ -275,6 +293,7 @@ impl Notification {
         Some(Self {
             token,
             development,
+            app,
             what: What::Alert {
                 title: required("title")?,
                 body: required("body")?,
@@ -319,6 +338,8 @@ pub struct Apns {
     key_id: String,
     team_id: String,
     topic: String,
+    /// The other topics a notification may name (`app`).
+    others: Vec<String>,
     production: String,
     development: String,
     client: reqwest::Client,
@@ -351,9 +372,11 @@ impl Apns {
             return None;
         };
         let topic = var("APNS_TOPIC").unwrap_or_else(|| DEFAULT_TOPIC.to_owned());
+        let others = var("APNS_TOPICS").unwrap_or_else(|| DEFAULT_OTHER_TOPICS.to_owned());
         match Self::new(&pem, &key_id, &team_id, &topic, APNS_PRODUCTION, APNS_DEVELOPMENT) {
             Ok(apns) => {
-                log::info!("push gateway: APNs key {key_id} of team {team_id}, topic {topic}");
+                let apns = apns.with_others(&others);
+                log::info!("push gateway: APNs key {key_id} of team {team_id}, topic {topic}, also {}", apns.others.join(", "));
                 Some(apns)
             }
             Err(e) => {
@@ -379,11 +402,28 @@ impl Apns {
             key_id: key_id.to_owned(),
             team_id: team_id.to_owned(),
             topic: topic.to_owned(),
+            others: Vec::new(),
             production: production.trim_end_matches('/').to_owned(),
             development: development.trim_end_matches('/').to_owned(),
             client,
             jwt: Mutex::new(None),
         })
+    }
+
+    /// With the other topics a notification may name: `APNS_TOPICS`, comma
+    /// separated (the team's key signs for each of its apps).
+    fn with_others(mut self, others: &str) -> Self {
+        self.others = others.split(',').map(str::trim).filter(|t| bundle_id(t) && *t != self.topic).map(str::to_owned).collect();
+        self
+    }
+
+    /// The topic of a notification: the app it names when that is one of
+    /// the gateway's, else none; the gateway's own when it names none.
+    fn topic_of(&self, n: &Notification) -> Option<&str> {
+        match n.app.as_deref() {
+            None => Some(&self.topic),
+            Some(app) => std::iter::once(&self.topic).chain(&self.others).find(|t| *t == app).map(String::as_str),
+        }
     }
 
     /// The provider token, made anew when 50 minutes old.
@@ -410,10 +450,11 @@ impl Apns {
     /// Sends one notification; an error is the `reason` of `pushed`.
     async fn send(&self, n: &Notification) -> Result<(), String> {
         let base = if n.development { &self.development } else { &self.production };
+        let Some(app) = self.topic_of(n) else { return Err("BadTopic".to_owned()) };
         // A Live Activity's push goes to the app's topic for them.
         let (topic, kind, priority) = match &n.what {
-            What::Activity(a) => (format!("{}.push-type.liveactivity", self.topic), "liveactivity", a.priority()),
-            What::Alert { .. } => (self.topic.clone(), "alert", "10"),
+            What::Activity(a) => (format!("{app}.push-type.liveactivity"), "liveactivity", a.priority()),
+            What::Alert { .. } => (app.to_owned(), "alert", "10"),
         };
         let mut request = self
             .client

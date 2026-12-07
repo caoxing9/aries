@@ -9,6 +9,26 @@ fn wants(lang: &str) -> Wants {
 }
 
 #[test]
+fn a_push_names_the_app_only_when_the_device_did() {
+    let s = Summary::default();
+    let named = Wants { app: "dev.aries.app".into(), ..wants("en") };
+    let pushes = |w: &Wants| {
+        vec![
+            note_push("m", &note(Kind::Finished, "x"), w),
+            notes_push("m", &[note(Kind::Finished, "x"), note(Kind::Failed, "y")], w).unwrap(),
+            usage_push("m", "Claude · Weekly", 90, None, w),
+            activity_push("m", "cd34", ActivityEvent::Update, &s, w, None, 1000),
+        ]
+    };
+    for p in pushes(&named) {
+        assert_eq!(p["app"], "dev.aries.app");
+    }
+    for p in pushes(&wants("en")) {
+        assert!(p.get("app").is_none());
+    }
+}
+
+#[test]
 fn what_is_sealed_opens_only_with_the_receiver_s_secret() {
     let (secret, public) = keypair();
     let sealed = seal(&public, "你好 hello".as_bytes());
@@ -216,7 +236,7 @@ fn an_action_counts_only_from_a_paired_device_and_while_fresh() {
 fn the_record_keeps_who_wants_notifications_and_the_gateway_s_first_key() {
     let mut r = Record { id: "mac1".into(), ..Default::default() };
     let activity = ActivityTokens { start: "aa11".into(), live: "bb22".into() };
-    let w = Wants { token: "ab".into(), env: "development".into(), lang: "zh".into(), icon: "synthwave".into(), hide: true, pairing: "tok".into(), space: Some("/s/lin".into()), events: Events { finished: false, ..Events::default() }, activity };
+    let w = Wants { token: "ab".into(), env: "development".into(), app: "dev.aries.app".into(), lang: "zh".into(), icon: "synthwave".into(), hide: true, pairing: "tok".into(), space: Some("/s/lin".into()), events: Events { finished: false, ..Events::default() }, activity };
     assert!(r.register("dev1", w.clone()));
     assert!(!r.register("dev1", w.clone()));
     assert_eq!(Record::from_json(&r.to_json()), r);

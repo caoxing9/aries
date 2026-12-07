@@ -251,6 +251,8 @@ export async function register(): Promise<void> {
         device,
         token,
         env,
+        // The bundle id, the topic its pushes go to: the app moved from dev.sophon.app to dev.aries.app.
+        app: Application.applicationId ?? '',
         lang: isZh() ? 'zh' : 'en',
         // The Home Screen icon: the Live Activity's mark is drawn in its colours.
         icon: useAppIcon.getState().id,

@@ -329,6 +329,38 @@ async fn a_sealed_push_becomes_the_apns_request() {
 }
 
 #[tokio::test]
+async fn a_push_goes_to_the_topic_of_the_app_it_names() {
+    let mock = Mock::start().await;
+    let (apns, _) = test_apns(&mock.base, &mock.base);
+    let addr = gateway_with(Some(apns.with_others(" dev.aries.other , bad id"))).await;
+    let (mut ws, key) = computer(&addr).await;
+
+    // Another of the gateway's apps: its topic, and its Live Activity's.
+    let mut other = notification(TOKEN, "FINISHED");
+    other["app"] = json!("dev.aries.other");
+    push(&mut ws, &key, 1, &other).await;
+    assert_eq!(next_json(&mut ws).await["ok"], true);
+    assert_eq!(mock.seen().last().unwrap().headers["apns-topic"], "dev.aries.other");
+    let update = json!({ "token": TOKEN, "env": "production", "app": "dev.aries.other",
+        "activity": { "event": "update", "state": { "waiting": 0, "running": 1, "done": 0, "rows": [] } } });
+    push(&mut ws, &key, 2, &update).await;
+    assert_eq!(next_json(&mut ws).await["ok"], true);
+    assert_eq!(mock.seen().last().unwrap().headers["apns-topic"], "dev.aries.other.push-type.liveactivity");
+
+    // The gateway's own, named or not.
+    other["app"] = json!("dev.aries.test");
+    push(&mut ws, &key, 3, &other).await;
+    assert_eq!(next_json(&mut ws).await["ok"], true);
+    assert_eq!(mock.seen().last().unwrap().headers["apns-topic"], "dev.aries.test");
+
+    // An app that is not one of the gateway's: refused, nothing sent.
+    other["app"] = json!("com.example.app");
+    push(&mut ws, &key, 4, &other).await;
+    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "BadTopic" }));
+    assert_eq!(mock.seen().len(), 3);
+}
+
+#[tokio::test]
 async fn a_live_activity_s_push_goes_to_its_own_topic() {
     let mock = Mock::start().await;
     let (apns, _) = test_apns(&mock.base, &mock.base);

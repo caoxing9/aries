@@ -231,8 +231,8 @@ release has:
 | `Aries-<v>-mac-{arm64,x64}.zip`, `aries-mac.yml` | The Mac app updating itself |
 | `latest-mac.yml` | Macs with the old bundle id moving to the new one |
 
-With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
-`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `.ipa`
+With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `ASC_ISSUER_ID`, `ASC_KEY_ID`,
+`ASC_KEY_P8`; the key makes the provisioning profiles), it also builds the phone app's (`dev.aries.app`) signed `.ipa`
 ([`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)) and uploads it to TestFlight, then hands the build to
 the internal testers itself, with TestFlight's email and notification off
 ([`mobile/scripts/asc-testflight.mjs`](mobile/scripts/asc-testflight.mjs)): keep "automatic distribution" off for the

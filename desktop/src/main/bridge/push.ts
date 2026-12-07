@@ -43,6 +43,8 @@ export function activityFrom(v: unknown): ActivityTokens {
 export interface Wants {
   token: string
   env: string
+  /** The app's bundle id (its APNs topic); empty: an older app's, the gateway's own. */
+  app: string
   lang: string
   /** Its Home Screen icon (`@aries/core/appIcons`' id): its Live Activity is drawn in its colours; empty: an older app's. */
   icon: string
@@ -61,6 +63,7 @@ function wantsFrom(d: unknown): Wants {
   return {
     token: s('token'),
     env: s('env'),
+    app: s('app'),
     lang: s('lang'),
     icon: s('icon'),
     hide: typeof o.hide === 'boolean' ? o.hide : false,
@@ -74,6 +77,7 @@ function wantsFrom(d: unknown): Wants {
 const wantsJson = (w: Wants) => ({
   token: w.token,
   env: w.env,
+  app: w.app,
   lang: w.lang,
   icon: w.icon,
   hide: w.hide,
