@@ -191,7 +191,8 @@ release has:
 | `Aries-<v>-macos-{aarch64,x86_64}.dmg` | Installing by hand |
 | `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | The installer |
 | `Aries-macos-{aarch64,x86_64}.tar.gz` | The same archives, for the Homebrew cask |
-| `Aries-<v>-mac-{arm64,x64}.zip`, `latest-mac.yml` | The Mac app updating itself |
+| `Aries-<v>-mac-{arm64,x64}.zip`, `aries-mac.yml` | The Mac app updating itself |
+| `latest-mac.yml` | Macs with the old bundle id moving to the new one |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `.ipa`

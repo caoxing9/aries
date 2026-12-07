@@ -172,7 +172,8 @@ Auto release → Run workflow。
 | `Aries-<v>-macos-{aarch64,x86_64}.dmg` | 手动安装 |
 | `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | 安装脚本 |
 | `Aries-macos-{aarch64,x86_64}.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
-| `Aries-<v>-mac-{arm64,x64}.zip`、`latest-mac.yml` | Mac 应用自动更新 |
+| `Aries-<v>-mac-{arm64,x64}.zip`、`aries-mac.yml` | Mac 应用自动更新 |
+| `latest-mac.yml` | 旧 bundle id 的 Mac 应用迁移到新 id |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`IOS_PROFILE`、`ASC_APP_ID`、`ASC_ISSUER_ID`、
 `ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建手机应用的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight，然后由 CI 自己把构建发给内部测试员，并关掉 TestFlight 的邮件和通知（[`mobile/scripts/asc-testflight.mjs`](mobile/scripts/asc-testflight.mjs)）：App Store Connect 里内部测试组的「自动分发」要保持关闭，否则 TestFlight 会抢先把每个构建通知出去。Android 的 APK 手动构建：Actions → Android → Run workflow。

@@ -31,8 +31,8 @@ if [ -n "${ARIES_VERSION:-}" ]; then
   BASE="https://github.com/$REPO/releases/download/v$VERSION"
 else
   BASE="https://github.com/$REPO/releases/latest/download"
-  VERSION="$(curl -fsSL "$BASE/latest-mac.yml" | sed -n 's/^version:[[:space:]]*//p' | head -n 1)"
-  [ -n "$VERSION" ] || fail "cannot read the latest version from $BASE/latest-mac.yml"
+  VERSION="$(curl -fsSL "$BASE/aries-mac.yml" | sed -n 's/^version:[[:space:]]*//p' | head -n 1)"
+  [ -n "$VERSION" ] || fail "cannot read the latest version from $BASE/aries-mac.yml"
 fi
 
 ARCHIVE="$APP-$VERSION-macos-$ARCH.tar.gz"
