@@ -4,7 +4,6 @@
 // conversations' header.
 
 import { router, Stack } from 'expo-router'
-import { useState } from 'react'
 import { Platform, Pressable, View } from 'react-native'
 import { HostChip } from '@/components/HostChip'
 import { hostFirst } from '@/components/TabStack'
@@ -16,7 +15,6 @@ import { newInProject, openWorkspace } from '@/features/projects/store'
 
 export default function Projects() {
   useZh()
-  const [query, setQuery] = useState('')
   const pull = usePullToSearch('projects')
   return (
     // The list the screen's first view (no view around it): UIKit follows its scrolling and keeps the search
@@ -36,19 +34,12 @@ export default function Projects() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
-          // iOS: none taking room under the title; a pull on the list opens the search over it. Android: in the bar.
-          headerSearchBarOptions:
-            Platform.OS === 'ios'
-              ? undefined
-              : {
-                  placeholder: t('Search projects'),
-                  onChangeText: (e) => setQuery(e.nativeEvent.text),
-                  onCancelButtonPress: () => setQuery(''),
-                },
+          // No search field taking room under the title: on iOS a pull on the list opens the search over it, on
+          // Android (whose lists do not pull past their top) the magnifier in the bar opens the same one.
         }}
       />
       <ProjectList
-        query={query}
+        query=""
         underBar
         conversations
         scroll={pull}
@@ -63,6 +54,14 @@ function AndroidActions() {
   return (
     <View className="flex-row items-center gap-2">
       <HostChip />
+      <Pressable
+        onPress={() => router.push({ pathname: '/projects/search', params: { scope: 'projects' } })}
+        accessibilityRole="button"
+        accessibilityLabel={t('Search projects')}
+        className="size-9 items-center justify-center rounded-full bg-secondary active:opacity-60"
+      >
+        <Icon sf="magnifyingglass" md="search" size={18} />
+      </Pressable>
       <Pressable
         onPress={() => router.push('/add-project')}
         accessibilityRole="button"

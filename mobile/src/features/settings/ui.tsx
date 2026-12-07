@@ -5,7 +5,7 @@
 
 import { MenuView } from '@react-native-menu/menu'
 import { Children, Fragment, isValidElement, type ReactNode } from 'react'
-import { Pressable, Switch, Text, View } from 'react-native'
+import { Platform, Pressable, Switch, Text, View } from 'react-native'
 import { useCSSVariable } from 'uniwind'
 import { Icon, type IconProps } from '@/components/Icon'
 
@@ -91,6 +91,8 @@ export function SwitchRow({
         onValueChange={onChange}
         disabled={disabled}
         trackColor={{ true: typeof primary === 'string' ? primary : undefined }}
+        // Android tints an on switch's thumb with the theme's accent, not the track's colour: white on it instead.
+        thumbColor={Platform.OS === 'android' && value ? '#ffffff' : undefined}
         accessibilityLabel={title}
       />
     </Row>
@@ -123,6 +125,39 @@ export function ChoiceRow<T extends string>({
   onChange: (id: T) => void
 }) {
   const current = choices.find((c) => c.id === value)
+  const actions = choices.map((c) => ({
+    id: c.id,
+    title: c.label,
+    subtitle: c.subtitle,
+    state: c.id === value ? ('on' as const) : ('off' as const),
+  }))
+  const pick = (id: string) => {
+    const picked = choices.find((c) => c.id === id)
+    if (picked) onChange(picked.id)
+  }
+  const shown = (
+    <View
+      className="max-w-[160px] flex-row items-center gap-1 py-1"
+      accessibilityRole="button"
+      accessibilityLabel={`${title}: ${current?.label ?? ''}`}
+    >
+      <Text className="shrink text-base text-muted-foreground" numberOfLines={1}>
+        {current?.label ?? ''}
+      </Text>
+      <Icon sf="chevron.up.chevron.down" md="unfold-more" size={13} color="muted-foreground" />
+    </View>
+  )
+  // Android: the menu wraps the whole row. Its native view takes touches only inside its own bounds (the hit
+  // slop iOS's relies on goes through a parent view, which a flattened row may not have), so past the value
+  // most of the row would do nothing. Anchored right, its popup still hangs from the value.
+  if (Platform.OS === 'android')
+    return (
+      <MenuView isAnchoredToRight actions={actions} onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}>
+        <Row title={title} hint={hint}>
+          {shown}
+        </Row>
+      </MenuView>
+    )
   return (
     <Row title={title} hint={hint}>
       <MenuView
@@ -130,27 +165,10 @@ export function ChoiceRow<T extends string>({
         preferredMenuElementOrder="fixed"
         // The row's whole width, its height: the value is where the menu shows, not all it takes to open it.
         hitSlop={{ top: 20, bottom: 20, left: 600, right: 16 }}
-        actions={choices.map((c) => ({
-          id: c.id,
-          title: c.label,
-          subtitle: c.subtitle,
-          state: c.id === value ? 'on' : 'off',
-        }))}
-        onPressAction={({ nativeEvent }) => {
-          const picked = choices.find((c) => c.id === nativeEvent.event)
-          if (picked) onChange(picked.id)
-        }}
+        actions={actions}
+        onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
       >
-        <View
-          className="max-w-[160px] flex-row items-center gap-1 py-1"
-          accessibilityRole="button"
-          accessibilityLabel={`${title}: ${current?.label ?? ''}`}
-        >
-          <Text className="shrink text-base text-muted-foreground" numberOfLines={1}>
-            {current?.label ?? ''}
-          </Text>
-          <Icon sf="chevron.up.chevron.down" md="unfold-more" size={13} color="muted-foreground" />
-        </View>
+        {shown}
       </MenuView>
     </Row>
   )

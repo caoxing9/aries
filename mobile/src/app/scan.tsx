@@ -3,8 +3,8 @@
 
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { router } from 'expo-router'
-import { useRef, useState } from 'react'
-import { Linking, Pressable, Text, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { AppState, Linking, Platform, Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { parsePairingLink } from '@aries/bridge/links'
 import { Icon } from '@/components/Icon'
@@ -15,7 +15,16 @@ import { notify } from '@/lib/notice'
 export default function Scan() {
   useZh()
   const insets = useSafeAreaInsets()
-  const [permission, ask] = useCameraPermissions()
+  const [permission, ask, check] = useCameraPermissions()
+  // Back from the system's settings with the camera allowed: asked again, so the camera shows. iOS restarts the
+  // app when a permission changes there; Android keeps it running, and the screen said no until it was reopened.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check()
+    })
+    return () => sub.remove()
+  }, [check])
   const [wrong, setWrong] = useState(false)
   const done = useRef(false)
   const onScan = (value: string) => {

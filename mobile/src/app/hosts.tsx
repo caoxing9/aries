@@ -2,14 +2,14 @@
 // pairing another, renaming this one, forgetting it.
 
 import { router } from 'expo-router'
-import { Alert, Platform, View } from 'react-native'
+import { Alert, View } from 'react-native'
 import { Icon } from '@/components/Icon'
 import { Latency } from '@/components/LinkDot'
+import { useNamePrompt } from '@/features/settings/prompt'
 import { Row, Section } from '@/features/settings/ui'
 import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
-import { notify } from '@/lib/notice'
 import { forgetPushes } from '@/lib/push'
 
 const COMPUTER = { sf: 'desktopcomputer', md: 'computer' } as const
@@ -22,11 +22,10 @@ export default function Hosts() {
   const host = currentHost()
   // How the one in use is reached, under its name (not a caption over the list that repeats it).
   const how = link.label
+  const prompt = useNamePrompt()
   const rename = () => {
     if (!host) return
-    if (Platform.OS === 'ios')
-      Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
-    else notify('Renaming is not available on Android yet')
+    prompt.ask({ title: t('Rename this computer'), value: host.name, onSave: (name) => renameHost(host.id, name) })
   }
   const forget = () => {
     if (!host) return
@@ -78,6 +77,8 @@ export default function Hosts() {
         {host && <Row title={t('Rename this computer')} icon={{ sf: 'pencil', md: 'edit' }} onPress={rename} />}
         {host && <Row danger title={t('Forget this computer')} icon={{ sf: 'trash', md: 'delete' }} onPress={forget} />}
       </Section>
+      {/* Outside the cards: a section draws a hairline before each element it is given. */}
+      {prompt.dialog}
     </View>
   )
 }

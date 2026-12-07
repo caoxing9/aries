@@ -8,7 +8,7 @@ import * as Haptics from 'expo-haptics'
 import { Image } from 'expo-image'
 import { Stack, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/text'
 import { Latency, LinkDot } from '@/components/LinkDot'
 import { withHostChip } from '@/components/TabStack'
@@ -29,6 +29,7 @@ import {
   setToolDisplay,
   useSettings,
 } from '@/features/settings/store'
+import { useNamePrompt } from '@/features/settings/prompt'
 import { ChoiceRow, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
 import {
   APP_ICONS,
@@ -319,35 +320,36 @@ function ComputerSection() {
   useHosts((s) => s.hosts)
   useHosts((s) => s.current)
   const host = currentHost()
+  const prompt = useNamePrompt()
   if (!host) return null
   const how = link.detail ? `${link.label} · ${link.detail}` : link.label
-  const rename = () => {
-    if (Platform.OS === 'ios')
-      Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
-    else notify('Renaming is not available on Android yet')
-  }
+  const rename = () =>
+    prompt.ask({ title: t('Rename this computer'), value: host.name, onSave: (name) => renameHost(host.id, name) })
   const forget = () =>
     Alert.alert(tf('Forget {}?', host.name), t('Pair it again to use it from this phone.'), [
       { text: t('Cancel'), style: 'cancel' },
       { text: t('Forget'), style: 'destructive', onPress: () => removeHost(host.id) },
     ])
   return (
-    <Section title={t('Computer')}>
-      <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
-        {link.latencyMs !== undefined ? <Latency ms={link.latencyMs} /> : <LinkDot link={link} />}
-      </Row>
-      <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
-        <Text selectable className="font-mono text-sm text-muted-foreground">
-          {conn.status === 'open' && conn.version ? conn.version : '—'}
-        </Text>
-      </Row>
-      <Row title={t('Name')} hint={host.name}>
-        <RowButton label={t('Rename')} onPress={rename} />
-      </Row>
-      <Row title={t('Forget this computer')} hint={t('Pair it again from its QR code')}>
-        <RowButton label={t('Forget')} danger onPress={forget} />
-      </Row>
-    </Section>
+    <>
+      <Section title={t('Computer')}>
+        <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
+          {link.latencyMs !== undefined ? <Latency ms={link.latencyMs} /> : <LinkDot link={link} />}
+        </Row>
+        <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
+          <Text selectable className="font-mono text-sm text-muted-foreground">
+            {conn.status === 'open' && conn.version ? conn.version : '—'}
+          </Text>
+        </Row>
+        <Row title={t('Name')} hint={host.name}>
+          <RowButton label={t('Rename')} onPress={rename} />
+        </Row>
+        <Row title={t('Forget this computer')} hint={t('Pair it again from its QR code')}>
+          <RowButton label={t('Forget')} danger onPress={forget} />
+        </Row>
+      </Section>
+      {prompt.dialog}
+    </>
   )
 }
 
