@@ -14,6 +14,7 @@ const NAMES = [
   'muted-foreground',
   'faint',
   'border',
+  'accent',
   'primary',
   'warning',
   'destructive',

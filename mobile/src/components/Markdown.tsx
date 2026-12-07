@@ -5,13 +5,16 @@
 import { router } from 'expo-router'
 import * as WebBrowser from 'expo-web-browser'
 import { memo, useCallback, useMemo } from 'react'
+import { Platform } from 'react-native'
 import { EnrichedMarkdownText, type MarkdownStyle, type TextContextMenuItem } from 'react-native-enriched-markdown'
 import { useCSSVariable, useUniwind } from 'uniwind'
 import { parsePullRequestUrl, shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { useTextScale } from '@/features/settings/store'
 import { t } from '@/lib/i18n'
 
-const MONO = 'Menlo'
+// Code's face: iOS's Menlo; Android has no font of that name (it would fall back to the body's sans), its
+// system monospace instead.
+const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
 // A bare URL right after Chinese punctuation (`PR：https://…`, `（https://…`): Markdown links one only after a
 // space or `([{`, so the text's own are found too. ASCII only (it ends where Chinese starts), and not ending in

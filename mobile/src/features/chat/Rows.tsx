@@ -38,10 +38,13 @@ import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import {
   chatTime,
+  CONTEXT_MARK,
   type Note,
   type QuotedContext,
+  referredNames,
   retryWords,
   secondsSince,
+  splitConversationMentions,
   splitNotes,
   splitQuotes,
   tookLabel,
@@ -118,14 +121,27 @@ export function choose(
     )
     return
   }
-  Alert.alert(title ?? '', undefined, [
-    ...options.map((o) => ({
-      text: o.label,
-      style: o.destructive ? ('destructive' as const) : ('default' as const),
-      onPress: o.run,
-    })),
-    { text: t('Cancel'), style: 'cancel' as const },
-  ])
+  chooseOnAndroid(title, options)
+}
+
+/**
+ * Android's alert holds three buttons and drops the others without a word: two options a page, the third
+ * button More (the next page) or, on the last, Cancel. Tapping outside puts it away as Cancel would.
+ */
+function chooseOnAndroid(title: string | undefined, options: { label: string; run: () => void }[]): void {
+  const last = options.length <= 2
+  const page = last ? options : options.slice(0, 2)
+  Alert.alert(
+    title ?? '',
+    undefined,
+    [
+      ...page.map((o) => ({ text: o.label, onPress: o.run })),
+      last
+        ? { text: t('Cancel'), style: 'cancel' as const }
+        : { text: t('More'), onPress: () => chooseOnAndroid(title, options.slice(2)) },
+    ],
+    { cancelable: true },
+  )
 }
 
 const REWIND_LABELS: Record<RewindMode, string> = {
@@ -482,7 +498,12 @@ function UserBubble({
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
   const [shown, setShown] = useState<string | null>(null)
   const [notes, afterNotes] = splitNotes(item.text)
-  const [quotes, plainText] = splitQuotes(afterNotes)
+  const [quotes, afterQuotes] = splitQuotes(afterNotes)
+  // Another conversation's words, sent after the message for the agent to read, are not shown: its name stands in
+  // the message as a chip.
+  const contextAt = afterQuotes.indexOf(CONTEXT_MARK)
+  const plainText = contextAt >= 0 ? afterQuotes.slice(0, contextAt).trimEnd() : afterQuotes
+  const referred = referredNames(afterQuotes)
   // Pictures alone: their names were sent as the words, the pictures say it.
   const words = pictures.length && onlyPictureNames(plainText, item.images ?? []) ? '' : plainText
   // The pictures and files its words name stand in them as chips, as the composer had them; the pictures it does
@@ -566,7 +587,17 @@ function UserBubble({
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      part.text
+                      splitConversationMentions(part.text, referred).map((c, k, pieces) => {
+                        if ('text' in c) return c.text
+                        // As an attachment's chip: a zero-width space before one opening a line carries its height.
+                        const prev = k > 0 ? pieces[k - 1] : j > 0 ? undefined : parts[i - 1]
+                        const opens =
+                          (k === 0 && j === 0 && !prev) || (!!prev && 'text' in prev && prev.text.endsWith('\n'))
+                        return [
+                          opens ? '\u200B' : null,
+                          <SentConversationChip key={`${i}-${j}-${k}`} name={c.conversation} scale={scale} />,
+                        ]
+                      })
                     ) : (
                       <Text
                         key={`${i}-${j}`}
@@ -611,6 +642,49 @@ function UserBubble({
         </MenuView>
       )}
     </View>
+  )
+}
+
+/**
+ * Another conversation a sent message refers to, as the Mac's bubble shows it: a chip with its name; pressed, that
+ * conversation (the latest by that name, while it is here).
+ */
+function SentConversationChip({ name, scale }: { name: string; scale: number }) {
+  const agentId = useApp((s) => {
+    let best: Agent | undefined
+    for (const a of Object.values(s.agents)) {
+      if (a.title === name && (!best || a.updatedAt > best.updatedAt)) best = a
+    }
+    return best?.id
+  })
+  const chip = (
+    <View
+      className="flex-row items-center rounded-md border border-foreground/15 bg-foreground/[0.06]"
+      style={{
+        height: 20 * scale,
+        gap: 4,
+        paddingLeft: 5,
+        paddingRight: 7,
+        marginHorizontal: 1,
+        maxWidth: 240 * scale,
+        transform: [{ translateY: 4 * scale }],
+      }}
+    >
+      <Icon sf="bubble.left.and.bubble.right" md="forum" size={11 * scale} color="muted-foreground" />
+      <Text className="shrink font-medium text-foreground" style={{ fontSize: 12.5 * scale }} numberOfLines={1}>
+        {name}
+      </Text>
+    </View>
+  )
+  if (!agentId) return chip
+  return (
+    <Pressable
+      onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId } })}
+      accessibilityRole="link"
+      accessibilityLabel={name}
+    >
+      {chip}
+    </Pressable>
   )
 }
 

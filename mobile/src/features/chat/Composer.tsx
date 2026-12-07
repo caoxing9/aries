@@ -53,6 +53,8 @@ import { newConversationPlace } from '@/features/projects/newPlace'
 import { dispatchMentionedModels } from '@/features/orchestration/store'
 
 const NO_LIST: never[] = []
+/** Android's round ripple under a small icon button (these have no pressed look of their own; iOS ignores it). */
+const ICON_RIPPLE = { borderless: true, radius: 16 } as const
 
 /**
  * Pictures from the library or the camera, as the service takes them (base64);
@@ -158,6 +160,7 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
           <Pressable
             onPress={() => removeAttachment(chatKey, a.id)}
             hitSlop={8}
+            android_ripple={ICON_RIPPLE}
             className="size-6 items-center justify-center"
           >
             <Icon sf="xmark.circle.fill" md="cancel" size={16} color="faint" />
@@ -188,16 +191,23 @@ function Queue({ agent }: { agent: Agent }) {
           <QueuedLine item={q} onOpen={setShown} />
           <Pressable
             hitSlop={6}
+            android_ripple={ICON_RIPPLE}
             onPress={() => editQueued(agent.id, q.id)}
             className="size-8 items-center justify-center"
           >
             <Icon sf="pencil" md="edit" size={14} color="muted-foreground" />
           </Pressable>
-          <Pressable hitSlop={6} onPress={() => steerNow(agent, q.id)} className="size-8 items-center justify-center">
+          <Pressable
+            hitSlop={6}
+            android_ripple={ICON_RIPPLE}
+            onPress={() => steerNow(agent, q.id)}
+            className="size-8 items-center justify-center"
+          >
             <Icon sf="arrow.up" md="arrow-upward" size={14} color="muted-foreground" />
           </Pressable>
           <Pressable
             hitSlop={6}
+            android_ripple={ICON_RIPPLE}
             onPress={() => removeFromQueue(agent.id, q.id)}
             className="size-8 items-center justify-center"
           >

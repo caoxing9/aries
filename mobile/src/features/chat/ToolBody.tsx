@@ -28,6 +28,8 @@ function Panel({ title, copy, children }: { title: string; copy?: string; childr
         {copy !== undefined && (
           <Pressable
             hitSlop={6}
+            // Android's ripple, the button having no pressed look of its own (iOS ignores it).
+            android_ripple={{ borderless: true, radius: 14 }}
             onPress={() => void Clipboard.setStringAsync(copy).then(() => notify('Copied'))}
             className="size-7 items-center justify-center"
           >

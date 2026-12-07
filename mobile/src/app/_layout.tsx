@@ -7,9 +7,12 @@ import 'react-native-get-random-values'
 import '../../global.css'
 
 import { Stack, ThemeProvider } from 'expo-router'
+import { NamePromptHost } from '@/components/NamePrompt'
 import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
+import * as SystemUI from 'expo-system-ui'
 import { useEffect } from 'react'
+import { Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { NoticeView } from '@/components/NoticeView'
@@ -31,6 +34,12 @@ setLang('auto')
 let started = false
 
 export const unstable_settings = { anchor: '(tabs)' }
+
+/** A bar's title: iOS's 17 pt semibold; Android's top app bar has it larger and medium (Material's title). */
+const TITLE =
+  Platform.OS === 'ios'
+    ? ({ fontSize: 17, fontWeight: '600' } as const)
+    : ({ fontSize: 20, fontWeight: '500' } as const)
 
 /** The screens drawn on a grouped list's backdrop: their header in the same colour, no band between. */
 const GROUPED = new Set([
@@ -64,6 +73,11 @@ export default function RootLayout() {
     })
   }, [])
   const theme = useNavigationTheme()
+  // Android's window shows through while a screen slides in or the keyboard opens: in the app's own
+  // background, not the system's white (or black) behind a theme that differs from it.
+  useEffect(() => {
+    if (Platform.OS === 'android') void SystemUI.setBackgroundColorAsync(theme.colors.background).catch(() => {})
+  }, [theme.colors.background])
   if (!ready) return null
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -76,6 +90,7 @@ export default function RootLayout() {
           </ThemeProvider>
           <NoticeView />
           <BoardPreviewModal />
+          <NamePromptHost />
           {/* The app's look, not the device's: a light theme on a phone in dark mode wants dark text up there. */}
           <StatusBar style={theme.dark ? 'light' : 'dark'} />
         </KeyboardProvider>
@@ -109,7 +124,7 @@ function Screens() {
           headerBackButtonDisplayMode: 'minimal',
           headerShadowVisible: false,
           headerTintColor: c.primary,
-          headerTitleStyle: { color: c.foreground, fontSize: 17, fontWeight: '600' },
+          headerTitleStyle: { color: c.foreground, ...TITLE },
           headerStyle: { backgroundColor: bg },
           contentStyle: { backgroundColor: bg },
           // The status bar is each screen's on iOS (view-controller based): dark text on the light theme.
