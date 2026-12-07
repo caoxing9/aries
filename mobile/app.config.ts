@@ -1,8 +1,7 @@
-// Aries for iPhone and Android. The iPhone app is `dev.aries.app`, an App
-// Store Connect app of its own: builds with Sophon's old id (`dev.sophon.app`)
-// do not take it as an update, it is installed beside them (the relay pushes
-// to each by the id it registers with, `docs/push.md`). Android keeps the old
-// package, so an installed one still takes this as an update.
+// Aries for iPhone and Android, both `dev.aries.app` (an App Store Connect
+// app of its own on iPhone). Builds with Sophon's old id (`dev.sophon.app`)
+// do not take it as an update: it is installed beside them (the relay pushes
+// to each iPhone by the id it registers with, `docs/push.md`).
 import type { ExpoConfig } from 'expo/config'
 import { type ConfigPlugin, withAndroidManifest } from 'expo/config-plugins'
 
@@ -99,7 +98,7 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    package: 'dev.sophon.app',
+    package: 'dev.aries.app',
     versionCode: Number(process.env.BUILD_NUMBER ?? 1),
     // The magic circle alone over the dark it is drawn on (the launcher masks the shape).
     adaptiveIcon: { backgroundColor: '#090C1F', foregroundImage: './assets/adaptive-icon.png' },
