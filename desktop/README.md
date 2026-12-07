@@ -198,8 +198,8 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish n
 node e2e/packaged.mjs      # opens it on a throwaway home: it must run the service it carries
 ```
 
-Its bundle id is the one the app has always had (`dev.sophon.app`), so an
-installed one takes it as an update. Its own data folder is
+Its bundle id is `dev.aries.app`. One with Sophon's `dev.sophon.app` (0.2.183
+and before) does not update itself to it: it is installed again by hand once. Its own data folder is
 `~/Library/Application Support/dev.aries.desktop`; it shares `~/.aries`
 with the service. An app from before the name moved its data, and itself
 (`Sophon.app` → `Aries.app`), the first time it opened (`src/main/migrate.ts`).

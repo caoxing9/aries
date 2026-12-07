@@ -1,5 +1,7 @@
-// Aries for iPhone and Android. The bundle id is the one the phone app has
-// always had, so an installed one takes this as an update.
+// Aries for iPhone and Android: `dev.aries.app` on both. Sophon's
+// `dev.sophon.app` is left behind (a new app at Apple, a new package on
+// Android): an installed one is not updated by this one but installed beside
+// it, and pairs with the computer again.
 import type { ExpoConfig } from 'expo/config'
 
 import pkg from './package.json'
@@ -51,7 +53,7 @@ const config: ExpoConfig = {
   scheme: 'aries',
   userInterfaceStyle: 'automatic',
   ios: {
-    bundleIdentifier: 'dev.sophon.app',
+    bundleIdentifier: 'dev.aries.app',
     // The team that signs it (the release script reads it from the profile).
     appleTeamId: process.env.APPLE_TEAM_ID || undefined,
     // The release's run number (CI), so each upload is a new build.
@@ -85,7 +87,7 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    package: 'dev.sophon.app',
+    package: 'dev.aries.app',
     versionCode: Number(process.env.BUILD_NUMBER ?? 1),
     // The magic circle alone over the dark it is drawn on (the launcher masks the shape).
     adaptiveIcon: { backgroundColor: '#090C1F', foregroundImage: './assets/adaptive-icon.png' },

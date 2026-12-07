@@ -119,7 +119,7 @@ jobs:
         run: |
           check() {
             APP="$1/Aries.app"
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.aries.app
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
             test -x "$APP/Contents/MacOS/Aries"
             test "$(lipo -archs "$APP/Contents/MacOS/Aries")" = "$2"

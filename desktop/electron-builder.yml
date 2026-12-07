@@ -1,12 +1,13 @@
 # Packaging the desktop app (electron-builder): `npm run dist`; a release
 # is `.github/workflows/release.yml`.
 #
-# This is Aries for the Mac. The bundle id is the one the app has always
-# had, so an installed one updates itself to this one (electron-updater
-# checks the id and the signing team, not the bundle's name).
+# This is Aries for the Mac, `dev.aries.app`. Sophon's `dev.sophon.app` is
+# left behind: an app with that id does not update itself to this one
+# (electron-updater checks the id and the signing team, not the bundle's
+# name), so it is installed again by hand once (Homebrew, install.sh).
 # Its own data folder is `~/Library/Application Support/dev.aries.desktop`;
 # what it shares with the service is `~/.aries`.
-appId: dev.sophon.app
+appId: dev.aries.app
 # Aries.app, Contents/MacOS/Aries and the release files' names. The bundle's
 # name and display name are localized too (see extendInfo), so Finder, the
 # Dock and Launchpad say Aries in every language.
