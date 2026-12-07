@@ -6,7 +6,7 @@
 
 import { router, usePathname } from 'expo-router'
 import { useState } from 'react'
-import { Pressable, Text, TextInput, View } from 'react-native'
+import { Platform, Pressable, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { SFSymbol } from 'expo-symbols'
 import { HostChip } from '@/components/HostChip'
@@ -65,9 +65,22 @@ export function Sidebar() {
           clearButtonMode="while-editing"
           returnKeyType="search"
           autoCorrect={false}
-          className="flex-1 text-[16px] text-foreground"
+          // Android pads a field top and bottom of its own, which cut the words off in the 36pt here.
+          className={`flex-1 text-[16px] text-foreground ${Platform.OS === 'android' ? 'py-0' : ''}`}
           accessibilityLabel={t('Search')}
         />
+        {/* Android has no clear button of the field's own (clearButtonMode is iOS's): one drawn here. */}
+        {Platform.OS === 'android' && !!query && (
+          <Pressable
+            onPress={() => setQuery('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t('Clear')}
+            className="active:opacity-60"
+          >
+            <Icon sf="xmark.circle.fill" md="cancel" size={15} color="muted-foreground" />
+          </Pressable>
+        )}
       </View>
       <ChatList
         query={query}

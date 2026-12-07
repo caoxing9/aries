@@ -8,7 +8,7 @@ import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router, useLocalSearchParams } from 'expo-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Linking, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useCSSVariable } from 'uniwind'
@@ -129,8 +129,11 @@ export default function Feedback() {
             : t('It could not be sent now: try again, or open it in GitHub')
       : null
 
-  const area = (value: string, set: (v: string) => void, placeholder: string, height: number) => (
+  // The title's Next key goes on to the first field under it ("what happened").
+  const firstArea = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const area = (value: string, set: (v: string) => void, placeholder: string, height: number, first = false) => (
     <TextInput
+      ref={first ? firstArea : undefined}
       value={value}
       onChangeText={set}
       placeholder={placeholder}
@@ -144,13 +147,13 @@ export default function Feedback() {
   const fields =
     kind === 'bug'
       ? [
-          area(what, setWhat, t('What happened'), 96),
+          area(what, setWhat, t('What happened'), 96, true),
           area(steps, setSteps, t('Steps to make it happen again'), 72),
           area(expected, setExpected, t('What you expected'), 56),
         ]
       : kind === 'feature'
-        ? [area(what, setWhat, t('What it would do'), 96), area(steps, setSteps, t('Why you want it'), 72)]
-        : [area(what, setWhat, t('Your question'), 140)]
+        ? [area(what, setWhat, t('What it would do'), 96, true), area(steps, setSteps, t('Why you want it'), 72)]
+        : [area(what, setWhat, t('Your question'), 140, true)]
 
   if (filed?.ok) {
     return (
@@ -209,6 +212,8 @@ export default function Feedback() {
           placeholder={t('Title, in a line')}
           placeholderTextColorClassName="accent-faint"
           returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => firstArea.current?.focus()}
           className={INPUT}
         />
         {fields.map((f, i) => (

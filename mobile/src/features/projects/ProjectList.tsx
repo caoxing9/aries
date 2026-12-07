@@ -14,9 +14,12 @@ import type { Agent, Project, Workspace } from '@aries/core/model'
 import { conversationTitle, type RowStatus, workspaceConversations, workspaceStatus } from '@aries/core/sidebar'
 import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
+import { promptName } from '@/components/NamePrompt'
+import { RowMenu, rowLongPress } from '@/components/RowMenu'
+import { archiveWithUndo } from '@/features/chat/store'
 import { useLink } from '@/lib/link'
 import type { usePullToSearch } from '@/lib/pullToSearch'
-import { useApp } from '@/lib/app'
+import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
@@ -389,51 +392,73 @@ const ConversationRow = memo(function ConversationRow({
 }) {
   useZh()
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
+  const pinLabel = pinned ? t('Unpin') : t('Pin')
+  const renameLabel = t('Rename')
+  const archiveLabel = t('Archive')
+  const menu = useMemo(
+    () => [
+      { label: pinLabel, run: () => session()?.pinAgent(agentId, !pinned) },
+      {
+        label: renameLabel,
+        run: () => promptName(renameLabel, title, (name) => void session()?.renameAgent(agentId, name)),
+      },
+      { label: archiveLabel, destructive: true, run: () => void archiveWithUndo(agentId) },
+    ],
+    [agentId, pinned, title, pinLabel, renameLabel, archiveLabel],
+  )
 
   return (
-    <Pressable onPress={() => onConversation(agentId)} className={`${cardRow(first, last)} pl-4 active:bg-accent`}>
-      <View className={`min-h-[56px] flex-row items-center gap-3 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}>
-        <View className="flex-1 gap-0.5">
-          <Text className="text-base text-foreground" numberOfLines={2}>
-            {pinned && (
-              <>
-                <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
-              </>
-            )}
-            {title}
-          </Text>
-          <View className="flex-row items-center gap-1.5">
-            {!!workspaceLabel && (
-              <>
-                <Icon
-                  sf={workspaceIsBranch ? 'arrow.triangle.branch' : 'folder'}
-                  md={workspaceIsBranch ? 'call-split' : 'folder'}
-                  size={11}
-                  color="faint"
-                />
-                <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
-                  {workspaceLabel}
-                </Text>
-                <Text className="text-[13px] text-faint">·</Text>
-              </>
-            )}
-            {hasSquad ? (
-              <View className="flex-row items-center gap-1.5">
-                {participantProviders.length > 0 && (
-                  <ProviderStack providerIds={participantProviders} size={12} ringClass="border-card" />
-                )}
-                <Text className={`text-[12.5px] ${squadTone}`} numberOfLines={1}>
-                  {squadText}
-                </Text>
-              </View>
-            ) : (
-              <AgoText at={timestamp} className="text-[13px] text-faint" />
-            )}
+    <RowMenu items={menu}>
+      <Pressable
+        onPress={() => onConversation(agentId)}
+        onLongPress={rowLongPress}
+        className={`${cardRow(first, last)} pl-4 active:bg-accent`}
+      >
+        <View
+          className={`min-h-[56px] flex-row items-center gap-3 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}
+        >
+          <View className="flex-1 gap-0.5">
+            <Text className="text-base text-foreground" numberOfLines={2}>
+              {pinned && (
+                <>
+                  <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
+                </>
+              )}
+              {title}
+            </Text>
+            <View className="flex-row items-center gap-1.5">
+              {!!workspaceLabel && (
+                <>
+                  <Icon
+                    sf={workspaceIsBranch ? 'arrow.triangle.branch' : 'folder'}
+                    md={workspaceIsBranch ? 'call-split' : 'folder'}
+                    size={11}
+                    color="faint"
+                  />
+                  <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
+                    {workspaceLabel}
+                  </Text>
+                  <Text className="text-[13px] text-faint">·</Text>
+                </>
+              )}
+              {hasSquad ? (
+                <View className="flex-row items-center gap-1.5">
+                  {participantProviders.length > 0 && (
+                    <ProviderStack providerIds={participantProviders} size={12} ringClass="border-card" />
+                  )}
+                  <Text className={`text-[12.5px] ${squadTone}`} numberOfLines={1}>
+                    {squadText}
+                  </Text>
+                </View>
+              ) : (
+                <AgoText at={timestamp} className="text-[13px] text-faint" />
+              )}
+            </View>
           </View>
+          {status !== 'idle' && <StatusGlyph status={status} />}
         </View>
-        {status !== 'idle' && <StatusGlyph status={status} />}
-      </View>
-    </Pressable>
+      </Pressable>
+    </RowMenu>
   )
 })
 

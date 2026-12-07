@@ -2,10 +2,13 @@
 // file (its letter, name, folder and lines added and removed), pushing its
 // diff. Reviewing, committing and pushing are the computer's.
 
+import * as Clipboard from 'expo-clipboard'
 import { router, Stack } from 'expo-router'
 import { useState } from 'react'
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'
+import { RowMenu, rowLongPress } from '@/components/RowMenu'
+import { notify } from '@/lib/notice'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { badgeOf, type DiffFile, splitPath, totals } from './diff'
@@ -110,35 +113,42 @@ function FileRow({
   const badge = badgeOf(file)
   const tone = badge === 'A' ? 'text-success' : badge === 'D' ? 'text-destructive' : 'text-warning'
   return (
-    <Pressable
-      onPress={onPress}
-      className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-2.5 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
+    <RowMenu
+      items={[
+        { label: t('Copy path'), run: () => void Clipboard.setStringAsync(file.path).then(() => notify('Copied')) },
+      ]}
     >
-      <Badge letter={badge} className={tone} />
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="text-base text-foreground" numberOfLines={1}>
-          {name}
-        </Text>
-        {!!dir && (
-          <Text className="text-xs text-faint" numberOfLines={1} ellipsizeMode="head">
-            {file.oldPath && file.oldPath !== file.path ? `${file.oldPath} →` : dir}
+      <Pressable
+        onPress={onPress}
+        onLongPress={rowLongPress}
+        className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-2.5 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
+      >
+        <Badge letter={badge} className={tone} />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-base text-foreground" numberOfLines={1}>
+            {name}
           </Text>
-        )}
-      </View>
-      <View className="flex-row gap-1.5">
-        {file.additions > 0 && (
-          <Text style={{ fontFamily: MONO }} className="text-xs text-success">
-            +{file.additions}
-          </Text>
-        )}
-        {file.deletions > 0 && (
-          <Text style={{ fontFamily: MONO }} className="text-xs text-destructive">
-            −{file.deletions}
-          </Text>
-        )}
-      </View>
-      <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
-    </Pressable>
+          {!!dir && (
+            <Text className="text-xs text-faint" numberOfLines={1} ellipsizeMode="head">
+              {file.oldPath && file.oldPath !== file.path ? `${file.oldPath} →` : dir}
+            </Text>
+          )}
+        </View>
+        <View className="flex-row gap-1.5">
+          {file.additions > 0 && (
+            <Text style={{ fontFamily: MONO }} className="text-xs text-success">
+              +{file.additions}
+            </Text>
+          )}
+          {file.deletions > 0 && (
+            <Text style={{ fontFamily: MONO }} className="text-xs text-destructive">
+              −{file.deletions}
+            </Text>
+          )}
+        </View>
+        <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
+      </Pressable>
+    </RowMenu>
   )
 }
 
