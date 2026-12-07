@@ -5,7 +5,7 @@
 <h1 align="center">Aries · 白羊</h1>
 
 <p align="center">
-  一个大脑，所有设备：编程智能体的原生客户端，支持 macOS、iOS 和 Android。
+  一个大脑，所有设备：在 Mac、iPhone 和 Android 上指挥你的 AI 智能体。
 </p>
 
 <p align="center">
@@ -15,6 +15,8 @@
 </p>
 
 ---
+
+<img src="docs/screenshots/conversation-dark.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff">
 
 Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok Build。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
@@ -29,14 +31,47 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok
 - **项目与工作区**：本地文件夹或 git worktree，新建分支；置顶、重命名、归档
 - **智能体即标签页**：一个工作区多个智能体；切换模型、模式和思考深度；斜杠命令、`@` 引用文件、图片附件；排队、插话或打断
 - **实时时间线**：流式输出、工具调用、计划、权限与提问卡片、子智能体、后台任务，支持回退和分叉
+- **多个智能体协作**：一个对话把工作分给其他服务商的智能体（Claude、Codex、Grok），各自在独立的 worktree 上完成，再交给别的模型审查；整个过程折叠成一行，点开即可查看每个子任务
 - **代码审查**：改动列表、并排/统一 diff、逐行评论发回给智能体；提交记录；提交、推送、拉取、合并、贮藏；创建和合并 PR 并查看检查状态
 - **终端与文件**：像 VS Code 一样的底部终端面板（⌃` 或 ⌘J）、文件树和编辑器；工作区里的任意文件都能下载到当前设备：Mac 上弹出保存面板，iPhone 上存进「文件」App 里的 Aries 文件夹，局域网和中继都能用
 - **自动化、历史与用量**：到点或有事发生时开对话或运行命令，可安装别人分享的插件；已归档的智能体、各服务商的用量窗口
 - **随处可用**：扫码配对 iPhone；局域网直连，在其他地方点对点直连（iroh 打洞）或通过中继连接，端到端加密（Noise）
-- **键盘优先**：命令面板（⌘K）和快捷键，在输入框里打字时也能用；智能体需要你时发送桌面通知
+- **键盘优先**：命令面板（⌘K）和快捷键，在输入框里打字时也能用；智能体需要你时发送桌面通知；Mac 的刘海处、iPhone 的灵动岛和锁屏上也能看到智能体的进展
+- **语音输入**：对着输入框说话，可用 macOS 自带听写、服务在 Mac 上运行的语音模型，或你自己的云端服务
 - **自动更新**：有新版本时侧边栏会出现更新按钮
 
 宿主服务的支持范围见[服务指南](docs/native-service.md)，Mac 应用的功能见 [`desktop/README.md`](desktop/README.md)。
+
+### 截图
+
+**刘海灵动岛。** 智能体的进展就在屏幕顶部：在这里直接批准，或点开对话。
+
+<img src="docs/screenshots/island-dark.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成，下方是各服务商本周剩余用量">
+
+**多个智能体协作。** Codex 写索引、Grok 写页面，各自在独立的 worktree 上；完成后交给 Codex 和 Claude 审查。
+
+<img src="docs/screenshots/orchestration-dark.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查；右侧打开了其中一个子任务">
+
+**代码审查。** 逐个查看改动，并排或单栏；在某一行评论，会发回给智能体。
+
+<img src="docs/screenshots/review-dark.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
+
+**⌘K。** 任意对话、项目、自动化或操作。
+
+<img src="docs/screenshots/palette-dark.webp" alt="对话上方的命令面板">
+
+<details>
+<summary>浅色模式</summary>
+
+<img src="docs/screenshots/conversation-light.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff">
+
+<img src="docs/screenshots/orchestration-light.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查；右侧打开了其中一个子任务">
+
+<img src="docs/screenshots/review-light.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
+
+<img src="docs/screenshots/palette-light.webp" alt="对话上方的命令面板">
+
+</details>
 
 ## 安装
 

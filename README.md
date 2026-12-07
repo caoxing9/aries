@@ -5,7 +5,7 @@
 <h1 align="center">Aries</h1>
 
 <p align="center">
-  One brain, every device: a native client for your coding agents on macOS, iOS and Android.
+  One brain, every device: command your AI agents from your Mac, iPhone and Android.
 </p>
 
 <p align="center">
@@ -15,6 +15,8 @@
 </p>
 
 ---
+
+<img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
 
 Aries runs your coding agents (Claude Code, Codex and Grok Build) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
@@ -35,6 +37,8 @@ in [`packages/`](packages).
   image attachments; queue, steer or interrupt
 - **Live timeline**: streaming output, tool calls, plans, permission and question cards, sub-agents, background work,
   rewind and fork
+- **Several agents on one task**: a conversation hands parts of its work to agents of other providers (Claude, Codex,
+  Grok), each on a worktree of its own, then has others review it; the run folds into one row, each worker a click away
 - **Review**: changes list, split/unified diffs, line comments sent back to the agent; commits; commit, push, pull,
   merge, stash; create and merge pull requests with their checks
 - **Terminals and files**: a VS Code-style terminal panel under the workspace (⌃` or ⌘J), a file tree and an editor;
@@ -44,10 +48,43 @@ in [`packages/`](packages).
 - **Everywhere**: pair your iPhone by QR code; connects on the LAN directly, and anywhere else peer to peer
   (hole punching, iroh) or through the relay, end-to-end encrypted (Noise)
 - **Keyboard first**: command palette (⌘K) and shortcuts, also while you type in the composer; desktop notifications
-  when an agent needs you
+  when an agent needs you; the agents' work at the Mac's notch, and on the iPhone's Dynamic Island and Lock Screen
+- **Dictation**: speak into the composer, through macOS's dictation, a speech model the service runs on your Mac, or a
+  cloud service of your own
 - **Self-updating**: a sidebar button appears when a new release is out
 
 See the [native service guide](docs/native-service.md) for what the host service covers, and [`desktop/README.md`](desktop/README.md) for what the Mac app does.
+
+### A closer look
+
+**At the notch.** The agents at work, at the top of the screen: answer an approval from there, or open a conversation.
+
+<img src="docs/screenshots/island-dark.webp" alt="The island at the notch, open: a conversation waiting for an approval, two running, one done, and what is left of each plan this week">
+
+**Several agents, one task.** Codex builds the index and Grok the page, each on its own worktree; then Codex and Claude review.
+
+<img src="docs/screenshots/orchestration-dark.webp" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side">
+
+**Review.** Every change, side by side or in one column; comment on a line and it goes back to the agent.
+
+<img src="docs/screenshots/review-dark.webp" alt="All of a workspace's changes side by side, with a box to ask the agent about them">
+
+**⌘K.** Any conversation, project, automation or action.
+
+<img src="docs/screenshots/palette-dark.webp" alt="The command palette over a conversation">
+
+<details>
+<summary>The same in light mode</summary>
+
+<img src="docs/screenshots/conversation-light.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
+
+<img src="docs/screenshots/orchestration-light.webp" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side">
+
+<img src="docs/screenshots/review-light.webp" alt="All of a workspace's changes side by side, with a box to ask the agent about them">
+
+<img src="docs/screenshots/palette-light.webp" alt="The command palette over a conversation">
+
+</details>
 
 ## Install
 

@@ -9,7 +9,7 @@ cask "aries" do
 
   url "https://github.com/caoxing9/aries/releases/latest/download/Aries-macos-#{arch}.tar.gz"
   name "Aries"
-  desc "Native desktop client for coding agents"
+  desc "Command your AI agents from the desktop"
   homepage "https://github.com/caoxing9/aries"
 
   # The app updates itself (sidebar → Update).
