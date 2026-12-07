@@ -18,7 +18,7 @@
 
 <img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
 
-Aries runs your coding agents (Claude Code, Codex and Grok Build) through its own Rust service on
+Aries runs your coding agents (Claude Code, Codex, Gemini CLI, Antigravity and Grok Build) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
 Mac or from your phone, all talking to the same daemon. The service is Rust
 ([`crates/aries-service/`](crates/aries-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
@@ -38,7 +38,7 @@ in [`packages/`](packages).
 - **Live timeline**: streaming output, tool calls, plans, permission and question cards, sub-agents, background work,
   rewind and fork
 - **Several agents on one task**: a conversation hands parts of its work to agents of other providers (Claude, Codex,
-  Grok), each on a worktree of its own, then has others review it; the run folds into one row, each worker a click away
+  Gemini, Antigravity, Grok), each on a worktree of its own, then has others review it; the run folds into one row, each worker a click away
 - **Review**: changes list, split/unified diffs, line comments sent back to the agent; commits; commit, push, pull,
   merge, stash; create and merge pull requests with their checks
 - **Terminals and files**: a VS Code-style terminal panel under the workspace (⌃` or ⌘J), a file tree and an editor;
@@ -91,6 +91,8 @@ See the [native service guide](docs/native-service.md) for what the host service
 The macOS bundle includes `aries-service` and starts it on demand. For a source checkout, build it alongside the app with `cargo build -p aries-service`. Install and sign in to the provider CLI you want to use on the host computer. An agent runs on its CLI's own login and settings, as `claude` or `codex` would in a terminal.
 
 To use Grok Build, install the [Grok Build 2.x CLI](https://docs.grok.com/build/overview) and run `grok login` on the host. Aries launches `grok acp`. If your host still has 1.x, follow the [upgrade guide](https://docs.grok.com/build/whats-new).
+
+Gemini CLI (`gemini`) and Antigravity CLI (`agy`, 1.5.1 or later, below 2) both run over the Agent Client Protocol. If either is missing, *Settings → Coding agents* installs it (Gemini CLI from npm, so it needs Node.js 20 or later). Antigravity signs in from the same page: Aries opens the Google sign-in in your browser and you paste the code it shows back into Aries.
 
 ### Where are my conversations?
 
@@ -197,7 +199,7 @@ cargo test --workspace --locked  # the service and push
 
 | Path | What it is |
 |---|---|
-| `crates/aries-service/` | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals |
+| `crates/aries-service/` | The host service (the daemon): runs the agents (Claude Code, Codex, Gemini CLI, Antigravity, Grok Build), keeps conversations, works on files, git and terminals |
 | `desktop/` | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
 | `mobile/` | The phone app (iPhone and Android): Expo, React Native, expo-router; its screens in `src/app/`, features in `src/features/` |
 | `packages/core/` | What both apps share: the service's model and client, the timeline and its folding, the session, the strings in both languages |

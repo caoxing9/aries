@@ -18,7 +18,7 @@
 
 <img src="docs/screenshots/conversation-dark.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff">
 
-Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok Build。你可以
+Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini CLI、Antigravity 和 Grok Build。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
 服务用 Rust 编写（[`crates/aries-service/`](crates/aries-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），手机应用（iPhone 和 Android）用 Expo 和 React Native 编写（[`mobile/`](mobile/README.md)），两端共用的代码在 [`packages/`](packages)。
 
@@ -31,7 +31,7 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok
 - **项目与工作区**：本地文件夹或 git worktree，新建分支；置顶、重命名、归档
 - **智能体即标签页**：一个工作区多个智能体；切换模型、模式和思考深度；斜杠命令、`@` 引用文件、图片附件；排队、插话或打断
 - **实时时间线**：流式输出、工具调用、计划、权限与提问卡片、子智能体、后台任务，支持回退和分叉
-- **多个智能体协作**：一个对话把工作分给其他服务商的智能体（Claude、Codex、Grok），各自在独立的 worktree 上完成，再交给别的模型审查；整个过程折叠成一行，点开即可查看每个子任务
+- **多个智能体协作**：一个对话把工作分给其他服务商的智能体（Claude、Codex、Gemini、Antigravity、Grok），各自在独立的 worktree 上完成，再交给别的模型审查；整个过程折叠成一行，点开即可查看每个子任务
 - **代码审查**：改动列表、并排/统一 diff、逐行评论发回给智能体；提交记录；提交、推送、拉取、合并、贮藏；创建和合并 PR 并查看检查状态
 - **终端与文件**：像 VS Code 一样的底部终端面板（⌃` 或 ⌘J）、文件树和编辑器；工作区里的任意文件都能下载到当前设备：Mac 上弹出保存面板，iPhone 上存进「文件」App 里的 Aries 文件夹，局域网和中继都能用
 - **自动化、历史与用量**：到点或有事发生时开对话或运行命令，可安装别人分享的插件；已归档的智能体、各服务商的用量窗口
@@ -78,6 +78,8 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok
 macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 `cargo build -p aries-service`，在存放代码的电脑上安装并登录要使用的 Agent CLI。智能体使用 CLI 自己的登录和配置，和在终端里直接运行 `claude`、`codex` 一致。
 
 使用 Grok Build 时，在宿主机上安装 [Grok Build 2.x CLI](https://docs.grok.com/build/overview) 并运行 `grok login`。Aries 通过 `grok acp` 启动会话。仍在使用 1.x 的宿主机可按[官方指南](https://docs.grok.com/build/whats-new)升级。
+
+Gemini CLI（`gemini`）和 Antigravity CLI（`agy`，1.5.1 及以上、低于 2）都通过 Agent Client Protocol 接入。没装的话，可以在「设置 › 编程 Agent」里一键安装（Gemini CLI 走 npm，需要 Node.js 20 或更高版本）。Antigravity 也在同一页登录：Aries 在浏览器里打开 Google 授权页，把页面显示的授权码粘贴回 Aries 即可。
 
 ### 会话存在哪里？
 
@@ -178,7 +180,7 @@ cargo test --workspace --locked  # 服务和推送
 
 | 路径 | 内容 |
 |---|---|
-| `crates/aries-service/` | 宿主服务（守护进程）：运行 Claude Code 和 Codex，保存会话，操作文件、Git 和终端 |
+| `crates/aries-service/` | 宿主服务（守护进程）：运行各家 Agent（Claude Code、Codex、Gemini CLI、Antigravity、Grok Build），保存会话，操作文件、Git 和终端 |
 | `desktop/` | Mac 应用：Electron 主进程（`src/main/`，负责服务、窗口、供手机连接的局域网桥）和 React 界面（`src/renderer/`） |
 | `mobile/` | 手机应用（iPhone 和 Android）：Expo、React Native、expo-router；界面在 `src/app/`，功能在 `src/features/` |
 | `packages/core/` | 两端共用：服务的数据模型和客户端、对话流和折叠、会话、中英文文案 |
