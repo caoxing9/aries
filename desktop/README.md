@@ -199,9 +199,9 @@ node e2e/packaged.mjs      # opens it on a throwaway home: it must run the servi
 ```
 
 Its bundle id is `dev.aries.app`. An app with Sophon's old one
-(`dev.sophon.app`, up to 0.2.185) cannot take it as an update; 0.2.185
-moves itself to it (`src/main/newId.ts`), and every release's
-`latest-mac.yml` names 0.2.185 for the apps older than it. The new id's
+(`dev.sophon.app`) cannot take it as an update; the last releases with
+the old id move themselves to it (`src/main/newId.ts`), and every
+release's `latest-mac.yml` names the last of them for the apps older than it. The new id's
 feed is `aries-mac.yml`. Its own data folder is
 `~/Library/Application Support/dev.aries.desktop`; it shares `~/.aries`
 with the service. An app from before the name moved its data, and itself
@@ -221,7 +221,7 @@ and this app, signs and notarizes it when the secrets are set
 | `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | `install.sh` |
 | `Aries-macos-{aarch64,x86_64}.tar.gz` | The Homebrew cask |
 | `Aries-<v>-mac-{arm64,x64}.zip`, `aries-mac.yml` | This app updating itself (electron-updater) |
-| `latest-mac.yml` | Apps with the old id updating to 0.2.185, which moves them to this one |
+| `latest-mac.yml` | Apps with the old id updating to its last release, which moves them to this one |
 
 The iOS job builds the phone app (Expo, in `mobile/`). An app updates itself only when it
 is signed with a Developer ID (Squirrel checks the new app's signature

@@ -167,6 +167,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -177,19 +178,35 @@ jobs:
           ls -la dist
       # Apps with Sophon's old bundle id (dev.sophon.app) read latest-mac.yml
       # and cannot install an app with the new one. It goes on naming the
-      # last release with the old id, LAST_OLD_ID, by its full addresses:
-      # an older app updates to it, and it moves itself to this release
-      # (desktop/src/main/newId.ts, through aries-mac.yml).
+      # last release with the old id (the newest without aries-mac.yml) by
+      # its full addresses: an older app updates to it, and it moves itself
+      # to this release (desktop/src/main/newId.ts, through aries-mac.yml).
+      # That release has to carry the move (#358, MOVES), or the old apps
+      # would be stranded: then this fails.
       - name: The old id's feed
         env:
           GH_TOKEN: ${{ github.token }}
-          LAST_OLD_ID: "0.2.185"
+          MOVES: b9aa13c4652f4e537ac1be0463d0515424a56b64
         run: |
-          gh release download "v$LAST_OLD_ID" -p latest-mac.yml -O - \
-            | sed -E "s#^( *(- )?(url|path): *)(Aries-)#\1https://github.com/${{ github.repository }}/releases/download/v$LAST_OLD_ID/\4#" \
+          V=$(scripts/version.sh)
+          LAST=""
+          for T in $(gh release list --limit 50 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
+            [ "$T" = "v$V" ] && continue
+            NAMES=$(gh release view "$T" --json assets -q '.assets[].name')
+            echo "$NAMES" | grep -qx aries-mac.yml && continue
+            echo "$NAMES" | grep -qx latest-mac.yml || continue
+            LAST="$T"
+            break
+          done
+          [ -n "$LAST" ] || { echo "::error::No release with the old id's latest-mac.yml"; exit 1; }
+          git merge-base --is-ancestor "$MOVES" "$LAST" \
+            || { echo "::error::$LAST, the last release with the old id, cannot move itself to the new one"; exit 1; }
+          echo "The old id's apps update to $LAST"
+          gh release download "$LAST" -p latest-mac.yml -O - \
+            | sed -E "s#^( *(- )?(url|path): *)(Aries-)#\1https://github.com/${{ github.repository }}/releases/download/$LAST/\4#" \
             > dist/latest-mac.yml
           cat dist/latest-mac.yml
-          test "$(grep -c "releases/download/v$LAST_OLD_ID/Aries-$LAST_OLD_ID-mac-" dist/latest-mac.yml)" -ge 3
+          test "$(grep -c "releases/download/$LAST/Aries-${LAST#v}-mac-" dist/latest-mac.yml)" -ge 3
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
