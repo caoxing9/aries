@@ -68,7 +68,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && secrets.IOS_PROFILE != '' }}
+      HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && (secrets.IOS_PROFILE != '' || secrets.ASC_KEY_P8 != '') }}
       HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
     outputs:
       # The build number, when the build is on TestFlight.
@@ -110,14 +110,14 @@ jobs:
         if: env.HAS_SIGNING == 'true'
         run: scripts/set-version.sh "$GITHUB_REF_NAME"
       # Device build and TestFlight: set IOS_CERT_P12 (base64 .p12),
-      # IOS_CERT_PASSWORD, IOS_PROFILE (base64 .mobileprovision) and, for
-      # the upload, ASC_APP_ID, ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_P8.
+      # IOS_CERT_PASSWORD and ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_P8 (which
+      # also make the profiles below). The upload finds the App Store
+      # Connect app by its bundle id, so that app has to exist.
       - name: Signing identity
         if: env.HAS_SIGNING == 'true'
         env:
           P12: ${{ secrets.IOS_CERT_P12 }}
           P12_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_PROFILE }}
         run: |
           KC="$RUNNER_TEMP/sign.keychain-db"
           security create-keychain -p ci "$KC"
@@ -127,8 +127,34 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
           security set-key-partition-list -S apple-tool:,apple: -k ci "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
           echo "IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)" >> "$GITHUB_ENV"
+      # The app's profile: IOS_PROFILE (base64 .mobileprovision) when it is
+      # one for dev.aries.app, else made with the App Store Connect key, push
+      # turned on for the bundle id first (a profile of the old
+      # dev.sophon.app id would not sign this app).
+      - name: App profile
+        if: env.HAS_SIGNING == 'true'
+        env:
+          PROFILE: ${{ secrets.IOS_PROFILE }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          OUT="$RUNNER_TEMP/app.mobileprovision"
+          if [ -n "$PROFILE" ]; then
+            echo "$PROFILE" | base64 --decode > "$OUT"
+            APP=$(security cms -D -i "$OUT" | plutil -extract Entitlements.application-identifier raw -o - -)
+            case "$APP" in
+              *.dev.aries.app) echo "IOS_PROFILE is for $APP"; exit 0 ;;
+              *) echo "IOS_PROFILE is for $APP, not dev.aries.app"; rm -f "$OUT" ;;
+            esac
+          fi
+          if [ -z "$ASC_KEY_P8" ]; then
+            echo "::error::No profile for dev.aries.app: set IOS_PROFILE to one, or the App Store Connect key to make one"
+            exit 1
+          fi
+          SERIAL=$(security find-certificate -c "$IDENTITY" -p "$RUNNER_TEMP/sign.keychain-db" | openssl x509 -noout -serial | cut -d= -f2)
+          node mobile/scripts/asc-profile.mjs dev.aries.app "Aries" "$SERIAL" "$OUT" PUSH_NOTIFICATIONS
       # The Live Activity's extension (dev.aries.app.LiveActivity) signs
       # with a profile of its own: IOS_WIDGET_PROFILE (base64 .mobileprovision)
       # when set, else made with the App Store Connect key (which then needs
