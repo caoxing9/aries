@@ -862,9 +862,9 @@ pub fn environment(home: &Path, plugin: &Value) -> Vec<(String, String)> {
 /// to run, not a client's to read.
 fn asked(param: &mut Value) {
     param["dynamic"] = json!(param["optionsFrom"].is_string());
-    param["checkable"] = json!(param["check"].is_string());
-    param["installable"] = json!(param["install"].is_string());
-    param["removable"] = json!(param["remove"].is_string());
+    let checkable = param["check"].is_string();
+    let installable = param["install"].is_string();
+    let removable = param["remove"].is_string();
     if let Some(fields) = param.as_object_mut() {
         fields.remove("optionsFrom");
         fields.remove("check");
@@ -872,6 +872,18 @@ fn asked(param: &mut Value) {
         fields.remove("remove");
         fields.remove("prompt");
         fields.remove("var");
+        if checkable {
+            fields.insert("checkable".to_owned(), json!(true));
+        }
+        if installable {
+            fields.insert("installable".to_owned(), json!(true));
+        }
+        if removable {
+            fields.insert("removable".to_owned(), json!(true));
+        }
+        if fields.get("guide").is_some_and(Value::is_null) {
+            fields.remove("guide");
+        }
     }
 }
 
@@ -2174,6 +2186,14 @@ mod tests {
         assert!(for_client.get("check").is_none());
         assert!(for_client.get("install").is_none());
         assert!(for_client.get("remove").is_none());
+
+        // Plain params without check/install/remove/guide keep the compact wire shape.
+        let mut plain = parsed[1].clone();
+        super::asked(&mut plain);
+        assert!(plain.get("checkable").is_none());
+        assert!(plain.get("installable").is_none());
+        assert!(plain.get("removable").is_none());
+        assert!(plain.get("guide").is_none());
     }
 
     #[cfg(unix)]
