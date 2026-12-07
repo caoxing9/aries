@@ -253,7 +253,7 @@ export function WorkingMark({
       ) : motif === 'lotus' ? (
         <LotusDrawing id={id} px={px} dark={ground ? ground === 'dark' : prefersDark} />
       ) : motif === 'sway' ? (
-        <SwayDrawing dark={ground ? ground === 'dark' : prefersDark} still={!!still} />
+        <SwayDrawing dark={ground ? ground === 'dark' : prefersDark} still={!!still} px={px} />
       ) : (
         <CircleDrawing id={id} paint={paint} m={m} />
       )}
@@ -448,13 +448,24 @@ const typingStill = () => () => {}
  * on one leg; down wide, the hair whipped; the deep squat, the top thrown right and left, the right strap
  * slipping off; up, the hair whipped again; down once more and a hop back onto one leg (@aries/core's
  * markAscii, from mark's danceAt). Still (or where less motion is asked for) it stands, typed out. Each
- * row is stretched across the square, so it is the same in any monospace font.
+ * row is stretched across the square, so it is the same in any monospace font. Small (under
+ * ASCII_TYPED_MIN, a character well under a pixel and only a faint grey), each cell is a block instead.
  */
-function SwayDrawing({ dark, still }: { dark: boolean; still: boolean }) {
+function SwayDrawing({ dark, still, px }: { dark: boolean; still: boolean; px: number }) {
   const reduced = useSyncExternalStore(subscribeMotion, motionReduced)
   const moving = !still && !reduced
   const tick = useSyncExternalStore(moving ? typing.subscribe : typingStill, moving ? typing.now : () => -1)
   const frame = tick < 0 ? ascii.asciiRest() : ascii.asciiDanceAt(tick)
+  if (px < ascii.ASCII_TYPED_MIN) {
+    const ink = ascii.ASCII_BLOCK_INK[dark ? 'dark' : 'light']
+    return (
+      <g>
+        {ascii.asciiBlocks(frame).map((b) => (
+          <path key={b.part} d={b.d} fill={ink[b.part]} />
+        ))}
+      </g>
+    )
+  }
   const ink = ascii.ASCII_INK[dark ? 'dark' : 'light']
   const h = small.MARK_VIEW / ascii.ASCII_GRID.rows
   return (

@@ -55,6 +55,41 @@ export const ASCII_INK: Record<'dark' | 'light', Record<Exclude<AsciiPart, ' '>,
   },
 }
 
+/**
+ * Below this size (px) a cell is well under a pixel, a character in it only a faint grey: the frame is
+ * drawn as blocks (`asciiBlocks`), each cell of the figure filled whole, in `ASCII_BLOCK_INK`.
+ */
+export const ASCII_TYPED_MIN = 64
+
+/**
+ * Each part's colour as blocks: the same figure, its top and trousers apart as solid shapes and the
+ * straps' Y on the top, so it reads as a figure at the size of a line of text.
+ */
+export const ASCII_BLOCK_INK: Record<'dark' | 'light', Record<Exclude<AsciiPart, ' '>, string>> = {
+  dark: {
+    hair: '#ececf0',
+    neck: '#e3bda2',
+    top: '#7c7c88',
+    strap: '#ffffff',
+    button: '#ff8a33',
+    arm: '#c4c4cc',
+    pants: '#c4c4cc',
+    shoe: '#ffffff',
+    ball: '#ff8a33',
+  },
+  light: {
+    hair: '#2e2e34',
+    neck: '#a97c60',
+    top: '#8c8c96',
+    strap: '#111114',
+    button: '#e0661a',
+    arm: '#46464e',
+    pants: '#46464e',
+    shoe: '#111114',
+    ball: '#e0661a',
+  },
+}
+
 type Pt = [number, number]
 /** A shape: closed polygons (any of them holding a point holds it), or lines drawn `width` wide. */
 interface Shape {
@@ -374,3 +409,38 @@ export function asciiRest(): AsciiFrame {
 }
 /** Which frame of the dance it is at `ms` (a clock all the marks share, so they dance together). */
 export const asciiTick = (ms: number) => Math.floor(ms / ASCII_FRAME)
+
+/** A part of a frame as blocks: every cell of it, as one path over the square (`MARK_VIEW` across). */
+export interface AsciiBlock {
+  part: Exclude<AsciiPart, ' '>
+  d: string
+}
+const blocked = new WeakMap<AsciiFrame, AsciiBlock[]>()
+/**
+ * The frame as blocks: for each part a path, each row's run of it a rectangle. One path a part, so the
+ * cells side by side meet without a seam between them.
+ */
+export function asciiBlocks(frame: AsciiFrame): AsciiBlock[] {
+  const kept = blocked.get(frame)
+  if (kept) return kept
+  const rows = frame.runs.length
+  const cols = frame.text[0]?.length ?? 1
+  const w = MARK_VIEW / cols
+  const h = MARK_VIEW / rows
+  const paths = new Map<AsciiBlock['part'], string[]>()
+  const n = (v: number) => Number(v.toFixed(2))
+  frame.runs.forEach((runs, r) => {
+    let c = 0
+    for (const run of runs) {
+      if (run.part !== ' ') {
+        const list = paths.get(run.part) ?? []
+        list.push(`M${n(c * w)},${n(r * h)}h${n(run.text.length * w)}v${n(h)}h${n(-run.text.length * w)}z`)
+        paths.set(run.part, list)
+      }
+      c += run.text.length
+    }
+  })
+  const blocks = [...paths].map(([part, d]) => ({ part, d: d.join('') }))
+  blocked.set(frame, blocks)
+  return blocks
+}

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { DANCE_FRAMES, SWAY_TIMING } from './mark'
-import { ASCII_CODE, ASCII_FRAME, ASCII_GRID, type AsciiFrame, asciiDanceAt, asciiRest, asciiTick } from './markAscii'
+import {
+  ASCII_CODE,
+  ASCII_FRAME,
+  ASCII_GRID,
+  type AsciiFrame,
+  asciiBlocks,
+  asciiDanceAt,
+  asciiRest,
+  asciiTick,
+} from './markAscii'
+import { MARK_VIEW } from './mark'
 
 /** Where a part is in a frame: each cell of it, its row and column. */
 const cells = (frame: AsciiFrame, part: string) =>
@@ -67,5 +77,20 @@ describe('the suspenders typed out', () => {
       return off.reduce((a, b) => a + b, 0) / off.length
     }
     expect(right(asciiDanceAt(33))).toBeGreaterThan(right(asciiRest()) + 1)
+  })
+
+  it('as blocks fills every cell of the figure and only those, a path a part, kept', () => {
+    const w = MARK_VIEW / ASCII_GRID.cols
+    const h = MARK_VIEW / ASCII_GRID.rows
+    for (const frame of [asciiRest(), asciiDanceAt(0), asciiDanceAt(26)]) {
+      const blocks = asciiBlocks(frame)
+      expect(asciiBlocks(frame)).toBe(blocks)
+      expect(new Set(blocks.map((b) => b.part)).size).toBe(blocks.length)
+      for (const b of blocks) {
+        let area = 0
+        for (const m of b.d.matchAll(/h(-?[\d.]+)v(-?[\d.]+)/g)) area += Number(m[1]) * Number(m[2])
+        expect(area / (w * h)).toBeCloseTo(cells(frame, b.part).length, 1)
+      }
+    }
   })
 })
