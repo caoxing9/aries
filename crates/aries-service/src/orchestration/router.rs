@@ -96,9 +96,13 @@ pub(crate) fn list_targets(config: &Value) -> Value {
                 "enabled": e["enabled"] == true,
                 "status": e["status"],
                 "signedIn": e["signedIn"] == true,
+                "allowAutoRoute": e["allowAutoRoute"] != false,
                 "models": models,
                 "capabilities": e["capabilities"],
             });
+            if let Some(note) = e["orchestrationNote"].as_str().filter(|s| !s.is_empty()) {
+                item["note"] = json!(note);
+            }
             if let Some(quota) = crate::account::cached_quota(prov) {
                 item["quota"] = quota;
             }
@@ -132,6 +136,12 @@ pub(super) fn pick_entry_model(entry: &Value, wanted: Option<&str>) -> Option<St
                 .or_else(|| list.first())
         })
         .and_then(|m| m["id"].as_str())
+        .or_else(|| {
+            entry["defaultModel"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .map(str::to_owned)
 }
 
@@ -595,6 +605,8 @@ where
             Some("disabled".to_owned())
         } else if !ready {
             Some("unavailable".to_owned())
+        } else if entry["allowAutoRoute"] == false {
+            Some("excluded from auto-routing".to_owned())
         } else if route_spec.exclude_providers.iter().any(|ex| ex == prov) {
             Some("excluded".to_owned())
         } else if strategy == "different_provider" && caller_prov == Some(prov) {

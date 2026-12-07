@@ -1,31 +1,37 @@
-// Settings (⌘,): its sections in a list down the left (T3 Code's), the
-// one chosen beside it under its title and a line about it.
-// General: sending, notifications, the keyboard, links, power, updates.
-// Appearance: the theme and its colours, the text, the layout, the
-// settings file. Agents & models: the coding agents, the model new
-// conversations start on, text generation (`SettingsAgents.tsx`).
-// Connections: this host, this Mac's service and spaces, the devices
-// (`SettingsConnections.tsx`). Service: how the host's agents behave.
-// Maintenance: storage, diagnostics, logs.
+// Settings (⌘,): grouped navigation and live search down the left (after T3 Code),
+// with focused single-purpose sections on the right.
+// Preferences: General, Appearance, Chat (composer, subtasks, defaults, system prompt, text generation).
+// AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration.
+// Code: Worktrees (archive & cleanup rules).
+// System: Connections (`SettingsConnections.tsx`), Maintenance (storage, host service, diagnostics).
 
 import {
+  ArrowRight,
   Bot,
   Check,
   ChevronDown,
   Copy,
-  Cpu,
   Eye,
   FolderOpen,
+  FolderTree,
+  MessageSquareDashed,
+  MessageSquareText,
   Minus,
   Plus,
   RotateCw,
+  ScanEye,
+  Search,
   Server,
   Settings2,
+  Trash2,
   Undo2,
+  Workflow,
   Wrench,
+  X,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
+import { providerAvailable } from '@aries/core/model'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -33,9 +39,10 @@ import { t, tf, useZh } from '@/i18n'
 import { playTune } from '@/lib/chiptune'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { client, notify, showPage } from '@/store/app'
+import { client, notify, showPage, useApp } from '@/store/app'
 import {
   type AlertSound,
+  defaultSettings,
   type NotifyWhen,
   type OrchestrationDisplay,
   type SendBehavior,
@@ -70,26 +77,79 @@ import { useHasNotch } from '../island'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
-import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
-import { configAt, loadConfig, setConfig, usePages } from './store'
+import {
+  offeredModels,
+  type OrchestrationTarget,
+  orchestrationTargetOf,
+  orchestrationTargetPatch,
+  sortProviderModels,
+} from './agentsLib'
+import { localModels, useLocal } from '../composer/controls'
+import {
+  SAdvanced,
+  SBlock,
+  SCard,
+  Select,
+  SelectTrigger,
+  SResetButton,
+  SRow,
+  SSection,
+  SSectionAbout,
+  Seg,
+  SettingsHighlightProvider,
+} from './settingsKit'
+import { configAt, isThisMac, loadConfig, patchConfig, setConfig, usePages } from './store'
 import { chordLabel } from './keys'
 import { setRecordingKey } from './shortcuts'
 
-type Tab = 'general' | 'appearance' | 'agents' | 'connections' | 'service' | 'maintenance'
+type Tab =
+  | 'general'
+  | 'appearance'
+  | 'chat'
+  | 'providers'
+  | 'orchestration'
+  | 'worktrees'
+  | 'connections'
+  | 'maintenance'
 
-const TABS: { id: Tab; label: string; about: string; icon: ReactNode }[] = [
+interface TabDef {
+  id: Tab
+  label: string
+  about: string
+  icon: ReactNode
+}
+
+const TABS: TabDef[] = [
   {
     id: 'general',
     label: 'General',
-    about: 'Sending, notifications, keyboard, power and updates.',
+    about: 'Notifications, keyboard, links, dictation, power, and updates.',
     icon: <Settings2 />,
   },
   { id: 'appearance', label: 'Appearance', about: 'Theme, colors, text and layout.', icon: <Eye /> },
   {
-    id: 'agents',
-    label: 'Agents & models',
-    about: 'Coding agents, the model new conversations start on, and text generation.',
+    id: 'chat',
+    label: 'Chat',
+    about: 'Conversation behavior, new chats, system prompt, and text generation.',
+    icon: <MessageSquareText />,
+  },
+  {
+    id: 'providers',
+    label: 'Providers',
+    about: 'Coding agent accounts, preferred models, auto-routing, and model lists.',
     icon: <Bot />,
+  },
+  {
+    id: 'orchestration',
+    label: 'Orchestration',
+    about: 'Cross-provider delegation, default reviewer, and side chats.',
+    icon: <Workflow />,
+  },
+  {
+    id: 'worktrees',
+    label: 'Worktrees',
+    about: 'Automatic archiving and cleanup for managed Git worktrees.',
+    icon: <FolderTree />,
   },
   {
     id: 'connections',
@@ -97,28 +157,162 @@ const TABS: { id: Tab; label: string; about: string; icon: ReactNode }[] = [
     about: "This host, this Mac's service and spaces, and the devices paired with it.",
     icon: <Server />,
   },
-  { id: 'service', label: 'Service', about: "How the host's agents behave.", icon: <Cpu /> },
-  { id: 'maintenance', label: 'Maintenance', about: 'Storage, diagnostics and logs.', icon: <Wrench /> },
+  {
+    id: 'maintenance',
+    label: 'Maintenance',
+    about: 'Storage cleanup, host service config, restart, and diagnostics.',
+    icon: <Wrench />,
+  },
 ]
+
+const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id, x])) as Record<Tab, TabDef>
+
+const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
+  { tabs: ['general', 'appearance', 'chat'] },
+  { heading: 'AI & Agents', tabs: ['providers', 'orchestration'] },
+  { heading: 'Code', tabs: ['worktrees'] },
+  { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
+]
+
+interface SearchItem {
+  id: string
+  tab: Tab
+  label: string
+  keywords: string
+}
+
+const SEARCH_ITEMS: SearchItem[] = [
+  { id: 'notifications', tab: 'general', label: 'Notifications', keywords: 'turn finished approval sound 通知 提示音' },
+  { id: 'number-shortcuts', tab: 'general', label: 'Number shortcuts', keywords: 'keyboard hotkey ⌘1-9 快捷键' },
+  { id: 'open-links', tab: 'general', label: 'Open links', keywords: 'browser url 链接 浏览器' },
+  { id: 'dictation-key', tab: 'general', label: 'Dictation key', keywords: 'voice speech fn 听写 语音' },
+  { id: 'prevent-sleep', tab: 'general', label: 'Prevent sleep', keywords: 'power lid awake 电源 休眠 合盖' },
+  { id: 'theme', tab: 'appearance', label: 'Theme', keywords: 'dark light color accent 主题 深色 浅色 配色' },
+  { id: 'language', tab: 'appearance', label: 'Language', keywords: 'english chinese 中文 语言' },
+  { id: 'interface-font', tab: 'appearance', label: 'Interface font', keywords: 'typography size mono 字体 字号' },
+  { id: 'tool-calls', tab: 'chat', label: 'Tool calls', keywords: 'quiet full stream 工具调用 精简' },
+  {
+    id: 'send-behavior',
+    tab: 'chat',
+    label: 'While an agent is running',
+    keywords: 'steer interrupt queue 发送 回车 排队',
+  },
+  {
+    id: 'subtasks-display',
+    tab: 'chat',
+    label: 'Subtasks display',
+    keywords: 'inline sidebar tree workers 子任务 侧边栏',
+  },
+  { id: 'default-model', tab: 'chat', label: 'Default model', keywords: 'new conversation reasoning 默认模型 新对话' },
+  { id: 'default-permission', tab: 'chat', label: 'Permissions', keywords: 'approval plan auto full 权限 审批' },
+  { id: 'system-prompt', tab: 'chat', label: 'Extra system prompt', keywords: 'instructions append 系统提示词 指令' },
+  { id: 'text-generation', tab: 'chat', label: 'Text generation model', keywords: 'titles branches 标题 文本生成' },
+  {
+    id: 'coding-agents',
+    tab: 'providers',
+    label: 'Coding agents',
+    keywords: 'claude codex antigravity parker sign in login preferred model routing 服务商 登录 首选模型 自动编排',
+  },
+  {
+    id: 'orchestration-enabled',
+    tab: 'orchestration',
+    label: 'Cross-provider orchestration',
+    keywords: 'delegate multi-agent 跨提供商 编排 委派',
+  },
+  {
+    id: 'default-reviewer',
+    tab: 'orchestration',
+    label: 'Default reviewer',
+    keywords: 'review with code review 默认审查',
+  },
+  { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
+  { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
+  { id: 'archive-after-merge', tab: 'worktrees', label: 'Archive after merge', keywords: 'pr branch git 合并 归档' },
+  {
+    id: 'clean-archived-worktrees',
+    tab: 'worktrees',
+    label: 'Clean archived worktrees',
+    keywords: 'gc disk folder 清理 回收',
+  },
+  {
+    id: 'auto-clean-worker-worktrees',
+    tab: 'worktrees',
+    label: 'Auto-clean worker worktrees',
+    keywords: 'temporary advanced 子任务 自动清理 高级',
+  },
+  {
+    id: 'connections-host',
+    tab: 'connections',
+    label: 'Connections',
+    keywords: 'host mac space pair phone device 主机 空间 配对 设备',
+  },
+  { id: 'sent-pictures', tab: 'maintenance', label: 'Sent pictures', keywords: 'storage cache 图片 存储' },
+  {
+    id: 'managed-worktrees',
+    tab: 'maintenance',
+    label: 'Managed worktrees',
+    keywords: 'storage disk clean up free space 托管 清理 空间',
+  },
+  { id: 'service-config', tab: 'maintenance', label: 'config.json', keywords: 'service advanced file 配置' },
+  { id: 'restart-service', tab: 'maintenance', label: 'Restart service', keywords: 'daemon reload 重启 服务' },
+  { id: 'copy-diagnostics', tab: 'maintenance', label: 'Copy diagnostics', keywords: 'logs report bug 诊断 日志' },
+]
+
+function resolveTab(raw?: string): Tab | null {
+  if (!raw) return null
+  if (raw === 'agents') return 'providers'
+  if (raw === 'service') return 'worktrees'
+  return TABS.some((x) => x.id === raw) ? (raw as Tab) : null
+}
 
 /** The section shown, kept while the app runs: settings open where they were left. */
 let shown: Tab = 'general'
 
 function SettingsPage({ params }: { params?: Record<string, string> }) {
   useZh()
-  const [tab, setTabState] = useState<Tab>((params?.tab as Tab) || shown)
+  const [tab, setTabState] = useState<Tab>(() => resolveTab(params?.tab) ?? shown)
+  const [query, setQuery] = useState('')
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+  const clearTimer = useRef<number | null>(null)
   const setTab = (next: Tab) => {
     shown = next
     setTabState(next)
   }
+  const jumpTo = (nextTab: Tab, targetId?: string) => {
+    setTab(nextTab)
+    setQuery('')
+    if (clearTimer.current) window.clearTimeout(clearTimer.current)
+    if (targetId) {
+      setHighlightId(targetId)
+      clearTimer.current = window.setTimeout(() => setHighlightId(null), 2200)
+    } else {
+      setHighlightId(null)
+    }
+  }
   useEffect(() => {
-    if (params?.tab && TABS.some((x) => x.id === params.tab)) setTab(params.tab as Tab)
+    const resolved = resolveTab(params?.tab)
+    if (resolved) setTab(resolved)
   }, [params?.tab])
+  useEffect(
+    () => () => {
+      if (clearTimer.current) window.clearTimeout(clearTimer.current)
+    },
+    [],
+  )
   // The service's settings, read again each time the page opens.
   useEffect(() => {
     void loadConfig()
   }, [])
-  const current = TABS.find((x) => x.id === tab) ?? TABS[0]
+  const current = TAB_BY_ID[tab] ?? TABS[0]
+  const needle = query.trim().toLowerCase()
+  const matches = useMemo(() => {
+    if (!needle) return []
+    return SEARCH_ITEMS.filter((item) => {
+      const tabDef = TAB_BY_ID[item.tab]
+      const hay = `${item.label} ${t(item.label)} ${tabDef.label} ${t(tabDef.label)} ${item.keywords}`.toLowerCase()
+      return hay.includes(needle)
+    })
+  }, [needle])
   return (
     <div className="flex h-full flex-col">
       {/* The page's name sits in the title bar row itself, beside the traffic
@@ -127,59 +321,113 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
         {t('Settings')}
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-1" aria-label={t('Settings')}>
-          {TABS.map((x) => (
-            <button
-              key={x.id}
-              type="button"
-              onClick={() => setTab(x.id)}
-              aria-label={t(x.label)}
-              aria-current={x.id === tab ? 'page' : undefined}
-              className={cn(
-                'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-[12px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-[15px]',
-                x.id === tab ? 'bg-accent text-foreground' : 'text-muted-foreground',
+        <aside className="flex w-[220px] shrink-0 flex-col gap-2 px-2 pt-1 pb-4">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setQuery('')
+                if (e.key === 'Enter' && matches.length > 0) jumpTo(matches[0].tab, matches[0].id)
+              }}
+              placeholder={t('Search settings…')}
+              aria-label={t('Search settings…')}
+              className="h-8 w-full rounded-md border bg-background/80 pr-7 pl-8 text-[12px] text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label={t('Clear')}
+                onClick={() => setQuery('')}
+                className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+          {needle ? (
+            <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" role="list">
+              {matches.length === 0 ? (
+                <div className="px-2 py-3 text-[12px] text-muted-foreground">{t('No matching settings')}</div>
+              ) : (
+                matches.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => jumpTo(item.tab, item.id)}
+                    className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    <span className="truncate text-[12px] text-foreground">{t(item.label)}</span>
+                    <span className="truncate text-[11px] text-muted-foreground">{t(TAB_BY_ID[item.tab].label)}</span>
+                  </button>
+                ))
               )}
-            >
-              {x.icon}
-              {t(x.label)}
-            </button>
-          ))}
-        </nav>
+            </div>
+          ) : (
+            <nav className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto" aria-label={t('Settings')}>
+              {NAV_GROUPS.map((group, gi) => (
+                <div key={group.heading ?? gi} className="flex flex-col gap-0.5">
+                  {group.heading && (
+                    <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/80">{t(group.heading)}</div>
+                  )}
+                  {group.tabs.map((id) => {
+                    const x = TAB_BY_ID[id]
+                    return (
+                      <button
+                        key={x.id}
+                        type="button"
+                        onClick={() => jumpTo(x.id)}
+                        aria-label={t(x.label)}
+                        aria-current={x.id === tab ? 'page' : undefined}
+                        className={cn(
+                          'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-[12px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-[15px]',
+                          x.id === tab ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
+                        )}
+                      >
+                        {x.icon}
+                        <span className="truncate">{t(x.label)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
+            </nav>
+          )}
+        </aside>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
-          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
-            <header className="flex flex-col gap-1.5">
-              <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
-              <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
-            </header>
-            <div className="flex flex-col gap-8">
-              {tab === 'general' && <General />}
-              {tab === 'appearance' && <Appearance />}
-              {tab === 'agents' && (
-                <>
-                  <MultiProviderReadyCard />
-                  <SSection title={t('Coding agents')}>
-                    <AgentsSection />
-                  </SSection>
-                  <SSection title={t('New conversations')}>
-                    <DefaultModelCard />
-                  </SSection>
-                  <SSection title={t('Agent orchestration')}>
+          <SettingsHighlightProvider targetId={highlightId}>
+            <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
+              <header className="flex flex-col gap-1.5">
+                <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
+                <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
+              </header>
+              <div className="flex flex-col gap-8">
+                {tab === 'general' && <General />}
+                {tab === 'appearance' && <Appearance />}
+                {tab === 'chat' && <Chat />}
+                {tab === 'providers' && (
+                  <>
+                    <MultiProviderReadyCard />
+                    <SSection title={t('Coding agents')}>
+                      <AgentsSection />
+                    </SSection>
+                  </>
+                )}
+                {tab === 'orchestration' && (
+                  <SSection title={t('Collaboration')}>
                     <OrchestrationSettingsCard />
                   </SSection>
-                  <SSection title={t('Text generation')}>
-                    <TextGenerationCard />
-                  </SSection>
-                </>
-              )}
-              {tab === 'connections' && <ConnectionsSections pair={params?.pair} />}
-              {tab === 'service' && (
-                <SSection title={t('Host behavior')}>
-                  <Behavior />
-                </SSection>
-              )}
-              {tab === 'maintenance' && <Maintenance />}
+                )}
+                {tab === 'worktrees' && (
+                  <WorktreesSection onOpenMaintenance={() => jumpTo('maintenance', 'managed-worktrees')} />
+                )}
+                {tab === 'connections' && <ConnectionsSections pair={params?.pair} />}
+                {tab === 'maintenance' && <Maintenance />}
+              </div>
             </div>
-          </div>
+          </SettingsHighlightProvider>
         </div>
       </div>
     </div>
@@ -248,57 +496,129 @@ function LidRow() {
   )
 }
 
-function OrchestrationSettingsCard() {
-  const display = useSettings((s) => s.orchestrationDisplay)
+function OrchestrationTargetSelect({
+  configKey,
+  icon,
+  autoLabel,
+  autoHint,
+  ariaLabel,
+}: {
+  configKey: 'reviewDefault' | 'sideChatDefault'
+  icon: ReactNode
+  autoLabel: string
+  autoHint: string
+  ariaLabel: string
+}) {
+  const providers = useApp((s) => s.providers)
   const config = usePages((s) => s.config)
-  const rawTimeout = config ? configAt(config, '/orchestration/workerTimeoutSecs') : undefined
-  const timeoutSecs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : 1800
-  const timeoutChoice = timeoutSecs === 0 ? '0' : timeoutSecs <= 900 ? '900' : timeoutSecs <= 1800 ? '1800' : '3600'
+  const s = useSettings()
+  const local = useLocal((st) => st.models)
+  const current = orchestrationTargetOf(config, configKey)
+  const available = providers.filter(providerAvailable)
+  const p = current ? providers.find((x) => x.id === current.provider) : undefined
+  const m =
+    p && current?.model ? offeredModels(p, localModels(p.id, local)).find((mm) => mm.id === current.model) : undefined
+  const label = !current
+    ? autoLabel
+    : m && p
+      ? `${m.name} · ${p.label}`
+      : p
+        ? p.label
+        : current.model || current.provider
+  const pick = (choice: OrchestrationTarget | null) =>
+    void patchConfig(orchestrationTargetPatch(configKey, choice), t('Could not save the setting'))
+  const groups = [
+    {
+      items: [
+        {
+          id: 'auto',
+          label: autoLabel,
+          hint: autoHint,
+          checked: !current,
+          onSelect: () => pick(null),
+        },
+      ],
+    },
+    ...available
+      .map((x) => {
+        const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
+        const list = sortProviderModels(
+          offeredModels(x, localModels(x.id, local)),
+          (mm) => mm.id,
+          isFav,
+          s.modelOrder[x.id] ?? [],
+          true,
+        )
+        return {
+          heading: x.label,
+          items: list.map((mm) => ({
+            id: `${x.id}:${mm.id}`,
+            label: mm.name,
+            checked: !!current && current.provider === x.id && current.model === mm.id,
+            onSelect: () => pick({ provider: x.id, model: mm.id }),
+          })),
+        }
+      })
+      .filter((g) => g.items.length > 0),
+  ]
+  return <Select icon={icon} label={label} groups={groups} ariaLabel={ariaLabel} />
+}
+
+function SystemPromptCard() {
+  const config = usePages((s) => s.config)
+  const [prompt, setPrompt] = useState('')
+  const saved = typeof config?.appendSystemPrompt === 'string' ? config.appendSystemPrompt : ''
+  useEffect(() => setPrompt(saved), [saved])
+  if (!config) {
+    return (
+      <SCard>
+        <div className="flex p-4">
+          <Spinner />
+        </div>
+      </SCard>
+    )
+  }
   return (
     <SCard>
-      <SRow title={t('Subtasks display')} hint={t('Where delegated workers, reviews, and side chats appear')}>
-        <Seg<OrchestrationDisplay>
-          label={t('Subtasks display')}
-          value={display}
-          onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
-          options={[
-            { id: 'inline', label: t('In conversation') },
-            { id: 'sidebar-tree', label: t('Sidebar tree') },
-          ]}
+      <SBlock id="system-prompt">
+        <div className="flex flex-col gap-0.5">
+          <div className="text-[14px]">{t('Extra system prompt')}</div>
+          <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+        </div>
+        <Textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder={t('e.g. Answer in Chinese. Run the tests before you finish')}
+          className="h-[88px] min-h-0 resize-none"
         />
-      </SRow>
-      <SRow
-        title={t('Worker timeout')}
-        hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
-      >
-        <Seg<'900' | '1800' | '3600' | '0'>
-          label={t('Worker timeout')}
-          value={timeoutChoice}
-          onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
-          options={[
-            { id: '900', label: t('15 min') },
-            { id: '1800', label: t('30 min') },
-            { id: '3600', label: t('60 min') },
-            { id: '0', label: t('Off') },
-          ]}
-        />
-      </SRow>
+        <div className="flex justify-end">
+          <Button size="sm" variant="secondary" onClick={() => void setConfig('/appendSystemPrompt', prompt)}>
+            {t('Save prompt')}
+          </Button>
+        </div>
+      </SBlock>
     </SCard>
   )
 }
 
-function General() {
+function Chat() {
   const s = useSettings()
-  const hasNotch = useHasNotch((n) => n.notch)
-  const notchOn = notchIslandOn(s.notchIsland, hasNotch)
-  const menuBarOn = menuBarIconOn(s.menuBarIcon, hasNotch)
   return (
     <>
-      <SSection title={t('Sending')}>
+      <SSection title={t('Interaction')}>
         <SCard>
           <SRow
+            id="tool-calls"
             title={t('Tool calls')}
-            hint={t('Quiet: what the agent says in full, each run of steps one line. Full: each step as it happens')}
+            hint={t('Quiet collapses each run into one line. Full streams every step')}
+            reset={
+              s.toolCalls !== defaultSettings.toolCalls ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => updateSettings({ toolCalls: defaultSettings.toolCalls })}
+                />
+              ) : null
+            }
           >
             <Seg
               label={t('Tool calls')}
@@ -310,7 +630,19 @@ function General() {
               ]}
             />
           </SRow>
-          <SRow title={t('While an agent is running')} hint={t('What Return does with your message')}>
+          <SRow
+            id="send-behavior"
+            title={t('While an agent is running')}
+            hint={t('What Return does with your message')}
+            reset={
+              s.sendBehavior !== defaultSettings.sendBehavior ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => updateSettings({ sendBehavior: defaultSettings.sendBehavior })}
+                />
+              ) : null
+            }
+          >
             <Seg<SendBehavior>
               label={t('While an agent is running')}
               value={s.sendBehavior}
@@ -322,8 +654,166 @@ function General() {
               ]}
             />
           </SRow>
+          <SRow
+            id="subtasks-display"
+            title={t('Subtasks display')}
+            hint={t('Where delegated workers, reviews, and side chats appear')}
+            reset={
+              s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
+                />
+              ) : null
+            }
+          >
+            <Seg<OrchestrationDisplay>
+              label={t('Subtasks display')}
+              value={s.orchestrationDisplay}
+              onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
+              options={[
+                { id: 'inline', label: t('In conversation') },
+                { id: 'sidebar-tree', label: t('Sidebar tree') },
+              ]}
+            />
+          </SRow>
         </SCard>
       </SSection>
+      <SSection title={t('New conversations')}>
+        <DefaultModelCard />
+      </SSection>
+      <SSection title={t('System prompt')}>
+        <SystemPromptCard />
+      </SSection>
+      <SSection title={t('Text generation')}>
+        <TextGenerationCard />
+      </SSection>
+    </>
+  )
+}
+
+function OrchestrationSettingsCard() {
+  const config = usePages((s) => s.config)
+  const rawEnabled = config ? configAt(config, '/orchestration/enabled') : undefined
+  const enabled = typeof rawEnabled === 'boolean' ? rawEnabled : true
+  const reviewer = orchestrationTargetOf(config, 'reviewDefault')
+  const sideChat = orchestrationTargetOf(config, 'sideChatDefault')
+  const rawTimeout = config ? configAt(config, '/orchestration/workerTimeoutSecs') : undefined
+  const timeoutSecs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : 1800
+  const timeoutChoice = timeoutSecs === 0 ? '0' : timeoutSecs <= 900 ? '900' : timeoutSecs <= 1800 ? '1800' : '3600'
+  return (
+    <SCard>
+      <SRow
+        id="orchestration-enabled"
+        title={t('Cross-provider orchestration')}
+        hint={t('Let lead agents discover and delegate tasks across ready providers')}
+        reset={
+          !enabled ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() => void setConfig('/orchestration/enabled', true)}
+            />
+          ) : null
+        }
+      >
+        <Switch
+          checked={enabled}
+          onCheckedChange={(on) => void setConfig('/orchestration/enabled', on)}
+          aria-label={t('Cross-provider orchestration')}
+        />
+      </SRow>
+      <SRow
+        id="default-reviewer"
+        title={t('Default reviewer')}
+        hint={t('Model highlighted first in Review with…')}
+        reset={
+          reviewer ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() =>
+                void patchConfig(orchestrationTargetPatch('reviewDefault', null), t('Could not save the setting'))
+              }
+            />
+          ) : null
+        }
+      >
+        {config ? (
+          <OrchestrationTargetSelect
+            configKey="reviewDefault"
+            icon={<ScanEye />}
+            autoLabel={t('Auto')}
+            autoHint={t('Pick another signed-in provider automatically')}
+            ariaLabel={t('Default reviewer')}
+          />
+        ) : (
+          <Spinner />
+        )}
+      </SRow>
+      <SRow
+        id="default-side-chat"
+        title={t('Default side chat')}
+        hint={t('Model used by default for /btw quick questions')}
+        reset={
+          sideChat ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() =>
+                void patchConfig(orchestrationTargetPatch('sideChatDefault', null), t('Could not save the setting'))
+              }
+            />
+          ) : null
+        }
+      >
+        {config ? (
+          <OrchestrationTargetSelect
+            configKey="sideChatDefault"
+            icon={<MessageSquareDashed />}
+            autoLabel={t('Current conversation')}
+            autoHint={t("Use the current conversation's provider and model")}
+            ariaLabel={t('Default side chat')}
+          />
+        ) : (
+          <Spinner />
+        )}
+      </SRow>
+      <SAdvanced label={t('Advanced')} targetIds={['worker-timeout']}>
+        <SRow
+          id="worker-timeout"
+          title={t('Worker timeout')}
+          hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
+          reset={
+            timeoutChoice !== '1800' ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => void setConfig('/orchestration/workerTimeoutSecs', 1800)}
+              />
+            ) : null
+          }
+        >
+          <Seg<'900' | '1800' | '3600' | '0'>
+            label={t('Worker timeout')}
+            value={timeoutChoice}
+            onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
+            options={[
+              { id: '900', label: t('15 min') },
+              { id: '1800', label: t('30 min') },
+              { id: '3600', label: t('60 min') },
+              { id: '0', label: t('Off') },
+            ]}
+          />
+        </SRow>
+      </SAdvanced>
+    </SCard>
+  )
+}
+
+function General() {
+  const s = useSettings()
+  const hasNotch = useHasNotch((n) => n.notch)
+  const notchOn = notchIslandOn(s.notchIsland, hasNotch)
+  const menuBarOn = menuBarIconOn(s.menuBarIcon, hasNotch)
+  return (
+    <>
       <SSection title={t('Notifications')}>
         <Notifications />
       </SSection>
@@ -360,7 +850,7 @@ function General() {
       )}
       <SSection title={t('Keyboard')}>
         <SCard>
-          <SRow title={t('Number shortcuts')} hint={t('Use ⌘1–9 to switch conversations')}>
+          <SRow id="number-shortcuts" title={t('Number shortcuts')} hint={t('Use ⌘1–9 to switch conversations')}>
             <Switch
               checked={s.numberShortcuts}
               onCheckedChange={(numberShortcuts) => updateSettings({ numberShortcuts })}
@@ -372,6 +862,7 @@ function General() {
       <SSection title={t('Links')}>
         <SCard>
           <SRow
+            id="open-links"
             title={t('Open links')}
             hint={t('Where links in replies open. ⌘-click always uses your default browser')}
           >
@@ -396,7 +887,7 @@ function General() {
       )}
       <SSection title={t('Power')}>
         <SCard>
-          <SRow title={t('Prevent sleep')} hint={t('Keeps this Mac awake while its agents run')}>
+          <SRow id="prevent-sleep" title={t('Prevent sleep')} hint={t('Keeps this Mac awake while its agents run')}>
             <Seg<Settings['keepAwake']>
               label={t('Prevent sleep')}
               value={s.keepAwake}
@@ -453,6 +944,7 @@ function DictationCard() {
   return (
     <SCard>
       <SRow
+        id="dictation-key"
         title={t('Dictation key')}
         hint={
           recording
@@ -504,6 +996,7 @@ function Notifications() {
   return (
     <SCard>
       <SRow
+        id="notifications"
         title={t('Allowed by the system')}
         hint={
           permission === 'granted'
@@ -672,7 +1165,7 @@ function Appearance() {
     <>
       <SSectionAbout title={t('Theme')} about={t("Light or dark, the interface's colours, its accent and background.")}>
         <SCard>
-          <SRow title={t('Theme')} hint={t("System follows this device's appearance")}>
+          <SRow id="theme" title={t('Theme')} hint={t("System follows this device's appearance")}>
             <Seg<Settings['appearance']>
               label={t('Theme')}
               value={appearanceFor(s)}
@@ -724,7 +1217,7 @@ function Appearance() {
       </SSectionAbout>
       <SSectionAbout title={t('Text')} about={t("The interface's language, fonts and size.")}>
         <SCard>
-          <SRow title={t('Language')} hint={t("The language of Aries's interface")}>
+          <SRow id="language" title={t('Language')} hint={t("The language of Aries's interface")}>
             <Seg
               label={t('Language')}
               value={s.language}
@@ -736,7 +1229,7 @@ function Appearance() {
               ]}
             />
           </SRow>
-          <SRow title={t('Interface font')} hint={t('Any font installed on this device')}>
+          <SRow id="interface-font" title={t('Interface font')} hint={t('Any font installed on this device')}>
             <SelectTrigger
               className="h-7 min-w-[180px] justify-between"
               label={s.fontFamily || t('System font')}
@@ -1567,71 +2060,132 @@ function isFixedWidth(family: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Service: how the host's agents behave
+// Worktrees: automatic archiving and cleanup rules
 
-const FLAGS: [string, string, string, boolean][] = [
-  ['Inject Aries tools', 'Agents can open terminals, start agents and more through MCP', '/mcp/injectIntoAgents', true],
-  ['Archive after merge', 'Archive a workspace once its branch is merged', '/autoArchiveAfterMerge', false],
-  ['Free idle agents', 'Stop idle agent runtimes to save memory; they resume on demand', '/idleRuntimeCleanup', false],
-  ['Resume on startup', 'Pick up running agents when the service restarts', '/resumeOnStartup', false],
-  ['Usage reports', 'Collect token and cost usage per provider', '/usage/enabled', false],
-  ['Remote relay', 'Reach this host from your phone through the encrypted relay', '/relay/enabled', true],
-]
+type ArchivedWorktreeCleanup = 'off' | 'immediate' | '7d' | '30d'
 
-function Behavior() {
+function WorktreesSection({ onOpenMaintenance }: { onOpenMaintenance: () => void }) {
   const config = usePages((s) => s.config)
-  const [prompt, setPrompt] = useState('')
-  const [restarting, setRestarting] = useState(false)
-  const saved = typeof config?.appendSystemPrompt === 'string' ? config.appendSystemPrompt : ''
-  useEffect(() => setPrompt(saved), [saved])
-  if (!config)
+  if (!config) {
     return (
-      <div className="flex">
-        <Spinner />
-      </div>
+      <SSection title={t('Cleanup rules')}>
+        <SCard>
+          <div className="flex p-4">
+            <Spinner />
+          </div>
+        </SCard>
+      </SSection>
     )
+  }
+  const autoArchive = configAt(config, '/autoArchiveAfterMerge') === true
+  const rawCleanup = configAt(config, '/archivedWorktreeCleanup')
+  const cleanupMode: ArchivedWorktreeCleanup =
+    rawCleanup === 'immediate' || rawCleanup === '7d' || rawCleanup === '30d' ? rawCleanup : 'off'
+  const rawAutoCleanup = configAt(config, '/orchestration/autoCleanupSettledWorktrees')
+  const autoCleanupWorkers = typeof rawAutoCleanup === 'boolean' ? rawAutoCleanup : true
   return (
-    <SCard>
-      {FLAGS.map(([title, hint, pointer, fallback]) => {
-        const value = configAt(config, pointer)
-        const supported = value !== undefined
-        return (
+    <SSection title={t('Cleanup rules')}>
+      <SCard>
+        <SRow
+          id="archive-after-merge"
+          title={t('Archive after merge')}
+          hint={t('Automatically archive a clean worktree workspace after merging its branch or PR')}
+          reset={
+            autoArchive ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => void setConfig('/autoArchiveAfterMerge', false)}
+              />
+            ) : null
+          }
+        >
+          <Switch
+            checked={autoArchive}
+            onCheckedChange={(on) => void setConfig('/autoArchiveAfterMerge', on)}
+            aria-label={t('Archive after merge')}
+          />
+        </SRow>
+        <SRow
+          id="clean-archived-worktrees"
+          title={t('Clean archived worktrees')}
+          hint={t('Remove clean, merged worktree folders under Aries to free disk space. Git branches stay intact')}
+          reset={
+            cleanupMode !== 'off' ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => void setConfig('/archivedWorktreeCleanup', 'off')}
+              />
+            ) : null
+          }
+        >
+          <Seg<ArchivedWorktreeCleanup>
+            label={t('Clean archived worktrees')}
+            value={cleanupMode}
+            onChange={(v) => void setConfig('/archivedWorktreeCleanup', v)}
+            options={[
+              { id: 'off', label: t('Off') },
+              { id: 'immediate', label: t('On archive') },
+              { id: '7d', label: t('After 7 days') },
+              { id: '30d', label: t('After 30 days') },
+            ]}
+          />
+        </SRow>
+        <SAdvanced label={t('Advanced')} targetIds={['auto-clean-worker-worktrees']}>
           <SRow
-            key={pointer}
-            title={t(title)}
-            hint={supported ? t(hint) : tf('{} · Needs a newer service on this host', t(hint))}
+            id="auto-clean-worker-worktrees"
+            title={t('Auto-clean worker worktrees')}
+            hint={t('Automatically remove temporary worker worktrees once applied, merged, or empty')}
+            reset={
+              !autoCleanupWorkers ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => void setConfig('/orchestration/autoCleanupSettledWorktrees', true)}
+                />
+              ) : null
+            }
           >
             <Switch
-              disabled={!supported}
-              className={cn(!supported && 'opacity-40')}
-              checked={supported ? (typeof value === 'boolean' ? value : fallback) : false}
-              onCheckedChange={(on) => void setConfig(pointer, on)}
-              aria-label={t(title)}
+              checked={autoCleanupWorkers}
+              onCheckedChange={(on) => void setConfig('/orchestration/autoCleanupSettledWorktrees', on)}
+              aria-label={t('Auto-clean worker worktrees')}
             />
           </SRow>
-        )
-      })}
-      <SBlock className="border-t">
-        <div className="flex flex-col gap-0.5">
-          <div className="text-[14px]">{t('Extra system prompt')}</div>
-          <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
-        </div>
-        <Textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder={t('e.g. Answer in Chinese. Run the tests before you finish')}
-          className="h-[88px] min-h-0 resize-none"
-        />
-        <div className="flex justify-end">
-          <Button size="sm" variant="secondary" onClick={() => void setConfig('/appendSystemPrompt', prompt)}>
-            {t('Save prompt')}
+        </SAdvanced>
+      </SCard>
+      <div className="flex items-center justify-between px-1 text-[12px] text-muted-foreground">
+        <span>{t('Disk usage and one-click cleanup live in Maintenance.')}</span>
+        <button
+          type="button"
+          onClick={onOpenMaintenance}
+          className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+        >
+          {t('Open Maintenance')}
+          <ArrowRight className="size-3.5" />
+        </button>
+      </div>
+    </SSection>
+  )
+}
+
+function HostServiceCard() {
+  const [restarting, setRestarting] = useState(false)
+  return (
+    <SCard>
+      {isThisMac() && (
+        <SRow
+          id="service-config"
+          title="config.json"
+          hint={t("Advanced provider and service settings in Aries's service folder")}
+        >
+          <Button size="sm" variant="outline" onClick={() => void window.aries.settings.openServiceConfig()}>
+            {t('Open config.json')}
           </Button>
-        </div>
-      </SBlock>
+        </SRow>
+      )}
       <SRow
+        id="restart-service"
         title={t('Restart service')}
         hint={t('Restarts the service. Aries reconnects on its own')}
-        className="border-t"
       >
         <Button size="sm" variant="outline" onClick={() => setRestarting(true)}>
           <RotateCw />
@@ -1677,7 +2231,106 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
 // Maintenance
 
 const size = (bytes: number): string =>
-  bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
+  bytes >= 1_073_741_824
+    ? `${(bytes / 1_073_741_824).toFixed(2)} GB`
+    : bytes >= 1_048_576
+      ? `${(bytes / 1_048_576).toFixed(1)} MB`
+      : `${Math.ceil(bytes / 1024)} KB`
+
+interface WorktreeStorage {
+  totalCount: number
+  totalBytes: number
+  activeCount: number
+  activeBytes: number
+  cleanableCount: number
+  cleanableBytes: number
+  skippedCount: number
+  skippedBytes: number
+}
+
+function parseWorktreeStorage(raw: Record<string, unknown> | undefined): WorktreeStorage | null {
+  if (!raw || typeof raw !== 'object') return null
+  const num = (k: string) => (typeof raw[k] === 'number' && Number.isFinite(raw[k]) ? (raw[k] as number) : 0)
+  return {
+    totalCount: num('totalCount'),
+    totalBytes: num('totalBytes'),
+    activeCount: num('activeCount'),
+    activeBytes: num('activeBytes'),
+    cleanableCount: num('cleanableCount'),
+    cleanableBytes: num('cleanableBytes'),
+    skippedCount: num('skippedCount'),
+    skippedBytes: num('skippedBytes'),
+  }
+}
+
+function WorktreesStorageRow() {
+  const [info, setInfo] = useState<WorktreeStorage | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [cleaning, setCleaning] = useState(false)
+  const load = () => {
+    setLoading(true)
+    void client
+      .request('worktrees.storage.request', {}, 30_000)
+      .then((res) => setInfo(parseWorktreeStorage(res)))
+      .catch(() => setInfo(null))
+      .finally(() => setLoading(false))
+  }
+  useEffect(load, [])
+  const clean = () => {
+    setCleaning(true)
+    void client
+      .request('worktrees.cleanup.request', {}, 120_000)
+      .then((res) => {
+        const next = parseWorktreeStorage(res.storage as Record<string, unknown> | undefined)
+        if (next) setInfo(next)
+        const cleaned = typeof res.cleanedCount === 'number' ? res.cleanedCount : 0
+        const freed = typeof res.freedBytes === 'number' ? res.freedBytes : 0
+        if (cleaned > 0) notify(tf('Cleaned {} worktrees · freed {}', cleaned, size(freed)))
+        else notify(t('Nothing to clean'))
+      })
+      .catch((err: Error) => notify(err.message || t('Could not clean worktrees'), 'error'))
+      .finally(() => setCleaning(false))
+  }
+  const hint =
+    loading && !info
+      ? t('Scanning…')
+      : !info || info.totalCount === 0
+        ? t('No managed worktrees on disk')
+        : [
+            info.cleanableCount > 0
+              ? tf('{} cleanable ({})', info.cleanableCount, size(info.cleanableBytes))
+              : t('Nothing to clean'),
+            info.activeCount > 0 ? tf('{} active ({})', info.activeCount, size(info.activeBytes)) : '',
+            info.skippedCount > 0 ? tf('{} kept (uncommitted or unmerged)', info.skippedCount) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+  return (
+    <SRow id="managed-worktrees" title={t('Managed worktrees')} hint={hint}>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t('Refresh')}
+          title={t('Refresh')}
+          disabled={loading || cleaning}
+          onClick={load}
+        >
+          <RotateCw className={cn(loading && 'animate-spin')} />
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={loading || cleaning || !info || info.cleanableCount === 0}
+          onClick={clean}
+        >
+          <Trash2 />
+          {cleaning ? t('Cleaning…') : t('Clean up')}
+        </Button>
+      </div>
+    </SRow>
+  )
+}
 
 function Maintenance() {
   const [pictures, setPictures] = useState<{
@@ -1691,6 +2344,7 @@ function Maintenance() {
       <SSection title={t('Storage')}>
         <SCard>
           <SRow
+            id="sent-pictures"
             title={t('Sent pictures')}
             hint={
               !pictures || pictures.count === 0
@@ -1702,11 +2356,16 @@ function Maintenance() {
               {t('Clear')}
             </Button>
           </SRow>
+          <WorktreesStorageRow />
         </SCard>
+      </SSection>
+      <SSection title={t('Host service')}>
+        <HostServiceCard />
       </SSection>
       <SSection title={t('Diagnostics')}>
         <SCard>
           <SRow
+            id="copy-diagnostics"
             title={t('Copy diagnostics')}
             hint={t(
               "Versions, when the service started and stopped and why, and the end of Aries's logs, to paste into a report. Nothing is sent",
@@ -1758,11 +2417,32 @@ registerCommands([
     run: () => openSettings(),
   },
   {
-    id: 'settings.agents',
-    label: 'Agents & models',
+    id: 'settings.chat',
+    label: 'Chat',
     group: 'Settings',
-    keywords: ['providers', 'claude', 'codex', 'sign in', 'login', 'models'],
-    run: () => openSettings('agents'),
+    keywords: ['composer', 'tool calls', 'subtasks', 'default model', 'system prompt', 'text generation'],
+    run: () => openSettings('chat'),
+  },
+  {
+    id: 'settings.providers',
+    label: 'Providers',
+    group: 'Settings',
+    keywords: ['agents', 'claude', 'codex', 'sign in', 'login', 'models', 'routing'],
+    run: () => openSettings('providers'),
+  },
+  {
+    id: 'settings.orchestration',
+    label: 'Orchestration',
+    group: 'Settings',
+    keywords: ['multi-agent', 'delegate', 'reviewer', 'btw', 'side chat', 'timeout'],
+    run: () => openSettings('orchestration'),
+  },
+  {
+    id: 'settings.worktrees',
+    label: 'Worktrees',
+    group: 'Settings',
+    keywords: ['workspace', 'cleanup', 'archive', 'git', 'merge'],
+    run: () => openSettings('worktrees'),
   },
   {
     id: 'settings.connections',
@@ -1770,13 +2450,6 @@ registerCommands([
     group: 'Settings',
     keywords: ['pair', 'phone', 'devices', 'spaces', 'relay', 'host'],
     run: () => openSettings('connections'),
-  },
-  {
-    id: 'settings.service',
-    label: 'Service',
-    group: 'Settings',
-    keywords: ['daemon', 'restart', 'system prompt', 'host behavior'],
-    run: () => openSettings('service'),
   },
   {
     id: 'settings.appearance',
@@ -1789,7 +2462,7 @@ registerCommands([
     id: 'settings.maintenance',
     label: 'Maintenance',
     group: 'Settings',
-    keywords: ['diagnostics', 'logs', 'storage'],
+    keywords: ['diagnostics', 'logs', 'storage', 'restart', 'config.json', 'daemon'],
     run: () => openSettings('maintenance'),
   },
   {

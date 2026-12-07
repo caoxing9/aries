@@ -37,12 +37,10 @@ async function run(lang) {
 
   try {
     await page.keyboard.press('Meta+,')
-    await see(tr('Sending'))
+    await see(tr('Notifications'))
 
     // General
     for (const w of [
-      ['Tool calls', '工具调用'],
-      ['While an agent is running', 'Agent 运行时'],
       ['Turn finished', '轮次结束'],
       ['Approvals', '审批'],
       ['Questions and errors', '提问与错误'],
@@ -111,21 +109,39 @@ async function run(lang) {
       .first()
       .waitFor()
 
-    // Agents & models
-    await tab('Agents & models')
+    // Chat
+    await tab('Chat')
+    for (const w of [
+      ['Tool calls', '工具调用'],
+      ['While an agent is running', 'Agent 运行时'],
+      ['Subtasks display', '子任务展示位置'],
+      ['Default model', '默认模型'],
+      ['Extra system prompt', '额外系统提示词'],
+      ['Text generation model', '文本生成模型'],
+    ])
+      await see(tr(...w))
+    await shot('chat')
+    // The default model menu.
+    await main.getByRole('button', { name: tr('Default model') }).click()
+    await shot('default-model-menu')
+    await page.keyboard.press('Escape')
+    await toBottom()
+    await shot('chat-end')
+
+    // Providers
+    await tab('Providers')
     await see(tr('Coding agents'))
-    await see(tr('Default model'))
-    await see(tr('Text generation model'))
     await main.getByRole('button', { name: tr('Add provider') }).waitFor()
     await page.waitForTimeout(1500)
-    await shot('agents')
+    await shot('providers')
     // A provider's details.
     await main.locator('button[aria-expanded]').first().click()
     await see(tr('Account'))
+    await see(tr('Model & routing'))
     await page.waitForTimeout(500)
-    await shot('agent-open')
+    await shot('provider-open')
     await toBottom()
-    await shot('agent-open-end')
+    await shot('provider-open-end')
     await main.locator('button[aria-expanded="true"]').first().click()
     // Adding a provider, step by step.
     await main.getByRole('button', { name: tr('Add provider') }).click()
@@ -148,10 +164,20 @@ async function run(lang) {
     await dialog.getByRole('button', { name: tr('Next') }).click()
     await shot('add-provider-2-custom')
     await closeDialog()
-    // The default model menu.
-    await main.getByRole('button', { name: tr('Default model') }).click()
-    await shot('default-model-menu')
-    await page.keyboard.press('Escape')
+
+    // Orchestration
+    await tab('Orchestration')
+    await see(tr('Cross-provider orchestration'))
+    await see(tr('Default reviewer'))
+    await see(tr('Default side chat'))
+    await shot('orchestration')
+
+    // Worktrees
+    await tab('Worktrees')
+    await see(tr('Cleanup rules'))
+    await see(tr('Archive after merge'))
+    await see(tr('Clean archived worktrees'))
+    await shot('worktrees')
 
     // Connections
     await tab('Connections')
@@ -173,19 +199,16 @@ async function run(lang) {
     await shot('unpair')
     await closeDialog()
 
-    // Service
-    await tab('Service')
-    await see(tr('Extra system prompt'))
-    await shot('service')
+    // Maintenance
+    await tab('Maintenance')
+    await see(tr('Managed worktrees'))
+    await see(tr('Host service'))
+    await see(tr('Copy diagnostics'))
+    await shot('maintenance')
     await toBottom()
     await main.getByRole('button', { name: tr('Restart'), exact: true }).click()
     await shot('restart')
     await closeDialog()
-
-    // Maintenance
-    await tab('Maintenance')
-    await see(tr('Copy diagnostics'))
-    await shot('maintenance')
 
     const errors = t.errors.filter((e) => !/ResizeObserver|favicon/.test(e))
     assert.deepEqual(errors, [], `page errors: ${errors.join('\n')}`)

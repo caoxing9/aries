@@ -5867,3 +5867,95 @@ done
 
     service.cli("stop");
 }
+
+#[tokio::test]
+async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install_provider(service.0.path());
+    let project = tempfile::tempdir().unwrap();
+    fs::create_dir(project.path().join("repo")).unwrap();
+    let cwd = fs::canonicalize(project.path().join("repo")).unwrap();
+    git(&cwd, &["init", "-b", "main"]);
+    fs::write(cwd.join("README.md"), "base\n").unwrap();
+    git(&cwd, &["add", "."]);
+    git(&cwd, &["commit", "-m", "init"]);
+
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    // Enable autoArchiveAfterMerge (keep archivedWorktreeCleanup=off first so we can inspect storage).
+    let cfg = ask(
+        &mut socket,
+        json!({"type":"set_daemon_config_request","config":{"autoArchiveAfterMerge":true,"archivedWorktreeCleanup":"off"}}),
+    )
+    .await;
+    assert_eq!(cfg["payload"]["config"]["autoArchiveAfterMerge"], true);
+
+    // 1. Create worktree A, commit a change, merge into main -> should auto-archive!
+    let ws_a = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request","idempotencyKey":"wt-a",
+            "source":{"kind":"worktree","branchName":"feat/auto-a","baseBranch":"main","cwd":cwd},
+            "agent":{"config":{"provider":"codex"}}}),
+    )
+    .await;
+    let ws_a_id = ws_a["payload"]["workspace"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected workspace A: {ws_a}"))
+        .to_owned();
+    let tree_a = ws_a["payload"]["workspace"]["workspaceDirectory"].as_str().unwrap().to_owned();
+    fs::write(Path::new(&tree_a).join("a.txt"), "hello a\n").unwrap();
+    git(Path::new(&tree_a), &["add", "a.txt"]);
+    git(Path::new(&tree_a), &["commit", "-m", "add a"]);
+
+    let merged = ask(
+        &mut socket,
+        json!({"type":"checkout_merge_request","cwd":tree_a,"strategy":"merge"}),
+    )
+    .await;
+    assert!(merged["payload"]["error"].is_null(), "{merged}");
+    assert_eq!(merged["payload"]["autoArchivedWorkspaceId"], ws_a_id, "{merged}");
+    assert_eq!(fs::read_to_string(cwd.join("a.txt")).unwrap(), "hello a\n");
+
+    // 2. Create worktree B, leave dirty uncommitted file, manually archive -> MUST be skipped by cleanup!
+    let ws_b = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request","idempotencyKey":"wt-b",
+            "source":{"kind":"worktree","branchName":"feat/dirty-b","baseBranch":"main","cwd":cwd},
+            "agent":{"config":{"provider":"codex"}}}),
+    )
+    .await;
+    let ws_b_id = ws_b["payload"]["workspace"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected workspace B: {ws_b}"))
+        .to_owned();
+    let tree_b = ws_b["payload"]["workspace"]["workspaceDirectory"].as_str().unwrap().to_owned();
+    fs::write(Path::new(&tree_b).join("unsaved.txt"), "do not delete\n").unwrap();
+    ask(
+        &mut socket,
+        json!({"type":"archive_workspace_request","workspaceId":ws_b_id}),
+    )
+    .await;
+
+    // 3. Storage report: 1 cleanable (A), 1 skipped (B).
+    let storage = ask(&mut socket, json!({"type":"worktrees.storage.request"})).await;
+    assert_eq!(storage["payload"]["cleanableCount"], 1, "{storage}");
+    assert_eq!(storage["payload"]["skippedCount"], 1, "{storage}");
+
+    // 4. One-click cleanup removes ONLY A and leaves dirty B completely untouched.
+    let cleaned = ask(&mut socket, json!({"type":"worktrees.cleanup.request"})).await;
+    assert_eq!(cleaned["payload"]["cleanedCount"], 1, "{cleaned}");
+    assert!(!Path::new(&tree_a).exists(), "clean merged worktree A should be removed");
+    assert!(Path::new(&tree_b).join("unsaved.txt").exists(), "dirty worktree B must never be removed");
+
+    // 5. Even after cleanup, restoring A brings its branch right back.
+    let restored = ask(
+        &mut socket,
+        json!({"type":"workspace.recovery.restore.request","workspaceId":ws_a_id}),
+    )
+    .await;
+    assert_eq!(restored["type"], "workspace.recovery.restore.response", "{restored}");
+    assert_eq!(fs::read_to_string(Path::new(&tree_a).join("a.txt")).unwrap(), "hello a\n");
+
+    service.cli("stop");
+}

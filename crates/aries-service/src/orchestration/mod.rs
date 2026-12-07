@@ -384,10 +384,24 @@ pub(crate) fn ensure_claude_plugin(home: &Path) -> Option<std::path::PathBuf> {
     Some(root)
 }
 
+/// Whether cross-provider orchestration is enabled globally in `config.json`.
+pub(crate) fn orchestration_enabled(config: &Value) -> bool {
+    config
+        .pointer("/orchestration/enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 /// Whether `agent_id` is eligible to delegate child workers (not read-only
-/// reviewer/side-chat, enabled by any owning automation's orchestration policy,
-/// and below its effective causal depth cap).
+/// reviewer/side-chat, enabled globally and by any owning automation's
+/// orchestration policy, and below its effective causal depth cap).
 pub(crate) fn can_orchestrate_in(home: Option<&Path>, state: &State, agent_id: &str) -> bool {
+    if let Some(home) = home
+        && let Ok(cfg) = crate::config::read(home)
+        && !orchestration_enabled(&cfg)
+    {
+        return false;
+    }
     let max_depth = match crate::schedule::orchestration_policy_in(home, state, agent_id) {
         Some(policy) => {
             if !policy.allow_orchestration || policy.max_workers == 0 {
@@ -413,14 +427,44 @@ pub(crate) fn can_orchestrate(state: &State, agent_id: &str) -> bool {
     can_orchestrate_in(None, state, agent_id)
 }
 
-/// Ready, enabled provider IDs from `config` (for `--to` discovery).
+/// Ready, signed-in, auto-routable provider IDs from `config` (for `--to` discovery).
 pub(crate) fn ready_provider_ids(config: &Value) -> Vec<String> {
     provider::snapshot(config)["entries"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|e| e["enabled"] == true && e["status"] == "ready")
+        .filter(|e| {
+            e["enabled"] == true
+                && e["status"] == "ready"
+                && e["signedIn"] == true
+                && e["allowAutoRoute"] != false
+        })
         .filter_map(|e| e["provider"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn ready_provider_hints(config: &Value) -> Vec<String> {
+    provider::snapshot(config)["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            e["enabled"] == true
+                && e["status"] == "ready"
+                && e["signedIn"] == true
+                && e["allowAutoRoute"] != false
+        })
+        .filter_map(|e| {
+            let id = e["provider"].as_str()?;
+            let note = e["orchestrationNote"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            Some(match note {
+                Some(n) => format!("{id} ({})", truncate_chars(n, 60)),
+                None => id.to_owned(),
+            })
+        })
         .collect()
 }
 
@@ -433,7 +477,7 @@ pub(crate) fn system_prompt_hint(
     state: &State,
     agent_id: &str,
 ) -> Option<String> {
-    if !can_orchestrate_in(Some(home), state, agent_id) {
+    if !orchestration_enabled(config) || !can_orchestrate_in(Some(home), state, agent_id) {
         return None;
     }
     ensure_skill(home);
@@ -441,7 +485,7 @@ pub(crate) fn system_prompt_hint(
         .join("skills")
         .join("aries-orchestration")
         .join("SKILL.md");
-    let providers = ready_provider_ids(config);
+    let providers = ready_provider_hints(config);
     let targets = if providers.is_empty() {
         String::new()
     } else {
@@ -479,8 +523,11 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
 /// Builds process environment variables for an agent session, combining automation
 /// env (`schedule::environment`) with orchestration token & `<home>/bin` on `PATH`.
 pub(crate) fn environment(host: &mut Host, agent_id: &str) -> Vec<(String, String)> {
-    let orch_disabled =
-        crate::schedule::orchestration_policy_in(Some(&host.home), &host.state, agent_id)
+    let global_disabled = crate::config::read(&host.home)
+        .ok()
+        .is_some_and(|cfg| !orchestration_enabled(&cfg));
+    let orch_disabled = global_disabled
+        || crate::schedule::orchestration_policy_in(Some(&host.home), &host.state, agent_id)
             .is_some_and(|p| !p.allow_orchestration);
     if !orch_disabled {
         ensure_skill(&host.home);

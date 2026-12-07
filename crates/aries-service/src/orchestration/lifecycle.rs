@@ -617,8 +617,8 @@ pub(super) fn remove_review_diff_artifact(home: &Path, worker_id: &str) {
 }
 
 /// When a parent agent is archived, stop and archive its supervised descendants
-/// (without deleting dirty worktree folders).
-pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
+/// (without deleting dirty worktree folders). Returns the ids of archived children.
+pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) -> Vec<String> {
     let children: Vec<String> = host
         .state
         .agents
@@ -650,6 +650,7 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
     for child_id in &children {
         host.update_agent(child_id);
     }
+    children
 }
 
 /// The workers that are part of `agent_id`'s conversation, and theirs: shown
@@ -867,6 +868,7 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         tokio::task::spawn_local(async move {
             let diff = git::diff_summary(&wt_dir, base_sha.as_deref()).await;
             let mut delivery = worker_summary;
+            let mut auto_clean_empty = false;
             {
                 let mut host = shared.borrow_mut();
                 if let Some(worker) = host.state.agents.get_mut(&worker_id) {
@@ -881,6 +883,12 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
                         if empty && worker["lineage"]["appliedAt"].is_null() {
                             worker["lineage"]["settledAt"] = now();
                             worker["lineage"]["settledReason"] = json!("empty");
+                            if delivery["status"] == "completed"
+                                && worker.pointer("/lineage/managedBy").and_then(Value::as_str)
+                                    == Some("agent")
+                            {
+                                auto_clean_empty = true;
+                            }
                         } else if !empty && worker["lineage"]["settledReason"] == "empty" {
                             if let Some(obj) = worker["lineage"].as_object_mut() {
                                 obj.remove("settledAt");
@@ -903,6 +911,13 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
                 canceled_by_parent,
                 delivery,
             );
+            if auto_clean_empty {
+                crate::worktree_gc::spawn_cleanup_workers(
+                    &shared,
+                    vec![worker_id.clone()],
+                    false,
+                );
+            }
         });
     } else if let Some(run_dir) = run_dir_info {
         if notify_parent {
