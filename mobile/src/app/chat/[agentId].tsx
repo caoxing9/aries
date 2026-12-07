@@ -5,10 +5,11 @@
 // for the rest (switch agent, files, changes, fork, rename, pin,
 // sub-agents, archive); stopping is the composer's own button.
 
+import { type MenuAction, MenuView } from '@react-native-menu/menu'
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native'
+import { FlatList, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardController, KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
@@ -27,6 +28,7 @@ import { newConversationPlace } from '@/features/projects/newPlace'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer, restingBottom } from '@/features/chat/Composer'
+import { NamePromptHost, promptName } from '@/features/chat/NamePrompt'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { TaskDock } from '@/features/chat/TaskDock'
@@ -93,14 +95,7 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): 
     { label: t('Artifacts'), run: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }) },
     {
       label: t('Rename'),
-      run: () =>
-        Alert.prompt(
-          t('Rename'),
-          undefined,
-          (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()),
-          'plain-text',
-          conversationTitle(agent),
-        ),
+      run: () => promptName(t('Rename'), conversationTitle(agent), (name) => void s?.renameAgent(agent.id, name)),
     },
     { label: agent.pinned ? t('Unpin') : t('Pin'), run: () => s?.pinAgent(agent.id, !agent.pinned) },
     ...(subs.length
@@ -236,14 +231,7 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
       type: 'action',
       label: t('Rename'),
       icon: sf('pencil'),
-      onPress: () =>
-        Alert.prompt(
-          t('Rename'),
-          undefined,
-          (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()),
-          'plain-text',
-          conversationTitle(agent),
-        ),
+      onPress: () => promptName(t('Rename'), conversationTitle(agent), (name) => void s?.renameAgent(agent.id, name)),
     },
     {
       type: 'action',
@@ -271,6 +259,31 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
 }
 
 const IOS = Platform.OS === 'ios'
+
+/**
+ * `nativeMenu` as Android's popup menu (`MenuView`) from the bar's overflow button: an alert, which `choose`
+ * falls back to there, holds three buttons and drops the rest. The popup draws no sections, so the inline
+ * groups' items join the list in their order; a submenu stays one (Android's popup nests a single level, as
+ * this has).
+ */
+function popupMenu(items: (MenuItem | SubMenu)[]): { actions: MenuAction[]; run: Record<string, () => void> } {
+  const run: Record<string, () => void> = {}
+  const action = (item: MenuItem, id: string): MenuAction => {
+    run[id] = item.onPress
+    return {
+      id,
+      title: item.label,
+      ...(item.state ? { state: item.state } : {}),
+      ...(item.destructive ? { attributes: { destructive: true } } : {}),
+    }
+  }
+  const actions = items.flatMap((item, i): MenuAction[] => {
+    if (item.type === 'action') return [action(item, `${i}`)]
+    if (item.inline) return item.items.map((x, j) => action(x, `${i}.${j}`))
+    return [{ id: `${i}`, title: item.label, subactions: item.items.map((x, j) => action(x, `${i}.${j}`)) }]
+  })
+  return { actions, run }
+}
 
 /**
  * The bar's title and menu, a component of its own: it reads the conversation, its workspace, the other
@@ -322,15 +335,30 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
         scrollEdgeEffects: { top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' },
         headerShadowVisible: false,
         headerStyle: !IOS && typeof background === 'string' ? { backgroundColor: background } : undefined,
-        headerTitle: () => (
-          // On a glass capsule of its own, as Messages' name.
-          <Glass
-            style={
-              GLASS ? { height: 44, borderRadius: 22, justifyContent: 'center', paddingHorizontal: 16 } : undefined
-            }
-          >
-            <View className="max-w-[230px] items-center">
-              <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
+        headerTitle: () =>
+          IOS ? (
+            // On a glass capsule of its own, as Messages' name.
+            <Glass
+              style={
+                GLASS ? { height: 44, borderRadius: 22, justifyContent: 'center', paddingHorizontal: 16 } : undefined
+              }
+            >
+              <View className="max-w-[230px] items-center">
+                <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
+                  {conversationTitle(agent)}
+                </Text>
+                {!!workspace && (
+                  <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                    {place}
+                  </Text>
+                )}
+              </View>
+            </Glass>
+          ) : (
+            // Android: no glass, whose stand-in (a card with a hairline) would box the title in the bar; the
+            // title and its place at the bar's start, as Material's top bar sets them, larger than iOS's.
+            <View className="items-start">
+              <Text className="text-lg font-medium text-foreground" numberOfLines={1}>
                 {conversationTitle(agent)}
               </Text>
               {!!workspace && (
@@ -339,8 +367,7 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
                 </Text>
               )}
             </View>
-          </Glass>
-        ),
+          ),
         // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
         unstable_headerRightItems: () => [
           {
@@ -350,20 +377,35 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
             menu: { items: nativeMenu(agent, others, subs, firsts) as never },
           },
         ],
-        headerRight: () => (
-          <Pressable
-            hitSlop={6}
-            onPress={() => menu(agent, others, subs, firsts)}
-            accessibilityLabel={t('More')}
-            className="size-9 items-center justify-center"
-          >
-            <Icon sf="ellipsis" md="more-horiz" size={18} />
-          </Pressable>
-        ),
+        headerRight: () =>
+          IOS ? (
+            <Pressable
+              hitSlop={6}
+              onPress={() => menu(agent, others, subs, firsts)}
+              accessibilityLabel={t('More')}
+              className="size-9 items-center justify-center"
+            >
+              <Icon sf="ellipsis" md="more-horiz" size={18} />
+            </Pressable>
+          ) : (
+            <AndroidMenuButton items={nativeMenu(agent, others, subs, firsts)} />
+          ),
       }}
     />
   )
 })
+
+/** Android's overflow button in the bar: Material's vertical mark, opening `popupMenu`. */
+function AndroidMenuButton({ items }: { items: (MenuItem | SubMenu)[] }) {
+  const { actions, run } = popupMenu(items)
+  return (
+    <MenuView actions={actions} onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}>
+      <View accessibilityRole="button" accessibilityLabel={t('More')} className="size-10 items-center justify-center">
+        <Icon sf="ellipsis" md="more-vert" size={24} />
+      </View>
+    </MenuView>
+  )
+}
 
 type ScrollEvent = { nativeEvent: { contentOffset: { y: number } } }
 
@@ -537,6 +579,7 @@ export default function Chat() {
   return (
     <View className="flex-1 bg-background" onLayout={(e) => setColumnWidth(e.nativeEvent.layout.width)}>
       <ChatHeader agentId={agentId} />
+      <NamePromptHost />
       {!IOS && <CollabHeaderBar agent={agent} horizontalInset={side} />}
       {/* A tap on the conversation, anywhere above the composer, puts the keyboard away (as Feishu's). */}
       <View className="flex-1" {...tapToDismiss}>

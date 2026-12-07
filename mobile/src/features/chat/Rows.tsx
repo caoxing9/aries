@@ -121,14 +121,27 @@ export function choose(
     )
     return
   }
-  Alert.alert(title ?? '', undefined, [
-    ...options.map((o) => ({
-      text: o.label,
-      style: o.destructive ? ('destructive' as const) : ('default' as const),
-      onPress: o.run,
-    })),
-    { text: t('Cancel'), style: 'cancel' as const },
-  ])
+  chooseOnAndroid(title, options)
+}
+
+/**
+ * Android's alert holds three buttons and drops the others without a word: two options a page, the third
+ * button More (the next page) or, on the last, Cancel. Tapping outside puts it away as Cancel would.
+ */
+function chooseOnAndroid(title: string | undefined, options: { label: string; run: () => void }[]): void {
+  const last = options.length <= 2
+  const page = last ? options : options.slice(0, 2)
+  Alert.alert(
+    title ?? '',
+    undefined,
+    [
+      ...page.map((o) => ({ text: o.label, onPress: o.run })),
+      last
+        ? { text: t('Cancel'), style: 'cancel' as const }
+        : { text: t('More'), onPress: () => chooseOnAndroid(title, options.slice(2)) },
+    ],
+    { cancelable: true },
+  )
 }
 
 const REWIND_LABELS: Record<RewindMode, string> = {
