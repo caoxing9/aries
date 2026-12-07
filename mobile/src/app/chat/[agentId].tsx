@@ -28,7 +28,7 @@ import { newConversationPlace } from '@/features/projects/newPlace'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer, restingBottom } from '@/features/chat/Composer'
-import { NamePromptHost, promptName } from '@/features/chat/NamePrompt'
+import { promptName } from '@/components/NamePrompt'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { TaskDock } from '@/features/chat/TaskDock'
@@ -579,7 +579,6 @@ export default function Chat() {
   return (
     <View className="flex-1 bg-background" onLayout={(e) => setColumnWidth(e.nativeEvent.layout.width)}>
       <ChatHeader agentId={agentId} />
-      <NamePromptHost />
       {!IOS && <CollabHeaderBar agent={agent} horizontalInset={side} />}
       {/* A tap on the conversation, anywhere above the composer, puts the keyboard away (as Feishu's). */}
       <View className="flex-1" {...tapToDismiss}>

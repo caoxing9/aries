@@ -29,7 +29,7 @@ import {
   setToolDisplay,
   useSettings,
 } from '@/features/settings/store'
-import { useNamePrompt } from '@/features/settings/prompt'
+import { promptName } from '@/components/NamePrompt'
 import { ChoiceRow, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
 import {
   APP_ICONS,
@@ -320,11 +320,9 @@ function ComputerSection() {
   useHosts((s) => s.hosts)
   useHosts((s) => s.current)
   const host = currentHost()
-  const prompt = useNamePrompt()
   if (!host) return null
   const how = link.detail ? `${link.label} · ${link.detail}` : link.label
-  const rename = () =>
-    prompt.ask({ title: t('Rename this computer'), value: host.name, onSave: (name) => renameHost(host.id, name) })
+  const rename = () => promptName(t('Rename this computer'), host.name, (name) => renameHost(host.id, name))
   const forget = () =>
     Alert.alert(tf('Forget {}?', host.name), t('Pair it again to use it from this phone.'), [
       { text: t('Cancel'), style: 'cancel' },
@@ -348,7 +346,6 @@ function ComputerSection() {
           <RowButton label={t('Forget')} danger onPress={forget} />
         </Row>
       </Section>
-      {prompt.dialog}
     </>
   )
 }

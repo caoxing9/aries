@@ -1,7 +1,7 @@
 // A name asked for in a dialog: iOS's own alert with its text field
 // (`Alert.prompt`), and on Android, which has no such alert (the call does
 // nothing there), a dialog of ours in Material's shape. `NamePromptHost` is
-// mounted once on the screen that asks.
+// mounted once, at the app's root, over every screen.
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Alert, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native'
@@ -30,19 +30,9 @@ export function promptName(title: string, initial: string, done: (name: string) 
   set({ title, initial, done })
 }
 
-// The hosts mounted, the latest last: a conversation opened over another has one each, and only the top
-// one shows the dialog (two would stack two over each other).
-const hosts: object[] = []
-
 /** Android's dialog for `promptName`: nothing on iOS, whose alert is the system's. */
 export function NamePromptHost() {
-  const [me] = useState(() => ({}))
-  useEffect(() => {
-    hosts.push(me)
-    return () => void hosts.splice(hosts.indexOf(me), 1)
-  }, [me])
-  const shown = useSyncExternalStore(subscribe, () => asking)
-  const ask = hosts[hosts.length - 1] === me ? shown : null
+  const ask = useSyncExternalStore(subscribe, () => asking)
   const c = useColors()
   const [value, setValue] = useState('')
   useEffect(() => {
@@ -56,7 +46,7 @@ export function NamePromptHost() {
     if (name && ask) ask.done(name)
   }
   return (
-    <Modal visible={!!ask} transparent animationType="fade" onRequestClose={close}>
+    <Modal visible={!!ask} transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
       <View className="flex-1 items-center justify-center bg-black/40 px-8">
         <View className="w-full max-w-[400px] rounded-[28px] bg-card px-6 pt-6 pb-3" style={{ elevation: 6 }}>
           <Text className="mb-4 text-xl text-foreground">{ask?.title}</Text>

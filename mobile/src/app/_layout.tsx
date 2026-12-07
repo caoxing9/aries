@@ -7,6 +7,7 @@ import 'react-native-get-random-values'
 import '../../global.css'
 
 import { Stack, ThemeProvider } from 'expo-router'
+import { NamePromptHost } from '@/components/NamePrompt'
 import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
@@ -89,6 +90,7 @@ export default function RootLayout() {
           </ThemeProvider>
           <NoticeView />
           <BoardPreviewModal />
+          <NamePromptHost />
           {/* The app's look, not the device's: a light theme on a phone in dark mode wants dark text up there. */}
           <StatusBar style={theme.dark ? 'light' : 'dark'} />
         </KeyboardProvider>
