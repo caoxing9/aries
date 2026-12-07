@@ -2,11 +2,14 @@
 // sizes; a folder pushes this page again, deeper, a file pushes its page.
 // Editing files is the computer's.
 
+import * as Clipboard from 'expo-clipboard'
 import { router, Stack } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/conversation'
 import { Icon } from '@/components/Icon'
+import { RowMenu, rowLongPress } from '@/components/RowMenu'
+import { notify } from '@/lib/notice'
 import { useActive, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { Note, TwoLineTitle, useRefreshColors } from '@/features/changes/parts'
@@ -110,23 +113,31 @@ export default function FolderScreen({ workspaceId, dir }: { workspaceId: string
 function Row({ entry, first, last, onPress }: { entry: Entry; first: boolean; last: boolean; onPress: () => void }) {
   const icon = iconOf(entry)
   return (
-    <Pressable
-      onPress={onPress}
-      className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-3 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
+    <RowMenu
+      items={[
+        { label: t('Open'), run: onPress },
+        { label: t('Copy path'), run: () => void Clipboard.setStringAsync(entry.path).then(() => notify('Copied')) },
+      ]}
     >
-      <View className="w-6 items-center">
-        <Icon
-          sf={icon.sf as never}
-          md={icon.md as never}
-          size={19}
-          color={entry.isDir ? 'primary' : 'muted-foreground'}
-        />
-      </View>
-      <Text className="flex-1 text-base text-foreground" numberOfLines={1} ellipsizeMode="middle">
-        {entry.name}
-      </Text>
-      {!entry.isDir && <Text className="text-xs text-faint">{fileSize(entry.size)}</Text>}
-      <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
-    </Pressable>
+      <Pressable
+        onPress={onPress}
+        onLongPress={rowLongPress}
+        className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-3 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
+      >
+        <View className="w-6 items-center">
+          <Icon
+            sf={icon.sf as never}
+            md={icon.md as never}
+            size={19}
+            color={entry.isDir ? 'primary' : 'muted-foreground'}
+          />
+        </View>
+        <Text className="flex-1 text-base text-foreground" numberOfLines={1} ellipsizeMode="middle">
+          {entry.name}
+        </Text>
+        {!entry.isDir && <Text className="text-xs text-faint">{fileSize(entry.size)}</Text>}
+        <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
+      </Pressable>
+    </RowMenu>
   )
 }

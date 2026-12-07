@@ -3,7 +3,7 @@
 
 import * as Clipboard from 'expo-clipboard'
 import { router, useLocalSearchParams } from 'expo-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { parsePairingLink } from '@aries/bridge/links'
 import { addHost } from '@/lib/hosts'
@@ -27,6 +27,9 @@ export default function Pair() {
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  // The keyboard's action key walks the fields (address, password, name) and on the last connects.
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const nameRef = useRef<React.ComponentRef<typeof TextInput>>(null)
   const valid = direct ? /\S/.test(url) : parsePairingLink(url.trim()) !== null
   const save = () => {
     if (!valid) return
@@ -48,6 +51,10 @@ export default function Pair() {
             onChangeText={setUrl}
             autoCapitalize="none"
             autoCorrect={false}
+            keyboardType="url"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => (direct ? passwordRef : nameRef).current?.focus()}
             placeholder={direct ? '192.168.1.5:6767' : 'aries://pair?…'}
             placeholderTextColorClassName="accent-faint"
             className={`${INPUT} flex-1`}
@@ -66,18 +73,25 @@ export default function Pair() {
       {direct && (
         <Field label={t('Password')}>
           <TextInput
+            ref={passwordRef}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
             autoCapitalize="none"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => nameRef.current?.focus()}
             className={INPUT}
           />
         </Field>
       )}
       <Field label={t('Name')}>
         <TextInput
+          ref={nameRef}
           value={name}
           onChangeText={setName}
+          returnKeyType="go"
+          onSubmitEditing={save}
           placeholder={t('My computer')}
           placeholderTextColorClassName="accent-faint"
           className={INPUT}
