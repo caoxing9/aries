@@ -249,10 +249,9 @@ describe('globalAttentionSummary', () => {
       'w-ask:perm-1:p1',
     ])
     expect(summary.problems.map((a) => a.id)).toEqual(['p2', 'p1'])
-    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-pause', 'w-iso', 'w-del'])
-    expect(summary.doneConversations.map((a) => a.id)).toEqual(['top-done'])
-    expect(summary.total).toBe(7)
-    expect(globalAttentionCount(map)).toBe(7)
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-iso', 'w-del'])
+    expect(summary.total).toBe(5)
+    expect(globalAttentionCount(map)).toBe(5)
   })
 
   it('excludes agent-managed and settled worktrees from human readyWorkers while surfacing interrupted workers', () => {

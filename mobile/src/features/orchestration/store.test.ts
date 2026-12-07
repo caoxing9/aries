@@ -119,9 +119,9 @@ describe('mobile orchestration attention integration', () => {
     expect(summary.decisions[0].agent.id).toBe('w1')
     expect(summary.decisions[0].parent?.id).toBe('root')
     expect(summary.problems.map((a) => a.id)).toEqual(['root'])
-    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w3', 'w2'])
-    expect(summary.doneConversations.map((a) => a.id)).toEqual(['chat-2'])
-    expect(globalAttentionCount(agents)).toBe(5)
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w2'])
+    expect(summary.total).toBe(3)
+    expect(globalAttentionCount(agents)).toBe(3)
     // Parent list row bubbles child waiting-approval status when `agents` is passed.
     expect(rowStatus(parent, agents)).toBe('needs-you')
   })

@@ -8,7 +8,6 @@ import { useMemo } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isSupervisedWorker, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { Icon } from '@/components/Icon'
@@ -26,7 +25,7 @@ export function DecisionsScreen() {
   const providers = useApp((s) => s.providers)
 
   const summary = useMemo(() => globalAttentionSummary(agents), [agents])
-  const { decisions, problems, readyWorkers, doneConversations, total } = summary
+  const { decisions, problems, readyWorkers, total } = summary
 
   const workspaceLabel = (workspaceId?: string) => {
     if (!workspaceId) return ''
@@ -164,14 +163,10 @@ export function DecisionsScreen() {
           </View>
         )}
 
-        {/* 3. Ready to review (finished workers with diffs/artifacts/outputs + unseen chats) */}
-        {(readyWorkers.length > 0 || doneConversations.length > 0) && (
+        {/* 3. Ready to review (finished workers with diffs/artifacts/outputs) */}
+        {readyWorkers.length > 0 && (
           <View className="gap-2">
-            <SectionHeader
-              title={t('Ready to review')}
-              count={readyWorkers.length + doneConversations.length}
-              tone="muted"
-            />
+            <SectionHeader title={t('Ready to review')} count={readyWorkers.length} tone="muted" />
             {readyWorkers.map((w) => {
               const fam = providerFamily(w.provider, providers)
               const diff = w.lineage?.diffStat
@@ -240,29 +235,6 @@ export function DecisionsScreen() {
                     </Pressable>
                   </View>
                 </View>
-              )
-            })}
-            {doneConversations.map((a) => {
-              const fam = providerFamily(a.provider, providers)
-              return (
-                <Pressable
-                  key={a.id}
-                  onPress={() => jumpTo(a)}
-                  className="flex-row items-center gap-3 rounded-2xl border border-border bg-card p-3.5 active:bg-accent"
-                >
-                  <ProviderMark family={fam} provider={a.provider} size={16} />
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
-                      {conversationTitle(a)}
-                    </Text>
-                    <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                      {[workspaceLabel(a.workspaceId), formatModelDisplay(a.provider, a.model, providers)]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  </View>
-                  <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
-                </Pressable>
               )
             })}
           </View>
