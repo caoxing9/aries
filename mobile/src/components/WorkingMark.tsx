@@ -503,11 +503,22 @@ const MONO_ADVANCE = 0.602
  * leg; down wide, the hair whipped; the deep squat, the top thrown right and left, the right strap
  * slipping off; up, the hair whipped again; down once more and a hop back onto one leg
  * (@aries/core/markAscii, from mark's danceAt). Still, it stands, typed out. One text, a line a row of
- * the grid, its size such that a row is as wide as the square.
+ * the grid, its size such that a row is as wide as the square. Small (under ASCII_TYPED_MIN, a character
+ * well under a pixel and only a faint grey), each cell is a block instead.
  */
 function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
   const tick = useSyncExternalStore(still ? typingStill : typing.subscribe, still ? stillTick : typing.now)
   const frame = tick < 0 ? ascii.asciiRest() : ascii.asciiDanceAt(tick)
+  if (size < ascii.ASCII_TYPED_MIN) {
+    const ink = ascii.ASCII_BLOCK_INK[dark ? 'dark' : 'light']
+    return (
+      <Svg width={size} height={size} viewBox={`0 0 ${mark.MARK_VIEW} ${mark.MARK_VIEW}`}>
+        {ascii.asciiBlocks(frame).map((b) => (
+          <Path key={b.part} d={b.d} fill={ink[b.part]} />
+        ))}
+      </Svg>
+    )
+  }
   const ink = ascii.ASCII_INK[dark ? 'dark' : 'light']
   const { cols, rows } = ascii.ASCII_GRID
   const type = {
