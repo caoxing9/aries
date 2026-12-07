@@ -1,6 +1,7 @@
 // Aries for iPhone and Android. The bundle id is the one the phone app has
 // always had, so an installed one takes this as an update.
 import type { ExpoConfig } from 'expo/config'
+import { type ConfigPlugin, withAndroidManifest } from 'expo/config-plugins'
 
 import pkg from './package.json'
 
@@ -41,6 +42,16 @@ const LIVE_ACTIVITY = process.env.ARIES_LIVE_ACTIVITY !== '0'
 
 // One string for the library's access, which both the picker and the recent-photo offer ask (iOS keeps one).
 const PHOTOS = 'Aries sends the pictures you pick to your agents, and offers the photo you just took to send.'
+
+// The computer is reached over plain `ws://` (on the LAN, at the relay, and through peer to peer's local
+// forward), which a release build on Android 9+ refuses unless the app allows cleartext; only a debug build
+// allows it by default. iOS's NSAllowsLocalNetworking is the same allowance there.
+const allowCleartext: ConfigPlugin = (c) =>
+  withAndroidManifest(c, (m) => {
+    const application = m.modResults.manifest.application?.[0]
+    if (application) application.$['android:usesCleartextTraffic'] = 'true'
+    return m
+  })
 
 const config: ExpoConfig = {
   name: 'Aries',
@@ -135,4 +146,4 @@ const config: ExpoConfig = {
   experiments: { typedRoutes: false },
 }
 
-export default config
+export default allowCleartext(config)
