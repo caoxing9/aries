@@ -1,6 +1,6 @@
 {
   "name": "aries-mobile",
-  "version": "0.2.183",
+  "version": "0.2.184",
   "private": true,
   "description": "Aries for iPhone and Android: an Expo (React Native) client of aries-service, reached through the Mac app's LAN bridge or the relay",
   "main": "expo-router/entry",
