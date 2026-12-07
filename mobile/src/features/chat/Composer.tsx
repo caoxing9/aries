@@ -6,7 +6,7 @@
 import { MenuView } from '@react-native-menu/menu'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'

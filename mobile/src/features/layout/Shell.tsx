@@ -7,7 +7,7 @@
 // layout: folding or turning the phone keeps where one is.
 
 import { useEffect, type ReactNode } from 'react'
-import { Platform, Pressable, StyleSheet, View } from 'react-native'
+import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native'
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler'
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -181,6 +181,15 @@ function Floating({ width }: { width: number }) {
   }, [open, shown])
   // Folded or turned while open, it opens closed next time.
   useEffect(() => () => useSidebar.setState({ open: false }), [])
+  // Android's back (the key or the edge swipe) puts it away first, as a drawer's does, before leaving the screen.
+  useEffect(() => {
+    if (!open) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      useSidebar.setState({ open: false })
+      return true
+    })
+    return () => sub.remove()
+  }, [open])
   const panel = useAnimatedStyle(() => ({ transform: [{ translateX: (shown.value - 1) * (width + 24) }] }))
   const dim = useAnimatedStyle(() => ({ opacity: shown.value * 0.25 }))
   return (

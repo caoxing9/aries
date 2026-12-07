@@ -7,7 +7,7 @@
 // far as it goes (`speech/partial`). ✓ puts them in the draft at the caret;
 // ✕ forgets them. The Mac's composer does the same (`composer/speech.ts`).
 
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { PermissionsAndroid, Platform } from 'react-native'
 import { create } from 'zustand'
 import type { ServiceClient } from '@aries/core/client'

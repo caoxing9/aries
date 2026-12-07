@@ -13,7 +13,8 @@ import type { Agent } from '@aries/core/model'
 import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
-import { SwipeRow } from '@/components/SwipeRow'
+import { promptName } from '@/components/NamePrompt'
+import { rowLongPress, SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { archiveWithUndo } from '@/features/chat/store'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
@@ -237,6 +238,7 @@ const Row = memo(function Row({
   useZh()
   const pinLabel = ownPinned ? t('Unpin') : t('Pin')
   const archiveLabel = t('Archive')
+  const renameLabel = t('Rename')
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
   const leading = useMemo(
     () => [
@@ -263,10 +265,21 @@ const Row = memo(function Row({
     [agentId, archiveLabel],
   )
 
+  const more = useMemo(
+    () => [
+      {
+        label: renameLabel,
+        run: () => promptName(renameLabel, title, (name) => void session()?.renameAgent(agentId, name)),
+      },
+    ],
+    [agentId, title, renameLabel],
+  )
+
   return (
-    <SwipeRow leading={leading} trailing={trailing}>
+    <SwipeRow leading={leading} more={more} trailing={trailing}>
       <Pressable
         onPress={() => onOpen(agentId)}
+        onLongPress={rowLongPress}
         className="bg-background active:bg-accent"
         accessibilityState={{ selected }}
       >

@@ -4,7 +4,7 @@
 // and linked; "Open in GitHub" opens GitHub's new-issue page filled with it.
 
 import { File } from 'expo-file-system'
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router, useLocalSearchParams } from 'expo-router'

@@ -4,7 +4,7 @@
 // newest photo of the last minute, each once. Only with access to the
 // library (asked the first time Photo Library is picked); none, no offer.
 
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as MediaLibrary from 'expo-media-library/legacy'

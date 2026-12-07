@@ -2,7 +2,7 @@
 // question form, a plan to approve, or a tool to allow (the Mac app's
 // agent/PermissionCard.tsx).
 
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { useState } from 'react'
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { diffEntriesOf } from '@aries/core/diff'

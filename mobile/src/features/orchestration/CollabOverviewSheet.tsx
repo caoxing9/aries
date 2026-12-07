@@ -12,7 +12,7 @@ import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, type BoardItem, isRunning, providerFamily } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
-import { SwipeRow } from '@/components/SwipeRow'
+import { rowLongPress, SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -319,6 +319,7 @@ function BoardNoteRow({
     >
       <Pressable
         onPress={onOpen}
+        onLongPress={rowLongPress}
         className={`flex-row items-center gap-2.5 bg-card px-3.5 py-2.5 active:bg-accent ${
           bordered ? 'border-t border-border' : ''
         }`}
