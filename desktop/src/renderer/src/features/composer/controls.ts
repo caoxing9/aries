@@ -253,9 +253,28 @@ export function resolveDefaultMode(
   }
 }
 
-/** A provider's defaults: its default model (one allowed), that model's level, its default mode. */
+/** A provider's defaults: its configured default model (one allowed), that model's level, its default mode. */
 export function choiceFor(provider: Provider | undefined): NewAgentChoice {
   if (!provider) return { provider: '' }
+  const local = localModels(provider.id)
+  const configured = provider.defaultModel
+  if (configured) {
+    const localMatch = local?.find((m) => m.id === configured && !forbiddenModel(m.id, m.name))
+    const serviceMatch = provider.models.find((m) => m.id === configured && !forbiddenModel(m.id, m.label))
+    if (localMatch || serviceMatch) {
+      const levels = thinkingOptions(provider, configured)
+      const think =
+        provider.defaultThinking && (!levels.length || levels.some((l) => l.id === provider.defaultThinking))
+          ? provider.defaultThinking
+          : (defaultThinking(provider, configured) ?? levels[0]?.id)
+      return {
+        provider: provider.id,
+        model: configured,
+        thinkingId: think,
+        modeId: resolveDefaultMode(provider, useSettings.getState().defaultPermission),
+      }
+    }
+  }
   const model =
     provider.models.find((m) => m.isDefault && !forbiddenModel(m.id, m.label)) ??
     provider.models.find((m) => !forbiddenModel(m.id, m.label))

@@ -130,7 +130,8 @@ export function parseModelMentionPath(path: string): DirectModelTarget | null {
 /** Orders a provider's models with its default model first. */
 export function orderedModelsOf(provider: Provider): Model[] {
   const list = provider.models ?? []
-  const defIdx = list.findIndex((m) => m.isDefault)
+  const configuredIdx = provider.defaultModel ? list.findIndex((m) => m.id === provider.defaultModel) : -1
+  const defIdx = configuredIdx >= 0 ? configuredIdx : list.findIndex((m) => m.isDefault)
   if (defIdx <= 0) return [...list]
   return [list[defIdx], ...list.slice(0, defIdx), ...list.slice(defIdx + 1)]
 }

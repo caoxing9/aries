@@ -182,6 +182,14 @@ export interface Provider {
   models: Model[]
   modes: Opt[]
   defaultMode?: string
+  /** User-chosen default model id for this provider (`config.providers[id].defaultModel`). */
+  defaultModel?: string
+  /** User-chosen default thinking level id (`config.providers[id].defaultThinking`). */
+  defaultThinking?: string
+  /** Whether lead agents / Meta-Router may pick this provider automatically (`false` = manual only). */
+  allowAutoRoute?: boolean
+  /** Optional short specialty/role note surfaced to orchestration target discovery. */
+  orchestrationNote?: string
   capabilities?: ProviderCapabilities
 }
 
@@ -222,6 +230,10 @@ export function providerOf(v: unknown): Provider | null {
     })
     .filter((m): m is Model => !!m)
   const capabilities = capabilitiesOf(v)
+  const defaultModel = str(v, 'defaultModel')
+  const defaultThinking = str(v, 'defaultThinking')
+  const allowAutoRoute = bool(v, 'allowAutoRoute')
+  const orchestrationNote = str(v, 'orchestrationNote')
   return {
     id,
     family: str(v, 'family'),
@@ -233,8 +245,22 @@ export function providerOf(v: unknown): Provider | null {
     models,
     modes: opts(v, 'modes'),
     defaultMode: str(v, 'defaultModeId'),
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(defaultThinking ? { defaultThinking } : {}),
+    ...(allowAutoRoute !== undefined ? { allowAutoRoute } : {}),
+    ...(orchestrationNote ? { orchestrationNote } : {}),
     ...(capabilities ? { capabilities } : {}),
   }
+}
+
+/** Resolves `provider`'s preferred default model (user-configured defaultModel, else CLI default, else first). */
+export function providerDefaultModel(provider: Provider | undefined): Model | undefined {
+  if (!provider?.models.length) return undefined
+  if (provider.defaultModel) {
+    const exact = provider.models.find((m) => m.id === provider.defaultModel)
+    if (exact) return exact
+  }
+  return provider.models.find((m) => m.isDefault) ?? provider.models[0]
 }
 
 /** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), preferring snapshot metadata over id prefix. */

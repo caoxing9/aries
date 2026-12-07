@@ -247,6 +247,8 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
         label: 'Open',
         run: () => openPullRequestInApp(pr),
       })
+    } else if (typeof p.autoArchivedWorkspaceId === 'string' && p.autoArchivedWorkspaceId) {
+      notify(t('Merged · workspace archived'))
     } else {
       notify(url ? tf('Pull request created: {}', url) : tf('{} done', t(label)))
     }

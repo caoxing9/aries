@@ -538,6 +538,9 @@ pub(crate) async fn handle_async(
 
                 let config =
                     crate::config::read(&host.home).map_err(|e| e.to_string())?;
+                if from_token.is_some() && !orchestration_enabled(&config) {
+                    return Err("Cross-provider orchestration is disabled in settings".into());
+                }
                 let parent_prov = parent["provider"].as_str().unwrap_or("claude");
                 let raw_to = request["to"]
                     .as_str()
@@ -1073,6 +1076,24 @@ pub(crate) async fn handle_async(
                     push_extra(shared_dir);
                 }
 
+                let effective_thinking = requested_thinking.or_else(|| {
+                    let cfg = crate::config::read(&host.home).ok()?;
+                    let pcfg = &cfg["providers"][&target_provider];
+                    let configured_model = pcfg["defaultModel"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if configured_model.is_some()
+                        && configured_model != target_model.as_deref()
+                    {
+                        return None;
+                    }
+                    pcfg["defaultThinking"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                });
                 let mut child = json!({
                     "id": worker_id,
                     "provider": target_provider,
@@ -1081,7 +1102,7 @@ pub(crate) async fn handle_async(
                     "parentAgentId": parent_id,
                     "status": "idle",
                     "model": target_model,
-                    "thinkingOptionId": requested_thinking,
+                    "thinkingOptionId": effective_thinking,
                     "labels": {},
                     "currentModeId": child_mode,
                     "availableModes": provider::modes(target_family),
@@ -1460,7 +1481,9 @@ pub(crate) async fn handle_async(
 
         "agent.worker.apply.request" => async {
             let worker_id = text(request, "workerId")?.to_owned();
-            let remove_after = request["removeWorktree"].as_bool().unwrap_or(false);
+            let remove_after = request["removeWorktree"].as_bool().unwrap_or_else(|| {
+                crate::worktree_gc::auto_cleanup_settled_enabled(&shared.borrow().home)
+            });
             let overwrite = request["overwrite"].as_bool().unwrap_or(false);
             let selected_paths: Option<Vec<String>> = match request.get("paths") {
                 Some(Value::Array(arr)) => {
@@ -2004,6 +2027,7 @@ pub(crate) async fn handle_async(
                     .collect()
             };
             let mut reconciled: Vec<Value> = Vec::new();
+            let mut merged_to_clean: Vec<String> = Vec::new();
             for (wid, parent_cwd, wt_dir, base_sha, expected_stamp) in candidates {
                 let reason = if wt_dir.is_empty() || !std::path::Path::new(&wt_dir).is_dir() {
                     Some("removed")
@@ -2046,9 +2070,15 @@ pub(crate) async fn handle_async(
                         }
                         let _ = host.persist();
                         host.update_agent(&wid);
+                        if reason == "merged" {
+                            merged_to_clean.push(wid.clone());
+                        }
                         reconciled.push(json!({"workerId": wid, "reason": reason}));
                     }
                 }
+            }
+            if !merged_to_clean.is_empty() {
+                crate::worktree_gc::spawn_cleanup_workers(shared, merged_to_clean, false);
             }
             Ok(reply(json!({"reconciled": reconciled})))
         }

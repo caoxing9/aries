@@ -14,8 +14,11 @@ import {
   boardOf,
   type Provider,
   providerAvailable,
+  providerDefaultModel,
   providerFamily,
 } from '@aries/core/model'
+import { orchestrationTargetOf } from '../pages/agentsLib'
+import { usePages } from '../pages/store'
 import {
   client,
   failed,
@@ -177,16 +180,31 @@ let handoffPrepareSeq = 0
 const applyingWorkers = new Set<string>()
 const resumingAgents = new Set<string>()
 
-/** Picks a default target provider (preferring a different signed-in provider from `current`). */
+/** Resolves a user-configured default target (`reviewDefault` / `sideChatDefault`) if currently available. */
+export function configuredOrchestrationTarget(
+  key: 'reviewDefault' | 'sideChatDefault',
+  config = usePages.getState().config,
+  providers = useApp.getState().providers,
+): { provider: string; model?: string } | null {
+  const chosen = orchestrationTargetOf(config, key)
+  if (!chosen) return null
+  const p = providers.find((x) => x.id === chosen.provider && providerAvailable(x))
+  if (!p) return null
+  return { provider: p.id, model: chosen.model ?? providerDefaultModel(p)?.id }
+}
+
+/** Picks a default target provider (preferring an auto-routable, signed-in different provider from `current`). */
 export function defaultOtherProvider(currentProvider: string): { provider: string; model?: string } | null {
   const ready = useApp.getState().providers.filter(providerAvailable)
+  const routable = ready.filter((p) => p.allowAutoRoute !== false)
+  const pool = routable.length > 0 ? routable : ready
   const picked =
-    ready.find((p) => p.id !== currentProvider && p.signedIn) ??
-    ready.find((p) => p.id !== currentProvider) ??
-    ready.find((p) => p.signedIn) ??
-    ready[0]
+    pool.find((p) => p.id !== currentProvider && p.signedIn) ??
+    pool.find((p) => p.id !== currentProvider) ??
+    pool.find((p) => p.signedIn) ??
+    pool[0]
   if (!picked) return null
-  const def = picked.models.find((m) => m.isDefault) ?? picked.models[0]
+  const def = providerDefaultModel(picked)
   return { provider: picked.id, model: def?.id }
 }
 
@@ -735,7 +753,7 @@ export async function dispatchMentionedModels(
 
   const resolvedTargets: DelegateTargetChoice[] = targets.map((target) => {
     const p = providers.find((x) => x.id === target.provider)
-    const defModel = p?.models.find((m) => m.isDefault)?.id ?? p?.models[0]?.id
+    const defModel = providerDefaultModel(p)?.id
     return {
       provider: target.provider,
       model: target.model || defModel,
@@ -1012,8 +1030,12 @@ export async function spawnSideChat(
     openSideChatDialog(parent, '')
     return null
   }
-  const targetProvider = provider || parent.provider
-  const targetModel = model ?? (targetProvider === parent.provider ? parent.model : undefined)
+  const configured = !provider ? configuredOrchestrationTarget('sideChatDefault') : null
+  const targetProvider = provider || configured?.provider || parent.provider
+  const targetModel =
+    model ??
+    (!provider && configured?.model ? configured.model : undefined) ??
+    (targetProvider === parent.provider ? parent.model : undefined)
   try {
     const payload = await client.request(
       'agent.worker.spawn.request',
@@ -1043,7 +1065,7 @@ export async function spawnSideChat(
 /** Applies a worktree worker's diff or copies an isolated-dir worker's files into its parent's workspace. */
 export async function applyWorkerChanges(
   worker: Agent,
-  removeWorktree = false,
+  removeWorktree?: boolean,
   paths?: string[],
   overwrite = false,
 ): Promise<{ ok: boolean; error?: string }> {
@@ -1054,7 +1076,7 @@ export async function applyWorkerChanges(
       'agent.worker.apply.request',
       {
         workerId: worker.id,
-        removeWorktree,
+        ...(typeof removeWorktree === 'boolean' ? { removeWorktree } : {}),
         ...(paths && paths.length > 0 ? { paths } : {}),
         ...(overwrite ? { overwrite: true } : {}),
       },

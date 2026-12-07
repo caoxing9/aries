@@ -23,6 +23,7 @@ mod state;
 mod terminal;
 mod timeline;
 mod transfer;
+mod worktree_gc;
 
 use futures_util::{SinkExt, StreamExt};
 use host::{Host, Shared, envelope};
@@ -360,7 +361,8 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             "subscribe_terminals_request" | "create_terminal_request" | "kill_terminal_request" | "terminal_input" => terminal::dispatch(&shared,request),
                             "provider_diagnostic_request" | "provider.install.request" | "refresh_providers_snapshot_request" | "fetch_recent_provider_sessions_request" | "workspace.recovery.restore.request" | "import.projects.request" | "import_agent_request" | "refresh_agent_request"
                             | "provider.login.start.request" | "provider.login.wait.request" | "provider.login.cancel.request"
-                            | "provider.login.callback.request" | "provider.logout.request" | "delete_agents_request" => {
+                            | "provider.login.callback.request" | "provider.logout.request" | "delete_agents_request"
+                            | "worktrees.storage.request" | "worktrees.cleanup.request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
                                 tokio::task::spawn_local(async move {
                                     let reply = match host::slow(&shared, &request).await {
@@ -432,7 +434,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                         })
                                 };
                                 if known {
-                                    let (kind, mut request, done) = (kind.to_owned(), request.clone(), done.clone());
+                                    let (shared_git, kind, mut request, done) = (shared.clone(), kind.to_owned(), request.clone(), done.clone());
                                     // A worktree's base is on record here, not in the request.
                                     if kind == "checkout_merge_request" && request["baseRef"].is_null() {
                                         request["baseRef"] = shared.borrow().state.workspaces.values()
@@ -442,7 +444,17 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     }
                                     tokio::task::spawn_local(async move {
                                         let result = git::execute(&kind,&cwd,&request).await;
+                                        let auto_archived = if result.is_ok()
+                                            && matches!(kind.as_str(), "checkout_merge_request" | "checkout_pr_merge_request")
+                                        {
+                                            worktree_gc::after_workspace_merge(&shared_git, &cwd).await
+                                        } else {
+                                            None
+                                        };
                                         let mut payload = result.clone().unwrap_or_else(|error|json!({"cwd":cwd,"error":{"message":error}}));
+                                        if let Some(ws_id) = auto_archived {
+                                            payload["autoArchivedWorkspaceId"] = json!(ws_id);
+                                        }
                                         payload["requestId"] = request["requestId"].clone();
                                         let reply = envelope(&kind.replace("request","response"),payload);
                                         let _ = done.send(if kind == "subscribe_checkout_diff_request" {
@@ -572,11 +584,16 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     orchestration::reconcile_inboxes(&host);
     let mut inboxes = interval(Duration::from_secs(2));
     inboxes.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Periodic safe reclamation of archived workspace worktrees and settled worker dirs.
+    worktree_gc::spawn_periodic_sweep(&host);
+    let mut worktree_gc_tick = interval(Duration::from_secs(600));
+    worktree_gc_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = schedules.tick() => schedule::due(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
             _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
+            _ = worktree_gc_tick.tick() => worktree_gc::spawn_periodic_sweep(&host),
             _ = pushes.tick() => {
                 let host = &mut *host.borrow_mut();
                 host.push.tick();

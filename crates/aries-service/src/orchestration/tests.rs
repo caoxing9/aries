@@ -1219,3 +1219,119 @@ async fn worktree_changes_already_in_target_protects_uncommitted_edits_and_subdi
         );
     }
 }
+
+#[test]
+fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
+    let cfg = json!({
+        "providers": {
+            "claude": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"ANTHROPIC_API_KEY": "k1"},
+                "defaultModel": "claude-opus-4-6",
+                "defaultThinking": "high",
+                "orchestrationNote": "Primary architect",
+                "models": [
+                    {"id": "claude-sonnet-4-6", "label": "Sonnet 4.6", "isDefault": true, "thinkingOptions": [{"id": "low", "label": "Low"}, {"id": "high", "label": "High"}]},
+                    {"id": "claude-opus-4-6", "label": "Opus 4.6", "isDefault": false, "thinkingOptions": [{"id": "medium", "label": "Medium"}, {"id": "high", "label": "High"}]}
+                ]
+            },
+            "codex": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k2"},
+                "orchestrationNote": "Strict code reviewer",
+                "models": [{"id": "gpt-5.4", "label": "GPT-5.4", "isDefault": true}]
+            },
+            "backup-codex": {
+                "extends": "codex",
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k3"},
+                "allowAutoRoute": false,
+                "orchestrationNote": "Backup account only",
+                "models": [{"id": "gpt-5.4", "label": "GPT-5.4", "isDefault": true}]
+            },
+            "antigravity": { "enabled": false },
+            "grok": { "enabled": false },
+            "unsigned-grok": {
+                "extends": "grok",
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"GROK_HOME": "/nonexistent-aries-unsigned-grok"}
+            }
+        }
+    });
+
+    // 1. Snapshot applies user's defaultModel + defaultThinking onto models[*].isDefault.
+    let snap = crate::provider::snapshot(&cfg);
+    let claude = snap["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["provider"] == "claude")
+        .unwrap();
+    assert_eq!(claude["defaultModel"], "claude-opus-4-6");
+    assert_eq!(claude["defaultThinking"], "high");
+    assert_eq!(claude["allowAutoRoute"], true);
+    assert_eq!(claude["orchestrationNote"], "Primary architect");
+    let opus = claude["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "claude-opus-4-6")
+        .unwrap();
+    assert_eq!(opus["isDefault"], true);
+    assert_eq!(opus["defaultThinkingOptionId"], "high");
+
+    // 2. ready_provider_ids filters out allowAutoRoute=false AND unsigned providers.
+    let ready = ready_provider_ids(&cfg);
+    assert!(ready.contains(&"claude".to_owned()));
+    assert!(ready.contains(&"codex".to_owned()));
+    assert!(!ready.contains(&"backup-codex".to_owned()));
+    if std::env::var("XAI_API_KEY").is_err() {
+        assert!(!ready.contains(&"unsigned-grok".to_owned()));
+    }
+
+    // 3. list_targets surfaces allowAutoRoute and orchestrationNote.
+    let targets = list_targets(&cfg);
+    let backup_target = targets["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["provider"] == "backup-codex")
+        .unwrap();
+    assert_eq!(backup_target["allowAutoRoute"], false);
+    assert_eq!(backup_target["note"], "Backup account only");
+
+    // 4. Meta-Router excludes allowAutoRoute=false, while direct resolve_target still works manually.
+    let routed = resolve_route_with_quota(
+        &cfg,
+        Some("claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            exclude_providers: vec!["codex".into(), "unsigned-grok".into()],
+            ..Default::default()
+        },
+        |_| None,
+    );
+    assert!(routed.is_err(), "allowAutoRoute=false must not be auto-routed");
+    let manual = resolve_target(&cfg, "backup-codex").expect("manual explicit target still works");
+    assert_eq!(manual.0, "backup-codex");
+
+    // 5. system_prompt_hint includes role notes and turns off when orchestration.enabled == false.
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::default();
+    state
+        .agents
+        .insert("root".into(), json!({"id": "root", "provider": "claude"}));
+    let hint = system_prompt_hint(dir.path(), &cfg, &state, "root").expect("hint when enabled");
+    assert!(hint.contains("codex (Strict code reviewer)"), "{hint}");
+    assert!(!hint.contains("backup-codex"), "{hint}");
+
+    let mut off_cfg = cfg.clone();
+    off_cfg["orchestration"] = json!({"enabled": false});
+    assert!(system_prompt_hint(dir.path(), &off_cfg, &state, "root").is_none());
+    crate::config::update(dir.path(), &json!({"orchestration": {"enabled": false}})).unwrap();
+    assert!(!can_orchestrate_in(Some(dir.path()), &state, "root"));
+}

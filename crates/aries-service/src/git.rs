@@ -1693,6 +1693,188 @@ pub async fn delete_worker_branch(root: &str, branch: &str) -> Result<(), String
     }
 }
 
+/// Returns `true` iff `dir` resolves strictly inside `<home>/worktrees/`.
+/// Never allows `<home>/worktrees` itself, relative/parent traversal, or user repos.
+pub fn is_managed_worktree_path(home: &Path, dir: &str) -> bool {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_absolute()
+        || candidate
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let root = home.join("worktrees");
+    let canon_root = std::fs::canonicalize(&root).unwrap_or(root);
+    let canon_dir = std::fs::canonicalize(candidate).unwrap_or_else(|_| {
+        candidate
+            .parent()
+            .and_then(|p| std::fs::canonicalize(p).ok())
+            .and_then(|p| candidate.file_name().map(|name| p.join(name)))
+            .unwrap_or_else(|| candidate.to_path_buf())
+    });
+    canon_dir != canon_root && canon_dir.starts_with(&canon_root)
+}
+
+/// Returns `Ok(true)` when `cwd` is a git worktree with no staged, unstaged, or untracked files.
+pub async fn is_worktree_clean(cwd: &str) -> Result<bool, String> {
+    if !Path::new(cwd).is_dir() {
+        return Ok(true);
+    }
+    let out = command(cwd, "git", &["status", "--porcelain"]).await?;
+    Ok(out.trim().is_empty())
+}
+
+/// Returns `true` when `worktree_cwd`'s `HEAD` is an ancestor of its base branch
+/// (or default main/master/origin/HEAD) in `root`, so deleting the checkout never
+/// abandons unmerged commits.
+pub async fn is_branch_merged(root: &str, worktree_cwd: &str, base_branch: Option<&str>) -> bool {
+    let Some(head) = head_sha(worktree_cwd).await else {
+        return false;
+    };
+    let check_root = if Path::new(root).is_dir() {
+        root
+    } else {
+        worktree_cwd
+    };
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(base) = base_branch
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && !b.starts_with('-'))
+    {
+        let short = base.trim_start_matches("origin/");
+        candidates.push(base.to_owned());
+        if short != base {
+            candidates.push(short.to_owned());
+        } else {
+            candidates.push(format!("origin/{short}"));
+        }
+    }
+    if let Ok(sym) = command(
+        check_root,
+        "git",
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    {
+        let s = sym.trim();
+        if !s.is_empty() {
+            candidates.push(s.to_owned());
+            if let Some(short) = s.strip_prefix("refs/remotes/origin/") {
+                candidates.push(short.to_owned());
+            }
+        }
+    }
+    for fallback in ["main", "master", "origin/main", "origin/master"] {
+        candidates.push(fallback.to_owned());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for target in candidates {
+        if !seen.insert(target.clone()) {
+            continue;
+        }
+        let Ok(status) = timeout(
+            Duration::from_secs(15),
+            Command::new("git")
+                .args(["merge-base", "--is-ancestor", &head, &target])
+                .current_dir(check_root)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await
+        else {
+            continue;
+        };
+        if let Ok(s) = status
+            && s.success()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Safely removes an archived managed user worktree directory under `<home>/worktrees/`.
+/// Refuses to remove anything outside `<home>/worktrees/` or any dirty worktree.
+/// Keeps the local git branch intact so `workspace.recovery.restore.request` can restore it.
+pub async fn remove_archived_workspace_worktree(
+    home: &Path,
+    root: &str,
+    worktree_dir: &str,
+) -> Result<(), String> {
+    if !is_managed_worktree_path(home, worktree_dir) {
+        return Err("Refusing to remove unmanaged directory outside Aries worktrees".into());
+    }
+    if !Path::new(worktree_dir).is_dir() {
+        if Path::new(root).is_dir() {
+            let _ = command(root, "git", &["worktree", "prune"]).await;
+        }
+        return Ok(());
+    }
+    if !is_worktree_clean(worktree_dir).await? {
+        return Err("Worktree has uncommitted changes".into());
+    }
+    if Path::new(root).is_dir() {
+        match command(root, "git", &["worktree", "remove", "--", worktree_dir]).await {
+            Ok(_) => {
+                let _ = command(root, "git", &["worktree", "prune"]).await;
+                return Ok(());
+            }
+            Err(err) => {
+                // If git already forgot about this worktree (e.g. broken/orphaned checkout),
+                // remove only after confirming it is strictly inside `<home>/worktrees/` and clean.
+                if err.contains("is not a working tree") {
+                    std::fs::remove_dir_all(worktree_dir).map_err(|e| e.to_string())?;
+                    let _ = command(root, "git", &["worktree", "prune"]).await;
+                    return Ok(());
+                }
+                return Err(err);
+            }
+        }
+    }
+    std::fs::remove_dir_all(worktree_dir).map_err(|e| e.to_string())
+}
+
+/// Computes approximate disk usage of `path` in bytes without following symlinks.
+pub fn dir_size_bytes(path: &Path) -> u64 {
+    const MAX_ENTRIES: usize = 200_000;
+    let mut total: u64 = 0;
+    let mut visited: usize = 0;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_ENTRIES {
+                return total;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2016,5 +2198,66 @@ mod tests {
         assert_eq!(after, "alpha_main\nbeta\ngamma\n");
         assert!(!after.contains("<<<<<<<"));
         assert_eq!(run(&repo, &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn archived_worktree_cleanup_enforces_containment_cleanliness_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "init"]);
+
+        assert!(!is_managed_worktree_path(&home, repo.to_str().unwrap()));
+        assert!(!is_managed_worktree_path(&home, home.join("worktrees").to_str().unwrap()));
+        assert!(!is_managed_worktree_path(
+            &home,
+            &format!("{}/../repo", home.join("worktrees").display())
+        ));
+
+        let project = json!({"projectId": "p1", "projectRootPath": repo});
+        let ws = worktree(&home, &project, &json!({})).await.unwrap();
+        let wt_dir = ws["workspaceDirectory"].as_str().unwrap().to_owned();
+        let branch = ws["gitRuntime"]["currentBranch"].as_str().unwrap().to_owned();
+        assert!(is_managed_worktree_path(&home, &wt_dir));
+        assert_eq!(is_worktree_clean(&wt_dir).await, Ok(true));
+        assert!(is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);
+
+        // Dirty worktree MUST be refused.
+        std::fs::write(Path::new(&wt_dir).join("dirty.txt"), "unsaved\n").unwrap();
+        assert_eq!(is_worktree_clean(&wt_dir).await, Ok(false));
+        assert!(
+            remove_archived_workspace_worktree(&home, repo.to_str().unwrap(), &wt_dir)
+                .await
+                .is_err()
+        );
+        assert!(Path::new(&wt_dir).exists());
+
+        // Commit unmerged work -> not merged yet.
+        run(Path::new(&wt_dir), &["add", "dirty.txt"]);
+        run(Path::new(&wt_dir), &["commit", "-q", "-m", "wip"]);
+        assert_eq!(is_worktree_clean(&wt_dir).await, Ok(true));
+        assert!(!is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);
+
+        // Merge into main -> now merged and safe to clean while keeping the branch for restore.
+        run(&repo, &["merge", "--no-edit", &branch]);
+        assert!(is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);
+        remove_archived_workspace_worktree(&home, repo.to_str().unwrap(), &wt_dir)
+            .await
+            .expect("clean merged worktree removes safely");
+        assert!(!Path::new(&wt_dir).exists());
+
+        // Branch stays intact so `restore` brings it right back.
+        restore(repo.to_str().unwrap(), &wt_dir, &branch)
+            .await
+            .expect("restore branch");
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&wt_dir).join("dirty.txt")).unwrap(),
+            "unsaved\n"
+        );
     }
 }

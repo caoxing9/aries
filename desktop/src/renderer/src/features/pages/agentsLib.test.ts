@@ -8,8 +8,12 @@ import {
   accountPatch,
   agyPatch,
   agyProblem,
+  allowAutoRouteOf,
+  allowAutoRoutePatch,
   createdByAries,
   defaultDir,
+  defaultModelOf,
+  defaultModelPatch,
   familyOf,
   forbiddenModel,
   homeFromConfigDir,
@@ -19,6 +23,10 @@ import {
   nativeClaude,
   newer,
   newId,
+  orchestrationNoteOf,
+  orchestrationNotePatch,
+  orchestrationTargetOf,
+  orchestrationTargetPatch,
   parseModels,
   sameFolder,
   throughGateway,
@@ -158,6 +166,47 @@ describe('agents', () => {
     expect(newer('0.163.0', '0.166.0')).toBe(true)
     expect(newer('2.1.322', '2.1.322')).toBe(false)
     expect(newer('0.10.0', '0.9.9')).toBe(false)
+  })
+
+  it('reads and patches per-provider defaults, auto-routing, notes, and orchestration targets', () => {
+    const cfg = {
+      providers: {
+        codex: {
+          defaultModel: 'gpt-5.4',
+          defaultThinking: 'high',
+          allowAutoRoute: false,
+          orchestrationNote: 'Strict review only',
+        },
+      },
+      orchestration: {
+        reviewDefault: { provider: 'codex', model: 'gpt-5.4' },
+        sideChatDefault: { provider: 'claude', model: null },
+      },
+    }
+    expect(defaultModelOf(cfg, 'codex')).toEqual({ model: 'gpt-5.4', thinking: 'high' })
+    expect(defaultModelOf(cfg, 'claude')).toEqual({ model: null, thinking: null })
+    expect(defaultModelPatch('codex', 'gpt-5.4', 'high')).toEqual({
+      providers: { codex: { defaultModel: 'gpt-5.4', defaultThinking: 'high' } },
+    })
+    expect(defaultModelPatch('codex', null, 'high')).toEqual({
+      providers: { codex: { defaultModel: null, defaultThinking: null } },
+    })
+
+    expect(allowAutoRouteOf(cfg, 'codex')).toBe(false)
+    expect(allowAutoRouteOf(cfg, 'claude')).toBe(true)
+    expect(allowAutoRoutePatch('codex', true)).toEqual({ providers: { codex: { allowAutoRoute: true } } })
+
+    expect(orchestrationNoteOf(cfg, 'codex')).toBe('Strict review only')
+    expect(orchestrationNotePatch('codex', '  ')).toEqual({ providers: { codex: { orchestrationNote: null } } })
+
+    expect(orchestrationTargetOf(cfg, 'reviewDefault')).toEqual({ provider: 'codex', model: 'gpt-5.4' })
+    expect(orchestrationTargetOf(cfg, 'sideChatDefault')).toEqual({ provider: 'claude' })
+    expect(orchestrationTargetPatch('reviewDefault', { provider: 'claude' })).toEqual({
+      orchestration: { reviewDefault: { provider: 'claude', model: null } },
+    })
+    expect(orchestrationTargetPatch('reviewDefault', null)).toEqual({
+      orchestration: { reviewDefault: null },
+    })
   })
 })
 
