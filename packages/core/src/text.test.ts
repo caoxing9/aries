@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   chatTime,
+  CONTEXT_MARK,
+  referredNames,
+  splitConversationMentions,
   elapsed,
   fileOf,
   fileOfLink,
@@ -179,5 +182,22 @@ describe('chat timestamps and elapsed duration', () => {
     expect(
       retryWords({ kind: 'retry', attempt: 2, max: 0, error: 'stream dropped', delayMs: 0, source: 'codex' }, true),
     ).toBe('Request failed (stream dropped) · retrying (2)')
+  })
+})
+
+describe('conversation mentions', () => {
+  const sent =
+    '《Disk Space》 阅读后面的会话，《不是它》\n\n--- The conversation "Disk Space" (claude in /x), which this message refers to:\n[user] hi\n---'
+  it('names the conversations whose words follow', () => {
+    expect([...referredNames(sent)]).toEqual(['Disk Space'])
+    expect(referredNames('《Disk Space》 alone').size).toBe(0)
+  })
+  it('cuts out only those names', () => {
+    const words = sent.slice(0, sent.indexOf(CONTEXT_MARK))
+    expect(splitConversationMentions(words, referredNames(sent))).toEqual([
+      { conversation: 'Disk Space' },
+      { text: ' 阅读后面的会话，《不是它》' },
+    ])
+    expect(splitConversationMentions('《a》', new Set())).toEqual([{ text: '《a》' }])
   })
 })

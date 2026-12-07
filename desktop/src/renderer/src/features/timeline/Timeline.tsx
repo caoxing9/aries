@@ -51,6 +51,8 @@ import {
   chatTime,
   CONTEXT_MARK,
   gist,
+  referredNames,
+  splitConversationMentions,
   quotePieces,
   retryWords,
   sentAt,
@@ -118,31 +120,6 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
       </span>
     </PictureHover>
   )
-}
-
-/** The conversations a sent message refers to, by the names their words after it carry (`--- The conversation "…"`). */
-export function referredNames(rest: string): Set<string> {
-  const names = new Set<string>()
-  for (const m of rest.matchAll(/--- The conversation "(.*?)" \(/g)) names.add(m[1])
-  return names
-}
-
-/** A sent message's text with each `《name》` of a conversation it refers to cut out as a chip. */
-export function splitConversationMentions(
-  text: string,
-  names: Set<string>,
-): ({ text: string } | { conversation: string })[] {
-  if (!names.size) return [{ text }]
-  const out: ({ text: string } | { conversation: string })[] = []
-  let at = 0
-  for (const m of text.matchAll(/《([^《》\n]{1,200})》/g)) {
-    if (!names.has(m[1])) continue
-    if (m.index > at) out.push({ text: text.slice(at, m.index) })
-    out.push({ conversation: m[1] })
-    at = m.index + m[0].length
-  }
-  if (at < text.length) out.push({ text: text.slice(at) })
-  return out
 }
 
 /**
@@ -419,7 +396,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   const [quotes, rest] = splitQuotes(afterNotes)
   const at = rest.indexOf(CONTEXT_MARK)
   const body = at >= 0 ? rest.slice(0, at).trimEnd() : rest
-  const referred = at >= 0 ? referredNames(rest.slice(at)) : new Set<string>()
+  const referred = referredNames(rest)
   const parts = segments(body)
   const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])

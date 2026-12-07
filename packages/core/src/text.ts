@@ -372,6 +372,33 @@ export const bodyOf = (text: string): string => {
 /** Where another conversation's words begin in a message that refers to it. */
 export const CONTEXT_MARK = '\n\n--- The conversation "'
 
+/** The conversations a sent message refers to, by the names their words after it carry (`--- The conversation "…"`). */
+export function referredNames(text: string): Set<string> {
+  const names = new Set<string>()
+  const at = text.indexOf(CONTEXT_MARK)
+  if (at < 0) return names
+  for (const m of text.slice(at).matchAll(/--- The conversation "(.*?)" \(/g)) names.add(m[1])
+  return names
+}
+
+/** A message's words with each `《name》` of a conversation it refers to (`names`) cut out, for a chip. */
+export function splitConversationMentions(
+  text: string,
+  names: ReadonlySet<string>,
+): ({ text: string } | { conversation: string })[] {
+  if (!names.size) return [{ text }]
+  const out: ({ text: string } | { conversation: string })[] = []
+  let at = 0
+  for (const m of text.matchAll(/《([^《》\n]{1,200})》/g)) {
+    if (!names.has(m[1])) continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index) })
+    out.push({ conversation: m[1] })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
+}
+
 /** A user message as shown and copied: its words, without notes or another conversation's words. */
 export function messageWords(text: string): string {
   const body = bodyOf(text)
