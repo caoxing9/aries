@@ -1,6 +1,6 @@
 // The notice of the moment, over the top of the app.
 
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { Pressable, Text, View } from 'react-native'
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'

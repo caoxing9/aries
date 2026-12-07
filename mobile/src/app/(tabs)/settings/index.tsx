@@ -4,7 +4,7 @@
 
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import { Stack, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'

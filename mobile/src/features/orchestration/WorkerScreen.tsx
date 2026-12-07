@@ -5,7 +5,7 @@
 // follow-up input.
 
 import type { SFSymbol } from 'expo-symbols'
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'

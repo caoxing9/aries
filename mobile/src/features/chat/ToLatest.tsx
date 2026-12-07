@@ -2,7 +2,7 @@
 // latest message, shown once it is scrolled back from it.
 
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { memo } from 'react'
 import { Platform, Pressable, View } from 'react-native'
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'

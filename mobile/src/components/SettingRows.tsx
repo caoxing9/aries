@@ -2,7 +2,7 @@
 // in a field; a tap opens the setting's choices under it, one open at a
 // time, so the whole sheet stays in view (after Lody's 运行设置).
 
-import * as Haptics from 'expo-haptics'
+import * as Haptics from '@/lib/haptics'
 import { type ReactNode, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'

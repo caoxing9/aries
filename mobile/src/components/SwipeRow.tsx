@@ -4,10 +4,13 @@
 // row, the outermost action stretches across, a tick says it is armed, and
 // letting go runs it, no press needed; back short of there, it is not.
 // Driven entirely with GPU transforms (no per-frame `width` layout animations).
+// On Android, where a list row's actions are a long press away (swiping is
+// Mail's, not Android's), a long press opens them, and `more`, as a popup menu.
 
-import * as Haptics from 'expo-haptics'
+import { MenuView } from '@react-native-menu/menu'
+import * as Haptics from '@/lib/haptics'
 import { type ReactNode, useRef, useState } from 'react'
-import { Dimensions, Pressable, Text, View } from 'react-native'
+import { Dimensions, Platform, Pressable, Text, View } from 'react-native'
 import Swipeable, { type SwipeableMethods, SwipeDirection } from 'react-native-gesture-handler/ReanimatedSwipeable'
 import Animated, {
   type SharedValue,
@@ -26,6 +29,21 @@ export interface SwipeAction {
   tone: string
   run: () => void
 }
+
+/** A menu's further entry, on Android's long press only (Rename, which swiping has no room for). */
+export interface RowMenuItem {
+  label: string
+  destructive?: boolean
+  run: () => void
+}
+
+/**
+ * The row's own Pressable's `onLongPress`, on Android: the system's long-press thud as the menu opens, and the
+ * press then taken as a long one (without an `onLongPress`, letting go after the menu opened would open the row
+ * too). Nothing on iOS, where the row has no long press.
+ */
+export const rowLongPress: (() => void) | undefined =
+  Platform.OS === 'android' ? () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy) : undefined
 
 const WIDTH = 78
 const OVERSCROLL_PAD = 120
@@ -171,10 +189,13 @@ function Actions({
 export function SwipeRow({
   leading = [],
   trailing = [],
+  more = [],
   children,
 }: {
   leading?: SwipeAction[]
   trailing?: SwipeAction[]
+  /** On Android's long-press menu only, between the leading actions and the trailing ones. */
+  more?: RowMenuItem[]
   children: ReactNode
 }) {
   const ref = useRef<SwipeableMethods>(null)
@@ -254,8 +275,32 @@ export function SwipeRow({
             : undefined
         }
       >
-        {children}
+        {Platform.OS === 'android' ? (
+          <LongPressMenu items={[...leading, ...more, ...trailing.map((a) => ({ ...a, destructive: true }))]}>
+            {children}
+          </LongPressMenu>
+        ) : (
+          children
+        )}
       </Swipeable>
     </View>
+  )
+}
+
+/** Android: the row's actions as the system's popup menu, from a long press anywhere on it. */
+function LongPressMenu({ items, children }: { items: RowMenuItem[]; children: ReactNode }) {
+  if (!items.length) return children
+  return (
+    <MenuView
+      shouldOpenOnLongPress
+      actions={items.map((a, i) => ({
+        id: String(i),
+        title: a.label,
+        attributes: a.destructive ? { destructive: true } : undefined,
+      }))}
+      onPressAction={({ nativeEvent }) => items[Number(nativeEvent.event)]?.run()}
+    >
+      {children}
+    </MenuView>
   )
 }
