@@ -45,7 +45,7 @@ if (!bundle) {
 // Its capabilities, turned on when off (which makes its profiles invalid,
 // so a new one is made below).
 if (capabilities.length) {
-  const on = await api('GET', `bundleIds/${bundle.id}/bundleIdCapabilities?limit=200`)
+  const on = await api('GET', `bundleIds/${bundle.id}/bundleIdCapabilities`)
   for (const capabilityType of capabilities) {
     if (on.data.some((c) => c.attributes.capabilityType === capabilityType)) continue
     console.log(`turning on ${capabilityType} for ${identifier}`)
