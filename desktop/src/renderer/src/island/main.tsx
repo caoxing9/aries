@@ -22,6 +22,7 @@ import {
 import { ProviderMark } from '@/features/ProviderMark'
 import { WorkingMark } from '@/features/shell/Mark'
 import { cn } from '@/lib/utils'
+import { drawTrayImage } from './trayImage'
 import './island.css'
 
 const bridge = window.island!
@@ -341,11 +342,19 @@ function Island() {
   useEffect(() => {
     const offState = bridge.onState(setState)
     const offPlace = bridge.onPlace(setPlace)
+    // In the menu bar's popover: Aries's mark with the counts beside it, drawn here for main.
+    const offTray = bridge.onTrayDraw((ask) => {
+      drawTrayImage(ask).then(
+        (url) => bridge.trayImage(ask.key, url),
+        (error) => console.warn('tray image', error),
+      )
+    })
     bridge.ready()
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => {
       offState()
       offPlace()
+      offTray()
       clearInterval(timer)
     }
   }, [])

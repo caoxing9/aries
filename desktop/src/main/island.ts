@@ -17,8 +17,15 @@
 // what is pressed on it goes back to that page (`island:ask`).
 
 import { join } from 'node:path'
-import { app, BrowserWindow, type Display, ipcMain, Menu, nativeImage, screen, Tray } from 'electron'
-import { type IslandAsk, type IslandPlace, type IslandState, NEW_CONVERSATION, OPEN_ARIES } from '../shared/island'
+import { app, BrowserWindow, type Display, ipcMain, Menu, nativeImage, screen, systemPreferences, Tray } from 'electron'
+import {
+  type IslandAsk,
+  type IslandPlace,
+  type IslandState,
+  NEW_CONVERSATION,
+  OPEN_ARIES,
+  type TrayDraw,
+} from '../shared/island'
 import { t, tf } from './i18n'
 import { mainWindow, sendToWindow, showMainWindow } from './window'
 
@@ -212,6 +219,14 @@ export function setUpIsland(): void {
     const where = popover && event.sender === popover.webContents ? POPOVER_PLACE : place
     if (where) event.sender.send('island:place', where)
     if (state) event.sender.send('island:state', state)
+    // The popover's page, (re)loaded: the mark's picture again.
+    if (popover && event.sender === popover.webContents) trayStatus(true)
+  })
+  // The popover's page, the mark's picture drawn.
+  ipcMain.on('island:trayImage', (event, key: number, dataUrl: string) => {
+    if (!tray || !popover || event.sender !== popover.webContents || key !== trayKey) return
+    const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64')
+    tray.setImage(nativeImage.createFromBuffer(png, { scaleFactor: 2 }))
   })
   // The popover's page, as tall as what it holds.
   ipcMain.on('island:size', (event, height: number) => {
@@ -236,13 +251,15 @@ export function setUpIsland(): void {
     if (DEMO) return
     state = next
     sendBoth('island:state', next)
-    trayTitle()
+    trayStatus()
   })
 
   // Made once the page says it is on (Settings › Notch: on where there is a notch, unless turned off); the demo always on.
   ipcMain.on('island:enabled', (_event, on: boolean) => setEnabled(on || DEMO))
   // The mark in the menu bar (Settings › Notch: on where there is no notch, unless turned off).
   ipcMain.on('island:menuBar', (_event, on: boolean) => setMenuBar(on))
+  // The system turned light or dark: the counts' colours follow the menu bar.
+  systemPreferences.subscribeNotification('AppleInterfaceThemeChangedNotification', () => trayStatus())
   app.whenReady().then(() => {
     if (DEMO) setEnabled(true)
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
@@ -268,11 +285,48 @@ function trayImage(): Electron.NativeImage {
   return image
 }
 
-/** Beside the mark: how many wait, else how many run; nothing while nothing does. */
-function trayTitle(): void {
+/** The mark's template picture at twice its size, for the popover's page to draw with (`TrayDraw.mark`). */
+let markUrl = ''
+function markDataUrl(): string {
+  if (!markUrl) {
+    const dir = app.isPackaged ? join(process.resourcesPath, 'tray') : join(app.getAppPath(), 'resources', 'tray')
+    markUrl = nativeImage.createFromPath(join(dir, 'trayTemplate@2x.png')).toDataURL()
+  }
+  return markUrl
+}
+
+/** The menu bar is dark: the system's appearance (the app's own, Settings › Appearance, may differ). */
+function menuBarDark(): boolean {
+  return systemPreferences.getUserDefault('AppleInterfaceStyle', 'string') === 'Dark'
+}
+
+/** The last picture asked for (what it shows, and its number), so the same is not drawn twice and a late one is let go. */
+let traySeen = ''
+let trayKey = 0
+
+/**
+ * Beside the mark, each kind that has any, in the island's colours: a hand and how many wait, an arc and how many
+ * run, a tick and how many just ended unread; the plain template mark while none does. The popover's page draws
+ * it (`island/trayImage.ts`, `island:trayImage` back). The tooltip says it in words.
+ */
+function trayStatus(force = false): void {
   if (!tray) return
-  const count = state ? state.waiting || state.running : 0
-  tray.setTitle(count ? String(count) : '', { fontType: 'monospacedDigit' })
+  const { waiting = 0, running = 0, done = 0, zh = false } = state ?? {}
+  const words = zh
+    ? [waiting && `等待 ${waiting}`, running && `运行中 ${running}`, done && `已完成 ${done}`]
+    : [waiting && `${waiting} waiting`, running && `${running} running`, done && `${done} done`]
+  const said = words.filter(Boolean).join(' · ')
+  tray.setToolTip(said ? `Aries — ${said}` : 'Aries')
+
+  const dark = menuBarDark()
+  const seen = said ? `${waiting},${running},${done},${dark}` : ''
+  if (seen === traySeen && !force) return
+  traySeen = seen
+  trayKey += 1
+  if (!seen) return void tray.setImage(trayImage())
+  popover ??= createPopover()
+  const ask: TrayDraw = { waiting, running, done, dark, mark: markDataUrl(), key: trayKey }
+  popover.webContents.send('island:trayDraw', ask)
 }
 
 function createPopover(): BrowserWindow {
@@ -350,12 +404,13 @@ function setMenuBar(on: boolean): void {
     tray.setToolTip('Aries')
     tray.on('click', togglePopover)
     tray.on('right-click', popUpTrayMenu)
-    trayTitle()
+    trayStatus()
     // Made now, so it is drawn by the time it is first pressed.
     popover ??= createPopover()
   } else if (!on && tray) {
     tray.destroy()
     tray = null
+    traySeen = ''
     if (popover && !popover.isDestroyed()) popover.destroy()
     popover = null
   }

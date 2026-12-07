@@ -1,0 +1,118 @@
+// Aries's mark in the menu bar with what waits, runs and just ended to its left,
+// drawn as one picture (`src/main/island.ts` asks, the popover's page draws):
+// a hand, a turning arc and a tick in the island's colours, each with its
+// count. Not a template picture (it has colour), so the mark and the counts
+// take the menu bar's own colour, black or white, as main says it is.
+
+import type { TrayDraw } from '../../../shared/island'
+
+/** Points; drawn at twice that. */
+const SCALE = 2
+const HEIGHT = 18
+const MARK = 18
+const ICON = 13
+const FONT_SIZE = 13
+
+/** Lucide's hand and check (as the island draws them), and a turning arc for running, on a 24-point grid. */
+const HAND = [
+  'M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2',
+  'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2',
+  'M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8',
+  'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
+]
+const CHECK = ['M20 6 9 17l-5-5']
+/** Three quarters of a circle, open at the top left: solid, as a faint track is lost on a bright wallpaper. */
+const ARC = ['M12 3.5a8.5 8.5 0 1 1-8.5 8.5']
+
+/** Tailwind's 600s on a light menu bar, its 300s on a dark one (and on a wallpaper seen through it). */
+const TONES = {
+  waiting: ['#d97706', '#fcd34d'],
+  running: ['#0284c7', '#7dd3fc'],
+  done: ['#059669', '#6ee7b7'],
+} as const
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = reject
+    image.src = src
+  })
+}
+
+function stroke(ctx: CanvasRenderingContext2D, paths: string[], color: string, width: number): void {
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineWidth = width
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  for (const d of paths) ctx.stroke(new Path2D(d))
+  ctx.restore()
+}
+
+/** The picture as a PNG data URL, at twice its size in points. */
+export async function drawTrayImage(ask: TrayDraw): Promise<string> {
+  const ink = ask.dark ? '#ffffff' : 'rgba(0, 0, 0, 0.85)'
+  const tone = (kind: keyof typeof TONES) => TONES[kind][ask.dark ? 1 : 0]
+  const font = `500 ${FONT_SIZE * SCALE}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`
+  const parts = (
+    [
+      ['waiting', ask.waiting],
+      ['running', ask.running],
+      ['done', ask.done],
+    ] as const
+  ).filter(([, n]) => n > 0)
+
+  const measure = document.createElement('canvas').getContext('2d')!
+  measure.font = font
+  const widths = parts.map(([, n]) => measure.measureText(String(n)).width / SCALE)
+  // The counts first, the mark at the right end (as the menu bar's other marks keep their place).
+  const counts = parts.reduce((w, _, i) => w + (i ? 6 : 0) + ICON + 2 + widths[i], 0)
+  const width = Math.ceil(1 + counts + 5 + MARK)
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width * SCALE
+  canvas.height = HEIGHT * SCALE
+  const ctx = canvas.getContext('2d')!
+  ctx.scale(SCALE, SCALE)
+
+  // The mark, in the menu bar's colour.
+  const mark = await loadImage(ask.mark)
+  const tint = document.createElement('canvas')
+  tint.width = MARK * SCALE
+  tint.height = MARK * SCALE
+  const t = tint.getContext('2d')!
+  t.drawImage(mark, 0, 0, tint.width, tint.height)
+  t.globalCompositeOperation = 'source-in'
+  t.fillStyle = ink
+  t.fillRect(0, 0, tint.width, tint.height)
+  ctx.drawImage(tint, width - MARK, (HEIGHT - MARK) / 2, MARK, MARK)
+
+  let x = 1
+  parts.forEach(([kind, n], i) => {
+    if (i) x += 6
+    const color = tone(kind)
+    ctx.save()
+    ctx.translate(x, (HEIGHT - ICON) / 2)
+    ctx.scale(ICON / 24, ICON / 24)
+    // A faint shadow keeps the light colours apart from a bright wallpaper seen through a dark menu bar.
+    if (ask.dark) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
+      ctx.shadowBlur = 1.5
+    }
+    if (kind === 'waiting') stroke(ctx, HAND, color, 2.6)
+    else if (kind === 'running') stroke(ctx, ARC, color, 3)
+    else stroke(ctx, CHECK, color, 3)
+    ctx.restore()
+    x += ICON + 2
+    ctx.font = font
+    ctx.fillStyle = ink
+    ctx.textBaseline = 'middle'
+    ctx.save()
+    ctx.scale(1 / SCALE, 1 / SCALE)
+    ctx.fillText(String(n), x * SCALE, (HEIGHT / 2 + 0.5) * SCALE)
+    ctx.restore()
+    x += widths[i]
+  })
+  return canvas.toDataURL('image/png')
+}

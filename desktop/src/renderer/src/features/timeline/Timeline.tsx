@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -18,7 +19,15 @@ import { isZh, t, tf } from '@/i18n'
 import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
 import { type Item, type OrchestrationDeliveryWorker, parseOrchestrationDelivery } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { loadOlder, notify, retryRecovery, stopAgent, type Timeline as TimelineState, useApp } from '@/store/app'
+import {
+  loadOlder,
+  notify,
+  openAgent,
+  retryRecovery,
+  stopAgent,
+  type Timeline as TimelineState,
+  useApp,
+} from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
@@ -108,6 +117,60 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
         </span>
       </span>
     </PictureHover>
+  )
+}
+
+/** The conversations a sent message refers to, by the names their words after it carry (`--- The conversation "…"`). */
+export function referredNames(rest: string): Set<string> {
+  const names = new Set<string>()
+  for (const m of rest.matchAll(/--- The conversation "(.*?)" \(/g)) names.add(m[1])
+  return names
+}
+
+/** A sent message's text with each `《name》` of a conversation it refers to cut out as a chip. */
+export function splitConversationMentions(
+  text: string,
+  names: Set<string>,
+): ({ text: string } | { conversation: string })[] {
+  if (!names.size) return [{ text }]
+  const out: ({ text: string } | { conversation: string })[] = []
+  let at = 0
+  for (const m of text.matchAll(/《([^《》\n]{1,200})》/g)) {
+    if (!names.has(m[1])) continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index) })
+    out.push({ conversation: m[1] })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
+}
+
+/**
+ * Another conversation a sent message refers to, as the composer's chip was: a robot and its name, in the bubble's
+ * colours as a pull request's chip is; pressed, that conversation (the latest by that name, while it is here).
+ */
+function SentConversationChip({ name }: { name: string }) {
+  const agentId = useApp((s) => {
+    let best: Agent | undefined
+    for (const a of Object.values(s.agents)) {
+      if (a.title === name && (!best || a.updatedAt > best.updatedAt)) best = a
+    }
+    return best?.id
+  })
+  return (
+    <span
+      role={agentId ? 'button' : undefined}
+      title={name}
+      data-testid="conversation-chip"
+      onClick={agentId ? () => openAgent(agentId) : undefined}
+      className={cn(
+        'mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border border-current/20 bg-current/[0.08] px-1.5 align-baseline transition-colors',
+        agentId && 'cursor-pointer hover:bg-current/[0.15]',
+      )}
+    >
+      <Bot className="size-3 shrink-0 opacity-75" />
+      <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">{name}</span>
+    </span>
   )
 }
 
@@ -356,6 +419,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   const [quotes, rest] = splitQuotes(afterNotes)
   const at = rest.indexOf(CONTEXT_MARK)
   const body = at >= 0 ? rest.slice(0, at).trimEnd() : rest
+  const referred = at >= 0 ? referredNames(rest.slice(at)) : new Set<string>()
   const parts = segments(body)
   const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
@@ -404,11 +468,17 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      splitModelMentions(part.text, providers).map((seg, k) =>
-                        'text' in seg ? (
-                          <span key={`${i}-${j}-${k}`}>{seg.text}</span>
+                      splitConversationMentions(part.text, referred).map((c, l) =>
+                        'text' in c ? (
+                          splitModelMentions(c.text, providers).map((seg, k) =>
+                            'text' in seg ? (
+                              <span key={`${i}-${j}-${l}-${k}`}>{seg.text}</span>
+                            ) : (
+                              <SentModelChip key={`${i}-${j}-${l}-${k}`} mention={seg.mention} />
+                            ),
+                          )
                         ) : (
-                          <SentModelChip key={`${i}-${j}-${k}`} mention={seg.mention} />
+                          <SentConversationChip key={`${i}-${j}-${l}`} name={c.conversation} />
                         ),
                       )
                     ) : (
