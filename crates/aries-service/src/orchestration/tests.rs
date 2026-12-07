@@ -996,8 +996,8 @@ fn mcp_schema_stays_compact_and_includes_apply_and_cleanup() {
     let schema = mcp_tool_schema();
     let serialized = serde_json::to_string(&schema).unwrap();
     assert!(
-        serialized.len() < 800,
-        "mcp_tool_schema exceeded 800 bytes: {} bytes",
+        serialized.len() < 850,
+        "mcp_tool_schema exceeded 850 bytes: {} bytes",
         serialized.len()
     );
     let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]

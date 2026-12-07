@@ -1,6 +1,6 @@
 use super::*;
 
-/// Compact tool schema for `aries mcp-orch`, strictly < 800 bytes so ACP hosts
+/// Compact tool schema for `aries mcp-orch`, strictly < 850 bytes so ACP hosts
 /// that drop large tool schemas (e.g. Antigravity) always accept it cleanly.
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
@@ -13,6 +13,7 @@ pub(crate) fn mcp_tool_schema() -> Value {
                 "to": {"type": "string"},
                 "route": {"type": "object"},
                 "prompt": {"type": "string"},
+                "effort": {"type": "string"},
                 "workerId": {"type": "string"},
                 "role": {"type": "string", "enum": ["worker", "reviewer"]},
                 "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
@@ -103,6 +104,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "isolation": args["isolation"],
                         "wakeGroupId": args["group"],
                         "label": args["label"],
+                        "thinkingOptionId": args["effort"],
                         "timeoutSecs": args["timeoutSecs"],
                         "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
                     })),

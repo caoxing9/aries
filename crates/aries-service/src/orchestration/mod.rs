@@ -64,11 +64,12 @@ Use the `aries_orch` MCP tool when available, or fall back to the local `aries` 
   MCP: `aries_orch` with `{"action": "targets"}`
   CLI: `aries delegate --list [--json]`
 - Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles). Specify an explicit target (`provider` or `provider:model`) OR declarative routing (`route:different_provider`, `route:different_family`, `route:prefer_quota`, or a `route` object with `strategy`, `preferQuota`, `requireCapabilities`, `excludeProviders`, and opt-in `fallback`):
-  MCP: `aries_orch` with `{"action": "delegate", "to": "<target|route:different_family+prefer_quota>", "route": {"strategy": "different_family", "preferQuota": true}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "group": "<id>", "label": "<name>"}`
+  MCP: `aries_orch` with `{"action": "delegate", "to": "<target|route:different_family+prefer_quota>", "route": {"strategy": "different_family", "preferQuota": true}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "group": "<id>", "label": "<name>", "effort": "<level>"}`
   CLI:
-  `aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE] [--notify|--no-notify] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
+  `aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE] [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] [--timeout <secs>] <<'EOF'`
   `<focused instructions>`
   `EOF`
+  `effort` / `--effort` sets the worker's reasoning strength (e.g. `low`, `medium`, `high`, `xhigh`, `max`, as the target model offers); left out, the worker runs at the model's default.
 - Inspect, follow up, read diffs/artifacts, apply/cleanup worktrees, or stop workers:
   MCP: `aries_orch` with `action: "status" | "send" | "read" | "diff" | "artifacts" | "apply" | "cleanup" | "cancel"`
   CLI:
