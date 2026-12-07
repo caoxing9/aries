@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -680,8 +681,10 @@ export function ArtifactsViewer() {
       {icon}
     </button>
   )
-  return (
-    <div className="fixed inset-0 z-50 flex bg-black/55" data-testid="artifacts-viewer">
+  // On the body, and no-drag: the title bars' drag strips (the explorer's runs under the buttons in the
+  // top right corner) take a press as a drag of the window even under an element drawn over them.
+  return createPortal(
+    <div className="no-drag fixed inset-0 z-50 flex bg-black/55" data-testid="artifacts-viewer">
       {/* A press on the dark around the file closes it, as Quick Look's. */}
       <div
         className={cn(
@@ -732,7 +735,8 @@ export function ArtifactsViewer() {
           </div>
         </>
       )}
-    </div>
+    </div>,
+    document.body,
   )
 }
 
