@@ -389,6 +389,8 @@ function Actions({
 }) {
   const [confirm, setConfirm] = useState<string | null>(null)
   const [way, setWay] = useState<'merge' | 'squash' | 'rebase'>('squash')
+  // An action waits on GitHub until it shows: the merge button turns with it.
+  const acting = useInbox((st) => !!st.loading[viewKey(repo, d.number)])
   useEffect(() => {
     setConfirm(null)
   }, [repo, d.number])
@@ -440,13 +442,14 @@ function Actions({
               <div className="flex h-7 overflow-hidden rounded-md bg-foreground text-background">
                 <button
                   type="button"
+                  disabled={acting}
                   onClick={() => setConfirm(way)}
                   className={cn(
-                    'flex items-center gap-1.5 font-medium hover:opacity-85',
+                    'flex items-center gap-1.5 font-medium hover:opacity-85 disabled:opacity-60',
                     compact ? 'px-2.5 text-[12.5px]' : 'px-3 text-[13px]',
                   )}
                 >
-                  <GitMerge className="size-3.5" />
+                  {acting ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitMerge className="size-3.5" />}
                   {wayWord}
                 </button>
                 <DropdownMenu>

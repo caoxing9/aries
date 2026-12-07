@@ -179,6 +179,44 @@ async function view(repo: string, number: number): Promise<Json> {
   }
 }
 
+/** Whether a pull request as read shows `action` done. */
+export function shows(action: string, v: Json): boolean {
+  const state = String(v.state ?? '').toUpperCase()
+  switch (action) {
+    case 'merge':
+    case 'squash':
+    case 'rebase':
+      return state === 'MERGED'
+    case 'close':
+      return state === 'CLOSED'
+    case 'reopen':
+      return state === 'OPEN'
+    case 'draft':
+      return v.draft === true
+    case 'ready':
+      return v.draft === false
+    default:
+      return true
+  }
+}
+
+/** Waits between reads of a pull request just acted on. */
+export const SETTLE_WAITS = [600, 1000, 1500, 2000, 3000]
+
+/**
+ * The pull request after `action`: GitHub's reads lag its writes, so a merge
+ * just done can still read open. Read again until it shows, a few times.
+ */
+async function settledView(repo: string, number: number, action: string): Promise<Json> {
+  let v = await view(repo, number)
+  for (const wait of SETTLE_WAITS) {
+    if (shows(action, v)) break
+    await new Promise((done) => setTimeout(done, wait))
+    v = await view(repo, number)
+  }
+  return v
+}
+
 /** Does `op` with this computer's `gh`. */
 export async function runGithub(op: GithubOp): Promise<Json> {
   if (op.op !== 'inbox' && op.op !== 'repo') {
@@ -326,7 +364,7 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         reopen: ['pr', 'reopen', num, '--repo', op.repo],
       }
       await gh(args[op.action])
-      return view(op.repo, op.number)
+      return settledView(op.repo, op.number, op.action)
     }
     case 'comment':
       if (typeof op.body !== 'string' || !op.body.trim()) throw new Error('An empty comment')
