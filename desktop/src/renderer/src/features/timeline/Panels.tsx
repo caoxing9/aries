@@ -52,6 +52,7 @@ import {
   viewArtifacts,
 } from './store'
 import { Markdown } from './Markdown'
+import { textKind } from './shown'
 import { extOf, fileUrl } from '@aries/core/text'
 import { WorkingMark } from '@/features/shell/Mark'
 
@@ -232,54 +233,6 @@ function dayOf(ms: number): string {
 const size = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`
 
-/** Files shown as their text: Markdown rendered, the others as they are, in a fixed-width font. */
-const MARKDOWN = new Set(['md', 'markdown', 'mdx'])
-const TEXT = new Set([
-  'txt',
-  'log',
-  'csv',
-  'tsv',
-  'json',
-  'jsonl',
-  'yaml',
-  'yml',
-  'toml',
-  'ini',
-  'xml',
-  'env',
-  'ts',
-  'tsx',
-  'js',
-  'jsx',
-  'mjs',
-  'cjs',
-  'py',
-  'rs',
-  'go',
-  'rb',
-  'java',
-  'kt',
-  'swift',
-  'c',
-  'h',
-  'cpp',
-  'cs',
-  'php',
-  'sh',
-  'zsh',
-  'bash',
-  'sql',
-  'css',
-  'scss',
-  'vue',
-  'svelte',
-  'diff',
-  'patch',
-])
-const textKind = (a: Artifact): 'markdown' | 'text' | null => {
-  const ext = extOf(a.name || a.path) || a.extension.replace(/^\./, '').toLowerCase()
-  return MARKDOWN.has(ext) ? 'markdown' : TEXT.has(ext) ? 'text' : null
-}
 /** What is read of a text file to show: its start (a preview, not the whole of a large one). */
 const TEXT_LIMIT = 200_000
 /** A Markdown file's front matter (`---` … `---`) is not part of what it reads as. */
