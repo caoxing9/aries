@@ -13,7 +13,6 @@ import {
   FolderOutput,
   GitBranch,
   Play,
-  Sparkles,
 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
@@ -36,10 +35,7 @@ function DecisionsPage() {
   useZh()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
-  const { decisions, problems, readyWorkers, doneConversations } = useMemo(
-    () => globalAttentionSummary(agents),
-    [agents],
-  )
+  const { decisions, problems, readyWorkers } = useMemo(() => globalAttentionSummary(agents), [agents])
 
   const jumpTo = (agentId: string, parentId?: string) => {
     const target = agents[agentId]
@@ -76,7 +72,7 @@ function DecisionsPage() {
     return w ? w.projectName || w.name : ''
   }
 
-  const total = decisions.length + problems.length + readyWorkers.length + doneConversations.length
+  const total = decisions.length + problems.length + readyWorkers.length
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="decisions-page">
@@ -199,14 +195,12 @@ function DecisionsPage() {
             </section>
           )}
 
-          {/* 3. Ready (finished workers with diffs/reviews + unseen finished conversations) */}
-          {(readyWorkers.length > 0 || doneConversations.length > 0) && (
+          {/* 3. Ready (finished workers with diffs/reviews) */}
+          {readyWorkers.length > 0 && (
             <section className="flex flex-col gap-2">
               <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
                 <span>{t('Ready to review')}</span>
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10.5px]">
-                  {readyWorkers.length + doneConversations.length}
-                </span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10.5px]">{readyWorkers.length}</span>
               </h2>
               {readyWorkers.map((w) => {
                 const diff = w.lineage?.diffStat
@@ -282,20 +276,6 @@ function DecisionsPage() {
                   </div>
                 )
               })}
-              {doneConversations.map((a) => (
-                <div key={a.id} className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
-                  <Sparkles className="size-4 shrink-0 text-primary" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-[13.5px] font-medium text-foreground">{conversationTitle(a)}</span>
-                    <span className="truncate text-[12px] text-muted-foreground">
-                      {workspaceLabel(a.workspaceId)} · {a.model || a.provider}
-                    </span>
-                  </div>
-                  <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={() => jumpTo(a.id)}>
-                    {t('Open')}
-                  </Button>
-                </div>
-              ))}
             </section>
           )}
         </div>
