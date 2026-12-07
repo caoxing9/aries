@@ -119,7 +119,7 @@ jobs:
         run: |
           check() {
             APP="$1/Aries.app"
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.aries.app
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
             test -x "$APP/Contents/MacOS/Aries"
             test "$(lipo -archs "$APP/Contents/MacOS/Aries")" = "$2"
@@ -134,8 +134,8 @@ jobs:
           check dist/mac x86_64
           # An update for each: a Mac whose zip is missing here never updates.
           V=$(../scripts/version.sh)
-          grep -F "url: Aries-$V-mac-arm64.zip" dist/latest-mac.yml
-          grep -F "url: Aries-$V-mac-x64.zip" dist/latest-mac.yml
+          grep -F "url: Aries-$V-mac-arm64.zip" dist/aries-mac.yml
+          grep -F "url: Aries-$V-mac-x64.zip" dist/aries-mac.yml
       # The archives and disk images the installer and the Homebrew cask
       # download, and the zips and `latest-mac.yml` electron-updater reads.
       - name: The release files
@@ -146,7 +146,7 @@ jobs:
           COPYFILE_DISABLE=1 tar -czf "out/Aries-$V-macos-x86_64.tar.gz" -C desktop/dist/mac Aries.app
           cp "desktop/dist/Aries-$V-mac-arm64.dmg" "out/Aries-$V-macos-aarch64.dmg"
           cp "desktop/dist/Aries-$V-mac-x64.dmg" "out/Aries-$V-macos-x86_64.dmg"
-          cp desktop/dist/*.zip desktop/dist/*.zip.blockmap desktop/dist/latest-mac.yml out/
+          cp desktop/dist/*.zip desktop/dist/*.zip.blockmap desktop/dist/aries-mac.yml out/
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
@@ -175,6 +175,21 @@ jobs:
         run: |
           scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
           ls -la dist
+      # Apps with Sophon's old bundle id (dev.sophon.app) read latest-mac.yml
+      # and cannot install an app with the new one. It goes on naming the
+      # last release with the old id, LAST_OLD_ID, by its full addresses:
+      # an older app updates to it, and it moves itself to this release
+      # (desktop/src/main/newId.ts, through aries-mac.yml).
+      - name: The old id's feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST_OLD_ID: "0.2.185"
+        run: |
+          gh release download "v$LAST_OLD_ID" -p latest-mac.yml -O - \
+            | sed -E "s#^( *(- )?(url|path): *)(Aries-)#\1https://github.com/${{ github.repository }}/releases/download/v$LAST_OLD_ID/\4#" \
+            > dist/latest-mac.yml
+          cat dist/latest-mac.yml
+          test "$(grep -c "releases/download/v$LAST_OLD_ID/Aries-$LAST_OLD_ID-mac-" dist/latest-mac.yml)" -ge 3
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

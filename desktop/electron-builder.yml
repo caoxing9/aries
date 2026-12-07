@@ -1,12 +1,14 @@
 # Packaging the desktop app (electron-builder): `npm run dist`; a release
 # is `.github/workflows/release.yml`.
 #
-# This is Aries for the Mac. The bundle id is the one the app has always
-# had, so an installed one updates itself to this one (electron-updater
-# checks the id and the signing team, not the bundle's name).
+# This is Aries for the Mac, `dev.aries.app`. An app with Sophon's old id,
+# `dev.sophon.app`, cannot take it as an update (Squirrel checks the id
+# and the signing team): from 0.2.185 on such an app moves itself to it
+# (src/main/newId.ts), and the release keeps an older one's feed pointing
+# at 0.2.185 (release.yml).
 # Its own data folder is `~/Library/Application Support/dev.aries.desktop`;
 # what it shares with the service is `~/.aries`.
-appId: dev.sophon.app
+appId: dev.aries.app
 # Aries.app, Contents/MacOS/Aries and the release files' names. The bundle's
 # name and display name are localized too (see extendInfo), so Finder, the
 # Dock and Launchpad say Aries in every language.
@@ -80,8 +82,9 @@ dmg:
 
 # Where a packaged app looks for its updates (written into its
 # `app-update.yml`): the newest release, where the release workflow puts
-# `latest-mac.yml` and the zip.
+# `aries-mac.yml` and the zip. A channel of its own: `latest-mac.yml` is
+# the feed of the apps with the old id.
 publish:
   provider: generic
   url: https://github.com/caoxing9/aries/releases/latest/download
-  channel: latest
+  channel: aries
