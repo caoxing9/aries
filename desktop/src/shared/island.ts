@@ -55,6 +55,19 @@ export type IslandAsk =
   | { kind: 'new' }
   | { kind: 'answer'; agentId: string; permissionId: string; allow: boolean; actionId?: string }
 
+/** Main asks the popover's page to draw Aries's mark with the counts beside it (`island/trayImage.ts`). */
+export interface TrayDraw {
+  waiting: number
+  running: number
+  done: number
+  /** The menu bar is dark (the system's appearance, not the app's). */
+  dark: boolean
+  /** The mark (its template picture at twice its size), as a data URL. */
+  mark: string
+  /** Handed back with the picture, so a late one is let go. */
+  key: number
+}
+
 /** The island page's bridge (`src/preload/island.ts`). */
 export interface IslandBridge {
   onState: (listener: (state: IslandState) => void) => () => void
@@ -68,4 +81,8 @@ export interface IslandBridge {
   ready: () => void
   /** In the menu bar's popover: how tall what it draws is (its window follows). */
   setSize: (height: number) => void
+  /** In the menu bar's popover: main asks for the mark's picture with the counts. */
+  onTrayDraw: (listener: (ask: TrayDraw) => void) => () => void
+  /** That picture, as a PNG data URL at twice its size. */
+  trayImage: (key: number, dataUrl: string) => void
 }
