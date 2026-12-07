@@ -1,8 +1,10 @@
 // What the changes, files and GitHub pages share: a header button, a
-// header's title over its subtitle, and a page's note (empty, failed).
+// header's title over its subtitle, a page's note (empty, failed), and
+// the pull-to-refresh spinner's colours.
 
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'
+import { useColors } from '@/lib/theme'
 
 export function HeaderButton({
   sf,
@@ -60,8 +62,9 @@ export function Note({
 }
 
 export function TwoLineTitle({ title, subtitle }: { title: string; subtitle?: string }) {
+  // Android's header puts its title at the start, after Back, so the two lines line up there too.
   return (
-    <View className="items-center" style={{ maxWidth: 240 }}>
+    <View className={Platform.OS === 'android' ? 'items-start' : 'items-center'} style={{ maxWidth: 240 }}>
       <Text className="text-base font-semibold text-foreground" numberOfLines={1}>
         {title}
       </Text>
@@ -72,4 +75,14 @@ export function TwoLineTitle({ title, subtitle }: { title: string; subtitle?: st
       )}
     </View>
   )
+}
+
+/**
+ * Android's pull-to-refresh spinner is a disc of its own, white with a
+ * blue arrow unless told otherwise: the theme's card and accent instead.
+ * iOS's spinner takes the page's tint, so it gets nothing.
+ */
+export function useRefreshColors(): { colors?: string[]; progressBackgroundColor?: string } {
+  const c = useColors()
+  return Platform.OS === 'android' ? { colors: [c.primary], progressBackgroundColor: c.card } : {}
 }

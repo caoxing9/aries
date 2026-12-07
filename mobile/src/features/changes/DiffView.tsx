@@ -12,7 +12,7 @@ import { badgeOf, type DiffFile, type DiffRow, unifiedRows } from './diff'
 export const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 const SIZE = 12
 const LINE = 18
-/** Menlo at 12 pt: a Latin character's width, and a wide (CJK) one's. */
+/** Menlo at 12 pt (Android's monospace is as wide): a Latin character's width, and a wide (CJK) one's. */
 const NARROW = 7.25
 const WIDE = 12.5
 /** Past this many characters a line's width is not measured further. */
@@ -185,7 +185,10 @@ export function DiffView({
 }) {
   useZh()
   const c = useColors()
-  const { width: screen } = useWindowDimensions()
+  const { width: screen, fontScale } = useWindowDimensions()
+  // Android grows text with its font size setting (many phones ship above 100%), and a line measured at the
+  // plain size would then wrap inside its row: measure at the size drawn.
+  const scale = Platform.OS === 'android' ? Math.max(1, fontScale) : 1
   const binary = t('Binary file')
   const tooLarge = t('This diff is too large to show')
   const rows = useMemo(() => unifiedRows(files, heads, { binary, tooLarge }), [files, heads, binary, tooLarge])
@@ -198,9 +201,9 @@ export function DiffView({
       widest = Math.max(widest, widthOf(expand(r.content)))
     }
     const digits = Math.max(2, String(last).length)
-    const column = digits * NARROW + 10
-    return { gutter: column, width: Math.ceil(column * 2 + 16 + widest + 24) }
-  }, [rows])
+    const column = digits * NARROW * scale + 10
+    return { gutter: column, width: Math.ceil(column * 2 + 16 + widest * scale + 24) }
+  }, [rows, scale])
   const full = Math.max(screen, width)
 
   const render = useCallback(

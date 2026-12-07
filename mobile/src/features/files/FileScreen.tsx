@@ -8,7 +8,7 @@ import { Image } from 'expo-image'
 import type { File } from 'expo-file-system'
 import { Stack } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, View } from 'react-native'
+import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { fileSize } from '@aries/core/conversation'
 import { Icon } from '@/components/Icon'
@@ -108,6 +108,9 @@ export default function FileScreen({
       }
       if (size !== undefined && size > PREVIEW_MAX_BYTES)
         return { kind: 'none', why: t('Too large to preview here') } as const
+      // Android's web view draws no PDF (it would show a blank page): it says so, by Download and Share.
+      if (Platform.OS === 'android' && path.toLowerCase().endsWith('.pdf'))
+        return { kind: 'none', why: t("This file can't be shown here") } as const
       const bytes = await fetchBytes(
         cwd,
         path,
@@ -145,7 +148,7 @@ export default function FileScreen({
             <View className="flex-row items-center gap-2">
               <HeaderButton
                 sf="square.and.arrow.up"
-                md="ios-share"
+                md="share"
                 label={t('Share')}
                 disabled={!cwd}
                 onPress={() => cwd && void share(cwd, path, kept, by)}

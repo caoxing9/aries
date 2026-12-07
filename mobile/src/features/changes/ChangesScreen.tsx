@@ -10,7 +10,7 @@ import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { badgeOf, type DiffFile, splitPath, totals } from './diff'
 import { MONO, summaryOf } from './DiffView'
-import { HeaderButton, Note } from './parts'
+import { HeaderButton, Note, useRefreshColors } from './parts'
 import { reloadChanges, useWorkspaceChanges } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
 
@@ -21,6 +21,7 @@ export default function ChangesScreen({ workspaceId }: { workspaceId: string }) 
   const cwd = workspace?.directory
   const changes = useWorkspaceChanges(cwd)
   const [refreshing, setRefreshing] = useState(false)
+  const refreshColors = useRefreshColors()
   const { additions, deletions } = totals(changes.files)
 
   const browse = () => router.push({ pathname: '/files/[workspaceId]', params: { workspaceId, dir: '.' } })
@@ -41,6 +42,7 @@ export default function ChangesScreen({ workspaceId }: { workspaceId: string }) 
         refreshControl={
           cwd ? (
             <RefreshControl
+              {...refreshColors}
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true)
