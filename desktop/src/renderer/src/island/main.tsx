@@ -259,14 +259,15 @@ function PanelSeparator() {
   return <div className="mx-2 my-1 h-px bg-foreground/10" />
 }
 
-/** A line of the popover pressed as a menu's item. */
-function PanelItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+/** A line of the popover pressed as a menu's item, its icon in line with the conversations' marks. */
+function PanelItem({ icon, onClick, children }: { icon: ReactNode; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex h-6 w-full items-center rounded-md px-2 text-left hover:bg-foreground/[0.07]"
+      className="flex h-6 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-foreground/[0.07] [&_svg]:size-4 [&_svg]:shrink-0"
     >
+      {icon}
       {children}
     </button>
   )
@@ -322,8 +323,12 @@ function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }
         </>
       )}
       <PanelSeparator />
-      <PanelItem onClick={() => bridge.ask({ kind: 'new' })}>{word('newChat', zh)}</PanelItem>
-      <PanelItem onClick={() => bridge.openAries()}>{word('openAries', zh)}</PanelItem>
+      <PanelItem icon={<Plus strokeWidth={1.75} />} onClick={() => bridge.ask({ kind: 'new' })}>
+        {word('newChat', zh)}
+      </PanelItem>
+      <PanelItem icon={<AppWindow strokeWidth={1.75} />} onClick={() => bridge.openAries()}>
+        {word('openAries', zh)}
+      </PanelItem>
     </div>
   )
 }
