@@ -153,7 +153,7 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
   const pinned = shown.filter((w) => w.pinned).sort(newest)
   const conversations = allAgents
     .filter((a) => a.pinned && listed(a, hidden) && !!a.workspaceId && ids.has(a.workspaceId))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .sort(newestFirst(sort))
   if (pinned.length || conversations.length) out.push({ workspaces: pinned, conversations })
   for (const project of list) {
     const ws = shown.filter((w) => w.projectId === project.id && !w.pinned).sort(newest)
@@ -179,8 +179,14 @@ export type Entry =
 
 const sameDir = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
 
-export function workspaceEntry(w: Workspace, agents: Record<string, Agent>, open?: string): Entry {
-  const conversations = workspaceConversations(agents, w.id)
+export function workspaceEntry(
+  w: Workspace,
+  agents: Record<string, Agent>,
+  open?: string,
+  sort: SidebarSort = 'updated',
+): Entry {
+  // Its rows follow the Sort by choice, as the projects and workspaces around them do.
+  const conversations = workspaceConversations(agents, w.id).sort(newestFirst(sort))
   // Those pinned on their own are under "Pinned"; a workspace whose conversations all are shows no row.
   if (conversations.length && conversations.every((a) => a.pinned)) return { kind: 'none' }
   const unpinned = conversations.filter((a) => !a.pinned)
@@ -248,7 +254,7 @@ function groupEntries(g: Group, lists: Lists): SidebarEntry[] {
   const out: SidebarEntry[] = []
   if (!g.project) out.push(...g.conversations.map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })))
   for (const w of g.workspaces) {
-    const entry = workspaceEntry(w, lists.agents, lists.open)
+    const entry = workspaceEntry(w, lists.agents, lists.open, lists.sort)
     if (entry.kind === 'conversations') {
       out.push(
         ...entry.agents

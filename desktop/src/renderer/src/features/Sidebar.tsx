@@ -965,7 +965,8 @@ function WorkspaceEntry({
 }) {
   const open = useApp((s) => (s.view.kind === 'workspace' ? s.view.workspaceId : undefined))
   const [limit, setLimit] = useState(CONVERSATIONS_SHOWN)
-  const entry = workspaceEntry(workspace, agents, open)
+  const sort = useLayout((l) => l.organize.sort)
+  const entry = workspaceEntry(workspace, agents, open, sort)
   if (entry.kind === 'none') return null
   if (entry.kind === 'workspace') return <WorkspaceRow workspace={workspace} badge={badges.get(`w:${workspace.id}`)} />
   const more = entry.agents.length - limit

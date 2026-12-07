@@ -182,6 +182,42 @@ describe('rows', () => {
       ['p2', ['w3']],
     ])
   })
+
+  it("orders a workspace's conversations by the chosen sort", () => {
+    const w = ws()
+    const agents = by(
+      agent({ id: 'old', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-09T00:00:00Z' }),
+      agent({ id: 'new', createdAt: '2026-01-05T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z' }),
+      agent({ id: 'asked', createdAt: '2026-01-03T00:00:00Z', lastUserMessageAt: '2026-01-10T00:00:00Z' }),
+    )
+    const ids = (sort?: 'updated' | 'created') => {
+      const entry = workspaceEntry(w, agents, undefined, sort)
+      return entry.kind === 'conversations' ? entry.agents.map((a) => a.id) : []
+    }
+    expect(ids()).toEqual(['asked', 'old', 'new'])
+    expect(ids('updated')).toEqual(['asked', 'old', 'new'])
+    expect(ids('created')).toEqual(['new', 'asked', 'old'])
+    const lists = { projects: {}, workspaces: by(w), agents, order: [] }
+    const opened = (sort: 'updated' | 'created') =>
+      sidebarEntries({ ...lists, sort }, []).map((e) => (e.kind === 'conversation' ? e.agentId : e.workspaceId))
+    expect(opened('updated')).toEqual(['asked', 'old', 'new'])
+    expect(opened('created')).toEqual(['new', 'asked', 'old'])
+  })
+
+  it('orders the conversations pinned on their own by the chosen sort', () => {
+    const lists = {
+      projects: {},
+      workspaces: by(ws()),
+      agents: by(
+        agent({ id: 'old', pinned: true, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-09T00:00:00Z' }),
+        agent({ id: 'new', pinned: true, createdAt: '2026-01-05T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z' }),
+      ),
+      order: [],
+    }
+    const pinned = (sort: 'updated' | 'created') => groups({ ...lists, sort })[0].conversations.map((a) => a.id)
+    expect(pinned('updated')).toEqual(['old', 'new'])
+    expect(pinned('created')).toEqual(['new', 'old'])
+  })
 })
 
 describe('pinning a row', () => {
