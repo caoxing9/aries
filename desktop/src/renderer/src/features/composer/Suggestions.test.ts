@@ -25,6 +25,28 @@ describe('slashRows', () => {
     expect(rows[0].pick).toEqual({ kind: 'slash', insert: '/compact ' })
   })
 
+  it('puts commands, then skills, then plugins, one of many folded into a row when nothing is typed', () => {
+    const posthog = (n: string): SlashCommand => ({
+      name: `posthog:${n}`,
+      description: `(PostHog) About ${n}`,
+      hint: '',
+      skill: true,
+    })
+    const many = ['heatmaps', 'flags', 'logs', 'surveys'].map(posthog)
+    const small = { name: 'pdf:fill', description: '(PDF) Fill a form', hint: '', skill: true }
+    const rows = slashRows([...many, small, command('mine', true), command('compact')], '')
+    expect(rows.map((r) => r.label)).toEqual(['/compact', '/mine', 'fill', '/posthog:'])
+    expect(rows.map((r) => r.section)).toEqual(['Commands', 'Skills', 'PDF', 'Plugins'])
+    expect(rows[3]).toMatchObject({ folder: true, detail: 'PostHog · 4', pick: { kind: 'slash', insert: '/posthog:' } })
+    // Opened: its own, under its name, without the name before each.
+    const open = slashRows([posthog('heatmaps'), command('mine', true), posthog('flags')], 'posthog:')
+    expect(open.map((r) => [r.prefix, r.label, r.detail, r.section])).toEqual([
+      ['/posthog:', 'heatmaps', 'About heatmaps', 'PostHog'],
+      ['/posthog:', 'flags', 'About flags', 'PostHog'],
+    ])
+    expect(open[0].pick).toEqual({ kind: 'slash', insert: '/posthog:heatmaps ' })
+  })
+
   it('keeps argument hints from ACP slash commands', () => {
     const rows = slashRows([{ name: 'plan', description: 'Plan a task', hint: '<goal>', skill: false }], '')
     expect(rows[0].argHint).toBe('<goal>')

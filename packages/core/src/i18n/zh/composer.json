@@ -16,5 +16,6 @@
   "Listening… press the microphone again when you are done": "正在听…说完再点一下麦克风",
   "{} is not downloaded yet": "{} 还没有下载",
   "Could not use the microphone: {}": "无法使用麦克风：{}",
-  "The cloud speech service has no API key yet": "云端语音服务还没有填 API 密钥"
+  "The cloud speech service has no API key yet": "云端语音服务还没有填 API 密钥",
+  "Commands": "命令"
 }
