@@ -2073,6 +2073,91 @@ done
 }
 
 #[tokio::test]
+async fn shared_workers_run_side_by_side_in_the_same_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Run two jobs here"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_cwd = created["payload"]["agent"]["cwd"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // A long job that keeps running in the parent's folder.
+    let long = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "shared",
+            "notifyParent": false,
+            "label": "long",
+            "prompt": "SLOW_WORKER"
+        }),
+    )
+    .await;
+    assert_eq!(long["type"], "agent.worker.spawn.response", "{long}");
+    assert_eq!(long["payload"]["isolation"], "shared-rw");
+    let long_id = long["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    // A second writer in the same folder starts while the first is still running.
+    let quick = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "shared",
+            "notifyParent": false,
+            "label": "quick",
+            "prompt": "Edit worker2"
+        }),
+    )
+    .await;
+    assert_eq!(quick["type"], "agent.worker.spawn.response", "{quick}");
+    assert_eq!(quick["payload"]["isolation"], "shared-rw");
+    assert_eq!(quick["payload"]["agent"]["cwd"], parent_cwd);
+    let quick_id = quick["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    wait_turn_done(&mut sock, &quick_id).await;
+    assert!(std::path::Path::new(&parent_cwd).join("worker2.txt").is_file());
+    let long_now = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": long_id}),
+    )
+    .await;
+    assert_eq!(long_now["payload"]["agent"]["status"], "running");
+
+    // Both were told they share the folder with other writers.
+    let log = fs::read_to_string(&codex_log).unwrap_or_default();
+    assert_eq!(log.matches("shared workspace").count(), 2, "{log}");
+}
+
+#[tokio::test]
 async fn orch_stats_rolls_up_workers_cost_and_duration_on_root() {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("repo");
