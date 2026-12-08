@@ -14,7 +14,8 @@ flate2 = "1"
 futures-util = { version = "0.3", features = ["sink"] }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+toml_edit = "0.25"
 # Dictation recognized on this computer (`speech`): sherpa-onnx with
 # onnxruntime, linked in; the models are downloaded when asked for.
 sherpa-onnx = { version = "2.0.3", default-features = false, features = ["static"] }

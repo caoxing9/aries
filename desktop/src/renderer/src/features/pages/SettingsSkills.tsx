@@ -28,6 +28,7 @@ import { createPortal } from 'react-dom'
 import { Badge, Confirm, Empty, ErrorLine, Modal, SearchField, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,6 +68,8 @@ export interface Skill {
   agents: Record<string, boolean>
   copies: SkillCopy[]
   versions: number
+  /** Kept by magpie (usemagpie.ai), which puts it back as it was: left to it here. */
+  magpie?: boolean
   /** Where it was added from, from the market. */
   source?: { repo: string; dir?: string; commit?: string; added?: number }
 }
@@ -111,12 +114,15 @@ export function newestCopy(s: Skill): SkillCopy | undefined {
   )
 }
 
+/** One Aries can share: not every agent's yet, and not magpie's. */
+export const unshared = (s: Skill): boolean => !s.global && !s.magpie
+
 /** The skills a search and an agent filter leave, only those not shared yet if asked. */
-export function filterSkills(skills: Skill[], unshared: boolean, query: string, agent: string): Skill[] {
+export function filterSkills(skills: Skill[], onlyUnshared: boolean, query: string, agent: string): Skill[] {
   const needle = query.trim().toLowerCase()
   return skills.filter(
     (s) =>
-      (!unshared || !s.global) &&
+      (!onlyUnshared || unshared(s)) &&
       (agent === 'all' || s.agents[agent] === true) &&
       (!needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle)),
   )
@@ -147,6 +153,20 @@ function AgentMarks({ skill, size = 14 }: { skill: Skill; size?: number }) {
 
 function copyPath(path: string): void {
   void navigator.clipboard.writeText(path).then(() => notify(t('Path copied')))
+}
+
+/** Said of what magpie keeps: it is changed there, not here. */
+export function MagpieBadge() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex">
+          <Badge tone="primary">Magpie</Badge>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{t('Kept by Magpie: change it there')}</TooltipContent>
+    </Tooltip>
+  )
 }
 
 function SkillRow({
@@ -195,12 +215,17 @@ function SkillRow({
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <Checkbox checked={selected} onCheckedChange={onToggle} aria-label={tf('Select {}', skill.name)} />
+        <Checkbox
+          checked={selected}
+          disabled={skill.magpie}
+          onCheckedChange={onToggle}
+          aria-label={tf('Select {}', skill.name)}
+        />
       </span>
       <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-[13px] font-medium">{skill.name}</span>
-          {!skill.global && <Badge>{t('Not shared')}</Badge>}
+          {skill.magpie ? <MagpieBadge /> : !skill.global && <Badge>{t('Not shared')}</Badge>}
           {skill.versions > 1 && <Badge tone="warning">{tf('{} versions', skill.versions)}</Badge>}
         </div>
         <AgentMarks skill={skill} />
@@ -216,7 +241,7 @@ function SkillRow({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
-        {!skill.global && (
+        {unshared(skill) && (
           <Button size="sm" variant="ghost" className="h-7" onClick={onShare}>
             <Share2 />
             {t('Share it')}
@@ -233,7 +258,7 @@ function SkillRow({
               <Info />
               {t('View details')}
             </DropdownMenuItem>
-            {!skill.global && (
+            {unshared(skill) && (
               <DropdownMenuItem onSelect={onShare}>
                 <Share2 />
                 {t('Share with every agent')}
@@ -256,11 +281,15 @@ function SkillRow({
                 </DropdownMenuItem>
               </>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={onRemove}>
-              <Trash2 />
-              {t('Remove…')}
-            </DropdownMenuItem>
+            {!skill.magpie && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+                  <Trash2 />
+                  {t('Remove…')}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -294,7 +323,10 @@ function SkillDetail({ skill, onClose, onShare }: { skill: Skill | null; onClose
             </Button>
           )}
           <span className="flex-1" />
-          {skill && !skill.global ? (
+          {skill?.magpie && (
+            <span className="text-[12px] text-muted-foreground">{t('Kept by Magpie: change it there')}</span>
+          )}
+          {skill && unshared(skill) ? (
             <Button onClick={onShare}>
               <Share2 />
               {t('Share with every agent')}
@@ -395,9 +427,9 @@ export function SkillsSection() {
       .catch((e: Error) => setError(e.message))
   }
   useEffect(load, [])
-  const unshared = useMemo(() => (skills ?? []).filter((s) => !s.global), [skills])
+  const notShared = useMemo(() => (skills ?? []).filter(unshared), [skills])
   // Only those not shared, while there are any.
-  const narrowed = onlyUnshared && unshared.length > 0
+  const narrowed = onlyUnshared && notShared.length > 0
   const shown = useMemo(() => filterSkills(skills ?? [], narrowed, query, agent), [skills, narrowed, query, agent])
   const share = (skill: Skill, copy: SkillCopy): void => {
     setBusy(true)
@@ -537,18 +569,18 @@ export function SkillsSection() {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {unshared.length > 0 && (
+      {notShared.length > 0 && (
         <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-[12.5px]">
           <Share2 className="size-3.5 shrink-0 text-warning" />
           <span className="flex-1">
-            {unshared.length === 1
+            {notShared.length === 1
               ? t('1 skill is not shared with every agent')
-              : tf('{} skills are not shared with every agent', unshared.length)}
+              : tf('{} skills are not shared with every agent', notShared.length)}
           </span>
           <Button size="sm" variant="ghost" onClick={() => setOnlyUnshared(!narrowed)}>
             {narrowed ? t('Show all') : t('Show only these')}
           </Button>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => setSharingMany(unshared)}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => setSharingMany(notShared)}>
             {t('Share them all')}
           </Button>
         </div>
@@ -620,12 +652,14 @@ export function SkillsSection() {
             <span className="px-1 whitespace-nowrap tabular-nums" role="status">
               {tf('{} selected', selected.size)}
             </span>
-            {!shown.every((s) => selected.has(s.name)) && (
+            {!shown.every((s) => s.magpie || selected.has(s.name)) && (
               <Button
                 size="sm"
                 variant="link"
                 className="h-7 px-1 text-[12.5px]"
-                onClick={() => setSelected(new Set([...selected, ...shown.map((s) => s.name)]))}
+                onClick={() =>
+                  setSelected(new Set([...selected, ...shown.filter((s) => !s.magpie).map((s) => s.name)]))
+                }
               >
                 {t('Select all')}
               </Button>
@@ -635,8 +669,8 @@ export function SkillsSection() {
               size="sm"
               variant="ghost"
               className="h-7"
-              disabled={busy || !skills.some((s) => selected.has(s.name) && !s.global)}
-              onClick={() => setSharingMany(skills.filter((s) => selected.has(s.name) && !s.global))}
+              disabled={busy || !skills.some((s) => selected.has(s.name) && unshared(s))}
+              onClick={() => setSharingMany(skills.filter((s) => selected.has(s.name) && unshared(s)))}
             >
               <Share2 />
               {t('Share with every agent')}

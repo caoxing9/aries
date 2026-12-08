@@ -1465,7 +1465,7 @@ printf ok
                 .filter(|var| var["set"] == true)
                 .map(|var| var["name"].clone())
                 .collect();
-            assert_eq!(set, [json!("SIGNOZ_API_KEY"), json!("SIGNOZ_URL")]);
+            assert_eq!(set, [json!("SIGNOZ_URL"), json!("SIGNOZ_API_KEY")]);
         });
     }
 }
