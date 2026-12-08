@@ -161,6 +161,11 @@ interface OrchestrationState {
   workerDiffDialog: WorkerDiffDialogState | null
   boardPreview: BoardPreviewState | null
   compareDialog: WorkersCompareDialogState | null
+  /**
+   * The subtask trees the user folded or unfolded by hand in the sidebar, by parent conversation.
+   * Kept here, not in the row: a row is unmounted while its folder is folded.
+   */
+  treeExpanded: Record<string, boolean>
 }
 
 export const useOrchestration = create<OrchestrationState>(() => ({
@@ -172,6 +177,7 @@ export const useOrchestration = create<OrchestrationState>(() => ({
   workerDiffDialog: null,
   boardPreview: null,
   compareDialog: null,
+  treeExpanded: {},
 }))
 
 const set = useOrchestration.setState
@@ -393,6 +399,13 @@ export function openWorkerView(parentId: string, workerId: string): void {
     }
     showExplorerTab(WORKERS_PANEL_ID)
   }
+}
+
+/** Folds or unfolds a parent's subtask tree in the sidebar by hand; `null` leaves it to the default again. */
+export function setTreeExpanded(parentId: string, expanded: boolean | null): void {
+  const { [parentId]: was, ...rest } = get().treeExpanded
+  if (expanded === (was ?? null)) return
+  set({ treeExpanded: expanded === null ? rest : { ...rest, [parentId]: expanded } })
 }
 
 export function closeWorkerView(reloadParent = false): void {

@@ -9,7 +9,9 @@ import {
   parseRoutePreview,
   pickDefaultCompareWorkers,
   planDelegateSpawns,
+  setTreeExpanded,
   toggleCompareWorker,
+  useOrchestration,
 } from './store'
 import { resolveWorkerDiffApplyPaths } from './WorkerDiffDialog'
 
@@ -333,5 +335,25 @@ describe('M3 Meta-Router, multi-target fan-out, forward & compare helpers', () =
     expect(toggleCompareWorker(['w1', 'w2'], 'w1')).toEqual(['w2'])
     expect(toggleCompareWorker(['w1', 'w2'], 'w3')).toEqual(['w1', 'w2', 'w3'])
     expect(toggleCompareWorker(['w1', 'w2', 'w3'], 'w4')).toEqual(['w2', 'w3', 'w4'])
+  })
+
+  it('keeps a subtask tree folded by hand outside its row, which a folded folder unmounts', () => {
+    const tree = () => useOrchestration.getState().treeExpanded
+    expect(tree()).toEqual({})
+
+    setTreeExpanded('parent-1', false)
+    setTreeExpanded('parent-2', true)
+    expect(tree()).toEqual({ 'parent-1': false, 'parent-2': true })
+
+    // Unchanged: the same object, so nothing subscribed to it renders again.
+    const before = tree()
+    setTreeExpanded('parent-1', false)
+    expect(tree()).toBe(before)
+
+    // Left to the default again (open while a subtask needs attention).
+    setTreeExpanded('parent-1', null)
+    expect(tree()).toEqual({ 'parent-2': true })
+    setTreeExpanded('parent-2', null)
+    expect(tree()).toEqual({})
   })
 })
