@@ -2240,7 +2240,7 @@ async fn a_run_the_service_stopped_under_is_started_again() {
 }
 
 #[tokio::test]
-async fn a_probe_that_keeps_failing_is_paused_with_why() {
+async fn a_probe_that_fails_is_not_paused_but_looks_later_with_why() {
     let service = Service(tempfile::tempdir().unwrap());
     install_provider(service.0.path());
     service.cli("start");
@@ -2255,17 +2255,22 @@ async fn a_probe_that_keeps_failing_is_paused_with_why() {
     for _ in 0..200 {
         let list = ask(&mut socket, json!({"type":"schedule/list"})).await;
         let schedule = &list["payload"]["schedules"][0];
-        if schedule["status"] == "paused" {
-            assert_eq!(schedule["probeFailures"], 5);
+        if schedule["probeFailures"] == 1 {
+            assert_eq!(schedule["status"], "active", "{schedule}");
             assert!(
                 schedule["probeError"].as_str().unwrap().ends_with("gone"),
                 "{schedule}"
             );
+            // Its cadence is a tenth of a second; it waits a minute now.
+            let next = schedule["nextRunAt"].as_str().unwrap();
+            let next = chrono::DateTime::parse_from_rfc3339(next).unwrap();
+            let wait = next.signed_duration_since(chrono::Utc::now()).num_seconds();
+            assert!((50..=60).contains(&wait), "{schedule}");
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("The automation went on");
+    panic!("The probe was not run");
 }
 
 /// The real `claude`, signed in on this machine, through a whole turn:
