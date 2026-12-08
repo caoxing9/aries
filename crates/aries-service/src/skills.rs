@@ -222,6 +222,7 @@ fn fingerprint(dir: &Path) -> Option<u64> {
 /// which agents have it, and how many versions of it there are.
 pub(crate) fn listed(user: &Path) -> Value {
     let copies = all_copies(user);
+    let magpie = crate::magpie::Magpie::here(user);
     let mut names: Vec<&str> = copies.iter().map(|c| c.name.as_str()).collect();
     names.sort_unstable();
     names.dedup();
@@ -265,6 +266,7 @@ pub(crate) fn listed(user: &Path) -> Value {
                         "updated": updated(&copy.real),
                         "link": copy.link,
                         "version": version_of(copy, &mut versions),
+                        "magpie": magpie.has_skill(copy.place.id, &copy.name, &copy.real),
                     })
                 })
                 .collect();
@@ -282,6 +284,7 @@ pub(crate) fn listed(user: &Path) -> Value {
                 "updated": updated(&about.real),
                 "global": global.is_some(),
                 "agents": agents,
+                "magpie": listed_copies.iter().any(|c| c["magpie"] == true),
                 "copies": listed_copies,
                 "versions": versions.len(),
             })
@@ -388,6 +391,19 @@ fn move_aside(path: &Path, aside: &Path, place: &str) -> Result<(), String> {
     fs::rename(path, &to).map_err(|error| format!("Moving {} aside: {error}", path.display()))
 }
 
+/// A skill magpie keeps in an agent is left to it: changed here, magpie
+/// would put it back as it was at its next sync.
+fn leave_to_magpie(user: &Path, copies: &[Copy], name: &str) -> Result<(), String> {
+    let magpie = crate::magpie::Magpie::here(user);
+    if copies
+        .iter()
+        .any(|c| magpie.has_skill(c.place.id, &c.name, &c.real))
+    {
+        return Err(format!("{name} is kept by magpie: change it there"));
+    }
+    Ok(())
+}
+
 /// Makes the copy of `name` at `path` global (see the module's notes).
 fn share(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String> {
     let copies: Vec<Copy> = all_copies(user)
@@ -398,6 +414,7 @@ fn share(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String
         .iter()
         .find(|c| c.path == path)
         .ok_or_else(|| format!("{name} is not at {}", path.display()))?;
+    leave_to_magpie(user, &copies, name)?;
     let global_dir = user.join(GLOBAL);
     let target = global_dir.join(name);
     let aside = backup(home);
@@ -460,6 +477,7 @@ fn remove(user: &Path, aside: &Path, name: &str) -> Result<(), String> {
     if copies.is_empty() {
         return Err(format!("{name} is not there"));
     }
+    leave_to_magpie(user, &copies, name)?;
     for copy in copies {
         // Gone already: the same folder seen from two places.
         if copy.path.symlink_metadata().is_err() {
@@ -991,6 +1009,32 @@ mod tests {
             &json!({"type":"skills/share","name":"ego-browser","path":"/etc"}),
         );
         assert!(bad.is_err(), "only a copy that was listed");
+    }
+
+    #[test]
+    fn a_skill_magpie_keeps_is_said_to_be_and_left_to_it() {
+        let user = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (user, home) = (user.path(), home.path());
+        let kept = user.join(".config/magpie/library/skills/draw");
+        skill(&kept, "Draw diagrams");
+        fs::write(
+            user.join(".config/magpie/library.json"),
+            r#"{"applied":{}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(user.join(".claude/skills")).unwrap();
+        symlink(&kept, user.join(".claude/skills/draw")).unwrap();
+        skill(&user.join(".codex/skills/notes"), "Keep notes");
+        let list = ask(user, home, "skills/list", json!({}));
+        assert_eq!(find(&list, "draw")["magpie"], true);
+        assert_eq!(find(&list, "notes")["magpie"], false);
+        let mut request = json!({"type":"skills/remove","names":["draw"]});
+        assert!(handle_in(user, home, &request).is_err());
+        request =
+            json!({"type":"skills/share","name":"draw","path":user.join(".claude/skills/draw")});
+        assert!(handle_in(user, home, &request).is_err());
+        assert!(kept.join("SKILL.md").is_file() && user.join(".claude/skills/draw").exists());
     }
 
     #[test]

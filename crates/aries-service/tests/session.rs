@@ -4231,7 +4231,7 @@ async fn codex_signs_in_by_its_own_and_says_with_which_account() {
     )
     .await;
     assert!(
-        diagnostic(&after).contains(r#"Auth: {"authMethod":"chatgpt","email":"me@example.com","loggedIn":true,"planTier":"ChatGPT Plus"}"#),
+        diagnostic(&after).contains(r#"Auth: {"loggedIn":true,"authMethod":"chatgpt","email":"me@example.com","planTier":"ChatGPT Plus"}"#),
         "{after}"
     );
 

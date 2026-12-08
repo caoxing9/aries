@@ -10,6 +10,8 @@ mod git;
 mod history;
 mod host;
 mod import;
+mod magpie;
+mod mcp_servers;
 mod models;
 mod orchestration;
 mod pack;
@@ -320,6 +322,22 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     };
                                     let _ = done.send(Done::Reply(reply));
                                 });
+                                continue;
+                            }
+                            // The MCP servers in the agents' own files.
+                            kind if kind.starts_with("mcp/") => {
+                                let home = shared.borrow().home.clone();
+                                let reply = match mcp_servers::handle(&home, request) {
+                                    Ok(reply) => {
+                                        // Agents read their servers when they start.
+                                        if kind != "mcp/list" {
+                                            shared.borrow_mut().restart_idle_sessions();
+                                        }
+                                        reply
+                                    }
+                                    Err(error) => envelope("rpc_error", json!({"requestId":request["requestId"],"error":error})),
+                                };
+                                let _ = done.send(Done::Reply(reply));
                                 continue;
                             }
                             // A plugin comes from wherever git reaches.

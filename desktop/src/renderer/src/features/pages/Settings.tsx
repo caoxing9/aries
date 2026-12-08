@@ -2,7 +2,7 @@
 // with focused single-purpose sections on the right.
 // Preferences: General, Appearance, Chat (composer, subtasks, defaults, system prompt, text generation).
 // AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration, Environment (`SettingsEnvironment.tsx`),
-// Skills (`SettingsSkills.tsx`).
+// Skills (`SettingsSkills.tsx`), MCP (`SettingsMcp.tsx`).
 // Code: Worktrees (archive & cleanup rules).
 // System: Connections (`SettingsConnections.tsx`), Maintenance (storage, host service, diagnostics).
 
@@ -27,6 +27,7 @@ import {
   Server,
   Settings2,
   Sparkles,
+  Cable,
   Trash2,
   Undo2,
   Workflow,
@@ -85,6 +86,7 @@ import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsA
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
+import { McpSection } from './SettingsMcp'
 import { SkillsSection } from './SettingsSkills'
 import {
   offeredModels,
@@ -119,6 +121,7 @@ type Tab =
   | 'orchestration'
   | 'environment'
   | 'skills'
+  | 'mcp'
   | 'worktrees'
   | 'connections'
   | 'maintenance'
@@ -169,6 +172,12 @@ const TABS: TabDef[] = [
     icon: <Sparkles />,
   },
   {
+    id: 'mcp',
+    label: 'MCP',
+    about: 'MCP servers every agent has, each written into its own file.',
+    icon: <Cable />,
+  },
+  {
     id: 'worktrees',
     label: 'Worktrees',
     about: 'Automatic archiving and cleanup for managed Git worktrees.',
@@ -192,7 +201,7 @@ const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id,
 
 const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
-  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment', 'skills'] },
+  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment', 'skills', 'mcp'] },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
 ]
@@ -274,6 +283,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'skills',
     label: 'Skills every agent has',
     keywords: 'skill skills global share agents claude codex gemini 技能 全局 共享',
+  },
+  {
+    id: 'mcp-servers',
+    tab: 'mcp',
+    label: 'MCP servers',
+    keywords: 'mcp server servers tools claude codex gemini grok antigravity magpie 工具 服务器',
   },
   { id: 'archive-after-merge', tab: 'worktrees', label: 'Archive after merge', keywords: 'pr branch git 合并 归档' },
   {
@@ -470,6 +485,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                 )}
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}
+                {tab === 'mcp' && <McpSection />}
                 {tab === 'worktrees' && (
                   <WorktreesSection onOpenMaintenance={() => jumpTo('maintenance', 'managed-worktrees')} />
                 )}
@@ -2574,6 +2590,13 @@ registerCommands([
     group: 'Settings',
     keywords: ['skill', 'skills', 'global', 'share', 'agents'],
     run: () => openSettings('skills'),
+  },
+  {
+    id: 'settings.mcp',
+    label: 'MCP servers',
+    group: 'Settings',
+    keywords: ['mcp', 'server', 'tools', 'agents'],
+    run: () => openSettings('mcp'),
   },
   {
     id: 'settings.worktrees',
