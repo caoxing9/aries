@@ -1,7 +1,8 @@
 // Settings (⌘,): grouped navigation and live search down the left (after T3 Code),
 // with focused single-purpose sections on the right.
 // Preferences: General, Appearance, Chat (composer, subtasks, defaults, system prompt, text generation).
-// AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration, Environment (`SettingsEnvironment.tsx`).
+// AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration, Environment (`SettingsEnvironment.tsx`),
+// Skills (`SettingsSkills.tsx`).
 // Code: Worktrees (archive & cleanup rules).
 // System: Connections (`SettingsConnections.tsx`), Maintenance (storage, host service, diagnostics).
 
@@ -25,6 +26,7 @@ import {
   Search,
   Server,
   Settings2,
+  Sparkles,
   Trash2,
   Undo2,
   Workflow,
@@ -83,6 +85,7 @@ import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsA
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
+import { SkillsSection } from './SettingsSkills'
 import {
   offeredModels,
   type OrchestrationTarget,
@@ -115,6 +118,7 @@ type Tab =
   | 'providers'
   | 'orchestration'
   | 'environment'
+  | 'skills'
   | 'worktrees'
   | 'connections'
   | 'maintenance'
@@ -159,6 +163,12 @@ const TABS: TabDef[] = [
     icon: <KeyRound />,
   },
   {
+    id: 'skills',
+    label: 'Skills',
+    about: 'Skills every agent has, whichever it is: kept in one place, shared from where they are.',
+    icon: <Sparkles />,
+  },
+  {
     id: 'worktrees',
     label: 'Worktrees',
     about: 'Automatic archiving and cleanup for managed Git worktrees.',
@@ -182,7 +192,7 @@ const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id,
 
 const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
-  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment'] },
+  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment', 'skills'] },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
 ]
@@ -257,6 +267,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'environment',
     label: 'Default 1Password account',
     keywords: 'op cli secret reference 账号',
+  },
+  {
+    id: 'skills-global',
+    tab: 'skills',
+    label: 'Skills every agent has',
+    keywords: 'skill skills global share agents claude codex gemini 技能 全局 共享',
   },
   { id: 'archive-after-merge', tab: 'worktrees', label: 'Archive after merge', keywords: 'pr branch git 合并 归档' },
   {
@@ -452,6 +468,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                   </SSection>
                 )}
                 {tab === 'environment' && <EnvironmentSection />}
+                {tab === 'skills' && <SkillsSection />}
                 {tab === 'worktrees' && (
                   <WorktreesSection onOpenMaintenance={() => jumpTo('maintenance', 'managed-worktrees')} />
                 )}
@@ -2549,6 +2566,13 @@ registerCommands([
     group: 'Settings',
     keywords: ['env', 'variables', 'secrets', 'api key', 'token', '1password'],
     run: () => openSettings('environment'),
+  },
+  {
+    id: 'settings.skills',
+    label: 'Skills',
+    group: 'Settings',
+    keywords: ['skill', 'skills', 'global', 'share', 'agents'],
+    run: () => openSettings('skills'),
   },
   {
     id: 'settings.worktrees',
