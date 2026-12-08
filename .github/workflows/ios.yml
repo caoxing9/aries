@@ -75,9 +75,6 @@ jobs:
     env:
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && (secrets.ASC_KEY_P8 != '' || secrets.IOS_PROFILE != '') }}
       HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
-    outputs:
-      # The build number, when the build is on TestFlight.
-      uploaded: ${{ steps.testflight.outputs.build }}
     steps:
       # Without the signing secrets there is nothing to build for a phone:
       # every step is skipped and the job ends in seconds.
@@ -182,8 +179,9 @@ jobs:
           export BUILD_NUMBER=$((1000 + GITHUB_RUN_NUMBER))
           mobile/scripts/ios-release.sh "$IDENTITY" "$RUNNER_TEMP/app.mobileprovision" "$RUNNER_TEMP/live-activity.mobileprovision"
       # An upload that fails is reported and does not hold back the release.
+      # The internal group's "automatic distribution" is on: TestFlight hands
+      # the build to its testers once it is processed.
       - name: TestFlight
-        id: testflight
         if: env.HAS_SIGNING == 'true' && env.HAS_ASC == 'true'
         continue-on-error: true
         env:
@@ -197,7 +195,6 @@ jobs:
           xcrun altool --upload-app -f "$(ls mobile/build/*.ipa | head -1)" --type ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
             || { echo "::error::The iOS build was not uploaded to TestFlight"; exit 1; }
-          echo "build=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
       # The .ipa on the release it was built for.
       - name: On the release
         if: env.HAS_SIGNING == 'true'
@@ -205,29 +202,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" mobile/build/*.ipa --clobber
 
-  # The build handed to its testers without TestFlight's email and
-  # notification: its "notify testers automatically" turned off, then, once
-  # it is processed, the build put into the internal groups
-  # (mobile/scripts/asc-testflight.mjs). The groups' "automatic distribution"
-  # has to be off in App Store Connect, or Apple hands the build out,
-  # announced, before this does (a group that has it on is named in a
-  # warning). A job of its own, so that the wait is not a Mac's; one that
-  # fails says so and leaves the run as it was: the build is then on
-  # TestFlight but in no group, until it is added by hand.
-  quiet:
-    needs: build
-    if: needs.build.outputs.uploaded != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: mobile/scripts
-      - name: To the testers, not announced
-        env:
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD: ${{ needs.build.outputs.uploaded }}
-        run: node mobile/scripts/asc-quiet-build.mjs "$APP_ID" "$BUILD"

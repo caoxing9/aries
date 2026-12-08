@@ -213,7 +213,7 @@ Auto release → Run workflow。
 | `latest-mac.yml` | 旧 bundle id 的 Mac 应用迁移到新 id |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`ASC_ISSUER_ID`、
-`ASC_KEY_ID`、`ASC_KEY_P8`；描述文件由这个密钥自动生成）后，还会构建手机应用（`dev.aries.app`）的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight，然后由 CI 自己把构建发给内部测试员，并关掉 TestFlight 的邮件和通知（[`mobile/scripts/asc-testflight.mjs`](mobile/scripts/asc-testflight.mjs)）：App Store Connect 里内部测试组的「自动分发」要保持关闭，否则 TestFlight 会抢先把每个构建通知出去。Android 的 APK 手动构建：Actions → Android → Run workflow。
+`ASC_KEY_ID`、`ASC_KEY_P8`；描述文件由这个密钥自动生成）后，还会构建手机应用（`dev.aries.app`）的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight，内部测试组开着「自动分发」，由 TestFlight 把每个构建发给测试员。Android 的 APK 手动构建：Actions → Android → Run workflow。
 
 [CI](.github/workflows/ci.yml) 会在每次推送和 PR 时运行：Mac 应用的类型检查、单元测试和端到端测试，手机应用的类型检查和打包，共用包的测试，以及 Rust 测试。
 
