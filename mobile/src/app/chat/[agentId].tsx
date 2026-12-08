@@ -502,7 +502,18 @@ const ChatTimeline = memo(function ChatTimeline({
         ) : undefined
       }
       // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
-      ListHeaderComponent={<BackgroundWorkLine agentId={agentId} />}
+      // Before it, while rows kept from before (the phone's cache, the last visit) are brought up to date: the mark,
+      // so they do not read as all there is. A running turn's live line already says so.
+      ListHeaderComponent={
+        <>
+          {timeline?.refreshing && !running && (
+            <View className="items-start py-2">
+              <WorkingMark size={22} />
+            </View>
+          )}
+          <BackgroundWorkLine agentId={agentId} />
+        </>
+      }
       renderItem={renderItem}
     />
   )
