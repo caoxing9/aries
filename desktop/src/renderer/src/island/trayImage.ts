@@ -1,6 +1,6 @@
 // Aries's mark in the menu bar with what waits, runs and just ended to its left,
 // drawn as one picture (`src/main/island.ts` asks, the popover's page draws):
-// a hand, a turning arc and a tick in the island's colours, each with its
+// a hand, the working spark and a tick in the island's colours, each with its
 // count. Not a template picture (it has colour), so the mark and the counts
 // take the menu bar's own colour, black or white, as main says it is.
 
@@ -13,7 +13,7 @@ const MARK = 18
 const ICON = 13
 const FONT_SIZE = 13
 
-/** Lucide's hand and check (as the island draws them), and a turning arc for running, on a 24-point grid. */
+/** Lucide's hand and check (as the island draws them), and the spark for running, on a 24-point grid. */
 const HAND = [
   'M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2',
   'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2',
@@ -21,8 +21,11 @@ const HAND = [
   'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
 ]
 const CHECK = ['M20 6 9 17l-5-5']
-/** Three quarters of a circle, open at the top left: solid, as a faint track is lost on a bright wallpaper. */
-const ARC = ['M12 3.5a8.5 8.5 0 1 1-8.5 8.5']
+/**
+ * ✳, the sidebar's running mark (`Spark`), held: eight spokes through the middle. A still arc reads as a stuck
+ * spinner, and turning one means a new picture in the menu bar many times a second.
+ */
+const SPARK = ['M12 3v18', 'M3 12h18', 'M5.64 5.64l12.72 12.72', 'M18.36 5.64 5.64 18.36']
 
 /** Tailwind's 600s on a light menu bar, its 300s on a dark one (and on a wallpaper seen through it). */
 const TONES = {
@@ -101,7 +104,7 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
       ctx.shadowBlur = 1.5
     }
     if (kind === 'waiting') stroke(ctx, HAND, color, 2.6)
-    else if (kind === 'running') stroke(ctx, ARC, color, 3)
+    else if (kind === 'running') stroke(ctx, SPARK, color, 2.8)
     else stroke(ctx, CHECK, color, 3)
     ctx.restore()
     x += ICON + 2

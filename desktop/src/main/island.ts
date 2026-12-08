@@ -305,7 +305,7 @@ let traySeen = ''
 let trayKey = 0
 
 /**
- * Beside the mark, each kind that has any, in the island's colours: a hand and how many wait, an arc and how many
+ * Beside the mark, each kind that has any, in the island's colours: a hand and how many wait, the spark and how many
  * run, a tick and how many just ended unread; the plain template mark while none does. The popover's page draws
  * it (`island/trayImage.ts`, `island:trayImage` back). The tooltip says it in words.
  */
