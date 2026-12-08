@@ -54,6 +54,7 @@ export {
   quoteBoardItemToParent,
   reconcileWorkers,
   resumeCollaboration,
+  setTreeExpanded,
   spawnDelegatedWorker,
   spawnDelegatedWorkers,
   spawnReviewWorker,

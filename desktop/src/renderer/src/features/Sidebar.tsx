@@ -137,6 +137,7 @@ import {
   closeWorkerView,
   globalAttentionSummary,
   ProviderStack,
+  setTreeExpanded,
   SidebarTreeCollapsedCount,
   SidebarTreeLeading,
   SidebarWorkerTree,
@@ -858,13 +859,13 @@ function ProjectGroup({
             {hasItems ? (
               <>
                 {isOpen ? (
-                  <FolderOpen className="size-[15px] text-muted-foreground/75 group-focus-within:hidden group-hover:hidden" />
+                  <FolderOpen className="size-[15px] text-muted-foreground/75 group-has-focus-visible:hidden group-hover:hidden" />
                 ) : (
-                  <Folder className="size-[15px] text-muted-foreground/75 group-focus-within:hidden group-hover:hidden" />
+                  <Folder className="size-[15px] text-muted-foreground/75 group-has-focus-visible:hidden group-hover:hidden" />
                 )}
                 <ChevronDown
                   className={cn(
-                    'hidden size-[14px] text-muted-foreground group-focus-within:block group-hover:block',
+                    'hidden size-[14px] text-muted-foreground group-has-focus-visible:block group-hover:block',
                     folded && '-rotate-90',
                   )}
                 />
@@ -884,7 +885,7 @@ function ProjectGroup({
         </div>
         <div
           data-row-actions
-          className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100"
+          className="flex items-center opacity-0 transition-opacity group-has-focus-visible:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100"
         >
           <OrganizeMenu organize={organize} />
           <RowButton
@@ -1067,10 +1068,11 @@ function Row({
               <div
                 className={cn(
                   'flex shrink-0 items-center overflow-hidden transition-opacity',
-                  // Under the pointer, and while the keyboard is on the row (its actions are reached by Tab).
+                  // Under the pointer, and while the keyboard is on the row (its actions are reached by Tab):
+                  // not after a click in it, whose focus would keep them up once the pointer has left.
                   menuOpen
                     ? 'max-w-[200px] opacity-100'
-                    : 'max-w-0 opacity-0 group-focus-within:max-w-[200px] group-focus-within:opacity-100 group-hover:max-w-[200px] group-hover:opacity-100',
+                    : 'max-w-0 opacity-0 group-has-focus-visible:max-w-[200px] group-has-focus-visible:opacity-100 group-hover:max-w-[200px] group-hover:opacity-100',
                 )}
               >
                 {actions}
@@ -1091,7 +1093,7 @@ function Row({
             {!badge && collapsedBadge && (
               <span
                 className={cn(
-                  'flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
+                  'flex shrink-0 items-center overflow-hidden transition-opacity group-has-focus-visible:max-w-0 group-has-focus-visible:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
                   menuOpen ? 'max-w-0 opacity-0' : 'max-w-[44px]',
                 )}
               >
@@ -1101,7 +1103,7 @@ function Row({
             {!badge && status !== 'idle' && (
               <span
                 className={cn(
-                  'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
+                  'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-has-focus-visible:max-w-0 group-has-focus-visible:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
                   menuOpen ? 'max-w-0 opacity-0' : 'max-w-[19.5px]',
                 )}
               >
@@ -1211,7 +1213,8 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
   const agents = useApp((s) => s.agents)
   const display = useSettings((s) => s.orchestrationDisplay)
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
+  const userExpanded = useOrchestration((s) => s.treeExpanded[agent.id] ?? null)
+  const setUserExpanded = (expanded: boolean | null) => setTreeExpanded(agent.id, expanded)
   const workers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const activeTreeWorkers = useMemo(
     () =>
@@ -1298,10 +1301,13 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const agents = useApp((s) => s.agents)
   const colors = useApp((s) => s.labelColors)
   const display = useSettings((s) => s.orchestrationDisplay)
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
   const title = workspaceTitle(w, agents)
   // The row shows its newest conversation: its pin is that conversation's.
   const shown = workspaceShownAgent(w, agents)
+  const userExpanded = useOrchestration((s) => (shown ? (s.treeExpanded[shown.id] ?? null) : null))
+  const setUserExpanded = (expanded: boolean | null) => {
+    if (shown) setTreeExpanded(shown.id, expanded)
+  }
   const openWorker = useOrchestration((s) => (shown && s.openWorker?.parentId === shown.id ? s.openWorker : null))
   const isCurrentWorkspace = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
   const selected = isCurrentWorkspace && !openWorker

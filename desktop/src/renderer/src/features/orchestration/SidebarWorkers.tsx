@@ -63,8 +63,8 @@ export function SidebarTreeLeading({
       }}
       className="relative mr-2 flex shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
-      <span className="flex items-center group-focus-within:opacity-0 group-hover:opacity-0">{children}</span>
-      <span className="absolute top-1/2 left-[9px] hidden size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center text-muted-foreground group-focus-within:flex group-hover:flex">
+      <span className="flex items-center group-has-focus-visible:opacity-0 group-hover:opacity-0">{children}</span>
+      <span className="absolute top-1/2 left-[9px] hidden size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center text-muted-foreground group-has-focus-visible:flex group-hover:flex">
         <ChevronDown className={cn('size-3.5 transition-transform duration-150', !expanded && '-rotate-90')} />
       </span>
     </button>
@@ -408,7 +408,7 @@ function SidebarWorkerRow({
                 'flex shrink-0 items-center overflow-hidden transition-opacity',
                 menuOpen
                   ? 'max-w-[80px] opacity-100'
-                  : 'max-w-0 opacity-0 group-focus-within:max-w-[80px] group-focus-within:opacity-100 group-hover:max-w-[80px] group-hover:opacity-100',
+                  : 'max-w-0 opacity-0 group-has-focus-visible:max-w-[80px] group-has-focus-visible:opacity-100 group-hover:max-w-[80px] group-hover:opacity-100',
               )}
             >
               {canApply && (
@@ -442,7 +442,7 @@ function SidebarWorkerRow({
             {status !== 'idle' && (
               <span
                 className={cn(
-                  'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
+                  'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-has-focus-visible:max-w-0 group-has-focus-visible:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
                   menuOpen ? 'max-w-0 opacity-0' : 'max-w-[18px]',
                 )}
               >
