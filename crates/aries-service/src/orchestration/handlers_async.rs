@@ -790,23 +790,6 @@ pub(crate) async fn handle_async(
                         }
                     }
                 }
-                if isolation == "shared-rw" {
-                    let conflicting_writer = host.state.agents.values().any(|a| {
-                        a["archivedAt"].is_null()
-                            && matches!(a["status"].as_str(), Some("running" | "initializing"))
-                            && a["cwd"].as_str() == Some(parent_cwd.as_str())
-                            && a["parentAgentId"].as_str().is_some()
-                            && a.pointer("/lineage/isolation").and_then(Value::as_str)
-                                == Some("shared-rw")
-                    });
-                    if conflicting_writer {
-                        return Err(
-                            "Another shared-rw worker is already running in this folder; use isolated or readonly isolation"
-                                .into(),
-                        );
-                    }
-                }
-
                 let worker_id = id();
                 // Lazily initialize the shared collaboration board on cross-provider
                 // collaboration, agent-initiated delegation, or non-git `isolated-dir`.
@@ -1051,6 +1034,12 @@ pub(crate) async fn handle_async(
                         .unwrap_or_default();
                     Some(format!(
                         "You are running in an ISOLATED output directory (`{run_dir}`, your current working directory). Write all new or modified files, reports, notes, scripts, or data inside `{run_dir}`. The main workspace is readable (READ-ONLY) at `{parent_cwd}` — inspect files there freely, but do NOT modify files inside `{parent_cwd}`.{board_note}"
+                    ))
+                } else if isolation == "shared-rw" {
+                    // No writer lock: several shared workers (and the parent) may run in this
+                    // folder at once, like every other agent that works in a plain directory.
+                    Some(format!(
+                        "You are working directly in the shared workspace `{child_cwd}`. The parent conversation and other workers may be changing files here at the same time: touch only the files your task needs, and do not revert, reformat or delete changes you did not make."
                     ))
                 } else {
                     None
