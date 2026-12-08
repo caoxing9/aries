@@ -35,8 +35,11 @@ const SEEN: usize = 500;
 const KEPT: usize = 200;
 /// How long a probe or a reply script may take.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// A probe that failed this many times in a row is paused.
-const FAILURES: u64 = 5;
+/// The longest a failing probe waits for its next look. A probe fails
+/// mostly of the network (a proxy that dropped the connection, a
+/// timeout): it is not paused for it, it looks less often, its failure
+/// said on it, and goes back to its own cadence when it works again.
+const BACKOFF: Duration = Duration::from_secs(15 * 60);
 /// An automation's events at work at once, unless it says otherwise.
 const AT_ONCE: u64 = 2;
 /// How long an automation's own command may take.
@@ -1293,9 +1296,8 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
                     let failures = current["probeFailures"].as_u64().unwrap_or(0) + 1;
                     current["probeError"] = json!(error);
                     current["probeFailures"] = json!(failures);
-                    if failures >= FAILURES {
-                        current["status"] = json!("paused");
-                        current["nextRunAt"] = Value::Null;
+                    if let Some(later) = backoff(&current["nextRunAt"], failures, Utc::now()) {
+                        current["nextRunAt"] = json!(later);
                     }
                 }
                 Ok(list) => {
@@ -1389,6 +1391,21 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
             }
         }
     });
+}
+
+/// When a probe that has failed `failures` times in a row looks next:
+/// a minute after the first, twice as long after each next, no longer
+/// than `BACKOFF`, and never sooner than its cadence had it (`next`,
+/// none when it is not to look again by itself).
+fn backoff(next: &Value, failures: u64, now: DateTime<Utc>) -> Option<String> {
+    let next = DateTime::parse_from_rfc3339(next.as_str()?)
+        .ok()?
+        .with_timezone(&Utc);
+    let wait = Duration::from_secs(60)
+        .saturating_mul(1 << failures.saturating_sub(1).min(16))
+        .min(BACKOFF);
+    let later = now + chrono::Duration::from_std(wait).ok()?;
+    (later > next).then(|| later.to_rfc3339())
 }
 
 /// Automations kept before integrations and plugins were told apart
@@ -1995,9 +2012,32 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{adopt, events, fill, plugged, skills_note};
+    use super::{adopt, backoff, events, fill, plugged, skills_note};
+    use chrono::{DateTime, Utc};
     use serde_json::{Value, json};
     use std::fs;
+
+    #[test]
+    fn a_failing_probe_looks_later_each_time_up_to_a_quarter_hour() {
+        let now = DateTime::parse_from_rfc3339("2026-12-08T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let soon = json!("2026-12-08T10:00:10+00:00");
+        let at = |failures| {
+            let later = backoff(&soon, failures, now).unwrap();
+            DateTime::parse_from_rfc3339(&later)
+                .unwrap()
+                .signed_duration_since(now)
+                .num_seconds()
+        };
+        assert_eq!(
+            [1, 2, 3, 4, 5, 9, 99].map(at),
+            [60, 120, 240, 480, 900, 900, 900]
+        );
+        // Its cadence already later: it is kept; not to look by itself: none.
+        assert_eq!(backoff(&json!("2026-12-08T11:00:00+00:00"), 3, now), None);
+        assert_eq!(backoff(&Value::Null, 3, now), None);
+    }
 
     #[test]
     fn a_probe_s_lines_are_events_and_anything_else_is_said() {
