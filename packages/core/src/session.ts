@@ -35,6 +35,8 @@ export interface Timeline {
   endCursor?: Cursor
   loading: boolean
   loadingOlder: boolean
+  /** Rows kept from before (the last visit, the phone's cache) on screen while the latest ones are fetched. */
+  refreshing?: boolean
   error?: string
 }
 
@@ -284,7 +286,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       }
     }
     for (const agentId of Object.keys(get().timelines))
-      if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+      if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true, refreshing: true })
     if (peekCounts.size > 0) {
       client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
       for (const agentId of peekCounts.keys()) void fetchTimelineTail(agentId, { quiet: true })
@@ -459,8 +461,10 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
   }
 
-  async function fetchTimelineTail(agentId: string, { quiet = false } = {}): Promise<void> {
+  /** `refreshing`: a quiet fetch that says so, for a conversation opened (or reconnected to) with rows kept from before. */
+  async function fetchTimelineTail(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
+    else if (refreshing && get().timelines[agentId]) patchTimeline(agentId, () => ({ refreshing: true }))
     try {
       const [payload] = await Promise.all([
         client.request('fetch_agent_timeline_request', {
@@ -479,17 +483,18 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         startCursor: page.startCursor,
         endCursor: page.endCursor,
         loading: false,
+        refreshing: false,
       }))
       const agent = agentOf(payload.agent)
       if (agent) upsertAgent(agent)
     } catch (error) {
-      patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
+      patchTimeline(agentId, () => ({ loading: false, refreshing: false, error: (error as Error).message }))
     }
   }
 
-  async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
+  async function loadTimeline(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
     watched.add(agentId)
-    await fetchTimelineTail(agentId, { quiet })
+    await fetchTimelineTail(agentId, { quiet, refreshing })
   }
 
   /**
@@ -555,7 +560,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   /** A conversation opened: its timeline loaded (kept as it was while it comes), its attention cleared. */
   function openAgent(agentId: string): void {
     const agent = get().agents[agentId]
-    void loadTimeline(agentId, { quiet: !!get().timelines[agentId] })
+    const kept = !!get().timelines[agentId]
+    void loadTimeline(agentId, { quiet: kept, refreshing: kept })
     if (agent && (agent.requiresAttention || (agent.workspaceId && get().workspaces[agent.workspaceId]?.status)))
       clearAttention(agentId)
   }
