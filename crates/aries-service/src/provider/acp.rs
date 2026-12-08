@@ -106,7 +106,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
 
 /// Gemini CLI's folder: `GEMINI_CLI_HOME` (its `.gemini` inside) if the
 /// provider's settings or the host name one, else `~/.gemini`.
-fn folder(settings: &Value) -> Option<PathBuf> {
+pub(crate) fn folder(settings: &Value) -> Option<PathBuf> {
     let named = settings
         .pointer("/env/GEMINI_CLI_HOME")
         .and_then(Value::as_str)

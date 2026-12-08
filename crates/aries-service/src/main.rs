@@ -1,4 +1,5 @@
 mod account;
+mod agent_env;
 mod agent_usage;
 mod artifacts;
 mod claude_usage;
@@ -292,7 +293,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     let home = shared.borrow().home.clone();
                                     let reply = match vars::handle(home, &request).await {
                                         Ok(reply) => {
-                                            if matches!(request["type"].as_str(), Some("env/set" | "env/import" | "env/remove" | "env/settings")) {
+                                            if matches!(request["type"].as_str(), Some("env/set" | "env/import" | "env/agents/import" | "env/remove" | "env/settings")) {
                                                 shared.borrow_mut().restart_idle_sessions();
                                             }
                                             reply

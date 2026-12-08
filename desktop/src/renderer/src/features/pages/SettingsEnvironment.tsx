@@ -5,13 +5,14 @@
 // and variables, shown as they are. Agents are told the names, never the
 // values. Names are one set across both.
 
-import { Check, KeyRound, Pencil, Plus, Trash2, Variable } from 'lucide-react'
+import { Bot, Check, KeyRound, Pencil, Plus, Trash2, Variable } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge, Confirm, Empty, ErrorLine, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, failed } from '@/store/app'
+import { AgentEnvImport, type AgentSource, agentSources } from './AgentEnvImport'
 import { accountHint, accountLabel, nameProblem, type OpAccount } from './onePassword'
 import { OnePasswordPicker } from './OnePasswordPicker'
 import { SBlock, SCard, Seg, Select, SRow, SSection } from './settingsKit'
@@ -335,6 +336,18 @@ function OnePasswordAccountCard({
   )
 }
 
+/** Under an empty list: what an agent's own settings give, to bring over. */
+function ImportOffer({ label, count, onClick }: { label: string; count: number; onClick: () => void }) {
+  return (
+    <span className="mt-3 flex justify-center">
+      <Button size="sm" variant="secondary" onClick={onClick}>
+        <Bot />
+        {tf('Import from {} ({})', label, count)}
+      </Button>
+    </span>
+  )
+}
+
 export function EnvironmentSection() {
   const [state, setState] = useState<EnvState | null>(null)
   const [error, setError] = useState<string>()
@@ -342,6 +355,9 @@ export function EnvironmentSection() {
   const [editing, setEditing] = useState<EnvVar | 'new' | null>(null)
   const [removing, setRemoving] = useState<EnvVar | null>(null)
   const [importing, setImporting] = useState(false)
+  const [fromAgents, setFromAgents] = useState(false)
+  // What the agents' own settings give that is not set here yet: offered to bring over.
+  const [agents, setAgents] = useState<AgentSource[]>([])
   const [pickerClosed, setPickerClosed] = useState(0)
   const { accounts, selected } = useOpAccounts(state?.onePasswordAccount, pickerClosed)
   const load = (): void => {
@@ -350,7 +366,13 @@ export function EnvironmentSection() {
       .then(setState)
       .catch((e: Error) => setError(e.message))
   }
+  const loadAgents = (): void => {
+    agentSources()
+      .then(setAgents)
+      .catch(() => setAgents([]))
+  }
   useEffect(load, [])
+  useEffect(loadAgents, [])
   const saved = (next: EnvState): void => {
     setState(next)
     setEditing(null)
@@ -376,6 +398,11 @@ export function EnvironmentSection() {
     </span>
   )
   const secrets = kind === 'secrets'
+  // Found in an agent's settings and not set here: the first agent's, to name it.
+  const unset = agents
+    .map((a) => ({ a, n: a.vars.filter((v) => !v.set && !v.refused && !taken.includes(v.name)).length }))
+    .filter(({ n }) => n > 0)
+  const offer = unset[0]
   // Which account a reference is read from, once there are two to tell apart.
   const readFrom = (v: EnvVar): string | undefined => {
     if (v.source !== '1password' || !accounts || accounts.length < 2) return undefined
@@ -406,10 +433,12 @@ export function EnvironmentSection() {
                   {t(
                     'Add the tokens and keys your skills and scripts read, typed here or from 1Password, once for every agent',
                   )}
+                  {offer && <ImportOffer label={offer.a.label} count={offer.n} onClick={() => setFromAgents(true)} />}
                 </Empty>
               ) : (
                 <Empty icon={<Variable />} title={t('No variables yet')}>
                   {t('Add the settings that are not secret, such as an address or a region, once for every agent')}
+                  {offer && <ImportOffer label={offer.a.label} count={offer.n} onClick={() => setFromAgents(true)} />}
                 </Empty>
               )}
             </div>
@@ -449,6 +478,12 @@ export function EnvironmentSection() {
                     {t('Add from 1Password')}
                   </Button>
                 )}
+                {agents.length > 0 && (
+                  <Button size="sm" variant="secondary" onClick={() => setFromAgents(true)}>
+                    <Bot />
+                    {t('Import from an agent')}
+                  </Button>
+                )}
               </div>
             </SBlock>
           )}
@@ -483,6 +518,14 @@ export function EnvironmentSection() {
         }}
         mode="import"
         taken={taken}
+      />
+      <AgentEnvImport
+        open={fromAgents}
+        onOpenChange={setFromAgents}
+        onImported={() => {
+          load()
+          loadAgents()
+        }}
       />
       <Confirm
         open={removing !== null}

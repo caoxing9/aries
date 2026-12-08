@@ -260,7 +260,7 @@ const SEARCH_ITEMS: SearchItem[] = [
     id: 'env-vars',
     tab: 'environment',
     label: 'Secrets and variables',
-    keywords: 'env environment variables secrets keys token api 1password op 环境变量 密钥 令牌',
+    keywords: 'env environment variables secrets keys token api 1password op import claude codex gemini 环境变量 密钥 令牌 导入',
   },
   {
     id: 'env-1password-account',
