@@ -28,9 +28,17 @@ interface Terminals {
   /** A terminal being opened, by workspace directory. */
   creating: Record<string, boolean>
   errors: Record<string, string | undefined>
+  /** The keyboard asked for (⌘J, ⌃`): the terminal shown next takes it, even from the composer. */
+  focusAsked: boolean
 }
 
-export const useTerminals = create<Terminals>(() => ({ lists: {}, active: {}, creating: {}, errors: {} }))
+export const useTerminals = create<Terminals>(() => ({
+  lists: {},
+  active: {},
+  creating: {},
+  errors: {},
+  focusAsked: false,
+}))
 
 const set = useTerminals.setState
 const get = useTerminals.getState
@@ -116,6 +124,11 @@ export function killTerminal(cwd: string, id: string): void {
     (get().lists[cwd] ?? []).filter((t) => t.id !== id).map((t) => ({ id: t.id, title: t.title })),
   )
   client.request('kill_terminal_request', { terminalId: id }).catch(() => {})
+}
+
+/** The terminal shown next takes the keyboard (or, `false`, no longer will). */
+export function askTerminalFocus(asked = true): void {
+  set({ focusAsked: asked })
 }
 
 export function showTerminal(cwd: string, id: string): void {
