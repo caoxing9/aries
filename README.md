@@ -235,11 +235,9 @@ release has:
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `ASC_ISSUER_ID`, `ASC_KEY_ID`,
 `ASC_KEY_P8`; the key makes the provisioning profiles), it also builds the phone app's (`dev.aries.app`) signed `.ipa`
-([`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)) and uploads it to TestFlight, then hands the build to
-the internal testers itself, with TestFlight's email and notification off
-([`mobile/scripts/asc-testflight.mjs`](mobile/scripts/asc-testflight.mjs)): keep "automatic distribution" off for the
-internal group in App Store Connect, or TestFlight announces each build before that. Android's APK is built by hand:
-Actions → Android → Run workflow.
+([`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)) and uploads it to TestFlight, whose internal group
+has "automatic distribution" on and hands each build to its testers. Android's APK is built by hand: Actions → Android →
+Run workflow.
 
 [CI](.github/workflows/ci.yml) runs on every push and pull request: the Mac app's type check, unit and end-to-end tests,
 the phone app's type check and bundle, the shared packages' tests, and the Rust tests.
