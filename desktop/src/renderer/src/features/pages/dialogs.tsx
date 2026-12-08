@@ -193,6 +193,8 @@ function UpdateDialog() {
   useEffect(() => {
     void window.aries.updates.state().then(setState)
     void window.aries.appInfo().then((a) => setCurrent(a.version))
+    // A release newer than the downloaded one, looked for now: once fetched, this shows it instead.
+    void window.aries.updates.check()
     return window.aries.updates.onState(setState)
   }, [])
   const version = state && 'version' in state ? state.version : ''

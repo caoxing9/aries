@@ -43,7 +43,18 @@ export function onUpdateState(listener: (state: UpdateState) => void): () => voi
   return () => listeners.delete(listener)
 }
 
+/** Restarting into the downloaded update: what fails now is said. */
+let installing = false
+
 function setState(next: UpdateState): void {
+  // A downloaded update stays offered while a newer one is looked for and
+  // fetched: only that newer one, ready, takes its place.
+  if (
+    state.status === 'ready' &&
+    !installing &&
+    !(next.status === 'ready' && compareVersions(next.version, state.version) > 0)
+  )
+    return
   state = next
   sendToAll('updates:state', state)
   for (const listener of listeners) listener(state)
@@ -148,9 +159,9 @@ let replacing = false
  * downloaded and checked. False when it has none, for the old feed to be
  * looked at as before.
  */
-async function checkNewId(): Promise<boolean> {
+async function checkNewId(current: string): Promise<boolean> {
   setState({ status: 'checking' })
-  const newer = await findNewer(app.getVersion())
+  const newer = await findNewer(current)
   if (!newer) return false
   setState({ status: 'downloading', version: newer.version, percent: 0 })
   fresh = await download(newer.version, newer.zip, (percent) => {
@@ -171,13 +182,29 @@ function replaceWithNewId(reopen: boolean): void {
 
 let checking: Promise<void> | null = null
 
-/** Looks for an update; one found starts downloading. */
+/**
+ * Looks for an update; one found starts downloading. With one already
+ * downloaded it goes on looking, for a release newer still: that one is
+ * fetched and offered instead (a restart then lands on the newest).
+ */
 export function checkForUpdates(): Promise<void> {
-  if (state.status === 'unsupported' || state.status === 'ready' || state.status === 'downloading')
-    return Promise.resolve()
+  if (state.status === 'unsupported' || state.status === 'downloading' || installing) return Promise.resolve()
   checking ??= (async () => {
-    if ((await oldId) && (await checkNewId())) return
-    await autoUpdater.checkForUpdates()
+    const ready = state.status === 'ready' ? state.version : null
+    if ((await oldId) && (await checkNewId(ready ?? app.getVersion()))) return
+    if (!ready) {
+      await autoUpdater.checkForUpdates()
+      return
+    }
+    // Only a newer one is fetched: the same one again would be handed to Squirrel anew every look.
+    autoUpdater.autoDownload = false
+    try {
+      const result = await autoUpdater.checkForUpdates()
+      if (result?.isUpdateAvailable && compareVersions(result.updateInfo.version, ready) > 0)
+        await autoUpdater.downloadUpdate()
+    } finally {
+      autoUpdater.autoDownload = true
+    }
   })()
     .catch((error: Error) => setState({ status: 'error', message: error.message }))
     .finally(() => {
@@ -188,6 +215,7 @@ export function checkForUpdates(): Promise<void> {
 
 export function installUpdate(): void {
   if (state.status !== 'ready') return
+  installing = true
   if (fresh) {
     replaceWithNewId(true)
     setImmediate(() => app.quit())
@@ -285,6 +313,8 @@ export function setUpUpdates(): void {
   autoUpdater.on('error', (error) => {
     // A failed download goes back to looking later; what failed is said.
     setState({ status: 'error', message: error?.message ?? String(error) })
+    // A restart that failed: Retry looks again.
+    installing = false
   })
 
   const signed =

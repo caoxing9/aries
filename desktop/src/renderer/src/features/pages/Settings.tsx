@@ -10,6 +10,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  CircleArrowUp,
   Copy,
   Eye,
   FolderOpen,
@@ -61,6 +62,7 @@ import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
+import { openUpdate } from './dialogStore'
 import { setSidebarWidth, SIDEBAR_MAX, SIDEBAR_MIN, useLayout } from '@/store/layout'
 import {
   ACCENTS,
@@ -1141,6 +1143,8 @@ function Updates() {
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
   const [checked, setChecked] = useState<string | null>(null)
+  // A check asked for here: the update it finds opens its dialog once downloaded.
+  const asked = useRef(false)
   useEffect(() => {
     const u = window.aries?.updates
     if (!u) return
@@ -1152,6 +1156,8 @@ function Updates() {
         if (before?.status === 'checking' && next.status === 'error') setChecked(next.message)
         return next
       })
+      if (next.status === 'ready' && asked.current) openUpdate()
+      if (next.status !== 'checking' && next.status !== 'downloading') asked.current = false
     })
   }, [])
   // Only where the app can update itself (signed, not run from the disk image).
@@ -1162,7 +1168,7 @@ function Updates() {
     : state.status === 'downloading'
       ? tf('Downloading {}…', state.version)
       : state.status === 'ready'
-        ? tf('Version {} is available: the sidebar offers it', state.version)
+        ? tf('Version {} is ready to install', state.version)
         : state.status === 'error'
           ? tf('The update failed: {}', state.message)
           : checked === 'ok'
@@ -1180,15 +1186,25 @@ function Updates() {
     <SSection title={t('Updates')}>
       <SCard>
         <SRow title={tf('Aries {}', version)} hint={hint}>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={checking || state.status !== 'idle'}
-            onClick={() => void window.aries.updates.check()}
-          >
-            <RotateCw />
-            {t('Check for updates')}
-          </Button>
+          {state.status === 'ready' ? (
+            <Button size="sm" onClick={openUpdate}>
+              <CircleArrowUp />
+              {tf('Update to {}', state.version)}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={checking || state.status === 'downloading'}
+              onClick={() => {
+                asked.current = true
+                void window.aries.updates.check()
+              }}
+            >
+              <RotateCw />
+              {t('Check for updates')}
+            </Button>
+          )}
         </SRow>
         <SRow title={t('Check automatically')} hint={t('How often Aries looks for a newer version by itself')}>
           <Seg<UpdateEvery>
