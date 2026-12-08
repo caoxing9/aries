@@ -23,6 +23,7 @@ mod state;
 mod terminal;
 mod timeline;
 mod transfer;
+mod vars;
 mod worktree_gc;
 
 use futures_util::{SinkExt, StreamExt};
@@ -278,6 +279,24 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     let reply = speech::handle(home, &request).await.unwrap_or_else(|error| {
                                         envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
                                     });
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
+                            // The variables every agent gets: a check may wait on a 1Password unlock.
+                            kind if kind.starts_with("env/") => {
+                                let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let home = shared.borrow().home.clone();
+                                    let reply = match vars::handle(home, &request).await {
+                                        Ok(reply) => {
+                                            if matches!(request["type"].as_str(), Some("env/set" | "env/import" | "env/remove" | "env/settings")) {
+                                                shared.borrow_mut().restart_idle_sessions();
+                                            }
+                                            reply
+                                        }
+                                        Err(error) => envelope("rpc_error", json!({"requestId":request["requestId"],"error":error})),
+                                    };
                                     let _ = done.send(Done::Reply(reply));
                                 });
                                 continue;

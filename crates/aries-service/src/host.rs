@@ -242,6 +242,26 @@ pub fn watch_checkouts(shared: &Shared) {
     }
 }
 
+impl Host {
+    /// A session has its provider's settings and the user's variables as
+    /// they were when it started; those with nothing underway start again
+    /// (going on with their conversation) with these at their next turn.
+    pub fn restart_idle_sessions(&mut self) {
+        let agents = &self.state.agents;
+        let busy: HashSet<String> = self
+            .sessions
+            .keys()
+            .filter(|agent| {
+                agents
+                    .get(*agent)
+                    .is_some_and(|record| record["status"] == "running")
+            })
+            .cloned()
+            .collect();
+        self.sessions.retain(|agent, _| busy.contains(agent));
+    }
+}
+
 pub fn envelope(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
 }
@@ -1645,7 +1665,20 @@ fn session(
     if !host.state.agents.contains_key(agent_id) {
         return Err("Unknown agent".into());
     }
-    let env = crate::orchestration::environment(host, agent_id);
+    // The user's own variables first: what Aries sets for the agent goes
+    // over them (none share a name; `vars` refuses Aries's).
+    let (mut env, references) = crate::vars::for_agents(&host.home);
+    let var_names: Vec<String> = env
+        .iter()
+        .map(|(name, _)| name.clone())
+        .chain(references.iter().map(|(name, _, _)| name.clone()))
+        .collect();
+    for (key, value) in crate::orchestration::environment(host, agent_id) {
+        match env.iter_mut().find(|(name, _)| *name == key) {
+            Some(entry) => entry.1 = value,
+            None => env.push((key, value)),
+        }
+    }
     let agent = host.state.agents.get(agent_id).ok_or("Unknown agent")?;
     let provider = text(agent, "provider")?;
     let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
@@ -1686,6 +1719,9 @@ fn session(
     let worker_instructions = field("workerInstructions");
     let base_prompt =
         provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
+    let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
+    let vars_hint = crate::vars::hint(&names);
+    let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
     let append_system_prompt =
         provider::join_instructions(base_prompt.as_deref(), worker_instructions.as_deref());
     let session_id = agent
@@ -1747,6 +1783,7 @@ fn session(
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let (commands, task) = provider::start(
         start,
+        references,
         Box::new(move |event| handle_event(&shared, &agent, generation, event)),
     );
     host.sessions.insert(
@@ -2950,20 +2987,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         "set_daemon_config_request" => {
             let config = crate::config::update(&host.home, &request["config"])
                 .map_err(|error| error.to_string())?;
-            // A session has its provider's settings as they were when it
-            // started; those with nothing underway start again with these.
-            let agents = &host.state.agents;
-            let busy: HashSet<String> = host
-                .sessions
-                .keys()
-                .filter(|agent| {
-                    agents
-                        .get(*agent)
-                        .is_some_and(|record| record["status"] == "running")
-                })
-                .cloned()
-                .collect();
-            host.sessions.retain(|agent, _| busy.contains(agent));
+            host.restart_idle_sessions();
             host.publish("providers_snapshot_update", provider::snapshot(&config));
             if request["config"].get("archivedWorktreeCleanup").is_some()
                 || request["config"]

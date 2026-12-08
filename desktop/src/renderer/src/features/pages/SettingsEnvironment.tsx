@@ -1,0 +1,504 @@
+// Settings › Environment: what every agent gets, whatever its provider
+// (the service's `vars.rs`), kept apart as GitHub keeps them: secrets,
+// typed here or a 1Password reference (`op://vault/item/field`) the service
+// reads when an agent starts, never sent back here, only said to be set;
+// and variables, shown as they are. Agents are told the names, never the
+// values. Names are one set across both.
+
+import { Check, KeyRound, Pencil, Plus, Trash2, Variable } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Badge, Confirm, Empty, ErrorLine, Spinner } from '@/components/blocks'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { t, tf } from '@/i18n'
+import { client, failed } from '@/store/app'
+import { accountHint, accountLabel, nameProblem, type OpAccount } from './onePassword'
+import { OnePasswordPicker } from './OnePasswordPicker'
+import { SBlock, SCard, Seg, Select, SRow, SSection } from './settingsKit'
+
+export interface EnvVar {
+  name: string
+  secret: boolean
+  source: 'value' | '1password'
+  /** Null for a secret typed here: the service never says it. */
+  value: string | null
+  set: boolean
+  /** The 1Password account a reference was picked from; none, the default. */
+  account?: string | null
+}
+
+interface EnvState {
+  vars: EnvVar[]
+  onePasswordAccount: string | null
+}
+
+type Kind = 'secrets' | 'variables'
+
+const isReference = (value: string): boolean => value.startsWith('op://')
+
+/** A 1Password reference is a secret, whatever it was saved as. */
+export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password' ? 'secrets' : 'variables')
+
+const stateOf = (payload: Record<string, unknown>): EnvState => ({
+  vars: Array.isArray(payload.vars) ? (payload.vars as unknown as EnvVar[]) : [],
+  onePasswordAccount: typeof payload.onePasswordAccount === 'string' ? payload.onePasswordAccount : null,
+})
+
+async function ask(type: string, body: Record<string, unknown> = {}): Promise<EnvState> {
+  return stateOf(await client.request(type, body, 60_000))
+}
+
+function describe(v: EnvVar): string {
+  if (v.source === '1password') return v.value ?? ''
+  if (v.secret) return v.set ? '••••••••' : t('Not set')
+  return v.value ?? ''
+}
+
+const EMPTY_FIELD = 'This field is empty in 1Password'
+
+function VarRow({
+  v,
+  from,
+  onEdit,
+  onRemove,
+}: {
+  v: EnvVar
+  /** The 1Password account it is read from, when there are several to tell apart. */
+  from?: string
+  onEdit: () => void
+  onRemove: () => void
+}) {
+  const [check, setCheck] = useState<'checking' | { ok: boolean; error?: string } | null>(null)
+  const runCheck = (): void => {
+    setCheck('checking')
+    client
+      .request('env/check', { name: v.name }, 60_000)
+      .then((p) => setCheck({ ok: p.ok === true, error: typeof p.error === 'string' ? p.error : undefined }))
+      .catch((error: Error) => setCheck({ ok: false, error: error.message }))
+  }
+  const hint =
+    check && check !== 'checking' ? (
+      check.ok ? (
+        <span className="text-success">{t('Read from 1Password')}</span>
+      ) : (
+        <span className="text-destructive">
+          {check.error === EMPTY_FIELD
+            ? from
+              ? tf('This field is empty in {}: pick it again from the account it is in', from)
+              : t(EMPTY_FIELD)
+            : (check.error ?? t('Could not be read'))}
+        </span>
+      )
+    ) : (
+      <span className="text-[11.5px] break-all">
+        {from && <span>{from} · </span>}
+        <span className="font-mono">{describe(v)}</span>
+      </span>
+    )
+  return (
+    <SRow
+      title={
+        <span className="flex items-center gap-2">
+          <span className="font-mono text-[13px]">{v.name}</span>
+          {v.source === '1password' && <Badge tone="primary">1Password</Badge>}
+        </span>
+      }
+      hint={hint}
+    >
+      {v.source === '1password' && (
+        <Button size="sm" variant="ghost" onClick={runCheck} disabled={check === 'checking'}>
+          {check === 'checking' ? <Spinner className="size-3.5" /> : <Check />}
+          {t('Check')}
+        </Button>
+      )}
+      <Button size="icon" variant="ghost" className="size-7" aria-label={t('Edit')} onClick={onEdit}>
+        <Pencil className="size-3.5" />
+      </Button>
+      <Button size="icon" variant="ghost" className="size-7" aria-label={t('Remove')} onClick={onRemove}>
+        <Trash2 className="size-3.5" />
+      </Button>
+    </SRow>
+  )
+}
+
+/** The form to add a secret or a variable, or to change `editing`. */
+function VarForm({
+  kind,
+  editing,
+  taken,
+  onSaved,
+  onCancel,
+}: {
+  kind: Kind
+  editing: EnvVar | null
+  taken: string[]
+  onSaved: (state: EnvState) => void
+  onCancel: () => void
+}) {
+  const secret = kind === 'secrets'
+  const [name, setName] = useState(editing?.name ?? '')
+  // A secret typed here is not sent back: left empty, it stays as it is.
+  const keepsSecret = !!editing && editing.secret && editing.source === 'value'
+  const [value, setValue] = useState(keepsSecret ? '' : (editing?.value ?? ''))
+  // Picked from 1Password: the account it was in, read from there.
+  const [account, setAccount] = useState<string | null>(editing?.account ?? null)
+  const [saving, setSaving] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const trimmed = name.trim()
+  const reference = isReference(value.trim())
+  const nameIssue =
+    nameProblem(trimmed) ??
+    (trimmed !== editing?.name && taken.includes(trimmed) ? tf('{} is already set', trimmed) : undefined)
+  const problem =
+    nameIssue ?? (!secret && reference ? t('A 1Password reference is a secret: add it under Secrets') : undefined)
+  const missingValue = !value && !keepsSecret
+  const save = (): void => {
+    if (problem || missingValue) return
+    setSaving(true)
+    const body: Record<string, unknown> = { name: trimmed, secret }
+    if (editing && editing.name !== trimmed) body.previous = editing.name
+    if (value) body.value = reference ? value.trim() : value
+    if (value) body.account = reference ? account : null
+    ask('env/set', body)
+      .then(onSaved)
+      .catch(failed(secret ? t('Could not save the secret') : t('Could not save the variable')))
+      .finally(() => setSaving(false))
+  }
+  return (
+    <SBlock>
+      <div
+        className={
+          secret
+            ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] gap-2'
+            : 'grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2'
+        }
+      >
+        <Input
+          autoFocus={!editing}
+          value={name}
+          onChange={(e) => setName(e.target.value.toUpperCase())}
+          placeholder={secret ? 'SIGNOZ_API_KEY' : 'SIGNOZ_URL'}
+          className="font-mono"
+          spellCheck={false}
+          aria-label={t('Name')}
+        />
+        <Input
+          autoFocus={!!editing}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value)
+            // Typed by hand: read from the default account.
+            setAccount(e.target.value === editing?.value ? (editing.account ?? null) : null)
+          }}
+          type={secret && !reference ? 'password' : 'text'}
+          placeholder={keepsSecret ? t('Unchanged') : secret ? t('Value, or op://vault/item/field') : t('Value')}
+          className="font-mono"
+          spellCheck={false}
+          autoComplete="off"
+          aria-label={t('Value')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save()
+          }}
+        />
+        {secret && (
+          <Button size="sm" variant="secondary" className="h-9" onClick={() => setPicking(true)}>
+            <KeyRound />
+            {t('Pick…')}
+          </Button>
+        )}
+      </div>
+      {secret && (
+        <OnePasswordPicker
+          open={picking}
+          onOpenChange={setPicking}
+          mode="pick"
+          taken={taken}
+          onPicked={(picked) => {
+            setValue(picked.reference)
+            setAccount(picked.account)
+            if (!name.trim()) setName(picked.name)
+          }}
+        />
+      )}
+      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+        <span className="flex-1">
+          {!secret
+            ? t('Shown here as it is')
+            : reference
+              ? t('Read from 1Password when an agent starts; you may be asked to unlock it once')
+              : keepsSecret
+                ? t('Leave the value empty to keep it')
+                : t('Kept on this Mac and never shown again, here or on your phone')}
+        </span>
+        {(trimmed || !nameIssue) && problem && <span className="text-destructive">{problem}</span>}
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          {t('Cancel')}
+        </Button>
+        <Button size="sm" onClick={save} disabled={saving || !!problem || missingValue}>
+          {saving && <Spinner className="size-3.5" />}
+          {t('Save')}
+        </Button>
+      </div>
+    </SBlock>
+  )
+}
+
+/**
+ * The 1Password accounts op is signed in to, as far as op says without an
+ * unlock, with the names 1Password told the picker when it was unlocked
+ * there (the service keeps them); and the default one.
+ */
+function useOpAccounts(account: string | null | undefined, refresh: number) {
+  const [accounts, setAccounts] = useState<OpAccount[] | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  useEffect(() => {
+    if (account === undefined) return
+    client
+      .request('env/op/accounts', {}, 30_000)
+      .then((p) => {
+        setAccounts((p.accounts as unknown as OpAccount[]) ?? [])
+        setSelected(typeof p.selected === 'string' ? p.selected : null)
+      })
+      .catch(() => setAccounts((known) => known ?? []))
+  }, [account, refresh])
+  return { accounts, selected }
+}
+
+/** The default 1Password account: references typed by hand are read from it, and the picker opens on it. */
+function OnePasswordAccountCard({
+  account,
+  accounts,
+  selected,
+  onSaved,
+}: {
+  account: string | null
+  accounts: OpAccount[] | null
+  selected: string | null
+  onSaved: (s: EnvState) => void
+}) {
+  const [text, setText] = useState(account ?? '')
+  useEffect(() => setText(account ?? ''), [account])
+  const save = (id: string): void =>
+    void ask('env/settings', { onePasswordAccount: id })
+      .then(onSaved)
+      .catch(failed(t('Could not save the setting')))
+  const current = accounts?.find((a) => a.id === selected)
+  return (
+    <SCard>
+      <SRow
+        id="env-1password-account"
+        title={t('Default 1Password account')}
+        hint={t(
+          'For references typed by hand. One picked from 1Password is read from the account it was picked in, whatever this is.',
+        )}
+      >
+        {accounts && accounts.length > 0 ? (
+          <Select
+            label={current ? accountLabel(current) : selected ? selected : t('Default')}
+            ariaLabel={t('Default 1Password account')}
+            groups={[
+              {
+                items: [
+                  { id: '', label: t('Default'), checked: !selected, onSelect: () => save('') },
+                  ...accounts.map((a) => ({
+                    id: a.id,
+                    label: accountLabel(a),
+                    hint: accountHint(a),
+                    checked: a.id === selected,
+                    onSelect: () => save(a.id),
+                  })),
+                ],
+              },
+            ]}
+          />
+        ) : (
+          <>
+            <Input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="my.1password.com"
+              className="w-[220px]"
+              spellCheck={false}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={text.trim() === (account ?? '')}
+              onClick={() => save(text.trim())}
+            >
+              {t('Save')}
+            </Button>
+          </>
+        )}
+      </SRow>
+    </SCard>
+  )
+}
+
+export function EnvironmentSection() {
+  const [state, setState] = useState<EnvState | null>(null)
+  const [error, setError] = useState<string>()
+  const [kind, setKind] = useState<Kind>('secrets')
+  const [editing, setEditing] = useState<EnvVar | 'new' | null>(null)
+  const [removing, setRemoving] = useState<EnvVar | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [pickerClosed, setPickerClosed] = useState(0)
+  const { accounts, selected } = useOpAccounts(state?.onePasswordAccount, pickerClosed)
+  const load = (): void => {
+    setError(undefined)
+    ask('env/list')
+      .then(setState)
+      .catch((e: Error) => setError(e.message))
+  }
+  useEffect(load, [])
+  const saved = (next: EnvState): void => {
+    setState(next)
+    setEditing(null)
+    // The picker may have learned an account's name.
+    setPickerClosed((n) => n + 1)
+  }
+  if (error) return <ErrorLine message={error} onRetry={load} />
+  if (!state)
+    return (
+      <SCard>
+        <div className="flex p-4">
+          <Spinner />
+        </div>
+      </SCard>
+    )
+  const taken = state.vars.map((v) => v.name)
+  const shown = state.vars.filter((v) => kindOf(v) === kind)
+  const count = (k: Kind): number => state.vars.filter((v) => kindOf(v) === k).length
+  const tab = (k: Kind, label: string) => (
+    <span className="flex items-center gap-1.5">
+      {label}
+      <span className="text-[11px] tabular-nums opacity-60">{count(k)}</span>
+    </span>
+  )
+  const secrets = kind === 'secrets'
+  // Which account a reference is read from, once there are two to tell apart.
+  const readFrom = (v: EnvVar): string | undefined => {
+    if (v.source !== '1password' || !accounts || accounts.length < 2) return undefined
+    const id = v.account ?? selected
+    const known = accounts.find((a) => a.id === id)
+    return known ? accountLabel(known) : (id ?? t('Default account'))
+  }
+  return (
+    <>
+      <SSection title={t('Secrets and variables')}>
+        <Seg<Kind>
+          value={kind}
+          label={t('Secrets and variables')}
+          options={[
+            { id: 'secrets', label: tab('secrets', t('Secrets')) },
+            { id: 'variables', label: tab('variables', t('Variables')) },
+          ]}
+          onChange={(k) => {
+            setKind(k)
+            setEditing(null)
+          }}
+        />
+        <SCard id="setting-env-vars">
+          {shown.length === 0 && editing === null ? (
+            <div className="p-4">
+              {secrets ? (
+                <Empty icon={<KeyRound />} title={t('No secrets yet')}>
+                  {t(
+                    'Add the tokens and keys your skills and scripts read, typed here or from 1Password, once for every agent',
+                  )}
+                </Empty>
+              ) : (
+                <Empty icon={<Variable />} title={t('No variables yet')}>
+                  {t('Add the settings that are not secret, such as an address or a region, once for every agent')}
+                </Empty>
+              )}
+            </div>
+          ) : null}
+          {shown.map((v) =>
+            editing !== 'new' && editing?.name === v.name ? (
+              <VarForm
+                key={v.name}
+                kind={kind}
+                editing={v}
+                taken={taken}
+                onSaved={saved}
+                onCancel={() => setEditing(null)}
+              />
+            ) : (
+              <VarRow
+                key={`${v.name}\n${v.value ?? ''}`}
+                v={v}
+                from={readFrom(v)}
+                onEdit={() => setEditing(v)}
+                onRemove={() => setRemoving(v)}
+              />
+            ),
+          )}
+          {editing === 'new' ? (
+            <VarForm kind={kind} editing={null} taken={taken} onSaved={saved} onCancel={() => setEditing(null)} />
+          ) : (
+            <SBlock>
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setEditing('new')}>
+                  <Plus />
+                  {secrets ? t('New secret') : t('New variable')}
+                </Button>
+                {secrets && (
+                  <Button size="sm" variant="secondary" onClick={() => setImporting(true)}>
+                    <KeyRound />
+                    {t('Add from 1Password')}
+                  </Button>
+                )}
+              </div>
+            </SBlock>
+          )}
+        </SCard>
+        <p className="px-1 text-[12px] leading-snug text-muted-foreground">
+          {secrets
+            ? t(
+                'Secrets are kept on this Mac, or in 1Password, and never shown again. Every agent, Claude, Codex, Gemini and the rest, has them set and is told their names, never their values. A change reaches a conversation at its next message.',
+              )
+            : t(
+                'Variables are shown as they are, for what is not secret. Every agent, Claude, Codex, Gemini and the rest, has them set. A change reaches a conversation at its next message.',
+              )}
+        </p>
+      </SSection>
+      <SSection title="1Password">
+        <OnePasswordAccountCard
+          account={state.onePasswordAccount}
+          accounts={accounts}
+          selected={selected}
+          onSaved={setState}
+        />
+      </SSection>
+      <OnePasswordPicker
+        open={importing}
+        onOpenChange={(open) => {
+          setImporting(open)
+          // The account may have been chosen there.
+          if (!open) {
+            load()
+            setPickerClosed((n) => n + 1)
+          }
+        }}
+        mode="import"
+        taken={taken}
+      />
+      <Confirm
+        open={removing !== null}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title={tf('Remove {}?', removing?.name ?? '')}
+        about={t('Conversations will not have it from their next message.')}
+        confirm={t('Remove')}
+        onConfirm={() => {
+          const name = removing?.name
+          setRemoving(null)
+          if (name)
+            void ask('env/remove', { name })
+              .then(setState)
+              .catch(failed(t('Could not remove it')))
+        }}
+      />
+    </>
+  )
+}

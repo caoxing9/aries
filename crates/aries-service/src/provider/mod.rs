@@ -497,20 +497,39 @@ pub type Emit = Box<dyn FnMut(Event)>;
 /// Starts the agent's session on this thread's `LocalSet`; it ends when
 /// the sender is dropped or the returned task handle is aborted, and its
 /// process with it.
+///
+/// First the 1Password `references` (name, reference, account) are read into its
+/// environment: what is said meanwhile waits in its inbox. One that
+/// cannot be read is left out.
 pub fn start(
-    start: Start,
+    mut start: Start,
+    references: crate::vars::References,
     emit: Emit,
 ) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
     let (commands, inbox) = mpsc::unbounded_channel();
-    let task = if start.family == "codex" {
-        tokio::task::spawn_local(codex::run(start, inbox, emit))
-    } else if matches!(start.family, "gemini" | "grok") {
-        tokio::task::spawn_local(acp::run(start, inbox, emit))
-    } else if start.family == "antigravity" {
-        tokio::task::spawn_local(antigravity::run(start, inbox, emit))
-    } else {
-        tokio::task::spawn_local(claude::run(start, inbox, emit))
-    };
+    let task = tokio::task::spawn_local(async move {
+        if !references.is_empty() {
+            let (values, failed) = crate::vars::resolve(&references).await;
+            for (name, why) in failed {
+                eprintln!("Environment variable {name} not set from 1Password: {why}");
+            }
+            for (name, value) in values {
+                match start.env.iter_mut().find(|(key, _)| *key == name) {
+                    Some(entry) => entry.1 = value,
+                    None => start.env.push((name, value)),
+                }
+            }
+        }
+        if start.family == "codex" {
+            codex::run(start, inbox, emit).await
+        } else if matches!(start.family, "gemini" | "grok") {
+            acp::run(start, inbox, emit).await
+        } else if start.family == "antigravity" {
+            antigravity::run(start, inbox, emit).await
+        } else {
+            claude::run(start, inbox, emit).await
+        }
+    });
     (commands, task)
 }
 

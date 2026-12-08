@@ -245,6 +245,81 @@ done
     );
 }
 
+#[tokio::test]
+async fn every_agent_gets_the_user_s_variables_a_secret_never_told_to_a_client() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "claude",
+        r#"#!/bin/sh
+printf '%s|%s|%s\n' "${PLAIN:-}" "${TOKEN:-}" "${FROM_OP:-}" >> seen
+printf '%s\n' "$*" >> args
+while IFS= read -r line; do
+    case "$line" in *'"type":"user"'*) echo '{"type":"result","is_error":false}' ;; esac
+done
+"#,
+    );
+    // 1Password's CLI, as far as a read goes.
+    install(
+        service.0.path(),
+        "op",
+        r#"#!/bin/sh
+for a; do last=$a; done
+case "$last" in op://Teable/SigNoz/credential) printf 'from-1password' ;; *) exit 1 ;; esac
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    for (name, value, secret) in [
+        ("PLAIN", "hello", false),
+        ("TOKEN", "s3cr3t", true),
+        ("FROM_OP", "op://Teable/SigNoz/credential", true),
+    ] {
+        let set = ask(
+            &mut socket,
+            json!({"type":"env/set","name":name,"value":value,"secret":secret}),
+        )
+        .await;
+        assert_eq!(set["type"], "env/set/response", "{set}");
+    }
+    let refused = ask(
+        &mut socket,
+        json!({"type":"env/set","name":"ANTHROPIC_API_KEY","value":"x"}),
+    )
+    .await;
+    assert_eq!(refused["type"], "rpc_error");
+    let listed = ask(&mut socket, json!({"type":"env/list"})).await;
+    assert!(!listed.to_string().contains("s3cr3t"), "{listed}");
+    assert!(!listed.to_string().contains("from-1password"), "{listed}");
+    let check = ask(&mut socket, json!({"type":"env/check","name":"FROM_OP"})).await;
+    assert_eq!(check["payload"]["ok"], true, "{check}");
+    assert!(!check.to_string().contains("from-1password"));
+    // Nor is it in what any client may read of the config.
+    let config = ask(&mut socket, json!({"type":"get_daemon_config_request"})).await;
+    assert!(!config.to_string().contains("s3cr3t"));
+
+    let response = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"claude"},"initialPrompt":"hi"}}),
+    )
+    .await;
+    assert_eq!(response["type"], "workspace.create.response");
+    finished(&mut socket).await;
+    assert_eq!(
+        fs::read_to_string(service.0.path().join("seen")).unwrap(),
+        "hello|s3cr3t|from-1password\n"
+    );
+    // Told their names, never their values.
+    let args = fs::read_to_string(service.0.path().join("args")).unwrap();
+    assert!(args.contains("PLAIN, TOKEN, FROM_OP"), "{args}");
+    assert!(
+        !args.contains("s3cr3t") && !args.contains("from-1password"),
+        "{args}"
+    );
+}
+
 /// A `claude` that writes a reply as it goes, asks before running a
 /// command, and runs it or not by the answer.
 const ASKING_CLAUDE: &str = r#"#!/bin/sh
