@@ -2152,8 +2152,8 @@ async fn shared_workers_run_side_by_side_in_the_same_folder() {
     .await;
     assert_eq!(long_now["payload"]["agent"]["status"], "running");
 
-    // Both were told they share the folder with other writers.
-    let log = fs::read_to_string(&codex_log).unwrap_or_default();
+    // Both were told they share the folder with other writers (it goes with `thread/start`).
+    let log = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap_or_default();
     assert_eq!(log.matches("shared workspace").count(), 2, "{log}");
 }
 
