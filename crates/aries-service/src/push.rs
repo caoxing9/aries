@@ -263,7 +263,7 @@ impl Pusher {
     fn send(&self, notes: &[Note]) {
         let Some(tx) = &self.tx else { return };
         for wants in &self.file.devices {
-            let wanted: Vec<Note> = notes.iter().filter(|n| wants.events.wants(n.kind)).cloned().collect();
+            let wanted: Vec<Note> = notes.iter().filter(|n| wants.events.hears(n)).cloned().collect();
             if let Some(push) = aries_push::notes_push(&self.file.id, &wanted, wants) {
                 let _ = tx.send(push);
             }
@@ -367,7 +367,8 @@ pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: Str
         })
         .unwrap_or_default()
         .to_owned();
-    Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule })
+    let worker = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
+    Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule, worker })
 }
 
 /// What the Live Activity shows of `state` at `now` (Unix seconds): the
@@ -510,7 +511,8 @@ pub fn asked_words(request: &Value) -> (Kind, String) {
 ///   failure so their parent notifies once after coalesced synthesis (or
 ///   immediately if its circuit breaker trips).
 /// - Non-notifying workers (`lineage.notifyParent == false`, e.g. Review or
-///   "pause for my review") notify for user inspection on completion/failure.
+///   "pause for my review") notify for user inspection on failure, and on
+///   completion only the devices that turned subtasks on (`Events::hears`).
 pub fn quiet(record: &Value, kind: Kind) -> bool {
     if matches!(kind, Kind::Permission | Kind::Question) {
         return false;
@@ -532,7 +534,7 @@ mod tests {
     use super::*;
 
     fn note(agent: &str, kind: Kind) -> Note {
-        Note { kind, agent: agent.into(), title: "t".into(), project: "p".into(), detail: String::new(), permission: None, schedule: None }
+        Note { kind, agent: agent.into(), title: "t".into(), project: "p".into(), detail: String::new(), permission: None, schedule: None, worker: false }
     }
 
     fn pusher() -> (Pusher, mpsc::UnboundedReceiver<Value>) {
@@ -595,6 +597,26 @@ mod tests {
         p.file.devices.clear();
         p.note(note("a", Kind::Permission));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_subtask_s_finished_turn_is_pushed_only_to_a_device_that_turned_it_on() {
+        let (mut p, mut rx) = pusher();
+        let done = || Note { worker: true, ..note("w", Kind::Finished) };
+        p.note(done());
+        p.waiting[0].0 = Instant::now();
+        p.tick();
+        assert!(rx.try_recv().is_err(), "off by default");
+        // What it fails with is told all the same.
+        p.note(Note { worker: true, ..note("w", Kind::Failed) });
+        p.waiting[0].0 = Instant::now();
+        p.tick();
+        assert!(rx.try_recv().is_ok());
+        p.file.devices[0].events.workers = true;
+        p.note(done());
+        p.waiting[0].0 = Instant::now();
+        p.tick();
+        assert_eq!(rx.try_recv().unwrap()["category"], "FINISHED");
     }
 
     #[test]

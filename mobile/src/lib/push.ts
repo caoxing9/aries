@@ -48,14 +48,14 @@ export interface PushPrefs {
   on: boolean
   hide: boolean
   live: boolean
-  events: { finished: boolean; permission: boolean; attention: boolean; usage: boolean }
+  events: { finished: boolean; permission: boolean; attention: boolean; usage: boolean; workers: boolean }
 }
 
 let prefs: () => PushPrefs = () => ({
   on: true,
   hide: false,
   live: true,
-  events: { finished: true, permission: true, attention: true, usage: true },
+  events: { finished: true, permission: true, attention: true, usage: true, workers: false },
 })
 /** Where the preferences come from (the settings store); registration is sent again when they change. */
 export function setPushPrefs(get: () => PushPrefs): void {

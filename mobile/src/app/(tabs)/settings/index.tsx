@@ -262,6 +262,13 @@ function NotificationsSection() {
         disabled={off}
       />
       <SwitchRow
+        title={t('Subtask finished')}
+        hint={t('A subtask that waits for your review finished its turn')}
+        value={push.events.finished && push.events.workers}
+        onChange={(on) => setPushEvent('workers', on)}
+        disabled={off || !push.events.finished}
+      />
+      <SwitchRow
         title={t('Approvals')}
         hint={t('An agent waits for your approval: answer it from the notification')}
         value={push.events.permission}

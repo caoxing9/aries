@@ -1,7 +1,7 @@
 use super::*;
 
 fn note(kind: Kind, detail: &str) -> Note {
-    Note { kind, agent: "a1".into(), title: "修登录页".into(), project: "aries".into(), detail: detail.into(), permission: None, schedule: None }
+    Note { kind, agent: "a1".into(), title: "修登录页".into(), project: "aries".into(), detail: detail.into(), permission: None, schedule: None, worker: false }
 }
 
 fn wants(lang: &str) -> Wants {
@@ -180,6 +180,24 @@ fn a_device_hears_only_what_it_turned_on() {
     // An older app names none: all.
     assert_eq!(Events::from_json(None), Events::default());
     assert!(Events::default().wants(Kind::Finished));
+}
+
+#[test]
+fn a_subtask_s_finished_turn_is_told_only_to_a_device_that_asks() {
+    let done = Note { worker: true, ..note(Kind::Finished, "ok") };
+    // Not by default, nor to an older app that names no events.
+    assert!(!Events::default().hears(&done));
+    assert!(!Events::from_json(Some(&json!({ "finished": true }))).hears(&done));
+    assert!(Events::default().hears(&note(Kind::Finished, "ok")));
+    // What it asks or fails with is told as any other's.
+    for kind in [Kind::Permission, Kind::Question, Kind::Failed] {
+        assert!(Events::default().hears(&Note { worker: true, ..note(kind, "x") }));
+    }
+    let on = Events::from_json(Some(&json!({ "workers": true })));
+    assert!(on.hears(&done));
+    assert_eq!(on.to_json()["workers"], true);
+    // With turns' ends off, a subtask's is off too.
+    assert!(!Events::from_json(Some(&json!({ "finished": false, "workers": true }))).hears(&done));
 }
 
 #[test]

@@ -14,15 +14,23 @@ export interface Events {
   permission: boolean
   attention: boolean
   usage: boolean
+  /** A subtask's finished turn: only when the device asks for it. */
+  workers: boolean
 }
 
-/** What a device wants to hear of; one that names none (an older app) hears of all. */
+/** What a device wants to hear of; one that names none (an older app) hears of all but a subtask's finished turn. */
 export function eventsFrom(v: unknown): Events {
   const on = (k: string) => {
     const x = isObject(v) ? v[k] : undefined
     return typeof x === 'boolean' ? x : true
   }
-  return { finished: on('finished'), permission: on('permission'), attention: on('attention'), usage: on('usage') }
+  return {
+    finished: on('finished'),
+    permission: on('permission'),
+    attention: on('attention'),
+    usage: on('usage'),
+    workers: isObject(v) && v.workers === true,
+  }
 }
 
 /** A phone's Live Activity tokens (hex): what starts one by push, and the one of this computer showing now. */
@@ -88,6 +96,7 @@ const wantsJson = (w: Wants) => ({
     permission: w.events.permission,
     attention: w.events.attention,
     usage: w.events.usage,
+    workers: w.events.workers,
   },
   activity: { start: w.activity.start, live: w.activity.live },
 })
