@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""feishu.py 对着一个假的飞书跑：python3 test_feishu.py
+"""feishu.py 对着一个假的 lark-cli 跑：python3 test_feishu.py
 
-核对的是脚本发出的请求，不是飞书本身。
+核对的是脚本交给 lark-cli 的命令，不是飞书本身。
 """
 
 import json
@@ -9,129 +9,288 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
-import time
+import textwrap
 import unittest
-import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SCOPES = "im:message im:message.send_as_user contact:user:search"
+
+# 假的 lark-cli：状态在 $FAKE_STATE 里（建没建应用、谁登录了、有哪些权限），
+# 每次调用记一行到 $FAKE_LOG（命令行和 stdin）。
+FAKE = textwrap.dedent(
+    r'''
+    #!%s
+    import json, os, sys
+    args = sys.argv[1:]
+    data = sys.stdin.read() if "-" in args else ""
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps({"program": sys.argv[0], "args": args, "stdin": data}, ensure_ascii=False) + "\n")
+    path = os.environ["FAKE_STATE"]
+    state = json.load(open(path)) if os.path.exists(path) else {}
+    def save():
+        json.dump(state, open(path, "w"))
+    def fail(error, code=1):
+        sys.stderr.write(json.dumps({"ok": False, "identity": "user", "error": error}) + "\n")
+        sys.exit(code)
+    def ok(data):
+        print(json.dumps({"ok": True, "identity": "user", "data": data}, ensure_ascii=False))
+    def flag(name):
+        return args[args.index(name) + 1]
+    user = state.get("user")
+    if args == ["--version"]:
+        print("lark-cli version 9.9.9")
+    elif args[:2] == ["auth", "status"]:
+        if not state.get("configured"):
+            fail({"type": "config", "message": "not configured"}, 2)
+        identity = {"status": "ready", "available": True, "openId": user["open_id"], "userName": user["name"],
+                    "scope": user["scope"]} if user else {"status": "missing", "available": False}
+        print(json.dumps({"appId": "cli_auto", "brand": "feishu", "identities": {"bot": {"available": True}, "user": identity}}))
+    elif args[:2] == ["config", "init"]:
+        if os.environ.get("FAKE_HANG"):
+            sys.stderr.write("  https://open.feishu.cn/page/cli?code=slow\n")
+            sys.stderr.flush()
+            import time; time.sleep(30)
+        sys.stderr.write("扫码或打开链接创建应用：\n  https://open.feishu.cn/page/cli?code=new-app\n等待中…\n")
+        state["configured"] = True
+        save()
+        print(json.dumps({"appId": "cli_auto", "appSecret": "****", "brand": flag("--brand")}))
+    elif args[:2] == ["auth", "login"]:
+        sys.stderr.write("[lark-cli] see https://example.com/docs\n")
+        print(json.dumps({"event": "device_authorization", "verification_uri_complete": "https://accounts.feishu.cn/device?code=u1"}))
+        sys.stdout.flush()
+        if os.environ.get("FAKE_DENY"):
+            print(json.dumps({"event": "authorization_failed", "error": "用户拒绝了授权"}))
+            sys.exit(3)
+        state["user"] = {"open_id": "ou_me", "name": "阿达", "scope": flag("--scope")}
+        save()
+    elif args[:3] == ["api", "POST", "/open-apis/im/v1/messages"]:
+        if not user:
+            fail({"type": "authentication", "subtype": "token_missing", "message": "need login"})
+        body = json.loads(data)
+        if body["receive_id"] == "nobody@x.com":
+            fail({"type": "api", "code": 230001, "message": "invalid receive_id"})
+        ok({"message_id": "om_new"})
+    elif args[:2] == ["contact", "+search-user"]:
+        query = flag("--query")
+        if query == "未授权":
+            fail({"type": "authorization", "subtype": "missing_scope", "code": 99991679, "message": "scope",
+                  "missing_scopes": ["contact:user:search"]})
+        people = [{"localized_name": "吴诺 Uno", "open_id": "ou_uno"}, {"localized_name": "外人", "open_id": ""}] if query == "uno" else []
+        ok({"users": people, "has_more": False})
+    else:
+        fail({"type": "validation", "message": "unknown command %%s" %% args})
+    '''
+    % sys.executable
+).lstrip()
 
 
-class Feishu(BaseHTTPRequestHandler):
-    calls = []
-
-    def log_message(self, *_):
-        pass
-
-    def answer(self, body):
-        data = json.dumps(body).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        url = urllib.parse.urlparse(self.path)
-        query = urllib.parse.parse_qs(url.query)
-        Feishu.calls.append((url.path, query, None, self.headers.get("Authorization")))
-        if url.path == "/open-apis/search/v1/user" and self.headers.get("Authorization") == "Bearer access-2":
-            if query.get("query") == ["未授权"]:
-                return self.answer({"code": 99991679, "msg": "Unauthorized"})
-            people = [{"name": "吴诺 Uno", "open_id": "ou_uno"}, {"name": "外人"}] if query.get("query") == ["uno"] else []
-            return self.answer({"code": 0, "data": {"users": people, "has_more": False}})
-        return self.answer({"code": 404, "msg": "no such route"})
-
-    def do_POST(self):
-        url = urllib.parse.urlparse(self.path)
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        Feishu.calls.append((url.path, urllib.parse.parse_qs(url.query), body, self.headers.get("Authorization")))
-        if url.path == "/open-apis/authen/v2/oauth/token":
-            ok = body.get("client_id") == "cli_app" and body.get("client_secret") == "s3cret" and body.get("refresh_token") == "refresh-1"
-            if not ok:
-                return self.answer({"error": "invalid_grant"})
-            return self.answer({"access_token": "access-2", "expires_in": 7200, "refresh_token": "refresh-2"})
-        if self.headers.get("Authorization") != "Bearer access-2":
-            return self.answer({"code": 99991663, "msg": "token invalid"})
-        if url.path == "/open-apis/im/v1/messages":
-            if body.get("receive_id") == "nobody@x.com":
-                return self.answer({"code": 230001, "msg": "invalid receive_id"})
-            return self.answer({"code": 0, "data": {"message_id": "om_new"}})
-        return self.answer({"code": 404, "msg": "no such route"})
+def executable(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as file:
+        file.write(text)
+    os.chmod(path, 0o755)
 
 
 class Plugin(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Feishu)
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-
     def setUp(self):
-        Feishu.calls = []
-        self.data = tempfile.mkdtemp()
-        self.env = dict(os.environ, ARIES_PLUGIN_DATA=self.data, FEISHU_OPEN_BASE="http://127.0.0.1:%d" % self.server.server_port,
-                        ARIES_PARAM_APP_ID="cli_app", ARIES_PARAM_APP_SECRET="s3cret")
+        self.work = tempfile.mkdtemp()
+        self.bin = os.path.join(self.work, "bin")
+        os.makedirs(self.bin)
+        self.log = os.path.join(self.work, "log")
+        self.opened = os.path.join(self.work, "opened")
+        self.state = os.path.join(self.work, "state.json")
+        executable(os.path.join(self.work, "open"), '#!/bin/sh\nprintf "%%s\\n" "$1" >>"%s"\n' % self.opened)
+        self.env = dict(os.environ, ARIES_FEISHU_PATH=self.bin, ARIES_PLUGIN_DATA=os.path.join(self.work, "data"), FAKE_LOG=self.log, FAKE_STATE=self.state,
+                        FEISHU_OPEN=os.path.join(self.work, "open"), PATH="/usr/bin:/bin")
+        self.env.pop("FEISHU_LARK_CLI", None)
 
-    def sign_in(self, expires_in=7200):
-        user = {"access_token": "access-2" if expires_in > 300 else "access-1", "refresh_token": "refresh-1",
-                "expires_at": time.time() + expires_in, "name": "阿达", "open_id": "ou_me"}
-        with open(os.path.join(self.data, "user.json"), "w") as file:
-            json.dump(user, file)
+    def with_cli(self):
+        executable(os.path.join(self.bin, "lark-cli"), FAKE)
 
-    def run_plugin(self, *args):
-        result = subprocess.run([sys.executable, os.path.join(HERE, "feishu.py"), *args], env=self.env, capture_output=True, text=True, timeout=30)
+    def with_release(self, tamper=False, version="9.9.9"):
+        """一份假的发布：npm 登记处说最新是 9.9.9，镜像不通，GitHub 上有包和校验文件。"""
+        import hashlib, io, platform, tarfile
+        machine = {"arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower(), "amd64")
+        name = "lark-cli-%s-%s-%s.tar.gz" % (version, "darwin" if sys.platform == "darwin" else "linux", machine)
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
+            for member, text in (("README.md", "hi"), ("lark-cli", FAKE)):
+                data = text.encode("utf-8")
+                info = tarfile.TarInfo(member)
+                info.size, info.mode = len(data), 0o755
+                bundle.addfile(info, io.BytesIO(data))
+        archive = buffer.getvalue()
+        github = os.path.join(self.work, "github", "v" + version)
+        os.makedirs(github)
+        with open(os.path.join(github, name), "wb") as file:
+            file.write(archive + (b"x" if tamper else b""))
+        with open(os.path.join(github, "checksums.txt"), "w") as file:
+            file.write("%s  %s\n%s  other.tar.gz\n" % (hashlib.sha256(archive).hexdigest(), name, "0" * 64))
+        latest = os.path.join(self.work, "latest.json")
+        with open(latest, "w") as file:
+            json.dump({"name": "@larksuite/cli", "version": version}, file)
+        self.env["FEISHU_CLI_LATEST"] = "file://%s/nowhere.json file://%s" % (self.work, latest)
+        self.env["FEISHU_CLI_RELEASES"] = "file://%s/mirror file://%s/github" % (self.work, self.work)
+
+    def sign_in(self, scope=SCOPES):
+        with open(self.state, "w") as file:
+            json.dump({"configured": True, "user": {"open_id": "ou_me", "name": "阿达", "scope": scope}}, file)
+
+    def run_plugin(self, *args, **env):
+        result = subprocess.run([sys.executable, os.path.join(HERE, "feishu.py"), *args], env=dict(self.env, **env),
+                                capture_output=True, text=True, timeout=30)
         return result.returncode, result.stdout, result.stderr
 
+    def calls(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as file:
+            return [json.loads(line) for line in file]
+
+    def opened_links(self):
+        if not os.path.exists(self.opened):
+            return []
+        with open(self.opened) as file:
+            return file.read().split()
+
     def test_status_says_who_or_fails(self):
+        code, _, err = self.run_plugin("status")
+        self.assertEqual(code, 1)
+        self.assertIn("lark-cli", err)
+        self.with_cli()
         self.assertEqual(self.run_plugin("status")[0], 1)
         self.sign_in()
         self.assertEqual(self.run_plugin("status")[:2], (0, "已授权：阿达\n"))
+        # 终端里登录过、但没给发消息的权限：算没设置好，要重新授权。
+        self.sign_in(scope="calendar:calendar:read")
+        code, _, err = self.run_plugin("status")
+        self.assertEqual(code, 1)
+        self.assertIn("im:message.send_as_user", err)
+
+    def test_login_installs_creates_the_app_and_signs_in(self):
+        # 新用户：没有 lark-cli、没有 Node，也没建过应用。
+        self.with_release()
+        code, out, err = self.run_plugin("login")
+        self.assertEqual(code, 0, err)
+        self.assertIn("装好了飞书 CLI 9.9.9", out)
+        self.assertTrue(out.endswith("已授权：阿达\n"), out)
+        # 装进了集成自己的目录，之后的命令都用它。
+        own = os.path.join(self.work, "data", "bin", "lark-cli")
+        self.assertTrue(os.access(own, os.X_OK))
+        calls = self.calls()
+        # 装之前先用临时文件跑一次 --version，确认在这台电脑上跑得起来。
+        self.assertEqual((calls[0]["program"], calls[0]["args"]), (own + ".tmp", ["--version"]))
+        self.assertTrue(all(call["program"] == own for call in calls[1:]))
+        # 两次都把 lark-cli 给的链接在浏览器里打开了，别的链接不开。
+        self.assertEqual(self.opened_links(), ["https://open.feishu.cn/page/cli?code=new-app", "https://accounts.feishu.cn/device?code=u1"])
+        commands = [call["args"] for call in calls]
+        self.assertIn(["config", "init", "--new", "--brand", "feishu", "--lang", "zh"], commands)
+        self.assertIn(["auth", "login", "--scope", SCOPES, "--json"], commands)
+        self.assertEqual(self.run_plugin("status")[:2], (0, "已授权：阿达\n"))
+        # 再点一次：不再下载。
+        code, out, _ = self.run_plugin("login")
+        self.assertEqual(code, 0)
+        self.assertNotIn("下载", out)
+
+    def test_login_keeps_nothing_that_does_not_check_out(self):
+        self.with_release(tamper=True)
+        code, _, err = self.run_plugin("login")
+        self.assertEqual(code, 1)
+        self.assertIn("校验值对不上", err)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "data", "bin", "lark-cli")))
+        # 哪儿都下载不到：说清是哪里不通，一行。
+        self.env["FEISHU_CLI_LATEST"] = "file://%s/nowhere.json" % self.work
+        code, _, err = self.run_plugin("login")
+        self.assertEqual((code, len(err.strip().splitlines())), (1, 1))
+        self.assertIn("下载不了飞书 CLI 的版本号", err)
+
+    def test_login_gives_up_in_time_and_says_to_click_again(self):
+        self.with_cli()
+        code, _, err = self.run_plugin("login", FAKE_HANG="1", FEISHU_SETUP_SECONDS="2")
+        self.assertEqual(code, 1)
+        self.assertIn("再点一次", err)
+
+    def test_login_npm_installed_cli_runs_without_node(self):
+        # npm 装的：bin/lark-cli 链到包里要 node 的 scripts/run.js，真正的程序在包里的 bin/。
+        package = os.path.join(self.work, "lib", "node_modules", "@larksuite", "cli")
+        executable(os.path.join(package, "scripts", "run.js"), "#!/bin/sh\necho needs node >&2\nexit 7\n")
+        executable(os.path.join(package, "bin", "lark-cli"), FAKE)
+        os.symlink(os.path.join(package, "scripts", "run.js"), os.path.join(self.bin, "lark-cli"))
+        code, out, err = self.run_plugin("login")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(all(os.path.realpath(call["program"]) == os.path.realpath(os.path.join(package, "bin", "lark-cli")) for call in self.calls()))
+
+    def test_login_reuses_the_app_lark_cli_already_has(self):
+        self.with_cli()
+        self.sign_in(scope="calendar:calendar:read")
+        code, out, err = self.run_plugin("login")
+        self.assertEqual((code, out.splitlines()[-1]), (0, "已授权：阿达"), err)
+        self.assertFalse(any(call["args"][:2] == ["config", "init"] for call in self.calls()))
+        self.assertEqual(self.opened_links(), ["https://accounts.feishu.cn/device?code=u1"])
+
+    def test_login_says_why_it_did_not_finish(self):
+        self.with_cli()
+        code, _, err = self.run_plugin("login", FAKE_DENY="1")
+        self.assertEqual(code, 1)
+        self.assertIn("用户拒绝了授权", err)
 
     def test_send_goes_out_as_me_to_an_email(self):
-        # 令牌快过期：先换新的再发。
-        self.sign_in(expires_in=60)
+        self.with_cli()
+        self.sign_in()
         code, out, err = self.run_plugin("send", "--email", "ada@x.com", "--text", "🤖 已评论\nhttps://github.com/acme/app/pull/12")
         self.assertEqual((code, out), (0, "已发送\n"), err)
-        path, query, body, token = Feishu.calls[-1]
-        self.assertEqual((path, query, token), ("/open-apis/im/v1/messages", {"receive_id_type": ["email"]}, "Bearer access-2"))
-        self.assertEqual(body["receive_id"], "ada@x.com")
-        self.assertEqual(body["msg_type"], "text")
+        call = self.calls()[-1]
+        self.assertEqual(call["args"][:5], ["api", "POST", "/open-apis/im/v1/messages", "--as", "user"])
+        self.assertEqual(json.loads(call["args"][call["args"].index("--params") + 1]), {"receive_id_type": "email"})
+        body = json.loads(call["stdin"])
+        self.assertEqual((body["receive_id"], body["msg_type"]), ("ada@x.com", "text"))
         self.assertEqual(json.loads(body["content"]), {"text": "🤖 已评论\nhttps://github.com/acme/app/pull/12"})
 
-    def test_send_to_a_chat_or_an_open_id(self):
+    def test_send_to_a_chat_an_open_id_or_me(self):
+        self.with_cli()
         self.sign_in()
+
+        def sent():
+            call = self.calls()[-1]
+            return json.loads(call["args"][call["args"].index("--params") + 1])["receive_id_type"], json.loads(call["stdin"])["receive_id"]
+
         self.assertEqual(self.run_plugin("send", "--chat", "oc_1", "--text", "hi")[0], 0)
-        self.assertEqual(Feishu.calls[-1][1], {"receive_id_type": ["chat_id"]})
+        self.assertEqual(sent(), ("chat_id", "oc_1"))
         self.assertEqual(self.run_plugin("send", "--open-id", "ou_2", "--text", "hi")[0], 0)
-        self.assertEqual(Feishu.calls[-1][1], {"receive_id_type": ["open_id"]})
+        self.assertEqual(sent(), ("open_id", "ou_2"))
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi")[0], 0)
+        self.assertEqual(sent(), ("open_id", "ou_me"))
 
     def test_send_says_why_it_failed(self):
+        self.with_cli()
         self.sign_in()
         code, out, err = self.run_plugin("send", "--email", "nobody@x.com", "--text", "hi")
         self.assertEqual((code, out), (1, ""))
+        # github-pr-watch 认这两样来判断「飞书不认这个人」。
+        self.assertIn("230001", err)
         self.assertIn("invalid receive_id", err)
         self.assertEqual(self.run_plugin("send", "--text", "hi")[0], 1)
         self.assertEqual(self.run_plugin("send", "--email", "a@x.com")[0], 1)
+        os.remove(self.state)
+        code, _, err = self.run_plugin("send", "--open-id", "ou_2", "--text", "hi")
+        self.assertEqual(code, 1)
+        self.assertIn("授权", err)
 
     def test_find_lists_who_is_called_that(self):
+        self.with_cli()
         self.sign_in()
         code, out, err = self.run_plugin("find", "uno")
         self.assertEqual((code, json.loads(out)), (0, {"name": "吴诺 Uno", "open_id": "ou_uno"}), err)
-        self.assertEqual(Feishu.calls[-1][:2], ("/open-apis/search/v1/user", {"query": ["uno"], "page_size": ["10"]}))
+        self.assertEqual(self.calls()[-1]["args"], ["contact", "+search-user", "--query", "uno", "--as", "user", "--format", "json"])
         # 没有这个人：不算失败，什么也不列。
         code, out, err = self.run_plugin("find", "nobody")
         self.assertEqual((code, out), (0, ""))
         self.assertIn("没有找到", err)
-        # 权限还没开通：说清要做什么。
+        # 权限还没给：说清要做什么。
         code, out, err = self.run_plugin("find", "未授权")
         self.assertEqual(code, 1)
         self.assertIn("contact:user:search", err)
+        self.assertIn("重新", err)
         self.assertEqual(self.run_plugin("find")[0], 1)
 
 

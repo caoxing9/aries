@@ -179,7 +179,7 @@ async function setUp(id: string): Promise<void> {
     return { busy: { ...s.busy, [id]: true }, setupFailed: rest }
   })
   try {
-    take(await client.request('plugin/setup', { pluginId: id }, 340_000))
+    take(await client.request('plugin/setup', { pluginId: id }, 910_000))
   } catch (error) {
     usePlugins.setState((s) => ({ setupFailed: { ...s.setupFailed, [id]: (error as Error).message } }))
   } finally {
