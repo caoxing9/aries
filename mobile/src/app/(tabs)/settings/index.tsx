@@ -27,6 +27,7 @@ import {
   setSounds,
   setTextSize,
   setToolDisplay,
+  setTurnDuration,
   useSettings,
 } from '@/features/settings/store'
 import { promptName } from '@/components/NamePrompt'
@@ -170,6 +171,7 @@ function TextSection() {
 
 function SendingSection() {
   const tools = useSettings((s) => s.toolDisplay)
+  const turnDuration = useSettings((s) => s.turnDuration)
   const behavior = useSettings((s) => s.sendBehavior)
   const sounds = useSettings((s) => s.sounds)
   return (
@@ -182,6 +184,19 @@ function SendingSection() {
         choices={[
           { id: 'quiet', label: t('Quiet') },
           { id: 'stream', label: t('Full') },
+        ]}
+      />
+      <ChoiceRow
+        title={t('Turn duration')}
+        hint={t("Where a turn's duration and trace appear")}
+        value={turnDuration}
+        onChange={setTurnDuration}
+        choices={[
+          { id: 'bottom-left', label: t('Bottom left') },
+          { id: 'bottom-right', label: t('Bottom right') },
+          { id: 'top-left', label: t('Top left') },
+          { id: 'top-right', label: t('Top right') },
+          { id: 'off', label: t('Hidden') },
         ]}
       />
       <ChoiceRow

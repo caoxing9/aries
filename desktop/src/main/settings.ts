@@ -17,7 +17,7 @@ import { serviceHome } from './service'
 // It is the look's source: Settings writes what it changes there, and an
 // edit made there by hand is sent to the page as soon as it is saved.
 
-const SETTINGS_KEYS = [
+export const SETTINGS_KEYS = [
   'appearance',
   'colorTheme',
   'accentColor',
@@ -43,6 +43,7 @@ const SETTINGS_KEYS = [
   'bubbleRadius',
   'tableZebra',
   'timestamps',
+  'turnDuration',
   'radius',
   'composerShape',
   'vibrancy',
@@ -61,14 +62,14 @@ const readText = (path: string): string | null => {
   }
 }
 
-function readSettingsFile(): Record<string, unknown> {
+export function readSettingsFile(): Record<string, unknown> {
   const v = readJson(settingsFile())
   const out: Record<string, unknown> = {}
   if (v && typeof v === 'object') for (const k of SETTINGS_KEYS) if (k in v) out[k] = (v as Record<string, unknown>)[k]
   return out
 }
 
-function writeSettingsFile(patch: unknown): void {
+export function writeSettingsFile(patch: unknown): void {
   if (!patch || typeof patch !== 'object') return
   const now = readJson(settingsFile())
   const next: Record<string, unknown> = now && typeof now === 'object' ? { ...(now as Record<string, unknown>) } : {}

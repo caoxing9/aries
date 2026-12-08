@@ -257,18 +257,9 @@ function TreeConnector({
   )
 }
 
-/** Subscribes to live timeline activity ONLY while the tooltip is open, avoiding per-token row re-renders. */
-function WorkerTooltipBody({
-  worker,
-  label,
-  activeRun,
-  elapsed,
-}: {
-  worker: Agent
-  label: string
-  activeRun: boolean
-  elapsed: string
-}) {
+/** Subscribes to live timeline activity and elapsed clock ONLY while the tooltip is open. */
+function WorkerTooltipBody({ worker, label, activeRun }: { worker: Agent; label: string; activeRun: boolean }) {
+  const elapsed = useElapsed(activeRun, worker.lastUserMessageAt || worker.createdAt)
   const activity = useApp((s) => workerActivitySummary(worker, s.timelines[worker.id]?.items))
   return (
     <div className="flex flex-col gap-0.5">
@@ -307,7 +298,6 @@ function SidebarWorkerRow({
   const interrupted = outcome === 'interrupted'
   const failed = outcome === 'failed'
   const status = rowStatus(w)
-  const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
   const lineage = w.lineage
   const diff = lineage?.diffStat
   const label = lineage?.label || conversationTitle(w)
@@ -397,22 +387,18 @@ function SidebarWorkerRow({
                   >
                     {label}
                   </span>
-                  {activeRun && elapsed ? (
-                    <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground">
-                      {elapsed}
-                    </span>
-                  ) : canApply && diff ? (
+                  {!activeRun && canApply && diff ? (
                     <span className="shrink-0 font-mono text-[10.5px] leading-none tabular-nums">
                       <span className="text-success/85">+{diff.additions}</span>
                       {diff.deletions > 0 && <span className="ml-0.5 text-destructive/80">−{diff.deletions}</span>}
                     </span>
-                  ) : lineage?.appliedAt ? (
+                  ) : !activeRun && lineage?.appliedAt ? (
                     <span className="shrink-0 text-[10.5px] text-success/80">✓</span>
                   ) : null}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
-                <WorkerTooltipBody worker={w} label={label} activeRun={activeRun} elapsed={elapsed} />
+                <WorkerTooltipBody worker={w} label={label} activeRun={activeRun} />
               </TooltipContent>
             </Tooltip>
 

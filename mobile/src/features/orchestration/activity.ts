@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, tf } from '@aries/core/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
+import { formatElapsedMs } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { useActive } from '@/lib/app'
 
@@ -59,17 +60,8 @@ export function subscribeTick(cb: () => void): () => void {
   }
 }
 
-/** Formats elapsed milliseconds compactly: `4s`, `42s`, `1m 12s`. */
-export function formatElapsed(ms: number): string {
-  const secs = Math.max(0, Math.floor(ms / 1000))
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  const rem = secs % 60
-  if (mins < 60) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`
-  const hrs = Math.floor(mins / 60)
-  const remM = mins % 60
-  return remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`
-}
+/** Formats elapsed milliseconds compactly: `0s`, `4s`, `42s`, `1m 12s`. */
+export const formatElapsed = formatElapsedMs
 
 /**
  * Subscribes to the shared 1s clock while `active` is true and returns compact elapsed text.

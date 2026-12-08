@@ -11,7 +11,45 @@ type Tool = Extract<Item, { kind: 'tool' }>
 /** Minimum gap between turns (ms) before showing another centered timestamp divider on the same day. */
 export const TIME_GAP_MS = 5 * 60 * 1000
 
-/** A run of tool calls, or a turn's work: items `start..end`. */
+/** Where turn timing & trace metadata appear: four corners or hidden. */
+export type TurnDurationPlacement = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'off'
+
+export const TURN_DURATION_PLACEMENTS = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'off'] as const
+
+/** Pure-text turns with no process work and shorter than this rest silent until hovered (bottom placements). */
+export const TRIVIAL_TURN_SECS = 5
+
+export const isTopTurnDuration = (p: TurnDurationPlacement): boolean => p === 'top-left' || p === 'top-right'
+export const isBottomTurnDuration = (p: TurnDurationPlacement): boolean => p === 'bottom-left' || p === 'bottom-right'
+
+/** Orthogonal turn-level timing and step summary, decoupled from process disclosure rows. */
+export interface TurnMeta {
+  /** Stable per-turn key (`tm:<messageId>` or fallback). */
+  id: string
+  /** Index of the opening human user message (or first item) of this turn. */
+  start: number
+  /** First item index after the human user message (`start + 1` when opened by a user message). */
+  body: number
+  /** Exclusive end index of this turn in `items`. */
+  end: number
+  /** Index of the final assistant reply item, when this turn has one. */
+  reply?: number
+  /** True while this turn is still actively running. */
+  live: boolean
+  /** Settled total elapsed seconds once done; undefined while live or untimed. */
+  took?: number
+  /** Tool call count executed in this turn. */
+  steps: number
+  /** True when the turn performed process work (tools, thinking, or orchestration). */
+  hasWork: boolean
+}
+
+/** Whether a settled turn is a brief plain-text exchange that should rest quiet until hovered. */
+export function isTrivialTurn(meta: TurnMeta): boolean {
+  return !meta.live && !meta.hasWork && (meta.took === undefined || meta.took < TRIVIAL_TURN_SECS)
+}
+
+/** A run of tool calls, or a turn's work: items `start..end`. Pure process disclosure — never carries turn duration. */
 export interface Group {
   start: number
   end: number
@@ -21,29 +59,30 @@ export interface Group {
   live: boolean
   /** Its steps show under it. */
   open: boolean
-  /** Total elapsed seconds for the turn when this group stands for the whole finished turn. */
-  took?: number
 }
 
 export type Row =
   /** Centered timestamp divider above a turn when separated from the previous turn by enough time (or a new day). */
   | { kind: 'time'; at: string; id: string }
   /** `grouped`: under an open group's line, indented. `orchNested`: inside an expanded orchestration run trace. `turnEnd`: nothing of the agent's follows it in the turn. */
-  | { kind: 'item'; index: number; grouped: boolean; orchNested?: boolean; turnEnd: boolean; turnTook?: number }
+  | { kind: 'item'; index: number; grouped: boolean; orchNested?: boolean; turnEnd: boolean; turnMeta?: TurnMeta }
   /**
-   * A turn's thinking, folded, where it began (as Lody's and T3 Code's): "工作中 12s" while the turn runs, the
-   * same line "用时 12s >" once it is done, so nothing comes in above the reply when it ends. `took` is 0 while live.
+   * Pure thinking disclosure in quiet mode (when there are no tool groups):
+   * "Thinking…" while live, "Thought >" once done. Never carries a clock (Single Clock Owner).
    */
   | {
-      kind: 'elapsed'
+      kind: 'thought'
       start: number
       end: number
       id: string
-      took: number
       open: boolean
-      hasThought: boolean
       live?: boolean
     }
+  /**
+   * Standalone turn timing & trace row: rendered at top of turn (`top-left`/`top-right`, owning the live clock),
+   * or at bottom of turn when a settled turn has no final assistant reply to host TurnFooter.
+   */
+  | { kind: 'turn-meta'; meta: TurnMeta; position: 'top' | 'bottom' }
   | { kind: 'group'; group: Group; orchNested?: boolean }
   | { kind: 'work'; group: Group }
   /**
@@ -57,7 +96,6 @@ export type Row =
       id: string
       live: boolean
       open: boolean
-      took?: number
       workerCount: number
       problemCount: number
       deliveries: number[]
@@ -74,8 +112,10 @@ export function rowKey(row: Row): string {
       return `t:${row.id}`
     case 'item':
       return String(row.index)
-    case 'elapsed':
+    case 'thought':
       return row.id
+    case 'turn-meta':
+      return `${row.position}:${row.meta.id}`
     case 'group':
       return `g:${row.group.id}`
     case 'work':
@@ -109,6 +149,14 @@ export interface FoldOptions {
    * stream while completed checklists remain as settled milestone cards.
    */
   dockedTodos?: boolean
+  /** Where turn timing & trace metadata render. Defaults to `'bottom-left'`. */
+  turnDuration?: TurnDurationPlacement
+  /**
+   * True briefly after a turn ends while the host lets the eye watch stream-mode
+   * steps fold and summary cards appear. Affects process-row folding & cards only,
+   * never reverting `TurnMeta` back to live.
+   */
+  settling?: boolean
 }
 
 /** How many calls in a row make one line of them. */
@@ -237,6 +285,8 @@ export function foldAs(
   const rows: Row[] = []
   const inlineTodos = visibleInlineTodos(items, options?.dockedTodos === true)
   const hiddenTodo = (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
+  const placement: TurnDurationPlacement = options?.turnDuration ?? 'bottom-left'
+  const settling = options?.settling === true
   let start = 0
   let prevActivityMs: number | undefined
   while (start < items.length) {
@@ -262,7 +312,7 @@ export function foldAs(
         rows.push({ kind: 'time', at: leadAt, id })
       }
     }
-    turn(items, start, end, running, choice, display, hiddenTodo, rows)
+    turn(items, start, end, running, settling, choice, display, hiddenTodo, placement, rows)
     for (let i = start; i < end; i++) {
       const ms = msOf(atOf(items[i]))
       if (ms !== undefined && (prevActivityMs === undefined || ms > prevActivityMs)) prevActivityMs = ms
@@ -272,11 +322,97 @@ export function foldAs(
   return rows
 }
 
-function elapsedId(items: Item[], start: number): string {
+function stableTurnKey(prefix: string, items: Item[], start: number): string {
   const lead = items[start]
-  if (lead?.kind === 'user' && lead.messageId) return `e:${lead.messageId}`
-  if (lead?.kind === 'user' && lead.at) return `e:${lead.at}:${start}`
-  return `e:#${start}`
+  if (lead?.kind === 'user' && lead.messageId) return `${prefix}:${lead.messageId}`
+  if (lead?.kind === 'user' && lead.at) return `${prefix}:${lead.at}:${start}`
+  return `${prefix}:#${start}`
+}
+
+/** Index of the opening human prompt of the latest turn in `items`, or `0` if the page starts mid-turn. */
+export function lastTurnStart(items: Item[]): number {
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (isHumanTurnStart(items[i])) return i
+  }
+  return 0
+}
+
+/**
+ * Stable turn key for a live clock, shared between top (`TurnMeta`) and bottom (`LiveRow`) owners.
+ * - When the opening human prompt is on the page, uses its stable turn key.
+ * - When the opening prompt fell outside the loaded window (e.g. a 200/300-item tail poll), uses the
+ *   window-invariant mid-turn key `'tm:mid'` so sliding-window updates never reset the clock.
+ */
+export function liveTurnKey(items: Item[], start: number): string {
+  return isHumanTurnStart(items[start]) ? stableTurnKey('tm', items, start) : 'tm:mid'
+}
+
+/** Immutable opening human prompt timestamp (ms) at `items[start]`, or `undefined` if untimed or off-page. */
+export function turnHumanStartedAt(items: Item[], start: number): number | undefined {
+  const lead = items[start]
+  return isHumanTurnStart(lead) ? msOf(lead.at) : undefined
+}
+
+/** Earliest recorded timestamp (ms) for a turn slice `items[start..end]`, preferring the opening human message. */
+export function turnStartedAt(items: Item[], start: number, end: number): number | undefined {
+  const human = turnHumanStartedAt(items, start)
+  if (human !== undefined) return human
+  let earliest: number | undefined
+  for (let i = Math.max(0, start); i < Math.min(items.length, end); i++) {
+    const ms = msOf(atOf(items[i]))
+    if (ms !== undefined && (earliest === undefined || ms < earliest)) earliest = ms
+  }
+  return earliest
+}
+
+const liveStartByScope = new Map<string, { key: string; runHint?: string; startedAt: number }>()
+
+function setLiveStart(scope: string, entry: { key: string; runHint?: string; startedAt: number }): void {
+  if (!liveStartByScope.has(scope) && liveStartByScope.size >= 64) {
+    const oldest = liveStartByScope.keys().next().value
+    if (oldest !== undefined) liveStartByScope.delete(oldest)
+  }
+  liveStartByScope.set(scope, entry)
+}
+
+/** Clears any cached live-clock start for `scope` (called when a run finishes). */
+export function clearLiveTurnStart(scope: string): void {
+  liveStartByScope.delete(scope)
+}
+
+/**
+ * Resolves a stable, monotonic start timestamp (ms) for an active live turn:
+ * - Always prefers the immutable opening human prompt timestamp (`humanAtMs`) when present AND retains it
+ *   for the active run so if a later tail poll pushes the opening prompt off the page (`'tm:mid'`), the
+ *   clock continues smoothly without jumping backward.
+ * - Otherwise preserves the earliest observed fallback timestamp (or first-seen wall time) across streaming
+ *   deltas, sliding-window polls, and placement switches (`LiveRow` <-> `TurnMetaRow`), while isolating
+ *   consecutive runs via `clearLiveTurnStart(scope)` and `runHint` (`agent.lastUserMessageAt`).
+ */
+export function resolveLiveTurnStart(
+  scope: string,
+  turnKey: string,
+  humanAtMs: number | undefined,
+  fallbackAtMs: number | undefined,
+  now = Date.now(),
+  runHint?: string,
+): number {
+  const prev = liveStartByScope.get(scope)
+  if (humanAtMs !== undefined && Number.isFinite(humanAtMs)) {
+    if (!prev || prev.key !== turnKey || prev.runHint !== runHint || prev.startedAt !== humanAtMs) {
+      setLiveStart(scope, { key: turnKey, runHint, startedAt: humanAtMs })
+    }
+    return humanAtMs
+  }
+  const candidate =
+    fallbackAtMs !== undefined && Number.isFinite(fallbackAtMs) && fallbackAtMs <= now ? fallbackAtMs : now
+  const sameRun =
+    !!prev && prev.runHint === runHint && (prev.key === turnKey || turnKey === 'tm:mid' || prev.key === 'tm:mid')
+  const startedAt = sameRun ? Math.min(prev.startedAt, candidate) : candidate
+  if (!prev || prev.key !== turnKey || prev.runHint !== runHint || prev.startedAt !== startedAt) {
+    setLiveStart(scope, { key: turnKey, runHint, startedAt })
+  }
+  return startedAt
 }
 
 function turn(
@@ -284,35 +420,89 @@ function turn(
   start: number,
   end: number,
   running: boolean,
+  settling: boolean,
   choice: Record<string, boolean>,
   display: ToolDisplay,
   hiddenTodo: (idx: number) => boolean,
+  placement: TurnDurationPlacement,
   rows: Row[],
 ): void {
   let body = start
-  if (isHumanTurnStart(items[start])) {
+  const hasHumanLead = isHumanTurnStart(items[start])
+  if (hasHumanLead) {
     rows.push({ kind: 'item', index: start, grouped: false, turnEnd: false })
     body++
   }
   const live = running && end === items.length
+  const settlingTurn = !live && settling && end === items.length
   const took = live ? undefined : turnDuration(items, start, end)
+
+  // Inspect turn structure once: orchestration deliveries, thoughts, tool count, and final reply.
+  const deliveries: number[] = []
+  const thoughts: number[] = []
+  let steps = 0
+  let broke = false
+  for (let i = body; i < end; i++) {
+    const it = items[i]
+    if (isOrchDelivery(it)) deliveries.push(i)
+    else if (it.kind === 'reasoning' && it.text.trim()) thoughts.push(i)
+    else if (it.kind === 'tool') {
+      steps++
+      if (!live && it.status === 'canceled') broke = true
+    } else if (!live && it.kind === 'error') {
+      broke = true
+    }
+  }
+  const replyFloor = deliveries.length > 0 ? deliveries[deliveries.length - 1] + 1 : body
+  let finalReply: number | undefined
+  for (let i = end - 1; i >= replyFloor; i--) {
+    if (items[i].kind === 'assistant') {
+      if (!items.slice(i + 1, end).some(work)) finalReply = i
+      break
+    }
+  }
+  const hasWork = steps > 0 || thoughts.length > 0 || deliveries.length > 0
+  const meta: TurnMeta = {
+    id: stableTurnKey('tm', items, start),
+    start,
+    body,
+    end,
+    ...(finalReply !== undefined ? { reply: finalReply } : {}),
+    live,
+    ...(took !== undefined ? { took } : {}),
+    steps,
+    hasWork,
+  }
+
+  const topPlacement = isTopTurnDuration(placement)
+  const hasTurnResponse = body < end || live
+  // Emit a top TurnMeta row for human-opened turns and for mid-turn paginated slices while live
+  // (or with tool steps), so top placements never drop the live clock when history starts mid-turn.
+  if (topPlacement && hasTurnResponse && (live || (hasHumanLead ? took !== undefined || hasWork : steps > 0))) {
+    rows.push({ kind: 'turn-meta', meta, position: 'top' })
+  }
+
+  const turnRowsStart = rows.length
+  const attachBottomMeta = () => {
+    if (topPlacement) return
+    if (meta.reply !== undefined) {
+      for (let i = rows.length - 1; i >= turnRowsStart; i--) {
+        const r = rows[i]
+        if (r.kind === 'item' && r.index === meta.reply) {
+          r.turnMeta = meta
+          return
+        }
+      }
+    }
+    if (!live && isBottomTurnDuration(placement) && hasHumanLead && (took !== undefined || steps > 0)) {
+      rows.push({ kind: 'turn-meta', meta, position: 'bottom' })
+    }
+  }
 
   // Multi-agent orchestration run inside this human turn: aggregate all worker callbacks,
   // dispatches, and interim status narrations under one collapsible run header so the
   // human conversation stays clean at O(1) reading cost regardless of worker count.
-  const deliveries: number[] = []
-  for (let i = body; i < end; i++) {
-    if (isOrchDelivery(items[i])) deliveries.push(i)
-  }
   if (deliveries.length > 0) {
-    const lastDelivery = deliveries[deliveries.length - 1]
-    let finalReply: number | undefined
-    for (let i = end - 1; i > lastDelivery; i--) {
-      if (items[i].kind === 'assistant') {
-        if (!items.slice(i + 1, end).some(work)) finalReply = i
-        break
-      }
-    }
     const orchEnd = !live && finalReply !== undefined ? finalReply : end
     const summary = summarizeOrchRun(items, body, orchEnd)
     const lead = items[start]
@@ -333,7 +523,6 @@ function turn(
       id,
       live,
       open,
-      took: finalReply !== undefined ? undefined : took,
       workerCount: summary.workers.length,
       problemCount: summary.problemCount,
       deliveries,
@@ -350,7 +539,7 @@ function turn(
         if (r.kind === 'item') {
           r.orchNested = true
           // Interim assistant narrations inside an orchestration run are trace notes, not the turn's final reply:
-          // clearing `turnEnd` suppresses empty ReplyActions/TurnStats spacers inside the vertical trace rail.
+          // clearing `turnEnd` suppresses empty ReplyActions/TurnFooter spacers inside the vertical trace rail.
           r.turnEnd = false
         } else if (r.kind === 'group') {
           r.orchNested = true
@@ -370,7 +559,6 @@ function turn(
         index: finalReply,
         grouped: false,
         turnEnd: true,
-        ...(took !== undefined ? { turnTook: took } : {}),
       })
       if (display === 'quiet') {
         quietRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
@@ -378,47 +566,33 @@ function turn(
         foldRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
       }
     }
-    if (!live) cards(items, body, end, rows)
+    attachBottomMeta()
+    if (!live && !settlingTurn) cards(items, body, end, rows)
     return
   }
+
   if (display === 'quiet') {
     const before = rows.length
     quietRange(items, body, end, running, choice, hiddenTodo, rows)
     const added = rows.slice(before)
     const groups = added.filter((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')
-    const thoughts: number[] = []
-    for (let i = body; i < end; i++) {
-      const it = items[i]
-      if (it.kind === 'reasoning' && it.text.trim()) thoughts.push(i)
-    }
-    if (groups.length === 0 && thoughts.length > 0 && (live || took !== undefined)) {
-      // Thinking alone: its line from the moment it begins, where it begins, counting while the turn runs.
-      const id = elapsedId(items, start)
+    if (groups.length === 0 && thoughts.length > 0) {
+      // Thinking alone in quiet mode: pure process disclosure row ("Thinking…" -> "Thought >"), never carrying a clock.
+      const id = stableTurnKey('th', items, start)
       const open = choice[id] ?? false
-      const extra: Row[] = [
-        { kind: 'elapsed', start: body, end, id, took: took ?? 0, open, hasThought: true, ...(live ? { live } : {}) },
-      ]
+      const extra: Row[] = [{ kind: 'thought', start: body, end, id, open, ...(live ? { live } : {}) }]
       if (open) for (const index of thoughts) extra.push({ kind: 'item', index, grouped: true, turnEnd: false })
       let at = rows.findIndex((r, k) => k >= before && r.kind === 'item' && r.index > thoughts[0])
       if (at < 0) at = rows.length
       rows.splice(at, 0, ...extra)
-    } else if (!live && took !== undefined && added.length > 0) {
-      if (groups.length === 1 && added[0].kind === 'group') added[0].group.took = took
-      // Words alone, or steps between words: the time under the reply, with its actions (nothing comes in above it).
-      else if (!tookUnderReply(rows, before, took) && groups.length > 0) groups[groups.length - 1].group.took = took
     }
-    if (!live) cards(items, body, end, rows)
+    attachBottomMeta()
+    if (!live && !settlingTurn) cards(items, body, end, rows)
     return
   }
-  // The reply: its last words, nothing done after them.
-  let reply: number | undefined
-  for (let i = end - 1; i >= body; i--) {
-    if (items[i].kind === 'assistant') {
-      if (!items.slice(i + 1, end).some(work)) reply = i
-      break
-    }
-  }
-  const workEnd = reply ?? end
+
+  // Stream mode: each step as it happens, folded into one WorkLine once done.
+  const workEnd = finalReply ?? end
   let first = -1
   for (let i = body; i < workEnd; i++) {
     if (work(items[i])) {
@@ -427,32 +601,18 @@ function turn(
     }
   }
   if (first < 0) {
-    // Words alone: the time under the reply, with its actions.
-    const before = rows.length
     foldRange(items, body, end, running, choice, hiddenTodo, rows)
-    if (!live && took !== undefined) tookUnderReply(rows, before, took)
+    attachBottomMeta()
     return
   }
   const firstItem = items[first]
   const id = firstItem.kind === 'tool' && firstItem.callId ? `w:${firstItem.callId}` : `w:#${first}`
   // Stopped or failed: as it ran, to show where it ended.
-  const broke =
-    !live && items.slice(body, end).some((i) => i.kind === 'error' || (i.kind === 'tool' && i.status === 'canceled'))
-  if (live || broke) {
-    const before = rows.length
+  if (live || settlingTurn || broke) {
     foldRange(items, body, end, running, choice, hiddenTodo, rows)
-    if (!live && took !== undefined) {
-      for (let i = rows.length - 1; i >= before; i--) {
-        const r = rows[i]
-        if (r.kind === 'item') {
-          r.turnTook = took
-          break
-        }
-      }
-    }
   } else {
     const open = choice[id] ?? false
-    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open, took } })
+    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
     if (open) {
       for (let index = body; index < workEnd; index++) {
         if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
@@ -464,24 +624,13 @@ function turn(
           rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
       }
     }
-    if (reply !== undefined) {
-      rows.push({ kind: 'item', index: reply, grouped: false, turnEnd: turnEnd(items, reply, hiddenTodo) })
-      foldRange(items, reply + 1, end, running, choice, hiddenTodo, rows)
+    if (finalReply !== undefined) {
+      rows.push({ kind: 'item', index: finalReply, grouped: false, turnEnd: turnEnd(items, finalReply, hiddenTodo) })
+      foldRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
     }
   }
-  if (!live) cards(items, body, end, rows)
-}
-
-/** Puts a done turn's time on its last words' row (shown under them, with their actions); false when it has none. */
-function tookUnderReply(rows: Row[], from: number, took: number): boolean {
-  for (let i = rows.length - 1; i >= from; i--) {
-    const r = rows[i]
-    if (r.kind === 'item' && r.turnEnd) {
-      r.turnTook = took
-      return true
-    }
-  }
-  return false
+  attachBottomMeta()
+  if (!live && !settlingTurn) cards(items, body, end, rows)
 }
 
 const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'
@@ -609,7 +758,7 @@ export function rowOf(rows: Row[], index: number): number {
   return rows.findIndex(
     (r) =>
       ((r.kind === 'group' || r.kind === 'work') && !r.group.open && index >= r.group.start && index < r.group.end) ||
-      ((r.kind === 'elapsed' || r.kind === 'orch') && !r.open && index >= r.start && index < r.end),
+      ((r.kind === 'thought' || r.kind === 'orch') && !r.open && index >= r.start && index < r.end),
   )
 }
 
@@ -986,13 +1135,18 @@ export function turnStart(items: Item[], index: number): number {
   return 0
 }
 
+/** Compact settled turn summary from precomputed TurnMeta: "用时 47s · 6 步" / "Took 47s · 6 steps". */
+export function formatTurnMeta(meta: Pick<TurnMeta, 'took' | 'steps'>, zh: boolean, includeDuration = true): string {
+  const parts: string[] = []
+  if (includeDuration && meta.took !== undefined) parts.push(tookLabel(meta.took, zh))
+  if (meta.steps > 0) parts.push(zh ? `${meta.steps} 步` : meta.steps === 1 ? '1 step' : `${meta.steps} steps`)
+  return parts.join(' · ')
+}
+
 /** What the turn that the reply at `reply` ends took: "用时 47s · 6 步" / "Took 47s · 6 steps". */
 export function turnStats(items: Item[], reply: number, zh: boolean, includeDuration = true): string {
   const [tl, took] = workTally(items, turnStart(items, reply), reply)
-  const parts: string[] = []
-  if (includeDuration && took !== undefined) parts.push(tookLabel(took, zh))
-  if (tl.calls > 0) parts.push(zh ? `${tl.calls} 步` : tl.calls === 1 ? '1 step' : `${tl.calls} steps`)
-  return parts.join(' · ')
+  return formatTurnMeta({ took, steps: tl.calls }, zh, includeDuration)
 }
 
 /** The files a turn made, each a path to open: one named relative to the conversation's folder, under it. */

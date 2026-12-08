@@ -204,11 +204,20 @@ export function ReplyActions({
   at,
   shown,
   root,
+  inline = false,
+  flushLeft = true,
+  extra,
 }: {
   text: string
   at?: string
   shown: boolean
   root: RefObject<HTMLElement | null>
+  /** Embedded inside the single-row TurnFooter (no extra top margin). */
+  inline?: boolean
+  /** Negative left margin so the first icon aligns with the reply text edge. */
+  flushLeft?: boolean
+  /** Optional hover-only suffix (e.g. brief duration or trace button). */
+  extra?: React.ReactNode
 }) {
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
@@ -226,7 +235,9 @@ export function ReplyActions({
   return (
     <div
       className={cn(
-        'mt-0.5 -ml-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity',
+        'flex h-7 items-center gap-0.5 opacity-0 transition-opacity',
+        !inline && 'mt-0.5',
+        flushLeft && '-ml-1.5',
         shown && 'group-hover/reply:opacity-100 focus-within:opacity-100',
         !shown && 'pointer-events-none',
       )}
@@ -265,6 +276,7 @@ export function ReplyActions({
         </>
       )}
       {time && <span className="hover-time ml-1 text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
+      {extra}
     </div>
   )
 }

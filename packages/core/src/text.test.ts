@@ -5,6 +5,9 @@ import {
   referredNames,
   splitConversationMentions,
   elapsed,
+  elapsedLive,
+  formatElapsedMs,
+  runTime,
   fileOf,
   fileOfLink,
   fileSize,
@@ -148,6 +151,11 @@ describe('chat timestamps and elapsed duration', () => {
     expect(elapsed(46 * 60 + 11)).toBe('46m 11s')
     expect(elapsed(3600)).toBe('1h')
     expect(elapsed(3600 + 5 * 60 + 40)).toBe('1h 5m')
+    expect(elapsedLive(0)).toBe('0s')
+    expect(elapsedLive(12)).toBe('12s')
+    expect(formatElapsedMs(75_000)).toBe('1m 15s')
+    expect(runTime(0)).toBe('0s')
+    expect(runTime(125)).toBe('2m 5s')
     expect(tookLabel(46 * 60 + 11, true)).toBe('用时 46m 11s')
     expect(tookLabel(46 * 60 + 11, false)).toBe('Took 46m 11s')
   })

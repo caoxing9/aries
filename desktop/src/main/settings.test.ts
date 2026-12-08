@@ -10,7 +10,7 @@ vi.mock('electron', () => ({
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
 }))
 
-import { commandLine, findCli, installOf, versionOf } from './settings'
+import { commandLine, findCli, installOf, readSettingsFile, versionOf, writeSettingsFile } from './settings'
 
 const roots: string[] = []
 afterEach(() => roots.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })))
@@ -47,6 +47,28 @@ describe('settings CLI install detection', () => {
       mkdirSync(join(home, '.local/bin'), { recursive: true })
       writeFileSync(bin, '#!/bin/sh\n')
       expect(findCli('antigravity', home)).toBe(bin)
+    }
+  })
+
+  it('persists turnDuration in settings.json across unrelated edits and resets', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aries-settings-file-'))
+    roots.push(dir)
+    const prev = process.env.ARIES_DATA_DIR
+    process.env.ARIES_DATA_DIR = dir
+    try {
+      writeSettingsFile({ turnDuration: 'top-right' })
+      expect(readSettingsFile()).toEqual({ turnDuration: 'top-right' })
+
+      // Editing an unrelated key preserves turnDuration.
+      writeSettingsFile({ compact: true })
+      expect(readSettingsFile()).toEqual({ turnDuration: 'top-right', compact: true })
+
+      // Resetting clears turnDuration without disturbing other keys.
+      writeSettingsFile({ turnDuration: null })
+      expect(readSettingsFile()).toEqual({ compact: true })
+    } finally {
+      if (prev === undefined) delete process.env.ARIES_DATA_DIR
+      else process.env.ARIES_DATA_DIR = prev
     }
   })
 })

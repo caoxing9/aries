@@ -32,8 +32,31 @@ import { useSettings } from '@/store/settings'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
 import { deliver, sentOf, useConversation } from '../conversation/store'
-import { ArtifactCards, ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
-import { foldAs, type Row, rowKey, summarizeOrchRun, turnArtifacts, turnMade } from '@aries/core/fold'
+import {
+  ArtifactCards,
+  ChangesCard,
+  GroupLine,
+  MadeCards,
+  ThinkingLine,
+  TodoCard,
+  TurnMetaButton,
+  TurnMetaRow,
+  WorkLine,
+} from './Cards'
+import {
+  clearLiveTurnStart,
+  foldAs,
+  formatTurnMeta,
+  isBottomTurnDuration,
+  isTrivialTurn,
+  type Row,
+  rowKey,
+  summarizeOrchRun,
+  turnArtifacts,
+  type TurnDurationPlacement,
+  turnMade,
+  type TurnMeta,
+} from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
 import {
   cleanModelId,
@@ -58,7 +81,6 @@ import {
   sentAt,
   splitNotes,
   splitQuotes,
-  tookLabel,
 } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
@@ -330,7 +352,6 @@ function OrchestrationRunRow({
   const parts: string[] = []
   if (namedPhases > 1) parts.push(tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases))
   parts.push(tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length))
-  if (row.took !== undefined && row.took > 0) parts.push(tookLabel(row.took))
 
   return (
     <div className="my-1" data-testid="orchestration-run-row" data-open={row.open || undefined}>
@@ -520,30 +541,39 @@ function QuoteWithCopy({ markdown, words }: { markdown: string; words: string })
 
 function AssistantRow({
   item,
-  index,
   items,
   streaming,
   turnEnd,
   turnLive,
-  turnTook,
+  turnMeta,
+  turnDuration,
   live,
 }: {
   item: Extract<Item, { kind: 'assistant' }>
-  index: number
   items: Item[]
   streaming: boolean
   turnEnd: boolean
-  /** Its turn still goes on: what it took is not said yet. */
+  /** Its turn still goes on: settled duration is not shown yet. */
   turnLive: boolean
-  /** Present when total turn duration was not already placed on a top work/group/elapsed row. */
-  turnTook?: number
-  /** The agent, while its turn runs and these are its last words: the live line in the actions' row. */
+  /** Orthogonal turn-level timing & step metadata (present on bottom/off placements). */
+  turnMeta?: TurnMeta
+  /** Active placement preference (`bottom-left` default). */
+  turnDuration: TurnDurationPlacement
+  /** The agent, while its turn runs and these are its last words: the live line in the footer slot. */
   live?: Agent
 }) {
   const me = useRef<HTMLDivElement>(null)
   // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
   const pieces = useMemo(() => (streaming ? [] : quotePieces(item.text)), [streaming, item.text])
   const quoted = pieces.some((p) => p.quoted !== undefined)
+  const bottomClock = isBottomTurnDuration(turnDuration)
+  const settledMeta = !turnLive && turnMeta && !turnMeta.live ? turnMeta : undefined
+  const trivial = !settledMeta || isTrivialTurn(settledMeta)
+  const hasSummary = !!settledMeta && !!formatTurnMeta(settledMeta, isZh())
+  const leftPersistent = turnDuration === 'bottom-left' && !trivial && hasSummary
+  const rightPersistent = turnDuration === 'bottom-right' && !trivial && hasSummary
+  const hoverCompact = bottomClock && !!settledMeta && trivial && settledMeta.took !== undefined
+  const hoverTrace = turnDuration === 'off' && !!settledMeta && settledMeta.hasWork
   return (
     <div ref={me} className="group/reply relative font-(family-name:--read-font)" data-testid="assistant-message">
       {quoted ? (
@@ -560,22 +590,43 @@ function AssistantRow({
         <Markdown text={item.text} />
       )}
       {turnEnd ? (
-        // A turn's last reply: its time (when times are shown) with what the
-        // turn took beside it (pressed, its trace); below, the actions under
-        // the pointer, or the live line while the turn runs. The first line
-        // holds its height while the turn runs (what it took comes at its
-        // end), so nothing moves then (#257).
-        <div className="select-none" data-find-skip="">
-          <div className="flex min-h-[22px] items-center gap-2">
-            <MessageTime at={item.at} />
-            {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
-          </div>
+        // Unified single-row TurnFooter (28px): while live, LiveRow occupies this exact slot so
+        // settling hands off in place with zero layout jump.
+        <div className="mt-0.5 flex min-h-7 items-center gap-1.5 select-none" data-find-skip="">
           {live ? (
-            <div className="flex items-center">
-              <LiveRow agent={live} items={items} inline />
-            </div>
+            <LiveRow agent={live} items={items} inline placement={turnDuration} />
           ) : (
-            <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
+            <>
+              {leftPersistent && settledMeta && (
+                <TurnMetaButton items={items} meta={settledMeta} align="start" flushLeft />
+              )}
+              <MessageTime at={item.at} />
+              <ReplyActions
+                text={item.text}
+                at={item.at}
+                shown={!streaming}
+                root={me}
+                inline
+                flushLeft={!leftPersistent}
+                extra={
+                  turnDuration === 'bottom-left' && hoverCompact && settledMeta ? (
+                    <TurnMetaButton items={items} meta={settledMeta} align="start" compact />
+                  ) : hoverTrace && settledMeta ? (
+                    <TurnMetaButton items={items} meta={settledMeta} align="start" traceOnly />
+                  ) : undefined
+                }
+              />
+              {rightPersistent && settledMeta && (
+                <div className="ml-auto flex items-center">
+                  <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight />
+                </div>
+              )}
+              {turnDuration === 'bottom-right' && hoverCompact && settledMeta && (
+                <div className="ml-auto flex items-center">
+                  <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight compact hoverOnly />
+                </div>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -704,9 +755,21 @@ interface RowProps {
   running: boolean
   cwd: string
   readOnly: boolean
+  turnDuration: TurnDurationPlacement
+  inlineLive: boolean
 }
 
-const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd, readOnly }: RowProps) {
+const RowView = memo(function RowView({
+  row,
+  items,
+  agentId,
+  agent,
+  running,
+  cwd,
+  readOnly,
+  turnDuration,
+  inlineLive,
+}: RowProps) {
   switch (row.kind) {
     case 'time': {
       const label = chatTime(row.at, undefined, isZh())
@@ -722,19 +785,18 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       )
     }
     case 'live':
-      return agent ? <LiveRow agent={agent} items={items} /> : null
-    case 'elapsed':
+      return agent ? <LiveRow agent={agent} items={items} placement={turnDuration} /> : null
+    case 'thought':
+      return <ThinkingLine agentId={agentId} id={row.id} open={row.open} live={row.live} />
+    case 'turn-meta':
       return (
-        <ElapsedLine
+        <TurnMetaRow
           agentId={agentId}
+          runHint={agent?.lastUserMessageAt || undefined}
           items={items}
-          start={row.start}
-          end={row.end}
-          id={row.id}
-          took={row.took}
-          open={row.open}
-          hasThought={row.hasThought}
-          live={row.live}
+          meta={row.meta}
+          placement={turnDuration}
+          position={row.position}
         />
       )
     case 'work':
@@ -767,13 +829,13 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       return (
         <AssistantRow
           item={item}
-          index={row.index}
           items={items}
           streaming={running && last}
           turnEnd={row.turnEnd}
           turnLive={turnLive}
-          turnTook={row.turnTook}
-          live={running && !readOnly && last && row.turnEnd && agent ? agent : undefined}
+          turnMeta={row.turnMeta}
+          turnDuration={turnDuration}
+          live={inlineLive && agent ? agent : undefined}
         />
       )
     }
@@ -886,32 +948,41 @@ export function Timeline({
   const dir = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
   const cwd = dir ?? agent?.cwd ?? ''
   const display = useSettings((s) => s.toolCalls ?? 'quiet')
+  const turnDuration = useSettings((s) => s.turnDuration ?? 'bottom-left')
   const folds = useTimelineUi((s) => s.folds[agentId] ?? NO_FOLDS)
   const goTo = useTimelineUi((s) => (s.goTo?.agentId === agentId ? s.goTo : null))
 
-  // A turn just ended stays a moment as it ran, then folds.
+  // A turn just ended stays a moment as it ran, then folds. Derived synchronously during render
+  // when `running` flips true -> false so the first completed paint never collapses then reopens.
+  const [prevRunning, setPrevRunning] = useState(running)
   const [settling, setSettling] = useState(false)
-  const wasRunning = useRef(running)
+  if (prevRunning !== running) {
+    setPrevRunning(running)
+    setSettling(prevRunning && !running)
+  }
   useEffect(() => {
-    const was = wasRunning.current
-    wasRunning.current = running
-    if (was && !running) {
-      setSettling(true)
-      const timer = setTimeout(() => setSettling(false), SETTLE_MS)
-      return () => clearTimeout(timer)
-    }
-    if (running) setSettling(false)
-  }, [running])
+    if (!running) clearLiveTurnStart(agentId)
+  }, [running, agentId])
 
-  const rows = useMemo(() => {
-    const list = foldAs(items, running || settling, folds, display, { dockedTodos })
-    // The live line under the turn's last words stands in their actions' row (see AssistantRow), not a row of its
-    // own: when the turn ends the actions take its place, and nothing under the reply goes away.
+  useEffect(() => {
+    if (!settling) return
+    const timer = setTimeout(() => setSettling(false), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [settling])
+
+  const { rows, inlineLiveIndex } = useMemo(() => {
+    const list = foldAs(items, running, folds, display, { dockedTodos, turnDuration, settling })
+    // The live line under the turn's last words stands in their footer row (see AssistantRow), not a row of its
+    // own: when the turn ends the footer takes its place, and nothing under the reply goes away. Compute the
+    // owning reply index once from the folded rows so docked/hidden trailing items can never drop the live clock.
     const tail = list[list.length - 1]
-    const inReply = tail?.kind === 'item' && tail.turnEnd && items[tail.index]?.kind === 'assistant'
-    if (running && !readOnly && !inReply) list.push({ kind: 'live' })
-    return list
-  }, [items, running, settling, folds, display, readOnly, dockedTodos])
+    const inlineIdx =
+      running && !readOnly && tail?.kind === 'item' && tail.turnEnd && items[tail.index]?.kind === 'assistant'
+        ? tail.index
+        : undefined
+    if (running && !readOnly && inlineIdx === undefined) list.push({ kind: 'live' })
+    return { rows: list, inlineLiveIndex: inlineIdx }
+  }, [items, running, settling, folds, display, turnDuration, readOnly, dockedTodos])
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -987,7 +1058,7 @@ export function Timeline({
           const step =
             row.kind === 'group' ||
             row.kind === 'work' ||
-            row.kind === 'elapsed' ||
+            row.kind === 'thought' ||
             kind === 'tool' ||
             kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
@@ -1001,7 +1072,7 @@ export function Timeline({
               className={cn(
                 'relative px-6',
                 step
-                  ? row.kind === 'elapsed' || (display === 'quiet' && row.kind === 'group')
+                  ? row.kind === 'thought' || (display === 'quiet' && row.kind === 'group')
                     ? 'py-1'
                     : 'py-px'
                   : 'py-0.5',
@@ -1029,6 +1100,8 @@ export function Timeline({
                 running={running}
                 cwd={cwd}
                 readOnly={readOnly}
+                turnDuration={turnDuration}
+                inlineLive={row.kind === 'item' && row.index === inlineLiveIndex}
               />
             </div>
           )

@@ -31,11 +31,13 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
+import { isBottomTurnDuration, isTopTurnDuration, type TurnDurationPlacement } from '@aries/core/fold'
 import { providerAvailable } from '@aries/core/model'
+import { tookLabel } from '@aries/core/text'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { t, tf, useZh } from '@/i18n'
+import { isZh, t, tf, useZh } from '@/i18n'
 import { playTune } from '@/lib/chiptune'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
@@ -191,6 +193,12 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'language', tab: 'appearance', label: 'Language', keywords: 'english chinese 中文 语言' },
   { id: 'interface-font', tab: 'appearance', label: 'Interface font', keywords: 'typography size mono 字体 字号' },
   { id: 'tool-calls', tab: 'chat', label: 'Tool calls', keywords: 'quiet full stream 工具调用 精简' },
+  {
+    id: 'turn-duration',
+    tab: 'chat',
+    label: 'Turn duration',
+    keywords: 'elapsed time took bottom top hide 用时 耗时 位置 左下 右下 左上 右上 隐藏',
+  },
   {
     id: 'send-behavior',
     tab: 'chat',
@@ -627,6 +635,32 @@ function Chat() {
               options={[
                 { id: 'quiet', label: t('Quiet') },
                 { id: 'stream', label: t('Full') },
+              ]}
+            />
+          </SRow>
+          <SRow
+            id="turn-duration"
+            title={t('Turn duration')}
+            hint={t("Where a turn's duration and trace appear")}
+            reset={
+              s.turnDuration !== defaultSettings.turnDuration ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => updateSettings({ turnDuration: defaultSettings.turnDuration })}
+                />
+              ) : null
+            }
+          >
+            <Seg<TurnDurationPlacement>
+              label={t('Turn duration')}
+              value={s.turnDuration}
+              onChange={(turnDuration) => updateSettings({ turnDuration })}
+              options={[
+                { id: 'bottom-left', label: t('Bottom left') },
+                { id: 'bottom-right', label: t('Bottom right') },
+                { id: 'top-left', label: t('Top left') },
+                { id: 'top-right', label: t('Top right') },
+                { id: 'off', label: t('Hidden') },
               ]}
             />
           </SRow>
@@ -1654,6 +1688,16 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                       ]),
                     )}
                     {row(t('Show times'), toggle('timestamps', 'Show times'), t('Under each message, always'))}
+                    {row(
+                      t('Turn duration'),
+                      seg('turnDuration', [
+                        ['bottom-left', 'Bottom left'],
+                        ['bottom-right', 'Bottom right'],
+                        ['top-left', 'Top left'],
+                        ['top-right', 'Top right'],
+                        ['off', 'Hidden'],
+                      ]),
+                    )}
                   </>,
                 )}
               </>
@@ -1742,8 +1786,32 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
               <div className="font-(family-name:--read-font)">
+                {isTopTurnDuration(s.turnDuration) && (
+                  <div
+                    className={cn(
+                      'mb-1 flex items-center text-[11.5px] text-(--fg-faint) tabular-nums',
+                      s.turnDuration === 'top-right' ? 'justify-end' : 'justify-start',
+                    )}
+                  >
+                    <span>
+                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
+                    </span>
+                  </div>
+                )}
                 <Markdown text={t(PREVIEW_REPLY)} />
-                <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:03</span>
+                <div className="mt-0.5 flex min-h-[22px] items-center gap-2">
+                  {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-left' && (
+                    <span className="text-[11.5px] text-(--fg-faint) tabular-nums">
+                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
+                    </span>
+                  )}
+                  <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:03</span>
+                  {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-right' && (
+                    <span className="ml-auto text-[11.5px] text-(--fg-faint) tabular-nums">
+                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </div>

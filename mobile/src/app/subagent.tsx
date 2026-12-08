@@ -3,12 +3,16 @@
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useEffect, useMemo } from 'react'
 import { FlatList, View } from 'react-native'
-import { foldAs, rowKey } from '@aries/core/fold'
+import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
+import type { Item } from '@aries/core/timeline'
 import { RowView } from '@/features/chat/Rows'
 import { loadSubTimeline, useChat } from '@/features/chat/store'
+import { useTurnDuration } from '@/features/settings/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { WorkingMark } from '@/components/WorkingMark'
+
+const NO_ITEMS: Item[] = []
 
 export default function SubagentPage() {
   useZh()
@@ -25,9 +29,24 @@ export default function SubagentPage() {
     const timer = setInterval(() => void loadSubTimeline(parentId, id, true), 2000)
     return () => clearInterval(timer)
   }, [parentId, id, running])
-  const items = timeline?.items ?? []
-  const rows = useMemo(() => foldAs(items, false, {}, 'stream').reverse(), [items])
-  if (!parent) return null
+  const clockScope = parent && id ? `${parent.id}:${id}` : (id ?? '')
+  useEffect(() => {
+    if (!running && clockScope) clearLiveTurnStart(clockScope)
+  }, [running, clockScope])
+  const turnDuration = useTurnDuration()
+  const items = timeline?.items ?? NO_ITEMS
+  const rows = useMemo(() => {
+    const folded = foldAs(items, running, {}, 'stream', { turnDuration })
+    if (running) folded.push({ kind: 'live' })
+    return folded.reverse()
+  }, [items, running, turnDuration])
+  // Preserve `parent.id` so Markdown actions (e.g. "Ask agent" from a PR link) navigate to the real
+  // conversation route; `subId` is passed separately to isolate tool links and live-clock identity.
+  const subAgent = useMemo(
+    () => (parent ? { ...parent, status: running ? 'running' : 'idle', pending: [] } : undefined),
+    [parent, running],
+  )
+  if (!subAgent) return null
   return (
     <View className="flex-1 bg-background">
       <Stack.Screen options={{ title: sub?.title || t('Sub-agent') }} />
@@ -42,7 +61,15 @@ export default function SubagentPage() {
           keyExtractor={rowKey}
           contentContainerClassName="px-4 pt-3 pb-8"
           renderItem={({ item }) => (
-            <RowView row={item} items={items} agent={parent} onToggle={() => {}} onAttach={() => {}} subId={id} />
+            <RowView
+              row={item}
+              items={items}
+              agent={subAgent}
+              onToggle={() => {}}
+              onAttach={() => {}}
+              subId={id}
+              turnDuration={turnDuration}
+            />
           )}
         />
       )}

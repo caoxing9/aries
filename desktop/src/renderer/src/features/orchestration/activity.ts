@@ -4,13 +4,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
+import { formatElapsedMs } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 
-// Single shared 1-second ticker so many concurrent running workers never spawn N intervals.
+// Single shared 1-second ticker so many concurrent running turns/workers never spawn N intervals.
 let tickTimer: ReturnType<typeof setInterval> | null = null
 const tickListeners = new Set<() => void>()
 
-function subscribeTick(cb: () => void): () => void {
+export function subscribeTick(cb: () => void): () => void {
   tickListeners.add(cb)
   if (!tickTimer) {
     tickTimer = setInterval(() => {
@@ -26,17 +27,8 @@ function subscribeTick(cb: () => void): () => void {
   }
 }
 
-/** Formats elapsed seconds compactly: `4s`, `42s`, `1m 12s`. */
-export function formatElapsed(ms: number): string {
-  const secs = Math.max(0, Math.floor(ms / 1000))
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  const rem = secs % 60
-  if (mins < 60) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`
-  const hrs = Math.floor(mins / 60)
-  const remM = mins % 60
-  return remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`
-}
+/** Formats elapsed milliseconds compactly: `0s`, `14s`, `1m 15s`, `2m`, `1h 2m`. */
+export const formatElapsed = formatElapsedMs
 
 /**
  * Subscribes to the shared 1s clock while `active` is true and returns compact elapsed text.

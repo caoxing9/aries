@@ -330,6 +330,7 @@ const SIMPLE = {
   tableZebra: 'bool',
   usageSummary: 'bool',
   timestamps: 'bool',
+  turnDuration: { of: ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'off'] },
   radius: { min: 0, max: 16 },
   composerShape: { of: ['round', 'soft', 'square'] },
   vibrancy: 'bool',

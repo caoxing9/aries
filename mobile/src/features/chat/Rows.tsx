@@ -8,7 +8,7 @@ import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
+import { ActionSheetIOS, Alert, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -22,16 +22,28 @@ import Animated, {
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
 import {
   describe,
+  formatTurnMeta,
+  isBottomTurnDuration,
+  isTrivialTurn,
+  lastTurnStart,
   linesOf,
+  liveTurnKey,
   made,
+  resolveLiveTurnStart,
   type Row,
+  shortCount,
   shortPath,
   summarize,
   summarizeOrchRun,
   targetShown,
+  tokensIn,
   turnArtifacts,
-  turnStats,
+  type TurnDurationPlacement,
+  turnHumanStartedAt,
+  type TurnMeta,
+  turnStartedAt,
   workChanges,
+  workTally,
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
@@ -39,19 +51,20 @@ import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import {
   chatTime,
   CONTEXT_MARK,
+  elapsed,
+  elapsedLive,
+  gist,
   type Note,
   type QuotedContext,
   referredNames,
   retryWords,
-  secondsSince,
   splitConversationMentions,
   splitNotes,
   splitQuotes,
-  tookLabel,
   workingLabel,
 } from '@aries/core/text'
 import { type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
-import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
+import { nowDoing, toolVerb } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Image } from 'expo-image'
@@ -739,29 +752,158 @@ export function SentChip({
   )
 }
 
+const TRACE_SHOWN = 60
+
+/** Accessible native sheet showing a settled turn's timing, step counts, and chronological trace. */
+function TurnTraceModal({
+  visible,
+  onClose,
+  items,
+  meta,
+}: {
+  visible: boolean
+  onClose: () => void
+  items: Item[]
+  meta: TurnMeta
+}) {
+  if (!visible) return null
+  const began = turnStartedAt(items, meta.start, meta.end) ?? NaN
+  const [tl] = workTally(items, meta.body, meta.end)
+  let written = 0
+  const kinds: [string, string, number][] = []
+  const steps: { kind: string; verb: string; what: string; when: string }[] = []
+  const first = (text: string) => gist(text, false, 90)
+  for (let i = meta.body; i < meta.end; i++) {
+    const item = items[i]
+    if (!item) continue
+    if (item.kind === 'reasoning') {
+      written += tokensIn(item.text)
+      steps.push({ kind: 'thinking', verb: t('Thinking'), what: first(item.text), when: '' })
+    } else if (item.kind === 'assistant') {
+      written += tokensIn(item.text)
+      const to = Date.parse(item.at ?? '')
+      const s = Number.isFinite(began) && Number.isFinite(to) && to >= began ? Math.floor((to - began) / 1000) : -1
+      steps.push({
+        kind: 'said',
+        verb: i === meta.reply ? t('Replied') : t('Said'),
+        what: first(item.text),
+        when: s >= 0 ? `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '',
+      })
+    } else if (item.kind === 'tool') {
+      const verb = toolVerb(item.detailType, item.name)
+      const had = kinds.find((k) => k[0] === item.detailType)
+      if (had) had[2]++
+      else kinds.push([item.detailType, verb, 1])
+      steps.push({ kind: item.detailType, verb, what: targetShown(item.detailType, item.summary), when: '' })
+    } else if (item.kind === 'error') {
+      steps.push({ kind: 'failed', verb: t('Failed'), what: '', when: '' })
+    }
+  }
+  const timed = steps.some((s) => s.when)
+  const summary = formatTurnMeta(meta, isZh())
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View className="flex-1 justify-end">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('Close')}
+          className="absolute inset-0 bg-black/45"
+          onPress={onClose}
+        />
+        <View className="max-h-[75%] rounded-t-3xl border-t border-border bg-card px-4 pt-3.5 pb-7">
+          <View className="mb-2.5 flex-row items-center gap-2">
+            <Text className="text-sm font-semibold text-foreground">{t('This turn')}</Text>
+            <View className="flex-1" />
+            {!!summary && <Text className="text-xs text-muted-foreground tabular-nums">{summary}</Text>}
+            {written > 0 && <Text className="font-mono text-xs text-faint">↓{shortCount(written)}</Text>}
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel={t('Close')}
+              className="ml-1 rounded-full p-1 active:opacity-60"
+            >
+              <Icon sf="xmark" md="close" size={14} color="muted-foreground" />
+            </Pressable>
+          </View>
+          {(kinds.length > 0 || tl.failed > 0) && (
+            <View className="mb-2.5 flex-row flex-wrap gap-1.5">
+              {kinds.map(([kind, verb, n]) => (
+                <View key={kind} className="flex-row items-center gap-1 rounded-full bg-secondary px-2 py-0.5">
+                  <ToolGlyph kind={kind} />
+                  <Text className="text-xs text-muted-foreground">
+                    {verb} ×{n}
+                  </Text>
+                </View>
+              ))}
+              {tl.failed > 0 && (
+                <View className="flex-row items-center px-1 py-0.5">
+                  <Text className="text-xs text-faint">{tf('{} failed', tl.failed)}</Text>
+                </View>
+              )}
+            </View>
+          )}
+          <View className="mb-2 h-px bg-border" />
+          <ScrollView className="max-h-96" contentContainerClassName="gap-1.5 pb-2">
+            {steps.slice(0, TRACE_SHOWN).map((s, i) => (
+              <View key={i} className="flex-row items-center gap-2 py-0.5">
+                {timed && <Text className="w-10 font-mono text-xs text-faint tabular-nums">{s.when}</Text>}
+                <ToolGlyph kind={s.kind} />
+                <Text className="text-xs text-muted-foreground">{s.verb}</Text>
+                <Text
+                  className={`min-w-0 flex-1 text-xs text-faint ${['shell', 'read', 'edit', 'write'].includes(s.kind) ? 'font-mono' : ''}`}
+                  numberOfLines={1}
+                >
+                  {s.what}
+                </Text>
+              </View>
+            ))}
+            {steps.length > TRACE_SHOWN && (
+              <Text className="pt-1 text-xs text-faint">{tf('{} more', steps.length - TRACE_SHOWN)}</Text>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  )
+}
+
 /**
  * A reply. Its text is the system's to select: a long press there brings
  * iOS's own menu (Copy, Copy as Markdown, Look Up) and, in that same menu,
- * attaching what is selected as context; nothing of ours opens over it.
+ * attaching what is selected as context (plus inspecting turn duration/trace);
+ * nothing of ours opens over it.
  */
 function Reply({
   text,
   streaming,
+  items,
+  turnMeta,
   footer,
+  footerAlign = 'left',
   agentId,
   onAttach,
 }: {
   text: string
   streaming: boolean
+  items: Item[]
+  turnMeta?: TurnMeta
   footer?: string
+  footerAlign?: 'left' | 'right'
   agentId: string
   onAttach: (text: string) => void
 }) {
+  const [traceOpen, setTraceOpen] = useState(false)
   // The text streams in: read when Attach is pressed, so the menu (and the native view's
   // `contextMenuItems`) stays the same object for every chunk while still updating on language change.
   const textRef = useRef(text)
   textRef.current = text
   const attachLabel = t('Attach as context')
+  const traceMenuLabel =
+    turnMeta && (turnMeta.took !== undefined || turnMeta.hasWork)
+      ? turnMeta.took !== undefined
+        ? `${t('This turn')} · ${elapsed(turnMeta.took)}`
+        : t('This turn')
+      : ''
   const menu = useMemo(
     () => [
       {
@@ -769,47 +911,101 @@ function Reply({
         icon: 'text.quote',
         onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || textRef.current),
       },
+      ...(traceMenuLabel
+        ? [
+            {
+              text: traceMenuLabel,
+              icon: 'clock',
+              onPress: () => setTraceOpen(true),
+            },
+          ]
+        : []),
     ],
-    [onAttach, attachLabel],
+    [onAttach, attachLabel, traceMenuLabel],
   )
   return (
     <View className="py-1.5">
       <Markdown text={text} streaming={streaming} menu={menu} agentId={agentId} />
-      {!!footer && !streaming && <Text className="mt-1 text-xs text-faint">{footer}</Text>}
+      {!!footer && !streaming && turnMeta && (
+        <View className={`mt-1 flex-row ${footerAlign === 'right' ? 'justify-end' : 'justify-start'}`}>
+          <Pressable
+            onPress={() => setTraceOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={footer}
+            className="flex-row items-center gap-1 py-0.5 active:opacity-60"
+          >
+            <Text className="text-xs text-faint tabular-nums">{footer}</Text>
+            <Icon sf="chevron.down" md="expand-more" size={10} color="faint" />
+          </Pressable>
+        </View>
+      )}
+      {turnMeta && (
+        <TurnTraceModal visible={traceOpen} onClose={() => setTraceOpen(false)} items={items} meta={turnMeta} />
+      )}
     </View>
   )
 }
 
 /**
- * A running turn's thinking, folded, where it began: "工作中 12s", counting; the same line becomes
- * "用时 12s" when the turn ends, so the reply under it does not move.
+ * Standalone turn timing row on mobile: top of turn (owning the live clock in `top-*` placements,
+ * settling in place with zero jump) or bottom fallback when a settled turn has no final reply.
  */
-function WorkingLine({
+function TurnMetaLine({
+  clockScope,
+  runHint,
   items,
-  start,
-  open,
-  onPress,
+  meta,
+  placement,
 }: {
+  clockScope: string
+  runHint?: string
   items: Item[]
-  start: number
-  open: boolean
-  onPress: () => void
+  meta: TurnMeta
+  placement: TurnDurationPlacement
 }) {
-  const [mounted] = useState(() => Date.now())
+  const [traceOpen, setTraceOpen] = useState(false)
   const [, tick] = useState(0)
-  useEffect(() => subscribeTick(() => tick((n) => n + 1)), [])
-  const lead = items[start - 1]
-  const label = workingLabel(secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted), isZh())
+  useEffect(() => {
+    if (!meta.live) return
+    return subscribeTick(() => tick((n) => n + 1))
+  }, [meta.live])
+  const alignRight = placement === 'top-right' || placement === 'bottom-right'
+  const now = Date.now()
+  const liveSecs = meta.live
+    ? Math.max(
+        0,
+        Math.floor(
+          (now -
+            resolveLiveTurnStart(
+              clockScope,
+              liveTurnKey(items, meta.start),
+              turnHumanStartedAt(items, meta.start),
+              turnStartedAt(items, meta.start, meta.end),
+              now,
+              runHint,
+            )) /
+            1000,
+        ),
+      )
+    : 0
+  const label = meta.live ? workingLabel(liveSecs, isZh()) : formatTurnMeta(meta, isZh())
+  if (!label) return null
+  if (meta.live) {
+    return <Text className={`py-1 text-xs text-faint tabular-nums ${alignRight ? 'text-right' : ''}`}>{label}</Text>
+  }
   return (
-    <Pressable onPress={onPress} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
-      <Text className="text-sm text-muted-foreground">{label}</Text>
-      <Icon
-        sf={open ? 'chevron.down' : 'chevron.right'}
-        md={open ? 'expand-more' : 'chevron-right'}
-        size={11}
-        color="faint"
-      />
-    </Pressable>
+    <View className={`flex-row py-1 ${alignRight ? 'justify-end' : 'justify-start'}`}>
+      <Pressable
+        onPress={() => setTraceOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        className="flex-row items-center gap-1 active:opacity-60"
+      >
+        <Text className="text-xs text-faint tabular-nums">{label}</Text>
+        <Icon sf="chevron.down" md="expand-more" size={10} color="faint" />
+      </Pressable>
+      <TurnTraceModal visible={traceOpen} onClose={() => setTraceOpen(false)} items={items} meta={meta} />
+    </View>
   )
 }
 
@@ -929,28 +1125,51 @@ function Dot({ delay }: { delay: number }) {
   return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
 }
 
-const clock = (secs: number) => (secs < 60 ? tf('{}s', secs) : tf('{}m {}s', Math.floor(secs / 60), secs % 60))
-
-/** While the agent works: Aries's mark being cast, what it is at, and how long the turn has run. */
-function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
+/** While the agent works: Aries's mark being cast, what it is at, and (when a bottom placement owns the clock) how long the turn has run on its matching edge. */
+function LiveLine({
+  agent,
+  clockScope,
+  runHint,
+  items,
+  placement = 'bottom-left',
+}: {
+  agent: Agent
+  clockScope: string
+  runHint?: string
+  items: Item[]
+  placement?: TurnDurationPlacement
+}) {
+  const showClock = isBottomTurnDuration(placement)
+  const clockRight = placement === 'bottom-right'
   const [, tick] = useState(0)
-  const [mounted] = useState(() => Date.now())
   // The shared 1 s clock (stopped while the app is in the background), not an interval of its own.
-  useEffect(() => subscribeTick(() => tick((n) => n + 1)), [])
+  useEffect(() => {
+    if (!showClock) return
+    return subscribeTick(() => tick((n) => n + 1))
+  }, [showClock])
   const doing = nowDoing(agent, items)
-  const began = turnBegan(items) ?? mounted
-  const secs = Math.max(0, Math.floor((Date.now() - began) / 1000))
+  const now = Date.now()
+  const turnStart = lastTurnStart(items)
+  const began = resolveLiveTurnStart(
+    clockScope,
+    liveTurnKey(items, turnStart),
+    turnHumanStartedAt(items, turnStart),
+    turnStartedAt(items, turnStart, items.length),
+    now,
+    runHint,
+  )
+  const secs = Math.max(0, Math.floor((now - began) / 1000))
   const word = !doing.word ? t('Working') : doing.detail.trim() ? `${doing.word} ${doing.detail.trim()}` : doing.word
   return (
     <View className="flex-row items-center gap-2 py-2">
       <WorkingMark />
       <Text
-        className={`shrink text-sm ${agent.pending.length ? 'text-warning' : 'text-muted-foreground'}`}
+        className={`${clockRight ? 'flex-1' : 'shrink'} text-sm ${agent.pending.length ? 'text-warning' : 'text-muted-foreground'}`}
         numberOfLines={1}
       >
         {word}
       </Text>
-      <Text className="text-xs text-faint">{clock(secs)}</Text>
+      {showClock && <Text className="text-xs text-faint tabular-nums">{elapsedLive(secs)}</Text>}
     </View>
   )
 }
@@ -1022,6 +1241,23 @@ interface RowViewProps {
   onAttach: (text: string) => void
   /** A sub-agent's conversation: its rows open its own calls. */
   subId?: string
+  /** Where turn timing renders (`bottom-left` default). */
+  turnDuration?: TurnDurationPlacement
+}
+
+function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.id === b.id &&
+    a.start === b.start &&
+    a.end === b.end &&
+    a.reply === b.reply &&
+    a.live === b.live &&
+    a.took === b.took &&
+    a.steps === b.steps &&
+    a.hasWork === b.hasWork
+  )
 }
 
 function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
@@ -1038,7 +1274,8 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
     prev.agent.provider !== next.agent.provider ||
     prev.onToggle !== next.onToggle ||
     prev.onAttach !== next.onAttach ||
-    prev.subId !== next.subId
+    prev.subId !== next.subId ||
+    prev.turnDuration !== next.turnDuration
   ) {
     return false
   }
@@ -1047,20 +1284,21 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       return false
     case 'time':
       return prev.row.at === (next.row as Extract<Row, { kind: 'time' }>).at
-    case 'elapsed': {
-      const n = next.row as Extract<Row, { kind: 'elapsed' }>
-      if (
-        prev.row.id !== n.id ||
-        prev.row.start !== n.start ||
-        prev.row.end !== n.end ||
-        prev.row.took !== n.took ||
-        prev.row.open !== n.open ||
-        prev.row.hasThought !== n.hasThought ||
-        prev.row.live !== n.live
-      ) {
-        return false
-      }
-      return prev.row.live ? prev.items[prev.row.start - 1] === next.items[n.start - 1] : true
+    case 'thought': {
+      const n = next.row as Extract<Row, { kind: 'thought' }>
+      return (
+        prev.row.id === n.id &&
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        prev.row.open === n.open &&
+        prev.row.live === n.live
+      )
+    }
+    case 'turn-meta': {
+      const n = next.row as Extract<Row, { kind: 'turn-meta' }>
+      if (prev.row.position !== n.position || !sameTurnMeta(prev.row.meta, n.meta)) return false
+      if (prev.row.meta.live && prev.agent.lastUserMessageAt !== next.agent.lastUserMessageAt) return false
+      return sameSlice(prev.items, next.items, prev.row.meta.start, prev.row.meta.end)
     }
     case 'group':
     case 'work': {
@@ -1073,7 +1311,6 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         pg.end === ng.end &&
         pg.live === ng.live &&
         pg.open === ng.open &&
-        pg.took === ng.took &&
         sameSlice(prev.items, next.items, pg.start, pg.end)
       )
     }
@@ -1085,7 +1322,6 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         prev.row.end === n.end &&
         prev.row.live === n.live &&
         prev.row.open === n.open &&
-        prev.row.took === n.took &&
         prev.row.workerCount === n.workerCount &&
         prev.row.problemCount === n.problemCount &&
         sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
@@ -1107,7 +1343,7 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         prev.row.index !== n.index ||
         prev.row.grouped !== n.grouped ||
         prev.row.turnEnd !== n.turnEnd ||
-        prev.row.turnTook !== n.turnTook
+        !sameTurnMeta(prev.row.turnMeta, n.turnMeta)
       ) {
         return false
       }
@@ -1117,14 +1353,27 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       const prevIsLast = prev.row.index === prev.items.length - 1
       const nextIsLast = n.index === next.items.length - 1
       if (prevIsLast !== nextIsLast) return false
+      if (prev.row.turnMeta && !sameSlice(prev.items, next.items, prev.row.turnMeta.start, prev.row.turnMeta.end)) {
+        return false
+      }
       if (prevItem?.kind === 'retry' && isRunning(prev.agent) !== isRunning(next.agent)) return false
       return true
     }
   }
 }
 
-export const RowView = memo(function RowView({ row, items, agent, onToggle, onAttach, subId }: RowViewProps) {
+export const RowView = memo(function RowView({
+  row,
+  items,
+  agent,
+  onToggle,
+  onAttach,
+  subId,
+  turnDuration = 'bottom-left',
+}: RowViewProps) {
   useZh()
+  const clockScope = subId ? `${agent.id}:${subId}` : agent.id
+  const runHint = subId ? undefined : agent.lastUserMessageAt || undefined
   switch (row.kind) {
     case 'time': {
       const label = chatTime(row.at, undefined, isZh())
@@ -1132,17 +1381,11 @@ export const RowView = memo(function RowView({ row, items, agent, onToggle, onAt
       return <Text className="pt-3 pb-1 text-center text-xs text-faint">{label}</Text>
     }
     case 'live':
-      return <LiveLine agent={agent} items={items} />
-    case 'elapsed': {
-      if (row.live)
-        return <WorkingLine items={items} start={row.start} open={row.open} onPress={() => onToggle(row.id)} />
-      const label = tookLabel(row.took, isZh())
-      if (!row.hasThought) {
-        return <Text className="py-1.5 text-sm text-muted-foreground">{label}</Text>
-      }
+      return <LiveLine agent={agent} clockScope={clockScope} runHint={runHint} items={items} placement={turnDuration} />
+    case 'thought':
       return (
         <Pressable onPress={() => onToggle(row.id)} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
-          <Text className="text-sm text-muted-foreground">{label}</Text>
+          <Text className="text-sm text-muted-foreground">{row.live ? t('Thinking…') : t('Thought')}</Text>
           <Icon
             sf={row.open ? 'chevron.down' : 'chevron.right'}
             md={row.open ? 'expand-more' : 'chevron-right'}
@@ -1151,14 +1394,24 @@ export const RowView = memo(function RowView({ row, items, agent, onToggle, onAt
           />
         </Pressable>
       )
-    }
+    case 'turn-meta':
+      return (
+        <TurnMetaLine
+          clockScope={clockScope}
+          runHint={runHint}
+          items={items}
+          meta={row.meta}
+          placement={turnDuration}
+        />
+      )
     case 'work':
     case 'group': {
-      const words = describe(summarize(items.slice(row.group.start, row.group.end)))
-      const took = row.group.took !== undefined ? tookLabel(row.group.took, isZh()) : ''
-      const line = took && words.trim() ? `${took} · ${words}` : took || words
+      const slice = items.slice(row.group.start, row.group.end)
+      const summaryWords = describe(summarize(slice)).trim()
+      const hasThought = slice.some((i) => i.kind === 'reasoning' && i.text.trim())
+      const words = summaryWords || (hasThought ? (row.group.live ? t('Thinking…') : t('Thought')) : '')
       // A turn's work that has nothing to say yet: the live line under it already says the agent is at it.
-      if (!line.trim()) return null
+      if (!words) return null
       return (
         <Pressable
           onPress={() => onToggle(row.group.id)}
@@ -1166,7 +1419,7 @@ export const RowView = memo(function RowView({ row, items, agent, onToggle, onAt
         >
           {row.group.live ? <Dots /> : <Icon sf="checkmark.circle" md="check-circle-outline" size={14} color="faint" />}
           <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
-            {line}
+            {words}
           </Text>
           <Icon
             sf={row.group.open ? 'chevron.down' : 'chevron.right'}
@@ -1184,7 +1437,6 @@ export const RowView = memo(function RowView({ row, items, agent, onToggle, onAt
       const meta = [
         namedPhases > 1 ? tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases) : '',
         tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length),
-        row.took !== undefined && row.took > 0 ? tookLabel(row.took, isZh()) : '',
       ]
         .filter(Boolean)
         .join(' · ')
@@ -1292,13 +1544,17 @@ export const RowView = memo(function RowView({ row, items, agent, onToggle, onAt
             <UserBubble item={item} agent={agent} onAttach={onAttach} />
           )
         case 'assistant': {
-          const footer =
-            row.turnEnd && row.turnTook !== undefined ? turnStats(items, row.index, isZh(), true) : undefined
+          const meta = row.turnEnd && row.turnMeta && !row.turnMeta.live ? row.turnMeta : undefined
+          const showFooter = isBottomTurnDuration(turnDuration) && !!meta && !isTrivialTurn(meta)
+          const footer = showFooter && meta ? formatTurnMeta(meta, isZh()) : undefined
           return (
             <Reply
               text={item.text}
               streaming={row.turnEnd === false && row.index === items.length - 1}
-              footer={footer}
+              items={items}
+              turnMeta={meta}
+              footer={footer || undefined}
+              footerAlign={turnDuration === 'bottom-right' ? 'right' : 'left'}
               agentId={agent.id}
               onAttach={onAttach}
             />
