@@ -19,6 +19,7 @@ import {
   nameProblem,
   type OpAccount,
   type OpField,
+  opMissing,
   suggestName,
 } from './onePassword'
 
@@ -101,8 +102,7 @@ export function OnePasswordPicker({
 
   // Opened: which account first (op signed in to several, none chosen
   // yet, asks), then the items.
-  useEffect(() => {
-    if (!open) return
+  const begin = (): void => {
     setStep(null)
     void run(t('Asking 1Password…'), async () => {
       const p = await client.request('env/op/accounts', { details: true }, 60_000)
@@ -113,7 +113,19 @@ export function OnePasswordPicker({
       if (list.length > 1 && !selected) setStep({ at: 'accounts', accounts: list })
       else loadItems(selected)
     })
+  }
+  useEffect(() => {
+    if (open) begin()
   }, [open])
+
+  // op not there: the service fetches it from 1Password, signed, then
+  // it is asked again.
+  const installOp = (): void => {
+    void run(t('Installing the 1Password CLI…'), async () => {
+      await client.request('env/op/install', {}, 300_000)
+      return true
+    }).then((installed) => installed && begin())
+  }
 
   const openItem = (item: OpItem): void => {
     void run(t(WAITING), async () => {
@@ -186,13 +198,29 @@ export function OnePasswordPicker({
         {busy}
       </div>
     )
+  } else if (error && opMissing(error)) {
+    body = (
+      <div className="flex flex-col items-start gap-3 pb-3">
+        <p className="text-[12.5px] leading-relaxed text-muted-foreground">
+          {t(
+            'Aries reads 1Password through its CLI (op), which is not on this Mac yet. Aries can install it from 1Password, then turn on “Integrate with 1Password CLI” in 1Password › Settings › Developer.',
+          )}
+        </p>
+        <Button size="sm" onClick={installOp}>
+          {t('Install 1Password CLI')}
+        </Button>
+      </div>
+    )
   } else if (error) {
     body = (
       <div className="flex flex-col gap-3 pb-3">
-        <ErrorLine message={error} onRetry={step?.at === 'fields' ? () => openItem(step.item) : () => loadItems()} />
+        <ErrorLine
+          message={error}
+          onRetry={step?.at === 'fields' ? () => openItem(step.item) : step ? () => loadItems() : begin}
+        />
         <p className="text-[12px] leading-relaxed text-muted-foreground">
           {t(
-            'Aries reads 1Password through its CLI (op). Install it, then turn on “Integrate with 1Password CLI” in 1Password › Settings › Developer.',
+            'Aries reads 1Password through its CLI (op) and the 1Password app: turn on “Integrate with 1Password CLI” in 1Password › Settings › Developer, and unlock 1Password if it asks.',
           )}
         </p>
       </div>

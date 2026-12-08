@@ -288,15 +288,129 @@ and never print, echo, log or write out their values.",
     ))
 }
 
-/// Where the 1Password CLI is: on the `PATH`, else where its installers put it.
-fn op_program() -> PathBuf {
+/// Where the 1Password CLI is: on the `PATH`, else where its installers
+/// put it, else the copy Aries installed itself (`install_op`).
+fn op_program(home: Option<&Path>) -> PathBuf {
     std::env::var_os("PATH")
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
+        .chain(home.map(|home| home.join("bin")))
         .map(|dir| dir.join("op"))
         .find(|candidate| candidate.is_file())
         .unwrap_or_else(|| PathBuf::from("op"))
+}
+
+/// What op's absence is said as; the picker offers to install it on seeing it.
+const OP_MISSING: &str = "The 1Password CLI (op) is not installed";
+
+/// Where 1Password says which version of op is the latest.
+const OP_FEED: &str = "https://app-updates.agilebits.com/check/1/0/CLI2/en/2.0.0/N";
+
+/// What op installed by Aries must be signed as: by Apple's chain, as
+/// 1Password (AgileBits, team 2BUA8C4S2C).
+const OP_SIGNER: &str = r#"anchor apple generic and certificate leaf[subject.OU] = "2BUA8C4S2C""#;
+
+/// A program run to its end: what it printed, or what it complained of.
+async fn run_tool<I, S>(program: &str, args: I) -> Result<String, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let output = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| format!("Could not run {program}: {error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+/// How curl is run here: following redirects, failing on an HTTP error.
+const CURL: [&str; 6] = [
+    "--location",
+    "--fail",
+    "--silent",
+    "--show-error",
+    "--retry",
+    "3",
+];
+
+/// The 1Password CLI installed into the service's `bin`, from 1Password's
+/// own downloads: its latest version for this Mac, kept only when signed
+/// by 1Password. op is a single program; nothing else on the Mac changes.
+async fn install_op(home: &Path) -> Result<Value, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(
+            "Aries installs the 1Password CLI on a Mac only: install op from 1Password's site"
+                .into(),
+        );
+    }
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        other => return Err(format!("There is no 1Password CLI for {other}")),
+    };
+    let feed = run_tool("curl", CURL.iter().chain([&OP_FEED]))
+        .await
+        .map_err(|error| format!("Could not ask 1Password for the latest op: {error}"))?;
+    let version = serde_json::from_str::<Value>(&feed)
+        .ok()
+        .and_then(|feed| feed["version"].as_str().map(str::to_owned))
+        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .ok_or("1Password did not say which op is the latest")?;
+    let url = format!(
+        "https://cache.agilebits.com/dist/1P/op2/pkg/v{version}/op_darwin_{arch}_v{version}.zip"
+    );
+
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    // Unpacked beside where it goes, then moved there whole.
+    let work = tempfile::Builder::new()
+        .prefix(".op-install")
+        .tempdir_in(&bin)
+        .map_err(|error| error.to_string())?;
+    let zip = work.path().join("op.zip");
+    let zip_arg = zip.to_string_lossy();
+    run_tool(
+        "curl",
+        CURL.iter().copied().chain(["--output", &zip_arg, &url]),
+    )
+    .await
+    .map_err(|error| format!("Could not download op {version}: {error}"))?;
+    let into = work.path().to_string_lossy();
+    run_tool("unzip", ["-oq", &zip_arg, "op", "-d", &into])
+        .await
+        .map_err(|error| format!("Could not unpack op {version}: {error}"))?;
+    let unpacked = work.path().join("op");
+    run_tool(
+        "codesign",
+        [
+            "--verify",
+            "--strict",
+            &format!("-R={OP_SIGNER}"),
+            &unpacked.to_string_lossy(),
+        ],
+    )
+    .await
+    .map_err(|_| {
+        format!("The op {version} downloaded is not signed by 1Password, so it was not installed")
+    })?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&unpacked, fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+    }
+    let program = bin.join("op");
+    fs::rename(&unpacked, &program).map_err(|error| error.to_string())?;
+    Ok(json!({"path": program, "version": version}))
 }
 
 /// How often op is run again when it could not reach the 1Password app,
@@ -340,7 +454,7 @@ async fn run_op_once(program: &Path, args: &[String]) -> Result<String, String> 
     let output = match tokio::time::timeout(READ_TIMEOUT, command.output()).await {
         Err(_) => return Err("1Password did not answer in time (was it unlocked?)".into()),
         Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
-            return Err("The 1Password CLI (op) is not installed".into());
+            return Err(OP_MISSING.into());
         }
         Ok(Err(error)) => return Err(error.to_string()),
         Ok(Ok(output)) => output,
@@ -438,8 +552,8 @@ async fn read_all(
 /// The values of `references` (name, reference): from memory when read
 /// before, else from 1Password. One that cannot be read is left out,
 /// and the reason given by name.
-pub async fn resolve(references: &References) -> (Vars, Vars) {
-    resolve_each(&op_program(), references, false).await
+pub async fn resolve(home: Option<&Path>, references: &References) -> (Vars, Vars) {
+    resolve_each(&op_program(home), references, false).await
 }
 
 /// `references` read account by account.
@@ -719,7 +833,7 @@ fn import(home: &Path, request: &Value) -> Result<(), String> {
 /// value), and `op/accounts`, `op/items`, `op/fields` to pick from
 /// 1Password (names and references, never values).
 pub async fn handle(home: PathBuf, request: &Value) -> Result<Value, String> {
-    handle_with(&op_program(), home, request).await
+    handle_with(&op_program(Some(&home)), home, request).await
 }
 
 async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<Value, String> {
@@ -734,6 +848,7 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
             import(&home, request)?;
             shown(&read_store(&home).map_err(|error| error.to_string())?)
         }
+        "env/op/install" => install_op(&home).await?,
         "env/op/accounts" => op_accounts(program, &home, request["details"] == true).await?,
         "env/op/items" => {
             op_items(

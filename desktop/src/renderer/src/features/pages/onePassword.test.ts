@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { accountHint, accountLabel, asVariable, initiallyTicked, type OpField, suggestName } from './onePassword'
+import {
+  accountHint,
+  accountLabel,
+  asVariable,
+  initiallyTicked,
+  type OpField,
+  opMissing,
+  suggestName,
+} from './onePassword'
 
 const field = (id: string, label: string, type = 'STRING', section?: string): OpField => ({
   id,
@@ -36,5 +44,11 @@ describe('1Password picker', () => {
     expect(accountHint(family)).toBe('Family · me@example.com · my.1password.com')
     expect(accountLabel(unnamed)).toBe('me@example.com')
     expect(accountHint(unnamed)).toBe('my.1password.com · ID ABC123')
+  })
+
+  it('knows op being absent from what the service says (vars.rs OP_MISSING), not other failures', () => {
+    expect(opMissing('The 1Password CLI (op) is not installed')).toBe(true)
+    expect(opMissing('1Password did not answer in time (was it unlocked?)')).toBe(false)
+    expect(opMissing('No accounts configured for use with 1Password CLI.')).toBe(false)
   })
 })

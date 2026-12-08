@@ -11,6 +11,9 @@ export function nameProblem(name: string): string | undefined {
   return undefined
 }
 
+/** Whether the service's complaint is that op is not on the Mac (`vars.rs` OP_MISSING). */
+export const opMissing = (error: string): boolean => error.includes('1Password CLI (op) is not installed')
+
 export interface OpAccount {
   /** The user id op takes as `--account`. */
   id: string

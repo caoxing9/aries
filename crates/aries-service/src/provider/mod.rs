@@ -509,7 +509,7 @@ pub fn start(
     let (commands, inbox) = mpsc::unbounded_channel();
     let task = tokio::task::spawn_local(async move {
         if !references.is_empty() {
-            let (values, failed) = crate::vars::resolve(&references).await;
+            let (values, failed) = crate::vars::resolve(start.orchestration.aries_home.as_deref(), &references).await;
             for (name, why) in failed {
                 eprintln!("Environment variable {name} not set from 1Password: {why}");
             }
