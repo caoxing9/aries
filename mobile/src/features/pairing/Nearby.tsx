@@ -1,9 +1,11 @@
 // "On this network": the computers Bonjour finds here. One paired already
 // is used; another asked to pair, its code shown to compare with the one
-// the computer shows, the pairing link it answers with kept.
+// the computer shows, the pairing link it answers with kept. The code is
+// our own dialog, not the system's alert: that one cannot be closed from
+// code, so it stayed up after the computer allowed the pairing.
 
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
+import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native'
 import { PairError, requestPair } from '@aries/bridge/host'
 import { parsePairingLink } from '@aries/bridge/links'
 import { b64, unb64 } from '@aries/bridge/bytes'
@@ -23,7 +25,14 @@ function pairedWith(key: string): string | undefined {
   })?.id
 }
 
-async function pair(found: Found, setBusy: (key: string | null) => void): Promise<void> {
+/** A pairing waiting on the computer: the code to compare, and how to give up on it. */
+type Asking = { name: string; code: string; cancel: () => void }
+
+async function pair(
+  found: Found,
+  setBusy: (key: string | null) => void,
+  setAsking: (asking: Asking | null) => void,
+): Promise<void> {
   const known = pairedWith(found.key)
   if (known) {
     switchHost(known)
@@ -38,15 +47,7 @@ async function pair(found: Found, setBusy: (key: string | null) => void): Promis
       unb64(found.key),
       deviceName(),
       (code) =>
-        Alert.alert(
-          tf('Pair with {}', found.name),
-          tf(
-            'Check that {} shows the code {}, and allow it there.',
-            found.name,
-            `${code.slice(0, 3)} ${code.slice(3)}`,
-          ),
-          [{ text: t('Cancel'), style: 'cancel', onPress: () => abort.abort() }],
-        ),
+        setAsking({ name: found.name, code: `${code.slice(0, 3)} ${code.slice(3)}`, cancel: () => abort.abort() }),
       abort.signal,
     )
     addHost(link, undefined, found.name)
@@ -63,8 +64,34 @@ async function pair(found: Found, setBusy: (key: string | null) => void): Promis
         'error',
       )
   } finally {
+    setAsking(null)
     setBusy(null)
   }
+}
+
+/** The code to compare with the one the computer shows, up until it answers. */
+function CodeDialog({ asking }: { asking: Asking | null }) {
+  return (
+    <Modal visible={!!asking} transparent animationType="fade" statusBarTranslucent onRequestClose={asking?.cancel}>
+      <View className="flex-1 items-center justify-center bg-black/40 px-8">
+        <View className="w-full max-w-[360px] rounded-[28px] bg-card px-6 pt-6 pb-4" style={{ elevation: 6 }}>
+          <Text className="text-lg font-semibold text-foreground">{asking && tf('Pair with {}', asking.name)}</Text>
+          <Text className="mt-2 text-sm text-muted-foreground">
+            {asking && tf('Check that {} shows the code {}, and allow it there.', asking.name, asking.code)}
+          </Text>
+          <Text className="mt-4 text-center text-3xl font-semibold tracking-widest text-foreground" selectable>
+            {asking?.code}
+          </Text>
+          <Pressable
+            onPress={asking?.cancel}
+            className="mt-5 h-11 items-center justify-center rounded-full bg-accent active:opacity-70"
+          >
+            <Text className="text-base font-medium text-foreground">{t('Cancel')}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  )
 }
 
 export function Nearby() {
@@ -75,10 +102,12 @@ export function Nearby() {
   const found = useMemo(() => Object.values(byKey), [byKey])
   const scanning = useNearby((s) => s.scanning)
   const [busy, setBusy] = useState<string | null>(null)
+  const [asking, setAsking] = useState<Asking | null>(null)
   const [round, setRound] = useState(0)
   useEffect(() => startScan(), [round])
   return (
     <View className="gap-2">
+      <CodeDialog asking={asking} />
       <View className="flex-row items-center px-2">
         <Text className="flex-1 text-xs font-medium text-muted-foreground uppercase">{t('On this network')}</Text>
         {scanning ? (
@@ -99,7 +128,7 @@ export function Nearby() {
             <Pressable
               key={f.key}
               disabled={busy !== null}
-              onPress={() => void pair(f, setBusy)}
+              onPress={() => void pair(f, setBusy, setAsking)}
               className={`flex-row items-center gap-3 px-4 py-3 active:bg-accent ${i ? 'border-t border-border' : ''}`}
             >
               <Icon sf="desktopcomputer" md="computer" size={18} color="muted-foreground" />
