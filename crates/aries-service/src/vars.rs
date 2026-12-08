@@ -9,6 +9,11 @@
 //! secret is never told to a client: it is said to be set, and a client
 //! may set it again but not read it.
 //!
+//! A value may also name a secret of a 1Password Environment
+//! (`op-env://<environment id>/<NAME>`), which has no `op://` reference:
+//! read with `op environment secret list --reveal`, the Environment's
+//! secrets all at once.
+//!
 //! Each reaches the agent's process (and so the commands it runs) as an
 //! environment variable, and the agent is told their names and to use
 //! them by name, not print them.
@@ -66,9 +71,29 @@ fn write_store(home: &Path, store: &Value) -> io::Result<()> {
     crate::state::write(home, FILE, &serde_json::to_vec_pretty(store)?)
 }
 
-/// Whether `value` is a 1Password secret reference.
+/// Whether `value` is where a secret is in 1Password: an item's field
+/// (`op://vault/item/field`) or an Environment's secret (`op-env://…`).
 pub fn is_reference(value: &str) -> bool {
+    is_item_reference(value) || environment_reference(value).is_some()
+}
+
+/// Whether `value` is a 1Password secret reference to an item's field.
+fn is_item_reference(value: &str) -> bool {
     value.starts_with("op://") && value.len() <= 1024 && !value.contains(['\n', '\r', '{', '}'])
+}
+
+/// How a 1Password Environment's secret is written here.
+const ENVIRONMENT_SCHEME: &str = "op-env://";
+
+/// The Environment and the secret's name `value` names, when it is
+/// `op-env://<environment id>/<NAME>`.
+fn environment_reference(value: &str) -> Option<(&str, &str)> {
+    let (environment, name) = value.strip_prefix(ENVIRONMENT_SCHEME)?.split_once('/')?;
+    let id = !environment.is_empty()
+        && environment.len() <= 128
+        && environment.chars().all(|c| c.is_ascii_alphanumeric());
+    let named = !name.is_empty() && name.len() <= 256 && !name.contains(['\n', '\r', '\0', '/']);
+    (id && named).then_some((environment, name))
 }
 
 /// Why `name` may not be set here, if it may not: what the service, the
@@ -133,6 +158,7 @@ fn shown(store: &Value) -> Value {
                 "value": if secret && !reference { Value::Null } else { json!(value) },
                 "set": !value.is_empty(),
                 "account": var["account"],
+                "environment": var["environment"],
             })
         })
         .collect();
@@ -209,7 +235,22 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     if value.starts_with("op://") && !is_reference(&value) {
         return Err("Use a 1Password reference like op://vault/item/field".into());
     }
+    if value.starts_with(ENVIRONMENT_SCHEME) && !is_reference(&value) {
+        return Err("Not a secret of a 1Password Environment".into());
+    }
     let mut entry = json!({"name":name,"value":value,"secret":request["secret"] == true});
+    // An Environment's secret: the Environment's name, to show it by.
+    if environment_reference(&value).is_some() {
+        let given = request["environment"]
+            .as_str()
+            .map(|name| name.trim().chars().take(200).collect::<String>());
+        let kept = at
+            .filter(|at| request["value"].is_null() || vars[*at]["value"] == value.as_str())
+            .and_then(|at| vars[at]["environment"].as_str().map(str::to_owned));
+        if let Some(environment) = given.or(kept).filter(|name| !name.is_empty()) {
+            entry["environment"] = json!(environment);
+        }
+    }
     let account = if request.get("account").is_none() && request["value"].is_null() {
         before
             .as_ref()
@@ -288,14 +329,18 @@ and never print, echo, log or write out their values.",
     ))
 }
 
-/// Where the 1Password CLI is: on the `PATH`, else where its installers
-/// put it, else the copy Aries installed itself (`install_op`).
+/// Where the 1Password CLI is: the copy Aries installed itself
+/// (`install_op`, asked for here, so it goes over an older one of the
+/// Mac's), else on the `PATH`, else where its installers put it.
 fn op_program(home: Option<&Path>) -> PathBuf {
-    std::env::var_os("PATH")
+    home.map(|home| home.join("bin"))
         .into_iter()
-        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .chain(
+            std::env::var_os("PATH")
+                .into_iter()
+                .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>()),
+        )
         .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
-        .chain(home.map(|home| home.join("bin")))
         .map(|dir| dir.join("op"))
         .find(|candidate| candidate.is_file())
         .unwrap_or_else(|| PathBuf::from("op"))
@@ -343,6 +388,18 @@ const CURL: [&str; 6] = [
     "3",
 ];
 
+/// The newest 1Password CLI's version, as 1Password's update feed says.
+async fn newest_op() -> Result<String, String> {
+    let feed = run_tool("curl", CURL.iter().chain([&OP_FEED]))
+        .await
+        .map_err(|error| format!("Could not ask 1Password for the latest op: {error}"))?;
+    serde_json::from_str::<Value>(&feed)
+        .ok()
+        .and_then(|feed| feed["version"].as_str().map(str::to_owned))
+        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .ok_or_else(|| "1Password did not say which op is the latest".to_owned())
+}
+
 /// The 1Password CLI installed into the service's `bin`, from 1Password's
 /// own downloads: its latest version for this Mac, kept only when signed
 /// by 1Password. op is a single program; nothing else on the Mac changes.
@@ -358,14 +415,7 @@ async fn install_op(home: &Path) -> Result<Value, String> {
         "x86_64" => "amd64",
         other => return Err(format!("There is no 1Password CLI for {other}")),
     };
-    let feed = run_tool("curl", CURL.iter().chain([&OP_FEED]))
-        .await
-        .map_err(|error| format!("Could not ask 1Password for the latest op: {error}"))?;
-    let version = serde_json::from_str::<Value>(&feed)
-        .ok()
-        .and_then(|feed| feed["version"].as_str().map(str::to_owned))
-        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        .ok_or("1Password did not say which op is the latest")?;
+    let version = newest_op().await?;
     let url = format!(
         "https://cache.agilebits.com/dist/1P/op2/pkg/v{version}/op_darwin_{arch}_v{version}.zip"
     );
@@ -418,10 +468,20 @@ async fn install_op(home: &Path) -> Result<Value, String> {
 const CONNECT_TRIES: u32 = 3;
 
 async fn run_op(program: &Path, args: &[String]) -> Result<String, String> {
+    run_op_given(program, args, None).await
+}
+
+/// `run_op`, with `input` on op's standard input (`op item get -` reads
+/// the items to get from there).
+async fn run_op_given(
+    program: &Path,
+    args: &[String],
+    input: Option<&str>,
+) -> Result<String, String> {
     let mut tries = 0;
     loop {
         tries += 1;
-        match run_op_once(program, args).await {
+        match run_op_once(program, args, input).await {
             Err(error) if tries < CONNECT_TRIES && unreachable_app(&error) => {
                 tokio::time::sleep(Duration::from_millis(800 * u64::from(tries))).await;
             }
@@ -440,18 +500,35 @@ fn unreachable_app(error: &str) -> bool {
         || error.contains("cannot setup session")
 }
 
-async fn run_op_once(program: &Path, args: &[String]) -> Result<String, String> {
+async fn run_op_once(
+    program: &Path,
+    args: &[String],
+    input: Option<&str>,
+) -> Result<String, String> {
+    use tokio::io::AsyncWriteExt;
     // `--cache=false`: the `op` daemon waits on prompts nobody sees when
     // asked by a program with no terminal.
     let mut command = tokio::process::Command::new(program);
     command
         .arg("--cache=false")
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let output = match tokio::time::timeout(READ_TIMEOUT, command.output()).await {
+    let run = async {
+        let mut child = command.spawn()?;
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            // Closed after: op reads to the end.
+            stdin.write_all(input.as_bytes()).await?;
+        }
+        child.wait_with_output().await
+    };
+    let output = match tokio::time::timeout(READ_TIMEOUT, run).await {
         Err(_) => return Err("1Password did not answer in time (was it unlocked?)".into()),
         Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
             return Err(OP_MISSING.into());
@@ -506,8 +583,86 @@ fn account_args(account: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Reads `references` together (one unlock for all), else one at a time.
+/// Reads `references` together (one unlock for all): an Environment's
+/// secrets all at once, items' fields with one `op inject`, else one at a
+/// time.
 async fn read_all(
+    program: &Path,
+    account: Option<&str>,
+    references: &[&str],
+) -> Vec<Result<String, String>> {
+    let mut read: Vec<Option<Result<String, String>>> = vec![None; references.len()];
+    let mut environments: Vec<&str> = Vec::new();
+    for reference in references {
+        if let Some((environment, _)) = environment_reference(reference)
+            && !environments.contains(&environment)
+        {
+            environments.push(environment);
+        }
+    }
+    for environment in environments {
+        let secrets = environment_secrets(program, account, environment, true).await;
+        for (at, reference) in references.iter().enumerate() {
+            let Some((of, name)) = environment_reference(reference) else {
+                continue;
+            };
+            if of != environment {
+                continue;
+            }
+            read[at] = Some(match &secrets {
+                Ok(secrets) => secrets
+                    .iter()
+                    .find(|secret| secret["name"] == name)
+                    .and_then(|secret| secret["value"].as_str())
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("{name} is not in this 1Password Environment")),
+                Err(error) => Err(error.clone()),
+            });
+        }
+    }
+    let items: Vec<&str> = references
+        .iter()
+        .zip(&read)
+        .filter(|(_, read)| read.is_none())
+        .map(|(reference, _)| *reference)
+        .collect();
+    let mut fields = read_fields(program, account, &items).await.into_iter();
+    read.into_iter()
+        .map(|read| {
+            read.or_else(|| fields.next())
+                .unwrap_or_else(|| Err("1Password could not be read".into()))
+        })
+        .collect()
+}
+
+/// An Environment's secrets (`name`, `concealed`), with their values
+/// when `reveal` (to set them for an agent, never to tell a client).
+async fn environment_secrets(
+    program: &Path,
+    account: Option<&str>,
+    environment: &str,
+    reveal: bool,
+) -> Result<Vec<Value>, String> {
+    if environment.starts_with('-') {
+        return Err("No Environment given".into());
+    }
+    let mut args = vec![
+        "environment".to_owned(),
+        "secret".to_owned(),
+        "list".to_owned(),
+        environment.to_owned(),
+        "--format=json".to_owned(),
+    ];
+    if reveal {
+        args.push("--reveal".to_owned());
+    }
+    args.extend(account_args(account));
+    Ok(items_said(&run_op(program, &args).await?, "name"))
+}
+
+/// Items' fields by their references: together (one unlock for all),
+/// else one at a time.
+async fn read_fields(
     program: &Path,
     account: Option<&str>,
     references: &[&str],
@@ -752,6 +907,7 @@ async fn op_items(program: &Path, store: &Value, request: &Value) -> Result<Valu
         .flatten()
         .map(|item| {
             json!({"id":item["id"],"title":item["title"],"category":item["category"],
+                "tags":item["tags"].as_array().cloned().unwrap_or_default(),
                 "vault":{"id":item["vault"]["id"],"name":item["vault"]["name"]}})
         })
         .collect();
@@ -760,8 +916,12 @@ async fn op_items(program: &Path, store: &Value, request: &Value) -> Result<Valu
 }
 
 /// An item's fields, each with its secret reference: labels, never values
-/// (what op says of them stays here).
+/// (what op says of them stays here). Given `items` (each an `itemId` and
+/// `vaultId`), those of each, asked of op together: one unlock for all.
 async fn op_fields(program: &Path, store: &Value, request: &Value) -> Result<Value, String> {
+    if let Some(wanted) = request["items"].as_array() {
+        return op_fields_of_many(program, store, request, wanted).await;
+    }
     let item = op_id(&request["itemId"], "item")?;
     let mut args = vec![
         "item".to_owned(),
@@ -778,6 +938,221 @@ async fn op_fields(program: &Path, store: &Value, request: &Value) -> Result<Val
         "item":{"id":got["id"],"title":got["title"],"vault":{"id":got["vault"]["id"],"name":got["vault"]["name"]}},
         "fields":fields_of(&got),
     }))
+}
+
+/// The 1Password Environments of the account chosen, to pick from: their
+/// names and ids.
+async fn op_environments(program: &Path, store: &Value, request: &Value) -> Result<Value, String> {
+    let mut args = vec![
+        "environment".to_owned(),
+        "list".to_owned(),
+        "--format=json".to_owned(),
+    ];
+    args.extend(account_args(picking_from(store, request)?.as_deref()));
+    let mut environments: Vec<Value> = items_said_by_id(&run_op(program, &args).await?)
+        .into_iter()
+        .map(|environment| json!({"id":environment["id"],"name":environment["name"]}))
+        .collect();
+    environments.sort_by_key(|e| e["name"].as_str().unwrap_or_default().to_lowercase());
+    Ok(json!({"environments":environments}))
+}
+
+/// An Environment's secrets, to pick from: names and how each is read
+/// from here, never a value (one not concealed is said by op, and left
+/// here).
+async fn op_environment(program: &Path, store: &Value, request: &Value) -> Result<Value, String> {
+    let environment = op_id(&request["environmentId"], "Environment")?;
+    let account = picking_from(store, request)?;
+    let secrets: Vec<Value> = environment_secrets(program, account.as_deref(), &environment, false)
+        .await?
+        .into_iter()
+        .filter_map(|secret| {
+            let name = secret["name"].as_str()?;
+            let reference = format!("{ENVIRONMENT_SCHEME}{environment}/{name}");
+            is_reference(&reference).then(|| {
+                json!({"name":name,"concealed":secret["concealed"] != false,"reference":reference})
+            })
+        })
+        .collect();
+    Ok(json!({"environmentId":environment,"secrets":secrets}))
+}
+
+/// Where Homebrew is, when it is.
+fn brew_program() -> Option<PathBuf> {
+    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|brew| brew.is_file())
+}
+
+/// The 1Password CLI here: whether it is, its version, whether it knows
+/// Environments (2.42 on), and how it is updated (`brew` when Homebrew
+/// put it there, or would; else 1Password's installer, `pkg`).
+async fn op_status(program: &Path) -> Value {
+    let version = run_op(program, &["--version".to_owned()])
+        .await
+        .ok()
+        .map(|out| out.trim().to_owned());
+    let environments = version.is_some()
+        && run_op(
+            program,
+            &["environment".into(), "list".into(), "--help".into()],
+        )
+        .await
+        .is_ok();
+    let by_brew = match &version {
+        Some(_) => fs::canonicalize(program)
+            .is_ok_and(|path| path.to_string_lossy().contains("/Caskroom/")),
+        None => brew_program().is_some(),
+    };
+    json!({
+        "installed": version.is_some(),
+        "version": version,
+        "environments": environments,
+        "via": if by_brew { "brew" } else { "aries" },
+    })
+}
+
+/// How long installing the CLI may take: Homebrew updating itself first.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// What a program run to install the CLI said, or its complaint.
+async fn run_installing(
+    program: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(INSTALL_TIMEOUT, command.output())
+        .await
+        .map_err(|_| "Installing the 1Password CLI took too long".to_owned())?
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let line = said
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or_default();
+    Err(if line.is_empty() {
+        format!("Could not install the 1Password CLI ({})", output.status)
+    } else {
+        line.chars().take(300).collect()
+    })
+}
+
+/// Brings the 1Password CLI here up to its newest, or installs it: by
+/// Homebrew when it put it there; else into the service's own `bin`, from
+/// 1Password's downloads (`install_op`), which goes over the Mac's.
+async fn op_update(program: &Path, home: &Path) -> Result<Value, String> {
+    // The tests' stand-in for Homebrew and 1Password's downloads: nothing
+    // of the Mac's is touched.
+    if let Some(stand_in) = std::env::var_os("ARIES_OP_UPDATE") {
+        run_installing(Path::new(&stand_in), &[], &[]).await?;
+        return Ok(op_status(&op_program(Some(home))).await);
+    }
+    let status = op_status(program).await;
+    if status["via"] == "brew"
+        && let Some(brew) = brew_program()
+    {
+        run_installing(
+            &brew,
+            &["upgrade", "--cask", "1password-cli"],
+            &[("HOMEBREW_NO_ENV_HINTS", "1"), ("NONINTERACTIVE", "1")],
+        )
+        .await?;
+    } else if status["version"].as_str() != Some(newest_op().await?.as_str()) {
+        install_op(home).await?;
+    }
+    Ok(op_status(&op_program(Some(home))).await)
+}
+
+/// How many items may be asked for at once.
+const MANY_ITEMS: usize = 200;
+
+/// The fields of several items, in the order asked: from one `op item get
+/// -` given them all; when op cannot take them together, one at a time.
+async fn op_fields_of_many(
+    program: &Path,
+    store: &Value,
+    request: &Value,
+    wanted: &[Value],
+) -> Result<Value, String> {
+    if wanted.is_empty() || wanted.len() > MANY_ITEMS {
+        return Err(format!("Between 1 and {MANY_ITEMS} items, please"));
+    }
+    let mut asked = Vec::new();
+    for item in wanted {
+        asked.push(json!({"id":op_id(&item["itemId"], "item")?,
+            "vault":{"id":op_id(&item["vaultId"], "vault")?}}));
+    }
+    let account = account_args(picking_from(store, request)?.as_deref());
+    let mut args = vec![
+        "item".to_owned(),
+        "get".to_owned(),
+        "-".to_owned(),
+        "--format=json".to_owned(),
+    ];
+    args.extend(account.clone());
+    // Refused or not unlocked, it would be again one at a time: op's
+    // complaint is the answer.
+    let mut got = items_said_by_id(
+        &run_op_given(
+            program,
+            &args,
+            Some(&Value::Array(asked.clone()).to_string()),
+        )
+        .await?,
+    );
+    if got.len() != asked.len() {
+        got.clear();
+        for item in &asked {
+            let mut args = vec![
+                "item".to_owned(),
+                "get".to_owned(),
+                item["id"].as_str().unwrap_or_default().to_owned(),
+                "--format=json".to_owned(),
+                "--vault".to_owned(),
+                item["vault"]["id"].as_str().unwrap_or_default().to_owned(),
+            ];
+            args.extend(account.clone());
+            got.push(parse_op(&run_op(program, &args).await?)?);
+        }
+    }
+    // In the order asked, whatever order op said them in.
+    let position = |item: &Value| asked.iter().position(|a| a["id"] == item["id"]);
+    got.sort_by_key(|item| position(item).unwrap_or(usize::MAX));
+    Ok(json!({"items":got.iter().map(|got| json!({
+        "item":{"id":got["id"],"title":got["title"],"vault":{"id":got["vault"]["id"],"name":got["vault"]["name"]}},
+        "fields":fields_of(got),
+    })).collect::<Vec<_>>()}))
+}
+
+fn items_said_by_id(out: &str) -> Vec<Value> {
+    items_said(out, "id")
+}
+
+/// What op said, one JSON object after another (or a list of them),
+/// those with a `key`.
+fn items_said(out: &str, key: &str) -> Vec<Value> {
+    serde_json::Deserializer::from_str(out)
+        .into_iter::<Value>()
+        .map_while(Result::ok)
+        .flat_map(|said| match said {
+            Value::Array(items) => items,
+            item => vec![item],
+        })
+        .filter(|item| item[key].is_string())
+        .collect()
 }
 
 /// The fields of what `op item get` said that can be read by reference,
@@ -822,7 +1197,7 @@ fn import(home: &Path, request: &Value) -> Result<(), String> {
         set(
             home,
             &json!({"name":var["name"],"value":var["value"],"secret":var["secret"] != false,
-                "account":var["account"]}),
+                "account":var["account"],"environment":var["environment"]}),
         )?;
     }
     Ok(())
@@ -887,10 +1262,11 @@ fn import_from_agent(home: &Path, request: &Value) -> Result<(), String> {
 
 /// `env/…` requests: `list`, `set`, `import`, `remove`, `settings` (the
 /// 1Password account), `check` (whether one can be read now, never its
-/// value), `op/accounts`, `op/items`, `op/fields` to pick from 1Password
-/// (names and references, never values), and `agents`, `agents/import`
-/// to bring over what an agent was given in its own settings (names
-/// only, the values read here).
+/// value), `op/accounts`, `op/items`, `op/fields`, `op/environments`,
+/// `op/environment` to pick from 1Password (names and references, never
+/// values); `op/status`, `op/update` (and `op/install`) for the CLI
+/// itself; and `agents`, `agents/import` to bring over what an agent was
+/// given in its own settings (names only, the values read here).
 pub async fn handle(home: PathBuf, request: &Value) -> Result<Value, String> {
     handle_with(&op_program(Some(&home)), home, request).await
 }
@@ -914,6 +1290,24 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
         }
         "env/op/install" => install_op(&home).await?,
         "env/op/accounts" => op_accounts(program, &home, request["details"] == true).await?,
+        "env/op/status" => op_status(program).await,
+        "env/op/update" => op_update(program, &home).await?,
+        "env/op/environments" => {
+            op_environments(
+                program,
+                &read_store(&home).map_err(|e| e.to_string())?,
+                request,
+            )
+            .await?
+        }
+        "env/op/environment" => {
+            op_environment(
+                program,
+                &read_store(&home).map_err(|e| e.to_string())?,
+                request,
+            )
+            .await?
+        }
         "env/op/items" => {
             op_items(
                 program,
@@ -1330,6 +1724,242 @@ esac
             )
             .await;
             assert!(flag.is_err());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn several_items_fields_are_asked_of_op_together() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("op");
+        // Given its items on stdin, op says them one after another, in its
+        // own order; the tags of each are listed.
+        let script = r#"#!/bin/sh
+printf '%s\n' "$*" >> 'ARGS'
+case "$2 $3 $4" in
+"item list --format=json") echo '[{"id":"i1","title":"SigNoz","tags":["aries"],"vault":{"id":"v1","name":"Private"}}]' ;;
+"item get -") cat > 'STDIN'; printf '%s\n%s\n' \
+ '{"id":"i2","title":"PostHog","vault":{"id":"v2","name":"Ops"},"fields":[{"id":"k","type":"CONCEALED","label":"api key","value":"SECRET-2","reference":"op://Ops/PostHog/api key"}]}' \
+ '{"id":"i1","title":"SigNoz","vault":{"id":"v1","name":"Private"},"fields":[{"id":"t","type":"CONCEALED","label":"SIGNOZ_API_KEY","value":"SECRET-1","reference":"op://Private/SigNoz/SIGNOZ_API_KEY"}]}' ;;
+*) exit 1 ;;
+esac
+"#;
+        let args = dir.path().join("args");
+        let stdin = dir.path().join("stdin");
+        fs::write(
+            &program,
+            script
+                .replace("ARGS", &args.display().to_string())
+                .replace("STDIN", &stdin.display().to_string()),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        run(async {
+            let ask = |kind: &str, fields: Value| {
+                let request = request(kind, fields);
+                let (program, home) = (program.clone(), home.path().to_owned());
+                async move { handle_with(&program, home, &request).await }
+            };
+            let items = ask("env/op/items", json!({})).await.unwrap();
+            assert_eq!(
+                items["message"]["payload"]["items"][0]["tags"],
+                json!(["aries"])
+            );
+            let got = ask(
+                "env/op/fields",
+                json!({"items":[{"itemId":"i1","vaultId":"v1"},{"itemId":"i2","vaultId":"v2"}]}),
+            )
+            .await
+            .unwrap()["message"]["payload"]
+                .clone();
+            let text = got.to_string();
+            assert!(!text.contains("SECRET-"), "{text}");
+            assert_eq!(
+                got["items"][0]["item"]["title"], "SigNoz",
+                "in the order asked"
+            );
+            assert_eq!(
+                got["items"][1]["fields"][0]["reference"],
+                "op://Ops/PostHog/api key"
+            );
+            let given: Value = serde_json::from_slice(&fs::read(&stdin).unwrap()).unwrap();
+            assert_eq!(given[1], json!({"id":"i2","vault":{"id":"v2"}}));
+            let asked = fs::read_to_string(&args).unwrap();
+            assert_eq!(asked.matches("item get").count(), 1, "{asked}");
+            // An id is never a flag; none, or too many, are refused.
+            for items in [
+                json!([{"itemId":"--help","vaultId":"v1"}]),
+                json!([]),
+                json!(vec![json!({"itemId":"i1","vaultId":"v1"}); MANY_ITEMS + 1]),
+            ] {
+                assert!(
+                    ask("env/op/fields", json!({ "items": items }))
+                        .await
+                        .is_err()
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn an_environment_s_secret_is_written_by_its_id_and_name() {
+        assert_eq!(
+            environment_reference("op-env://6ijsqfx/API_KEY"),
+            Some(("6ijsqfx", "API_KEY"))
+        );
+        assert!(is_reference("op-env://6ijsqfx/API_KEY"));
+        for not in [
+            "op-env://",
+            "op-env://6ij/",
+            "op-env:///API_KEY",
+            "op-env://-x/API_KEY",
+            "op-env://6ij/A/B",
+            "op-env://6ij sq/API_KEY",
+        ] {
+            assert!(!is_reference(not), "{not}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_environment_s_secrets_are_picked_by_name_and_read_together() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("op");
+        let script = r#"#!/bin/sh
+printf '%s\n' "$*" >> 'ARGS'
+case "$*" in
+*--version*) echo 2.43.0 ;;
+*"environment list --help"*) ;;
+*"environment list --format=json"*) echo '[{"id":"zz9","name":"Staging","content_version":3},{"id":"env1","name":"api","content_version":1}]' ;;
+*"environment secret list env1 --format=json --reveal"*) echo '[{"name":"API_KEY","value":"SECRET-ENV-1","concealed":true},{"name":"LOG_LEVEL","value":"debug-plain","concealed":false}]' ;;
+*"environment secret list env1 --format=json"*) echo '[{"name":"API_KEY","value":"","concealed":true},{"name":"LOG_LEVEL","value":"debug-plain","concealed":false}]' ;;
+*) exit 1 ;;
+esac
+"#;
+        let args = dir.path().join("args");
+        fs::write(
+            &program,
+            script.replace("ARGS", &args.display().to_string()),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let ask = |kind: &str, fields: Value| {
+            let (program, home) = (program.clone(), home.path().to_owned());
+            let request = request(kind, fields);
+            async move { handle_with(&program, home, &request).await }
+        };
+        run(async {
+            let status =
+                ask("env/op/status", json!({})).await.unwrap()["message"]["payload"].clone();
+            assert_eq!(status["version"], "2.43.0");
+            assert_eq!(status["environments"], true);
+            let listed =
+                ask("env/op/environments", json!({})).await.unwrap()["message"]["payload"].clone();
+            assert_eq!(listed["environments"][0]["name"], "api", "sorted by name");
+            assert_eq!(listed["environments"][0].get("content_version"), None);
+            let picked = ask("env/op/environment", json!({"environmentId":"env1"}))
+                .await
+                .unwrap()["message"]["payload"]
+                .clone();
+            let text = picked.to_string();
+            assert!(
+                !text.contains("SECRET-ENV") && !text.contains("debug-plain"),
+                "{text}"
+            );
+            assert_eq!(picked["secrets"][0]["reference"], "op-env://env1/API_KEY");
+            assert_eq!(picked["secrets"][1]["concealed"], false);
+            assert!(
+                ask("env/op/environment", json!({"environmentId":"--help"}))
+                    .await
+                    .is_err()
+            );
+
+            ask(
+                "env/import",
+                json!({"vars":[
+                    {"name":"API_KEY","value":"op-env://env1/API_KEY","environment":"api"},
+                    {"name":"APP_LOG_LEVEL","value":"op-env://env1/LOG_LEVEL","environment":"api"},
+                    {"name":"GONE","value":"op-env://env1/GONE","environment":"api"}]}),
+            )
+            .await
+            .unwrap();
+            let shown = ask("env/list", json!({})).await.unwrap()["message"]["payload"].clone();
+            assert_eq!(shown["vars"][0]["source"], "1password");
+            assert_eq!(shown["vars"][0]["environment"], "api");
+            // Renamed, it keeps the Environment it is shown by.
+            ask(
+                "env/set",
+                json!({"name":"KEY","previous":"API_KEY","secret":true}),
+            )
+            .await
+            .unwrap();
+            let shown = ask("env/list", json!({})).await.unwrap()["message"]["payload"].clone();
+            assert_eq!(shown["vars"][0]["environment"], "api");
+
+            // Saved again as it is (the form sends its value back), too.
+            ask(
+                "env/set",
+                json!({"name":"KEY","value":"op-env://env1/API_KEY","secret":true}),
+            )
+            .await
+            .unwrap();
+            let shown = ask("env/list", json!({})).await.unwrap()["message"]["payload"].clone();
+            assert_eq!(shown["vars"][0]["environment"], "api");
+
+            // Read for an agent: the Environment once, for all of its.
+            let before = fs::read_to_string(&args)
+                .unwrap()
+                .matches("--reveal")
+                .count();
+            let (values, failed) = resolve_each(&program, &for_agents(home.path()).1, true).await;
+            assert_eq!(
+                fs::read_to_string(&args)
+                    .unwrap()
+                    .matches("--reveal")
+                    .count(),
+                before + 1
+            );
+            assert!(values.contains(&("KEY".to_owned(), "SECRET-ENV-1".to_owned())));
+            assert!(values.contains(&("APP_LOG_LEVEL".to_owned(), "debug-plain".to_owned())));
+            assert_eq!(failed.len(), 1);
+            assert!(
+                failed[0].1.contains("not in this 1Password Environment"),
+                "{failed:?}"
+            );
+            assert!(
+                ask(
+                    "env/set",
+                    json!({"name":"X","value":"op-env://bad id/X","secret":true})
+                )
+                .await
+                .is_err()
+            );
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_cli_is_said_not_to_know_environments() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("op");
+        fs::write(
+            &program,
+            "#!/bin/sh\ncase \"$*\" in *--version*) echo 2.41.1 ;; *) echo '[ERROR] unknown command \"environment\" for \"op\"' >&2; exit 1 ;; esac\n",
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        run(async {
+            let status = op_status(&program).await;
+            assert_eq!(status["version"], "2.41.1");
+            assert_eq!(status["environments"], false);
+            assert_eq!(status["via"], "aries");
+            let missing = op_status(&dir.path().join("none")).await;
+            assert_eq!(missing["installed"], false);
         });
     }
 
