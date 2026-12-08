@@ -12,7 +12,7 @@ import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Switch, Text, 
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { MenuView } from '@react-native-menu/menu'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { foldAs, rowKey } from '@aries/core/fold'
+import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
@@ -24,12 +24,11 @@ import { badgeOf } from '@/features/changes/diff'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
 import { RowView } from '@/features/chat/Rows'
-import { useToolDisplay } from '@/features/settings/store'
+import { useToolDisplay, useTurnDuration } from '@/features/settings/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { useColors } from '@/lib/theme'
-import { useElapsed } from './activity'
 import {
   applyWorkerChanges,
   cleanupWorker,
@@ -57,10 +56,13 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   const providers = useApp((s) => s.providers)
   const timeline = useApp((s) => s.timelines[workerId])
   const display = useToolDisplay()
+  const turnDuration = useTurnDuration()
 
   const items = timeline?.items ?? NO_ITEMS
   const running = worker ? isRunning(worker) : false
-  const elapsed = useElapsed(running, worker?.lastUserMessageAt || worker?.createdAt, worker?.id)
+  useEffect(() => {
+    if (!running) clearLiveTurnStart(workerId)
+  }, [running, workerId])
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [followUp, setFollowUp] = useState('')
   const [sending, setSending] = useState(false)
@@ -78,10 +80,10 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   )
 
   const rows = useMemo(() => {
-    const folded = foldAs(items, running, open, display, { dockedTodos: false })
+    const folded = foldAs(items, running, open, display, { dockedTodos: false, turnDuration })
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
-  }, [items, running, open, display])
+  }, [items, running, open, display, turnDuration])
 
   const hasReply = useMemo(() => items.some((it) => it.kind === 'assistant' && it.text.trim().length > 0), [items])
   const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
@@ -92,9 +94,16 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   const renderRow = useCallback(
     ({ item }: { item: (typeof rows)[number] }) =>
       worker ? (
-        <RowView row={item} items={items} agent={worker} onToggle={handleToggle} onAttach={handleAttach} />
+        <RowView
+          row={item}
+          items={items}
+          agent={worker}
+          onToggle={handleToggle}
+          onAttach={handleAttach}
+          turnDuration={turnDuration}
+        />
       ) : null,
-    [items, worker, handleToggle, handleAttach],
+    [items, worker, handleToggle, handleAttach, turnDuration],
   )
 
   if (!worker) {
@@ -259,14 +268,7 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
             {metaParts.join(' · ')}
           </Text>
           {running ? (
-            <View className="flex-row items-center gap-1.5">
-              {!!elapsed && (
-                <Text className="text-xs text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-                  {elapsed}
-                </Text>
-              )}
-              <WorkingMark size={13} />
-            </View>
+            <WorkingMark size={13} />
           ) : worker.lineage?.appliedAt ? (
             <View className="rounded-full bg-success/15 px-2 py-0.5">
               <Text className="text-[11px] font-semibold text-success">{t('Applied')}</Text>

@@ -40,8 +40,9 @@ function WorkersTabLabel() {
   )
 }
 
-/** Mounted only while hovering a sibling tab so token deltas never re-render the tab strip. */
-function SiblingTooltipText({ worker, activeRun, elapsed }: { worker: Agent; activeRun: boolean; elapsed: string }) {
+/** Mounted only while hovering a sibling tab so token deltas and 1s ticks never re-render the tab strip. */
+function SiblingTooltipText({ worker, activeRun }: { worker: Agent; activeRun: boolean }) {
+  const elapsed = useElapsed(activeRun, worker.lastUserMessageAt || worker.createdAt)
   const activity = useApp((s) => workerActivitySummary(worker, s.timelines[worker.id]?.items))
   return (
     <>
@@ -56,7 +57,6 @@ function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker:
   const running = isRunning(w)
   const waiting = w.pending.length > 0
   const activeRun = running && !waiting
-  const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
   const label = w.lineage?.label || conversationTitle(w)
   const outcome = workerOutcome(w)
   const dot =
@@ -87,13 +87,10 @@ function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker:
           {activeRun ? <Spark size={11} /> : <StatusDot status={dot} />}
           <Mark provider={w.provider} size={13} />
           <span className={cn('max-w-44 truncate', activeRun && !active && 'shimmer-text')}>{label}</span>
-          {activeRun && elapsed && (
-            <span className="font-mono text-[10.5px] tabular-nums text-primary/80">{elapsed}</span>
-          )}
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={6} className="max-w-[240px] text-[11.5px]">
-        <SiblingTooltipText worker={w} activeRun={activeRun} elapsed={elapsed} />
+        <SiblingTooltipText worker={w} activeRun={activeRun} />
       </TooltipContent>
     </Tooltip>
   )

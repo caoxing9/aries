@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store'
 import { Uniwind } from 'uniwind'
 import { create } from 'zustand'
 import type { SpeechEngine } from '@aries/core/dictation'
+import { TURN_DURATION_PLACEMENTS, type TurnDurationPlacement } from '@aries/core/fold'
 import { setDefaultBehavior } from '@/features/chat/store'
 import { type Lang, setLang } from '@/lib/i18n'
 import { movedEarlier } from '@/lib/earlier'
@@ -45,6 +46,8 @@ export interface Settings {
   /** The body text's size, in points. */
   textSize: number
   toolDisplay: ToolDisplay
+  /** Where each turn's elapsed duration appears: four corners or hidden (`bottom-left` default). */
+  turnDuration: TurnDurationPlacement
   sendBehavior: SendBehavior
   /** What writes what is dictated: a model on the computer, or the cloud service set up there. */
   dictationEngine: SpeechEngine
@@ -64,6 +67,7 @@ const DEFAULTS: Settings = {
   appearance: 'system',
   textSize: DEFAULT_TEXT_SIZE,
   toolDisplay: 'quiet',
+  turnDuration: 'bottom-left',
   sendBehavior: 'queue',
   dictationEngine: 'sense-voice',
   sounds: true,
@@ -105,6 +109,7 @@ function parse(v: unknown): Settings {
     textSize: typeof o.textSize === 'number' && Number.isFinite(o.textSize) ? clampSize(o.textSize) : d.textSize,
     // Quiet came to read as Claude's apps do: everyone starts there, once (`quietAsClaude` kept after).
     toolDisplay: o.quietAsClaude === true ? oneOf(o.toolDisplay, ['quiet', 'stream'] as const, d.toolDisplay) : 'quiet',
+    turnDuration: oneOf(o.turnDuration, TURN_DURATION_PLACEMENTS, d.turnDuration),
     quietAsClaude: true,
     sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
     dictationEngine: oneOf(o.dictationEngine, ['sense-voice', 'qwen3-asr', 'cloud'] as const, d.dictationEngine),
@@ -168,6 +173,7 @@ export const setLanguage = (lang: Lang): void => updateSettings({ lang })
 export const setAppearance = (appearance: Appearance): void => updateSettings({ appearance })
 export const setTextSize = (points: number): void => updateSettings({ textSize: clampSize(points) })
 export const setToolDisplay = (toolDisplay: ToolDisplay): void => updateSettings({ toolDisplay })
+export const setTurnDuration = (turnDuration: TurnDurationPlacement): void => updateSettings({ turnDuration })
 export const setSendBehavior = (sendBehavior: SendBehavior): void => updateSettings({ sendBehavior })
 export const setDictationEngine = (dictationEngine: SpeechEngine): void => updateSettings({ dictationEngine })
 export const setSounds = (sounds: boolean): void => updateSettings({ sounds })
@@ -191,6 +197,9 @@ export const useTextSize = (): number => useSettings((s) => s.textSize)
 
 export const toolDisplay = (): ToolDisplay => settings().toolDisplay
 export const useToolDisplay = (): ToolDisplay => useSettings((s) => s.toolDisplay)
+
+export const turnDuration = (): TurnDurationPlacement => settings().turnDuration
+export const useTurnDuration = (): TurnDurationPlacement => useSettings((s) => s.turnDuration)
 
 export const sendBehavior = (): SendBehavior => settings().sendBehavior
 export const useSendBehavior = (): SendBehavior => useSettings((s) => s.sendBehavior)

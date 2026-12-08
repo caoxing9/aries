@@ -48,7 +48,7 @@ import { runTime } from '@aries/core/text'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { Mark } from '../composer/marks'
 import { applyWorkerChanges, openWorkersCompare, openWorkerView, resumeCollaboration } from '../orchestration'
-import { useElapsed, workerActivitySummary } from '../orchestration/activity'
+import { subscribeTick, useElapsed, workerActivitySummary } from '../orchestration/activity'
 import { Spark } from '../shell/StatusMark'
 import { StatusDot } from '../StatusDot'
 import { closeElsewhere, openSubagent, stopBackground, useConversation } from './store'
@@ -372,13 +372,12 @@ function SwarmBoard({ agentId, workers }: { agentId: string; workers: Subagent[]
 /** When this window first saw each piece of background work: how long it has run, when the service does not say. */
 const firstSeen = new Map<string, number>()
 
-/** Ticks every second while shown (a running time). */
+/** Ticks every second while shown (shared 1s clock). */
 function useSecondTick(on: boolean): void {
   const [, tick] = useState(0)
   useEffect(() => {
     if (!on) return
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
+    return subscribeTick(() => tick((n) => n + 1))
   }, [on])
 }
 

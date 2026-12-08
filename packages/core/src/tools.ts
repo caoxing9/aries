@@ -77,14 +77,35 @@ export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: str
   return { kind: '', word: '', detail: '' }
 }
 
-/** When the running turn began: its message's time, as the host recorded it (ms). */
+const isHumanUser = (it: Item): boolean => it.kind === 'user' && it.source !== 'orchestration'
+
+const itemTimeMs = (it: Item): number | undefined => {
+  const raw = 'at' in it ? it.at : undefined
+  if (!raw) return undefined
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+/**
+ * When the running turn began (ms): its opening human message's timestamp, ignoring
+ * orchestration callback deliveries. Falls back to the earliest timestamp in the
+ * current partial turn when the opening prompt lies before the loaded page.
+ */
 export function turnBegan(items: Item[]): number | undefined {
+  let turnStart = 0
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
-    if (it.kind === 'user') {
-      const at = Date.parse(it.at ?? '')
-      return Number.isFinite(at) ? at : undefined
+    if (isHumanUser(it)) {
+      const ms = itemTimeMs(it)
+      if (ms !== undefined) return ms
+      turnStart = i
+      break
     }
   }
-  return undefined
+  let earliest: number | undefined
+  for (let i = turnStart; i < items.length; i++) {
+    const ms = itemTimeMs(items[i])
+    if (ms !== undefined && (earliest === undefined || ms < earliest)) earliest = ms
+  }
+  return earliest
 }

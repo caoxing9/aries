@@ -53,18 +53,25 @@ import { StatusDot } from '../StatusDot'
 import {
   type ArtifactItem,
   describe,
+  formatTurnMeta,
   type Group,
+  liveTurnKey,
+  resolveLiveTurnStart,
   shortCount,
   targetShown,
   tokensIn,
-  turnStart,
-  turnStats,
+  type TurnDurationPlacement,
+  turnHumanStartedAt,
+  type TurnMeta,
+  turnStartedAt,
   workChanges,
   workSummary,
   workTally,
 } from '@aries/core/fold'
+import { subscribeTick } from '../orchestration/activity'
 import { openPath, previewPath, setFold, statPaths, useTimelineUi } from './store'
 import {
+  elapsed,
   extOf,
   fileKind,
   fileSize,
@@ -72,9 +79,7 @@ import {
   gist,
   middleCut,
   nameOf,
-  secondsSince,
   shortDir,
-  tookLabel,
   workingLabel,
 } from '@aries/core/text'
 import { Lines, ToolGlyph, toolVerb } from './ToolRow'
@@ -109,13 +114,17 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
     if (tl.failed > 0) words += t(', ') + tf('{} failed', tl.failed)
     if (tl.stopped) words = `${t('Stopped')} · ${words}`
   } else {
-    const parts = [tl.stopped ? t('Stopped') : t('Completed')]
-    if (tl.messages > 0) parts.push(tl.messages === 1 ? t('1 message') : tf('{} messages', tl.messages))
-    if (tl.failed > 0) parts.push(tf('{} failed', tl.failed))
-    words = parts.join(' · ')
+    const hasThought = items.slice(group.start, group.end).some((i) => i.kind === 'reasoning' && i.text.trim())
+    if (hasThought && tl.messages === 0 && tl.failed === 0 && !tl.stopped) {
+      words = group.live ? t('Thinking…') : t('Thought')
+    } else {
+      const parts = [tl.stopped ? t('Stopped') : t('Completed')]
+      if (tl.messages > 0) parts.push(tl.messages === 1 ? t('1 message') : tf('{} messages', tl.messages))
+      if (tl.failed > 0) parts.push(tf('{} failed', tl.failed))
+      words = parts.join(' · ')
+    }
   }
   const Icon = tl.failed > 0 ? CircleAlert : CircleCheck
-  const took = group.took !== undefined ? tookLabel(group.took, isZh()) : ''
   return (
     <button
       type="button"
@@ -125,14 +134,6 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
       className="group/work -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <Icon className="size-3.5 shrink-0 text-(--fg-faint)" />
-      {took && (
-        <>
-          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums group-hover/work:text-foreground">
-            {took}
-          </span>
-          <span className="shrink-0 text-[12px] text-(--fg-faint)">·</span>
-        </>
-      )}
       <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/work:text-foreground">
         {words}
       </span>
@@ -147,7 +148,6 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
 /** A run of calls, one line, as Claude's apps write it: what they did ("Ran 6 commands"), the lines they changed, how many failed; pressed, the calls under it. */
 export function GroupLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
   const [summary, added, removed] = workSummary(items, group.start, group.end)
-  const took = group.took !== undefined ? tookLabel(group.took, isZh()) : ''
   return (
     <button
       type="button"
@@ -156,14 +156,6 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
       aria-expanded={group.open}
       className="group/run -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-2 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
-      {took && (
-        <>
-          <span className="shrink-0 text-[14px] text-muted-foreground tabular-nums group-hover/run:text-foreground">
-            {took}
-          </span>
-          <span className="shrink-0 text-[14px] text-(--fg-faint)">·</span>
-        </>
-      )}
       <span className="min-w-0 shrink truncate text-[14px] text-muted-foreground group-hover/run:text-foreground">
         {describe(summary)}
       </span>
@@ -182,103 +174,59 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
   )
 }
 
-/** Seconds the running turn (its message at `items[start - 1]`) has run, ticking each second. */
-function useRunning(items: Item[], start: number, on: boolean): number {
-  const [mounted] = useState(() => Date.now())
+/** Seconds the running turn (`items[start..end]`) has run, on the shared 1s clock (monotonic across deltas). */
+function useRunning(agentId: string, items: Item[], start: number, end: number, on: boolean, runHint?: string): number {
   const [, tick] = useState(0)
   useEffect(() => {
     if (!on) return
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
+    return subscribeTick(() => tick((n) => n + 1))
   }, [on])
-  const lead = items[start - 1]
-  return secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted)
+  if (!on) return 0
+  const now = Date.now()
+  const started = resolveLiveTurnStart(
+    agentId,
+    liveTurnKey(items, start),
+    turnHumanStartedAt(items, start),
+    turnStartedAt(items, start, end),
+    now,
+    runHint,
+  )
+  return Math.max(0, Math.floor((now - started) / 1000))
 }
 
 /**
- * A turn's thinking, folded, where it began: "工作中 12s" while the turn runs, the same line "用时 12s >" once
- * it is done (so the reply under it does not move); opens the thinking inline, else the turn trace.
+ * Pure thinking disclosure for thinking-only turns in quiet mode:
+ * "Thinking…" while live, "Thought >" once done. Never carries a clock (Single Clock Owner).
  */
-export function ElapsedLine({
+export function ThinkingLine({
   agentId,
-  items,
-  start,
-  end,
   id,
-  took,
   open,
-  hasThought,
   live = false,
 }: {
   agentId: string
-  items: Item[]
-  start: number
-  end: number
   id: string
-  took: number
   open: boolean
-  hasThought: boolean
   live?: boolean
 }) {
-  const running = useRunning(items, start, live)
-  const label = live ? workingLabel(running, isZh()) : tookLabel(took, isZh())
-  if (hasThought) {
-    return (
-      <button
-        type="button"
-        data-find-skip=""
-        data-testid="elapsed-line"
-        onClick={() => setFold(agentId, id, !open)}
-        aria-expanded={open}
-        className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
-      >
-        <span
-          className={cn(
-            'text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground',
-            live && 'shimmer-text',
-          )}
-        >
-          {label}
-        </span>
-        <ChevronRight
-          className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')}
-        />
-      </button>
-    )
-  }
-  let reply = -1
-  for (let i = end - 1; i >= start; i--) {
-    if (items[i]?.kind === 'assistant') {
-      reply = i
-      break
-    }
-  }
-  if (reply < 0) {
-    return (
-      <div data-find-skip="" data-testid="elapsed-line" className="flex min-h-[26px] items-center select-none">
-        <span className="text-[14px] text-muted-foreground tabular-nums">{label}</span>
-      </div>
-    )
-  }
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-find-skip=""
-          data-testid="elapsed-line"
-          className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl) data-[state=open]:bg-(--hl)"
-        >
-          <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">
-            {label}
-          </span>
-          <ChevronRight className="size-[13px] shrink-0 text-(--fg-faint)" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-2">
-        <TurnTrace items={items} reply={reply} />
-      </PopoverContent>
-    </Popover>
+    <button
+      type="button"
+      data-find-skip=""
+      data-testid="thinking-line"
+      onClick={() => setFold(agentId, id, !open)}
+      aria-expanded={open}
+      className="group/thought -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+    >
+      <span
+        className={cn('text-[14px] text-muted-foreground group-hover/thought:text-foreground', live && 'shimmer-text')}
+      >
+        {live ? t('Thinking…') : t('Thought')}
+      </span>
+      <ChevronRight
+        className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')}
+      />
+    </button>
   )
 }
 
@@ -669,17 +617,15 @@ export function TodoCard({ lines, running }: { lines: TodoLine[]; running: boole
 /** How many steps the turn's trace lists before "N more". */
 const TRACE_SHOWN = 60
 
-/** The trace of the turn the reply at `reply` ends (DSH Go's 本轮轨迹): how long, its steps, each step in turn. */
-function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
-  const start = turnStart(items, reply)
-  const began =
-    start > 0 && items[start - 1]?.kind === 'user' ? Date.parse((items[start - 1] as { at?: string }).at ?? '') : NaN
-  const [tl] = workTally(items, start, reply)
+/** The trace of a turn (`TurnMeta`): how long, its steps, each step in turn. */
+function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
+  const began = turnStartedAt(items, meta.start, meta.end) ?? NaN
+  const [tl] = workTally(items, meta.body, meta.end)
   let written = 0
   const kinds: [string, string, number][] = []
   const steps: { kind: string; verb: string; what: string; when: string }[] = []
   const first = (text: string) => gist(text, false, 90)
-  for (let i = start; i <= reply; i++) {
+  for (let i = meta.body; i < meta.end; i++) {
     const item = items[i]
     if (!item) continue
     if (item.kind === 'reasoning') {
@@ -691,7 +637,7 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
       const s = Number.isFinite(began) && Number.isFinite(to) && to >= began ? Math.floor((to - began) / 1000) : -1
       steps.push({
         kind: 'said',
-        verb: i === reply ? t('Replied') : t('Said'),
+        verb: i === meta.reply ? t('Replied') : t('Said'),
         what: first(item.text),
         when: s >= 0 ? `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '',
       })
@@ -704,12 +650,13 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
     } else if (item.kind === 'error') steps.push({ kind: 'failed', verb: t('Failed'), what: '', when: '' })
   }
   const timed = steps.some((s) => s.when)
+  const summary = formatTurnMeta(meta, isZh())
   return (
     <div className="flex w-[380px] flex-col gap-2 p-1">
       <div className="flex items-center gap-2">
         <span className="text-[12px] font-semibold text-foreground">{t('This turn')}</span>
         <span className="flex-1" />
-        <span className="text-[11px] text-muted-foreground">{turnStats(items, reply, isZh())}</span>
+        {summary && <span className="text-[11px] text-muted-foreground tabular-nums">{summary}</span>}
         {written > 0 && <span className="font-mono text-[11px] text-(--fg-faint)">↓{shortCount(written)}</span>}
       </div>
       {(kinds.length > 0 || tl.failed > 0) && (
@@ -759,32 +706,116 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
   )
 }
 
-/** What the turn took, at the reply's foot: pressed, the turn's trace. */
-export function TurnStats({
+/** Clickable turn timing & trace trigger (`用时 14s · 3 步 ▾`); opens TurnTrace popover. */
+export function TurnMetaButton({
   items,
-  reply,
-  showDuration = true,
+  meta,
+  align = 'start',
+  flushLeft = false,
+  flushRight = false,
+  compact = false,
+  traceOnly = false,
+  hoverOnly = false,
 }: {
   items: Item[]
-  reply: number
-  showDuration?: boolean
+  meta: TurnMeta
+  align?: 'start' | 'end'
+  flushLeft?: boolean
+  flushRight?: boolean
+  /** Brief duration only (e.g. `<1s`, `3s`), shown on hover for trivial plain-text replies. */
+  compact?: boolean
+  /** Shows `Trace ▾` without duration (used on hover when turnDuration === 'off'). */
+  traceOnly?: boolean
+  /** Visible only while hovering or focusing the parent `.group/reply` (or while popover is open). */
+  hoverOnly?: boolean
 }) {
-  const stats = turnStats(items, reply, isZh(), showDuration)
-  if (!stats) return null
+  const label = traceOnly
+    ? meta.hasWork
+      ? t('Trace')
+      : ''
+    : compact
+      ? meta.took !== undefined
+        ? elapsed(meta.took)
+        : ''
+      : formatTurnMeta(meta, isZh())
+  if (!label) return null
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="-mx-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)"
+          data-find-skip=""
+          data-testid="turn-meta-button"
+          className={cn(
+            'flex h-[24px] shrink-0 items-center gap-[3px] rounded-md px-1.5 text-[11.5px] text-(--fg-faint) tabular-nums transition-colors hover:bg-(--hl) hover:text-muted-foreground data-[state=open]:bg-(--hl) data-[state=open]:text-foreground',
+            flushLeft && '-ml-1.5',
+            flushRight && '-mr-1.5',
+            hoverOnly &&
+              'opacity-0 transition-opacity group-hover/reply:opacity-100 focus-within:opacity-100 data-[state=open]:opacity-100',
+          )}
         >
-          <span className="text-[11px] text-(--fg-faint) tabular-nums">{stats}</span>
-          <ChevronDown className="size-[11px] text-(--fg-faint)" />
+          <span>{label}</span>
+          {!compact && <ChevronDown className="size-[11px]" />}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-2">
-        <TurnTrace items={items} reply={reply} />
+      <PopoverContent align={align} className="w-auto p-2">
+        <TurnTrace items={items} meta={meta} />
       </PopoverContent>
     </Popover>
+  )
+}
+
+/**
+ * Standalone turn timing row: at top of turn (`top-left`/`top-right`, owning the live clock and
+ * settling in place with zero jump) or at bottom of turn when there is no final assistant reply.
+ */
+export function TurnMetaRow({
+  agentId,
+  runHint,
+  items,
+  meta,
+  placement,
+  position,
+}: {
+  agentId: string
+  runHint?: string
+  items: Item[]
+  meta: TurnMeta
+  placement: TurnDurationPlacement
+  position: 'top' | 'bottom'
+}) {
+  const running = useRunning(agentId, items, meta.start, meta.end, meta.live, runHint)
+  const alignEnd = placement === 'top-right' || placement === 'bottom-right'
+  if (meta.live) {
+    return (
+      <div
+        data-find-skip=""
+        data-testid="turn-meta-row"
+        data-position={position}
+        className={cn('flex min-h-[24px] items-center select-none', alignEnd ? 'justify-end' : 'justify-start')}
+      >
+        <span className="shimmer-text text-[12px] text-muted-foreground tabular-nums">
+          {workingLabel(running, isZh())}
+        </span>
+      </div>
+    )
+  }
+  const summary = formatTurnMeta(meta, isZh())
+  if (!summary) return null
+  return (
+    <div
+      data-find-skip=""
+      data-testid="turn-meta-row"
+      data-position={position}
+      className={cn('flex min-h-[24px] items-center select-none', alignEnd ? 'justify-end' : 'justify-start')}
+    >
+      <TurnMetaButton
+        items={items}
+        meta={meta}
+        align={alignEnd ? 'end' : 'start'}
+        flushLeft={!alignEnd}
+        flushRight={alignEnd}
+      />
+    </div>
   )
 }

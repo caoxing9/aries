@@ -456,15 +456,26 @@ export function elapsed(secs: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`
 }
 
+/** Compact live elapsed duration (ticks from 0s): "0s", "12s", "1m 15s", "1h 5m". */
+export function elapsedLive(secs: number): string {
+  const s = Math.max(0, Math.floor(secs))
+  return s < 1 ? '0s' : elapsed(s)
+}
+
+/** Compact elapsed duration from milliseconds: "0s", "14s", "1m 15s", "2m", "1h 2m". */
+export function formatElapsedMs(ms: number): string {
+  return elapsedLive(Math.max(0, Math.floor(ms / 1000)))
+}
+
 /** Total duration of a finished turn: "用时 46m 11s" / "Took 46m 11s". */
 export function tookLabel(secs: number, zh = isZh()): string {
   const dur = elapsed(secs)
   return zh ? `用时 ${dur}` : `Took ${dur}`
 }
 
-/** A running turn's thinking line, counting ("工作中 12s"): it becomes "用时 12s" in place when the turn ends. */
+/** A running turn's duration label, counting ("工作中 12s"): it becomes "用时 12s" in place when the turn ends. */
 export function workingLabel(secs: number, zh = isZh()): string {
-  const dur = secs < 1 ? '0s' : elapsed(secs)
+  const dur = elapsedLive(secs)
   return zh ? `工作中 ${dur}` : `Working ${dur}`
 }
 
@@ -475,16 +486,9 @@ export function secondsSince(at: string | undefined, fallback: number, now = Dat
   return Math.max(0, Math.floor((now - from) / 1000))
 }
 
-/** How long a turn has run, as the live line says it ("41s", "2m 41s"). */
-export function runTime(secs: number, zh = isZh()): string {
-  if (zh) {
-    if (secs < 60) return `${secs} 秒`
-    if (secs < 3600) return `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`
-    return `${Math.floor(secs / 3600)} 小时 ${Math.floor(secs / 60) % 60} 分`
-  }
-  if (secs < 60) return `${secs}s`
-  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`
-  return `${Math.floor(secs / 3600)}h ${Math.floor(secs / 60) % 60}m`
+/** How long a running turn or background job has run, unified with compact elapsed format ("0s", "41s", "2m 41s"). */
+export function runTime(secs: number): string {
+  return elapsedLive(secs)
 }
 
 /** What a retry row says while waiting (host network recovery or provider retry) and once settled. */

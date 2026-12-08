@@ -4,6 +4,7 @@
 import { create } from 'zustand'
 
 import { type AppIconId, DEFAULT_APP_ICON, isAppIconId } from '@aries/core/appIcons'
+import { TURN_DURATION_PLACEMENTS, type TurnDurationPlacement } from '@aries/core/fold'
 import type { Lang } from '@/i18n'
 import { share } from './share'
 
@@ -120,6 +121,8 @@ export interface Settings {
   modelOrder: Record<string, string[]>
   /** How the conversation shows the agent's work: one line a turn, or each step as it happens. */
   toolCalls: 'quiet' | 'stream'
+  /** Where each turn's elapsed duration & trace trigger appear: four corners or hidden (`bottom-left` default). */
+  turnDuration: TurnDurationPlacement
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
   linkOpen: 'ask' | 'aries' | 'system'
   /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too. */
@@ -210,6 +213,7 @@ export const defaultSettings: Settings = {
   hiddenModels: {},
   modelOrder: {},
   toolCalls: 'quiet',
+  turnDuration: 'bottom-left',
   linkOpen: 'ask',
   keepAwake: 'on',
   lidAwake: 'off',
@@ -285,6 +289,12 @@ function load(): Settings {
     if ((saved.alertSound as string) === 'both') saved.alertSound = 'chiptune'
     // An icon since taken out of the picker: back to the app's own.
     if (saved.appIcon !== undefined && !isAppIconId(saved.appIcon)) delete saved.appIcon
+    if (
+      saved.turnDuration !== undefined &&
+      !(TURN_DURATION_PLACEMENTS as readonly string[]).includes(saved.turnDuration)
+    ) {
+      delete saved.turnDuration
+    }
     return { ...defaultSettings, ...saved }
   } catch {
     return defaultSettings

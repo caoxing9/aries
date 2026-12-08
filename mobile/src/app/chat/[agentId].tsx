@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { placeName } from '@aries/core/attention'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
-import { foldAs, rowKey } from '@aries/core/fold'
+import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
 import { type Agent, isRunning } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
@@ -25,7 +25,7 @@ import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ToLatest } from '@/features/chat/ToLatest'
 import { useTapToDismiss } from '@/features/chat/tapToDismiss'
 import { newConversationPlace } from '@/features/projects/newPlace'
-import { useToolDisplay } from '@/features/settings/store'
+import { useToolDisplay, useTurnDuration } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer, restingBottom } from '@/features/chat/Composer'
 import { promptName } from '@/components/NamePrompt'
@@ -433,12 +433,16 @@ const ChatTimeline = memo(function ChatTimeline({
   const running = isRunning(agent)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const display = useToolDisplay()
+  const turnDuration = useTurnDuration()
+  useEffect(() => {
+    if (!running) clearLiveTurnStart(agentId)
+  }, [running, agentId])
 
   const rows = useMemo(() => {
-    const folded = foldAs(items, running, open, display, { dockedTodos: true })
+    const folded = foldAs(items, running, open, display, { dockedTodos: true, turnDuration })
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
-  }, [items, running, open, display])
+  }, [items, running, open, display, turnDuration])
 
   const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
   const attach = useCallback(
@@ -452,9 +456,16 @@ const ChatTimeline = memo(function ChatTimeline({
   // The latest `items` go to every row as they are: `RowView`'s memo keeps the rows that did not change.
   const renderItem = useCallback(
     ({ item }: { item: (typeof rows)[number] }) => (
-      <RowView row={item} items={items} agent={agent} onToggle={handleToggle} onAttach={attach} />
+      <RowView
+        row={item}
+        items={items}
+        agent={agent}
+        onToggle={handleToggle}
+        onAttach={attach}
+        turnDuration={turnDuration}
+      />
     ),
-    [items, agent, handleToggle, attach],
+    [items, agent, handleToggle, attach, turnDuration],
   )
 
   if (timeline?.loading && items.length === 0) {
