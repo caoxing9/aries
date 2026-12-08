@@ -56,6 +56,11 @@ its reply says it.
   the service to push it (`aries.push.usage.request {label, percent, ends}`).
 - Each kind can be turned off on the phone (Turn finished, Approvals,
   Questions and errors, Plan limits): `events` in its registration.
+- A subtask's finished turn is not pushed unless the phone turns
+  Subtask finished on (`events.workers`, off by default): one that reports
+  to its parent never is, the parent speaking for it; one that waits for
+  the owner's review is then. What a subtask asks, and its failure when no
+  parent hears of it, are pushed as any conversation's.
 
 ## The Live Activity
 
@@ -134,7 +139,7 @@ none is left), the user's alone (0600):
 { "id": "<this space's id at the gateway>", "gateway": "host:port", "tls": false,
   "devices": [{ "token": "…", "env": "production", "lang": "zh", "hide": false,
                 "pairing": "<token>", "space": null,
-                "events": { "finished": true, "permission": true, "attention": true, "usage": true },
+                "events": { "finished": true, "permission": true, "attention": true, "usage": true, "workers": false },
                 "activity": { "start": "<push-to-start token, hex>", "live": "<the one showing, hex>" } }],
   "secret": "<the bridge's secret key, base64>", "tokens": ["<pairing tokens good now>"] }
 ```
@@ -277,8 +282,8 @@ on the first start).
 
 Over the bridge (already encrypted), after the device authenticated:
 
-- Device → computer: `{ "type": "aries_push_register", "device": "<its own id>", "token": "<hex>", "env": "production", "app": "dev.aries.app", "lang": "zh", "icon": "synthwave", "hide": false, "events": { "finished": true, "permission": true, "attention": true, "usage": true }, "activity": { "start": "<hex>", "live": "<hex>" } }`
-  (no `app`, an older app: the gateway's own topic; no `events`, an older app: all of them; no `activity`, or empty
+- Device → computer: `{ "type": "aries_push_register", "device": "<its own id>", "token": "<hex>", "env": "production", "app": "dev.aries.app", "lang": "zh", "icon": "synthwave", "hide": false, "events": { "finished": true, "permission": true, "attention": true, "usage": true, "workers": false }, "activity": { "start": "<hex>", "live": "<hex>" } }`
+  (no `app`, an older app: the gateway's own topic; no `events`, an older app: all of them but `workers`; no `activity`, or empty
   tokens: no Live Activity; `icon`, the Home Screen icon's id, whose
   colours the Live Activity's mark is drawn in: none, the default's)
   (an empty token: it no longer wants any).

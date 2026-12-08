@@ -28,6 +28,8 @@ export interface PushEvents {
   attention: boolean
   /** A plan's limit passes 80% and 95%. */
   usage: boolean
+  /** A subtask finished its turn: off unless turned on. */
+  workers: boolean
 }
 
 export interface PushPrefs {
@@ -76,7 +78,7 @@ const DEFAULTS: Settings = {
     on: true,
     hide: false,
     live: true,
-    events: { finished: true, permission: true, attention: true, usage: true },
+    events: { finished: true, permission: true, attention: true, usage: true, workers: false },
   },
 }
 
@@ -123,6 +125,7 @@ function parse(v: unknown): Settings {
         permission: bool(events.permission, d.push.events.permission),
         attention: bool(events.attention, d.push.events.attention),
         usage: bool(events.usage, d.push.events.usage),
+        workers: bool(events.workers, d.push.events.workers),
       },
     },
   }

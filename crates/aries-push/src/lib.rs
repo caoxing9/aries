@@ -59,7 +59,8 @@ pub fn keypair() -> ([u8; 32], [u8; 32]) {
 // ------------------------------------------------------------ who wants it
 
 /// What a device wants to hear of: each kind can be turned off on the
-/// phone. A device that names none (an older app) hears of all.
+/// phone. A device that names none (an older app) hears of all, but for a
+/// subtask's finished turn, which is told only to one that asks for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Events {
     /// A turn finished.
@@ -70,22 +71,26 @@ pub struct Events {
     pub attention: bool,
     /// The plan's limit is near.
     pub usage: bool,
+    /// A subtask finished its turn (one that does not report to its parent):
+    /// off unless the device turns it on, `finished` being on too.
+    pub workers: bool,
 }
 
 impl Default for Events {
     fn default() -> Self {
-        Self { finished: true, permission: true, attention: true, usage: true }
+        Self { finished: true, permission: true, attention: true, usage: true, workers: false }
     }
 }
 
 impl Events {
     pub fn from_json(v: Option<&Value>) -> Self {
         let on = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_bool).unwrap_or(true);
-        Self { finished: on("finished"), permission: on("permission"), attention: on("attention"), usage: on("usage") }
+        let workers = v.and_then(|v| v.get("workers")).and_then(Value::as_bool).unwrap_or(false);
+        Self { finished: on("finished"), permission: on("permission"), attention: on("attention"), usage: on("usage"), workers }
     }
 
     pub fn to_json(self) -> Value {
-        json!({ "finished": self.finished, "permission": self.permission, "attention": self.attention, "usage": self.usage })
+        json!({ "finished": self.finished, "permission": self.permission, "attention": self.attention, "usage": self.usage, "workers": self.workers })
     }
 
     /// Whether a note of `kind` is wanted.
@@ -96,6 +101,12 @@ impl Events {
             Kind::Finished => self.finished,
             Kind::Usage => self.usage,
         }
+    }
+
+    /// Whether `note` is wanted: its kind, and a subtask's finished turn
+    /// only by a device that asked to hear of those.
+    pub fn hears(self, note: &Note) -> bool {
+        self.wants(note.kind) && (self.workers || !(note.worker && note.kind == Kind::Finished))
     }
 }
 
@@ -475,6 +486,8 @@ pub struct Note {
     pub permission: Option<String>,
     /// The automation whose run it is.
     pub schedule: Option<String>,
+    /// A subtask's (an agent with a parent), not a conversation's own.
+    pub worker: bool,
 }
 
 fn zh(lang: &str) -> bool {
