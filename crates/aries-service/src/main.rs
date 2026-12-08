@@ -23,6 +23,8 @@ mod state;
 mod terminal;
 mod timeline;
 mod transfer;
+mod skills;
+mod skills_market;
 mod vars;
 mod worktree_gc;
 
@@ -291,6 +293,24 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     let reply = match vars::handle(home, &request).await {
                                         Ok(reply) => {
                                             if matches!(request["type"].as_str(), Some("env/set" | "env/import" | "env/remove" | "env/settings")) {
+                                                shared.borrow_mut().restart_idle_sessions();
+                                            }
+                                            reply
+                                        }
+                                        Err(error) => envelope("rpc_error", json!({"requestId":request["requestId"],"error":error})),
+                                    };
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
+                            kind if kind.starts_with("skills/") => {
+                                let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let home = shared.borrow().home.clone();
+                                    let reply = match skills::handle(&home, &request).await {
+                                        Ok(reply) => {
+                                            // Most agents read their skills when they start.
+                                            if matches!(request["type"].as_str(), Some("skills/share" | "skills/remove" | "skills/create" | "skills/install" | "skills/add")) {
                                                 shared.borrow_mut().restart_idle_sessions();
                                             }
                                             reply

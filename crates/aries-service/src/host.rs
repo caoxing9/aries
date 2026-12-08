@@ -1694,6 +1694,7 @@ fn session(
             .map(str::to_owned)
     };
     let cwd = text(agent, "cwd")?.to_owned();
+    crate::skills::for_session(&host.home, family, &settings);
     let mut plugins = if family == "claude" {
         crate::schedule::brought(host, agent)
     } else {

@@ -37,6 +37,12 @@ export interface SuggestContext {
 interface Row {
   id: string
   group?: 'model' | 'context'
+  /** The heading of the part of the `/` list it is in: commands, skills, a plugin's. */
+  section?: string
+  /** A plugin's `name:` before its label, shown faint. */
+  prefix?: string
+  /** A plugin folded into one row: picking it lists its commands. */
+  folder?: boolean
   icon?: 'bot' | 'folder' | 'file'
   providerMark?: string
   /** Provider's ordered models (default/matched model first) for in-place drill-down. */
@@ -52,10 +58,24 @@ interface Row {
 const ROWS = 8
 const ROW_H = 32
 
+/** A plugin with more commands than this is folded into one row in the `/` list. */
+const FOLD = 3
+
+/** A plugin's name from its namespace, or from the `(Name) ` its commands' descriptions start with. */
+function pluginName(space: string, commands: SlashCommand[]): string {
+  for (const c of commands) {
+    const m = /^\(([^)]+)\)\s/.exec(c.description)
+    if (m) return m[1]
+  }
+  return space.charAt(0).toUpperCase() + space.slice(1)
+}
+
 /**
  * The rows `/query` lists: the agent's commands filtered by what is typed
  * (those that start with it, then those that contain it) before the list
  * is cut, so every command and skill can be found however many there are.
+ * In parts: Aries's own, the agent's commands, skills, then each plugin's
+ * (`name:` ones), which with nothing typed are one row each to open.
  */
 export function slashRows(
   commands: SlashCommand[],
@@ -66,22 +86,66 @@ export function slashRows(
   const builtin: SlashCommand[] = includeOrchestration
     ? ORCHESTRATION_SLASH_COMMANDS.map((c) => ({ ...c, description: t(c.description) }))
     : []
-  const merged = builtin.length ? [...builtin, ...commands] : commands
-  return filterCommands(merged, query)
-    .filter((c) => !hidden(c.name))
-    .map((c) => {
-      const h = hint(c.name, provider)
-      const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
-      return {
-        id: c.name,
-        label: `/${c.name}`,
-        argHint: c.hint || undefined,
-        detail,
+  const seen = new Set<string>()
+  const all = [...builtin, ...commands].filter((c) => !hidden(c.name) && !seen.has(c.name) && !!seen.add(c.name))
+  const space = (c: SlashCommand): string | null => (c.name.includes(':') ? c.name.slice(0, c.name.indexOf(':')) : null)
+  const plugins = new Map<string, SlashCommand[]>()
+  for (const c of all) {
+    const ns = space(c)
+    if (ns) plugins.set(ns, [...(plugins.get(ns) ?? []), c])
+  }
+  const row = (c: SlashCommand, section: string): Row => {
+    const ns = space(c)
+    const h = hint(c.name, provider)
+    const about = ns ? c.description.replace(/^\([^)]+\)\s*/, '') : c.description
+    const detail = h ? (about ? `${about} · ${t(h)}` : t(h)) : about
+    return {
+      id: c.name,
+      section,
+      label: ns ? c.name.slice(ns.length + 1) : `/${c.name}`,
+      prefix: ns ? `/${ns}:` : undefined,
+      argHint: c.hint || undefined,
+      detail,
+      code: true,
+      pick: { kind: 'slash' as const, insert: `/${c.name} ` },
+    }
+  }
+  const builtinNames = new Set(builtin.map((c) => c.name))
+  const sectionOf = (c: SlashCommand): string => {
+    const ns = space(c)
+    if (ns) return pluginName(ns, plugins.get(ns) ?? [])
+    if (builtinNames.has(c.name)) return 'Aries'
+    return c.skill ? t('Skills') : t('Commands')
+  }
+  const rank = (c: SlashCommand): number => (builtinNames.has(c.name) ? 0 : space(c) ? 3 : c.skill ? 2 : 1)
+  if (!query) {
+    // A plugin of a few is listed as they are; one of many is a row to open.
+    const folded = (c: SlashCommand): boolean => (plugins.get(space(c) ?? '')?.length ?? 0) > FOLD
+    const loose = all.filter((c) => !folded(c)).sort((a, b) => rank(a) - rank(b))
+    const folders = [...plugins.entries()]
+      .filter(([, list]) => list.length > FOLD)
+      .map(([ns, list]): Row => ({
+        id: `plugin:${ns}`,
+        section: t('Plugins'),
+        label: `/${ns}:`,
+        detail: `${pluginName(ns, list)} · ${list.length}`,
         code: true,
-        pick: { kind: 'slash' as const, insert: `/${c.name} ` },
-      }
-    })
-    .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
+        folder: true,
+        pick: { kind: 'slash', insert: `/${ns}:` },
+      }))
+    return [...loose.slice(0, 50).map((c) => row(c, sectionOf(c))), ...folders]
+  }
+  // Grouped by part, each in the order the match puts its first one.
+  const found = filterCommands(all, query, 500)
+  const order = new Map<string, number>()
+  for (const c of found) {
+    const key = sectionOf(c)
+    if (!order.has(key)) order.set(key, rank(c) * 1000 + order.size)
+  }
+  return found
+    .map((c, i) => ({ c, i, at: order.get(sectionOf(c)) ?? 0 }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map(({ c }) => row(c, sectionOf(c)))
 }
 
 /** The suggestions for the composer's state; `menu` answers the editor's keys, `apply` an edit. */
@@ -516,15 +580,27 @@ function Panel({
           </div>
         </div>
       ) : (
-        <div ref={list} className="scroll-thin overflow-y-auto" style={{ maxHeight: ROWS * ROW_H }}>
+        <div ref={list} className="scroll-thin overflow-x-hidden overflow-y-auto" style={{ maxHeight: ROWS * ROW_H }}>
           {rows.map((row, i) => {
             const isSelected = i === selected
             const canDrill = !!row.providerMark && (row.subModels?.length ?? 0) > 1
             const prev = i > 0 ? rows[i - 1] : undefined
             const showDivider = !!prev?.group && !!row.group && prev.group !== row.group
+            const sections = rows[0]?.section !== rows[rows.length - 1]?.section
+            const showSection = sections && !!row.section && prev?.section !== row.section
             return (
               <Fragment key={row.id}>
                 {showDivider && <div className="mx-2 my-1 border-t border-border/55" role="separator" />}
+                {showSection && (
+                  <div
+                    className={cn(
+                      'px-2 pb-1 text-[11.5px] font-medium text-muted-foreground/80',
+                      i > 0 ? 'pt-2.5' : 'pt-1',
+                    )}
+                  >
+                    {row.section}
+                  </div>
+                )}
                 <div
                   data-index={i}
                   role="option"
@@ -546,6 +622,7 @@ function Panel({
                     <FileText className="size-[15px] shrink-0 text-muted-foreground" />
                   ) : null}
                   <span className={cn('text-[14px]', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
+                    {row.prefix && <span className="text-muted-foreground/60">{row.prefix}</span>}
                     {row.label}
                   </span>
                   {row.argHint && (
@@ -561,6 +638,7 @@ function Panel({
                       {row.detail}
                     </span>
                   )}
+                  {row.folder && <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground/75" />}
                   {canDrill && (
                     <button
                       type="button"

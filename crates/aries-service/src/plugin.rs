@@ -948,7 +948,7 @@ fn shown(home: &Path, mut plugin: Value) -> Value {
     plugin
 }
 
-async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
+pub(crate) async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
     let output = tokio::time::timeout(
         Duration::from_secs(120),
         tokio::process::Command::new("git")
