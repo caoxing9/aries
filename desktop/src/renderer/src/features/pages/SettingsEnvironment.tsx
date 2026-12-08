@@ -13,8 +13,8 @@ import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, failed } from '@/store/app'
 import { AgentEnvImport, type AgentSource, agentSources } from './AgentEnvImport'
-import { accountHint, accountLabel, nameProblem, type OpAccount } from './onePassword'
-import { OnePasswordPicker } from './OnePasswordPicker'
+import { accountHint, accountLabel, nameProblem, type OpAccount, type OpStatus } from './onePassword'
+import { OnePasswordPicker, opCliStatus, updateOpCli } from './OnePasswordPicker'
 import { SBlock, SCard, Seg, Select, SRow, SSection } from './settingsKit'
 
 export interface EnvVar {
@@ -26,6 +26,8 @@ export interface EnvVar {
   set: boolean
   /** The 1Password account a reference was picked from; none, the default. */
   account?: string | null
+  /** The 1Password Environment it is a secret of (`op-env://…`), by name. */
+  environment?: string | null
 }
 
 interface EnvState {
@@ -35,7 +37,7 @@ interface EnvState {
 
 type Kind = 'secrets' | 'variables'
 
-const isReference = (value: string): boolean => value.startsWith('op://')
+const isReference = (value: string): boolean => value.startsWith('op://') || value.startsWith('op-env://')
 
 /** A 1Password reference is a secret, whatever it was saved as. */
 export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password' ? 'secrets' : 'variables')
@@ -50,6 +52,8 @@ async function ask(type: string, body: Record<string, unknown> = {}): Promise<En
 }
 
 function describe(v: EnvVar): string {
+  if (v.source === '1password' && v.value?.startsWith('op-env://'))
+    return `${tf('Environment {}', v.environment ?? '')} › ${v.value.split('/').pop() ?? ''}`
   if (v.source === '1password') return v.value ?? ''
   if (v.secret) return v.set ? '••••••••' : t('Not set')
   return v.value ?? ''
@@ -348,6 +352,52 @@ function ImportOffer({ label, count, onClick }: { label: string; count: number; 
   )
 }
 
+/** The 1Password CLI here: its version, and installed or brought up to date with a click. */
+function OnePasswordCliCard({ refresh }: { refresh: number }) {
+  const [status, setStatus] = useState<OpStatus | null>(null)
+  const [updating, setUpdating] = useState(false)
+  const [said, setSaid] = useState<string>()
+  useEffect(() => {
+    opCliStatus()
+      .then(setStatus)
+      .catch(() => undefined)
+  }, [refresh])
+  if (!status) return null
+  const update = (): void => {
+    setUpdating(true)
+    setSaid(undefined)
+    const before = status.version
+    updateOpCli()
+      .then((now) => {
+        setStatus(now)
+        setSaid(now.version === before ? t('Already the newest') : tf('Updated to {}', now.version ?? ''))
+      })
+      .catch(
+        failed(status.installed ? t('Could not update the 1Password CLI') : t('Could not install the 1Password CLI')),
+      )
+      .finally(() => setUpdating(false))
+  }
+  const hint = !status.installed
+    ? t('Not installed. Aries reads 1Password through it.')
+    : [
+        tf('Version {}', status.version ?? ''),
+        status.environments ? undefined : t('update it to add from 1Password Environments'),
+        said,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+  return (
+    <SCard>
+      <SRow id="env-1password-cli" title={t('1Password CLI')} hint={hint}>
+        <Button size="sm" variant="secondary" onClick={update} disabled={updating}>
+          {updating && <Spinner className="size-3.5" />}
+          {status.installed ? t('Update') : t('Install')}
+        </Button>
+      </SRow>
+    </SCard>
+  )
+}
+
 export function EnvironmentSection() {
   const [state, setState] = useState<EnvState | null>(null)
   const [error, setError] = useState<string>()
@@ -499,6 +549,8 @@ export function EnvironmentSection() {
         </p>
       </SSection>
       <SSection title="1Password">
+        {/* The picker may have updated it. */}
+        <OnePasswordCliCard refresh={pickerClosed} />
         <OnePasswordAccountCard
           account={state.onePasswordAccount}
           accounts={accounts}

@@ -50,6 +50,24 @@ export function accountHint(a: OpAccount): string {
     .join(' · ')
 }
 
+export interface OpItem {
+  id: string
+  title: string
+  category?: string
+  tags?: string[]
+  vault: { id: string; name: string }
+}
+
+/** An item, told apart from one of the same id in another vault. */
+export const itemKey = (i: OpItem): string => `${i.vault.id}/${i.id}`
+
+/** Whether `item` is one a search for `query` finds: by title, vault or tag. */
+export function itemMatches(item: OpItem, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return [item.title, item.vault.name, ...(item.tags ?? [])].some((text) => text.toLowerCase().includes(needle))
+}
+
 export interface OpField {
   id: string
   label: string
@@ -89,3 +107,16 @@ export function initiallyTicked(fields: OpField[]): Set<string> {
   const secret = fields.find((f) => f.type === 'CONCEALED')
   return new Set(secret ? [secret.id] : [])
 }
+
+/** The 1Password CLI on the Mac, as the service finds it (`env/op/status`). */
+export interface OpStatus {
+  installed: boolean
+  version: string | null
+  /** Whether it knows 1Password Environments (2.42 on). */
+  environments: boolean
+  /** How it is updated: by Homebrew, which put it there; else Aries fetches it from 1Password. */
+  via: 'brew' | 'aries'
+}
+
+/** The name an Environment's secret suggests: its own, made a variable's if it is not one. */
+export const environmentName = (name: string): string => (looksLikeVariable(name) ? name : asVariable(name) || 'SECRET')
