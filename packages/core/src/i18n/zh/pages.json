@@ -279,5 +279,20 @@
   "Nothing found": "没有找到",
   "Could not add {}": "无法添加 {}",
   "From the skills market…": "从 Skills 市场添加…",
-  "From": "来源"
+  "From": "来源",
+  "Import from an agent": "从 Agent 导入",
+  "Import from {} ({})": "从 {} 导入（{} 个）",
+  "Import from": "导入来源",
+  "Reading the agents’ settings…": "正在读取各 Agent 的设置…",
+  "No variables were found in the agents’ settings: Claude’s settings.json env, Codex’s config.toml shell_environment_policy.set or Gemini’s .env.": "没有在各 Agent 的设置里找到变量：Claude 的 settings.json env、Codex 的 config.toml shell_environment_policy.set、Gemini 的 .env。",
+  "Bring over what you gave one agent in its own settings, so every agent has it. Only names come to this window.": "把某个 Agent 自己设置里的变量搬过来，让所有 Agent 都能用。这个窗口只看得到名称。",
+  "Already set": "已设置",
+  "Import it as a secret or a variable": "作为密钥或变量导入",
+  "Variable": "变量",
+  "Import 1": "导入 1 个",
+  "Import {}": "导入 {} 个",
+  "Could not import them": "无法导入",
+  "This name belongs to the system or to Aries": "这个名称属于系统或 Aries",
+  "This name decides which account an agent signs in to; set it in the provider's settings": "这个名称决定 Agent 登录哪个账号，请在对应 Agent 的设置里设置",
+  "A name is letters, digits and underscores, not starting with a digit": "名称只能包含字母、数字和下划线，且不能以数字开头"
 }

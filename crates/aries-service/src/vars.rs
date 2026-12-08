@@ -828,10 +828,69 @@ fn import(home: &Path, request: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// What the agents' own settings give (`agent_env`), by agent: names,
+/// whether each looks secret, is set here already or may not be; never
+/// a value.
+fn agents_found(home: &Path) -> Result<Value, String> {
+    let config = crate::config::read(home).map_err(|error| error.to_string())?;
+    let store = read_store(home).map_err(|error| error.to_string())?;
+    let set_here = |name: &str| {
+        store["vars"]
+            .as_array()
+            .is_some_and(|vars| vars.iter().any(|var| var["name"] == name))
+    };
+    let sources: Vec<Value> = crate::agent_env::found(&config)
+        .iter()
+        .map(|found| {
+            let vars: Vec<Value> = found
+                .vars
+                .iter()
+                .map(|(name, value)| {
+                    json!({
+                        "name": name,
+                        "secret": crate::agent_env::looks_secret(name, value),
+                        "set": set_here(name),
+                        "refused": refused(name),
+                    })
+                })
+                .collect();
+            json!({"id":found.id,"label":found.label,
+                "path":crate::agent_env::shown_path(&found.path),"vars":vars})
+        })
+        .collect();
+    Ok(json!({ "sources": sources }))
+}
+
+/// Sets those named, as secrets or not, with the values the agent `from`
+/// was given: all are checked first, so none is set when one cannot be.
+fn import_from_agent(home: &Path, request: &Value) -> Result<(), String> {
+    let config = crate::config::read(home).map_err(|error| error.to_string())?;
+    let from = request["from"].as_str().unwrap_or_default();
+    let found = crate::agent_env::found(&config)
+        .into_iter()
+        .find(|found| found.id == from)
+        .ok_or_else(|| format!("No variables found for {from}"))?;
+    let chosen = request["vars"].as_array().ok_or("No variables given")?;
+    let mut vars = Vec::new();
+    for var in chosen {
+        let name = var["name"].as_str().unwrap_or_default();
+        let value = found
+            .vars
+            .iter()
+            .find(|(found, _)| found == name)
+            .map(|(_, value)| value)
+            .ok_or_else(|| format!("{name} is not in {}", found.label))?;
+        vars.push(json!({"name":name,"value":value,"secret":var["secret"] == true}));
+    }
+    import(home, &json!({ "vars": vars }))
+}
+
 /// `env/…` requests: `list`, `set`, `import`, `remove`, `settings` (the
 /// 1Password account), `check` (whether one can be read now, never its
-/// value), and `op/accounts`, `op/items`, `op/fields` to pick from
-/// 1Password (names and references, never values).
+/// value), `op/accounts`, `op/items`, `op/fields` to pick from 1Password
+/// (names and references, never values), and `agents`, `agents/import`
+/// to bring over what an agent was given in its own settings (names
+/// only, the values read here).
 pub async fn handle(home: PathBuf, request: &Value) -> Result<Value, String> {
     handle_with(&op_program(Some(&home)), home, request).await
 }
@@ -842,6 +901,11 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
         "env/list" => shown(&read_store(&home).map_err(|error| error.to_string())?),
         "env/set" => {
             set(&home, request)?;
+            shown(&read_store(&home).map_err(|error| error.to_string())?)
+        }
+        "env/agents" => agents_found(&home)?,
+        "env/agents/import" => {
+            import_from_agent(&home, request)?;
             shown(&read_store(&home).map_err(|error| error.to_string())?)
         }
         "env/import" => {
@@ -1322,5 +1386,86 @@ printf ok
         let told = hint(&["SIGNOZ_API_KEY", "POSTHOG_KEY"]).unwrap();
         assert!(told.contains("SIGNOZ_API_KEY, POSTHOG_KEY"));
         assert!(told.contains("never print"));
+    }
+
+    #[test]
+    fn an_agent_s_variables_come_over_by_name_their_values_never_shown() {
+        let home = tempfile::tempdir().unwrap();
+        let claude = home.path().join("claude");
+        fs::create_dir_all(&claude).unwrap();
+        fs::write(
+            claude.join("settings.json"),
+            r#"{"env":{"SIGNOZ_URL":"https://signoz.example","SIGNOZ_API_KEY":"s3cr3t","ANTHROPIC_MODEL":"x"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            home.path().join("config.json"),
+            json!({"providers":{"claude":{"env":{"CLAUDE_CONFIG_DIR":claude}}}}).to_string(),
+        )
+        .unwrap();
+        run(async {
+            let listed = handle(home.path().to_owned(), &request("env/agents", json!({})))
+                .await
+                .unwrap();
+            assert!(!listed.to_string().contains("s3cr3t"));
+            let vars = listed["message"]["payload"]["sources"][0]["vars"].clone();
+            let var = |name: &str| {
+                vars.as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|var| var["name"] == name)
+                    .cloned()
+                    .unwrap()
+            };
+            assert_eq!(var("SIGNOZ_URL")["secret"], false);
+            assert_eq!(var("SIGNOZ_API_KEY")["secret"], true);
+            assert!(var("ANTHROPIC_MODEL")["refused"].is_string());
+            let refused = handle(
+                home.path().to_owned(),
+                &request(
+                    "env/agents/import",
+                    json!({"from":"claude","vars":[{"name":"SIGNOZ_URL"},{"name":"ANTHROPIC_MODEL"}]}),
+                ),
+            )
+            .await;
+            assert!(refused.is_err());
+            assert!(
+                read_store(home.path()).unwrap()["vars"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            let imported = handle(
+                home.path().to_owned(),
+                &request(
+                    "env/agents/import",
+                    json!({"from":"claude","vars":[{"name":"SIGNOZ_URL","secret":false},
+                        {"name":"SIGNOZ_API_KEY","secret":true}]}),
+                ),
+            )
+            .await
+            .unwrap();
+            assert!(!imported.to_string().contains("s3cr3t"));
+            let (plain, _) = for_agents(home.path());
+            assert_eq!(
+                plain,
+                [
+                    ("SIGNOZ_URL", "https://signoz.example"),
+                    ("SIGNOZ_API_KEY", "s3cr3t")
+                ]
+                .map(|(n, v)| (n.to_owned(), v.to_owned()))
+            );
+            let again = handle(home.path().to_owned(), &request("env/agents", json!({})))
+                .await
+                .unwrap();
+            let set: Vec<_> = again["message"]["payload"]["sources"][0]["vars"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|var| var["set"] == true)
+                .map(|var| var["name"].clone())
+                .collect();
+            assert_eq!(set, [json!("SIGNOZ_API_KEY"), json!("SIGNOZ_URL")]);
+        });
     }
 }
