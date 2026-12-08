@@ -1146,6 +1146,66 @@ function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean):
   for (const [id, p] of changes.workspaces) pinWorkspace(id, p)
 }
 
+/**
+ * A row's menu, from its "…" or a right-click, the same for a conversation's row and a workspace's: what both
+ * have, in the same places; then what is its workspace's (a conversation of a project's own folder shares that
+ * workspace with every other started there, so its row has none of it); its archive last.
+ */
+function RowMenu({
+  agent,
+  onRename,
+  pinned,
+  onPin,
+  workspaceId,
+  archive,
+}: {
+  /** The conversation the row shows, if any. */
+  agent?: Agent
+  onRename: () => void
+  pinned: boolean
+  onPin: (pinned: boolean) => void
+  /** A workspace's row: its unread mark, labels and files. */
+  workspaceId?: string
+  archive: ReactNode
+}) {
+  return (
+    <>
+      {agent && (
+        <MenuRow
+          icon={<AppWindow />}
+          label={t('Open conversation in new window')}
+          onSelect={() => openInNewWindow(agent.id)}
+        />
+      )}
+      <MenuRow icon={<Pencil />} label={t('Rename')} onSelect={onRename} />
+      <MenuRow
+        icon={pinned ? <PinOff /> : <Pin />}
+        label={pinned ? t('Unpin') : t('Pin')}
+        onSelect={() => onPin(!pinned)}
+      />
+      {workspaceId && (
+        <>
+          <MenuLine />
+          <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(workspaceId)} />
+          <MenuRow
+            icon={<Layers />}
+            label={t('Labels…')}
+            onSelect={() => openFrameDialog({ kind: 'labels', workspaceId })}
+          />
+          <MenuRow
+            icon={<RotateCw />}
+            label={t('Recover files')}
+            description={t('If its folder went missing')}
+            onSelect={() => recoverWorkspace(workspaceId)}
+          />
+        </>
+      )}
+      <MenuLine />
+      {archive}
+    </>
+  )
+}
+
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
 function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
   const agents = useApp((s) => s.agents)
@@ -1220,24 +1280,13 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
           />
         }
         menu={
-          <>
-            <MenuRow
-              icon={<Pencil />}
-              label={t('Rename')}
-              onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })}
-            />
-            <MenuRow
-              icon={pinned ? <PinOff /> : <Pin />}
-              label={pinned ? t('Unpin') : t('Pin')}
-              onSelect={() => pinRow({ agent, workspace }, !pinned)}
-            />
-            <MenuRow
-              icon={<AppWindow />}
-              label={t('Open conversation in new window')}
-              onSelect={() => openInNewWindow(agent.id)}
-            />
-            <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
-          </>
+          <RowMenu
+            agent={agent}
+            onRename={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })}
+            pinned={pinned}
+            onPin={(p) => pinRow({ agent, workspace }, p)}
+            archive={<MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />}
+          />
         }
       />
       {showTree && treeExpanded && <SidebarWorkerTree parentId={agent.id} workers={workers} />}
@@ -1331,43 +1380,18 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
         }
         actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
         menu={
-          <>
-            <MenuRow
-              icon={pinned ? <PinOff /> : <Pin />}
-              label={pinned ? t('Unpin') : t('Pin')}
-              onSelect={() => pinRow(row, !pinned)}
-            />
-            <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
-            <MenuRow
-              icon={<Layers />}
-              label={t('Labels…')}
-              onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })}
-            />
-            <MenuRow
-              icon={<RotateCw />}
-              label={t('Recover files')}
-              description={t('If its folder went missing')}
-              onSelect={() => recoverWorkspace(w.id)}
-            />
-            <MenuRow
-              icon={<Pencil />}
-              label={t('Rename')}
-              onSelect={() => {
-                // The row shows its newest conversation, by that one's title: a rename names it.
-                if (shown) openFrameDialog({ kind: 'rename-agent', id: shown.id, name: conversationTitle(shown) })
-                else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
-              }}
-            />
-            {shown && (
-              <MenuRow
-                icon={<AppWindow />}
-                label={t('Open conversation in new window')}
-                onSelect={() => openInNewWindow(shown.id)}
-              />
-            )}
-            <MenuLine />
-            <MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />
-          </>
+          <RowMenu
+            agent={shown}
+            onRename={() => {
+              // The row shows its newest conversation, by that one's title: a rename names it.
+              if (shown) openFrameDialog({ kind: 'rename-agent', id: shown.id, name: conversationTitle(shown) })
+              else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
+            }}
+            pinned={pinned}
+            onPin={(p) => pinRow(row, p)}
+            workspaceId={w.id}
+            archive={<MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />}
+          />
         }
       />
       {showTree && shown && treeExpanded && <SidebarWorkerTree parentId={shown.id} workers={workers} />}

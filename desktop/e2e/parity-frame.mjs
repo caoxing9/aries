@@ -162,6 +162,18 @@ async function pass(lang) {
     // A conversation's own row (its workspace has several) has it too.
     await sidebar.getByTestId('conversation-row').first().click({ button: 'right' })
     await page.getByRole('menuitem', { name: T('Archive', '归档'), exact: true }).waitFor()
+    // What both rows have, in the same places; a workspace's own items between; the archive last in both.
+    const ofConversation = await page.getByRole('menuitem').allInnerTexts()
+    const shared = ofConversation.slice(0, -1)
+    check(
+      JSON.stringify(fromMore.slice(0, shared.length)) === JSON.stringify(shared) &&
+        ofConversation.at(-1) === T('Archive', '归档') &&
+        fromMore.at(-1) === T('Archive workspace', '归档对话'),
+      `a conversation's row and a workspace's have their items in the same order: ${ofConversation.join(' · ')} / ${fromMore.join(' · ')}`.replace(
+        /\n/g,
+        ' ',
+      ),
+    )
     await page.keyboard.press('Escape')
     await page.getByRole('menu').waitFor({ state: 'detached' })
 
