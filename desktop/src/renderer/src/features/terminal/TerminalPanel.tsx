@@ -11,6 +11,7 @@ import type { Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useLayout } from '@/store/layout'
 import {
+  askTerminalFocus,
   attachScreen,
   createTerminal,
   killTerminal,
@@ -27,7 +28,8 @@ import { WorkingMark } from '@/features/shell/Mark'
 /** Typing goes somewhere else already (the message box): the terminal does not take it. */
 function typingElsewhere(host: HTMLElement): boolean {
   const el = document.activeElement as HTMLElement | null
-  if (!el || el === document.body || host.contains(el)) return false
+  // Another terminal of the panel (its xterm's textarea): the one shown now takes over.
+  if (!el || el === document.body || host.contains(el) || el.closest('[data-panel="terminal"]')) return false
   return el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable
 }
 
@@ -35,6 +37,7 @@ function typingElsewhere(host: HTMLElement): boolean {
 function Screen({ id, active }: { id: string; active: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<{ term: Terminal; fit: () => void } | null>(null)
+  const focusAsked = useTerminals((s) => s.focusAsked)
 
   useEffect(() => {
     const el = host.current
@@ -114,8 +117,10 @@ function Screen({ id, active }: { id: string; active: boolean }) {
   useEffect(() => {
     if (!active || !term.current || !host.current) return
     term.current.fit()
-    if (!typingElsewhere(host.current)) term.current.term.focus()
-  }, [active])
+    // Summoned by its key: the keyboard comes here, even from the composer; else only when free.
+    if (focusAsked) askTerminalFocus(false)
+    if (focusAsked || !typingElsewhere(host.current)) term.current.term.focus()
+  }, [active, focusAsked])
 
   return (
     <div

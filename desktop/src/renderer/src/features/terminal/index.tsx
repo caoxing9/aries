@@ -12,7 +12,7 @@ import { closeExplorerTab, EXPLORER_FITS, openPanel, toggleExplorer, togglePanel
 import { closeArtifacts, useTimelineUi } from '../timeline/store'
 import { closePane, usePanes } from '../tabs/store'
 import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, useFiles } from './files'
-import { createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
+import { askTerminalFocus, createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
 import { WorkingMark } from '@/features/shell/Mark'
 
 /** A panel loaded when first opened: xterm and CodeMirror stay out of the app's first load. */
@@ -63,13 +63,17 @@ const openWorkspace = () => {
 
 const inWorkspace = () => !!openWorkspace()
 
-const toggleTerminal = () => togglePanel(TERMINAL_PANEL, 'bottom')
+/** ⌘J, ⌃`: the panel shown takes the keyboard (put away, it no longer asks). */
+const toggleTerminal = () => {
+  togglePanel(TERMINAL_PANEL, 'bottom')
+  askTerminalFocus(useLayout.getState().bottom === TERMINAL_PANEL)
+}
 const toggleFiles = () => togglePanel(FILES_PANEL, 'right')
 const newTerminal = () => {
   const workspace = openWorkspace()
   if (!workspace) return
   openPanel(TERMINAL_PANEL, 'bottom')
-  void createTerminal(workspace)
+  void createTerminal(workspace).then(() => askTerminalFocus())
 }
 
 registerCommands([
