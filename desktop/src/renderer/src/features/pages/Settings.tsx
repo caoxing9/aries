@@ -1,7 +1,7 @@
 // Settings (⌘,): grouped navigation and live search down the left (after T3 Code),
 // with focused single-purpose sections on the right.
 // Preferences: General, Appearance, Chat (composer, subtasks, defaults, system prompt, text generation).
-// AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration.
+// AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration, Environment (`SettingsEnvironment.tsx`).
 // Code: Worktrees (archive & cleanup rules).
 // System: Connections (`SettingsConnections.tsx`), Maintenance (storage, host service, diagnostics).
 
@@ -14,6 +14,7 @@ import {
   Eye,
   FolderOpen,
   FolderTree,
+  KeyRound,
   MessageSquareDashed,
   MessageSquareText,
   Minus,
@@ -79,6 +80,7 @@ import { useHasNotch } from '../island'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
+import { EnvironmentSection } from './SettingsEnvironment'
 import {
   offeredModels,
   type OrchestrationTarget,
@@ -110,6 +112,7 @@ type Tab =
   | 'chat'
   | 'providers'
   | 'orchestration'
+  | 'environment'
   | 'worktrees'
   | 'connections'
   | 'maintenance'
@@ -148,6 +151,12 @@ const TABS: TabDef[] = [
     icon: <Workflow />,
   },
   {
+    id: 'environment',
+    label: 'Environment',
+    about: 'Secrets and variables every agent gets, typed here or read from 1Password.',
+    icon: <KeyRound />,
+  },
+  {
     id: 'worktrees',
     label: 'Worktrees',
     about: 'Automatic archiving and cleanup for managed Git worktrees.',
@@ -171,7 +180,7 @@ const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id,
 
 const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
-  { heading: 'AI & Agents', tabs: ['providers', 'orchestration'] },
+  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment'] },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
 ]
@@ -235,6 +244,18 @@ const SEARCH_ITEMS: SearchItem[] = [
   },
   { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
   { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
+  {
+    id: 'env-vars',
+    tab: 'environment',
+    label: 'Secrets and variables',
+    keywords: 'env environment variables secrets keys token api 1password op 环境变量 密钥 令牌',
+  },
+  {
+    id: 'env-1password-account',
+    tab: 'environment',
+    label: 'Default 1Password account',
+    keywords: 'op cli secret reference 账号',
+  },
   { id: 'archive-after-merge', tab: 'worktrees', label: 'Archive after merge', keywords: 'pr branch git 合并 归档' },
   {
     id: 'clean-archived-worktrees',
@@ -428,6 +449,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                     <OrchestrationSettingsCard />
                   </SSection>
                 )}
+                {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'worktrees' && (
                   <WorktreesSection onOpenMaintenance={() => jumpTo('maintenance', 'managed-worktrees')} />
                 )}
@@ -2504,6 +2526,13 @@ registerCommands([
     group: 'Settings',
     keywords: ['multi-agent', 'delegate', 'reviewer', 'btw', 'side chat', 'timeout'],
     run: () => openSettings('orchestration'),
+  },
+  {
+    id: 'settings.environment',
+    label: 'Environment',
+    group: 'Settings',
+    keywords: ['env', 'variables', 'secrets', 'api key', 'token', '1password'],
+    run: () => openSettings('environment'),
   },
   {
     id: 'settings.worktrees',
