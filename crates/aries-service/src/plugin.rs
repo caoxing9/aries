@@ -1638,7 +1638,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
                 .as_str()
                 .ok_or("There is nothing to set up here")?;
             secluded(&data(&home, id))?;
-            json!({"said":run(&home, &plugin, setup, Duration::from_secs(330)).await?})
+            json!({"said":run(&home, &plugin, setup, Duration::from_secs(900)).await?})
         }
         // A parameter's value for this computer; an empty one goes back
         // to what the manifest gives.

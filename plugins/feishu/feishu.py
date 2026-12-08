@@ -1,374 +1,333 @@
 #!/usr/bin/env python3
-"""飞书：Aries 的集成。用你本人的飞书身份登录一次，之后自动化的脚本和
-自动化里的 AI 可以通过它发消息：
+"""飞书：Aries 的集成。借本机飞书官方的命令行工具 lark-cli 用你本人的飞书身份：
+不用自己去开放平台建应用、填 App Secret，应用由 lark-cli 一键建好，凭据和令牌
+留在它自己那里（系统钥匙串）。之后自动化的脚本和自动化里的 AI 可以通过它发消息：
 
     aries use feishu send --email someone@company.com --text "…"
     aries use feishu send --open-id ou_xxx --text "…"
     aries use feishu send --chat oc_xxx --text "…"
+    aries use feishu send --me --text "…"
     aries use feishu find 名字            按名字在飞书里找同事：每行一个人的名字和 open_id
 
-    feishu.py login    用你的飞书账号授权一次（Aries 的插件页里点「授权」）
+    feishu.py login    没有 lark-cli 就装上，建好应用，用你的飞书账号授权（插件页里点「授权」）
     feishu.py status   授权的是谁；还没有授权就失败
 
-凭据和令牌只留在这个插件自己的数据目录里。只用 Python 标准库。
+终端里已经用 lark-cli 登录过的，这里直接用那份登录。只用 Python 标准库。
 """
 
-import fcntl
-import html
+import glob
+import hashlib
+import io
 import json
 import os
-import secrets
+import platform
+import re
 import subprocess
 import sys
+import tarfile
+import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
+# 发消息、找人要的用户身份权限；授权时只要这几项。
+SCOPES = ["im:message", "im:message.send_as_user", "contact:user:search"]
+PACKAGE = "@larksuite/cli"
+# 别让 lark-cli 在输出里夹「有新版本」「技能落后了」的提示。
+QUIET = {"LARKSUITE_CLI_NO_UPDATE_NOTIFIER": "1", "LARKSUITE_CLI_NO_SKILLS_NOTIFIER": "1"}
 DATA = os.environ.get("ARIES_PLUGIN_DATA") or os.path.expanduser("~/.aries-feishu")
-PORT = int(os.environ.get("FEISHU_REDIRECT_PORT") or 17635)
-REDIRECT = "http://127.0.0.1:%d/feishu/oauth" % PORT
-# 应用里要作为「用户身份权限」开通的权限。
-SCOPES = [
-    "im:message",
-    "im:message.send_as_user",
-    "im:message.group_msg:get_as_user",
-    "im:message.p2p_msg:get_as_user",
-    "search:message",
-    "contact:user:search",
-    "offline_access",
-]
+# 版本号和下载的地方：国内镜像在前（飞书的用户多在国内），GitHub 兜底。
+LATEST = (os.environ.get("FEISHU_CLI_LATEST") or
+          "https://registry.npmmirror.com/@larksuite/cli/latest https://registry.npmjs.org/@larksuite/cli/latest").split()
+RELEASES = (os.environ.get("FEISHU_CLI_RELEASES") or
+            "https://registry.npmmirror.com/-/binary/lark-cli https://github.com/larksuite/cli/releases/download").split()
+# Aries 给「授权」一共 900 秒（新用户要下载、在浏览器里建应用、再同意授权）：
+# 赶在它之前收尾，说清楚再点一次就能接着来，而不是被掐掉。
+DEADLINE = time.monotonic() + int(os.environ.get("FEISHU_SETUP_SECONDS") or 885)
 
 
 class Fail(Exception):
     pass
 
 
-# ---------------------------------------------------------------- 本地文件
+# ---------------------------------------------------------------- 找到 lark-cli
 
 
-def path(name):
-    return os.path.join(DATA, name)
+def search_path():
+    """Aries 的服务不一定带着你终端里的 PATH：常见的安装位置也看一遍。"""
+    if os.environ.get("ARIES_FEISHU_PATH") is not None:
+        # 测试用：只在这些地方找。
+        return [d for d in os.environ["ARIES_FEISHU_PATH"].split(os.pathsep) if d]
+    home = os.path.expanduser("~")
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    dirs += ["/opt/homebrew/bin", "/usr/local/bin", home + "/.npm-global/bin", home + "/.local/bin", home + "/.volta/bin",
+             home + "/Library/pnpm", home + "/.bun/bin"]
+    # nvm 装的 Node：新版本在前。
+    dirs += sorted(glob.glob(home + "/.nvm/versions/node/*/bin"), reverse=True)
+    seen = []
+    for d in dirs:
+        if d not in seen:
+            seen.append(d)
+    return seen
 
 
-def load(name, default=None):
+def locate(name):
+    for d in search_path():
+        candidate = os.path.join(d, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def lark_cli():
+    """lark-cli 的可执行文件；没有就是 None。
+
+    npm 装的 lark-cli 是一段要 node 的脚本，真正的程序在包里的 bin/ 下：直接用那个，
+    服务的 PATH 里没有 node 也能跑。"""
+    found = os.environ.get("FEISHU_LARK_CLI") or locate("lark-cli")
+    if not found and os.access(own_copy(), os.X_OK):
+        return own_copy()
+    if not found or not os.path.exists(found):
+        return None
+    real = os.path.realpath(found)
+    native = os.path.join(os.path.dirname(real), os.pardir, "bin", "lark-cli")
+    if os.path.basename(real) == "run.js" and os.path.isfile(native) and os.access(native, os.X_OK):
+        return os.path.normpath(native)
+    return found
+
+
+def environment(program):
+    env = dict(os.environ, **QUIET)
+    # 用的是 npm 的那段脚本时，node 一般就在它旁边。
+    env["PATH"] = os.pathsep.join([os.path.dirname(program), env.get("PATH") or "/usr/bin:/bin"])
+    return env
+
+
+def own_copy():
+    """装到这个集成自己数据目录里的那份 lark-cli。"""
+    return os.path.join(DATA, "bin", "lark-cli")
+
+
+def fetch(url, limit=64 << 20):
+    request = urllib.request.Request(url, headers={"User-Agent": "aries-feishu"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise OSError("太大了")
+    return data
+
+
+def first(urls, what):
+    """按顺序试这几个地址，回第一个拿得到的。"""
+    reasons = []
+    for url in urls:
+        try:
+            return fetch(url)
+        except (OSError, ValueError) as error:
+            reasons.append("%s（%s）" % (urllib.parse.urlparse(url).netloc or url, getattr(error, "reason", error)))
+    raise Fail("下载不了%s：%s" % (what, "；".join(reasons)))
+
+
+def install():
+    """把飞书官方的 lark-cli 装进这个集成自己的目录：不要 Node、不要 npm，也不动全局。
+
+    版本号问 npm 的登记处，程序和校验文件先从国内镜像拿、不行再去 GitHub，
+    SHA-256 对得上才留下。"""
+    system = {"darwin": "darwin", "linux": "linux"}.get(sys.platform)
+    machine = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}.get(platform.machine().lower())
+    if not system or not machine:
+        raise Fail("飞书 CLI 没有给这台电脑（%s %s）的版本：在终端运行 npm install -g %s 再回来授权"
+                   % (sys.platform, platform.machine(), PACKAGE))
+    print("这台电脑上还没有飞书 CLI（lark-cli），正在下载…", flush=True)
     try:
-        with open(path(name), encoding="utf-8") as file:
-            return json.load(file)
-    except (OSError, ValueError):
-        return default
-
-
-def save(name, value):
-    os.makedirs(DATA, mode=0o700, exist_ok=True)
-    temporary = path(name + ".tmp")
-    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
-        json.dump(value, file, ensure_ascii=False)
-    os.replace(temporary, path(name))
-
-
-class Locked:
-    """一次只让一个进程换令牌：刷新令牌只能用一次，探测和回话会同时跑。"""
-
-    def __enter__(self):
-        os.makedirs(DATA, mode=0o700, exist_ok=True)
-        self.file = open(path("lock"), "w")
-        fcntl.flock(self.file, fcntl.LOCK_EX)
-
-    def __exit__(self, *_):
-        fcntl.flock(self.file, fcntl.LOCK_UN)
-        self.file.close()
-
-
-# ---------------------------------------------------------------- 飞书接口
-
-
-def settings(complete=True):
-    """飞书应用和仓库范围：插件的参数（分享的人预填的，或你在这台电脑上改的），
-    没有参数时用 login 存下的。"""
-    config = load("config.json") or {}
-    for name in ("app_id", "app_secret", "domain"):
-        value = (os.environ.get("ARIES_PARAM_" + name.upper()) or "").strip()
-        if value:
-            config[name] = value
-    if complete and (not config.get("app_id") or not config.get("app_secret")):
-        raise Fail("还没有飞书应用的 App ID 和 App Secret：在 Aries 的「集成」页里填写")
-    return config
-
-
-def bases(config):
-    lark = config.get("domain") == "lark"
-    opened = os.environ.get("FEISHU_OPEN_BASE") or ("https://open.larksuite.com" if lark else "https://open.feishu.cn")
-    accounts = os.environ.get("FEISHU_ACCOUNTS_BASE") or (
-        "https://accounts.larksuite.com" if lark else "https://accounts.feishu.cn"
-    )
-    return opened, accounts
-
-
-def http(method, url, token=None, body=None, params=None):
-    """一次请求，回 JSON；飞书说失败（HTTP 错误，或 code 不为 0）就是 Fail。"""
-    if params:
-        url += "?" + urllib.parse.urlencode({key: value for key, value in params.items() if value is not None})
-    headers = {}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        headers["Content-Type"] = "application/json; charset=utf-8"
-    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+        version = json.loads(first(LATEST, "飞书 CLI 的版本号"))["version"]
+    except (ValueError, KeyError, TypeError):
+        raise Fail("读不懂飞书 CLI 的版本号")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise Fail("飞书 CLI 的版本号不对：%s" % version[:40])
+    name = "lark-cli-%s-%s-%s.tar.gz" % (version, system, machine)
+    sums = first(["%s/v%s/checksums.txt" % (base, version) for base in RELEASES], "飞书 CLI 的校验文件").decode("utf-8", "replace")
+    expected = next((line.split()[0].lower() for line in sums.splitlines() if line.split()[1:] == [name]), "")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise Fail("飞书 CLI 的校验文件里没有 %s" % name)
+    archive = first(["%s/v%s/%s" % (base, version, name) for base in RELEASES], "飞书 CLI")
+    if hashlib.sha256(archive).hexdigest() != expected:
+        raise Fail("下载的飞书 CLI 和官方的校验值对不上，没有安装")
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
+        member = next((m for m in bundle.getmembers() if m.isfile() and m.name.lstrip("./") == "lark-cli"), None)
+        if member is None:
+            raise Fail("下载的飞书 CLI 里没有 lark-cli")
+        program = bundle.extractfile(member).read()
+    target = own_copy()
+    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+    temporary = target + ".tmp"
+    with open(temporary, "wb") as file:
+        file.write(program)
+    os.chmod(temporary, 0o755)
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            text = response.read().decode("utf-8")
-    except urllib.error.HTTPError as error:
-        text = error.read().decode("utf-8", "replace")
+        works = subprocess.run([temporary, "--version"], env=environment(temporary), capture_output=True, text=True, timeout=30)
     except OSError as error:
-        raise Fail("连不上飞书：%s" % error)
+        works = None
+        reason = str(error)
+    if works is None or works.returncode != 0:
+        os.remove(temporary)
+        raise Fail("下载的飞书 CLI 在这台电脑上跑不起来：%s" % (reason if works is None else (works.stderr or works.stdout).strip()[-200:]))
+    os.replace(temporary, target)
+    print("装好了飞书 CLI %s" % version, flush=True)
+    return target
+
+
+def need_cli():
+    program = lark_cli()
+    if not program:
+        raise Fail("还没有飞书 CLI（lark-cli）：在 Aries 的「集成」页里点「用飞书账号授权」，会先自动装好")
+    return program
+
+
+# ---------------------------------------------------------------- 调 lark-cli
+
+
+def envelope(text):
+    """lark-cli 的回答：一个 JSON 对象（成功在 stdout，失败在 stderr）；读不出来就是 None。"""
+    text = (text or "").strip()
+    start = text.find("{")
+    while start != -1:
+        try:
+            value, _ = json.JSONDecoder().raw_decode(text[start:])
+            if isinstance(value, dict):
+                return value
+        except ValueError:
+            pass
+        start = text.find("{", start + 1)
+    return None
+
+
+def run(args, data=None):
+    program = need_cli()
     try:
-        answer = json.loads(text)
-    except ValueError:
-        raise Fail("飞书 %s 的回答读不懂：%s" % (urllib.parse.urlparse(url).path, text[:160]))
-    return answer
+        done = subprocess.run([program, *args], env=environment(program), input=data, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise Fail("飞书 CLI 一分钟没有回答")
+    return done
 
 
-def api(method, route, token, body=None, params=None):
-    config = settings()
-    answer = http(method, bases(config)[0] + route, token, body, params)
-    if answer.get("code") not in (0, None):
-        raise Fail("飞书 %s：%s %s" % (route, answer.get("code"), answer.get("msg") or ""))
-    return answer.get("data") or {}
+def failure(done, what):
+    """把 lark-cli 说的失败原因翻成一句话。"""
+    answer = envelope(done.stderr) or envelope(done.stdout) or {}
+    error = answer.get("error") if isinstance(answer.get("error"), dict) else {}
+    missing = error.get("missing_scopes") or []
+    if error.get("subtype") == "missing_scope" or missing or error.get("code") in (99991679, 99991672):
+        return Fail("飞书 CLI 的授权里还没有%s所需的权限%s：到 Aries 的「集成」页里重新点「用飞书账号授权」"
+                    "（要企业管理员批准的，批准后再点）"
+                    % (what, "（%s）" % "、".join(missing) if missing else ""))
+    if error.get("type") in ("authentication", "config") or error.get("subtype") in ("not_logged_in", "token_missing"):
+        return Fail("飞书 CLI 还没有登录或登录过期了：到 Aries 的「集成」页里点「用飞书账号授权」（%s）"
+                    % (error.get("message") or "").strip())
+    if error:
+        code = error.get("code")
+        return Fail("飞书%s：%s%s" % (what, "%s " % code if code else "", error.get("message") or error.get("subtype") or ""))
+    tail = "\n".join((done.stderr or done.stdout or "").strip().splitlines()[-3:])
+    return Fail("飞书%s没有成功：%s" % (what, tail or "lark-cli 退出码 %d" % done.returncode))
 
 
-def exchange(config, grant, previous=None):
-    """拿授权码或刷新令牌换一份新令牌，存下并返回。"""
-    opened = bases(config)[0]
-    body = dict(grant, client_id=config["app_id"], client_secret=config["app_secret"])
-    answer = http("POST", opened + "/open-apis/authen/v2/oauth/token", body=body)
-    if not answer.get("access_token"):
-        raise Fail(
-            "换令牌失败：%s"
-            % (answer.get("error_description") or answer.get("error") or answer.get("msg") or answer.get("code"))
-        )
-    who = None
-    if previous and grant.get("grant_type") == "refresh_token":
-        who = {"name": previous.get("name"), "open_id": previous.get("open_id")}
-    if not who or not who.get("open_id"):
-        info = http("GET", opened + "/open-apis/authen/v1/user_info", answer["access_token"]).get("data") or {}
-        if not info.get("open_id"):
-            raise Fail("读不到授权的是谁")
-        who = {"name": info.get("name") or info["open_id"], "open_id": info["open_id"]}
-    now = time.time()
-    user = {
-        "access_token": answer["access_token"],
-        "refresh_token": answer.get("refresh_token") or (previous or {}).get("refresh_token"),
-        "expires_at": now + (answer.get("expires_in") or 7200),
-        "refresh_expires_at": (now + answer["refresh_token_expires_in"])
-        if answer.get("refresh_token_expires_in")
-        else (previous or {}).get("refresh_expires_at"),
-    }
-    user.update(who)
-    save("user.json", user)
-    return user
+def auth_status():
+    """lark-cli auth status 的结果；还没有建应用（没配置）时是 None。"""
+    done = run(["auth", "status", "--json"])
+    if done.returncode != 0:
+        return None
+    status = envelope(done.stdout)
+    if not status or not status.get("appId"):
+        return None
+    return status
 
 
-def signed_in():
-    """你的令牌和 open_id；剩不到五分钟就先换新的。"""
-    config = settings()
-    with Locked():
-        user = load("user.json")
-        if not user or not user.get("access_token"):
-            raise Fail("还没有授权：在 Aries 的「集成」页里点「授权」")
-        if user.get("expires_at", 0) - time.time() > 300:
-            return user
-        if not user.get("refresh_token"):
-            raise Fail("授权过期了：在 Aries 的「集成」页里重新点「授权」")
-        return exchange(config, {"grant_type": "refresh_token", "refresh_token": user["refresh_token"]}, user)
+def me(status=None):
+    """授权的用户：{"name", "open_id", "scopes"}；还没有用户身份就是 None。"""
+    status = status if status is not None else auth_status()
+    user = ((status or {}).get("identities") or {}).get("user") or {}
+    if not user.get("available") or not user.get("openId"):
+        return None
+    return {"name": user.get("userName") or user["openId"], "open_id": user["openId"], "scopes": (user.get("scope") or "").split()}
 
 
 # ---------------------------------------------------------------- login
 
 
-# 授权回调页：浏览器里只出现这一次。颜色跟 Aries 的主题（theme.json）一致；
-# 成功时头像方块落下、对勾徽章弹出，倒数几秒后页面自己关（浏览器不让关就改口
-# 请人手动关）。样式和唯一的一段脚本都内联，脚本带 nonce，名字和错误信息一律
-# 转义后再放进去。
-CLOSE_SECONDS = 3
-SPRING = "cubic-bezier(.34,1.56,.64,1)"
-EASE = "cubic-bezier(.2,.8,.2,1)"
-PAGE = """<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aries · 飞书</title>
-<style>
-:root{color-scheme:light dark;--bg:#faf9f5;--card:#fdfcf9;--fg:#1f1e1d;--muted:#6b6960;--border:#e6e3d9;--tile:#f0eee6;--ok:#c96442;--bad:#b53333;--bad-soft:#f6dfdc}
-@media (prefers-color-scheme:dark){:root{--bg:#262624;--card:#2a2a27;--fg:#f5f4ee;--muted:#a6a39a;--border:#3a3a37;--tile:#30302e;--ok:#d97757;--bad:#e0705f;--bad-soft:#4a2420}}
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--fg);
-font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
-.card{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:12px;width:400px;max-width:calc(100vw - 48px);padding:40px 36px 36px;text-align:center;
-background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:0 1px 2px rgba(31,30,29,.04),0 12px 32px rgba(31,30,29,.06);animation:rise .35s __EASE__ both}
-h1{margin:0;font-size:18px;font-weight:600;animation:fade-up .4s .15s ease-out both}
-p{margin:0;font-size:14px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere;animation:fade-up .4s .25s ease-out both}
-p b{color:var(--fg);font-weight:600}
-#hint{font-size:13px;animation-delay:.35s}
-.mark{position:relative;width:84px;height:84px;display:flex;align-items:center;justify-content:center;margin-bottom:4px}
-.tile{position:relative;width:64px;height:64px;border-radius:16px;border:1px solid var(--border);background:var(--tile);display:flex;align-items:center;justify-content:center;
-font-size:26px;font-weight:600;line-height:1;animation:drop .55s __SPRING__ both}
-.badge{position:absolute;right:-8px;bottom:-8px;width:26px;height:26px;border-radius:999px;background:var(--ok);border:3px solid var(--card);display:flex;align-items:center;justify-content:center;animation:pop .5s .35s __SPRING__ both}
-.badge svg{width:14px;height:14px;fill:none;stroke:#fff;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
-.badge path{stroke-dasharray:24;stroke-dashoffset:24;animation:draw .3s .55s ease-out forwards}
-.ripple{position:absolute;right:-8px;bottom:-8px;width:26px;height:26px;border-radius:999px;border:2px solid var(--ok);opacity:0;animation:ring .9s .45s ease-out both}
-.icon{width:56px;height:56px;border-radius:999px;display:flex;align-items:center;justify-content:center;margin-bottom:4px;background:var(--bad-soft);animation:pop .45s __EASE__ both}
-.icon svg{width:28px;height:28px;fill:none;stroke:var(--bad);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.bar{position:absolute;left:0;bottom:0;height:3px;width:100vw;max-width:400px;background:var(--ok);transform-origin:left;transform:scaleX(0)}
-.closing .bar{animation:drain __SECONDS__s linear forwards}
-@keyframes rise{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
-@keyframes fade-up{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@keyframes drop{from{opacity:0;transform:translateY(-14px) scale(.7)}to{opacity:1;transform:none}}
-@keyframes pop{from{opacity:0;transform:scale(0)}to{opacity:1;transform:scale(1)}}
-@keyframes ring{from{opacity:.7;transform:scale(.6)}to{opacity:0;transform:scale(2.4)}}
-@keyframes draw{to{stroke-dashoffset:0}}
-@keyframes drain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
-@media (prefers-reduced-motion:reduce){.card,h1,p,.tile,.badge,.badge path,.ripple,.icon,.closing .bar{animation:none}.badge path{stroke-dashoffset:0}.ripple{display:none}}
-</style>
-</head>
-<body>
-<div class="card">
-__MARK__
-<h1>__TITLE__</h1>
-<p>__MESSAGE__</p>
-<p id="hint">__HINT__</p>
-__BAR__
-</div>
-__SCRIPT__
-</body>
-</html>
-"""
-# 先倒数，再试着关；浏览器不让关（不是脚本打开的窗口），就收起进度条、请人手动关。
-COUNTDOWN = (
-    "(function(){var n=__SECONDS__,el=document.getElementById('hint');"
-    "function say(s){el.textContent='这个页面将在 '+s+' 秒后关闭。'}"
-    "say(n);document.body.classList.add('closing');"
-    "var t=setInterval(function(){n-=1;if(n>0){say(n);return}clearInterval(t);window.close();"
-    "setTimeout(function(){document.body.classList.remove('closing');el.textContent='这个页面可以关掉。'},300)},1000)})();"
-)
+def opener():
+    return os.environ.get("FEISHU_OPEN") or "open"
 
 
-def callback_page(user=None, error=None, nonce=""):
-    if user is not None:
-        name = str(user.get("name") or "你")
-        parts = {
-            "__MARK__": '<div class="mark"><div class="tile">%s<div class="ripple"></div>'
-            '<div class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div></div></div>'
-            % html.escape(name.strip()[:1].upper()),
-            "__TITLE__": "飞书已连接",
-            "__MESSAGE__": "Aries 现在可以用 <b>%s</b> 的身份发消息了。" % html.escape(name),
-            "__HINT__": "这个页面可以关掉。",
-            "__BAR__": '<div class="bar"></div>',
-            "__SCRIPT__": '<script nonce="%s">%s</script>' % (html.escape(nonce, quote=True), COUNTDOWN),
-        }
-    else:
-        # 失败的原因留着给人看完，不倒数、不自己关。
-        parts = {
-            "__MARK__": '<div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></div>',
-            "__TITLE__": "授权没有完成",
-            "__MESSAGE__": "飞书：%s" % html.escape(str(error)),
-            "__HINT__": "关掉这个页面，回到 Aries 再授权一次。",
-            "__BAR__": "",
-            "__SCRIPT__": "",
-        }
-    text = PAGE
-    for key, value in parts.items():
-        text = text.replace(key, value)
-    return text.replace("__SECONDS__", str(CLOSE_SECONDS)).replace("__SPRING__", SPRING).replace("__EASE__", EASE)
+def through_browser(program, args, title, plain=False):
+    """跑一条要人在浏览器里点同意的 lark-cli 命令：拿到它给的链接就打开，等它自己结束。
+
+    链接在它输出的 JSON 里；plain 时（config init 只打印文字）取第一个 https 链接。"""
+    process = subprocess.Popen([program, *args], env=environment(program), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               stdin=subprocess.DEVNULL, text=True)
+    lines, opened = [], []
+    lock = threading.Lock()
+
+    def link(line):
+        answer = envelope(line) if line.lstrip().startswith("{") else None
+        if answer:
+            return answer.get("verification_uri_complete") or answer.get("verification_url") or answer.get("verification_uri")
+        found = re.search(r"https://\S+", line) if plain else None
+        return found.group(0) if found else None
+
+    def read(stream):
+        for line in stream:
+            with lock:
+                lines.append(line.rstrip("\n"))
+                address = None if opened else link(line)
+                if address:
+                    opened.append(address)
+            if address:
+                print("%s：\n%s" % (title, address), flush=True)
+                subprocess.call([opener(), address], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    readers = [threading.Thread(target=read, args=(stream,), daemon=True) for stream in (process.stdout, process.stderr)]
+    for reader in readers:
+        reader.start()
+    try:
+        process.wait(timeout=max(DEADLINE - time.monotonic(), 1))
+    except subprocess.TimeoutExpired:
+        process.kill()
+        hint = "；页面说要申请权限的，提交申请、等企业管理员批准后再点" if "授权" in title else ""
+        raise Fail("没等到你在浏览器里完成%s：再点一次「用飞书账号授权」接着来%s" % (title.replace("在浏览器里", ""), hint))
+    for reader in readers:
+        reader.join(timeout=5)
+    if process.returncode != 0:
+        # 失败的原因在最后一个带 error 的 JSON 里（authorization_failed，或错误信封）。
+        reason = None
+        for line in reversed(lines):
+            answer = envelope(line) if line.lstrip().startswith("{") else None
+            if answer and answer.get("error"):
+                error = answer["error"]
+                reason = error.get("message") or error.get("subtype") if isinstance(error, dict) else error
+                break
+        said = [line for line in lines if line.strip() and not line.lstrip().startswith("{")]
+        reason = reason or " ".join(said[-2:]) or "lark-cli 退出码 %d" % process.returncode
+        raise Fail("%s没有完成：%s" % (title.replace("在浏览器里", ""), " ".join(str(reason).split())))
 
 
 def login(args):
-    # 参数通常由插件带来；单独使用这个脚本时也可以在这里给。
-    stored = load("config.json") or {}
+    brand = (os.environ.get("ARIES_PARAM_DOMAIN") or "feishu").strip() or "feishu"
     rest = list(args)
-    browser = True
     while rest:
         flag = rest.pop(0)
-        if flag == "--no-browser":
-            browser = False
-        elif flag == "--lark":
-            stored["domain"] = "lark"
-        elif flag in ("--app-id", "--app-secret") and rest:
-            stored[flag[2:].replace("-", "_")] = rest.pop(0)
+        if flag == "--lark":
+            brand = "lark"
         else:
-            raise Fail("用法：login [--app-id ID] [--app-secret SECRET] [--lark] [--no-browser]")
-    if stored:
-        save("config.json", stored)
-    config = settings(complete=False)
-    if not config.get("app_id"):
-        raise Fail("还没有飞书应用的 App ID：在 Aries 的「集成」页里填写")
-    if not config.get("app_secret") and sys.stdin.isatty():
-        # 不写在命令行里，免得留在 shell 历史。
-        import getpass
-
-        stored["app_secret"] = config["app_secret"] = getpass.getpass("App Secret: ").strip()
-        save("config.json", stored)
-    if not config.get("app_secret"):
-        raise Fail("还没有飞书应用的 App Secret：在 Aries 的「集成」页里填写")
-
-    state = secrets.token_urlsafe(16)
-    result = {}
-
-    class Callback(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def do_GET(self):
-            url = urllib.parse.urlparse(self.path)
-            query = urllib.parse.parse_qs(url.query)
-            if url.path != "/feishu/oauth":
-                self.send_response(404)
-                self.end_headers()
-                return
-            nonce = secrets.token_urlsafe(16)
-            try:
-                if query.get("state", [""])[0] != state or not query.get("code"):
-                    raise Fail(query.get("error", ["授权没有完成"])[0])
-                user = exchange(config, {"grant_type": "authorization_code", "code": query["code"][0], "redirect_uri": REDIRECT})
-                result["user"] = user
-                text = callback_page(user=user, nonce=nonce)
-            except Fail as error:
-                result["error"] = str(error)
-                text = callback_page(error=error)
-            self.send_response(200 if "user" in result else 400)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            # 这一页只许跑它自己那段倒数脚本，别的一概不许。
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-%s'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % nonce,
-            )
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(text.encode("utf-8"))
-
-    try:
-        server = HTTPServer(("127.0.0.1", PORT), Callback)
-    except OSError as error:
-        raise Fail("本机的 %d 端口被占用（%s）：关掉占用它的程序再试" % (PORT, error))
-    query = urllib.parse.urlencode(
-        {"client_id": config["app_id"], "redirect_uri": REDIRECT, "scope": " ".join(SCOPES), "state": state, "response_type": "code"}
-    )
-    address = "%s/open-apis/authen/v1/authorize?%s" % (bases(config)[1], query)
-    print("在浏览器里同意授权：\n%s" % address, flush=True)
-    if browser:
-        subprocess.call(["open", address], stderr=subprocess.DEVNULL)
-    server.timeout = 1
-    deadline = time.time() + 300
-    while not result and time.time() < deadline:
-        server.handle_request()
-    server.server_close()
-    if "user" not in result:
-        raise Fail(result.get("error") or "等了五分钟没有等到授权")
-    print("已授权：%s" % result["user"]["name"])
+            raise Fail("用法：login [--lark]")
+    program = lark_cli() or install()
+    if auth_status() is None:
+        # 第一次：让 lark-cli 一键建一个飞书应用，凭据它自己存进钥匙串。
+        through_browser(program, ["config", "init", "--new", "--brand", "lark" if brand == "lark" else "feishu", "--lang", "zh"],
+                        "在浏览器里创建飞书应用", plain=True)
+    through_browser(program, ["auth", "login", "--scope", " ".join(SCOPES), "--json"], "在浏览器里同意授权")
+    user = me()
+    if not user:
+        raise Fail("授权好像没有完成：在终端运行 lark-cli auth status 看看")
+    print("已授权：%s" % user["name"])
 
 
 # ---------------------------------------------------------------- send
@@ -379,22 +338,31 @@ def send(args):
     rest = list(args)
     to, text = None, None
     kinds = {"--email": "email", "--open-id": "open_id", "--chat": "chat_id"}
+    usage = "用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字"
     while rest:
         flag = rest.pop(0)
         if flag == "--me":
-            # Yourself: the account signed in here.
-            to = ("open_id", (load("user.json") or {}).get("open_id", ""))
+            to = ("open_id", None)
         elif flag in kinds and rest:
             to = (kinds[flag], rest.pop(0).strip())
         elif flag == "--text" and rest:
             text = rest.pop(0)
         else:
-            raise Fail("用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字")
-    if not to or not to[1] or not (text or "").strip():
-        raise Fail("用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字")
-    token = signed_in()["access_token"]
+            raise Fail(usage)
+    if not to or to[1] == "" or not (text or "").strip():
+        raise Fail(usage)
+    if to[1] is None:
+        # 你自己：lark-cli 里授权的那个人。
+        user = me()
+        if not user:
+            raise Fail("飞书 CLI 还没有登录：到 Aries 的「集成」页里点「用飞书账号授权」")
+        to = ("open_id", user["open_id"])
+    # 直接调消息接口：按邮箱发也行，飞书不认的人回 230001，和以前一样。
     body = {"receive_id": to[1], "msg_type": "text", "content": json.dumps({"text": text}, ensure_ascii=False)}
-    api("POST", "/open-apis/im/v1/messages", token, body, {"receive_id_type": to[0]})
+    done = run(["api", "POST", "/open-apis/im/v1/messages", "--as", "user",
+                "--params", json.dumps({"receive_id_type": to[0]}), "--data", "-"], json.dumps(body, ensure_ascii=False))
+    if done.returncode != 0:
+        raise failure(done, " /open-apis/im/v1/messages")
     print("已发送")
 
 
@@ -406,30 +374,26 @@ def find(args):
     query = " ".join(args).strip()
     if not query:
         raise Fail("用法：find 名字")
-    token = signed_in()["access_token"]
-    try:
-        found = api("GET", "/open-apis/search/v1/user", token, None, {"query": query, "page_size": "10"})
-    except Fail as error:
-        # 99991679：这次授权里没有这项权限；99991672：应用还没开通它。
-        if "99991679" in str(error) or "99991672" in str(error):
-            raise Fail(
-                "还不能在飞书里找人：先在飞书开放平台给应用开通用户身份权限「搜索用户」（contact:user:search），"
-                "再到 Aries 的「集成」页里重新授权一次"
-            )
-        raise
-    users = [user for user in found.get("users") or [] if user.get("open_id")]
+    done = run(["contact", "+search-user", "--query", query[:50], "--as", "user", "--format", "json"])
+    if done.returncode != 0:
+        raise failure(done, "找人")
+    answer = envelope(done.stdout) or {}
+    users = [user for user in (answer.get("data") or {}).get("users") or [] if user.get("open_id")]
     if not users:
         print("飞书里没有找到「%s」" % query, file=sys.stderr)
     for user in users:
-        print(json.dumps({"name": user.get("name"), "open_id": user["open_id"]}, ensure_ascii=False))
+        print(json.dumps({"name": user.get("localized_name") or user.get("name"), "open_id": user["open_id"]}, ensure_ascii=False))
 
 
 def status(_args):
-    user = load("user.json") or {}
-    usable = user.get("expires_at", 0) > time.time() or user.get("refresh_token")
-    if not user.get("open_id") or not usable:
+    need_cli()
+    user = me()
+    if not user:
         raise Fail("还没有授权")
-    print("已授权：%s" % user.get("name"))
+    missing = [scope for scope in SCOPES if scope not in user["scopes"]]
+    if user["scopes"] and missing:
+        raise Fail("%s 的授权里还缺 %s：等企业管理员批准后，再点一次「用飞书账号授权」" % (user["name"], "、".join(missing)))
+    print("已授权：%s" % user["name"])
 
 
 def main(argv):
