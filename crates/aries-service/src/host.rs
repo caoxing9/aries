@@ -1725,13 +1725,28 @@ fn session(
     {
         plugins.push(dir.display().to_string());
     }
+    let access_policy =
+        crate::orchestration::access_policy_for(&host.home, &config, &host.state, agent);
+    // The user's own browser, for every agent that may act (`crate::browser`):
+    // not a read-only one, as it runs code in the user's signed-in Chrome.
+    let may_browse = !matches!(access_policy, provider::AccessPolicy::ReadOnly);
+    let browser_uvx = may_browse.then(crate::browser::uvx).flatten();
+    if family == "claude"
+        && may_browse
+        && let Some(dir) = crate::browser::ensure_claude_plugin(&host.home, browser_uvx.as_deref())
+    {
+        plugins.push(dir.display().to_string());
+    }
     let user_prompt = config["appendSystemPrompt"]
         .as_str()
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned);
     let orch_hint = if family != "claude" {
-        crate::orchestration::system_prompt_hint(&host.home, &config, &host.state, agent_id)
+        let orch =
+            crate::orchestration::system_prompt_hint(&host.home, &config, &host.state, agent_id);
+        let browser = crate::browser::hint(&host.home, browser_uvx.as_deref());
+        provider::join_instructions(orch.as_deref(), browser.as_deref())
     } else {
         None
     };
@@ -1757,12 +1772,12 @@ fn session(
         .is_none()
         .then(|| field("forkFallbackContext"))
         .flatten();
-    let access_policy =
-        crate::orchestration::access_policy_for(&host.home, &config, &host.state, agent);
     let orchestration = provider::OrchestrationContext {
         can_orchestrate: can_orch,
         aries_home: Some(host.home.clone()),
         memory: memory_on,
+        // Claude has it from its plugin folder instead.
+        browser: browser_uvx.filter(|_| family != "claude"),
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
     if let Some(board_shared) =

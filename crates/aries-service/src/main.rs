@@ -2,6 +2,7 @@ mod account;
 mod agent_env;
 mod agent_usage;
 mod artifacts;
+mod browser;
 mod claude_usage;
 mod config;
 mod env;
@@ -640,6 +641,8 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     let host = Rc::new(RefCell::new(host));
     // Notifications to paired phones go from here, the app open or not.
     push::start(&host);
+    // The user's own browser for the agents: what it needs, installed.
+    browser::prepare();
     let mut pushes = interval(Duration::from_secs(1));
     let mut again = false;
     let mut poll = interval(Duration::from_millis(200));

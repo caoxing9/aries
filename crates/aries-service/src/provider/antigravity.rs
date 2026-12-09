@@ -1099,6 +1099,11 @@ fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: boo
     {
         out.push(memory);
     }
+    if let Some(browser) = super::acp_browser_mcp_server(start)
+        && !out.iter().any(|s| s["name"] == crate::browser::SERVER)
+    {
+        out.push(browser);
+    }
     out
 }
 
@@ -6571,10 +6576,23 @@ mod tests {
                 can_orchestrate: false,
                 aries_home: Some(PathBuf::from("/tmp/aries-svc")),
                 memory: false,
+                browser: None,
             },
         };
         let without_orch = session_mcp_servers_for(&start, false, false);
         assert!(!without_orch.iter().any(|s| s["name"] == "aries_orch"));
+        assert!(!without_orch.iter().any(|s| s["name"] == "aries_browser"));
+
+        start.orchestration.browser = Some(PathBuf::from("/opt/homebrew/bin/uvx"));
+        let with_browser = session_mcp_servers_for(&start, false, false);
+        let browser = with_browser
+            .iter()
+            .find(|s| s["name"] == "aries_browser")
+            .expect("injected aries_browser");
+        assert_eq!(browser["command"], "/usr/bin/env");
+        assert_eq!(browser["args"][1], "/opt/homebrew/bin/uvx");
+        assert_eq!(browser["env"], json!([]));
+        start.orchestration.browser = None;
 
         start.orchestration.can_orchestrate = true;
         let with_orch = session_mcp_servers_for(&start, false, false);
