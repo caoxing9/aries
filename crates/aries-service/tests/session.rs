@@ -2689,6 +2689,69 @@ async fn a_workspace_is_seen_put_away_and_brought_back() {
 }
 
 #[tokio::test]
+async fn a_worktree_goes_with_its_last_conversation() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install_provider(service.0.path());
+    let project = tempfile::tempdir().unwrap();
+    let cwd = fs::canonicalize(project.path()).unwrap();
+    git(&cwd, &["init", "-b", "main"]);
+    fs::write(cwd.join("a.txt"), "a\n").unwrap();
+    git(&cwd, &["add", "."]);
+    git(&cwd, &["commit", "-m", "initial"]);
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let made = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request","idempotencyKey":"k",
+        "source":{"kind":"worktree","branchName":"feature","baseBranch":"main","cwd":cwd},
+        "agent":{"config":{"provider":"codex"}}}),
+    )
+    .await;
+    let workspace = made["payload"]["workspace"]["id"].clone();
+    let first = made["payload"]["agent"]["id"].clone();
+    let second = ask(
+        &mut socket,
+        json!({"type":"create_agent_request","workspaceId":workspace,"config":{"provider":"codex"}}),
+    )
+    .await["payload"]["agent"]["id"]
+        .clone();
+    let workspaces = |reply: Value| reply["payload"]["entries"].as_array().unwrap().len();
+
+    // One of two put away: the worktree stays, with the other.
+    ask(
+        &mut socket,
+        json!({"type":"archive_agent_request","agentId":first}),
+    )
+    .await;
+    assert_eq!(
+        workspaces(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await),
+        1
+    );
+
+    // The last one: the worktree goes with it, not left as a row with only its branch.
+    ask(
+        &mut socket,
+        json!({"type":"archive_agent_request","agentId":second}),
+    )
+    .await;
+    assert_eq!(
+        workspaces(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await),
+        0
+    );
+
+    // Brought back out of the archive, it brings its worktree back.
+    ask(
+        &mut socket,
+        json!({"type":"refresh_agent_request","agentId":second,"restore":true}),
+    )
+    .await;
+    assert_eq!(
+        workspaces(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await),
+        1
+    );
+}
+
+#[tokio::test]
 async fn copies_merges_and_a_restart() {
     let service = Service(tempfile::tempdir().unwrap());
     install_provider(service.0.path());
