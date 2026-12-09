@@ -28,6 +28,8 @@ export interface EnvVar {
   account?: string | null
   /** The 1Password Environment it is a secret of (`op-env://…`), by name. */
   environment?: string | null
+  /** Why an agent's start could not read it from 1Password lately (not asked again for a while). */
+  readError?: string | null
 }
 
 interface EnvState {
@@ -73,7 +75,10 @@ function VarRow({
   onEdit: () => void
   onRemove: () => void
 }) {
-  const [check, setCheck] = useState<'checking' | { ok: boolean; error?: string } | null>(null)
+  // A read that failed when an agent started shows as a failed check: checking reads it again.
+  const [check, setCheck] = useState<'checking' | { ok: boolean; error?: string } | null>(
+    v.readError ? { ok: false, error: v.readError } : null,
+  )
   const runCheck = (): void => {
     setCheck('checking')
     client

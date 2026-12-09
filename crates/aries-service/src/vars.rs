@@ -5,7 +5,11 @@
 //! whole. Each is a name and a value; the value may be a 1Password
 //! secret reference (`op://vault/item/field`), read with the `op` CLI
 //! when an agent starts and kept in memory after, so a conversation
-//! started from the phone later needs no unlock at the Mac. One marked
+//! started from the phone later needs no unlock at the Mac. One that
+//! could not be read is not asked again for a while ([`RETRY_AFTER`]),
+//! nor after the user refused the unlock: each new conversation would
+//! otherwise bring 1Password's prompt up again. Settings shows why, and
+//! checking a variable there reads it again at once. One marked
 //! secret is never told to a client: it is said to be set, and a client
 //! may set it again but not read it.
 //!
@@ -27,7 +31,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const FILE: &str = "env.json";
@@ -45,9 +49,16 @@ pub type References = Vec<(String, String, Option<String>)>;
 /// the fingerprint reader, short enough not to hold an agent for long.
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// How long a reference that could not be read is left alone before an
+/// agent's start asks 1Password again.
+const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
+
 thread_local! {
     /// Values read from 1Password, by account and reference.
     static CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    /// Why a reference could not be read, and when, by account and
+    /// reference: not asked again until [`RETRY_AFTER`] has passed.
+    static FAILED: RefCell<HashMap<String, (String, Instant)>> = RefCell::new(HashMap::new());
     /// One read from 1Password at a time: two agents starting together
     /// ask for one unlock, not two.
     static READING: Rc<tokio::sync::Mutex<()>> = Rc::new(tokio::sync::Mutex::new(()));
@@ -151,6 +162,9 @@ fn shown(store: &Value) -> Value {
             let value = var["value"].as_str().unwrap_or_default();
             let secret = var["secret"] == true;
             let reference = is_reference(value);
+            let read_error = reference
+                .then(|| failed_lately(account_for(store, var).as_deref(), value))
+                .flatten();
             json!({
                 "name": var["name"],
                 "secret": secret,
@@ -159,6 +173,7 @@ fn shown(store: &Value) -> Value {
                 "set": !value.is_empty(),
                 "account": var["account"],
                 "environment": var["environment"],
+                "readError": read_error,
             })
         })
         .collect();
@@ -171,8 +186,51 @@ fn cache_key(account: Option<&str>, reference: &str) -> String {
 
 fn forget(account: Option<&str>, value: &str) {
     if is_reference(value) {
-        CACHE.with(|cache| cache.borrow_mut().remove(&cache_key(account, value)));
+        let key = cache_key(account, value);
+        CACHE.with(|cache| cache.borrow_mut().remove(&key));
+        FAILED.with(|failed| failed.borrow_mut().remove(&key));
     }
+}
+
+/// Everything read from 1Password, and every failure, forgotten: the
+/// account they are read from changed.
+fn forget_all() {
+    CACHE.with(|cache| cache.borrow_mut().clear());
+    FAILED.with(|failed| failed.borrow_mut().clear());
+}
+
+/// Why `reference` could not be read, when that was under
+/// [`RETRY_AFTER`] ago.
+fn failed_lately(account: Option<&str>, reference: &str) -> Option<String> {
+    FAILED.with(|failed| {
+        failed
+            .borrow()
+            .get(&cache_key(account, reference))
+            .filter(|(_, when)| when.elapsed() < RETRY_AFTER)
+            .map(|(why, _)| why.clone())
+    })
+}
+
+/// Whether op's complaint is about reading at all (the unlock refused or
+/// never answered, the app or op missing), not about one reference:
+/// asking again for the next reference would only bring the prompt back.
+fn refused_whole(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "authoriz",
+        "dismiss",
+        "denied",
+        "cancel",
+        "locked",
+        "did not answer in time",
+        "couldn't connect",
+        "connecting to desktop app",
+        "not installed",
+        "sign in",
+        "signed in",
+    ]
+    .iter()
+    .any(|word| error.contains(word))
 }
 
 /// The account `var` is read from: its own, else the default.
@@ -680,26 +738,44 @@ async fn read_fields(
             let mut args = vec!["inject".to_owned()];
             args.extend(account_args(account));
             args.extend(["-i".to_owned(), file.path().display().to_string()]);
-            if let Ok(out) = run_op(program, &args).await {
-                let mut values: Vec<&str> = out.split(&separator).collect();
-                let trailing = values.pop();
-                if values.len() == references.len()
-                    && trailing.is_some_and(|rest| rest.trim().is_empty())
-                {
-                    return values
-                        .into_iter()
-                        .map(|value| Ok(value.to_owned()))
-                        .collect();
+            match run_op(program, &args).await {
+                Ok(out) => {
+                    let mut values: Vec<&str> = out.split(&separator).collect();
+                    let trailing = values.pop();
+                    if values.len() == references.len()
+                        && trailing.is_some_and(|rest| rest.trim().is_empty())
+                    {
+                        return values
+                            .into_iter()
+                            .map(|value| Ok(value.to_owned()))
+                            .collect();
+                    }
                 }
+                // Refused as a whole: one at a time would ask once each.
+                Err(error) if refused_whole(&error) => {
+                    return references.iter().map(|_| Err(error.clone())).collect();
+                }
+                Err(_) => {}
             }
         }
     }
     let mut values = Vec::new();
+    let mut refused: Option<String> = None;
     for reference in references {
+        if let Some(error) = &refused {
+            values.push(Err(error.clone()));
+            continue;
+        }
         let mut args = vec!["read".to_owned(), "--no-newline".to_owned()];
         args.extend(account_args(account));
         args.push((*reference).to_owned());
-        values.push(run_op(program, &args).await);
+        let read = run_op(program, &args).await;
+        if let Err(error) = &read
+            && refused_whole(error)
+        {
+            refused = Some(error.clone());
+        }
+        values.push(read);
     }
     values
 }
@@ -749,27 +825,37 @@ async fn resolve_with(
     let lock = READING.with(Rc::clone);
     let _reading = lock.lock().await;
     let mut wanted: Vec<&str> = Vec::new();
+    let mut errors: HashMap<&str, String> = HashMap::new();
     for (_, reference) in references {
-        if (fresh || cached(reference).is_none()) && !wanted.contains(&reference.as_str()) {
-            wanted.push(reference);
+        if (!fresh && cached(reference).is_some()) || wanted.contains(&reference.as_str()) {
+            continue;
+        }
+        // Failed lately: not asked again until it is due, or checked.
+        match failed_lately(account, reference).filter(|_| !fresh) {
+            Some(why) => {
+                errors.insert(reference, why);
+            }
+            None => wanted.push(reference),
         }
     }
-    let mut errors: HashMap<&str, String> = HashMap::new();
     if !wanted.is_empty() {
         for (reference, read) in wanted.iter().zip(read_all(program, account, &wanted).await) {
-            match read {
-                Ok(value) if !value.is_empty() => CACHE.with(|cache| {
-                    cache
-                        .borrow_mut()
-                        .insert(cache_key(account, reference), value);
-                }),
-                Ok(_) => {
-                    errors.insert(reference, "This field is empty in 1Password".into());
+            let key = cache_key(account, reference);
+            let error = match read {
+                Ok(value) if !value.is_empty() => {
+                    FAILED.with(|failed| failed.borrow_mut().remove(&key));
+                    CACHE.with(|cache| cache.borrow_mut().insert(key, value));
+                    continue;
                 }
-                Err(error) => {
-                    errors.insert(reference, error);
-                }
-            }
+                Ok(_) => "This field is empty in 1Password".to_owned(),
+                Err(error) => error,
+            };
+            FAILED.with(|failed| {
+                failed
+                    .borrow_mut()
+                    .insert(key, (error.clone(), Instant::now()))
+            });
+            errors.insert(reference, error);
         }
     }
     for (name, reference) in references {
@@ -880,7 +966,7 @@ async fn op_accounts(program: &Path, home: &Path, details: bool) -> Result<Value
         now["onePasswordAccounts"] = store["onePasswordAccounts"].clone();
         if now["onePasswordAccount"] != store["onePasswordAccount"] {
             now["onePasswordAccount"] = store["onePasswordAccount"].clone();
-            CACHE.with(|cache| cache.borrow_mut().clear());
+            forget_all();
         }
         write_store(home, &now).map_err(|error| error.to_string())?;
     }
@@ -1332,7 +1418,7 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
             let mut store = read_store(&home).map_err(|error| error.to_string())?;
             store["onePasswordAccount"] = json!(account_given(&request["onePasswordAccount"])?);
             write_store(&home, &store).map_err(|error| error.to_string())?;
-            CACHE.with(|cache| cache.borrow_mut().clear());
+            forget_all();
             shown(&store)
         }
         "env/check" => {
@@ -1533,6 +1619,87 @@ esac
             assert_eq!(failed[0].0, "C");
             assert!(failed[0].1.contains("item not found"), "{}", failed[0].1);
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reference_that_failed_is_not_asked_again_until_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let program = dir.path().join("op");
+        let script = format!(
+            "#!/bin/sh\necho x >> '{}'\necho '[ERROR] 2026/12/09 10:00:00 item not found' >&2\nexit 1\n",
+            count.display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let calls = || fs::read_to_string(&count).map_or(0, |text| text.lines().count());
+        let bad = vec![("C".to_owned(), "op://v/gone/field".to_owned())];
+        run(async {
+            let (_, failed) = resolve_with(&program, &bad, Some("acct-f"), false).await;
+            assert_eq!(failed[0].1, "item not found");
+            assert_eq!(calls(), 1);
+            // A new conversation: told why again, 1Password not asked.
+            let (_, failed) = resolve_with(&program, &bad, Some("acct-f"), false).await;
+            assert_eq!(failed[0].1, "item not found");
+            assert_eq!(calls(), 1);
+            assert_eq!(failed_lately(Some("acct-f"), "op://v/gone/field").as_deref(), Some("item not found"));
+            // Checked from Settings: asked at once.
+            resolve_with(&program, &bad, Some("acct-f"), true).await;
+            assert_eq!(calls(), 2);
+            // Set again: forgotten.
+            forget(Some("acct-f"), "op://v/gone/field");
+            assert_eq!(failed_lately(Some("acct-f"), "op://v/gone/field"), None);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_unlock_is_not_asked_once_per_reference() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let program = dir.path().join("op");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho '[ERROR] authorization prompt dismissed, please try again' >&2\nexit 1\n",
+            count.display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let refs = vec![
+            ("A".to_owned(), "op://v/item/alpha".to_owned()),
+            ("B".to_owned(), "op://v/item/beta".to_owned()),
+            ("C".to_owned(), "op://v/item/gamma".to_owned()),
+        ];
+        run(async {
+            let (values, failed) = resolve_with(&program, &refs, Some("acct-r"), false).await;
+            assert!(values.is_empty());
+            assert_eq!(failed.len(), 3);
+            assert!(failed.iter().all(|(_, why)| why.contains("dismissed")), "{failed:?}");
+            let asked = fs::read_to_string(&count).unwrap();
+            assert_eq!(asked.lines().count(), 1, "one prompt, no read per reference: {asked}");
+            assert!(asked.contains("inject"), "{asked}");
+        });
+    }
+
+    #[test]
+    fn settings_show_why_a_reference_could_not_be_read() {
+        let key = cache_key(None, "op://v/shown/field");
+        FAILED.with(|failed| {
+            failed
+                .borrow_mut()
+                .insert(key, ("item not found".to_owned(), Instant::now()))
+        });
+        let store = json!({"vars":[
+            {"name":"X","value":"op://v/shown/field"},
+            {"name":"Y","value":"plain"}
+        ]});
+        let listed = shown(&store);
+        assert_eq!(listed["vars"][0]["readError"], "item not found");
+        assert_eq!(listed["vars"][1]["readError"], Value::Null);
+        forget_all();
+        assert_eq!(shown(&store)["vars"][0]["readError"], Value::Null);
     }
 
     #[cfg(unix)]
