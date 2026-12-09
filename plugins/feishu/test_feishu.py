@@ -22,10 +22,14 @@ FAKE = textwrap.dedent(
     #!%s
     import json, os, sys
     args = sys.argv[1:]
-    data = sys.stdin.read() if "-" in args else ""
+    profile = None
+    if args[:1] == ["--profile"]:
+        profile, args = args[1], args[2:]
+    data = sys.stdin.read() if "-" in args or "--app-secret-stdin" in args else ""
     with open(os.environ["FAKE_LOG"], "a") as log:
-        log.write(json.dumps({"program": sys.argv[0], "args": args, "stdin": data}, ensure_ascii=False) + "\n")
-    path = os.environ["FAKE_STATE"]
+        log.write(json.dumps({"program": sys.argv[0], "profile": profile, "args": args, "stdin": data}, ensure_ascii=False) + "\n")
+    # 每个 profile 一份状态；默认的那份就是 $FAKE_STATE。
+    path = os.environ["FAKE_STATE"] + ("." + profile if profile else "")
     state = json.load(open(path)) if os.path.exists(path) else {}
     def save():
         json.dump(state, open(path, "w"))
@@ -45,6 +49,10 @@ FAKE = textwrap.dedent(
         identity = {"status": "ready", "available": True, "openId": user["open_id"], "userName": user["name"],
                     "scope": user["scope"]} if user else {"status": "missing", "available": False}
         print(json.dumps({"appId": "cli_auto", "brand": "feishu", "identities": {"bot": {"available": True}, "user": identity}}))
+    elif args[:2] == ["profile", "add"]:
+        target = os.environ["FAKE_STATE"] + "." + flag("--name")
+        json.dump({"configured": True, "app_id": flag("--app-id")}, open(target, "w"))
+        print(json.dumps({"ok": True}))
     elif args[:2] == ["config", "init"]:
         if os.environ.get("FAKE_HANG"):
             sys.stderr.write("  https://open.feishu.cn/page/cli?code=slow\n")
@@ -161,11 +169,16 @@ class Plugin(unittest.TestCase):
         self.assertEqual(self.run_plugin("status")[0], 1)
         self.sign_in()
         self.assertEqual(self.run_plugin("status")[:2], (0, "已授权：阿达\n"))
-        # 终端里登录过、但没给发消息的权限：算没设置好，要重新授权。
+        # 终端里登录过、只差管理员还没批的「以本人身份发消息」：算连上了，这一行说还差什么。
+        self.sign_in(scope="im:message contact:user:search")
+        code, out, _ = self.run_plugin("status")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("已授权：阿达（能找人；以本人身份发消息要企业管理员批准"), out)
+        # 别的也缺：一一列出。
         self.sign_in(scope="calendar:calendar:read")
-        code, _, err = self.run_plugin("status")
-        self.assertEqual(code, 1)
-        self.assertIn("im:message.send_as_user", err)
+        code, out, _ = self.run_plugin("status")
+        self.assertEqual(code, 0)
+        self.assertIn("im:message、im:message.send_as_user、contact:user:search", out)
 
     def test_login_installs_creates_the_app_and_signs_in(self):
         # 新用户：没有 lark-cli、没有 Node，也没建过应用。
@@ -227,6 +240,44 @@ class Plugin(unittest.TestCase):
         self.assertEqual((code, out.splitlines()[-1]), (0, "已授权：阿达"), err)
         self.assertFalse(any(call["args"][:2] == ["config", "init"] for call in self.calls()))
         self.assertEqual(self.opened_links(), ["https://accounts.feishu.cn/device?code=u1"])
+
+    def test_login_uses_a_terminal_login_that_already_has_everything(self):
+        self.with_cli()
+        self.sign_in()
+        code, out, err = self.run_plugin("login")
+        self.assertEqual((code, out), (0, "已授权：阿达\n"), err)
+        self.assertFalse(any(call["args"][:2] == ["auth", "login"] for call in self.calls()))
+        self.assertEqual(self.opened_links(), [])
+
+    def test_login_keeps_using_the_app_filled_in_before(self):
+        # 0.2.0 时在设置里填过自己的应用（权限可能已经批过），终端里的 lark-cli 却登录在另一个应用上。
+        os.makedirs(os.path.join(self.work, "data"))
+        with open(os.path.join(self.work, "data", "params.json"), "w") as file:
+            json.dump({"app_id": "cli_before", "app_secret": "s3cret", "domain": "feishu"}, file)
+        self.with_cli()
+        self.sign_in()
+        # 那个应用还没接上：算没授权，不拿终端里另一个应用的登录充数。
+        self.assertEqual(self.run_plugin("status")[0], 1)
+        code, out, err = self.run_plugin("login")
+        self.assertEqual(code, 0, err)
+        self.assertIn("接着用你以前的飞书应用 cli_before", out)
+        calls = self.calls()
+        added = [call for call in calls if call["args"][:2] == ["profile", "add"]]
+        self.assertEqual(len(added), 1)
+        self.assertIn("cli_before", added[0]["args"])
+        # App Secret 走 stdin，不出现在命令行里。
+        self.assertEqual(added[0]["stdin"], "s3cret")
+        self.assertFalse(any("s3cret" in call["args"] for call in calls))
+        # 不另建应用；授权在插件自己的 profile 上，终端默认那份不动。
+        self.assertFalse(any(call["args"][:2] == ["config", "init"] for call in calls))
+        self.assertTrue(all(call["profile"] == "aries" for call in calls if call["args"][:2] == ["auth", "login"]))
+        self.assertEqual(self.opened_links(), ["https://accounts.feishu.cn/device?code=u1"])
+        with open(self.state) as file:
+            self.assertEqual(json.load(file)["user"]["scope"], SCOPES)
+        # 之后设置里不再有 App Secret，也照样用那个 profile。
+        os.remove(os.path.join(self.work, "data", "params.json"))
+        self.assertEqual(self.run_plugin("status")[:2], (0, "已授权：阿达\n"))
+        self.assertEqual(self.calls()[-1]["profile"], "aries")
 
     def test_login_says_why_it_did_not_finish(self):
         self.with_cli()
