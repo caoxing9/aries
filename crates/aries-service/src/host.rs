@@ -3417,6 +3417,28 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     flush_parents.push(parent_id);
                 }
             }
+            // A worktree whose last conversation is put away goes with it,
+            // as when its own row is archived: left, it is a row that shows
+            // only its branch's name. Archived at the conversation's time,
+            // so undoing the workspace's archive brings that one back too.
+            let mut emptied = None;
+            if archived
+                && let Some(workspace_id) = host.state.agents[agent_id]["workspaceId"]
+                    .as_str()
+                    .map(str::to_owned)
+                && let Some(workspace) = host.state.workspaces.get(&workspace_id)
+                && workspace["workspaceKind"] == "worktree"
+                && workspace["archivedAt"].is_null()
+                && workspace["pinnedAt"].is_null()
+                && !host.state.agents.values().any(|agent| {
+                    agent["workspaceId"] == workspace_id.as_str() && agent["archivedAt"].is_null()
+                })
+            {
+                let at = host.state.agents[agent_id]["archivedAt"].clone();
+                host.state.workspaces.get_mut(&workspace_id).unwrap()["archivedAt"] = at;
+                archived_workspaces_cleanup.push(workspace_id.clone());
+                emptied = Some(workspace_id);
+            }
             if restart_if_idle && host.state.agents[agent_id]["status"] != "running" {
                 host.sessions.remove(agent_id);
             }
@@ -3452,6 +3474,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 host.publish(kind, payload);
             }
             host.update_agent(agent_id);
+            if let Some(id) = emptied {
+                host.publish("workspace_update", json!({"kind":"remove","id":id}));
+            }
             json!({"agent":enrich_agent(&host.home, &host.state, &host.state.agents[agent_id])})
         }
         // `delete_agents_request` is handled asynchronously in `host::slow` so
