@@ -29,6 +29,7 @@ mod timeline;
 mod transfer;
 mod skills;
 mod skills_market;
+mod skills_usage;
 mod vars;
 mod worktree_gc;
 
@@ -314,7 +315,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     let reply = match skills::handle(&home, &request).await {
                                         Ok(reply) => {
                                             // Most agents read their skills when they start.
-                                            if matches!(request["type"].as_str(), Some("skills/share" | "skills/remove" | "skills/create" | "skills/install" | "skills/add")) {
+                                            if matches!(request["type"].as_str(), Some("skills/share" | "skills/remove" | "skills/create" | "skills/install" | "skills/add" | "skills/agents" | "skills/keep")) {
                                                 shared.borrow_mut().restart_idle_sessions();
                                             }
                                             reply
