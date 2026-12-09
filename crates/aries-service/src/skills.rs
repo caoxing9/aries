@@ -224,6 +224,65 @@ fn fingerprint(dir: &Path) -> Option<u64> {
     Some(hasher.finish())
 }
 
+/// Where an agent takes a skill of a name from, the first found winning;
+/// `true` when it takes every one it finds (Codex: two of a name, both).
+/// As the agents were found to do: Grok's own place, then the global one,
+/// then Claude's; Antigravity's CLI place, then `~/.gemini/skills`, then
+/// its config's, then the global one; the Gemini CLI the global place over
+/// its own.
+fn precedence(agent: &str) -> (&'static [&'static str], bool) {
+    match agent {
+        "claude" => (&["claude"], false),
+        "codex" => (&["agents", "codex"], true),
+        "gemini" => (&["agents", "gemini"], false),
+        "grok" => (&["grok", "agents", "claude"], false),
+        "antigravity" => (
+            &["antigravity-cli", "gemini", "antigravity", "agents"],
+            false,
+        ),
+        _ => (&[], false),
+    }
+}
+
+/// What is wrong with a skill an agent would load: said by a short code.
+fn problems(copy: &Copy) -> Vec<&'static str> {
+    let mut wrong = Vec::new();
+    let text = fs::read_to_string(copy.real.join("SKILL.md")).unwrap_or_default();
+    if text.lines().next().map(str::trim) != Some("---") {
+        wrong.push("no-front-matter");
+        return wrong;
+    }
+    if description(&copy.real).is_empty() {
+        wrong.push("no-description");
+    }
+    let named = front(&copy.real, "name");
+    if !named.is_empty() && named != copy.name {
+        wrong.push("name-differs");
+    }
+    wrong
+}
+
+/// Links in the agents' places to what is not there any more.
+fn broken_links(user: &Path) -> Vec<PathBuf> {
+    let mut broken = Vec::new();
+    for place in &PLACES {
+        for entry in fs::read_dir(user.join(place.dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            let link = path
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink());
+            if link && !path.exists() {
+                broken.push(path);
+            }
+        }
+    }
+    broken
+}
+
 /// The skills found, by name: where each copy is, whether it is global,
 /// which agents have it, and how many versions of it there are.
 pub(crate) fn listed(user: &Path) -> Value {
@@ -273,6 +332,7 @@ pub(crate) fn listed(user: &Path) -> Value {
                         "link": copy.link,
                         "version": version_of(copy, &mut versions),
                         "magpie": magpie.has_skill(copy.place.id, &copy.name, &copy.real),
+                        "problems": problems(copy),
                     })
                 })
                 .collect();
@@ -283,8 +343,30 @@ pub(crate) fn listed(user: &Path) -> Value {
                     ((*agent).to_owned(), json!(has))
                 })
                 .collect();
+            // Which copy each agent that has it takes (by index in `copies`).
+            let uses: serde_json::Map<String, Value> = AGENTS
+                .iter()
+                .filter_map(|agent| {
+                    let (order, every) = precedence(agent);
+                    let mut found: Vec<usize> = Vec::new();
+                    for id in order {
+                        found.extend(
+                            these
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, c)| c.place.id == *id)
+                                .map(|(at, _)| at),
+                        );
+                    }
+                    if !every {
+                        found.truncate(1);
+                    }
+                    (!found.is_empty()).then(|| ((*agent).to_owned(), json!(found)))
+                })
+                .collect();
             let about = global.copied().unwrap_or(these[0]);
             json!({
+                "uses": uses,
                 "name": name,
                 "description": description(&about.real),
                 "updated": updated(&about.real),
@@ -296,7 +378,14 @@ pub(crate) fn listed(user: &Path) -> Value {
             })
         })
         .collect();
-    json!({"skills": skills, "global": user.join(GLOBAL)})
+    let broken: Vec<Value> = broken_links(user)
+        .into_iter()
+        .map(|path| {
+            let target = fs::read_link(&path).unwrap_or_default();
+            json!({"path": path, "target": target})
+        })
+        .collect();
+    json!({"skills": skills, "global": user.join(GLOBAL), "broken": broken})
 }
 
 /// Whether `link` is a link Aries made to a global skill that is gone.
@@ -733,6 +822,106 @@ fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: bool) -> Res
     Ok(())
 }
 
+/// Keeps the copy of `name` at `path`, its other copies taken away (links
+/// out, folders moved aside); a place that held one is given a link to it
+/// where an agent reading there would else be without it.
+fn keep_one(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String> {
+    let copies: Vec<Copy> = all_copies(user)
+        .into_iter()
+        .filter(|c| c.name == name)
+        .collect();
+    let chosen = copies
+        .iter()
+        .find(|c| c.path == path)
+        .ok_or_else(|| format!("{name} is not at {}", path.display()))?;
+    leave_to_magpie(user, &copies, name)?;
+    let target = if chosen.link {
+        chosen.real.clone()
+    } else {
+        chosen.path.clone()
+    };
+    let aside = backup(home);
+    let (kept, gone): (Vec<&Copy>, Vec<&Copy>) = copies.iter().partition(|c| c.real == chosen.real);
+    let mut covered: Vec<&str> = kept
+        .iter()
+        .flat_map(|c| c.place.read_by.iter().copied())
+        .collect();
+    for copy in gone {
+        if copy.path.symlink_metadata().is_err() {
+            continue;
+        }
+        if copy.link {
+            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
+        } else {
+            move_aside(&copy.path, &aside, copy.place.id)?;
+        }
+        #[cfg(unix)]
+        if copy.place.read_by.iter().any(|a| !covered.contains(a)) {
+            std::os::unix::fs::symlink(&target, &copy.path).map_err(|e| e.to_string())?;
+            covered.extend(copy.place.read_by.iter().copied());
+        }
+    }
+    sync(user, home);
+    Ok(())
+}
+
+/// What was moved aside, a folder for each time: when, how much.
+fn backups(home: &Path) -> Value {
+    fn size(path: &Path) -> u64 {
+        let Ok(meta) = path.symlink_metadata() else {
+            return 0;
+        };
+        if !meta.is_dir() {
+            return meta.len();
+        }
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| size(&entry.path()))
+            .sum()
+    }
+    let dir = home.join("skills-backup");
+    let mut list: Vec<Value> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| {
+            let path = entry.path();
+            let at = chrono::NaiveDateTime::parse_from_str(
+                &entry.file_name().to_string_lossy(),
+                "%Y-%m-%d-%H%M%S",
+            )
+            .ok()
+            .and_then(|at| at.and_local_timezone(chrono::Local).single())
+            .map(|at| at.timestamp_millis());
+            json!({"path": path, "at": at, "size": size(&path)})
+        })
+        .collect();
+    list.sort_by_key(|b| std::cmp::Reverse(b["at"].as_i64()));
+    let total: u64 = list.iter().filter_map(|b| b["size"].as_u64()).sum();
+    json!({"backups": list, "dir": dir, "size": total})
+}
+
+/// Deletes the backups older than `days` (all of them: 0).
+fn clear_backups(home: &Path, days: u64) -> Result<usize, String> {
+    let before = chrono::Local::now().timestamp_millis()
+        - i64::try_from(days).unwrap_or(0) * 24 * 60 * 60 * 1000;
+    let mut cleared = 0;
+    for backup in backups(home)["backups"].as_array().into_iter().flatten() {
+        let old = days == 0 || backup["at"].as_i64().is_some_and(|at| at < before);
+        let Some(path) = backup["path"].as_str().map(PathBuf::from) else {
+            continue;
+        };
+        if old && path.starts_with(home.join("skills-backup")) {
+            fs::remove_dir_all(&path).map_err(|e| e.to_string())?;
+            cleared += 1;
+        }
+    }
+    Ok(cleared)
+}
+
 /// Says, of each skill listed, the agents it is turned off for.
 pub(crate) fn mark_off(home: &Path, payload: &mut Value) {
     let off = turned_off(home);
@@ -966,6 +1155,8 @@ pub(crate) fn install(user: &Path, home: &Path, paths: &[PathBuf]) -> Result<Vec
 
 /// `skills/…` requests: `list`; `share` (`items`, each a `name` and the
 /// `path` of the copy to make global); `agents` (`name`, `agent`, `on`);
+/// `keep` (`name`, the `path` of the copy kept); `clean-links`; `backups`,
+/// `backups/clear` (`olderThanDays`, 0 for all); `usage`;
 /// `remove` (`names`); `create`
 /// (`name`, `description`); `scan` (`source`: a folder or git) and
 /// `install` (`paths` it found).
@@ -986,6 +1177,15 @@ pub async fn handle(home: &Path, request: &Value) -> Result<Value, String> {
         mark_off(home, &mut payload);
         payload["requestId"] = request["requestId"].clone();
         return Ok(envelope(&format!("{kind}/response"), payload));
+    }
+    if kind == "skills/usage" {
+        let home_owned = home.to_owned();
+        let mut payload =
+            tokio::task::spawn_blocking(move || crate::skills_usage::usage(&user, &home_owned))
+                .await
+                .map_err(|e| e.to_string())?;
+        payload["requestId"] = request["requestId"].clone();
+        return Ok(envelope("skills/usage/response", payload));
     }
     if kind == "skills/scan" {
         let mut payload = scan(&user, home, request["source"].as_str().unwrap_or_default()).await?;
@@ -1056,6 +1256,36 @@ fn handle_in(user: &Path, home: &Path, request: &Value) -> Result<Value, String>
                 request["on"].as_bool().unwrap_or(true),
             )?;
             listed(user)
+        }
+        "skills/keep" => {
+            let name = request["name"].as_str().unwrap_or_default();
+            if !usable_name(name) {
+                return Err("No such skill".into());
+            }
+            keep_one(
+                user,
+                home,
+                name,
+                Path::new(request["path"].as_str().unwrap_or_default()),
+            )?;
+            listed(user)
+        }
+        "skills/clean-links" => {
+            let mut cleaned = Vec::new();
+            for path in broken_links(user) {
+                fs::remove_file(&path).map_err(|e| e.to_string())?;
+                cleaned.push(path);
+            }
+            let mut list = listed(user);
+            list["cleaned"] = json!(cleaned);
+            list
+        }
+        "skills/backups" => backups(home),
+        "skills/backups/clear" => {
+            let cleared = clear_backups(home, request["olderThanDays"].as_u64().unwrap_or(30))?;
+            let mut list = backups(home);
+            list["cleared"] = json!(cleared);
+            list
         }
         "skills/create" => {
             let file = create(
@@ -1648,6 +1878,110 @@ mod tests {
             fs::read_dir(h.join("skills-backup")).is_err(),
             "nothing moved aside"
         );
+    }
+
+    #[test]
+    fn each_agent_is_said_to_take_the_copy_it_does() {
+        let user = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (u, h) = (user.path(), home.path());
+        skill(&u.join(".agents/skills/x"), "Global");
+        skill(&u.join(".codex/skills/x"), "Codex's");
+        skill(&u.join(".grok/skills/x"), "Grok's");
+        skill(&u.join(".claude/skills/x"), "Claude's");
+        let list = ask(u, h, "skills/list", json!({}));
+        let x = find(&list, "x");
+        let place_of = |agent: &str| -> Vec<String> {
+            x["uses"][agent]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|at| {
+                    x["copies"][at.as_u64().unwrap() as usize]["place"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(place_of("claude"), ["claude"]);
+        assert_eq!(place_of("codex"), ["agents", "codex"], "Codex takes both");
+        assert_eq!(place_of("gemini"), ["agents"]);
+        assert_eq!(place_of("grok"), ["grok"]);
+        assert_eq!(place_of("antigravity"), ["agents"]);
+    }
+
+    #[test]
+    fn one_version_is_kept_and_the_others_aside_with_links_where_wanted() {
+        let user = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (u, h) = (user.path(), home.path());
+        fs::create_dir_all(u.join(".claude")).unwrap();
+        skill(&u.join(".agents/skills/x"), "Global");
+        let mine = u.join(".claude/skills/x");
+        skill(&mine, "Claude's own");
+        skill(&u.join(".codex/skills/x"), "Codex's");
+        let list = ask(u, h, "skills/keep", json!({"name":"x","path":mine}));
+        let x = find(&list, "x");
+        assert_eq!(x["versions"], 1);
+        for agent in AGENTS {
+            assert_eq!(x["agents"][agent], true, "{agent}");
+        }
+        // The global place, read by four, links to the one kept; Codex reads it there.
+        assert_eq!(fs::read_link(u.join(".agents/skills/x")).unwrap(), mine);
+        assert!(u.join(".codex/skills/x").symlink_metadata().is_err());
+        assert_eq!(description(&mine), "Claude's own");
+        let aside = fs::read_dir(h.join("skills-backup"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(description(&aside.join("agents/x")), "Global");
+        assert_eq!(description(&aside.join("codex/x")), "Codex's");
+    }
+
+    #[test]
+    fn broken_links_and_bad_skills_are_said_and_links_cleaned() {
+        let user = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (u, h) = (user.path(), home.path());
+        fs::create_dir_all(u.join(".codex/skills")).unwrap();
+        symlink(u.join("gone"), u.join(".codex/skills/gone")).unwrap();
+        let odd = u.join(".codex/skills/odd");
+        fs::create_dir_all(&odd).unwrap();
+        fs::write(odd.join("SKILL.md"), "---\nname: other\n---\nBody\n").unwrap();
+        let list = ask(u, h, "skills/list", json!({}));
+        assert_eq!(list["broken"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            find(&list, "odd")["copies"][0]["problems"],
+            json!(["no-description", "name-differs"])
+        );
+        let list = ask(u, h, "skills/clean-links", json!({}));
+        assert!(list["broken"].as_array().unwrap().is_empty());
+        assert!(u.join(".codex/skills/gone").symlink_metadata().is_err());
+    }
+
+    #[test]
+    fn old_backups_are_told_and_cleared() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let old = h.join("skills-backup/2020-01-01-000000/agents/x");
+        skill(&old, "Old");
+        let recent = backup(h).join("agents/y");
+        skill(&recent, "New");
+        let user = tempfile::tempdir().unwrap();
+        let list = ask(user.path(), h, "skills/backups", json!({}));
+        assert_eq!(list["backups"].as_array().unwrap().len(), 2);
+        assert!(list["size"].as_u64().unwrap() > 0);
+        let list = ask(
+            user.path(),
+            h,
+            "skills/backups/clear",
+            json!({"olderThanDays":30}),
+        );
+        assert_eq!(list["cleared"], 1);
+        assert!(!old.exists() && recent.exists());
     }
 
     #[test]

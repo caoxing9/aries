@@ -277,9 +277,10 @@ fn sanitized_settings(settings: &Value, method: &str) -> Value {
 
 /// Global user rules and skills linked from `~/.gemini` into an isolated
 /// Antigravity profile, keeping credentials, hooks and MCP isolated.
-const USER_CONFIG_LINKS: [&str; 5] = [
+const USER_CONFIG_LINKS: [&str; 6] = [
     "AGENTS.md",
     "GEMINI.md",
+    "skills",
     "config/skills",
     "antigravity-cli/skills",
     "config/skills.json",
