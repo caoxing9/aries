@@ -4,6 +4,7 @@ import {
   dateGroup,
   importDefaults,
   importProjectsOf,
+  limitWindow,
   parseDiagnostic,
   pluginOf,
   pluginStanding,
@@ -238,5 +239,36 @@ describe('records', () => {
       docsLabel: 'Docs',
     })
     expect(plugin.automations[0].params[1].guide).toBeUndefined()
+  })
+})
+
+describe('a plan window as the composer, the usage pill and the menu bar read it', () => {
+  const at = Date.parse('2026-12-09T07:09:00Z')
+  const claude = (windows: { id: string; label: string; used?: number; resetsAt?: string }[]) => ({
+    id: 'claude',
+    name: 'Claude',
+    windows,
+  })
+  const plan = claude([
+    { id: 'five_hour', label: 'Session', used: 91, resetsAt: '2026-12-09T07:09:00Z' },
+    { id: 'weekly', label: 'Weekly', used: 40, resetsAt: '2026-12-12T00:00:00Z' },
+  ])
+
+  it('says how much is used and when it resets, before its reset', () => {
+    expect(limitWindow(plan, 5 * 3600, at - 60_000)).toEqual({ pct: 91, resets: at })
+    expect(limitWindow(plan, 7 * 86_400, at - 60_000)?.pct).toBe(40)
+  })
+
+  it('has nothing used once its reset has passed, as a reading kept from before says', () => {
+    expect(limitWindow(plan, 5 * 3600, at)).toEqual({ pct: 0 })
+    expect(limitWindow(plan, 5 * 3600, at + 3_600_000)).toEqual({ pct: 0 })
+    // The week, not reset yet, is as it was.
+    expect(limitWindow(plan, 7 * 86_400, at + 3_600_000)?.pct).toBe(40)
+  })
+
+  it('keeps a reading without a reset time, and has none of a window not read', () => {
+    expect(limitWindow(claude([{ id: '5h', label: 'Session', used: 85 }]), 5 * 3600, at)).toEqual({ pct: 85 })
+    expect(limitWindow(claude([{ id: 'weekly', label: 'Weekly' }]), 7 * 86_400, at)).toBeNull()
+    expect(limitWindow(claude([]), 5 * 3600, at)).toBeNull()
   })
 })

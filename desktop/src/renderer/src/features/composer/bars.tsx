@@ -26,7 +26,7 @@ import type { Agent } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { client, onConnected, showPage } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { type ProviderUsage, usageOf } from '../pages/records'
+import { limitWindow, type ProviderUsage, usageOf } from '../pages/records'
 import { removeAttachment, useConversation } from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
@@ -292,12 +292,32 @@ function create_() {
   // A small store of the providers' plan readings, refreshed now and then.
   let list: ProviderUsage[] = []
   const listeners = new Set<() => void>()
+  const tell = () => listeners.forEach((l) => l())
+  // At the next reset of a window read: drawn again (a window past its reset shows nothing of the one before, see
+  // `limitWindow`) and read again, not at the next 10 minutes.
+  let atReset: ReturnType<typeof setTimeout> | undefined
+  const untilNextReset = () => {
+    clearTimeout(atReset)
+    const now = Date.now()
+    const next = Math.min(
+      ...list.flatMap((p) => p.windows.map((w) => Date.parse(w.resetsAt ?? ''))).filter((at) => at > now),
+    )
+    if (Number.isFinite(next))
+      atReset = setTimeout(
+        () => {
+          tell()
+          void load()
+        },
+        Math.min(next - now + 2_000, 2 ** 31 - 1),
+      )
+  }
   const load = () =>
     client
       .request('provider.usage.list.request', {}, 90_000)
       .then((p) => {
         list = usageOf(p)
-        listeners.forEach((l) => l())
+        tell()
+        untilNextReset()
       })
       .catch(() => {})
   let started = false
@@ -317,21 +337,7 @@ function create_() {
   }
 }
 
-/** The provider's window of `seconds` (`5h`, `week`), its used percentage and when it resets. */
-export function limitWindow(p: ProviderUsage, seconds: number): { pct: number; resets?: number } | null {
-  const length = (id: string, label: string) => {
-    const s = `${id} ${label}`.toLowerCase()
-    if (/five_hour|5h|5-hour|session/.test(s)) return 5 * 3600
-    if (/week|seven_day|7d/.test(s)) return 7 * 86_400
-    return null
-  }
-  const w = p.windows
-    .filter((x) => x.used !== undefined && length(x.id, x.label) === seconds)
-    .sort((a, b) => a.id.length - b.id.length)[0]
-  if (!w || w.used === undefined) return null
-  const resets = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN
-  return { pct: w.used, resets: Number.isFinite(resets) ? resets : undefined }
-}
+export { limitWindow }
 
 const heard = new Set<string>()
 

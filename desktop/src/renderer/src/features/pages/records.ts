@@ -520,6 +520,29 @@ export interface ProviderUsage {
   windows: UsageWindow[]
 }
 
+/** The provider's window of `seconds` (`5h`, `week`), its used percentage and when it resets. */
+export function limitWindow(
+  p: ProviderUsage,
+  seconds: number,
+  now = Date.now(),
+): { pct: number; resets?: number } | null {
+  const length = (id: string, label: string) => {
+    const s = `${id} ${label}`.toLowerCase()
+    if (/five_hour|5h|5-hour|session/.test(s)) return 5 * 3600
+    if (/week|seven_day|7d/.test(s)) return 7 * 86_400
+    return null
+  }
+  const w = p.windows
+    .filter((x) => x.used !== undefined && length(x.id, x.label) === seconds)
+    .sort((a, b) => a.id.length - b.id.length)[0]
+  if (!w || w.used === undefined) return null
+  const resets = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN
+  // Past its reset, the reading is of the window before (one kept while the provider could not be asked again):
+  // nothing of this one is known to be used yet.
+  if (Number.isFinite(resets) && resets <= now) return { pct: 0 }
+  return { pct: w.used, resets: Number.isFinite(resets) ? resets : undefined }
+}
+
 export function usageOf(payload: unknown): ProviderUsage[] {
   return list(payload, 'providers')
     .map((p): ProviderUsage | null => {
