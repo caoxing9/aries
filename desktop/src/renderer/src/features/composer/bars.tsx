@@ -141,7 +141,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
         return (
           <div key={m.id} className="flex min-h-8 items-center gap-0.5">
             {/* One line, cut at its end; inline, so the spaces round a chip stay. */}
-            <div className="min-w-0 flex-1 truncate text-[13px] leading-8 text-muted-foreground">
+            <div className="min-w-0 flex-1 truncate text-[13px] leading-8 text-foreground">
               {line}
               {thumbs.map(([name, thumb]) => (
                 <SentChip key={name} name={name} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
