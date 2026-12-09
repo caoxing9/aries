@@ -219,7 +219,10 @@ export function ThinkingLine({
       className="group/thought -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <span
-        className={cn('text-[14px] text-muted-foreground group-hover/thought:text-foreground', live && 'light-sweep-text')}
+        className={cn(
+          'text-[14px] text-muted-foreground group-hover/thought:text-foreground',
+          live && 'light-sweep-text',
+        )}
       >
         {live ? t('Thinking…') : t('Thought')}
       </span>
