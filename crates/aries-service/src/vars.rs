@@ -6,7 +6,7 @@
 //! secret reference (`op://vault/item/field`), read with the `op` CLI
 //! when an agent starts and kept after, so a conversation started from
 //! the phone later needs no unlock at the Mac. Kept for as long as the
-//! user chose (`onePasswordKeep`: a day, a week (the default), a month,
+//! user chose (`onePasswordKeep`: a day (the default), a week, a month,
 //! or only until the service restarts): on a Mac in the login Keychain
 //! between restarts ([`keychain`]), so one unlock lasts that long; after
 //! that the next agent's start reads it again. One that
@@ -66,7 +66,7 @@ const KEEPS: [(&str, Option<u64>); 4] = [
     ("7d", Some(7 * DAY)),
     ("30d", Some(30 * DAY)),
 ];
-const DEFAULT_KEEP: &str = "7d";
+const DEFAULT_KEEP: &str = "1d";
 
 thread_local! {
     /// Values read from 1Password, by account and reference, with when
@@ -937,7 +937,7 @@ async fn read_fields(
 pub async fn resolve(home: Option<&Path>, references: &References) -> (Vars, Vars) {
     let keep = home
         .and_then(|home| read_store(home).ok())
-        .map_or(Some(7 * DAY), |store| keep_of(&store));
+        .map_or(Some(DAY), |store| keep_of(&store));
     resolve_each(&op_program(home), references, false, keep).await
 }
 
@@ -1956,7 +1956,7 @@ esac
                 async move { handle_with(Path::new("/nonexistent/op"), home, &request).await }
             };
             let said = ask(json!({"onePasswordAccount":"my.1password.com"})).await.unwrap();
-            assert_eq!(said["message"]["payload"]["onePasswordKeep"], "7d", "a week unless chosen");
+            assert_eq!(said["message"]["payload"]["onePasswordKeep"], "1d", "a day unless chosen");
             let said = ask(json!({"onePasswordKeep":"30d"})).await.unwrap();
             let payload = &said["message"]["payload"];
             assert_eq!(payload["onePasswordKeep"], "30d");

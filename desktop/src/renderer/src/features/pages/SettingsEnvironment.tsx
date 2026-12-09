@@ -53,7 +53,7 @@ export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password'
 const stateOf = (payload: Record<string, unknown>): EnvState => ({
   vars: Array.isArray(payload.vars) ? (payload.vars as unknown as EnvVar[]) : [],
   onePasswordAccount: typeof payload.onePasswordAccount === 'string' ? payload.onePasswordAccount : null,
-  onePasswordKeep: KEEPS.includes(payload.onePasswordKeep as Keep) ? (payload.onePasswordKeep as Keep) : '7d',
+  onePasswordKeep: KEEPS.includes(payload.onePasswordKeep as Keep) ? (payload.onePasswordKeep as Keep) : '1d',
 })
 
 const keepLabel = (keep: Keep): string =>
