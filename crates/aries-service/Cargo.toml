@@ -32,3 +32,6 @@ aries-push = { path = "../aries-push" }
 # system's.
 [target.'cfg(target_os = "macos")'.dependencies]
 tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+# Values read from 1Password, kept in the login Keychain between restarts
+# (`vars`), written through its API so no secret is ever on a command line.
+security-framework = "2"

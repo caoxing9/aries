@@ -184,6 +184,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "portable-pty",
+ "security-framework 2.11.1",
  "serde",
  "serde_json",
  "sherpa-onnx",

@@ -454,5 +454,10 @@
   "{} skills are kept once now": "{} 个 skill 已合并为一份",
   "{} skills have versions that differ: agents may take another than you think": "{} 个 skill 有内容不同的版本：Agent 用的可能不是你以为的那份",
   "{} takes version {} ({})": "{} 用版本 {}（{}）",
-  "{} times, last {}": "用过 {} 次，最近一次 {}"
+  "{} times, last {}": "用过 {} 次，最近一次 {}",
+  "Remember values read from 1Password": "1Password 验证后记住多久",
+  "One unlock lasts this long: the values are kept in your Keychain, and agents use them without asking 1Password again. Changing a variable reads it again.": "验证一次后，在这段时间里 Agent 直接用读到的值，不再弹出 1Password。值保存在你的钥匙串里；修改变量会重新读取。",
+  "Until Aries restarts": "直到 Aries 重启",
+  "1 day": "1 天",
+  "30 days": "30 天"
 }

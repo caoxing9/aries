@@ -32,10 +32,16 @@ export interface EnvVar {
   readError?: string | null
 }
 
+type Keep = 'restart' | '1d' | '7d' | '30d'
+
 interface EnvState {
   vars: EnvVar[]
   onePasswordAccount: string | null
+  /** How long values read from 1Password are used before it is asked again. */
+  onePasswordKeep: Keep
 }
+
+const KEEPS: Keep[] = ['restart', '1d', '7d', '30d']
 
 type Kind = 'secrets' | 'variables'
 
@@ -47,7 +53,48 @@ export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password'
 const stateOf = (payload: Record<string, unknown>): EnvState => ({
   vars: Array.isArray(payload.vars) ? (payload.vars as unknown as EnvVar[]) : [],
   onePasswordAccount: typeof payload.onePasswordAccount === 'string' ? payload.onePasswordAccount : null,
+  onePasswordKeep: KEEPS.includes(payload.onePasswordKeep as Keep) ? (payload.onePasswordKeep as Keep) : '7d',
 })
+
+const keepLabel = (keep: Keep): string =>
+  ({
+    restart: t('Until Aries restarts'),
+    '1d': t('1 day'),
+    '7d': t('7 days'),
+    '30d': t('30 days'),
+  })[keep]
+
+/** How long one 1Password unlock lasts: values read are kept (in the Keychain) and used without asking again. */
+function OnePasswordKeepRow({ keep, onSaved }: { keep: Keep; onSaved: (s: EnvState) => void }) {
+  const save = (choice: Keep): void =>
+    void ask('env/settings', { onePasswordKeep: choice })
+      .then(onSaved)
+      .catch(failed(t('Could not save the setting')))
+  return (
+    <SRow
+      id="env-1password-keep"
+      title={t('Remember values read from 1Password')}
+      hint={t(
+        'One unlock lasts this long: the values are kept in your Keychain, and agents use them without asking 1Password again. Changing a variable reads it again.',
+      )}
+    >
+      <Select
+        label={keepLabel(keep)}
+        ariaLabel={t('Remember values read from 1Password')}
+        groups={[
+          {
+            items: KEEPS.map((choice) => ({
+              id: choice,
+              label: keepLabel(choice),
+              checked: choice === keep,
+              onSelect: () => save(choice),
+            })),
+          },
+        ]}
+      />
+    </SRow>
+  )
+}
 
 async function ask(type: string, body: Record<string, unknown> = {}): Promise<EnvState> {
   return stateOf(await client.request(type, body, 60_000))
@@ -277,11 +324,13 @@ function useOpAccounts(account: string | null | undefined, refresh: number) {
 /** The default 1Password account: references typed by hand are read from it, and the picker opens on it. */
 function OnePasswordAccountCard({
   account,
+  keep,
   accounts,
   selected,
   onSaved,
 }: {
   account: string | null
+  keep: Keep
   accounts: OpAccount[] | null
   selected: string | null
   onSaved: (s: EnvState) => void
@@ -341,6 +390,7 @@ function OnePasswordAccountCard({
           </>
         )}
       </SRow>
+      <OnePasswordKeepRow keep={keep} onSaved={onSaved} />
     </SCard>
   )
 }
@@ -558,6 +608,7 @@ export function EnvironmentSection() {
         <OnePasswordCliCard refresh={pickerClosed} />
         <OnePasswordAccountCard
           account={state.onePasswordAccount}
+          keep={state.onePasswordKeep}
           accounts={accounts}
           selected={selected}
           onSaved={setState}
