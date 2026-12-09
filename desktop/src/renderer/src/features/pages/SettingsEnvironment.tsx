@@ -5,8 +5,8 @@
 // and variables, shown as they are. Agents are told the names, never the
 // values. Names are one set across both.
 
-import { Bot, Check, KeyRound, Pencil, Plus, Trash2, Variable } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Bot, Check, ExternalLink, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Variable } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge, Confirm, Empty, ErrorLine, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,12 +28,27 @@ export interface EnvVar {
   account?: string | null
   /** The 1Password Environment it is a secret of (`op-env://…`), by name. */
   environment?: string | null
+  /** Why an agent's start could not read it from 1Password lately (not asked again for a while). */
+  readError?: string | null
+}
+
+type Keep = 'restart' | '1d' | '7d' | '30d'
+
+/** A service account set to read 1Password with: the vaults it reads. Its token never comes here. */
+interface ServiceAccount {
+  vaults: string[]
 }
 
 interface EnvState {
   vars: EnvVar[]
   onePasswordAccount: string | null
+  /** How long values read from 1Password are used before it is asked again. */
+  onePasswordKeep: Keep
+  /** Set: 1Password is read with it, never through the app. */
+  onePasswordServiceAccount: ServiceAccount | null
 }
+
+const KEEPS: Keep[] = ['restart', '1d', '7d', '30d']
 
 type Kind = 'secrets' | 'variables'
 
@@ -45,7 +60,66 @@ export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password'
 const stateOf = (payload: Record<string, unknown>): EnvState => ({
   vars: Array.isArray(payload.vars) ? (payload.vars as unknown as EnvVar[]) : [],
   onePasswordAccount: typeof payload.onePasswordAccount === 'string' ? payload.onePasswordAccount : null,
+  onePasswordKeep: KEEPS.includes(payload.onePasswordKeep as Keep) ? (payload.onePasswordKeep as Keep) : '1d',
+  onePasswordServiceAccount:
+    payload.onePasswordServiceAccount && typeof payload.onePasswordServiceAccount === 'object'
+      ? { vaults: ((payload.onePasswordServiceAccount as { vaults?: string[] }).vaults ?? []).map(String) }
+      : null,
 })
+
+const keepLabel = (keep: Keep): string =>
+  ({
+    restart: t('Until Aries restarts'),
+    '1d': t('1 day'),
+    '7d': t('7 days'),
+    '30d': t('30 days'),
+  })[keep]
+
+/** How long one 1Password unlock lasts: values read are kept (in the Keychain) and used without asking again. */
+function OnePasswordKeepRow({
+  keep,
+  serviceAccount,
+  onSaved,
+}: {
+  keep: Keep
+  serviceAccount: boolean
+  onSaved: (s: EnvState) => void
+}) {
+  const save = (choice: Keep): void =>
+    void ask('env/settings', { onePasswordKeep: choice })
+      .then(onSaved)
+      .catch(failed(t('Could not save the setting')))
+  return (
+    <SRow
+      id="env-1password-keep"
+      title={t('Remember values read from 1Password')}
+      hint={
+        serviceAccount
+          ? t(
+              'Values are kept this long in your Keychain before the service account reads them again; 1Password limits how often it may read. Changing a variable reads it again.',
+            )
+          : t(
+              'One unlock lasts this long: the values are kept in your Keychain, and agents use them without asking 1Password again. Changing a variable reads it again.',
+            )
+      }
+    >
+      <Select
+        label={keepLabel(keep)}
+        ariaLabel={t('Remember values read from 1Password')}
+        groups={[
+          {
+            items: KEEPS.map((choice) => ({
+              id: choice,
+              label: keepLabel(choice),
+              checked: choice === keep,
+              onSelect: () => save(choice),
+            })),
+          },
+        ]}
+      />
+    </SRow>
+  )
+}
 
 async function ask(type: string, body: Record<string, unknown> = {}): Promise<EnvState> {
   return stateOf(await client.request(type, body, 60_000))
@@ -73,7 +147,10 @@ function VarRow({
   onEdit: () => void
   onRemove: () => void
 }) {
-  const [check, setCheck] = useState<'checking' | { ok: boolean; error?: string } | null>(null)
+  // A read that failed when an agent started shows as a failed check: checking reads it again.
+  const [check, setCheck] = useState<'checking' | { ok: boolean; error?: string } | null>(
+    v.readError ? { ok: false, error: v.readError } : null,
+  )
   const runCheck = (): void => {
     setCheck('checking')
     client
@@ -269,14 +346,172 @@ function useOpAccounts(account: string | null | undefined, refresh: number) {
   return { accounts, selected }
 }
 
-/** The default 1Password account: references typed by hand are read from it, and the picker opens on it. */
+type ReadWith = 'app' | 'serviceAccount'
+
+/** 1Password's own guide to making a service account. */
+const SERVICE_ACCOUNT_GUIDE = 'https://developer.1password.com/docs/service-accounts/get-started'
+
+/**
+ * How Aries reads 1Password: through the app, unlocked when it asks; or
+ * with a service account made for agents, which never asks and reads only
+ * the vault it was given, the way 1Password advises for programs. Its
+ * token goes to the service (and the Keychain) and is never shown again.
+ */
+function OnePasswordReadRows({
+  serviceAccount,
+  asked,
+  onSaved,
+}: {
+  serviceAccount: ServiceAccount | null
+  /** Counts the picker's advice taken: the form opened and brought into view. */
+  asked: number
+  onSaved: (s: EnvState) => void
+}) {
+  const [choice, setChoice] = useState<ReadWith>(serviceAccount ? 'serviceAccount' : 'app')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [stopping, setStopping] = useState(false)
+  const form = useRef<HTMLDivElement>(null)
+  const connected = serviceAccount !== null
+  useEffect(() => setChoice(connected ? 'serviceAccount' : 'app'), [connected])
+  useEffect(() => {
+    if (!asked) return
+    setChoice('serviceAccount')
+    const timer = window.setTimeout(() => form.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
+    return () => window.clearTimeout(timer)
+  }, [asked])
+  const send = (value: string | null): void => {
+    setBusy(true)
+    setError(undefined)
+    ask('env/op/service-account', { token: value })
+      .then((next) => {
+        setToken('')
+        onSaved(next)
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false))
+  }
+  const choose = (next: ReadWith): void => {
+    if (next === 'app' && connected) setStopping(true)
+    else setChoice(next)
+  }
+  return (
+    <>
+      <SRow
+        id="env-1password-read"
+        title={t('Read 1Password with')}
+        hint={
+          choice === 'app'
+            ? t('The 1Password app: it asks you to unlock when an agent needs a secret.')
+            : t('A service account: it never asks, and reads only the vaults you gave it.')
+        }
+      >
+        <Seg<ReadWith>
+          value={choice}
+          label={t('Read 1Password with')}
+          onChange={choose}
+          options={[
+            { id: 'app', label: t('1Password app') },
+            { id: 'serviceAccount', label: t('Service account') },
+          ]}
+        />
+      </SRow>
+      {choice === 'serviceAccount' && serviceAccount && (
+        <SRow
+          title={
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5 text-success" />
+              {t('Service account connected')}
+            </span>
+          }
+          hint={tf('Reads the vaults: {}', serviceAccount.vaults.join(', ') || '—')}
+        >
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => setStopping(true)}>
+            {t('Disconnect')}
+          </Button>
+        </SRow>
+      )}
+      {choice === 'serviceAccount' && !serviceAccount && (
+        <SBlock>
+          <div ref={form} className="flex flex-col gap-3">
+            <ol className="flex list-decimal flex-col gap-1 pl-4 text-[12.5px] leading-relaxed text-muted-foreground">
+              <li>
+                {t(
+                  'In 1Password, make a vault for agents, such as “Aries”, and move into it only the secrets they need. A service account cannot read your Private or Employee vault.',
+                )}
+              </li>
+              <li>
+                {t('On 1Password.com, open Developer › Service Accounts and create one that can read that vault.')}
+              </li>
+              <li>
+                {t(
+                  'Paste its token here. Aries keeps it in your Keychain; agents read with it and 1Password never asks.',
+                )}
+              </li>
+            </ol>
+            <div className="flex gap-2">
+              <Input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && token.trim() && !busy) send(token.trim())
+                }}
+                placeholder="ops_…"
+                aria-label={t('Service account token')}
+                className="flex-1 font-mono text-[12px]"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <Button size="sm" disabled={busy || !token.trim()} onClick={() => send(token.trim())}>
+                {busy && <Spinner className="size-3.5" />}
+                {t('Connect')}
+              </Button>
+            </div>
+            {error && <ErrorLine message={error} />}
+            <span>
+              <Button size="xs" variant="ghost" onClick={() => void window.aries.openExternal(SERVICE_ACCOUNT_GUIDE)}>
+                <ExternalLink />
+                {t('How to make a service account')}
+              </Button>
+            </span>
+          </div>
+        </SBlock>
+      )}
+      <Confirm
+        open={stopping}
+        onOpenChange={setStopping}
+        title={t('Stop using the service account?')}
+        about={t('Aries forgets its token and reads 1Password through the app again, asking you to unlock.')}
+        confirm={t('Disconnect')}
+        onConfirm={() => {
+          setStopping(false)
+          send(null)
+        }}
+      />
+    </>
+  )
+}
+
+/**
+ * How 1Password is read, the default account (references typed by hand
+ * are read from it, and the picker opens on it; none with a service
+ * account), and how long what is read is kept.
+ */
 function OnePasswordAccountCard({
   account,
+  keep,
+  serviceAccount,
+  askedForServiceAccount,
   accounts,
   selected,
   onSaved,
 }: {
   account: string | null
+  keep: Keep
+  serviceAccount: ServiceAccount | null
+  askedForServiceAccount: number
   accounts: OpAccount[] | null
   selected: string | null
   onSaved: (s: EnvState) => void
@@ -290,52 +525,56 @@ function OnePasswordAccountCard({
   const current = accounts?.find((a) => a.id === selected)
   return (
     <SCard>
-      <SRow
-        id="env-1password-account"
-        title={t('Default 1Password account')}
-        hint={t(
-          'For references typed by hand. One picked from 1Password is read from the account it was picked in, whatever this is.',
-        )}
-      >
-        {accounts && accounts.length > 0 ? (
-          <Select
-            label={current ? accountLabel(current) : selected ? selected : t('Default')}
-            ariaLabel={t('Default 1Password account')}
-            groups={[
-              {
-                items: [
-                  { id: '', label: t('Default'), checked: !selected, onSelect: () => save('') },
-                  ...accounts.map((a) => ({
-                    id: a.id,
-                    label: accountLabel(a),
-                    hint: accountHint(a),
-                    checked: a.id === selected,
-                    onSelect: () => save(a.id),
-                  })),
-                ],
-              },
-            ]}
-          />
-        ) : (
-          <>
-            <Input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="my.1password.com"
-              className="w-[220px]"
-              spellCheck={false}
+      <OnePasswordReadRows serviceAccount={serviceAccount} asked={askedForServiceAccount} onSaved={onSaved} />
+      {!serviceAccount && (
+        <SRow
+          id="env-1password-account"
+          title={t('Default 1Password account')}
+          hint={t(
+            'For references typed by hand. One picked from 1Password is read from the account it was picked in, whatever this is.',
+          )}
+        >
+          {accounts && accounts.length > 0 ? (
+            <Select
+              label={current ? accountLabel(current) : selected ? selected : t('Default')}
+              ariaLabel={t('Default 1Password account')}
+              groups={[
+                {
+                  items: [
+                    { id: '', label: t('Default'), checked: !selected, onSelect: () => save('') },
+                    ...accounts.map((a) => ({
+                      id: a.id,
+                      label: accountLabel(a),
+                      hint: accountHint(a),
+                      checked: a.id === selected,
+                      onSelect: () => save(a.id),
+                    })),
+                  ],
+                },
+              ]}
             />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={text.trim() === (account ?? '')}
-              onClick={() => save(text.trim())}
-            >
-              {t('Save')}
-            </Button>
-          </>
-        )}
-      </SRow>
+          ) : (
+            <>
+              <Input
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="my.1password.com"
+                className="w-[220px]"
+                spellCheck={false}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={text.trim() === (account ?? '')}
+                onClick={() => save(text.trim())}
+              >
+                {t('Save')}
+              </Button>
+            </>
+          )}
+        </SRow>
+      )}
+      <OnePasswordKeepRow keep={keep} serviceAccount={serviceAccount !== null} onSaved={onSaved} />
     </SCard>
   )
 }
@@ -409,6 +648,8 @@ export function EnvironmentSection() {
   // What the agents' own settings give that is not set here yet: offered to bring over.
   const [agents, setAgents] = useState<AgentSource[]>([])
   const [pickerClosed, setPickerClosed] = useState(0)
+  // The picker's advice taken: the service account form opened.
+  const [askedForServiceAccount, setAskedForServiceAccount] = useState(0)
   const { accounts, selected } = useOpAccounts(state?.onePasswordAccount, pickerClosed)
   const load = (): void => {
     setError(undefined)
@@ -553,6 +794,9 @@ export function EnvironmentSection() {
         <OnePasswordCliCard refresh={pickerClosed} />
         <OnePasswordAccountCard
           account={state.onePasswordAccount}
+          keep={state.onePasswordKeep}
+          serviceAccount={state.onePasswordServiceAccount}
+          askedForServiceAccount={askedForServiceAccount}
           accounts={accounts}
           selected={selected}
           onSaved={setState}
@@ -570,6 +814,7 @@ export function EnvironmentSection() {
         }}
         mode="import"
         taken={taken}
+        onUseServiceAccount={() => setAskedForServiceAccount((n) => n + 1)}
       />
       <AgentEnvImport
         open={fromAgents}

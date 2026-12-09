@@ -4,10 +4,24 @@
 //! the service writes), apart from `config.json`, which clients read
 //! whole. Each is a name and a value; the value may be a 1Password
 //! secret reference (`op://vault/item/field`), read with the `op` CLI
-//! when an agent starts and kept in memory after, so a conversation
-//! started from the phone later needs no unlock at the Mac. One marked
+//! when an agent starts and kept after, so a conversation started from
+//! the phone later needs no unlock at the Mac. Kept for as long as the
+//! user chose (`onePasswordKeep`: a day (the default), a week, a month,
+//! or only until the service restarts): on a Mac in the login Keychain
+//! between restarts ([`keychain`]), so one unlock lasts that long; after
+//! that the next agent's start reads it again. One that
+//! could not be read is not asked again for a while ([`RETRY_AFTER`]),
+//! nor after the user refused the unlock: each new conversation would
+//! otherwise bring 1Password's prompt up again. Settings shows why, and
+//! checking a variable there reads it again at once. One marked
 //! secret is never told to a client: it is said to be set, and a client
 //! may set it again but not read it.
+//!
+//! 1Password is read through its app (an unlock when asked), or, once
+//! the user pastes one, a service account's token ([`service_account`]):
+//! kept in the Keychain and handed to op as `OP_SERVICE_ACCOUNT_TOKEN`,
+//! it reads only the vaults it was given and never asks anyone, so a
+//! conversation from the phone or an automation at night reads too.
 //!
 //! A value may also name a secret of a 1Password Environment
 //! (`op-env://<environment id>/<NAME>`), which has no `op://` reference:
@@ -21,13 +35,13 @@
 use crate::host::envelope;
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     process::Stdio,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const FILE: &str = "env.json";
@@ -45,12 +59,58 @@ pub type References = Vec<(String, String, Option<String>)>;
 /// the fingerprint reader, short enough not to hold an agent for long.
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// How long a reference that could not be read is left alone before an
+/// agent's start asks 1Password again.
+const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
+
+const DAY: u64 = 24 * 60 * 60;
+/// How long values read from 1Password may be kept, as a client chooses:
+/// until the service restarts (in memory only), or that many days.
+const KEEPS: [(&str, Option<u64>); 4] = [
+    ("restart", None),
+    ("1d", Some(DAY)),
+    ("7d", Some(7 * DAY)),
+    ("30d", Some(30 * DAY)),
+];
+const DEFAULT_KEEP: &str = "1d";
+
 thread_local! {
-    /// Values read from 1Password, by account and reference.
-    static CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    /// Values read from 1Password, by account and reference, with when
+    /// (seconds since the epoch).
+    static CACHE: RefCell<HashMap<String, (String, u64)>> = RefCell::new(HashMap::new());
+    /// Whether what the Keychain keeps was brought into `CACHE`.
+    static LOADED: Cell<bool> = const { Cell::new(false) };
+    /// Why a reference could not be read, and when, by account and
+    /// reference: not asked again until [`RETRY_AFTER`] has passed.
+    static FAILED: RefCell<HashMap<String, (String, Instant)>> = RefCell::new(HashMap::new());
     /// One read from 1Password at a time: two agents starting together
     /// ask for one unlock, not two.
     static READING: Rc<tokio::sync::Mutex<()>> = Rc::new(tokio::sync::Mutex::new(()));
+    /// The service account's token, once read from the Keychain (`Some(None)`:
+    /// none is set, 1Password is read through its app).
+    static TOKEN: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+}
+
+/// The service account's token, when one is set: 1Password is read with
+/// it, never through the app.
+fn service_token() -> Option<String> {
+    TOKEN.with(|token| {
+        token
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                keychain::load(keychain::TOKEN)
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .filter(|token| !token.is_empty())
+            })
+            .clone()
+    })
+}
+
+/// What a service account's token looks like: `ops_` and no spaces.
+fn is_token(token: &str) -> bool {
+    token.starts_with("ops_")
+        && token.len() <= 16 * 1024
+        && !token.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 fn read_store(home: &Path) -> io::Result<Value> {
@@ -151,6 +211,9 @@ fn shown(store: &Value) -> Value {
             let value = var["value"].as_str().unwrap_or_default();
             let secret = var["secret"] == true;
             let reference = is_reference(value);
+            let read_error = reference
+                .then(|| failed_lately(reading_account(store, var).as_deref(), value))
+                .flatten();
             json!({
                 "name": var["name"],
                 "secret": secret,
@@ -159,10 +222,17 @@ fn shown(store: &Value) -> Value {
                 "set": !value.is_empty(),
                 "account": var["account"],
                 "environment": var["environment"],
+                "readError": read_error,
             })
         })
         .collect();
-    json!({"vars":vars,"onePasswordAccount":store["onePasswordAccount"]})
+    // Set: which vaults it reads, as 1Password said when it was pasted.
+    let service_account = service_token().map(|_| {
+        let said = &store["onePasswordServiceAccount"];
+        json!({"vaults": said["vaults"].as_array().cloned().unwrap_or_default()})
+    });
+    json!({"vars":vars,"onePasswordAccount":store["onePasswordAccount"],
+        "onePasswordKeep":keep_name(store),"onePasswordServiceAccount":service_account})
 }
 
 fn cache_key(account: Option<&str>, reference: &str) -> String {
@@ -171,8 +241,193 @@ fn cache_key(account: Option<&str>, reference: &str) -> String {
 
 fn forget(account: Option<&str>, value: &str) {
     if is_reference(value) {
-        CACHE.with(|cache| cache.borrow_mut().remove(&cache_key(account, value)));
+        let key = cache_key(account, value);
+        CACHE.with(|cache| cache.borrow_mut().remove(&key));
+        FAILED.with(|failed| failed.borrow_mut().remove(&key));
     }
+}
+
+/// Everything read from 1Password, and every failure, forgotten: the
+/// account they are read from changed.
+fn forget_all() {
+    CACHE.with(|cache| cache.borrow_mut().clear());
+    FAILED.with(|failed| failed.borrow_mut().clear());
+}
+
+/// The choice of how long values are kept: one of [`KEEPS`].
+fn keep_name(store: &Value) -> &'static str {
+    let said = store["onePasswordKeep"].as_str().unwrap_or(DEFAULT_KEEP);
+    KEEPS
+        .iter()
+        .find(|(name, _)| *name == said)
+        .map_or(DEFAULT_KEEP, |(name, _)| name)
+}
+
+/// How long a value read from 1Password is used, in seconds; `None`,
+/// until the service restarts.
+fn keep_of(store: &Value) -> Option<u64> {
+    let name = keep_name(store);
+    KEEPS
+        .iter()
+        .find(|(said, _)| *said == name)
+        .and_then(|(_, secs)| *secs)
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Whether a value read at `at` may still be used.
+fn fresh_enough(at: u64, keep: Option<u64>) -> bool {
+    keep.is_none_or(|keep| now_secs().saturating_sub(at) < keep)
+}
+
+/// The values the Keychain keeps, brought into memory once per service;
+/// none (and the Keychain's cleared) when they are kept until restart.
+fn load_kept(keep: Option<u64>) {
+    if LOADED.with(|loaded| loaded.replace(true)) {
+        return;
+    }
+    if keep.is_none() {
+        keychain::clear(keychain::VALUES);
+        return;
+    }
+    let Some(Value::Object(kept)) = keychain::load(keychain::VALUES)
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    else {
+        return;
+    };
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        for (key, said) in kept {
+            if let (Some(value), Some(at)) = (said["value"].as_str(), said["readAt"].as_u64())
+                && fresh_enough(at, keep)
+            {
+                cache.entry(key).or_insert((value.to_owned(), at));
+            }
+        }
+    });
+}
+
+/// What is in memory written to the Keychain, those still fresh enough;
+/// the Keychain cleared when values are kept until restart or none are.
+fn save_kept(keep: Option<u64>) {
+    load_kept(keep);
+    if keep.is_none() {
+        keychain::clear(keychain::VALUES);
+        return;
+    }
+    let kept: serde_json::Map<String, Value> = CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .filter(|(_, (_, at))| fresh_enough(*at, keep))
+            .map(|(key, (value, at))| (key.clone(), json!({"value":value,"readAt":at})))
+            .collect()
+    });
+    if kept.is_empty() {
+        keychain::clear(keychain::VALUES);
+    } else if let Ok(bytes) = serde_json::to_vec(&kept)
+        && let Err(error) = keychain::save(keychain::VALUES, &bytes)
+    {
+        eprintln!("Keeping 1Password values in the Keychain: {error}");
+    }
+}
+
+/// The login Keychain's items: one keeps values read from 1Password
+/// between restarts (as JSON), one a service account's token. Each a
+/// generic password owned by this program: no other app reads it without
+/// asking the user.
+#[cfg(all(target_os = "macos", not(test)))]
+mod keychain {
+    use security_framework::passwords::{
+        delete_generic_password, get_generic_password, set_generic_password,
+    };
+
+    pub const VALUES: &str = "Aries: values read from 1Password";
+    pub const TOKEN: &str = "Aries: 1Password service account";
+    const ACCOUNT: &str = "aries-service";
+
+    pub fn load(item: &str) -> Option<Vec<u8>> {
+        get_generic_password(item, ACCOUNT).ok()
+    }
+
+    pub fn save(item: &str, bytes: &[u8]) -> Result<(), String> {
+        set_generic_password(item, ACCOUNT, bytes).map_err(|error| error.to_string())
+    }
+
+    pub fn clear(item: &str) {
+        let _ = delete_generic_password(item, ACCOUNT);
+    }
+}
+
+/// Elsewhere, no Keychain: values last until the service restarts, and a
+/// service account cannot be set. In tests, a stand-in in memory.
+#[cfg(not(all(target_os = "macos", not(test))))]
+mod keychain {
+    use std::{cell::RefCell, collections::HashMap};
+
+    pub const VALUES: &str = "values";
+    pub const TOKEN: &str = "token";
+
+    thread_local! {
+        pub static KEPT: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
+    }
+
+    pub fn load(item: &str) -> Option<Vec<u8>> {
+        KEPT.with(|kept| kept.borrow().get(item).cloned())
+    }
+
+    pub fn save(item: &str, bytes: &[u8]) -> Result<(), String> {
+        if !cfg!(test) {
+            return Err("There is no Keychain here".into());
+        }
+        KEPT.with(|kept| kept.borrow_mut().insert(item.to_owned(), bytes.to_vec()));
+        Ok(())
+    }
+
+    pub fn clear(item: &str) {
+        KEPT.with(|kept| kept.borrow_mut().remove(item));
+    }
+}
+
+/// Why `reference` could not be read, when that was under
+/// [`RETRY_AFTER`] ago.
+fn failed_lately(account: Option<&str>, reference: &str) -> Option<String> {
+    FAILED.with(|failed| {
+        failed
+            .borrow()
+            .get(&cache_key(account, reference))
+            .filter(|(_, when)| when.elapsed() < RETRY_AFTER)
+            .map(|(why, _)| why.clone())
+    })
+}
+
+/// Whether op's complaint is about reading at all (the unlock refused or
+/// never answered, the app or op missing), not about one reference:
+/// asking again for the next reference would only bring the prompt back.
+fn refused_whole(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "authoriz",
+        "dismiss",
+        "denied",
+        "cancel",
+        "locked",
+        "did not answer in time",
+        "couldn't connect",
+        "connecting to desktop app",
+        "not installed",
+        "sign in",
+        "signed in",
+        // A service account over its hourly allowance.
+        "too many requests",
+        "rate limit",
+    ]
+    .iter()
+    .any(|word| error.contains(word))
 }
 
 /// The account `var` is read from: its own, else the default.
@@ -182,6 +437,16 @@ fn account_for(store: &Value, var: &Value) -> Option<String> {
         .filter(|account| !account.is_empty())
         .map(str::to_owned)
         .or_else(|| account_of(store))
+}
+
+/// The account `var` is read from here: none with a service account,
+/// which reads only its own vaults, whatever account it was picked in.
+fn reading_account(store: &Value, var: &Value) -> Option<String> {
+    if service_token().is_some() {
+        None
+    } else {
+        account_for(store, var)
+    }
 }
 
 /// An account a client names: an id or address op takes, never a flag.
@@ -215,6 +480,7 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     let given_account = account_given(&request["account"])?;
     let previous = request["previous"].as_str().unwrap_or(name);
     let mut store = read_store(home).map_err(|error| error.to_string())?;
+    let keep = keep_of(&store);
     let before = store["vars"]
         .as_array()
         .and_then(|vars| vars.iter().find(|var| var["name"] == previous))
@@ -269,6 +535,7 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
                 vars[at]["value"].as_str().unwrap_or_default(),
             );
             vars[at] = entry;
+            save_kept(keep);
         }
         None => vars.push(entry),
     }
@@ -277,6 +544,7 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
 
 fn remove(home: &Path, name: &str) -> Result<(), String> {
     let mut store = read_store(home).map_err(|error| error.to_string())?;
+    let keep = keep_of(&store);
     let read_from = store["vars"]
         .as_array()
         .and_then(|vars| vars.iter().find(|var| var["name"] == name))
@@ -288,6 +556,7 @@ fn remove(home: &Path, name: &str) -> Result<(), String> {
             vars[at]["value"].as_str().unwrap_or_default(),
         );
         vars.remove(at);
+        save_kept(keep);
     }
     write_store(home, &store).map_err(|error| error.to_string())
 }
@@ -478,10 +747,11 @@ async fn run_op_given(
     args: &[String],
     input: Option<&str>,
 ) -> Result<String, String> {
+    let token = service_token();
     let mut tries = 0;
     loop {
         tries += 1;
-        match run_op_once(program, args, input).await {
+        match run_op_once(program, args, input, token.as_deref()).await {
             Err(error) if tries < CONNECT_TRIES && unreachable_app(&error) => {
                 tokio::time::sleep(Duration::from_millis(800 * u64::from(tries))).await;
             }
@@ -500,18 +770,35 @@ fn unreachable_app(error: &str) -> bool {
         || error.contains("cannot setup session")
 }
 
+/// op run once; with `token`, as that service account (no app, no
+/// account of the user's: what it reads is its own vaults').
 async fn run_op_once(
     program: &Path,
     args: &[String],
     input: Option<&str>,
+    token: Option<&str>,
 ) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
     // `--cache=false`: the `op` daemon waits on prompts nobody sees when
     // asked by a program with no terminal.
     let mut command = tokio::process::Command::new(program);
+    command.arg("--cache=false");
+    // A Connect server set in the service's environment would come first.
     command
-        .arg("--cache=false")
-        .args(args)
+        .env_remove("OP_CONNECT_HOST")
+        .env_remove("OP_CONNECT_TOKEN");
+    match token {
+        Some(token) => {
+            command
+                .env("OP_SERVICE_ACCOUNT_TOKEN", token)
+                .args(args.iter().filter(|arg| !arg.starts_with("--account")));
+        }
+        // Read through the app, as the user chose, whatever the service inherited.
+        None => {
+            command.env_remove("OP_SERVICE_ACCOUNT_TOKEN").args(args);
+        }
+    }
+    command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -680,26 +967,44 @@ async fn read_fields(
             let mut args = vec!["inject".to_owned()];
             args.extend(account_args(account));
             args.extend(["-i".to_owned(), file.path().display().to_string()]);
-            if let Ok(out) = run_op(program, &args).await {
-                let mut values: Vec<&str> = out.split(&separator).collect();
-                let trailing = values.pop();
-                if values.len() == references.len()
-                    && trailing.is_some_and(|rest| rest.trim().is_empty())
-                {
-                    return values
-                        .into_iter()
-                        .map(|value| Ok(value.to_owned()))
-                        .collect();
+            match run_op(program, &args).await {
+                Ok(out) => {
+                    let mut values: Vec<&str> = out.split(&separator).collect();
+                    let trailing = values.pop();
+                    if values.len() == references.len()
+                        && trailing.is_some_and(|rest| rest.trim().is_empty())
+                    {
+                        return values
+                            .into_iter()
+                            .map(|value| Ok(value.to_owned()))
+                            .collect();
+                    }
                 }
+                // Refused as a whole: one at a time would ask once each.
+                Err(error) if refused_whole(&error) => {
+                    return references.iter().map(|_| Err(error.clone())).collect();
+                }
+                Err(_) => {}
             }
         }
     }
     let mut values = Vec::new();
+    let mut refused: Option<String> = None;
     for reference in references {
+        if let Some(error) = &refused {
+            values.push(Err(error.clone()));
+            continue;
+        }
         let mut args = vec!["read".to_owned(), "--no-newline".to_owned()];
         args.extend(account_args(account));
         args.push((*reference).to_owned());
-        values.push(run_op(program, &args).await);
+        let read = run_op(program, &args).await;
+        if let Err(error) = &read
+            && refused_whole(error)
+        {
+            refused = Some(error.clone());
+        }
+        values.push(read);
     }
     values
 }
@@ -708,11 +1013,30 @@ async fn read_fields(
 /// before, else from 1Password. One that cannot be read is left out,
 /// and the reason given by name.
 pub async fn resolve(home: Option<&Path>, references: &References) -> (Vars, Vars) {
-    resolve_each(&op_program(home), references, false).await
+    let keep = home
+        .and_then(|home| read_store(home).ok())
+        .map_or(Some(DAY), |store| keep_of(&store));
+    resolve_each(&op_program(home), references, false, keep).await
 }
 
 /// `references` read account by account.
-async fn resolve_each(program: &Path, references: &References, fresh: bool) -> (Vars, Vars) {
+async fn resolve_each(
+    program: &Path,
+    references: &References,
+    fresh: bool,
+    keep: Option<u64>,
+) -> (Vars, Vars) {
+    // A service account reads them all, whichever account each was picked in.
+    let collapsed: References;
+    let references = if service_token().is_some() {
+        collapsed = references
+            .iter()
+            .map(|(name, reference, _)| (name.clone(), reference.clone(), None))
+            .collect();
+        &collapsed
+    } else {
+        references
+    };
     let mut accounts: Vec<&Option<String>> = Vec::new();
     for (_, _, account) in references {
         if !accounts.contains(&account) {
@@ -726,7 +1050,7 @@ async fn resolve_each(program: &Path, references: &References, fresh: bool) -> (
             .filter(|(_, _, of)| of == account)
             .map(|(name, reference, _)| (name.clone(), reference.clone()))
             .collect();
-        let (read, not) = resolve_with(program, &these, account.as_deref(), fresh).await;
+        let (read, not) = resolve_with(program, &these, account.as_deref(), fresh, keep).await;
         values.extend(read);
         failed.extend(not);
     }
@@ -738,9 +1062,18 @@ async fn resolve_with(
     references: &[(String, String)],
     account: Option<&str>,
     fresh: bool,
+    keep: Option<u64>,
 ) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    load_kept(keep);
+    // Read within how long the user keeps values; older, read again.
     let cached = |reference: &str| {
-        CACHE.with(|cache| cache.borrow().get(&cache_key(account, reference)).cloned())
+        CACHE.with(|cache| {
+            cache
+                .borrow()
+                .get(&cache_key(account, reference))
+                .filter(|(_, at)| fresh_enough(*at, keep))
+                .map(|(value, _)| value.clone())
+        })
     };
     let (mut values, mut failed) = (Vec::new(), Vec::new());
     if references.is_empty() {
@@ -749,28 +1082,40 @@ async fn resolve_with(
     let lock = READING.with(Rc::clone);
     let _reading = lock.lock().await;
     let mut wanted: Vec<&str> = Vec::new();
+    let mut errors: HashMap<&str, String> = HashMap::new();
     for (_, reference) in references {
-        if (fresh || cached(reference).is_none()) && !wanted.contains(&reference.as_str()) {
-            wanted.push(reference);
+        if (!fresh && cached(reference).is_some()) || wanted.contains(&reference.as_str()) {
+            continue;
+        }
+        // Failed lately: not asked again until it is due, or checked.
+        match failed_lately(account, reference).filter(|_| !fresh) {
+            Some(why) => {
+                errors.insert(reference, why);
+            }
+            None => wanted.push(reference),
         }
     }
-    let mut errors: HashMap<&str, String> = HashMap::new();
-    if !wanted.is_empty() {
+    let asked = !wanted.is_empty();
+    if asked {
         for (reference, read) in wanted.iter().zip(read_all(program, account, &wanted).await) {
-            match read {
-                Ok(value) if !value.is_empty() => CACHE.with(|cache| {
-                    cache
-                        .borrow_mut()
-                        .insert(cache_key(account, reference), value);
-                }),
-                Ok(_) => {
-                    errors.insert(reference, "This field is empty in 1Password".into());
+            let key = cache_key(account, reference);
+            let error = match read {
+                Ok(value) if !value.is_empty() => {
+                    FAILED.with(|failed| failed.borrow_mut().remove(&key));
+                    CACHE.with(|cache| cache.borrow_mut().insert(key, (value, now_secs())));
+                    continue;
                 }
-                Err(error) => {
-                    errors.insert(reference, error);
-                }
-            }
+                Ok(_) => "This field is empty in 1Password".to_owned(),
+                Err(error) => error,
+            };
+            FAILED.with(|failed| {
+                failed
+                    .borrow_mut()
+                    .insert(key, (error.clone(), Instant::now()))
+            });
+            errors.insert(reference, error);
         }
+        save_kept(keep);
     }
     for (name, reference) in references {
         match cached(reference) {
@@ -809,6 +1154,10 @@ fn parse_op(out: &str) -> Result<Value, String> {
 /// address. Asking about an account needs it unlocked (a fingerprint for
 /// each), so it is asked once ever: what op says is kept in the store.
 async fn op_accounts(program: &Path, home: &Path, details: bool) -> Result<Value, String> {
+    // A service account is in one account, and has no other to choose.
+    if service_token().is_some() {
+        return Ok(json!({"accounts":[],"selected":null,"serviceAccount":true}));
+    }
     let out = run_op(
         program,
         &["account".into(), "list".into(), "--format=json".into()],
@@ -880,7 +1229,8 @@ async fn op_accounts(program: &Path, home: &Path, details: bool) -> Result<Value
         now["onePasswordAccounts"] = store["onePasswordAccounts"].clone();
         if now["onePasswordAccount"] != store["onePasswordAccount"] {
             now["onePasswordAccount"] = store["onePasswordAccount"].clone();
-            CACHE.with(|cache| cache.borrow_mut().clear());
+            forget_all();
+            save_kept(keep_of(&now));
         }
         write_store(home, &now).map_err(|error| error.to_string())?;
     }
@@ -1267,6 +1617,52 @@ fn import_from_agent(home: &Path, request: &Value) -> Result<(), String> {
 /// values); `op/status`, `op/update` (and `op/install`) for the CLI
 /// itself; and `agents`, `agents/import` to bring over what an agent was
 /// given in its own settings (names only, the values read here).
+/// Reads 1Password with a service account from now on (`token`, checked
+/// first by listing the vaults it reads), or through the app again
+/// (`token` null). The token goes to the Keychain, never `env.json` nor
+/// back to a client; what was read the other way is forgotten.
+async fn service_account(program: &Path, home: &Path, request: &Value) -> Result<Value, String> {
+    let token = request["token"].as_str().map(str::trim).unwrap_or_default();
+    let mut store = read_store(home).map_err(|error| error.to_string())?;
+    if token.is_empty() {
+        keychain::clear(keychain::TOKEN);
+        TOKEN.with(|kept| *kept.borrow_mut() = Some(None));
+        if let Some(store) = store.as_object_mut() {
+            store.remove("onePasswordServiceAccount");
+        }
+    } else {
+        if !is_token(token) {
+            return Err(
+                "A service account's token starts with ops_: copy it whole from 1Password".into(),
+            );
+        }
+        let args = ["vault", "list", "--format=json"].map(str::to_owned);
+        let out = run_op_once(program, &args, None, Some(token))
+            .await
+            .map_err(|error| format!("1Password did not take this token: {error}"))?;
+        let mut vaults: Vec<String> = parse_op(&out)?
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|vault| vault["name"].as_str().map(str::to_owned))
+            .collect();
+        vaults.sort_by_key(|name| name.to_lowercase());
+        if vaults.is_empty() {
+            return Err(
+                "This service account reads no vault: give it one in 1Password first".into(),
+            );
+        }
+        keychain::save(keychain::TOKEN, token.as_bytes())
+            .map_err(|error| format!("Could not keep the token in the Keychain: {error}"))?;
+        TOKEN.with(|kept| *kept.borrow_mut() = Some(Some(token.to_owned())));
+        store["onePasswordServiceAccount"] = json!({"vaults":vaults});
+    }
+    forget_all();
+    write_store(home, &store).map_err(|error| error.to_string())?;
+    save_kept(keep_of(&store));
+    Ok(shown(&store))
+}
+
 pub async fn handle(home: PathBuf, request: &Value) -> Result<Value, String> {
     handle_with(&op_program(Some(&home)), home, request).await
 }
@@ -1291,6 +1687,7 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
         "env/op/install" => install_op(&home).await?,
         "env/op/accounts" => op_accounts(program, &home, request["details"] == true).await?,
         "env/op/status" => op_status(program).await,
+        "env/op/service-account" => service_account(program, &home, request).await?,
         "env/op/update" => op_update(program, &home).await?,
         "env/op/environments" => {
             op_environments(
@@ -1330,9 +1727,19 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
         }
         "env/settings" => {
             let mut store = read_store(&home).map_err(|error| error.to_string())?;
-            store["onePasswordAccount"] = json!(account_given(&request["onePasswordAccount"])?);
+            if request.get("onePasswordAccount").is_some() {
+                store["onePasswordAccount"] = json!(account_given(&request["onePasswordAccount"])?);
+                forget_all();
+            }
+            if let Some(keep) = request.get("onePasswordKeep") {
+                let keep = keep.as_str().unwrap_or_default();
+                if !KEEPS.iter().any(|(name, _)| *name == keep) {
+                    return Err(format!("Not a choice of how long to keep: {keep}"));
+                }
+                store["onePasswordKeep"] = json!(keep);
+            }
             write_store(&home, &store).map_err(|error| error.to_string())?;
-            CACHE.with(|cache| cache.borrow_mut().clear());
+            save_kept(keep_of(&store));
             shown(&store)
         }
         "env/check" => {
@@ -1346,8 +1753,8 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
                 .ok_or_else(|| format!("{name} is not set"))?;
             let value = var["value"].as_str().unwrap_or_default().to_owned();
             if is_reference(&value) {
-                let one = vec![(name.to_owned(), value, account_for(&store, var))];
-                let (_, failed) = resolve_each(program, &one, true).await;
+                let one = vec![(name.to_owned(), value, reading_account(&store, var))];
+                let (_, failed) = resolve_each(program, &one, true, keep_of(&store)).await;
                 match failed.into_iter().next() {
                     Some((_, error)) => json!({"name":name,"ok":false,"error":error}),
                     None => json!({"name":name,"ok":true}),
@@ -1515,7 +1922,8 @@ esac
             ("B".to_owned(), "op://v/item/beta".to_owned()),
         ];
         run(async {
-            let (values, failed) = resolve_with(&program, &refs, Some("acct"), false).await;
+            let (values, failed) =
+                resolve_with(&program, &refs, Some("acct"), false, Some(7 * DAY)).await;
             assert!(failed.is_empty(), "{failed:?}");
             assert_eq!(
                 values,
@@ -1523,16 +1931,347 @@ esac
             );
             // Kept: asked again, op is not.
             let calls = fs::read_to_string(&count).unwrap().lines().count();
-            let (again, _) = resolve_with(&program, &refs, Some("acct"), false).await;
+            let (again, _) =
+                resolve_with(&program, &refs, Some("acct"), false, Some(7 * DAY)).await;
             assert_eq!(again, values);
             assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), calls);
             // One op cannot read is left out, with why.
             let bad = vec![("C".to_owned(), "op://v/item/missing".to_owned())];
-            let (none, failed) = resolve_with(&program, &bad, Some("acct"), false).await;
+            let (none, failed) =
+                resolve_with(&program, &bad, Some("acct"), false, Some(7 * DAY)).await;
             assert!(none.is_empty());
             assert_eq!(failed[0].0, "C");
             assert!(failed[0].1.contains("item not found"), "{}", failed[0].1);
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reference_that_failed_is_not_asked_again_until_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let program = dir.path().join("op");
+        let script = format!(
+            "#!/bin/sh\necho x >> '{}'\necho '[ERROR] 2026/12/09 10:00:00 item not found' >&2\nexit 1\n",
+            count.display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let calls = || fs::read_to_string(&count).map_or(0, |text| text.lines().count());
+        let bad = vec![("C".to_owned(), "op://v/gone/field".to_owned())];
+        run(async {
+            let (_, failed) =
+                resolve_with(&program, &bad, Some("acct-f"), false, Some(7 * DAY)).await;
+            assert_eq!(failed[0].1, "item not found");
+            assert_eq!(calls(), 1);
+            // A new conversation: told why again, 1Password not asked.
+            let (_, failed) =
+                resolve_with(&program, &bad, Some("acct-f"), false, Some(7 * DAY)).await;
+            assert_eq!(failed[0].1, "item not found");
+            assert_eq!(calls(), 1);
+            assert_eq!(
+                failed_lately(Some("acct-f"), "op://v/gone/field").as_deref(),
+                Some("item not found")
+            );
+            // Checked from Settings: asked at once.
+            resolve_with(&program, &bad, Some("acct-f"), true, Some(7 * DAY)).await;
+            assert_eq!(calls(), 2);
+            // Set again: forgotten.
+            forget(Some("acct-f"), "op://v/gone/field");
+            assert_eq!(failed_lately(Some("acct-f"), "op://v/gone/field"), None);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_unlock_is_not_asked_once_per_reference() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let program = dir.path().join("op");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho '[ERROR] authorization prompt dismissed, please try again' >&2\nexit 1\n",
+            count.display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let refs = vec![
+            ("A".to_owned(), "op://v/item/alpha".to_owned()),
+            ("B".to_owned(), "op://v/item/beta".to_owned()),
+            ("C".to_owned(), "op://v/item/gamma".to_owned()),
+        ];
+        run(async {
+            let (values, failed) =
+                resolve_with(&program, &refs, Some("acct-r"), false, Some(7 * DAY)).await;
+            assert!(values.is_empty());
+            assert_eq!(failed.len(), 3);
+            assert!(
+                failed.iter().all(|(_, why)| why.contains("dismissed")),
+                "{failed:?}"
+            );
+            let asked = fs::read_to_string(&count).unwrap();
+            assert_eq!(
+                asked.lines().count(),
+                1,
+                "one prompt, no read per reference: {asked}"
+            );
+            assert!(asked.contains("inject"), "{asked}");
+        });
+    }
+
+    /// A stand-in op that counts its calls and answers `inject` and `read`
+    /// with each reference's last segment upper-cased.
+    #[cfg(unix)]
+    fn counting_op(dir: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let count = dir.join("count");
+        let program = dir.join("op");
+        let script = r#"#!/bin/sh
+echo x >> 'COUNT'
+for a; do last=$a; done
+case "$2" in
+inject) perl -pe 's#\{\{ op://\S*/(\S+) \}\}#uc($1)#ge' "$last";;
+read) printf '%s' "${last##*/}" | tr a-z A-Z;;
+esac
+"#;
+        fs::write(
+            &program,
+            script.replace("COUNT", &count.display().to_string()),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        (program, count)
+    }
+
+    /// The service started again: memory gone, the Keychain kept.
+    fn restart() {
+        CACHE.with(|cache| cache.borrow_mut().clear());
+        FAILED.with(|failed| failed.borrow_mut().clear());
+        LOADED.with(|loaded| loaded.set(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_unlock_lasts_across_restarts_for_as_long_as_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, count) = counting_op(dir.path());
+        let calls = || fs::read_to_string(&count).map_or(0, |text| text.lines().count());
+        let refs = vec![("A".to_owned(), "op://v/item/alpha".to_owned())];
+        let week = Some(7 * DAY);
+        run(async {
+            restart();
+            keychain::clear(keychain::VALUES);
+            let (values, _) = resolve_with(&program, &refs, Some("acct-k"), false, week).await;
+            assert_eq!(values, vec![("A".into(), "ALPHA".into())]);
+            assert_eq!(calls(), 1);
+            // Restarted (an update): read from the Keychain, 1Password not asked.
+            restart();
+            let (values, _) = resolve_with(&program, &refs, Some("acct-k"), false, week).await;
+            assert_eq!(values, vec![("A".into(), "ALPHA".into())]);
+            assert_eq!(calls(), 1);
+            // Older than chosen: read again, once.
+            CACHE.with(|cache| {
+                for (_, at) in cache.borrow_mut().values_mut() {
+                    *at -= 8 * DAY;
+                }
+            });
+            save_kept(Some(30 * DAY));
+            restart();
+            resolve_with(&program, &refs, Some("acct-k"), false, week).await;
+            assert_eq!(calls(), 2);
+            resolve_with(&program, &refs, Some("acct-k"), false, week).await;
+            assert_eq!(calls(), 2);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kept_until_restart_never_reaches_the_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, count) = counting_op(dir.path());
+        let calls = || fs::read_to_string(&count).map_or(0, |text| text.lines().count());
+        let refs = vec![("B".to_owned(), "op://v/item/beta".to_owned())];
+        run(async {
+            restart();
+            keychain::save(keychain::VALUES, b"{}").unwrap();
+            resolve_with(&program, &refs, Some("acct-m"), false, None).await;
+            assert_eq!(
+                keychain::load(keychain::VALUES),
+                None,
+                "cleared, nothing written"
+            );
+            resolve_with(&program, &refs, Some("acct-m"), false, None).await;
+            assert_eq!(calls(), 1, "kept in memory");
+            restart();
+            resolve_with(&program, &refs, Some("acct-m"), false, None).await;
+            assert_eq!(calls(), 2, "asked again after a restart");
+        });
+    }
+
+    #[test]
+    fn how_long_to_keep_is_a_setting_of_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        run(async {
+            let ask = |fields: Value| {
+                let request = request("env/settings", fields);
+                let home = home.path().to_owned();
+                async move { handle_with(Path::new("/nonexistent/op"), home, &request).await }
+            };
+            let said = ask(json!({"onePasswordAccount":"my.1password.com"}))
+                .await
+                .unwrap();
+            assert_eq!(
+                said["message"]["payload"]["onePasswordKeep"], "1d",
+                "a day unless chosen"
+            );
+            let said = ask(json!({"onePasswordKeep":"30d"})).await.unwrap();
+            let payload = &said["message"]["payload"];
+            assert_eq!(payload["onePasswordKeep"], "30d");
+            assert_eq!(
+                payload["onePasswordAccount"], "my.1password.com",
+                "the account left alone"
+            );
+            assert!(ask(json!({"onePasswordKeep":"forever"})).await.is_err());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_service_account_reads_without_the_app_or_an_account() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let said = dir.path().join("said");
+        let program = dir.path().join("op");
+        // A stand-in op: says which token it was run with and how, knows
+        // one token only, and reads a reference as its last segment.
+        let script = r#"#!/bin/sh
+printf '%s|%s\n' "${OP_SERVICE_ACCOUNT_TOKEN:-app}" "$*" >> 'SAID'
+case "$OP_SERVICE_ACCOUNT_TOKEN" in ''|ops_good) ;; *) echo '[ERROR] invalid service account token' >&2; exit 1;; esac
+for a; do last=$a; done
+case "$2 $3" in
+"vault list") echo '[{"id":"v2","name":"Dev"},{"id":"v1","name":"Aries"}]' ;;
+"account list") echo '[]' ;;
+esac
+case "$2" in
+inject) perl -pe 's#\{\{ op://\S*/(\S+) \}\}#uc($1)#ge' "$last";;
+read) printf '%s' "${last##*/}" | tr a-z A-Z;;
+esac
+"#;
+        fs::write(
+            &program,
+            script.replace("SAID", &said.display().to_string()),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        run(async {
+            restart();
+            let ask = |kind: &str, fields: Value| {
+                let request = request(kind, fields);
+                let (program, home) = (program.clone(), home.path().to_owned());
+                async move { handle_with(&program, home, &request).await }
+            };
+            // Not a token, or one 1Password does not take: nothing kept.
+            assert!(
+                ask("env/op/service-account", json!({"token":"hunter2"}))
+                    .await
+                    .is_err()
+            );
+            let refused = ask("env/op/service-account", json!({"token":"ops_bad"})).await;
+            assert!(
+                refused
+                    .unwrap_err()
+                    .contains("invalid service account token")
+            );
+            assert_eq!(service_token(), None);
+            assert_eq!(keychain::load(keychain::TOKEN), None);
+
+            let set = ask("env/op/service-account", json!({"token":" ops_good "}))
+                .await
+                .unwrap();
+            let payload = &set["message"]["payload"];
+            assert_eq!(
+                payload["onePasswordServiceAccount"]["vaults"],
+                json!(["Aries", "Dev"])
+            );
+            assert!(
+                !set.to_string().contains("ops_good"),
+                "the token is never said back"
+            );
+            let store = fs::read_to_string(home.path().join(FILE)).unwrap();
+            assert!(!store.contains("ops_good"), "nor written to env.json");
+            assert_eq!(
+                keychain::load(keychain::TOKEN).as_deref(),
+                Some(&b"ops_good"[..])
+            );
+
+            // Read with it, whichever account a reference was picked in.
+            let refs = vec![
+                (
+                    "A".to_owned(),
+                    "op://Aries/item/alpha".to_owned(),
+                    Some("A1".to_owned()),
+                ),
+                ("B".to_owned(), "op://Aries/item/beta".to_owned(), None),
+            ];
+            let (values, failed) = resolve_each(&program, &refs, false, Some(DAY)).await;
+            assert!(failed.is_empty(), "{failed:?}");
+            assert_eq!(
+                values,
+                vec![("A".into(), "ALPHA".into()), ("B".into(), "BETA".into())]
+            );
+            let accounts = ask("env/op/accounts", json!({})).await.unwrap();
+            assert_eq!(accounts["message"]["payload"]["serviceAccount"], true);
+            let lines = fs::read_to_string(&said).unwrap();
+            let read: Vec<&str> = lines
+                .lines()
+                .filter(|line| line.contains("inject"))
+                .collect();
+            assert_eq!(read.len(), 1, "both together, once: {lines}");
+            assert!(read[0].starts_with("ops_good|"), "{lines}");
+            assert!(!read[0].contains("--account"), "{lines}");
+
+            // Back to the app: the token gone, what it read forgotten.
+            let back = ask("env/op/service-account", json!({"token":null}))
+                .await
+                .unwrap();
+            assert_eq!(
+                back["message"]["payload"]["onePasswordServiceAccount"],
+                Value::Null
+            );
+            assert_eq!(keychain::load(keychain::TOKEN), None);
+            assert!(CACHE.with(|cache| cache.borrow().is_empty()));
+            let lines_before = fs::read_to_string(&said).unwrap().lines().count();
+            resolve_each(&program, &refs, false, Some(DAY)).await;
+            let lines = fs::read_to_string(&said).unwrap();
+            assert!(
+                lines
+                    .lines()
+                    .skip(lines_before)
+                    .all(|line| line.starts_with("app|")),
+                "{lines}"
+            );
+        });
+    }
+
+    #[test]
+    fn settings_show_why_a_reference_could_not_be_read() {
+        let key = cache_key(None, "op://v/shown/field");
+        FAILED.with(|failed| {
+            failed
+                .borrow_mut()
+                .insert(key, ("item not found".to_owned(), Instant::now()))
+        });
+        let store = json!({"vars":[
+            {"name":"X","value":"op://v/shown/field"},
+            {"name":"Y","value":"plain"}
+        ]});
+        let listed = shown(&store);
+        assert_eq!(listed["vars"][0]["readError"], "item not found");
+        assert_eq!(listed["vars"][1]["readError"], Value::Null);
+        forget_all();
+        assert_eq!(shown(&store)["vars"][0]["readError"], Value::Null);
     }
 
     #[cfg(unix)]
@@ -1915,7 +2654,8 @@ esac
                 .unwrap()
                 .matches("--reveal")
                 .count();
-            let (values, failed) = resolve_each(&program, &for_agents(home.path()).1, true).await;
+            let (values, failed) =
+                resolve_each(&program, &for_agents(home.path()).1, true, Some(7 * DAY)).await;
             assert_eq!(
                 fs::read_to_string(&args)
                     .unwrap()
