@@ -313,6 +313,7 @@ fn auto_answer_permission_in(
         orchestration: provider::OrchestrationContext {
             can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
             aries_home: Some(home.to_path_buf()),
+            memory: crate::memory::enabled(&config),
         },
     };
     let is_acp = matches!(family, "antigravity" | "grok" | "gemini");
@@ -512,6 +513,7 @@ pub(crate) fn ensure_agent_token(agent: &mut Value) -> String {
 pub(crate) fn strip_internal_fields(agent: &mut Value) {
     if let Some(obj) = agent.as_object_mut() {
         obj.remove("agentToken");
+        obj.remove("memoryToken");
         obj.remove("pendingHandoff");
         obj.remove("forkFrom");
         obj.remove("forkFallbackContext");

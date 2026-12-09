@@ -624,21 +624,29 @@ fn server_args(settings: &Value) -> io::Result<Vec<String>> {
 
 /// Builds `codex app-server` arguments for a live session, attaching inline
 /// `-c mcp_servers.aries_orch.*` TOML overrides ONLY when `can_orchestrate`
-/// is true (uses `env_vars` so `ARIES_AGENT_TOKEN` stays out of process argv).
+/// is true, and `mcp_servers.aries_memory.*` while memory is on (uses
+/// `env_vars` so the tokens stay out of process argv).
 fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
     let mut args = server_args(&start.settings)?;
-    if let Some(spec) = super::orch_mcp_spec(start) {
+    let servers = [
+        ("aries_orch", super::orch_mcp_spec(start)),
+        ("aries_memory", super::memory_mcp_spec(start)),
+    ];
+    if servers.iter().any(|(_, spec)| spec.is_some()) {
         let app_server = args.pop().unwrap_or_else(|| "app-server".to_owned());
-        let cmd = serde_json::to_string(&spec.command).map_err(io::Error::other)?;
-        let mcp_args = serde_json::to_string(&spec.args).map_err(io::Error::other)?;
-        let env_keys: Vec<&str> = spec.env.iter().map(|(k, _)| k.as_str()).collect();
-        let env_vars = serde_json::to_string(&env_keys).map_err(io::Error::other)?;
-        for option in [
-            format!("mcp_servers.aries_orch.command={cmd}"),
-            format!("mcp_servers.aries_orch.args={mcp_args}"),
-            format!("mcp_servers.aries_orch.env_vars={env_vars}"),
-        ] {
-            args.extend(["-c".to_owned(), option]);
+        for (name, spec) in servers {
+            let Some(spec) = spec else { continue };
+            let cmd = serde_json::to_string(&spec.command).map_err(io::Error::other)?;
+            let mcp_args = serde_json::to_string(&spec.args).map_err(io::Error::other)?;
+            let env_keys: Vec<&str> = spec.env.iter().map(|(k, _)| k.as_str()).collect();
+            let env_vars = serde_json::to_string(&env_keys).map_err(io::Error::other)?;
+            for option in [
+                format!("mcp_servers.{name}.command={cmd}"),
+                format!("mcp_servers.{name}.args={mcp_args}"),
+                format!("mcp_servers.{name}.env_vars={env_vars}"),
+            ] {
+                args.extend(["-c".to_owned(), option]);
+            }
         }
         args.push(app_server);
     }
@@ -2109,6 +2117,7 @@ mod tests {
             orchestration: super::super::OrchestrationContext {
                 can_orchestrate: false,
                 aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
+                memory: false,
             },
         };
         assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);

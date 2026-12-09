@@ -12,6 +12,7 @@ mod host;
 mod import;
 mod magpie;
 mod mcp_servers;
+mod memory;
 mod models;
 mod orchestration;
 mod pack;
@@ -322,6 +323,16 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     };
                                     let _ = done.send(Done::Reply(reply));
                                 });
+                                continue;
+                            }
+                            // What every agent remembers (`memory`): the
+                            // settings' list and changes, and the agents'
+                            // own tools, by their token.
+                            kind if kind.starts_with("memory/") => {
+                                let reply = memory::handle(&shared, request).unwrap_or_else(|error| {
+                                    envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
+                                });
+                                let _ = done.send(Done::Reply(reply));
                                 continue;
                             }
                             // The MCP servers in the agents' own files.
@@ -1937,6 +1948,9 @@ async fn run() -> Result<(), Error> {
     }
     if args.first().is_some_and(|action| action == "mcp-orch") {
         return orchestration::run_mcp_stdio(&home).await;
+    }
+    if args.first().is_some_and(|action| action == "mcp-memory") {
+        return memory::run_mcp_stdio(&home).await;
     }
     if let Some(action @ ("reply" | "react" | "trigger")) = args.first().map(String::as_str) {
         return automation(&home, action, &args[1..]).await;

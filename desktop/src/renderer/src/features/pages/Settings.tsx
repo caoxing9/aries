@@ -9,6 +9,7 @@
 import {
   ArrowRight,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   CircleArrowUp,
@@ -87,6 +88,7 @@ import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
 import { McpSection } from './SettingsMcp'
+import { MemorySection } from './SettingsMemory'
 import { SkillsSection } from './SettingsSkills'
 import {
   offeredModels,
@@ -121,6 +123,7 @@ type Tab =
   | 'orchestration'
   | 'environment'
   | 'skills'
+  | 'memory'
   | 'mcp'
   | 'worktrees'
   | 'connections'
@@ -172,6 +175,12 @@ const TABS: TabDef[] = [
     icon: <Sparkles />,
   },
   {
+    id: 'memory',
+    label: 'Memory',
+    about: 'What every agent remembers of you and your projects, whichever agent it is: one memory, yours to change.',
+    icon: <Brain />,
+  },
+  {
     id: 'mcp',
     label: 'MCP',
     about: 'MCP servers every agent has, each written into its own file.',
@@ -201,7 +210,7 @@ const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id,
 
 const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
-  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment', 'skills', 'mcp'] },
+  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment', 'skills', 'memory', 'mcp'] },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
 ]
@@ -283,6 +292,18 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'skills',
     label: 'Skills every agent has',
     keywords: 'skill skills global share agents claude codex gemini 技能 全局 共享',
+  },
+  {
+    id: 'memory-enabled',
+    tab: 'memory',
+    label: 'Shared memory',
+    keywords: 'memory remember recall forget agents claude codex gemini 记忆 记住 共享 忘记',
+  },
+  {
+    id: 'memory-claude',
+    tab: 'memory',
+    label: "Share Claude Code's own memory",
+    keywords: 'claude auto memory 自动记忆',
   },
   {
     id: 'mcp-servers',
@@ -485,6 +506,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                 )}
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}
+                {tab === 'memory' && <MemorySection />}
                 {tab === 'mcp' && <McpSection />}
                 {tab === 'worktrees' && (
                   <WorktreesSection onOpenMaintenance={() => jumpTo('maintenance', 'managed-worktrees')} />
@@ -2590,6 +2612,13 @@ registerCommands([
     group: 'Settings',
     keywords: ['skill', 'skills', 'global', 'share', 'agents'],
     run: () => openSettings('skills'),
+  },
+  {
+    id: 'settings.memory',
+    label: 'Memory',
+    group: 'Settings',
+    keywords: ['memory', 'remember', 'forget', 'agents'],
+    run: () => openSettings('memory'),
   },
   {
     id: 'settings.mcp',
