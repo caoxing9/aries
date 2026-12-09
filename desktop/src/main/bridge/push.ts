@@ -158,10 +158,15 @@ export class PushRecord {
     writePrivate(path, this.toJson())
   }
 
-  /** What `device` said it wants: an empty token takes it off the list. Whether anything changed. */
+  /**
+   * What `device` said it wants: an empty token takes it off the list.
+   * Another id with the same APNs token is the same install under an id it
+   * made again (its Keychain lost): it goes, or the phone hears everything
+   * twice and its Live Activity is started each second. Whether anything changed.
+   */
   register(device: string, wants: Wants): boolean {
     const before = JSON.stringify(this.devices)
-    this.devices = this.devices.filter(([id]) => id !== device)
+    this.devices = this.devices.filter(([id, w]) => id !== device && (!wants.token || w.token !== wants.token))
     if (wants.token) this.devices.push([device, wants])
     return before !== JSON.stringify(this.devices)
   }

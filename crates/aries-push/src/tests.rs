@@ -221,7 +221,7 @@ fn a_limit_is_news_once_as_it_passes_each_mark() {
 
 #[test]
 fn a_device_that_forgot_the_computer_is_taken_off_by_its_own_pairing_only() {
-    let wants = |pairing: &str| Wants { token: "apns".into(), pairing: pairing.into(), ..Default::default() };
+    let wants = |pairing: &str| Wants { token: format!("apns-{pairing}"), pairing: pairing.into(), ..Default::default() };
     let mut r = Record::default();
     r.register("phone", wants("tok-phone"));
     r.register("pad", wants("tok-pad"));
@@ -307,4 +307,23 @@ fn the_gateway_is_the_relay_s_server() {
     assert_eq!(gateway_url("relay.me:443", true, "to=m").as_deref(), Some("wss://relay.me:443/push?to=m"));
     assert_eq!(gateway_url("relay.paseo.sh:443", true, "id=m"), None);
     assert_eq!(gateway_url("", false, "id=m"), None);
+}
+
+#[test]
+fn one_install_is_one_device_though_it_made_its_id_again() {
+    let phone = |live: &str| Wants { activity: ActivityTokens { start: "aa".into(), live: live.into() }, pairing: "tok".into(), ..wants("zh") };
+    let mut r = Record::default();
+    r.register("old-id", phone(""));
+    r.register("other", Wants { token: "cd34".into(), ..wants("en") });
+    assert!(r.register("new-id", phone("bb")));
+    let ids: Vec<&str> = r.devices.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["other", "new-id"], "the older id of the same token goes");
+    // Turning it off under the new id leaves the others be.
+    r.register("new-id", Wants { token: String::new(), ..phone("") });
+    assert_eq!(r.devices.len(), 1);
+
+    // A service's file written before that: the newest of a token is heard alone.
+    let file = ServiceFile { devices: vec![phone(""), Wants { token: "cd34".into(), ..wants("en") }, phone("bb")], ..Default::default() };
+    let read = ServiceFile::from_json(&file.to_json());
+    assert_eq!(read.devices.iter().map(|w| (w.token.as_str(), w.activity.live.as_str())).collect::<Vec<_>>(), [("cd34", ""), ("ab12", "bb")]);
 }

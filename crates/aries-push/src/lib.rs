@@ -240,10 +240,13 @@ impl Record {
     }
 
     /// What `device` said it wants: an empty token takes it off the list.
+    /// An entry of another id with the same APNs token is the same install
+    /// under an id it made again (its Keychain lost): it goes, or the phone
+    /// hears everything twice and its Live Activity is started each second.
     /// Whether anything changed.
     pub fn register(&mut self, device: &str, wants: Wants) -> bool {
         let before = self.devices.clone();
-        self.devices.retain(|(id, _)| id != device);
+        self.devices.retain(|(id, w)| id != device && (wants.token.is_empty() || w.token != wants.token));
         if !wants.token.is_empty() {
             self.devices.push((device.to_owned(), wants));
         }
@@ -333,6 +336,20 @@ pub struct ServiceFile {
     pub tokens: Vec<String>,
 }
 
+/// One entry per APNs token, the last (the newest registration) kept where
+/// it stood: an app's record from before [`Record::register`] took the older
+/// ones off may name one install twice.
+fn newest_per_token(devices: Vec<Wants>) -> Vec<Wants> {
+    let mut out: Vec<Wants> = Vec::with_capacity(devices.len());
+    for w in devices.into_iter().rev() {
+        if !out.iter().any(|o| o.token == w.token) {
+            out.push(w);
+        }
+    }
+    out.reverse();
+    out
+}
+
 impl ServiceFile {
     pub const NAME: &'static str = "push.json";
 
@@ -341,7 +358,7 @@ impl ServiceFile {
             id: v.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
             gateway: v.get("gateway").and_then(Value::as_str).unwrap_or_default().to_owned(),
             tls: v.get("tls").and_then(Value::as_bool).unwrap_or(false),
-            devices: v.get("devices").and_then(Value::as_array).into_iter().flatten().map(Wants::from_json).filter(|w| !w.token.is_empty()).collect(),
+            devices: newest_per_token(v.get("devices").and_then(Value::as_array).into_iter().flatten().map(Wants::from_json).filter(|w| !w.token.is_empty()).collect()),
             secret: v.get("secret").and_then(Value::as_str).and_then(|k| B64.decode(k).ok()).and_then(|k| k.try_into().ok()),
             tokens: v.get("tokens").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect(),
         }

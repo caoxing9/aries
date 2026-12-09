@@ -45,3 +45,29 @@ describe("a device's Live Activity tokens", () => {
     expect(JSON.stringify(r.toJson())).toContain('"activity":{"start":"aa11","live":"bb22"}')
   })
 })
+
+describe('one phone', () => {
+  const phone = (live: string) => ({
+    token: 'ff',
+    env: 'production',
+    app: 'dev.aries.app',
+    lang: 'zh',
+    icon: '',
+    hide: false,
+    pairing: 'tok',
+    space: null,
+    events: { finished: true, permission: true, attention: true, usage: true, workers: false },
+    activity: { start: 'aa', live },
+  })
+
+  it('is one device though it made its id again', () => {
+    const r = new PushRecord()
+    r.register('old-id', phone(''))
+    r.register('other', { ...phone(''), token: 'ee' })
+    expect(r.register('new-id', phone('bb'))).toBe(true)
+    expect(r.devices.map(([id]) => id)).toEqual(['other', 'new-id'])
+    // Turned off under the new id: the others stay.
+    r.register('new-id', { ...phone(''), token: '' })
+    expect(r.devices.map(([id]) => id)).toEqual(['other'])
+  })
+})
