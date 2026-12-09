@@ -174,8 +174,8 @@ export function upsertAgent(agent: Agent): void {
     }
     return { agents }
   })
-  // A running conversation is watched (its live step shows in the sidebar, a worker's in its tooltips).
-  const runningChanged = !prev || isRunning(prev) !== isRunning(agent) || prev.archived !== agent.archived
+  const runningChanged =
+    isSupervisedWorker(agent) && (!prev || isRunning(prev) !== isRunning(agent) || prev.archived !== agent.archived)
   if (runningChanged) {
     syncTimelineSubscription()
     if (!agent.archived && isRunning(agent) && !get().timelines[agent.id]) {
@@ -330,9 +330,9 @@ async function sync(): Promise<void> {
       const loaded = agentsOf(p)
       set({ agents: byId(loaded) })
       syncTimelineSubscription()
-      // Quietly fetch tail timelines of already-running conversations and workers so their live step shows at once.
+      // Quietly fetch tail timelines of already-running supervised workers so live activity tooltips work immediately.
       for (const a of loaded) {
-        if (!a.archived && isRunning(a) && !get().timelines[a.id]) {
+        if (!a.archived && isSupervisedWorker(a) && isRunning(a) && !get().timelines[a.id]) {
           void fetchTimelineTail(a.id)
         }
       }
@@ -497,7 +497,7 @@ function syncTimelineSubscription(extraId?: string): void {
   if (pinnedWatchId) next.add(pinnedWatchId)
   if (extraId) next.add(extraId)
   for (const a of Object.values(get().agents)) {
-    if (!a.archived && isRunning(a)) next.add(a.id)
+    if (!a.archived && isSupervisedWorker(a) && isRunning(a)) next.add(a.id)
   }
   watchedAgentIds.clear()
   for (const id of next) watchedAgentIds.add(id)
@@ -529,7 +529,7 @@ async function fetchTimelineTail(agentId: string): Promise<void> {
     const agent = agentOf(payload.agent)
     if (agent) upsertAgent(agent)
   } catch {
-    // Background tail prefetch is best-effort.
+    // Background worker tail prefetch is best-effort.
   }
 }
 
