@@ -79,7 +79,8 @@ function base(): string {
 
 /** What the new id's feed offers, when newer than `current`: null when it has nothing newer (or is not there yet). */
 export async function findNewer(current: string): Promise<{ version: string; zip: FeedFile } | null> {
-  const res = await net.fetch(new URL(FEED, base()).href, { cache: 'no-store' })
+  // A feed that does not answer fails the check, for the next one to ask again (`stall.ts`).
+  const res = await net.fetch(new URL(FEED, base()).href, { cache: 'no-store', signal: AbortSignal.timeout(60_000) })
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`${FEED}: ${res.status}`)
   const feed = parseFeed(await res.text())

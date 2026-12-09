@@ -8,11 +8,15 @@
 import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { app, dialog, ipcMain, net } from 'electron'
+// Electron's own updater, Squirrel on a Mac: electron-updater downloads an update, then hands it to this one, which
+// is what installs it.
+import { app, dialog, ipcMain, net, autoUpdater as squirrel } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { ReleaseNotes, UpdateState } from '../shared/bridge'
+import { appLog } from './frame'
 import { download, findNewer, NEW_ID, ownBundleId, replaceOnExit } from './newId'
 import { changesOf, compareVersions, releasesOfFeed } from './releaseNotes'
+import { failWhenStalled, type StallableRequest } from './stall'
 import { focusedWindow, mainWindow, sendToAll } from './window'
 
 const FIRST_CHECK_AFTER = 15_000
@@ -48,16 +52,30 @@ let installing = false
 
 function setState(next: UpdateState): void {
   // A downloaded update stays offered while a newer one is looked for and
-  // fetched: only that newer one, ready, takes its place.
+  // fetched: only that newer one, ready, takes its place (the same one says
+  // what is being fetched).
   if (
     state.status === 'ready' &&
     !installing &&
-    !(next.status === 'ready' && compareVersions(next.version, state.version) > 0)
+    !(next.status === 'ready' && compareVersions(next.version, state.version) >= 0)
   )
     return
   state = next
   sendToAll('updates:state', state)
   for (const listener of listeners) listener(state)
+}
+
+/** The update offered, without a newer one being fetched (that one failed, or was put aside). */
+function offeredAlone(): void {
+  if (state.status === 'ready' && state.fetching) setState({ ...state, fetching: undefined })
+}
+
+let lastSaid = ''
+/** Into the app's log (`~/.aries/aries.log`): what was found and fetched, and what failed, once for each new failure. */
+function say(level: 'INFO' | 'WARN', message: string): void {
+  if (level === 'WARN' && message === lastSaid) return
+  lastSaid = level === 'WARN' ? message : ''
+  appLog(level, 'updates', message)
 }
 
 /** Why this copy cannot update itself, if it cannot. */
@@ -181,15 +199,20 @@ function replaceWithNewId(reopen: boolean): void {
 // ---------------------------------------------------------------------------
 
 let checking: Promise<void> | null = null
+/** Why the last check failed; null when it did not. */
+let checkFailed: string | null = null
 
 /**
  * Looks for an update; one found starts downloading. With one already
  * downloaded it goes on looking, for a release newer still: that one is
- * fetched and offered instead (a restart then lands on the newest).
+ * fetched (the state's `fetching`) and offered instead once Squirrel has it
+ * (a restart then lands on the newest). Done once the looking is: a
+ * download goes on after.
  */
 export function checkForUpdates(): Promise<void> {
   if (state.status === 'unsupported' || state.status === 'downloading' || installing) return Promise.resolve()
   checking ??= (async () => {
+    checkFailed = null
     const ready = state.status === 'ready' ? state.version : null
     if ((await oldId) && (await checkNewId(ready ?? app.getVersion()))) return
     if (!ready) {
@@ -198,15 +221,26 @@ export function checkForUpdates(): Promise<void> {
     }
     // Only a newer one is fetched: the same one again would be handed to Squirrel anew every look.
     autoUpdater.autoDownload = false
+    let found: string | undefined
     try {
       const result = await autoUpdater.checkForUpdates()
-      if (result?.isUpdateAvailable && compareVersions(result.updateInfo.version, ready) > 0)
-        await autoUpdater.downloadUpdate()
+      if (result?.isUpdateAvailable) found = result.updateInfo.version
     } finally {
       autoUpdater.autoDownload = true
     }
+    // One fetched at a time: a newer one still is fetched once this one is ready.
+    if (!found || compareVersions(found, ready) <= 0 || state.status !== 'ready' || state.fetching) return
+    say('INFO', `${found} found, newer than ${ready} which is ready: fetching it`)
+    setState({ ...state, fetching: found })
+    // What fails is told by the `error` event.
+    autoUpdater.downloadUpdate().catch(() => {})
   })()
-    .catch((error: Error) => setState({ status: 'error', message: error.message }))
+    .catch((error: Error) => {
+      checkFailed = error.message
+      // Said once with the `error` event's (the same message): not twice.
+      say('WARN', error.message)
+      setState({ status: 'error', message: error.message })
+    })
     .finally(() => {
       checking = null
     })
@@ -234,11 +268,25 @@ export async function checkForUpdatesFromMenu(): Promise<void> {
     await show({ type: 'info', message: 'Updates are not available', detail: state.reason })
     return
   }
-  if (state.status === 'ready') {
+  // With one ready, it looks for a newer one first: that one, found, downloads in its place.
+  const ready = state.status === 'ready'
+  await checkForUpdates()
+  const now = state as UpdateState
+  if (ready && now.status === 'ready') {
+    if (now.fetching) {
+      await show({
+        type: 'info',
+        message: `Aries ${now.fetching} is available`,
+        detail: `It is downloading, in place of ${now.version}; Aries offers to restart once it is ready.`,
+      })
+      return
+    }
     const { response } = await show({
       type: 'info',
-      message: `Aries ${state.version} is ready`,
-      detail: 'Restart Aries to finish updating.',
+      message: `Aries ${now.version} is ready`,
+      detail: checkFailed
+        ? `Could not look for a newer one: ${checkFailed}. Restart Aries to finish updating.`
+        : 'It is the newest. Restart Aries to finish updating.',
       buttons: ['Restart Now', 'Later'],
       defaultId: 0,
       cancelId: 1,
@@ -246,8 +294,6 @@ export async function checkForUpdatesFromMenu(): Promise<void> {
     if (response === 0) installUpdate()
     return
   }
-  await checkForUpdates()
-  const now = state as UpdateState
   if (now.status === 'idle') {
     await show({ type: 'info', message: 'Aries is up to date', detail: `Version ${app.getVersion()} is the newest.` })
   } else if (now.status === 'downloading') {
@@ -258,6 +304,20 @@ export async function checkForUpdatesFromMenu(): Promise<void> {
     })
   } else if (now.status === 'error') {
     await show({ type: 'warning', message: 'Could not check for updates', detail: now.message })
+  }
+}
+
+/** electron-updater's requests (the feed, the zip, its pieces) fail once nothing has come for their timeout (`stall.ts`). */
+function failStalledRequests(): void {
+  type Executor = {
+    addErrorAndTimeoutHandlers(request: StallableRequest, reject: (error: Error) => void, timeout?: number): void
+  }
+  const executor = (autoUpdater as unknown as { httpExecutor?: Executor | null }).httpExecutor
+  if (!executor) return
+  const add = executor.addErrorAndTimeoutHandlers.bind(executor)
+  executor.addErrorAndTimeoutHandlers = (request, reject, timeout = 60_000) => {
+    add(request, reject, timeout)
+    failWhenStalled(request, reject, timeout)
   }
 }
 
@@ -293,12 +353,20 @@ export function setUpUpdates(): void {
     autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ARIES_UPDATE_URL, channel: packagedChannel() })
   }
 
+  failStalledRequests()
+
   autoUpdater.on('checking-for-update', () => setState({ status: 'checking' }))
   autoUpdater.on('update-not-available', () => setState({ status: 'idle', checkedAt: new Date().toISOString() }))
-  autoUpdater.on('update-available', (info) => setState({ status: 'downloading', version: info.version, percent: 0 }))
+  autoUpdater.on('update-available', (info) => {
+    if (state.status !== 'ready') say('INFO', `${info.version} found: downloading it`)
+    setState({ status: 'downloading', version: info.version, percent: 0 })
+  })
   autoUpdater.on('download-progress', (progress) => {
     if (state.status === 'downloading') setState({ ...state, percent: Math.round(progress.percent) })
   })
+  // On a Mac electron-updater says it has an update before Squirrel does (it hands the update over after): it is
+  // offered once Squirrel has it, for a restart to install that one and not the one Squirrel had before.
+  let handedOver: Extract<UpdateState, { status: 'ready' }> | null = null
   autoUpdater.on('update-downloaded', (info) => {
     // Its notes, for the dialog that shows what changed (one string, or one per release since this one).
     const raw = info.releaseNotes
@@ -308,11 +376,30 @@ export function setUpUpdates(): void {
         : Array.isArray(raw)
           ? raw.map((n) => `### ${n.version}\n\n${n.note ?? ''}`).join('\n\n')
           : undefined
-    setState({ status: 'ready', version: info.version, notes })
+    const ready = { status: 'ready' as const, version: info.version, notes }
+    if (process.platform !== 'darwin') {
+      say('INFO', `${info.version} downloaded`)
+      setState(ready)
+      return
+    }
+    say('INFO', `${info.version} downloaded: handing it to macOS`)
+    handedOver = ready
   })
+  if (process.platform === 'darwin')
+    squirrel.on('update-downloaded', () => {
+      if (!handedOver) return
+      say('INFO', `${handedOver.version} is ready to install`)
+      setState(handedOver)
+      handedOver = null
+    })
   autoUpdater.on('error', (error) => {
+    const message = error?.message ?? String(error)
+    say('WARN', message)
+    handedOver = null
+    // A newer one that failed: the one offered stays, and is looked past again later.
+    offeredAlone()
     // A failed download goes back to looking later; what failed is said.
-    setState({ status: 'error', message: error?.message ?? String(error) })
+    setState({ status: 'error', message })
     // A restart that failed: Retry looks again.
     installing = false
   })

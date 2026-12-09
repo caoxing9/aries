@@ -283,7 +283,19 @@ export function useSuggestions(
     }
     // One row per thing: a path listed twice is shown once.
     return uniqueBy(out, (r) => r.id)
-  }, [triggerKind, triggerQuery, triggerStart, commands, files, agents, providers, workspaces, ctx.agentId, ctx.cwd, ctx.provider])
+  }, [
+    triggerKind,
+    triggerQuery,
+    triggerStart,
+    commands,
+    files,
+    agents,
+    providers,
+    workspaces,
+    ctx.agentId,
+    ctx.cwd,
+    ctx.provider,
+  ])
 
   const chipProvider = chipSwitch ? providers.find((p) => p.id === chipSwitch.providerId) : undefined
   const chipModels = useMemo(() => (chipProvider ? orderedModelsOf(chipProvider) : []), [chipProvider])

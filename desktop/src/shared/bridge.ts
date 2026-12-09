@@ -55,7 +55,14 @@ export type UpdateState =
   | { status: 'idle'; checkedAt?: string }
   | { status: 'checking' }
   | { status: 'downloading'; version: string; percent: number }
-  | { status: 'ready'; version: string; /** Its release notes (Markdown), when the feed has them. */ notes?: string }
+  | {
+      status: 'ready'
+      version: string
+      /** Its release notes (Markdown), when the feed has them. */
+      notes?: string
+      /** A newer release, downloading to be offered in its place. */
+      fetching?: string
+    }
   | { status: 'error'; message: string }
 
 /** A release's changes, from its GitHub release: each pull request merged into it. */

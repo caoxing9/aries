@@ -27,6 +27,7 @@
 
 import { join } from 'node:path'
 import { app, Menu, type MenuItemConstructorOptions, shell } from 'electron'
+import type { UpdateState } from '../shared/bridge'
 import { onLanguage, t, tf } from './i18n'
 import { serviceHome } from './service'
 import { checkForUpdatesFromMenu, installUpdate, onUpdateState, updateState } from './updates'
@@ -50,12 +51,23 @@ function command(
   }
 }
 
-function updateItem(): MenuItemConstructorOptions {
+/** "Check for Updates…", or what is downloading; with an update ready, "Restart to Update" above it. */
+function updateItems(): MenuItemConstructorOptions[] {
   const state = updateState()
-  if (state.status === 'ready')
-    return { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() }
-  if (state.status === 'downloading') return { label: tf('Downloading Aries {}…', state.version ?? ''), enabled: false }
-  return { label: t('Check for Updates…'), click: () => void checkForUpdatesFromMenu() }
+  const downloading = (version: string): MenuItemConstructorOptions => ({
+    label: tf('Downloading Aries {}…', version),
+    enabled: false,
+  })
+  const check: MenuItemConstructorOptions = {
+    label: t('Check for Updates…'),
+    click: () => void checkForUpdatesFromMenu(),
+  }
+  if (state.status === 'downloading') return [downloading(state.version ?? '')]
+  if (state.status !== 'ready') return [check]
+  return [
+    { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() },
+    state.fetching ? downloading(state.fetching) : check,
+  ]
 }
 
 function template(): MenuItemConstructorOptions[] {
@@ -68,7 +80,7 @@ function template(): MenuItemConstructorOptions[] {
             label: name,
             submenu: [
               { role: 'about', label: tf('About {}', name) },
-              updateItem(),
+              ...updateItems(),
               { type: 'separator' },
               command('settings.open', 'Settings…', 'CmdOrCtrl+,'),
               { type: 'separator' },
@@ -197,11 +209,17 @@ export function setUpMenu(): void {
   build()
   // In the page's language, built again when it changes.
   onLanguage(build)
-  // "Check for Updates…" becomes "Restart to Update" and back.
-  let last = updateState().status
+  // "Check for Updates…" becomes "Restart to Update" and back, with the version it is at.
+  const shown = (state: UpdateState) =>
+    [
+      state.status,
+      'version' in state ? state.version : '',
+      state.status === 'ready' ? (state.fetching ?? '') : '',
+    ].join(' ')
+  let last = shown(updateState())
   onUpdateState((state) => {
-    if (state.status === last) return
-    last = state.status
+    if (shown(state) === last) return
+    last = shown(state)
     build()
   })
 }
