@@ -81,6 +81,9 @@ pub struct OrchestrationContext {
     /// whose tools never need a popup (the service decides what each
     /// conversation may change).
     pub memory: bool,
+    /// The `uvx` that runs the browser's MCP server (`aries_browser`, see
+    /// [`crate::browser`]); `None` when this host has none yet.
+    pub browser: Option<PathBuf>,
 }
 
 /// Deterministic outcome of evaluating a tool or plan permission request.
@@ -2375,6 +2378,7 @@ mod tests {
             can_orchestrate: true,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
+            browser: None,
         };
 
         assert_eq!(
@@ -2433,6 +2437,7 @@ mod tests {
             can_orchestrate: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
+            browser: None,
         };
         assert!(matches!(
             evaluate_asked(
@@ -2448,6 +2453,7 @@ mod tests {
             can_orchestrate: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
+            browser: None,
         };
         assert_eq!(
             evaluate_asked(

@@ -631,6 +631,7 @@ fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
     let servers = [
         ("aries_orch", super::orch_mcp_spec(start)),
         ("aries_memory", super::memory_mcp_spec(start)),
+        (crate::browser::SERVER, super::browser_mcp_spec(start)),
     ];
     if servers.iter().any(|(_, spec)| spec.is_some()) {
         let app_server = args.pop().unwrap_or_else(|| "app-server".to_owned());
@@ -2118,6 +2119,7 @@ mod tests {
                 can_orchestrate: false,
                 aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
                 memory: false,
+                browser: None,
             },
         };
         assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);
@@ -2130,5 +2132,14 @@ mod tests {
         assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.env_vars=["ARIES_AGENT_TOKEN","ARIES_AGENT_ID","ARIES_SERVICE_HOME"]"#));
         // Secret token must NEVER appear directly in CLI arguments.
         assert!(!args.iter().any(|a| a.contains("secret-tok")));
+        assert!(!args.iter().any(|a| a.contains("aries_browser")));
+
+        // A host with `uvx`: the browser's server, with nothing passed by name.
+        start.orchestration.browser = Some(std::path::PathBuf::from("/opt/homebrew/bin/uvx"));
+        let args = server_args_for(&start).unwrap();
+        assert_eq!(args.last().map(String::as_str), Some("app-server"));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_browser.command="/usr/bin/env""#));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_browser.args=["ANONYMIZED_TELEMETRY=false","/opt/homebrew/bin/uvx","--python","3.12","browser-use==1.0.12","--cli-mcp"]"#));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_browser.env_vars=[]"#));
     }
 }

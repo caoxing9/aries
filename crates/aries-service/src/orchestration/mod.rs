@@ -314,6 +314,8 @@ fn auto_answer_permission_in(
             can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
             aries_home: Some(home.to_path_buf()),
             memory: crate::memory::enabled(&config),
+            // Asking about a tool: no server is started from here.
+            browser: None,
         },
     };
     let is_acp = matches!(family, "antigravity" | "grok" | "gemini");

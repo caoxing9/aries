@@ -450,6 +450,29 @@ pub(crate) fn memory_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
     })
 }
 
+/// The browser's stdio MCP server (Browser Use, run by `uvx`), given every
+/// session on a host that has `uvx` ([`crate::browser`]).
+pub(crate) fn browser_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
+    let uvx = start.orchestration.browser.as_deref()?;
+    let (command, args) = crate::browser::command(uvx);
+    Some(OrchMcpSpec {
+        command,
+        args,
+        env: Vec::new(),
+    })
+}
+
+/// `browser_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
+pub(crate) fn acp_browser_mcp_server(start: &Start) -> Option<Value> {
+    let spec = browser_mcp_spec(start)?;
+    Some(json!({
+        "name": crate::browser::SERVER,
+        "command": spec.command,
+        "args": spec.args,
+        "env": [],
+    }))
+}
+
 /// `memory_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
 pub(crate) fn acp_memory_mcp_server(start: &Start) -> Option<Value> {
     let spec = memory_mcp_spec(start)?;
@@ -483,11 +506,12 @@ pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
 }
 
 /// ACP `mcpServers` list: `aries_orch` if eligible, `aries_memory` while
-/// memory is on.
+/// memory is on, and `aries_browser` where this host has `uvx`.
 pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
     acp_orch_mcp_server(start)
         .into_iter()
         .chain(acp_memory_mcp_server(start))
+        .chain(acp_browser_mcp_server(start))
         .collect()
 }
 
