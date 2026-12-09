@@ -379,7 +379,7 @@ function SidebarWorkerRow({
                     className={cn(
                       'min-w-0 flex-1 truncate text-[12.5px] transition-colors',
                       activeRun
-                        ? 'shimmer-text font-medium'
+                        ? 'light-sweep-text font-medium'
                         : selected
                           ? 'font-medium text-foreground'
                           : 'text-foreground/75 group-hover:text-foreground',

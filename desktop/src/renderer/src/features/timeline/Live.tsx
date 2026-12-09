@@ -82,7 +82,7 @@ export function LiveRow({
         >
           <WorkingMark />
           <span
-            className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'text-muted-foreground')}
+            className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'light-sweep-text')}
           >
             {word}
           </span>

@@ -83,6 +83,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { nowDoing } from '@aries/core/tools'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -1012,6 +1013,7 @@ function Row({
   leading,
   leadingAction,
   title,
+  activity,
   status,
   badge,
   extra,
@@ -1028,6 +1030,8 @@ function Row({
   /** Interactive leading slot (e.g. hover-only tree fold toggle) rendered outside the main title button. */
   leadingAction?: ReactNode
   title: string
+  /** What its conversation is doing now, after its title while it works. */
+  activity?: ReactNode
   status: RowStatus
   badge?: number
   extra?: ReactNode
@@ -1058,9 +1062,16 @@ function Row({
               )}
             >
               {!leadingAction && leading}
-              <span className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}>
+              <span
+                className={cn(
+                  'min-w-0 truncate text-[14px] text-foreground',
+                  activity ? 'max-w-[62%]' : 'flex-1',
+                  activeChild && 'font-medium',
+                )}
+              >
                 {title}
               </span>
+              {activity}
               <NumberBadge n={badge} />
             </button>
             {extra}
@@ -1117,6 +1128,26 @@ function Row({
         </ContextMenuContent>
       </ContextMenu>
     </div>
+  )
+}
+
+/**
+ * What a working conversation is at, after its row's title, the way its live line says it
+ * ("Writing a reply", "Run npm test"…), the light running through it; nothing once it stops or waits on you.
+ */
+function RowActivity({ agent }: { agent: Agent }) {
+  const working = (agent.status === 'running' || agent.status === 'initializing') && agent.pending.length === 0
+  const text = useApp((s) => {
+    if (!working) return ''
+    const doing = nowDoing(agent, s.timelines[agent.id]?.items ?? [])
+    const detail = doing.detail.split('\n', 1)[0].trim()
+    return !doing.word ? t('Working') : detail ? `${doing.word} ${detail}` : doing.word
+  })
+  if (!text) return null
+  return (
+    <span className="light-sweep-text min-w-0 flex-1 truncate text-[13px]" data-testid="row-activity">
+      {text}
+    </span>
   )
 }
 
@@ -1263,6 +1294,7 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
           ) : undefined
         }
         title={title}
+        activity={<RowActivity agent={agent} />}
         status={rowStatus(agent, agents)}
         badge={badge}
         collapsedBadge={
@@ -1358,6 +1390,7 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
           ) : undefined
         }
         title={title}
+        activity={shown && <RowActivity agent={shown} />}
         status={workspaceStatus(w, agents)}
         badge={badge}
         extra={

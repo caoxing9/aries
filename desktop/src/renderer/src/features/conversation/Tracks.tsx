@@ -417,7 +417,7 @@ function LiveWorkerRow({ parentId, worker: w }: { parentId: string; worker: Agen
             <span
               className={cn(
                 'min-w-0 truncate text-[13px] leading-5 font-medium',
-                activeRun ? 'shimmer-text' : 'text-foreground',
+                activeRun ? 'light-sweep-text' : 'text-foreground',
               )}
               title={w.model ? `${lineage?.label || conversationTitle(w)} (${w.model})` : undefined}
             >

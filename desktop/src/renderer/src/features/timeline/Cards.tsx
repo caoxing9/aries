@@ -219,7 +219,7 @@ export function ThinkingLine({
       className="group/thought -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <span
-        className={cn('text-[14px] text-muted-foreground group-hover/thought:text-foreground', live && 'shimmer-text')}
+        className={cn('text-[14px] text-muted-foreground group-hover/thought:text-foreground', live && 'light-sweep-text')}
       >
         {live ? t('Thinking…') : t('Thought')}
       </span>
@@ -794,7 +794,7 @@ export function TurnMetaRow({
         data-position={position}
         className={cn('flex min-h-[24px] items-center select-none', alignEnd ? 'justify-end' : 'justify-start')}
       >
-        <span className="shimmer-text text-[12px] text-muted-foreground tabular-nums">
+        <span className="light-sweep-text text-[12px] text-muted-foreground tabular-nums">
           {workingLabel(running, isZh())}
         </span>
       </div>
