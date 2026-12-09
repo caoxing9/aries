@@ -1199,6 +1199,8 @@ function Updates() {
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
   const [checked, setChecked] = useState<string | null>(null)
+  // A check with an update ready: the state says nothing while it looks.
+  const [looking, setLooking] = useState(false)
   // A check asked for here: the update it finds opens its dialog once downloaded.
   const asked = useRef(false)
   useEffect(() => {
@@ -1212,55 +1214,71 @@ function Updates() {
         if (before?.status === 'checking' && next.status === 'error') setChecked(next.message)
         return next
       })
-      if (next.status === 'ready' && asked.current) openUpdate()
-      if (next.status !== 'checking' && next.status !== 'downloading') asked.current = false
+      // A newer one found with one ready opens once it is ready itself.
+      const fetching = next.status === 'ready' && !!next.fetching
+      if (next.status === 'ready' && !fetching && asked.current) openUpdate()
+      if (next.status !== 'checking' && next.status !== 'downloading' && !fetching) asked.current = false
     })
   }, [])
+  const check = async () => {
+    asked.current = true
+    setLooking(true)
+    try {
+      await window.aries.updates.check()
+    } finally {
+      setLooking(false)
+    }
+    // With one ready and nothing newer: nothing to open later.
+    const now = await window.aries.updates.state()
+    if (now.status === 'ready' && !now.fetching) asked.current = false
+  }
   // Only where the app can update itself (signed, not run from the disk image).
   if (!state || state.status === 'unsupported') return null
-  const checking = state.status === 'checking'
+  const checking = state.status === 'checking' || looking
+  const fetching = state.status === 'ready' ? state.fetching : undefined
   const hint = checking
     ? t('Checking…')
     : state.status === 'downloading'
       ? tf('Downloading {}…', state.version)
-      : state.status === 'ready'
-        ? tf('Version {} is ready to install', state.version)
-        : state.status === 'error'
-          ? tf('The update failed: {}', state.message)
-          : checked === 'ok'
-            ? t('This is the newest version')
-            : checked
-              ? tf('Could not check: {}', checked)
-              : every === 'manual'
-                ? t('Aries looks for a newer version only when you check')
-                : every === 'day'
-                  ? t('Aries looks for a newer version once a day')
-                  : every === 'hour'
-                    ? t('Aries looks for a newer version every hour')
-                    : t('Aries looks for a newer version every 5 minutes')
+      : fetching
+        ? tf('Downloading {}…', fetching)
+        : state.status === 'ready'
+          ? tf('Version {} is ready to install', state.version)
+          : state.status === 'error'
+            ? tf('The update failed: {}', state.message)
+            : checked === 'ok'
+              ? t('This is the newest version')
+              : checked
+                ? tf('Could not check: {}', checked)
+                : every === 'manual'
+                  ? t('Aries looks for a newer version only when you check')
+                  : every === 'day'
+                    ? t('Aries looks for a newer version once a day')
+                    : every === 'hour'
+                      ? t('Aries looks for a newer version every hour')
+                      : t('Aries looks for a newer version every 5 minutes')
   return (
     <SSection title={t('Updates')}>
       <SCard>
         <SRow title={tf('Aries {}', version)} hint={hint}>
-          {state.status === 'ready' ? (
-            <Button size="sm" onClick={openUpdate}>
-              <CircleArrowUp />
-              {tf('Update to {}', state.version)}
-            </Button>
-          ) : (
+          <div className="flex items-center gap-1.5">
+            {state.status === 'ready' && (
+              <Button size="sm" onClick={openUpdate}>
+                <CircleArrowUp />
+                {tf('Update to {}', state.version)}
+              </Button>
+            )}
+            {/* With one ready too: a newer one, found, downloads in its place. */}
             <Button
               size="sm"
               variant="outline"
-              disabled={checking || state.status === 'downloading'}
-              onClick={() => {
-                asked.current = true
-                void window.aries.updates.check()
-              }}
+              disabled={checking || state.status === 'downloading' || !!fetching}
+              onClick={() => void check()}
             >
               <RotateCw />
               {t('Check for updates')}
             </Button>
-          )}
+          </div>
         </SRow>
         <SRow title={t('Check automatically')} hint={t('How often Aries looks for a newer version by itself')}>
           <Seg<UpdateEvery>
