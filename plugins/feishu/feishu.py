@@ -10,9 +10,10 @@
     aries use feishu find 名字            按名字在飞书里找同事：每行一个人的名字和 open_id
 
     feishu.py login    没有 lark-cli 就装上，建好应用，用你的飞书账号授权（插件页里点「授权」）
-    feishu.py status   授权的是谁；还没有授权就失败
+    feishu.py status   授权的是谁、还缺哪些权限；还没有登录就失败
 
-终端里已经用 lark-cli 登录过的，这里直接用那份登录。只用 Python 标准库。
+终端里已经用 lark-cli 登录过的，这里直接用那份登录；以前在设置里填过飞书应用的，接着用那个应用
+（它的权限批过就不用再批）。只用 Python 标准库。
 """
 
 import glob
@@ -33,6 +34,9 @@ import urllib.request
 # 发消息、找人要的用户身份权限；授权时只要这几项。
 SCOPES = ["im:message", "im:message.send_as_user", "contact:user:search"]
 PACKAGE = "@larksuite/cli"
+# 以前（0.2.0）你自己填过飞书应用的：那个应用绑在 lark-cli 的这个 profile 上，插件只用它，
+# 不动你终端里默认的那份配置。
+PROFILE = "aries"
 # 别让 lark-cli 在输出里夹「有新版本」「技能落后了」的提示。
 QUIET = {"LARKSUITE_CLI_NO_UPDATE_NOTIFIER": "1", "LARKSUITE_CLI_NO_SKILLS_NOTIFIER": "1"}
 DATA = os.environ.get("ARIES_PLUGIN_DATA") or os.path.expanduser("~/.aries-feishu")
@@ -177,6 +181,33 @@ def install():
     return target
 
 
+def earlier_app():
+    """以前（0.2.0）你自己填的飞书应用：(App ID, App Secret)，没有就是 None。
+
+    它申请过的权限可能已经让企业管理员批过了：接着用它，别再建一个新的、从头再批一遍。"""
+    try:
+        with open(os.path.join(DATA, "params.json")) as file:
+            values = json.load(file)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(values, dict):
+        return None
+    app, secret = values.get("app_id"), values.get("app_secret")
+    if isinstance(app, str) and isinstance(secret, str) and app.strip().startswith("cli_") and secret.strip():
+        return app.strip(), secret.strip()
+    return None
+
+
+def bound():
+    """记下已经把以前的应用绑到 PROFILE 上了：之后设置里不再有 App Secret 也照样用它。"""
+    return os.path.join(DATA, "profile")
+
+
+def profile():
+    """给 lark-cli 的 --profile；用默认那份时是空的。"""
+    return ["--profile", PROFILE] if earlier_app() or os.path.exists(bound()) else []
+
+
 def need_cli():
     program = lark_cli()
     if not program:
@@ -205,7 +236,7 @@ def envelope(text):
 def run(args, data=None):
     program = need_cli()
     try:
-        done = subprocess.run([program, *args], env=environment(program), input=data, capture_output=True, text=True, timeout=60)
+        done = subprocess.run([program, *profile(), *args], env=environment(program), input=data, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
         raise Fail("飞书 CLI 一分钟没有回答")
     return done
@@ -261,7 +292,7 @@ def through_browser(program, args, title, plain=False):
     """跑一条要人在浏览器里点同意的 lark-cli 命令：拿到它给的链接就打开，等它自己结束。
 
     链接在它输出的 JSON 里；plain 时（config init 只打印文字）取第一个 https 链接。"""
-    process = subprocess.Popen([program, *args], env=environment(program), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    process = subprocess.Popen([program, *profile(), *args], env=environment(program), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                stdin=subprocess.DEVNULL, text=True)
     lines, opened = [], []
     lock = threading.Lock()
@@ -319,10 +350,27 @@ def login(args):
         else:
             raise Fail("用法：login [--lark]")
     program = lark_cli() or install()
+    earlier = earlier_app()
+    if earlier and auth_status() is None:
+        # 以前填过的应用：绑到插件自己的 profile 上，App Secret 从 stdin 给，不出现在进程列表里。
+        done = subprocess.run([program, "profile", "add", "--name", PROFILE, "--app-id", earlier[0], "--app-secret-stdin",
+                               "--brand", "lark" if brand == "lark" else "feishu", "--lang", "zh"],
+                              env=environment(program), input=earlier[1], capture_output=True, text=True, timeout=60)
+        if done.returncode != 0:
+            raise failure(done, "接上你以前的应用 %s " % earlier[0])
+        os.makedirs(DATA, mode=0o700, exist_ok=True)
+        with open(bound(), "w") as file:
+            file.write(PROFILE + "\n")
+        print("接着用你以前的飞书应用 %s，不另建" % earlier[0], flush=True)
     if auth_status() is None:
         # 第一次：让 lark-cli 一键建一个飞书应用，凭据它自己存进钥匙串。
         through_browser(program, ["config", "init", "--new", "--brand", "lark" if brand == "lark" else "feishu", "--lang", "zh"],
                         "在浏览器里创建飞书应用", plain=True)
+    user = me()
+    if user and not missing(user):
+        # 终端里已经用 lark-cli 登录过、权限也齐：直接用那份，不再开浏览器。
+        print("已授权：%s" % user["name"])
+        return
     through_browser(program, ["auth", "login", "--scope", " ".join(SCOPES), "--json"], "在浏览器里同意授权")
     user = me()
     if not user:
@@ -385,15 +433,24 @@ def find(args):
         print(json.dumps({"name": user.get("localized_name") or user.get("name"), "open_id": user["open_id"]}, ensure_ascii=False))
 
 
+def missing(user):
+    """授权里还缺的权限；读不出权限（老版本 lark-cli 不说）就当不缺。"""
+    return [scope for scope in SCOPES if scope not in user["scopes"]] if user["scopes"] else []
+
+
 def status(_args):
+    """本机 lark-cli 里有你的登录就算连上了：缺的权限写在这一行里，不让整个集成卡在「需要授权」。"""
     need_cli()
     user = me()
     if not user:
         raise Fail("还没有授权")
-    missing = [scope for scope in SCOPES if scope not in user["scopes"]]
-    if user["scopes"] and missing:
-        raise Fail("%s 的授权里还缺 %s：等企业管理员批准后，再点一次「用飞书账号授权」" % (user["name"], "、".join(missing)))
-    print("已授权：%s" % user["name"])
+    lacking = missing(user)
+    if lacking == ["im:message.send_as_user"]:
+        print("已授权：%s（能找人；以本人身份发消息要企业管理员批准，批准后点「重新授权」）" % user["name"])
+    elif lacking:
+        print("已授权：%s（还缺 %s：点「重新授权」补上，要企业管理员批准的，批准后再点）" % (user["name"], "、".join(lacking)))
+    else:
+        print("已授权：%s" % user["name"])
 
 
 def main(argv):
