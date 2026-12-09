@@ -77,6 +77,10 @@ pub struct OrchestrationContext {
     /// Service home directory (`~/.aries/service`), used to recognize Aries's
     /// own orchestration skill file (`<home>/skills/aries-orchestration/SKILL.md`).
     pub aries_home: Option<PathBuf>,
+    /// Shared memory is on: the session has the `aries_memory` MCP server,
+    /// whose tools never need a popup (the service decides what each
+    /// conversation may change).
+    pub memory: bool,
 }
 
 /// Deterministic outcome of evaluating a tool or plan permission request.
@@ -307,6 +311,12 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
         {
             return Decision::Allow;
         }
+    }
+
+    // Aries's shared memory: the service checks what each conversation may
+    // change (`memory::Role`), so a read-only one may still search it.
+    if start.orchestration.memory && crate::memory::is_memory_tool(req.name) {
+        return Decision::Allow;
     }
 
     // 2. Enforce session-wide `AccessPolicy`.
@@ -2364,6 +2374,7 @@ mod tests {
         start.orchestration = OrchestrationContext {
             can_orchestrate: true,
             aries_home: Some(dir.path().to_path_buf()),
+            memory: false,
         };
 
         assert_eq!(
@@ -2421,6 +2432,7 @@ mod tests {
         ro_start.orchestration = OrchestrationContext {
             can_orchestrate: false,
             aries_home: Some(dir.path().to_path_buf()),
+            memory: false,
         };
         assert!(matches!(
             evaluate_asked(
@@ -2435,6 +2447,7 @@ mod tests {
         deep_start.orchestration = OrchestrationContext {
             can_orchestrate: false,
             aries_home: Some(dir.path().to_path_buf()),
+            memory: false,
         };
         assert_eq!(
             evaluate_asked(

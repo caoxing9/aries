@@ -1679,9 +1679,21 @@ fn session(
             None => env.push((key, value)),
         }
     }
+    let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
+    // Shared memory's key for this conversation (`memory`), by name to its
+    // `aries_memory` server.
+    let memory_on = crate::memory::enabled(&config);
+    if memory_on && let Some(agent) = host.state.agents.get_mut(agent_id) {
+        let existed = agent["memoryToken"].as_str().is_some_and(|s| !s.is_empty());
+        let token = crate::memory::ensure_token(agent);
+        if !existed {
+            let _ = host.persist();
+        }
+        env.retain(|(name, _)| name != "ARIES_MEMORY_TOKEN");
+        env.push(("ARIES_MEMORY_TOKEN".to_owned(), token));
+    }
     let agent = host.state.agents.get(agent_id).ok_or("Unknown agent")?;
     let provider = text(agent, "provider")?;
-    let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
     let settings = config["providers"][provider].clone();
     if settings["enabled"] == false {
         return Err("Provider is disabled".into());
@@ -1707,6 +1719,12 @@ fn session(
     {
         plugins.push(dir.display().to_string());
     }
+    if family == "claude"
+        && memory_on
+        && let Some(dir) = crate::memory::ensure_claude_plugin(&host.home)
+    {
+        plugins.push(dir.display().to_string());
+    }
     let user_prompt = config["appendSystemPrompt"]
         .as_str()
         .map(str::trim)
@@ -1723,6 +1741,10 @@ fn session(
     let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
     let vars_hint = crate::vars::hint(&names);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
+    // What is remembered of the user and this project, read when the CLI
+    // starts: a resumed session is told it again as it is then.
+    let memory = crate::memory::digest_for(&host.home, &config, &cwd, family);
+    let base_prompt = provider::join_instructions(base_prompt.as_deref(), memory.as_deref());
     let append_system_prompt =
         provider::join_instructions(base_prompt.as_deref(), worker_instructions.as_deref());
     let session_id = agent
@@ -1740,6 +1762,7 @@ fn session(
     let orchestration = provider::OrchestrationContext {
         can_orchestrate: can_orch,
         aries_home: Some(host.home.clone()),
+        memory: memory_on,
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
     if let Some(board_shared) =

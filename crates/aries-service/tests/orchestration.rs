@@ -1635,6 +1635,14 @@ done
         ),
     );
 
+    // Something every agent is to remember, written by hand.
+    fs::create_dir_all(dir.path().join("memory")).unwrap();
+    fs::write(
+        dir.path().join("memory/mem00001.md"),
+        "Replies in Chinese MEMORY_MARK\n",
+    )
+    .unwrap();
+
     let svc = Service(dir);
     svc.start();
 
@@ -1728,6 +1736,14 @@ done
         svc.0.path().join("orchestration-plugin/.mcp.json").is_file(),
         "Claude orchestration plugin should include .mcp.json"
     );
+    // Shared memory: told in its instructions, and its server brought.
+    assert!(
+        claude_args.contains("[mem00001] Replies in Chinese MEMORY_MARK"),
+        "{claude_args}"
+    );
+    assert!(claude_args.contains("memory-plugin"), "{claude_args}");
+    let memory_mcp = fs::read_to_string(svc.0.path().join("memory-plugin/.mcp.json")).unwrap();
+    assert!(memory_mcp.contains("mcp-memory"), "{memory_mcp}");
 
     // Check Codex args: parent line has `mcp_servers.aries_orch`, reviewer line does NOT.
     let codex_lines: Vec<String> = fs::read_to_string(&codex_args_log)
@@ -1748,7 +1764,14 @@ done
         "expected read-only Codex reviewer NOT to inject aries_orch MCP: {codex_lines:?}"
     );
 
-    // Check Gemini ACP `session/new`: parent line has `aries_orch` in `mcpServers`, reviewer has `[]`.
+    assert!(
+        codex_lines
+            .iter()
+            .all(|l| !l.starts_with("ARGS:") || !l.contains(" app-server") || l.contains("mcp_servers.aries_memory.env_vars=[\"ARIES_MEMORY_TOKEN\"]")),
+        "every Codex session should have aries_memory, its token by name: {codex_lines:?}"
+    );
+
+    // Check Gemini ACP `session/new`: parent line has `aries_orch` in `mcpServers`, reviewer only `aries_memory`.
     let gemini_lines: Vec<Value> = fs::read_to_string(&gemini_rpc_log)
         .unwrap()
         .lines()
@@ -1764,12 +1787,18 @@ done
         "expected eligible Gemini parent to receive aries_orch in mcpServers: {}",
         gemini_lines[0]
     );
-    assert!(
-        gemini_lines[1]["params"]["mcpServers"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
-        "expected read-only Gemini reviewer to receive empty mcpServers: {}",
+    // A read-only reviewer has shared memory (it searches; the service
+    // refuses it changes) and nothing to delegate with.
+    let reviewer_servers: Vec<&str> = gemini_lines[1]["params"]["mcpServers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    assert_eq!(
+        reviewer_servers,
+        ["aries_memory"],
+        "expected read-only Gemini reviewer to receive only aries_memory: {}",
         gemini_lines[1]
     );
 

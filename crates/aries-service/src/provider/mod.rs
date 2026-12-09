@@ -399,15 +399,7 @@ pub(crate) fn orch_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
         return None;
     }
     let home = start.orchestration.aries_home.as_deref()?;
-    let candidate = home.join("bin").join("aries");
-    #[cfg(unix)]
-    let bin = candidate;
-    #[cfg(not(unix))]
-    let bin = if candidate.is_file() {
-        candidate
-    } else {
-        std::env::current_exe().unwrap_or(candidate)
-    };
+    let bin = aries_bin(home);
     let home_str = home.display().to_string();
     let mut env = Vec::new();
     for key in ["ARIES_AGENT_TOKEN", "ARIES_AGENT_ID", "ARIES_SERVICE_HOME"] {
@@ -422,6 +414,56 @@ pub(crate) fn orch_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
         args: vec!["mcp-orch".to_owned(), "--home".to_owned(), home_str],
         env,
     })
+}
+
+/// The `aries` program the agents run: `<home>/bin/aries`.
+pub(crate) fn aries_bin(home: &std::path::Path) -> std::path::PathBuf {
+    let candidate = home.join("bin").join("aries");
+    #[cfg(unix)]
+    {
+        candidate
+    }
+    #[cfg(not(unix))]
+    {
+        if candidate.is_file() {
+            candidate
+        } else {
+            std::env::current_exe().unwrap_or(candidate)
+        }
+    }
+}
+
+/// The shared memory's stdio MCP server (`aries mcp-memory`), given every
+/// session while memory is on; its token (`ARIES_MEMORY_TOKEN`) is passed
+/// by name, kept out of the CLI's arguments.
+pub(crate) fn memory_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
+    if !start.orchestration.memory {
+        return None;
+    }
+    let home = start.orchestration.aries_home.as_deref()?;
+    let token = start.env.iter().find(|(k, _)| k == "ARIES_MEMORY_TOKEN")?;
+    let home_str = home.display().to_string();
+    Some(OrchMcpSpec {
+        command: aries_bin(home).display().to_string(),
+        args: vec!["mcp-memory".to_owned(), "--home".to_owned(), home_str],
+        env: vec![token.clone()],
+    })
+}
+
+/// `memory_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
+pub(crate) fn acp_memory_mcp_server(start: &Start) -> Option<Value> {
+    let spec = memory_mcp_spec(start)?;
+    let env: Vec<Value> = spec
+        .env
+        .into_iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    Some(json!({
+        "name": "aries_memory",
+        "command": spec.command,
+        "args": spec.args,
+        "env": env,
+    }))
 }
 
 /// Formats `orch_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
@@ -440,9 +482,13 @@ pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
     }))
 }
 
-/// ACP `mcpServers` list containing `aries_orch` if eligible, else empty.
+/// ACP `mcpServers` list: `aries_orch` if eligible, `aries_memory` while
+/// memory is on.
 pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
-    acp_orch_mcp_server(start).into_iter().collect()
+    acp_orch_mcp_server(start)
+        .into_iter()
+        .chain(acp_memory_mcp_server(start))
+        .collect()
 }
 
 /// Combines two optional instruction fragments cleanly with a blank line separator.

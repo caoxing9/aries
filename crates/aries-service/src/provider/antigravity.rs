@@ -1093,6 +1093,11 @@ fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: boo
     {
         out.push(orch);
     }
+    if let Some(memory) = super::acp_memory_mcp_server(start)
+        && !out.iter().any(|s| s["name"] == "aries_memory")
+    {
+        out.push(memory);
+    }
     out
 }
 
@@ -6564,6 +6569,7 @@ mod tests {
             orchestration: super::super::OrchestrationContext {
                 can_orchestrate: false,
                 aries_home: Some(PathBuf::from("/tmp/aries-svc")),
+                memory: false,
             },
         };
         let without_orch = session_mcp_servers_for(&start, false, false);
