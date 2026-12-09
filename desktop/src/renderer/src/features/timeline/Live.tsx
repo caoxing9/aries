@@ -81,9 +81,7 @@ export function LiveRow({
           className="-ml-2 flex min-h-7 min-w-0 max-w-full items-center gap-2 rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           <WorkingMark />
-          <span
-            className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'light-sweep-text')}
-          >
+          <span className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'light-sweep-text')}>
             {word}
           </span>
           {showClock && !clockRight && (
