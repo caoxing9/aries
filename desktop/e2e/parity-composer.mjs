@@ -292,8 +292,12 @@ for (const lang of langs) {
       await page.getByTestId('new-workspace').waitFor()
       await box().click()
       await page.keyboard.type('Continue from @')
-      await page.locator('[data-testid=suggest]').getByText('List the files slowly.').waitFor({ timeout: 15_000 })
+      const suggest = page.locator('[data-testid=suggest]')
+      await suggest.getByText('List the files slowly.').waitFor({ timeout: 15_000 })
       await shot('mention-conversation')
+      // With two agents or more ready, they come first in the list: a few letters of its title pick the conversation.
+      await page.keyboard.type('List')
+      await suggest.locator('[role=option][aria-selected=true]').filter({ hasText: 'List the files slowly.' }).waitFor()
       await page.keyboard.press('Enter')
       await page.locator('.cm-chip-mention').filter({ hasText: 'List the files slowly.' }).waitFor()
       await shot('conversation-chip')
