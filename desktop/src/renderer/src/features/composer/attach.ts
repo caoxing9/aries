@@ -6,7 +6,7 @@
 // on screen.
 
 import { create } from 'zustand'
-import { relativeTo } from '@aries/core/conversation'
+import { relativeTo, UPLOAD_LIMIT } from '@aries/core/conversation'
 import { t, tf } from '@/i18n'
 import { notify, useApp } from '@/store/app'
 import { useHosts } from '../hosts/store'
@@ -90,9 +90,25 @@ useConversation.subscribe((s, prev) => {
   }
 })
 
-/** Pictures and files from the computer into composer `key`, at its caret. */
+/**
+ * Pictures and files from the computer into composer `key`, at its caret. One
+ * too large to upload is named by its path instead, when the service runs on
+ * this Mac and so can read it there.
+ */
 export function attachFiles(key: string, files: File[]): void {
-  if (files.length) void addFiles(key, files)
+  const sent: File[] = []
+  for (const file of files) {
+    const path = file.size > UPLOAD_LIMIT && onThisMac() ? window.aries?.pathForFile?.(file) : ''
+    if (path) insertPath(key, path, cwdOf(key), false)
+    else sent.push(file)
+  }
+  if (sent.length) void addFiles(key, sent)
+}
+
+/** The folder of composer `key`'s project, when it is the one on screen. */
+const cwdOf = (key: string): string | null => {
+  const { shown, shownCwd } = useComposerUi.getState()
+  return shown === key ? shownCwd : null
 }
 
 /** Whether the service in use runs on this Mac (a folder's path means something to it). */
@@ -101,14 +117,14 @@ export function onThisMac(): boolean {
   return via === null || via === undefined || via === 'local'
 }
 
-/** Folder `path` named in composer `key` at its caret, as an `@` mention (relative to `cwd` when inside it). */
-export function insertFolder(key: string, path: string, cwd: string | null): void {
+/** `path` (a folder when `dir`) named in composer `key` at its caret, as an `@` mention (relative to `cwd` when inside it). */
+export function insertPath(key: string, path: string, cwd: string | null, dir: boolean): void {
   const full = path.replace(/\/+$/, '') || '/'
   const rel = cwd ? relativeTo(full, cwd) : full
   const shown = rel === '.' ? full : rel
   edit(key, (st) => {
     const sel = st.selection.main
-    return insertMentionSpec(sel.from, sel.to, shown, true)
+    return insertMentionSpec(sel.from, sel.to, shown, dir)
   })
   viewOf(key)?.focus()
 }
@@ -190,7 +206,7 @@ function dropFiles(e: DragEvent): void {
     if (entry?.isDirectory) {
       const path = window.aries.pathForFile?.(file)
       if (!path) return
-      if (onThisMac()) insertFolder(key, path, shownCwd)
+      if (onThisMac()) insertPath(key, path, shownCwd, true)
       else notify(t('A folder on this computer cannot be sent to the other one'))
       return
     }
