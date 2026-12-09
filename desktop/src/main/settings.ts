@@ -157,13 +157,29 @@ export type Install =
   | { kind: 'brew-formula'; name: string }
   | { kind: 'npm'; name: string }
 
+const BREW_TOKEN = /^[A-Za-z0-9][A-Za-z0-9@._+-]*$/
+
+function caskFromWrapper(script: string): string | null {
+  if (!script.startsWith('#!')) return null
+  for (const raw of script.split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const execMatch = /^exec\s+(?:--\s+)?(?:'([^']+)'|"([^"]+)"|([^\s'"]+))/.exec(line)
+    if (!execMatch) continue
+    const target = execMatch[1] ?? execMatch[2] ?? execMatch[3]
+    const cask = /\/Caskroom\/([^/\s'"]+)\//.exec(target)?.[1]
+    if (cask && BREW_TOKEN.test(cask)) return cask
+  }
+  return null
+}
+
 export function installOf(real: string): Install | null {
   if (real.includes('/.local/share/claude/versions/')) return { kind: 'claude-native' }
   const after = (marker: string): string | null => {
     const i = real.indexOf(marker)
     if (i < 0) return null
     const first = real.slice(i + marker.length).split('/')[0]
-    return first || null
+    return first && BREW_TOKEN.test(first) ? first : null
   }
   const cask = after('/Caskroom/')
   if (cask) return { kind: 'brew-cask', name: cask }
@@ -182,6 +198,28 @@ export function installOf(real: string): Install | null {
     real.includes('/.local/share/antigravity/')
   ) {
     return { kind: 'agy-native' }
+  }
+  return null
+}
+
+/** Resolves `path` to how it was installed, following symlinks and small Homebrew cask wrapper scripts. */
+export function resolveInstall(path: string): Install | null {
+  let real = path
+  try {
+    real = realpathSync(path)
+  } catch {
+    // as given
+  }
+  const direct = installOf(real)
+  if (direct) return direct
+  // Homebrew casks using `command_wrapper` (e.g. antigravity-cli) place a small shell shim in `bin/` instead of symlinking into `Caskroom/`.
+  try {
+    const st = statSync(real)
+    if (!st.isFile() || st.size > 4096) return null
+    const cask = caskFromWrapper(readFileSync(real, 'utf8'))
+    if (cask) return { kind: 'brew-cask', name: cask }
+  } catch {
+    // unreadable or gone
   }
   return null
 }
@@ -228,18 +266,44 @@ function run(
   })
 }
 
-/** `2.1.321 (Claude Code)`, `codex-cli 0.171.0-alpha.13.2`, `v1.2.3`: the version alone. */
+/** `2.1.321 (Claude Code)`, `codex-cli 0.171.0-alpha.13.2`, `1.5.25,4542227695927296`, `v1.2.3`: the version alone. */
 export function versionOf(text: string): string | null {
   return (
-    text.split(/[\s()v-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
+    text.split(/[\s()v,-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
   )
 }
 
-async function latest(i: Install): Promise<string> {
-  if (i.kind === 'brew-cask' || i.kind === 'brew-formula' || i.kind === 'agy-native') {
+export const ANTIGRAVITY_MANIFEST_BASE =
+  'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
+
+export function antigravityManifestTarget(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  musl = platform === 'linux' &&
+    existsSync(arch === 'arm64' ? '/lib/libc.musl-aarch64.so.1' : '/lib/libc.musl-x86_64.so.1'),
+): string | null {
+  if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') return null
+  if (arch !== 'x64' && arch !== 'arm64') return null
+  const os = platform === 'win32' ? 'windows' : platform
+  const cpu = arch === 'x64' ? 'amd64' : 'arm64'
+  return `${os}_${cpu}${platform === 'linux' && musl ? '_musl' : ''}`
+}
+
+export async function latest(i: Install): Promise<string> {
+  if (i.kind === 'agy-native') {
+    const target = antigravityManifestTarget()
+    if (!target) throw new Error('unsupported platform for Antigravity CLI')
+    const res = await fetch(`${ANTIGRAVITY_MANIFEST_BASE}/${target}.json`, { signal: AbortSignal.timeout(10_000) })
+    if (!res.ok) throw new Error(`antigravity manifest: ${res.status}`)
+    const body = (await res.json()) as { version?: unknown } | null
+    const v = body?.version
+    const version = typeof v === 'string' ? versionOf(v) : null
+    if (!version) throw new Error('no version in Antigravity manifest')
+    return version
+  }
+  if (i.kind === 'brew-cask' || i.kind === 'brew-formula') {
     const kind = i.kind === 'brew-formula' ? '--formula' : '--cask'
-    const name = i.kind === 'agy-native' ? 'antigravity-cli' : i.name
-    const json = JSON.parse(await run(brew(), ['info', '--json=v2', kind, name], process.env, 30_000))
+    const json = JSON.parse(await run(brew(), ['info', '--json=v2', kind, i.name], process.env, 30_000))
     const v = json?.casks?.[0]?.version ?? json?.formulae?.[0]?.versions?.stable
     const version = typeof v === 'string' ? versionOf(v) : null
     if (!version) throw new Error('no version in brew info')
@@ -262,27 +326,15 @@ export interface AgentCli {
 
 async function agentCli(path: unknown): Promise<AgentCli> {
   if (typeof path !== 'string' || !path.startsWith('/')) return { install: null, command: null, latest: null }
-  let real = path
-  try {
-    real = realpathSync(path)
-  } catch {
-    // as given
-  }
-  const install = installOf(real)
+  const install = resolveInstall(path)
   // No network under the e2e harness: what it says it is, nothing newer.
   const newest = install && !process.env.ARIES_E2E ? await latest(install).catch(() => null) : null
   return { install, command: install ? commandLine(install) : null, latest: newest }
 }
 
-async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   if (typeof path !== 'string' || !path.startsWith('/')) return { ok: false, error: 'no such program' }
-  let real = path
-  try {
-    real = realpathSync(path)
-  } catch {
-    // as given
-  }
-  const install = installOf(real)
+  const install = resolveInstall(path)
   if (!install) return { ok: false, error: 'Aries does not know how it was installed' }
   const [program, args] =
     install.kind === 'claude-native' || install.kind === 'agy-native'
@@ -293,7 +345,13 @@ async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; e
           ? [brew(), ['upgrade', install.name]]
           : [tool('npm'), ['install', '-g', `${install.name}@latest`]]
   try {
-    await run(program, args, { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' })
+    const env: NodeJS.ProcessEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' }
+    if (install.kind === 'agy-native') {
+      for (const key of Object.keys(env)) {
+        if (key.toUpperCase() === 'AGY_CLI_DISABLE_AUTO_UPDATE') delete env[key]
+      }
+    }
+    await run(program, args, env)
     return { ok: true }
   } catch (error) {
     return { ok: false, error: (error as Error).message }

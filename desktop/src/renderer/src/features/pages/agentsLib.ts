@@ -491,10 +491,10 @@ export function groupProviderModels<T>(
 // ---------------------------------------------------------------------------
 // Versions
 
-/** The version alone, out of what a CLI says (`2.1.321 (Claude Code)`, `codex-cli 0.163.0`). */
+/** The version alone, out of what a CLI says (`2.1.321 (Claude Code)`, `codex-cli 0.163.0`, `1.5.25,4542227695927296`). */
 export function versionOf(text: string): string | null {
   return (
-    text.split(/[\s()v-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
+    text.split(/[\s()v,-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
   )
 }
 

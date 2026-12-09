@@ -153,10 +153,19 @@ export async function loadDiagnostic(provider: string): Promise<void> {
 /** Forgets how the last sign-in went (an account just added starts afresh). */
 export const clearSignIn = (provider: string): void => setSignIn(provider, null)
 
-/** Asks every provider for its version and sign-in again, and the service for its list. */
+/** Asks every provider for its version and sign-in again, the service for its list, and re-checks local CLI updates. */
 export function refreshProviders(ids: string[]): void {
   client.request('refresh_providers_snapshot_request', undefined, 60_000).catch(() => {})
-  for (const id of ids) void loadDiagnostic(id)
+  const checked = new Set<string>()
+  for (const id of ids) {
+    void loadDiagnostic(id).then(() => {
+      const d = usePages.getState().diagnostics[id]
+      if (d && d !== 'loading' && d.path && !checked.has(d.path)) {
+        checked.add(d.path)
+        void loadAgentUpdate(d.path, true)
+      }
+    })
+  }
 }
 
 /** Probes a live session (e.g. Antigravity ACP) to refresh `provider`'s cached model list. */
@@ -262,22 +271,48 @@ if (typeof window !== 'undefined' && window.aries?.hosts) {
 }
 export const isThisMac = (): boolean => onThisMac()
 
-/** Looks up how the CLI at `path` was installed and its newest version (once a run). */
-export async function loadAgentUpdate(path: string): Promise<void> {
-  if (!onThisMac() || usePages.getState().agentUpdates[path]) return
-  set((st) => ({
-    agentUpdates: { ...st.agentUpdates, [path]: { command: null, install: false, latest: null, updating: false } },
-  }))
+const agentUpdateGen = new Map<string, number>()
+const checkingAgentUpdates = new Map<string, number>()
+
+function bumpAgentUpdateGen(path: string): number {
+  const next = (agentUpdateGen.get(path) ?? 0) + 1
+  agentUpdateGen.set(path, next)
+  return next
+}
+
+/** Looks up how the CLI at `path` was installed and its newest version (once a run, or again when `force` is set). */
+export async function loadAgentUpdate(path: string, force = false): Promise<void> {
+  if (!onThisMac()) return
+  const existing = usePages.getState().agentUpdates[path]
+  if (existing?.updating) return
+  if (!force && existing) return
+  const currentGen = agentUpdateGen.get(path) ?? 0
+  if (checkingAgentUpdates.get(path) === currentGen && currentGen > 0) return
+  const gen = bumpAgentUpdateGen(path)
+  checkingAgentUpdates.set(path, gen)
+  if (!existing) {
+    set((st) => ({
+      agentUpdates: { ...st.agentUpdates, [path]: { command: null, install: false, latest: null, updating: false } },
+    }))
+  }
   try {
     const a = await window.aries.settings.agentCli(path)
+    if (agentUpdateGen.get(path) !== gen || usePages.getState().agentUpdates[path]?.updating) return
     set((st) => ({
       agentUpdates: {
         ...st.agentUpdates,
-        [path]: { ...st.agentUpdates[path], command: a.command, install: !!a.install, latest: a.latest },
+        [path]: {
+          ...(st.agentUpdates[path] ?? { updating: false }),
+          command: a.command,
+          install: !!a.install,
+          latest: a.latest,
+        },
       },
     }))
   } catch {
     // nothing to offer
+  } finally {
+    if (checkingAgentUpdates.get(path) === gen) checkingAgentUpdates.delete(path)
   }
 }
 
@@ -285,12 +320,24 @@ export async function loadAgentUpdate(path: string): Promise<void> {
 export async function updateAgent(path: string, providers: string[]): Promise<void> {
   const now = usePages.getState().agentUpdates[path]
   if (!now?.install || now.updating) return
+  bumpAgentUpdateGen(path)
+  checkingAgentUpdates.delete(path)
   const put = (patch: Partial<AgentUpdate>) =>
     set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], ...patch } } }))
   put({ updating: true, error: undefined })
-  const r = await window.aries.settings.updateAgent(path)
+  let r: { ok: true } | { ok: false; error: string }
+  try {
+    r = await window.aries.settings.updateAgent(path)
+  } catch (error) {
+    r = { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
   put(r.ok ? { updating: false, latest: null } : { updating: false, error: r.error })
-  if (r.ok) refreshProviders(providers)
+  if (r.ok) {
+    const shared = Object.entries(usePages.getState().diagnostics)
+      .filter(([, d]) => d !== 'loading' && d.path === path)
+      .map(([id]) => id)
+    refreshProviders([...new Set([...providers, ...shared])])
+  }
 }
 
 /** Installs an agent's CLI with its own installer, then asks the providers again. */
