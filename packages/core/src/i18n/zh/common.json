@@ -767,6 +767,8 @@
   "Show agents at the notch": "在刘海显示代理状态",
   "Show agents in the menu bar": "在菜单栏显示代理状态",
   "Aries in the menu bar: click it for the conversations that run or wait for you": "菜单栏里的 Aries 图标：点开查看运行中和等你处理的会话",
+  "Counts beside the menu bar icon": "菜单栏数字位置",
+  "Which side of the Aries icon the counts go": "运行、等待等数字显示在 Aries 图标的哪一边",
   "Hover the notch for the conversations that run or wait for you": "鼠标移到刘海上，展开运行中和等你处理的会话",
   "Subtask finished": "子对话完成",
   "This Mac has no notch: while agents run, a pill under the menu bar": "这台 Mac 没有刘海：开启后，代理运行时在菜单栏下方显示一个胶囊",
