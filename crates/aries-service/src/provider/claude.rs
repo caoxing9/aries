@@ -908,7 +908,7 @@ impl Claude {
                 } else if self.introduced.as_deref() == response["request_id"].as_str()
                     && response["response"]["commands"].is_array()
                 {
-                    (self.emit)(Event::Commands(response["response"]["commands"].clone()));
+                    (self.emit)(Event::Commands(with_skills_marked(response["response"]["commands"].clone())));
                 }
             }
             _ => {}
@@ -1461,13 +1461,33 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
             };
             let response = &event["response"];
             if event["type"] == "control_response" && response["request_id"] == "commands" {
-                return Ok(response["response"]["commands"].clone());
+                return Ok(with_skills_marked(response["response"]["commands"].clone()));
             }
         }
     };
     tokio::time::timeout(std::time::Duration::from_secs(20), asking)
         .await
         .map_err(|_| io::Error::other("Claude Code did not answer in time"))?
+}
+
+/// Claude Code's commands with its skills marked as Codex's are (`"kind":"skill"`), so a slash further in a message,
+/// where only a skill is offered, finds them: a skill is anything not built in (the user's, a project's, a plugin's), or
+/// a built-in one Claude Code describes for its menu (its bundled skills: `dataviz`, `simplify`, …). A version that
+/// does not say what is built in is left as it is.
+fn with_skills_marked(mut commands: Value) -> Value {
+    let Some(list) = commands.as_array_mut() else {
+        return commands;
+    };
+    if !list.iter().any(|c| c.get("builtin").is_some()) {
+        return commands;
+    }
+    for command in list.iter_mut() {
+        let skill = command["builtin"] != true || command.get("menuDescription").is_some();
+        if skill && command.get("kind").is_none() && let Some(map) = command.as_object_mut() {
+            map.insert("kind".into(), json!("skill"));
+        }
+    }
+    commands
 }
 
 /// Tools stripped natively via `--disallowedTools` when running Claude under
@@ -1611,6 +1631,20 @@ fn build_cli_args(start: &Start) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skills_are_marked_among_claude_commands() {
+        let marked = with_skills_marked(json!([
+            {"name":"code-film","descriptionEnding":" (user)"},
+            {"name":"dataviz","builtin":true,"menuDescription":"Chart guidance"},
+            {"name":"compact","builtin":true},
+        ]));
+        let kinds: Vec<_> = marked.as_array().unwrap().iter().map(|c| c["kind"].as_str()).collect();
+        assert_eq!(kinds, [Some("skill"), Some("skill"), None]);
+        // An older Claude Code that does not say what is built in: nothing is guessed.
+        let old = with_skills_marked(json!([{"name":"compact"}]));
+        assert_eq!(old[0].get("kind"), None);
+    }
 
     fn test_start() -> Start {
         Start {

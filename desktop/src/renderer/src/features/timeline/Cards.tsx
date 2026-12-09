@@ -44,7 +44,9 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { isZh, plural, t, tf } from '@/i18n'
 import type { Item, TodoLine } from '@aries/core/timeline'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { ImageViewer } from '../conversation/Attachments'
 import { notify } from '@/store/app'
 import { openPanel } from '@/store/layout'
 import { openPathFromConversation } from '@/features/terminal/files'
@@ -445,17 +447,58 @@ export function FileContextMenu({ path, children }: { path: string; children: Re
   )
 }
 
-/** How tall a made file's preview is on its card. */
-const PREVIEW_H = 200
+/** How large a made file shows: a page or an icon fills this box on its card; a picture fits inside it, never larger than itself. */
+const PREVIEW_W = 320
+const PREVIEW_H = 160
 
-/** One made file that shows itself: the file large over its name, kind and folder, Open and "⋯". */
+/** A made picture, bare in the conversation: the whole of it within PREVIEW_W × PREVIEW_H (never cropped, stretched or
+ *  blown up), no card and no name around it. Pressed, it shows large over everything; held over, Open and "⋯" show on
+ *  its corner, and its name in a tip. */
+function MadeImage({ path }: { path: string }) {
+  const name = nameOf(path)
+  const [shown, setShown] = useState(false)
+  return (
+    <div className="group/pic relative max-w-full">
+      <Tooltip delayDuration={500}>
+        <TooltipTrigger asChild>
+          <button type="button" aria-label={name} onClick={() => setShown(true)} className="block hover:opacity-90">
+            <img
+              src={fileUrl(path)}
+              alt=""
+              className="block h-auto w-auto rounded-lg object-contain"
+              style={{
+                maxWidth: `min(100%, ${PREVIEW_W}px)`,
+                maxHeight: PREVIEW_H,
+              }}
+            />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{name}</TooltipContent>
+      </Tooltip>
+      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg bg-background/90 p-0.5 opacity-0 shadow-sm transition-opacity group-hover/pic:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
+        <Button variant="ghost" size="sm" className="h-6 px-2 text-[12px]" onClick={() => openPath(path)}>
+          {t('Open')}
+        </Button>
+        <FileMenu path={path} />
+      </div>
+      <ImageViewer url={shown ? fileUrl(path) : null} onClose={() => setShown(false)} />
+    </div>
+  )
+}
+
+/** One made file that shows itself: a picture bare; a page or other file large on a card over its name, kind and
+ *  folder, Open and "⋯". */
 function MadePreview({ path }: { path: string }) {
   const name = nameOf(path)
-  const { word } = fileKind(name)
+  const { word, icon } = fileKind(name)
   const dir = shortDir(path)
   const ext = extOf(name)
+  if (icon === 'image') return <MadeImage path={path} />
   return (
-    <div className="overflow-hidden rounded-xl border bg-background">
+    <div
+      className="w-full overflow-hidden rounded-xl border bg-background"
+      style={{ maxWidth: `min(100%, ${PREVIEW_W}px)` }}
+    >
       <button
         type="button"
         aria-label={name}
@@ -463,9 +506,7 @@ function MadePreview({ path }: { path: string }) {
         className="relative flex w-full items-center justify-center overflow-hidden bg-secondary hover:opacity-[0.72]"
         style={{ height: PREVIEW_H }}
       >
-        {fileKind(name).icon === 'image' ? (
-          <img src={fileUrl(path)} alt="" className="size-full object-cover" />
-        ) : ext === 'html' || ext === 'htm' ? (
+        {ext === 'html' || ext === 'htm' ? (
           // The page itself, still: no scripts, nothing to press in it.
           <iframe
             title={name}
@@ -518,9 +559,27 @@ export function MadeCards({ paths }: { paths: string[] }) {
           ))}
         </div>
       )}
-      {large.slice(0, shown).map((p) => (
-        <MadePreview key={p} path={p} />
-      ))}
+      {/* Pictures side by side, wrapping; a page or other file on a card of its own. */}
+      {(() => {
+        const list = large.slice(0, shown)
+        const pics = list.filter((p) => fileKind(nameOf(p)).icon === 'image')
+        return (
+          <>
+            {pics.length > 0 && (
+              <div className="flex flex-wrap items-start gap-x-3 gap-y-4">
+                {pics.map((p) => (
+                  <MadeImage key={p} path={p} />
+                ))}
+              </div>
+            )}
+            {list
+              .filter((p) => !pics.includes(p))
+              .map((p) => (
+                <MadePreview key={p} path={p} />
+              ))}
+          </>
+        )
+      })()}
       {large.length > shown && (
         <button
           type="button"
@@ -630,7 +689,12 @@ function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
     if (!item) continue
     if (item.kind === 'reasoning') {
       written += tokensIn(item.text)
-      steps.push({ kind: 'thinking', verb: t('Thinking'), what: first(item.text), when: '' })
+      steps.push({
+        kind: 'thinking',
+        verb: t('Thinking'),
+        what: first(item.text),
+        when: '',
+      })
     } else if (item.kind === 'assistant') {
       written += tokensIn(item.text)
       const to = Date.parse(item.at ?? '')
@@ -646,7 +710,12 @@ function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
       const had = kinds.find((k) => k[0] === item.detailType)
       if (had) had[2]++
       else kinds.push([item.detailType, verb, 1])
-      steps.push({ kind: item.detailType, verb, what: targetShown(item.detailType, item.summary), when: '' })
+      steps.push({
+        kind: item.detailType,
+        verb,
+        what: targetShown(item.detailType, item.summary),
+        when: '',
+      })
     } else if (item.kind === 'error') steps.push({ kind: 'failed', verb: t('Failed'), what: '', when: '' })
   }
   const timed = steps.some((s) => s.when)
