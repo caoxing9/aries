@@ -162,8 +162,10 @@ describe('agents', () => {
   it('reads and compares versions', () => {
     expect(versionOf('2.1.321 (Claude Code)')).toBe('2.1.321')
     expect(versionOf('codex-cli 0.171.0-alpha.13.2')).toBe('0.171.0')
+    expect(versionOf('1.5.25,4542227695927296')).toBe('1.5.25')
     expect(versionOf('v1.2.3')).toBe('1.2.3')
     expect(newer('0.163.0', '0.166.0')).toBe(true)
+    expect(newer('1.5.25', '1.5.27')).toBe(true)
     expect(newer('2.1.322', '2.1.322')).toBe(false)
     expect(newer('0.10.0', '0.9.9')).toBe(false)
   })
