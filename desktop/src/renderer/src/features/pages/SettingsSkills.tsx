@@ -3,7 +3,7 @@
 // filter over one dense list, a note when some are not shared yet; each row its name, what it
 // is for, which agents have it and when it changed, its actions on hover and
 // the rest in its details. Global ones are kept in `~/.agents/skills`,
-// which Codex and the Gemini CLI read, and linked for Claude (and so Grok)
+// which Codex, the Gemini CLI and Grok read, and linked for Claude
 // and Antigravity. One kept by a single agent is shared from here: moved
 // there, linked back where needed, other versions moved aside, never deleted.
 // In its details each agent's mark turns it on or off for that agent: its
@@ -888,7 +888,7 @@ export function SkillsSection() {
         )}
       <p className="px-1 text-[12px] leading-snug text-muted-foreground">
         {t(
-          "Shared skills are kept in ~/.agents/skills, which Codex and the Gemini CLI read; Aries links them for Claude, Grok and Antigravity, in Aries and out of it. Agents have a change from their next message.",
+          "Shared skills are kept in ~/.agents/skills, which Codex, the Gemini CLI and Grok read; Aries links them for Claude and Antigravity, in Aries and out of it. Agents have a change from their next message.",
         )}
       </p>
       <SkillDetail

@@ -222,7 +222,7 @@
   "{} has it": "{} 可用",
   "{} does not have it": "{} 不可用",
   "Search skills": "搜索 skills",
-  "Shared skills are kept in ~/.agents/skills, which Codex and the Gemini CLI read; Aries links them for Claude, Grok and Antigravity, in Aries and out of it. Agents have a change from their next message.": "共享的 skills 放在 ~/.agents/skills，Codex 和 Gemini CLI 会直接读取；Aries 再为 Claude、Grok 和 Antigravity 建好链接，在 Aries 内外都能用。改动从各对话的下一条消息起生效。",
+  "Shared skills are kept in ~/.agents/skills, which Codex, the Gemini CLI and Grok read; Aries links them for Claude and Antigravity, in Aries and out of it. Agents have a change from their next message.": "共享的 skills 放在 ~/.agents/skills，Codex、Gemini CLI 和 Grok 会直接读取；Aries 再为 Claude 和 Antigravity 建好链接，在 Aries 内外都能用。改动从各对话的下一条消息起生效。",
   "Share {} with every agent?": "把 {} 共享给所有 Agent？",
   "There are versions of it that differ. Pick the one to keep; the others are moved aside, not deleted.": "它有几个内容不同的版本。选一个保留；其他版本会被移到一旁备份，不会删除。",
   "Share it": "共享",

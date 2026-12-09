@@ -3,9 +3,9 @@
 //! A skill is a folder with a `SKILL.md`, as each of the agents keeps
 //! them, each in its own place: Claude in `~/.claude/skills`, Codex in
 //! `~/.codex/skills`, and so on. One kept in `~/.agents/skills`, the place
-//! the agents share by convention, is global: Codex and the Gemini CLI read
-//! it as it is, and Aries links each one there into the places of those
-//! that do not (Claude's, which Grok reads too, and Antigravity's), where
+//! the agents share by convention, is global: Codex, the Gemini CLI and Grok
+//! read it as it is, and Aries links each one there into the places of
+//! those that do not (Claude's, which Grok reads too, and Antigravity's), where
 //! nothing of its name is, so they have it inside and outside Aries alike.
 //!
 //! Shared from where it is, a skill moves to `~/.agents/skills`, a link left
@@ -49,7 +49,7 @@ const PLACES: [Place; 7] = [
     Place {
         id: "agents",
         dir: GLOBAL,
-        read_by: &["codex", "gemini"],
+        read_by: &["codex", "gemini", "grok"],
         linked: false,
     },
     Place {
@@ -576,10 +576,13 @@ fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
             continue;
         }
         let pick = places_for(agent).iter().map(|id| place(id)).find(|p| {
+            // Grok reads it twice unharmed: it takes one of a name.
             p.read_by.iter().all(|a| have.contains(a))
-                && !chosen
-                    .iter()
-                    .any(|c| c.read_by.iter().any(|a| p.read_by.contains(a)))
+                && !chosen.iter().any(|c| {
+                    c.read_by
+                        .iter()
+                        .any(|a| *a != "grok" && p.read_by.contains(a))
+                })
         });
         let Some(pick) = pick else {
             let with = places_for(agent)
@@ -1562,8 +1565,8 @@ mod tests {
 
         // Codex's alone: out of the global place, which Gemini reads.
         turn("claude", false);
-        turn("grok", false);
-        let list = turn("gemini", false);
+        turn("gemini", false);
+        let list = turn("grok", false);
         let only = find(&list, "chronicle");
         for agent in AGENTS {
             assert_eq!(only["agents"][agent], agent == "codex", "{agent}");
