@@ -3,10 +3,11 @@
 //! A skill is a folder with a `SKILL.md`, as each of the agents keeps
 //! them, each in its own place: Claude in `~/.claude/skills`, Codex in
 //! `~/.codex/skills`, and so on. One kept in `~/.agents/skills`, the place
-//! the agents share by convention, is global: Codex, the Gemini CLI and Grok
-//! read it as it is, and Aries links each one there into the places of
-//! those that do not (Claude's, which Grok reads too, and Antigravity's), where
-//! nothing of its name is, so they have it inside and outside Aries alike.
+//! the agents share by convention, is global: Codex, the Gemini CLI, Grok and
+//! Antigravity read it as it is, and Aries links each one there into
+//! Claude's place (which Grok reads too), and Antigravity's for one before
+//! it read the global place (it takes one of a name), where nothing of its
+//! name is, so they have it inside and outside Aries alike.
 //!
 //! Shared from where it is, a skill moves to `~/.agents/skills`, a link left
 //! behind where its agents need one; its other copies, of another version or in the way of a
@@ -41,7 +42,7 @@ struct Place {
     /// The agents that read it.
     read_by: &'static [&'static str],
     /// Whether global skills are linked into it (its agents do not read
-    /// the global place), when the folder holding it is there.
+    /// the global place, or did not once), when the folder holding it is there.
     linked: bool,
 }
 
@@ -49,7 +50,7 @@ const PLACES: [Place; 7] = [
     Place {
         id: "agents",
         dir: GLOBAL,
-        read_by: &["codex", "gemini", "grok"],
+        read_by: &["codex", "gemini", "grok", "antigravity"],
         linked: false,
     },
     Place {
@@ -519,6 +520,15 @@ fn share(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String
         if same {
             continue;
         }
+        // A link to the folder just moved: made again to where it is now.
+        if copy.link && copy.real == chosen.real {
+            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            if copy.place.linked {
+                std::os::unix::fs::symlink(&target, &copy.path).map_err(|e| e.to_string())?;
+            }
+            continue;
+        }
         // Another version, or the same one again where its agent reads the
         // global place too: aside, and a link where one is wanted.
         move_aside(&copy.path, &aside, copy.place.id)?;
@@ -576,12 +586,12 @@ fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
             continue;
         }
         let pick = places_for(agent).iter().map(|id| place(id)).find(|p| {
-            // Grok reads it twice unharmed: it takes one of a name.
+            // Grok and Antigravity read it twice unharmed: they take one of a name.
             p.read_by.iter().all(|a| have.contains(a))
                 && !chosen.iter().any(|c| {
                     c.read_by
                         .iter()
-                        .any(|a| *a != "grok" && p.read_by.contains(a))
+                        .any(|a| !matches!(*a, "grok" | "antigravity") && p.read_by.contains(a))
                 })
         });
         let Some(pick) = pick else {
@@ -1550,23 +1560,35 @@ mod tests {
                 json!({"name":"chronicle","agent":agent,"on":on}),
             )
         };
-        let list = turn("antigravity", false);
+        let list = turn("claude", false);
         assert!(
-            u.join(".gemini/config/skills/chronicle")
+            u.join(".claude/skills/chronicle")
                 .symlink_metadata()
                 .is_err()
         );
-        assert_eq!(find(&list, "chronicle")["off"], json!(["antigravity"]));
+        assert_eq!(find(&list, "chronicle")["off"], json!(["claude"]));
         assert_eq!(find(&list, "chronicle")["global"], true);
-        // Not linked again.
+        // Not linked again; Grok reads the global place.
         let list = ask(u, h, "skills/list", json!({}));
-        assert_eq!(find(&list, "chronicle")["agents"]["antigravity"], false);
-        assert_eq!(find(&list, "chronicle")["agents"]["claude"], true);
+        assert!(
+            u.join(".claude/skills/chronicle")
+                .symlink_metadata()
+                .is_err()
+        );
+        assert_eq!(find(&list, "chronicle")["agents"]["claude"], false);
+        assert_eq!(find(&list, "chronicle")["agents"]["grok"], true);
+        // Gemini reads only where Antigravity does too.
+        let bad = handle_in(
+            u,
+            h,
+            &json!({"type":"skills/agents","name":"chronicle","agent":"antigravity","on":false}),
+        );
+        assert!(bad.is_err());
 
-        // Codex's alone: out of the global place, which Gemini reads.
-        turn("claude", false);
+        // Codex's alone: out of the global place, which the others read.
+        turn("grok", false);
         turn("gemini", false);
-        let list = turn("grok", false);
+        let list = turn("antigravity", false);
         let only = find(&list, "chronicle");
         for agent in AGENTS {
             assert_eq!(only["agents"][agent], agent == "codex", "{agent}");
@@ -1577,7 +1599,12 @@ mod tests {
             kept.join("SKILL.md").is_file()
                 && !kept.symlink_metadata().unwrap().file_type().is_symlink()
         );
-        for gone in [".agents/skills/chronicle", ".claude/skills/chronicle"] {
+        for gone in [
+            ".agents/skills/chronicle",
+            ".claude/skills/chronicle",
+            ".gemini/skills/chronicle",
+            ".gemini/config/skills/chronicle",
+        ] {
             assert!(u.join(gone).symlink_metadata().is_err(), "{gone}");
         }
         ask(u, h, "skills/list", json!({}));
@@ -1605,9 +1632,8 @@ mod tests {
             &json!({"type":"skills/agents","name":"chronicle","agent":"grok","on":false}),
         );
         assert!(bad.is_err());
-        // Every agent again: shared, nothing remembered.
-        turn("gemini", true);
-        let list = turn("antigravity", true);
+        // Every agent again: Gemini brings Antigravity; shared, nothing remembered.
+        let list = turn("gemini", true);
         let all = find(&list, "chronicle");
         assert_eq!(all["global"], true);
         assert!(all.get("off").is_none());
