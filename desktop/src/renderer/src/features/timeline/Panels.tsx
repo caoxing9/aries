@@ -626,7 +626,7 @@ export function ArtifactsViewer() {
       title={label}
       onClick={() => enabled && onClick()}
       className={cn(
-        'flex items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70',
+        'pointer-events-auto flex items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70',
         big ? 'size-10' : 'size-8',
         !enabled && 'opacity-30',
       )}
@@ -648,7 +648,9 @@ export function ArtifactsViewer() {
       >
         <Shown artifact={artifact} />
       </div>
-      {/* The name sits in the middle: the corner on the left is the window's traffic lights. */}
+      {/* The name sits in the middle: the corner on the left is the window's traffic lights. Only the pill and the
+          buttons take a press: the strips around them (and the arrows' full-height columns below) let it through to
+          the dark, so it closes there as anywhere else. */}
       <div className="pointer-events-none absolute inset-x-4 top-4 grid grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-3">
         <span />
         <div className="pointer-events-auto flex h-8 min-w-0 items-center gap-2 rounded-full bg-black/45 px-3">
@@ -657,7 +659,7 @@ export function ArtifactsViewer() {
             <span className="font-mono text-[11px] text-white/70">{`${at + 1} / ${list.length}`}</span>
           )}
         </div>
-        <div className="pointer-events-auto flex items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-2">
           {round(
             t('Attach to message'),
             true,
@@ -674,10 +676,10 @@ export function ArtifactsViewer() {
       </div>
       {list.length > 1 && (
         <>
-          <div className="absolute inset-y-0 left-4 flex items-center">
+          <div className="pointer-events-none absolute inset-y-0 left-4 flex items-center">
             {round(t('Previous'), at > 0, () => stepArtifact(-1), <ChevronLeft className="size-[18px]" />, true)}
           </div>
-          <div className="absolute inset-y-0 right-4 flex items-center">
+          <div className="pointer-events-none absolute inset-y-0 right-4 flex items-center">
             {round(
               t('Next file'),
               at + 1 < list.length,
