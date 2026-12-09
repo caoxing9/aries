@@ -86,7 +86,7 @@ function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker:
         >
           {activeRun ? <Spark size={11} /> : <StatusDot status={dot} />}
           <Mark provider={w.provider} size={13} />
-          <span className={cn('max-w-44 truncate', activeRun && !active && 'shimmer-text')}>{label}</span>
+          <span className={cn('max-w-44 truncate', activeRun && !active && 'light-sweep-text')}>{label}</span>
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={6} className="max-w-[240px] text-[11.5px]">

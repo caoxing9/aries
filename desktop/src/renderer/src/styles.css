@@ -228,21 +228,46 @@ html.vibrant body {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
 
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
+/* A narrow beam of light crossing the words one letter after another, then a
+   breath of dim text before the next pass (the band spends half its cycle
+   outside the text). */
+@keyframes light-sweep {
+  from {
+    background-position: 100% 0;
   }
-  100% {
-    background-position: 200% 0;
+  to {
+    background-position: 0% 0;
   }
 }
-.shimmer-text {
-  background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--foreground) 50%, var(--muted-foreground) 100%);
-  background-size: 200% 100%;
+.light-sweep-text {
+  --sweep-dim: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+  --sweep-glow: color-mix(in oklab, var(--foreground) 70%, var(--muted-foreground));
+  background: linear-gradient(
+    90deg,
+    var(--sweep-dim) 0%,
+    var(--sweep-dim) 43%,
+    var(--sweep-glow) 47.5%,
+    var(--foreground) 50%,
+    var(--sweep-glow) 52.5%,
+    var(--sweep-dim) 57%,
+    var(--sweep-dim) 100%
+  );
+  background-size: 300% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: shimmer 2.4s linear infinite;
+  animation: light-sweep 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+/* Held still, it reads as the plain muted words it stands for. */
+@media (prefers-reduced-motion: reduce) {
+  .light-sweep-text {
+    background: none;
+    color: var(--muted-foreground);
+  }
+}
+html[data-motion='reduced'] .light-sweep-text {
+  background: none;
+  color: var(--muted-foreground);
 }
 
 /* Flowing signal pulse along active parent -> child branches in the orchestration tree. */
@@ -270,7 +295,7 @@ html[data-motion='reduced'] .tree-flow-stroke {
 }
 
 /* "Reduce motion" in macOS: menus, dialogs and toasts appear at once, and
-   the shimmer and pulsing dots hold still. */
+   the light sweep and pulsing dots hold still. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

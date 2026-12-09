@@ -650,7 +650,7 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
         className="-mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
       >
         <ToolGlyph kind="thinking" />
-        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'shimmer-text')}>
+        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'light-sweep-text')}>
           {live ? t('Thinking…') : t('Thinking')}
         </span>
         <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />

@@ -281,7 +281,7 @@ function InspectorWorkerRow({
           <span
             className={cn(
               'truncate text-[13px] leading-5 font-medium',
-              activeRun ? 'shimmer-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
+              activeRun ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
             )}
           >
             {lineage?.label || conversationTitle(w)}
@@ -1040,7 +1040,7 @@ function SessionInspectorBody({
                       <span
                         className={cn(
                           'truncate text-[12.5px] font-medium',
-                          subRun ? 'shimmer-text' : 'text-foreground',
+                          subRun ? 'light-sweep-text' : 'text-foreground',
                         )}
                       >
                         {sub.title}
