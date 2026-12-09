@@ -55,15 +55,18 @@ export type IslandAsk =
   | { kind: 'new' }
   | { kind: 'answer'; agentId: string; permissionId: string; allow: boolean; actionId?: string }
 
+/** The counts' side of Aries's mark in the menu bar. */
+export type MenuBarSide = 'left' | 'right'
+
 /** Main asks the popover's page to draw Aries's mark with the counts beside it (`island/trayImage.ts`). */
 export interface TrayDraw {
   waiting: number
   running: number
   done: number
-  /** The menu bar is dark (the system's appearance, not the app's). */
-  dark: boolean
   /** The mark (its template picture at twice its size), as a data URL. */
   mark: string
+  /** Which side of the mark the counts go (Settings › Notch and menu bar). */
+  side: MenuBarSide
   /** Handed back with the picture, so a late one is let go. */
   key: number
 }

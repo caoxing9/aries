@@ -989,11 +989,11 @@ function WorkspaceEntry({
   )
 }
 
-/** A row's ⌘1–9 while ⌘ is held. */
+/** A row's ⌘1–9 while ⌘ is held, at the row's right end however long its title. */
 function NumberBadge({ n }: { n?: number }) {
   if (!n) return null
   return (
-    <span className="mr-1 flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-foreground/[0.08] px-[5px] text-[11px] font-medium text-muted-foreground">
+    <span className="mr-1 ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-foreground/[0.08] px-[5px] text-[11px] font-medium text-muted-foreground">
       ⌘{n}
     </span>
   )

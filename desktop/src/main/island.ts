@@ -16,12 +16,14 @@
 // What it shows is the app's page's to say (`island:push`, from its agents);
 // what is pressed on it goes back to that page (`island:ask`).
 
+import { execFile } from 'node:child_process'
 import { join } from 'node:path'
-import { app, BrowserWindow, type Display, ipcMain, Menu, nativeImage, screen, systemPreferences, Tray } from 'electron'
+import { app, BrowserWindow, type Display, ipcMain, Menu, nativeImage, screen, Tray } from 'electron'
 import {
   type IslandAsk,
   type IslandPlace,
   type IslandState,
+  type MenuBarSide,
   NEW_CONVERSATION,
   OPEN_ARIES,
   type TrayDraw,
@@ -91,7 +93,7 @@ let popover: BrowserWindow | null = null
 let trayMenu: Menu | null = null
 /** When the popover last went away by itself (the press on the mark that took the keyboard from it, not to reopen it). */
 let popoverHiddenAt = 0
-const POPOVER_WIDTH = 300
+const POPOVER_WIDTH = 440
 /** Where the popover's page draws: as wide as its window. */
 const POPOVER_PLACE: IslandPlace = { notch: false, notchWidth: 0, barHeight: 0, menuBar: true }
 
@@ -103,11 +105,53 @@ const POPOVER_PLACE: IslandPlace = { notch: false, notchWidth: 0, barHeight: 0, 
  */
 const NOTCHED_RATIO = 1.58
 
+/** Each screen's frame and the height its notch takes from the top (NSScreen's `safeAreaInsets.top`, 0 without one). */
+interface SafeArea {
+  x: number
+  width: number
+  height: number
+  top: number
+}
+
+/** The screens' safe areas as the system last said them; null until it has (or where it cannot be asked). */
+let safeAreas: SafeArea[] | null = null
+
+const SAFE_AREAS_SCRIPT = `ObjC.import('AppKit')
+const screens = $.NSScreen.screens
+const out = []
+for (let i = 0; i < screens.count; i++) {
+  const s = screens.objectAtIndex(i)
+  out.push({ x: s.frame.origin.x, width: s.frame.size.width, height: s.frame.size.height, top: s.safeAreaInsets.top })
+}
+JSON.stringify(out)`
+
+/** Asks the system which screens have a notch (Electron does not say); the pages told when it answers. */
+function readSafeAreas(): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('osascript', ['-l', 'JavaScript', '-e', SAFE_AREAS_SCRIPT], { timeout: 5000 }, (error, stdout) => {
+      if (!error) {
+        try {
+          const read = JSON.parse(stdout) as SafeArea[]
+          if (Array.isArray(read)) safeAreas = read
+        } catch {
+          // Unread: the guess from the screen's shape stays.
+        }
+      }
+      resolve()
+    })
+  })
+}
+
+/** The first answer, waited for (once) before a page is told whether there is a notch. */
+let safeAreasRead: Promise<void> | null = null
+
 /** A display's notch and menu bar. */
 function placeOf(display: Display): IslandPlace {
   const bar = display.workArea.y - display.bounds.y
-  const { width, height } = display.bounds
-  const notch = display.internal && bar >= 30 && width / height < NOTCHED_RATIO
+  const { x, width, height } = display.bounds
+  // The system's word where it has given it; else a guess from the screen's shape and its menu bar.
+  const said = safeAreas?.find((s) => s.x === x && s.width === width && s.height === height)
+  const notch = said ? said.top > 0 : display.internal && bar >= 30 && width / height < NOTCHED_RATIO
   // The notch is a point shorter than the work area's top says (32 and 33 on a 14" MacBook Pro, NSScreen's
   // safe area against Electron's): the island no lower than the notch.
   return { notch, notchWidth: notch ? NOTCH_WIDTH : 0, barHeight: bar > 0 ? (notch ? bar - 1 : bar) : 24 }
@@ -212,7 +256,12 @@ function openAries(): BrowserWindow {
 export function setUpIsland(): void {
   const here = process.platform === 'darwin' && !process.env.ARIES_E2E
   // Asked by every page, also where there is no island.
-  ipcMain.handle('island:hasNotch', () => here && hasNotch())
+  if (here) safeAreasRead = readSafeAreas()
+  ipcMain.handle('island:hasNotch', async () => {
+    if (!here) return false
+    await safeAreasRead
+    return hasNotch()
+  })
   if (!here) return
 
   ipcMain.on('island:ready', (event) => {
@@ -258,14 +307,21 @@ export function setUpIsland(): void {
   ipcMain.on('island:enabled', (_event, on: boolean) => setEnabled(on || DEMO))
   // The mark in the menu bar (Settings › Notch: on where there is no notch, unless turned off).
   ipcMain.on('island:menuBar', (_event, on: boolean) => setMenuBar(on))
-  // The system turned light or dark: the counts' colours follow the menu bar.
-  systemPreferences.subscribeNotification('AppleInterfaceThemeChangedNotification', () => trayStatus())
+  ipcMain.on('island:menuBarSide', (_event, side: MenuBarSide) => {
+    traySide = side === 'right' ? 'right' : 'left'
+    trayStatus()
+  })
   app.whenReady().then(() => {
     if (DEMO) setEnabled(true)
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
       screen.on(event as 'display-added', () => {
         position()
         sendNotch()
+        // Asked again (a screen came, went or changed size), and said again once answered.
+        void readSafeAreas().then(() => {
+          position()
+          sendNotch()
+        })
       })
     }
   })
@@ -295,13 +351,10 @@ function markDataUrl(): string {
   return markUrl
 }
 
-/** The menu bar is dark: the system's appearance (the app's own, Settings › Appearance, may differ). */
-function menuBarDark(): boolean {
-  return systemPreferences.getUserDefault('AppleInterfaceStyle', 'string') === 'Dark'
-}
-
 /** The last picture asked for (what it shows, and its number), so the same is not drawn twice and a late one is let go. */
 let traySeen = ''
+/** Which side of the mark its counts go. */
+let traySide: MenuBarSide = 'left'
 let trayKey = 0
 
 /**
@@ -318,14 +371,13 @@ function trayStatus(force = false): void {
   const said = words.filter(Boolean).join(' · ')
   tray.setToolTip(said ? `Aries — ${said}` : 'Aries')
 
-  const dark = menuBarDark()
-  const seen = said ? `${waiting},${running},${done},${dark}` : ''
+  const seen = said ? `${waiting},${running},${done},${traySide}` : ''
   if (seen === traySeen && !force) return
   traySeen = seen
   trayKey += 1
   if (!seen) return void tray.setImage(trayImage())
   popover ??= createPopover()
-  const ask: TrayDraw = { waiting, running, done, dark, mark: markDataUrl(), key: trayKey }
+  const ask: TrayDraw = { waiting, running, done, mark: markDataUrl(), side: traySide, key: trayKey }
   popover.webContents.send('island:trayDraw', ask)
 }
 
@@ -335,11 +387,11 @@ function createPopover(): BrowserWindow {
     height: 120,
     show: false,
     frame: false,
-    // The system's popover material under a see-through page, its corners rounded as a menu's.
-    vibrancy: 'popover',
-    visualEffectState: 'active',
+    // A see-through window: the page draws the island's black, its corners rounded, the shadow following it.
+    transparent: true,
     backgroundColor: '#00000000',
-    roundedCorners: true,
+    hasShadow: true,
+    roundedCorners: false,
     resizable: false,
     movable: false,
     minimizable: false,

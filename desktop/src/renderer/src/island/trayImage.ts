@@ -1,17 +1,20 @@
-// Aries's mark in the menu bar with what waits, runs and just ended to its left,
+// Aries's mark in the menu bar with what waits, runs and just ended to its left (or right, as chosen),
 // drawn as one picture (`src/main/island.ts` asks, the popover's page draws):
 // a hand, the working spark and a tick in the island's colours, each with its
-// count. Not a template picture (it has colour), so the mark and the counts
-// take the menu bar's own colour, black or white, as main says it is.
+// count, on a black pill as the island is black: it stands out on any menu
+// bar, light or dark, and the mark and the counts are white on it.
 
 import type { TrayDraw } from '../../../shared/island'
 
 /** Points; drawn at twice that. */
 const SCALE = 2
-const HEIGHT = 18
+/** The pill: as tall as the menu bar's marks may be, its ends round. */
+const HEIGHT = 22
+/** Room inside the pill at each end. */
+const PAD = 8
 const MARK = 18
-const ICON = 13
-const FONT_SIZE = 13
+const ICON = 15
+const FONT_SIZE = 15
 
 /** Lucide's hand and check (as the island draws them), and the spark for running, on a 24-point grid. */
 const HAND = [
@@ -27,12 +30,15 @@ const CHECK = ['M20 6 9 17l-5-5']
  */
 const SPARK = ['M12 3v18', 'M3 12h18', 'M5.64 5.64l12.72 12.72', 'M18.36 5.64 5.64 18.36']
 
-/** Tailwind's 600s on a light menu bar, its 300s on a dark one (and on a wallpaper seen through it). */
+/** Tailwind's 300s, as the island's colours read on its black. */
 const TONES = {
-  waiting: ['#d97706', '#fcd34d'],
-  running: ['#0284c7', '#7dd3fc'],
-  done: ['#059669', '#6ee7b7'],
+  waiting: '#fcd34d',
+  running: '#7dd3fc',
+  done: '#6ee7b7',
 } as const
+/** The pill's black and what is drawn on it. */
+const PILL = '#000000'
+const INK = '#ffffff'
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -41,6 +47,20 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     image.onerror = reject
     image.src = src
   })
+}
+
+/** The template mark in `ink`, at twice its size. */
+async function tinted(src: string, ink: string): Promise<HTMLCanvasElement> {
+  const mark = await loadImage(src)
+  const tint = document.createElement('canvas')
+  tint.width = MARK * SCALE
+  tint.height = MARK * SCALE
+  const t = tint.getContext('2d')!
+  t.drawImage(mark, 0, 0, tint.width, tint.height)
+  t.globalCompositeOperation = 'source-in'
+  t.fillStyle = ink
+  t.fillRect(0, 0, tint.width, tint.height)
+  return tint
 }
 
 function stroke(ctx: CanvasRenderingContext2D, paths: string[], color: string, width: number): void {
@@ -55,9 +75,8 @@ function stroke(ctx: CanvasRenderingContext2D, paths: string[], color: string, w
 
 /** The picture as a PNG data URL, at twice its size in points. */
 export async function drawTrayImage(ask: TrayDraw): Promise<string> {
-  const ink = ask.dark ? '#ffffff' : 'rgba(0, 0, 0, 0.85)'
-  const tone = (kind: keyof typeof TONES) => TONES[kind][ask.dark ? 1 : 0]
-  const font = `500 ${FONT_SIZE * SCALE}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`
+  const ink = INK
+  const font = `600 ${FONT_SIZE * SCALE}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`
   const parts = (
     [
       ['waiting', ask.waiting],
@@ -69,9 +88,11 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
   const measure = document.createElement('canvas').getContext('2d')!
   measure.font = font
   const widths = parts.map(([, n]) => measure.measureText(String(n)).width / SCALE)
-  // The counts first, the mark at the right end (as the menu bar's other marks keep their place).
-  const counts = parts.reduce((w, _, i) => w + (i ? 6 : 0) + ICON + 2 + widths[i], 0)
-  const width = Math.ceil(1 + counts + 5 + MARK)
+  // The counts first and the mark at the right end by default (as the menu bar's other marks keep their place);
+  // the mark first where the counts are put to its right.
+  const right = ask.side === 'right'
+  const counts = parts.reduce((w, _, i) => w + (i ? 8 : 0) + ICON + 3 + widths[i], 0)
+  const width = Math.ceil(PAD + counts + 6 + MARK + PAD)
 
   const canvas = document.createElement('canvas')
   canvas.width = width * SCALE
@@ -79,35 +100,28 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
   const ctx = canvas.getContext('2d')!
   ctx.scale(SCALE, SCALE)
 
-  // The mark, in the menu bar's colour.
-  const mark = await loadImage(ask.mark)
-  const tint = document.createElement('canvas')
-  tint.width = MARK * SCALE
-  tint.height = MARK * SCALE
-  const t = tint.getContext('2d')!
-  t.drawImage(mark, 0, 0, tint.width, tint.height)
-  t.globalCompositeOperation = 'source-in'
-  t.fillStyle = ink
-  t.fillRect(0, 0, tint.width, tint.height)
-  ctx.drawImage(tint, width - MARK, (HEIGHT - MARK) / 2, MARK, MARK)
+  // The black pill, its ends round.
+  ctx.fillStyle = PILL
+  ctx.beginPath()
+  ctx.roundRect(0, 0, width, HEIGHT, HEIGHT / 2)
+  ctx.fill()
 
-  let x = 1
+  // The mark, white on it.
+  const markX = right ? PAD : width - PAD - MARK
+  ctx.drawImage(await tinted(ask.mark, ink), markX, (HEIGHT - MARK) / 2, MARK, MARK)
+
+  let x = right ? PAD + MARK + 6 : PAD
   parts.forEach(([kind, n], i) => {
-    if (i) x += 6
-    const color = tone(kind)
+    if (i) x += 8
+    const color = TONES[kind]
     ctx.save()
     ctx.translate(x, (HEIGHT - ICON) / 2)
     ctx.scale(ICON / 24, ICON / 24)
-    // A faint shadow keeps the light colours apart from a bright wallpaper seen through a dark menu bar.
-    if (ask.dark) {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
-      ctx.shadowBlur = 1.5
-    }
     if (kind === 'waiting') stroke(ctx, HAND, color, 2.6)
     else if (kind === 'running') stroke(ctx, SPARK, color, 2.8)
     else stroke(ctx, CHECK, color, 3)
     ctx.restore()
-    x += ICON + 2
+    x += ICON + 3
     ctx.font = font
     ctx.fillStyle = ink
     ctx.textBaseline = 'middle'

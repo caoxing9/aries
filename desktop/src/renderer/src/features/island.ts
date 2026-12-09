@@ -70,19 +70,26 @@ if (bridge) {
 
   // The island shown where there is a notch, the mark in the menu bar where there is none, each unless turned off
   // (or once turned on elsewhere; Settings › Notch).
-  let on = islandOn()
-  let mark = menuBarOn()
-  bridge.setEnabled(on)
-  bridge.setMenuBar(mark)
+  // Neither made until the main process says whether there is a notch: the mark would otherwise show for a moment
+  // on a Mac with one.
+  let on: boolean | null = null
+  let mark: boolean | null = null
   const follow = () => {
     if (islandOn() !== on) bridge.setEnabled((on = islandOn()))
     if (menuBarOn() !== mark) bridge.setMenuBar((mark = menuBarOn()))
   }
-  useHasNotch.subscribe(follow)
-  void bridge.hasNotch().then((notch) => useHasNotch.setState({ notch }))
+  bridge.setMenuBarSide(useSettings.getState().menuBarSide)
+  let known = false
+  useHasNotch.subscribe(() => known && follow())
+  void bridge.hasNotch().then((notch) => {
+    known = true
+    useHasNotch.setState({ notch })
+    follow()
+  })
   bridge.onNotch((notch) => useHasNotch.setState({ notch }))
   useSettings.subscribe((s, prev) => {
-    if (s.notchIsland !== prev.notchIsland || s.menuBarIcon !== prev.menuBarIcon) follow()
+    if (known && (s.notchIsland !== prev.notchIsland || s.menuBarIcon !== prev.menuBarIcon)) follow()
+    if (s.menuBarSide !== prev.menuBarSide) bridge.setMenuBarSide(s.menuBarSide)
     if (s.hiddenUsage !== prev.hiddenUsage) push()
   })
 

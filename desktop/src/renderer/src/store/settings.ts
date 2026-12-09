@@ -154,6 +154,8 @@ export interface Settings {
   notchIsland: NotchIsland
   /** Aries's mark in the menu bar, pressed for the island's page: `auto`, shown where the Mac has no notch. */
   menuBarIcon: NotchIsland
+  /** Which side of that mark its counts go. */
+  menuBarSide: MenuBarSide
 }
 
 export type AlertSound = 'chiptune' | 'system' | 'none'
@@ -228,9 +230,12 @@ export const defaultSettings: Settings = {
   hiddenUsage: [],
   notchIsland: 'auto',
   menuBarIcon: 'auto',
+  menuBarSide: 'left',
 }
 
 export type NotchIsland = 'auto' | 'on' | 'off'
+/** The counts' side of Aries's mark in the menu bar (`src/shared/island.ts` has the same). */
+export type MenuBarSide = 'left' | 'right'
 
 /** The island shown: turned on, or left to itself on a Mac with a notch. */
 export function notchIslandOn(mode: NotchIsland, hasNotch: boolean): boolean {
@@ -294,6 +299,9 @@ function load(): Settings {
       !(TURN_DURATION_PLACEMENTS as readonly string[]).includes(saved.turnDuration)
     ) {
       delete saved.turnDuration
+    }
+    if (saved.menuBarSide !== undefined && saved.menuBarSide !== 'left' && saved.menuBarSide !== 'right') {
+      delete saved.menuBarSide
     }
     return { ...defaultSettings, ...saved }
   } catch {

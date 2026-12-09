@@ -959,6 +959,24 @@ function General() {
                 aria-label={t('Show agents in the menu bar')}
               />
             </SRow>
+            {menuBarOn && (
+              <SRow title={t('Counts beside the menu bar icon')} hint={t('Which side of the Aries icon the counts go')}>
+                <Select
+                  ariaLabel={t('Counts beside the menu bar icon')}
+                  label={s.menuBarSide === 'right' ? t('Right') : t('Left')}
+                  groups={[
+                    {
+                      items: (['left', 'right'] as const).map((side) => ({
+                        id: side,
+                        label: side === 'right' ? t('Right') : t('Left'),
+                        checked: s.menuBarSide === side,
+                        onSelect: () => updateSettings({ menuBarSide: side }),
+                      })),
+                    },
+                  ]}
+                />
+              </SRow>
+            )}
           </SCard>
         </SSection>
       )}

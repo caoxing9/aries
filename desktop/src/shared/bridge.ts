@@ -4,7 +4,7 @@
 
 import type { AppIconId } from '@aries/core/appIcons'
 import type { HostsBridge } from './hosts'
-import type { IslandAsk, IslandState } from './island'
+import type { IslandAsk, IslandState, MenuBarSide } from './island'
 import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
 import type { LocalModel } from './models'
@@ -241,6 +241,8 @@ export interface AriesBridge {
     setEnabled(on: boolean): void
     /** Shows Aries's mark in the menu bar (the island's popover under it), or takes it away (Settings › Notch). */
     setMenuBar(on: boolean): void
+    /** Which side of the mark in the menu bar its counts go (Settings › Notch and menu bar). */
+    setMenuBarSide(side: MenuBarSide): void
     /** A screen with a notch among this Mac's, and when that changes (a lid opened or closed): the island's default. */
     hasNotch(): Promise<boolean>
     onNotch(listener: (notch: boolean) => void): () => void
