@@ -12,6 +12,11 @@
 //! behind where its agents need one; its other copies, of another version or in the way of a
 //! link, are moved aside to `<home>/skills-backup`, never deleted; so is
 //! one removed. More come from a folder of this Mac or from git.
+//!
+//! A skill can be kept from some agents: their links taken out (and its
+//! folder moved out of the global place when an agent that reads that place
+//! is one of them), what is turned off remembered in `skills.json` so the
+//! links are not made again.
 
 use crate::host::envelope;
 use serde_json::{Value, json};
@@ -299,10 +304,11 @@ fn dangling_ours(link: &Path, global: &Path) -> bool {
     fs::read_link(link).is_ok_and(|target| target.starts_with(global) && !link.exists())
 }
 
-/// Links each global skill into `dir` where nothing of its name is, and
-/// takes away links there to global skills that are gone.
+/// Links each global skill into `dir` where nothing of its name is, but
+/// for those `kept_from` says are not for it, and takes away links there to
+/// global skills that are gone.
 #[cfg(unix)]
-pub fn link_into(user: &Path, dir: &Path) {
+pub fn link_into(user: &Path, dir: &Path, kept_from: impl Fn(&str) -> bool) {
     let global = user.join(GLOBAL);
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         if dangling_ours(&entry.path(), &global) {
@@ -317,7 +323,7 @@ pub fn link_into(user: &Path, dir: &Path) {
     }
     for skill in copies_in(user, &PLACES[0]) {
         let link = dir.join(&skill.name);
-        if link.symlink_metadata().is_ok() {
+        if kept_from(&skill.name) || link.symlink_metadata().is_ok() {
             continue;
         }
         if fs::create_dir_all(dir).is_ok() {
@@ -327,18 +333,72 @@ pub fn link_into(user: &Path, dir: &Path) {
 }
 
 #[cfg(not(unix))]
-pub fn link_into(_user: &Path, _dir: &Path) {}
+pub fn link_into(_user: &Path, _dir: &Path, _kept_from: impl Fn(&str) -> bool) {}
 
 /// Links the global skills into the places of the agents that do not read
-/// them where they are, for those of them on this Mac.
-pub fn sync(user: &Path) {
-    for place in PLACES.iter().filter(|place| place.linked) {
+/// them where they are, for those of them on this Mac, but where a skill
+/// is turned off; links Aries made elsewhere to ones gone are taken away.
+pub fn sync(user: &Path, home: &Path) {
+    let off = turned_off(home);
+    let global = user.join(GLOBAL);
+    for place in PLACES.iter().skip(1) {
         let dir = user.join(place.dir);
-        // `~/.claude`, `~/.gemini/config`: the agent is there.
-        if dir.parent().is_some_and(Path::is_dir) {
-            link_into(user, &dir);
+        if place.linked {
+            // `~/.claude`, `~/.gemini/config`: the agent is there.
+            if dir.parent().is_some_and(Path::is_dir) {
+                link_into(user, &dir, |name| kept_from(&off, name, place.read_by));
+            }
+            continue;
+        }
+        #[cfg(unix)]
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if dangling_ours(&entry.path(), &global) {
+                let _ = fs::remove_file(entry.path());
+            }
         }
     }
+}
+
+/// The agents each skill is turned off for, by name.
+fn turned_off(home: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
+    fs::read(home.join(IN_USE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|kept| serde_json::from_value(kept["off"].clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Whether skill `name` is turned off for one of `agents`.
+fn kept_from(
+    off: &std::collections::BTreeMap<String, Vec<String>>,
+    name: &str,
+    agents: &[&str],
+) -> bool {
+    off.get(name)
+        .is_some_and(|these| these.iter().any(|a| agents.contains(&a.as_str())))
+}
+
+/// Remembers the agents `name` is turned off for (none: forgotten).
+fn keep_off(home: &Path, name: &str, agents: &[String]) -> Result<(), String> {
+    let mut kept = fs::read(home.join(IN_USE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({"linking": true}));
+    if !kept["off"].is_object() {
+        kept["off"] = json!({});
+    }
+    let off = kept["off"].as_object_mut().expect("an object");
+    if agents.is_empty() {
+        if off.remove(name).is_none() {
+            return Ok(());
+        }
+    } else {
+        off.insert(name.to_owned(), json!(agents));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&kept).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    crate::state::write(home, IN_USE, &bytes).map_err(|e| e.to_string())
 }
 
 /// Written when skills are first looked at here: till then Aries leaves
@@ -352,11 +412,14 @@ pub fn for_session(home: &Path, family: &str, settings: &Value) {
     if user.as_os_str().is_empty() || !home.join(IN_USE).is_file() {
         return;
     }
-    sync(&user);
+    sync(&user, home);
     if family == "claude" {
         let config = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
         if config.is_dir() {
-            link_into(&user, &config.join("skills"));
+            let off = turned_off(home);
+            link_into(&user, &config.join("skills"), |name| {
+                kept_from(&off, name, &["claude"])
+            });
         }
     }
 }
@@ -464,12 +527,211 @@ fn share(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String
             std::os::unix::fs::symlink(&target, &copy.path).map_err(|e| e.to_string())?;
         }
     }
-    sync(user);
+    keep_off(home, name, &[])?;
+    sync(user, home);
     Ok(())
 }
 
+/// The places an agent has a skill from, the one chosen first.
+fn places_for(agent: &str) -> &'static [&'static str] {
+    match agent {
+        "codex" => &["agents", "codex"],
+        "gemini" => &["agents", "gemini"],
+        "claude" => &["claude"],
+        "grok" => &["claude", "grok"],
+        "antigravity" => &["antigravity", "gemini", "antigravity-cli"],
+        _ => &[],
+    }
+}
+
+fn place(id: &str) -> &'static Place {
+    PLACES.iter().find(|p| p.id == id).expect("a place")
+}
+
+fn label(agent: &str) -> &str {
+    match agent {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
+        "grok" => "Grok",
+        other => other,
+    }
+}
+
+/// The places a skill is to be in for every agent but those `off` to have
+/// it once: each read by none it is off for, nor by one given it already.
+fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
+    let have: Vec<&str> = AGENTS
+        .iter()
+        .copied()
+        .filter(|a| !off.iter().any(|o| o == a))
+        .collect();
+    if have.is_empty() {
+        return Err("No agent would have it: remove it instead".into());
+    }
+    let mut chosen: Vec<&'static Place> = Vec::new();
+    for agent in ["codex", "gemini", "claude", "grok", "antigravity"] {
+        if !have.contains(&agent) || chosen.iter().any(|p| p.read_by.contains(&agent)) {
+            continue;
+        }
+        let pick = places_for(agent).iter().map(|id| place(id)).find(|p| {
+            p.read_by.iter().all(|a| have.contains(a))
+                && !chosen
+                    .iter()
+                    .any(|c| c.read_by.iter().any(|a| p.read_by.contains(a)))
+        });
+        let Some(pick) = pick else {
+            let with = places_for(agent)
+                .iter()
+                .flat_map(|id| place(id).read_by.iter().copied())
+                .find(|a| *a != agent && !have.contains(a))
+                .unwrap_or("another agent");
+            return Err(format!(
+                "{} reads skills where {} does: it cannot have one {} does not",
+                label(agent),
+                label(with),
+                label(with)
+            ));
+        };
+        chosen.push(pick);
+    }
+    Ok(chosen)
+}
+
+/// Turns skill `name` on or off for `agent`: the places of the agents that
+/// have it each hold it once (its folder, or a link to it), the others none.
+/// Every agent again: it is shared ([`share`]). What is turned off is
+/// remembered, for [`sync`] to leave it so.
+fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: bool) -> Result<(), String> {
+    if !AGENTS.contains(&agent) {
+        return Err(format!("No agent {agent}"));
+    }
+    let copies: Vec<Copy> = all_copies(user)
+        .into_iter()
+        .filter(|c| c.name == name)
+        .collect();
+    if copies.is_empty() {
+        return Err(format!("{name} is not there"));
+    }
+    leave_to_magpie(user, &copies, name)?;
+    let global = copies.iter().find(|c| c.place.id == "agents");
+    let primary = global
+        .or_else(|| copies.iter().find(|c| !c.link))
+        .unwrap_or(&copies[0]);
+    // Off for: as remembered, else (one never turned off) those without it.
+    let mut off: Vec<String> = turned_off(home).remove(name).unwrap_or_else(|| {
+        if global.is_some() {
+            Vec::new()
+        } else {
+            AGENTS
+                .iter()
+                .filter(|a| !copies.iter().any(|c| c.place.read_by.contains(a)))
+                .map(|a| (*a).to_owned())
+                .collect()
+        }
+    });
+    off.retain(|a| a != agent);
+    if !on {
+        off.push(agent.to_owned());
+    }
+    // On: with those that read the same place, if it cannot be alone.
+    let mut picked = choose(&off);
+    if on {
+        for id in places_for(agent) {
+            if picked.is_ok() {
+                break;
+            }
+            let fewer: Vec<String> = off
+                .iter()
+                .filter(|a| !place(id).read_by.contains(&a.as_str()))
+                .cloned()
+                .collect();
+            if let Ok(places) = choose(&fewer) {
+                off = fewer;
+                picked = Ok(places);
+            }
+        }
+    }
+    off.sort_by_key(|a| AGENTS.iter().position(|x| x == a));
+    if off.is_empty() {
+        return share(user, home, name, &primary.path);
+    }
+    let chosen = picked?;
+    let here = |p: &Place| p.id == "agents" || user.join(p.dir).parent().is_some_and(Path::is_dir);
+    if on && !chosen.iter().any(|p| p.read_by.contains(&agent) && here(p)) {
+        return Err(format!("{} is not set up on this Mac", label(agent)));
+    }
+    let aside = backup(home);
+    // Where its folder is to be: where it is, if that is still for it.
+    let target = if primary.link {
+        primary.real.clone()
+    } else if chosen.iter().any(|p| p.id == primary.place.id) {
+        primary.path.clone()
+    } else {
+        let into = chosen
+            .iter()
+            .find(|p| here(p))
+            .ok_or("None of those agents is set up on this Mac")?;
+        let to = user.join(into.dir).join(name);
+        if to.symlink_metadata().is_ok() {
+            match copies.iter().find(|c| c.path == to) {
+                Some(c) if c.link => fs::remove_file(&to).map_err(|e| e.to_string())?,
+                _ => move_aside(&to, &aside, into.id)?,
+            }
+        }
+        fs::create_dir_all(user.join(into.dir)).map_err(|e| e.to_string())?;
+        fs::rename(&primary.path, &to).map_err(|error| {
+            format!(
+                "Moving {} to {}: {error}",
+                primary.path.display(),
+                to.display()
+            )
+        })?;
+        to
+    };
+    let target_real = target.canonicalize().map_err(|e| e.to_string())?;
+    // Copies where none is wanted go; where one is, a link to it.
+    for copy in &copies {
+        if copy.path == target || copy.path.symlink_metadata().is_err() {
+            continue;
+        }
+        let wanted = chosen.iter().any(|p| p.id == copy.place.id);
+        if wanted && copy.path.canonicalize().is_ok_and(|now| now == target_real) {
+            continue;
+        }
+        if copy.link {
+            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
+        } else {
+            move_aside(&copy.path, &aside, copy.place.id)?;
+        }
+    }
+    #[cfg(unix)]
+    for p in chosen.iter().filter(|p| here(p)) {
+        let link = user.join(p.dir).join(name);
+        if link == target || link.symlink_metadata().is_ok() {
+            continue;
+        }
+        fs::create_dir_all(user.join(p.dir)).map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(&target, &link).map_err(|e| e.to_string())?;
+    }
+    keep_off(home, name, &off)?;
+    sync(user, home);
+    Ok(())
+}
+
+/// Says, of each skill listed, the agents it is turned off for.
+pub(crate) fn mark_off(home: &Path, payload: &mut Value) {
+    let off = turned_off(home);
+    for skill in payload["skills"].as_array_mut().into_iter().flatten() {
+        if let Some(these) = skill["name"].as_str().and_then(|name| off.get(name)) {
+            skill["off"] = json!(these);
+        }
+    }
+}
+
 /// Takes every copy of `name` away: links taken out, folders moved aside.
-fn remove(user: &Path, aside: &Path, name: &str) -> Result<(), String> {
+fn remove(user: &Path, home: &Path, aside: &Path, name: &str) -> Result<(), String> {
     let copies: Vec<Copy> = all_copies(user)
         .into_iter()
         .filter(|c| c.name == name)
@@ -489,12 +751,13 @@ fn remove(user: &Path, aside: &Path, name: &str) -> Result<(), String> {
             move_aside(&copy.path, aside, copy.place.id)?;
         }
     }
-    sync(user);
+    keep_off(home, name, &[])?;
+    sync(user, home);
     Ok(())
 }
 
 /// Starts a skill in the global place: its `SKILL.md`, to be written.
-fn create(user: &Path, name: &str, about: &str) -> Result<PathBuf, String> {
+fn create(user: &Path, home: &Path, name: &str, about: &str) -> Result<PathBuf, String> {
     if !new_name(name) {
         return Err("A skill's name is lower case letters, digits and hyphens".into());
     }
@@ -516,7 +779,7 @@ fn create(user: &Path, name: &str, about: &str) -> Result<PathBuf, String> {
         ),
     )
     .map_err(|e| e.to_string())?;
-    sync(user);
+    sync(user, home);
     Ok(file)
 }
 
@@ -680,15 +943,17 @@ pub(crate) fn install(user: &Path, home: &Path, paths: &[PathBuf]) -> Result<Vec
             move_aside(&target, &aside, "agents")?;
         }
         copy_dir(from, &target).map_err(|e| format!("Copying {name}: {e}"))?;
+        keep_off(home, name, &[])?;
         added.push(name.to_owned());
     }
     let _ = fs::remove_dir_all(incoming(home));
-    sync(user);
+    sync(user, home);
     Ok(added)
 }
 
 /// `skills/…` requests: `list`; `share` (`items`, each a `name` and the
-/// `path` of the copy to make global); `remove` (`names`); `create`
+/// `path` of the copy to make global); `agents` (`name`, `agent`, `on`);
+/// `remove` (`names`); `create`
 /// (`name`, `description`); `scan` (`source`: a folder or git) and
 /// `install` (`paths` it found).
 /// Skills looked at here: from now on Aries links them for the agents.
@@ -705,6 +970,7 @@ pub async fn handle(home: &Path, request: &Value) -> Result<Value, String> {
     in_use(home)?;
     if let Some(answer) = crate::skills_market::handle(&user, home, request).await {
         let mut payload = answer?;
+        mark_off(home, &mut payload);
         payload["requestId"] = request["requestId"].clone();
         return Ok(envelope(&format!("{kind}/response"), payload));
     }
@@ -721,7 +987,7 @@ fn handle_in(user: &Path, home: &Path, request: &Value) -> Result<Value, String>
     in_use(home)?;
     let mut payload = match kind {
         "skills/list" => {
-            sync(user);
+            sync(user, home);
             listed(user)
         }
         "skills/share" => {
@@ -757,16 +1023,31 @@ fn handle_in(user: &Path, home: &Path, request: &Value) -> Result<Value, String>
                 if !usable_name(name) {
                     return Err("No such skill".into());
                 }
-                remove(user, &aside, name)?;
+                remove(user, home, &aside, name)?;
                 crate::skills_market::forget(home, &[name.to_owned()]);
             }
             let mut list = listed(user);
             list["backup"] = json!(aside);
             list
         }
+        "skills/agents" => {
+            let name = request["name"].as_str().unwrap_or_default();
+            if !usable_name(name) {
+                return Err("No such skill".into());
+            }
+            set_agent(
+                user,
+                home,
+                name,
+                request["agent"].as_str().unwrap_or_default(),
+                request["on"].as_bool().unwrap_or(true),
+            )?;
+            listed(user)
+        }
         "skills/create" => {
             let file = create(
                 user,
+                home,
                 request["name"].as_str().unwrap_or_default().trim(),
                 request["description"].as_str().unwrap_or_default(),
             )?;
@@ -795,6 +1076,7 @@ fn handle_in(user: &Path, home: &Path, request: &Value) -> Result<Value, String>
         _ => return Err(format!("Unknown request {kind}")),
     };
     crate::skills_market::annotate(home, &mut payload);
+    mark_off(home, &mut payload);
     payload["requestId"] = request["requestId"].clone();
     Ok(envelope(&format!("{kind}/response"), payload))
 }
@@ -957,7 +1239,7 @@ mod tests {
         );
         // Gone from the global place: its link goes too.
         fs::remove_dir_all(u.join(".agents/skills/apple-design")).unwrap();
-        sync(u);
+        sync(u, home.path());
         assert!(
             u.join(".claude/skills/apple-design")
                 .symlink_metadata()
@@ -1243,6 +1525,99 @@ mod tests {
             runtime
                 .block_on(scan(u, home.path(), "/nowhere/at/all"))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_skill_is_turned_off_for_an_agent_and_stays_so() {
+        let user = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (u, h) = (user.path(), home.path());
+        for agent in [".claude", ".codex", ".gemini/config"] {
+            fs::create_dir_all(u.join(agent)).unwrap();
+        }
+        skill(&u.join(".agents/skills/chronicle"), "Screen");
+        ask(u, h, "skills/list", json!({}));
+        assert!(u.join(".claude/skills/chronicle").exists());
+        let turn = |agent: &str, on: bool| {
+            ask(
+                u,
+                h,
+                "skills/agents",
+                json!({"name":"chronicle","agent":agent,"on":on}),
+            )
+        };
+        let list = turn("antigravity", false);
+        assert!(
+            u.join(".gemini/config/skills/chronicle")
+                .symlink_metadata()
+                .is_err()
+        );
+        assert_eq!(find(&list, "chronicle")["off"], json!(["antigravity"]));
+        assert_eq!(find(&list, "chronicle")["global"], true);
+        // Not linked again.
+        let list = ask(u, h, "skills/list", json!({}));
+        assert_eq!(find(&list, "chronicle")["agents"]["antigravity"], false);
+        assert_eq!(find(&list, "chronicle")["agents"]["claude"], true);
+
+        // Codex's alone: out of the global place, which Gemini reads.
+        turn("claude", false);
+        turn("grok", false);
+        let list = turn("gemini", false);
+        let only = find(&list, "chronicle");
+        for agent in AGENTS {
+            assert_eq!(only["agents"][agent], agent == "codex", "{agent}");
+        }
+        assert_eq!(only["global"], false);
+        let kept = u.join(".codex/skills/chronicle");
+        assert!(
+            kept.join("SKILL.md").is_file()
+                && !kept.symlink_metadata().unwrap().file_type().is_symlink()
+        );
+        for gone in [".agents/skills/chronicle", ".claude/skills/chronicle"] {
+            assert!(u.join(gone).symlink_metadata().is_err(), "{gone}");
+        }
+        ask(u, h, "skills/list", json!({}));
+        assert!(
+            u.join(".claude/skills/chronicle")
+                .symlink_metadata()
+                .is_err()
+        );
+
+        // Claude again: a link to Codex's.
+        let list = turn("claude", true);
+        assert_eq!(
+            fs::read_link(u.join(".claude/skills/chronicle")).unwrap(),
+            kept
+        );
+        assert_eq!(
+            find(&list, "chronicle")["agents"]["grok"],
+            true,
+            "Grok reads Claude's"
+        );
+        // Grok alone off, Claude on: they read one place.
+        let bad = handle_in(
+            u,
+            h,
+            &json!({"type":"skills/agents","name":"chronicle","agent":"grok","on":false}),
+        );
+        assert!(bad.is_err());
+        // Every agent again: shared, nothing remembered.
+        turn("gemini", true);
+        let list = turn("antigravity", true);
+        let all = find(&list, "chronicle");
+        assert_eq!(all["global"], true);
+        assert!(all.get("off").is_none());
+        assert!(u.join(".agents/skills/chronicle/SKILL.md").is_file());
+        assert!(
+            u.join(".codex/skills/chronicle")
+                .symlink_metadata()
+                .is_err()
+        );
+        assert!(u.join(".gemini/config/skills/chronicle").exists());
+        assert!(
+            fs::read_dir(h.join("skills-backup")).is_err(),
+            "nothing moved aside"
         );
     }
 
