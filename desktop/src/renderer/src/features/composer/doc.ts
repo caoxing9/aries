@@ -352,17 +352,33 @@ export function beforeCaret(state: EditorState): { before: string; head: number 
   return { before, head: sel.head }
 }
 
-export type Trigger = { kind: 'slash'; query: string } | { kind: 'mention'; query: string }
+/** `start`: the slash begins the message (a command runs only there; further in, only a skill is offered). */
+export type Trigger = { kind: 'slash'; query: string; start?: boolean } | { kind: 'mention'; query: string }
 
 /**
- * What the text before the caret asks for: a `/command` the text starts
- * with (no gap in it yet), or the `@query` the caret ends.
+ * What the text before the caret asks for: the `/command` the caret ends
+ * (at the start, after a space, or straight after Chinese text; no gap and
+ * no other slash in it yet, so a path does not count), or the `@query` it ends.
  */
 export function triggerOf(before: string): Trigger | null {
-  const gap = /[\s￼]/
-  if (before.startsWith('/') && !gap.test(before.slice(1))) return { kind: 'slash', query: before.slice(1) }
+  const gap = /[\s\uFFFC]/
   const last = before.split(gap).pop() ?? ''
-  return last.startsWith('@') ? { kind: 'mention', query: last.slice(1) } : null
+  if (last.startsWith('@')) return { kind: 'mention', query: last.slice(1) }
+  const at = last.lastIndexOf('/')
+  if (at < 0) return null
+  if (at > 0 && !/[\p{Script=Han}\u3000-\u303F\uFF00-\uFFEF]/u.test(last[at - 1])) return null
+  const query = last.slice(at + 1)
+  return before.length === last.length && at === 0 ? { kind: 'slash', query, start: true } : { kind: 'slash', query }
+}
+
+/** The command `insert` (`/name `) in place of the trigger the caret ends, `head` being the caret. */
+export function slashSpec(head: number, query: string, insert: string) {
+  const from = head - query.length - 1
+  return {
+    changes: { from, to: head, insert },
+    selection: EditorSelection.cursor(from + insert.length),
+    scrollIntoView: true,
+  }
 }
 
 /** A name short enough for a chip: a long one keeps its start and its end (the extension). */

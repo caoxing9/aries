@@ -100,8 +100,13 @@ describe('the composer document', () => {
   })
 
   it('reads what the caret asks for', () => {
-    expect(triggerOf('/comp')).toEqual({ kind: 'slash', query: 'comp' })
     expect(triggerOf('/compact now')).toBeNull()
+    expect(triggerOf('/comp')).toEqual({ kind: 'slash', query: 'comp', start: true })
+    expect(triggerOf('fix it /rev')).toEqual({ kind: 'slash', query: 'rev' })
+    expect(triggerOf('不好，/')).toEqual({ kind: 'slash', query: '' })
+    expect(triggerOf('、co')).toBeNull()
+    expect(triggerOf('see /Users/leo')).toBeNull()
+    expect(triggerOf('src/main')).toBeNull()
     expect(triggerOf('read @src/ma')).toEqual({ kind: 'mention', query: 'src/ma' })
     expect(triggerOf(`x${OBJECT}@q`)).toEqual({ kind: 'mention', query: 'q' })
     expect(triggerOf('mail me@x')).toBeNull()

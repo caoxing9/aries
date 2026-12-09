@@ -21,7 +21,7 @@ import {
 } from '@aries/core/mentions'
 import { type Model, providerFamily } from '@aries/core/model'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
-import { beforeCaret, CONVERSATION, insertMentionSpec, MODEL, replaceMentionSpec, triggerOf } from './doc'
+import { beforeCaret, CONVERSATION, insertMentionSpec, MODEL, replaceMentionSpec, slashSpec, triggerOf } from './doc'
 import { Mark } from './marks'
 import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
 
@@ -156,7 +156,8 @@ export function useSuggestions(
 ) {
   const caret = state ? beforeCaret(state) : null
   const trigger = caret ? triggerOf(caret.before) : null
-  const triggerId = trigger ? `${trigger.kind}:${trigger.query}` : null
+  const triggerStart = trigger?.kind === 'slash' && !!trigger.start
+  const triggerId = trigger ? `${trigger.kind}:${triggerStart ? '^' : ''}${trigger.query}` : null
   const [selected, setSelected] = useState(0)
   const [drilledProviderId, setDrilledProviderId] = useState<string | null>(null)
   const [subSelected, setSubSelected] = useState(0)
@@ -219,11 +220,13 @@ export function useSuggestions(
     if (triggerKind === 'slash') {
       const live = !!ctx.agentId
       if (!Array.isArray(commands) && !live) return []
+      // Further in than the start, only what works there: a skill, not a command.
+      const list = Array.isArray(commands) ? commands : []
       return slashRows(
-        Array.isArray(commands) ? commands : [],
+        triggerStart ? list : list.filter((c) => c.skill),
         triggerQuery,
         ctx.provider ? providerFamily(ctx.provider, providers) : undefined,
-        live,
+        live && triggerStart,
       )
     }
     const q = triggerQuery.toLowerCase()
@@ -280,7 +283,7 @@ export function useSuggestions(
     }
     // One row per thing: a path listed twice is shown once.
     return uniqueBy(out, (r) => r.id)
-  }, [triggerKind, triggerQuery, commands, files, agents, providers, workspaces, ctx.agentId, ctx.cwd, ctx.provider])
+  }, [triggerKind, triggerQuery, triggerStart, commands, files, agents, providers, workspaces, ctx.agentId, ctx.cwd, ctx.provider])
 
   const chipProvider = chipSwitch ? providers.find((p) => p.id === chipSwitch.providerId) : undefined
   const chipModels = useMemo(() => (chipProvider ? orderedModelsOf(chipProvider) : []), [chipProvider])
@@ -328,11 +331,8 @@ export function useSuggestions(
       apply((s: EditorState) => {
         const at = beforeCaret(s)
         const tr = at ? triggerOf(at.before) : null
-        if (!at || !tr) return {}
-        return {
-          changes: { from: 0, to: at.head, insert },
-          selection: { anchor: insert.length },
-        }
+        if (!at || tr?.kind !== 'slash') return {}
+        return slashSpec(at.head, tr.query, insert)
       })
       return
     }
