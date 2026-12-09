@@ -6,8 +6,10 @@
 // at once; or a 1Password Environment is opened, its secrets all ticked.
 // To pick, one field is chosen for the form that opened it. An `op` too
 // old for Environments, or none, is updated or installed from here.
+// Importing through the app, it advises 1Password's own way for agents:
+// their secrets in a vault of their own, read by a service account.
 
-import { ArrowLeft, ChevronRight, KeyRound, Layers } from 'lucide-react'
+import { ArrowLeft, ChevronRight, KeyRound, Layers, ShieldCheck, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, ErrorLine, Modal, SearchField, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
@@ -73,12 +75,16 @@ const SHOWN = 200
 
 const WAITING = 'Waiting for 1Password… unlock it if it asks'
 
+/** Where the advice to use a service account is remembered as put away. */
+const ADVICE_PUT_AWAY = 'aries.1password.serviceAccountAdvice'
+
 export function OnePasswordPicker({
   open,
   onOpenChange,
   mode,
   taken,
   onPicked,
+  onUseServiceAccount,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -87,6 +93,8 @@ export function OnePasswordPicker({
   /** Names already set: an import over one replaces it. */
   taken: string[]
   onPicked?: (picked: Picked) => void
+  /** The advice taken: the picker closes, and Settings opens the service account's form. */
+  onUseServiceAccount?: () => void
 }) {
   const [step, setStep] = useState<Step | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -105,6 +113,9 @@ export function OnePasswordPicker({
   const [source, setSource] = useState<Source>('items')
   const [status, setStatus] = useState<OpStatus | null>(null)
   const [environments, setEnvironments] = useState<OpEnvironment[] | null>(null)
+  /** Read with a service account: no accounts, only the vaults it was given. */
+  const [serviceAccount, setServiceAccount] = useState(false)
+  const [advicePutAway, setAdvicePutAway] = useState(() => localStorage.getItem(ADVICE_PUT_AWAY) === '1')
 
   const run = async <T,>(label: string, work: () => Promise<T>, retry: () => void): Promise<T | undefined> => {
     setBusy(label)
@@ -156,6 +167,7 @@ export function OnePasswordPicker({
       async () => {
         const p = await client.request('env/op/accounts', { details: true }, 60_000)
         const list = (p.accounts as unknown as OpAccount[]) ?? []
+        setServiceAccount(p.serviceAccount === true)
         setAccounts(list)
         const selected = list.find((a) => a.id === p.selected) ?? (list.length === 1 ? list[0] : null)
         setAccount(selected)
@@ -347,6 +359,47 @@ export function OnePasswordPicker({
     </>
   )
 
+  // Read through the app: 1Password's way for agents advised, until put away.
+  const advice =
+    mode === 'import' && !serviceAccount && !advicePutAway && onUseServiceAccount ? (
+      <div className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5">
+        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <span className="text-[12.5px] font-medium">
+            {t('Recommended: a vault for agents, read by a service account')}
+          </span>
+          <span className="text-[12px] leading-relaxed text-muted-foreground">
+            {t(
+              'Move the secrets agents use into a vault of their own and connect a service account to it. Agents then read without unlock prompts, from your phone and automations too, and see nothing else; revoking it takes one click in 1Password.',
+            )}
+          </span>
+          <span>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => {
+                onOpenChange(false)
+                onUseServiceAccount()
+              }}
+            >
+              {t('Set up a service account')}
+            </Button>
+          </span>
+        </div>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={t('Not now')}
+          onClick={() => {
+            localStorage.setItem(ADVICE_PUT_AWAY, '1')
+            setAdvicePutAway(true)
+          }}
+        >
+          <X />
+        </Button>
+      </div>
+    ) : null
+
   const sourceSeg =
     mode === 'import' ? (
       <Seg<Source>
@@ -430,9 +483,13 @@ export function OnePasswordPicker({
       <div className="flex flex-col gap-3 pb-3">
         <ErrorLine message={error.message} onRetry={error.retry} />
         <p className="text-[12px] leading-relaxed text-muted-foreground">
-          {t(
-            'Aries reads 1Password through its CLI (op) and the 1Password app: turn on “Integrate with 1Password CLI” in 1Password › Settings › Developer, and unlock 1Password if it asks.',
-          )}
+          {serviceAccount
+            ? t(
+                'Aries reads 1Password with the service account set in Settings › Environment: it reads only the vaults it was given there.',
+              )
+            : t(
+                'Aries reads 1Password through its CLI (op) and the 1Password app: turn on “Integrate with 1Password CLI” in 1Password › Settings › Developer, and unlock 1Password if it asks.',
+              )}
         </p>
       </div>
     )
@@ -467,6 +524,7 @@ export function OnePasswordPicker({
   } else if (step?.at === 'items') {
     body = (
       <div className="flex flex-col gap-2 pb-3">
+        {advice}
         {accountLine}
         {sourceSeg}
         <SearchField value={query} onChange={setQuery} placeholder={t('Search by name, vault or tag')} autoFocus />

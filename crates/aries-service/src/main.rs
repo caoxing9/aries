@@ -297,7 +297,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     let home = shared.borrow().home.clone();
                                     let reply = match vars::handle(home, &request).await {
                                         Ok(reply) => {
-                                            if matches!(request["type"].as_str(), Some("env/set" | "env/import" | "env/agents/import" | "env/remove" | "env/settings")) {
+                                            if matches!(request["type"].as_str(), Some("env/set" | "env/import" | "env/agents/import" | "env/remove" | "env/settings" | "env/op/service-account")) {
                                                 shared.borrow_mut().restart_idle_sessions();
                                             }
                                             reply
