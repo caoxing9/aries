@@ -59,6 +59,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-universal
+      - name: Restore sherpa-onnx-sys build when prebuilt libs were pruned
+        run: |
+          if [ -d target ] && [ ! -d target/sherpa-onnx-prebuilt ]; then
+            find target -maxdepth 4 \( -name 'sherpa-onnx-sys-*' -o -name 'libsherpa_onnx_sys-*' \) -prune -exec rm -rf {} +
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
