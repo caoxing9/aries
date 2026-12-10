@@ -14,9 +14,14 @@
   <a href="README.md">English</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD_Mac_%E7%89%88-000000?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版"></a>
+  <a href="https://testflight.apple.com/join/tBunR8gu"><img src="https://img.shields.io/badge/iPhone_%E5%85%AC%E6%B5%8B%EF%BC%88TestFlight%EF%BC%89-0D96F6?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone 公测（TestFlight）"></a>
+</p>
+
 ---
 
-<img src="docs/screenshots/conversation-dark.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff">
+<img src="docs/screenshots/conversation-dark.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff；前面是 iPhone 上的同一个对话">
 
 Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini CLI、Antigravity 和 Grok Build。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
@@ -43,6 +48,10 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 宿主服务的支持范围见[服务指南](docs/native-service.md)，Mac 应用的功能见 [`desktop/README.md`](desktop/README.md)。
 
 ### 截图
+
+**手机上。** iPhone 版（[TestFlight](https://testflight.apple.com/join/tBunR8gu) 公测中）扫码或在同一个 Wi-Fi 下直接和 Mac 配对：所有对话、改动和审批，走到哪儿都能处理。
+
+<img src="docs/screenshots/nearby-dark.webp" alt="添加主机：同一网络里找到四台 Mac，其中一台已配对；旁边是通过局域网连着这台 Mac 的 iPhone">
 
 **刘海灵动岛，还有手机。** 智能体的进展就在屏幕顶部：在这里直接批准，或点开对话。iPhone 上也会收到同一条审批。
 
