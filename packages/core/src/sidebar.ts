@@ -12,6 +12,82 @@ export const CONVERSATIONS_SHOWN = 8
 /** What a row says of its conversation. */
 export type RowStatus = 'idle' | 'running' | 'needs-you' | 'done' | 'failed'
 
+interface SidebarIndex {
+  all: Agent[]
+  hiddenDefault: Set<string>
+  byWorkspaceAll: Map<string, Agent[]>
+  byWorkspaceDefault: Map<string, Agent[]>
+  supervisedByParent: Map<string, Agent[]>
+  firstCreatedByWorkspace: Map<string, string>
+  rowStatusCache: Map<string, RowStatus>
+}
+
+const sidebarIndexCache = new WeakMap<Record<string, Agent>, SidebarIndex>()
+
+function getSidebarIndex(agents: Record<string, Agent>): SidebarIndex {
+  let idx = sidebarIndexCache.get(agents)
+  if (idx) return idx
+  const all = Object.values(agents)
+  const hiddenDefault = hiddenRuns(all)
+  const byWorkspaceAll = new Map<string, Agent[]>()
+  const byWorkspaceDefault = new Map<string, Agent[]>()
+  const supervisedByParent = new Map<string, Agent[]>()
+  const firstCreatedByWorkspace = new Map<string, string>()
+
+  for (const a of all) {
+    if (a.workspaceId && !a.parentId && a.createdAt) {
+      const prev = firstCreatedByWorkspace.get(a.workspaceId)
+      if (!prev || a.createdAt < prev) firstCreatedByWorkspace.set(a.workspaceId, a.createdAt)
+    }
+    if (a.archived) continue
+    if (isSupervisedWorker(a)) {
+      const pid = a.parentId
+      if (pid) {
+        let kids = supervisedByParent.get(pid)
+        if (!kids) {
+          kids = []
+          supervisedByParent.set(pid, kids)
+        }
+        kids.push(a)
+      }
+      continue
+    }
+    if (a.workspaceId) {
+      let wsAll = byWorkspaceAll.get(a.workspaceId)
+      if (!wsAll) {
+        wsAll = []
+        byWorkspaceAll.set(a.workspaceId, wsAll)
+      }
+      wsAll.push(a)
+      if (!a.scheduled || !hiddenDefault.has(a.workspaceId)) {
+        let wsDef = byWorkspaceDefault.get(a.workspaceId)
+        if (!wsDef) {
+          wsDef = []
+          byWorkspaceDefault.set(a.workspaceId, wsDef)
+        }
+        wsDef.push(a)
+      }
+    }
+  }
+  for (const list of byWorkspaceAll.values()) {
+    if (list.length > 1) list.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+  for (const list of byWorkspaceDefault.values()) {
+    if (list.length > 1) list.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+  idx = {
+    all,
+    hiddenDefault,
+    byWorkspaceAll,
+    byWorkspaceDefault,
+    supervisedByParent,
+    firstCreatedByWorkspace,
+    rowStatusCache: new Map(),
+  }
+  sidebarIndexCache.set(agents, idx)
+  return idx
+}
+
 /**
  * What a conversation asks of the user, as the sidebar marks it: an approval
  * or a question (needs you), a failure not yet seen, its work, a finished
@@ -25,14 +101,30 @@ export function rowStatus(a: Agent, agents?: Record<string, Agent>): RowStatus {
   else if (a.status === 'running' || a.status === 'initializing') own = 'running'
   else own = unseen ? 'done' : 'idle'
   if (!agents) return own
-  const marks: RowStatus[] = [own]
-  for (const child of Object.values(agents)) {
-    if (child.archived || !isSupervisedWorker(child) || child.parentId !== a.id) continue
-    if (child.pending.length) marks.push('needs-you')
-    else if (child.status === 'running' || child.status === 'initializing') marks.push('running')
-    else if (child.requiresAttention && child.status === 'error') marks.push('failed')
+  const idx = getSidebarIndex(agents)
+  const hit = idx.rowStatusCache.get(a.id)
+  if (hit !== undefined && agents[a.id] === a) return hit
+  let best = own
+  const direct = idx.supervisedByParent.get(a.id)
+  if (direct) {
+    // Recursively roll up active/waiting status from all supervised descendants (cycle-safe).
+    const visited = new Set<string>([a.id])
+    const stack = direct.slice()
+    while (stack.length > 0 && best !== 'needs-you') {
+      const child = stack.pop()!
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      let mark: RowStatus = 'idle'
+      if (child.pending.length) mark = 'needs-you'
+      else if (child.status === 'running' || child.status === 'initializing') mark = 'running'
+      else if (child.requiresAttention && child.status === 'error') mark = 'failed'
+      if (RANK[mark] > RANK[best]) best = mark
+      const grandkids = idx.supervisedByParent.get(child.id)
+      if (grandkids) for (const gk of grandkids) stack.push(gk)
+    }
   }
-  return mostUrgent(marks)
+  if (agents[a.id] === a) idx.rowStatusCache.set(a.id, best)
+  return best
 }
 
 const RANK: Record<RowStatus, number> = { 'needs-you': 4, failed: 3, running: 2, done: 1, idle: 0 }
@@ -109,27 +201,30 @@ export interface Lists {
   sort?: SidebarSort
 }
 
-/** When a workspace began: its first conversation (its own, not a sub-agent's), else its activity. */
-function workspaceCreatedAt(w: Workspace, agents: Agent[]): string {
-  let first = ''
-  for (const a of agents) {
-    if (a.workspaceId === w.id && !a.parentId && a.createdAt && (!first || a.createdAt < first)) first = a.createdAt
-  }
-  return first || w.activityAt
-}
-
 /** The sidebar's groups: the pinned (when there are any), then each project with its own. */
 export function groups({ projects, workspaces, agents, order, open, sort = 'updated' }: Lists): Group[] {
-  const allAgents = Object.values(agents)
-  const hidden = hiddenRuns(allAgents, open)
+  const idx = getSidebarIndex(agents)
+  const allAgents = idx.all
+  const hidden = open && idx.hiddenDefault.has(open) ? hiddenRuns(allAgents, open) : idx.hiddenDefault
   const shown = Object.values(workspaces).filter((w) => !w.archiving && !hidden.has(w.id))
   // By creation a workspace keeps its place: activity does not move it, nor its project.
-  const created = new Map(sort === 'created' ? shown.map((w) => [w.id, workspaceCreatedAt(w, allAgents)]) : [])
-  const stamp = (w: Workspace) => created.get(w.id) ?? w.activityAt
+  const stamp =
+    sort === 'created'
+      ? (w: Workspace) => idx.firstCreatedByWorkspace.get(w.id) ?? w.activityAt
+      : (w: Workspace) => w.activityAt
   const newest = (a: Workspace, b: Workspace) => stamp(b).localeCompare(stamp(a))
+
   const list: Project[] = Object.values(projects)
+  const seenProjects = new Set(list.map((p) => p.id))
+  const byProject = new Map<string, Workspace[]>()
+  const latestByProject = new Map<string, string>()
+  const ids = new Set<string>()
+  const pinned: Workspace[] = []
+
   for (const w of shown) {
-    if (!list.some((p) => p.id === w.projectId)) {
+    ids.add(w.id)
+    if (!seenProjects.has(w.projectId)) {
+      seenProjects.add(w.projectId)
       list.push({
         id: w.projectId,
         name: w.projectName || folderName(w.projectRoot),
@@ -137,38 +232,52 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
         kind: '',
       })
     }
+    const s = stamp(w)
+    const prev = latestByProject.get(w.projectId)
+    if (prev === undefined || s > prev) latestByProject.set(w.projectId, s)
+    if (w.pinned) {
+      pinned.push(w)
+    } else {
+      let arr = byProject.get(w.projectId)
+      if (!arr) {
+        arr = []
+        byProject.set(w.projectId, arr)
+      }
+      arr.push(w)
+    }
   }
-  const latest = (p: Project) =>
-    shown.filter((w) => w.projectId === p.id).reduce((max, w) => (stamp(w) > max ? stamp(w) : max), '')
-  list.sort((a, b) => latest(b).localeCompare(latest(a)) || a.name.localeCompare(b.name))
-  // The user's order, from dragging: projects it does not have yet come first, then the ordered ones.
-  const place = (p: Project) => {
-    const i = order.indexOf(p.id)
-    return i < 0 ? -1 : i
+
+  const orderRank = new Map<string, number>()
+  for (let i = 0; i < order.length; i++) {
+    if (!orderRank.has(order[i])) orderRank.set(order[i], i)
   }
-  list.sort((a, b) => place(a) - place(b))
+  const place = (p: Project) => orderRank.get(p.id) ?? -1
+  list.sort(
+    (a, b) =>
+      place(a) - place(b) ||
+      (latestByProject.get(b.id) ?? '').localeCompare(latestByProject.get(a.id) ?? '') ||
+      a.name.localeCompare(b.name),
+  )
 
   const out: Group[] = []
-  const ids = new Set(shown.map((w) => w.id))
-  const pinned = shown.filter((w) => w.pinned).sort(newest)
+  pinned.sort(newest)
   const conversations = allAgents
     .filter((a) => a.pinned && listed(a, hidden) && !!a.workspaceId && ids.has(a.workspaceId))
     .sort(newestFirst(sort))
   if (pinned.length || conversations.length) out.push({ workspaces: pinned, conversations })
   for (const project of list) {
-    const ws = shown.filter((w) => w.projectId === project.id && !w.pinned).sort(newest)
+    const ws = byProject.get(project.id) ?? []
+    if (ws.length > 1) ws.sort(newest)
     out.push({ project, workspaces: ws, conversations: [] })
   }
   return out
 }
 
 /** A workspace's conversations as the list shows them, newest first. */
-export function workspaceConversations(agents: Record<string, Agent>, workspaceId: string): Agent[] {
-  const all = Object.values(agents)
-  const hidden = hiddenRuns(all)
-  return all
-    .filter((a) => a.workspaceId === workspaceId && listed(a, hidden))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+export function workspaceConversations(agents: Record<string, Agent>, workspaceId: string, open?: string): Agent[] {
+  const idx = getSidebarIndex(agents)
+  const list = open === workspaceId ? idx.byWorkspaceAll.get(workspaceId) : idx.byWorkspaceDefault.get(workspaceId)
+  return list ? list.slice() : []
 }
 
 /** How a workspace shows in its project: its conversations each a row, its own row, or nothing. */
@@ -186,7 +295,8 @@ export function workspaceEntry(
   sort: SidebarSort = 'updated',
 ): Entry {
   // Its rows follow the Sort by choice, as the projects and workspaces around them do.
-  const conversations = workspaceConversations(agents, w.id).sort(newestFirst(sort))
+  const conversations = workspaceConversations(agents, w.id, open)
+  if (sort !== 'created' && conversations.length > 1) conversations.sort(newestFirst(sort))
   // Those pinned on their own are under "Pinned"; a workspace whose conversations all are shows no row.
   if (conversations.length && conversations.every((a) => a.pinned)) return { kind: 'none' }
   const unpinned = conversations.filter((a) => !a.pinned)
@@ -343,7 +453,14 @@ export function conversationGroups(
     .sort(newestFirst(organize.sort))
   if (organize.mode === 'list') return [{ key: 'recents', title: 'Recents', agents: rest }]
   const byAgent = new Map<string, Agent[]>()
-  for (const a of rest) byAgent.set(a.provider, [...(byAgent.get(a.provider) ?? []), a])
+  for (const a of rest) {
+    let arr = byAgent.get(a.provider)
+    if (!arr) {
+      arr = []
+      byAgent.set(a.provider, arr)
+    }
+    arr.push(a)
+  }
   return [...byAgent.entries()]
     .map(([id, agents]) => ({ key: `agent:${id}`, title: providerLabel(id), agents }))
     .sort((a, b) => sortStamp(b.agents[0], organize.sort).localeCompare(sortStamp(a.agents[0], organize.sort)))

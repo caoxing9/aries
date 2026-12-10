@@ -28,12 +28,13 @@ export function alertsBetween(before: Record<string, Agent>, after: Record<strin
   const alerts: Alert[] = []
   for (const agent of Object.values(after)) {
     const was = before[agent.id]
-    if (!was || was === agent || agent.parentId || agent.archived) continue
+    if (!was || was === agent || agent.archived) continue
     const asked = new Set(was.pending.map((p) => p.id))
     const permission = agent.pending.find((p) => !asked.has(p.id))
     if (permission) {
+      // Workers waiting on user approval/questions ALWAYS alert even when supervised.
       alerts.push({ kind: 'needs-you', agent, permission })
-    } else if (working(was.status) && !working(agent.status) && !agent.pending.length) {
+    } else if (!isSupervisedWorker(agent) && working(was.status) && !working(agent.status) && !agent.pending.length) {
       if (agent.status === 'error') alerts.push({ kind: 'failed', agent })
       else if (agent.status === 'idle') alerts.push({ kind: 'finished', agent })
     }

@@ -800,7 +800,7 @@ export function agentOf(v: unknown): Agent | null {
     archived: isSet(v, 'archivedAt'),
     pinned: str(labels, 'aries.pinned') === '1',
     named: str(labels, 'aries.named') === '1',
-    scheduled: isSet(labels, 'paseo.schedule-id'),
+    scheduled: isSet(labels, 'aries.schedule-id') || isSet(labels, 'paseo.schedule-id'),
     pending: arr(v, 'pendingPermissions')
       .map(permissionOf)
       .filter((p): p is Permission => !!p),
@@ -1014,21 +1014,62 @@ export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): 
 /** True when `a` is a supervised child worker rolled up under its parent instead of cluttering the sidebar. */
 export const isSupervisedWorker = (a: Agent): boolean => !!a.parentId && a.lineage?.visibility !== 'promoted'
 
+const childrenByParentCache = new WeakMap<
+  Record<string, Agent>,
+  { byParent: Map<string, Agent[]>; results: Map<string, Agent[]> }
+>()
+
+function parentChildIndex(agents: Record<string, Agent>) {
+  let cached = childrenByParentCache.get(agents)
+  if (!cached) {
+    const byParent = new Map<string, Agent[]>()
+    for (const id in agents) {
+      const a = agents[id]
+      if (a.archived || a.lineage?.role === 'handoff') continue
+      const p1 = a.parentId
+      const p2 = a.lineage?.parentAgentId
+      if (p1) {
+        let list = byParent.get(p1)
+        if (!list) {
+          list = []
+          byParent.set(p1, list)
+        }
+        list.push(a)
+      }
+      if (p2 && p2 !== p1) {
+        let list = byParent.get(p2)
+        if (!list) {
+          list = []
+          byParent.set(p2, list)
+        }
+        list.push(a)
+      }
+    }
+    cached = { byParent, results: new Map() }
+    childrenByParentCache.set(agents, cached)
+  }
+  return cached
+}
+
 /**
  * Active (non-archived) supervised worker subtree under `parentId`, oldest first.
  * Traverses recursively through nested supervised workers (`root -> worker -> grandchild`)
  * with cycle protection while stopping recursion at promoted standalone conversations.
  */
 export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: string): Agent[] {
-  const all = Object.values(agents)
+  const index = parentChildIndex(agents)
+  const hit = index.results.get(parentId)
+  if (hit) return hit
   const out: Agent[] = []
   const visited = new Set<string>([parentId])
   const queue: string[] = [parentId]
-  while (queue.length > 0) {
-    const cur = queue.shift()!
-    for (const a of all) {
-      if (a.archived || visited.has(a.id) || a.lineage?.role === 'handoff') continue
-      if (a.parentId !== cur && a.lineage?.parentAgentId !== cur) continue
+  let head = 0
+  while (head < queue.length) {
+    const cur = queue[head++]
+    const kids = index.byParent.get(cur)
+    if (!kids) continue
+    for (const a of kids) {
+      if (visited.has(a.id)) continue
       // Only include promoted children directly attached to the queried `parentId`;
       // never descend into promoted standalone threads' subtrees.
       if (cur !== parentId && !isSupervisedWorker(a)) continue
@@ -1037,7 +1078,9 @@ export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: str
       if (isSupervisedWorker(a)) queue.push(a.id)
     }
   }
-  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  if (out.length > 1) out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  index.results.set(parentId, out)
+  return out
 }
 
 /**

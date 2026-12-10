@@ -44,7 +44,15 @@ export class ChipMark extends RangeValue {
   startSide = 1
   endSide = -1
   eq(other: RangeValue): boolean {
-    return other instanceof ChipMark && JSON.stringify(other.data) === JSON.stringify(this.data)
+    if (!(other instanceof ChipMark)) return false
+    const a = this.data
+    const b = other.data
+    if (a.kind !== b.kind) return false
+    if (a.kind === 'mention' && b.kind === 'mention') return a.path === b.path && a.dir === b.dir
+    if (a.kind === 'attachment' && b.kind === 'attachment') {
+      return a.id === b.id && a.type === b.type && a.name === b.name && a.mime === b.mime
+    }
+    return false
   }
 }
 
@@ -187,36 +195,35 @@ export const isImageName = (name: string): boolean =>
 /** A sent message's text and the attachments named in it (`[image.png]`), in order. */
 export function segments(text: string): Segment[] {
   const out: Segment[] = []
-  let rest = text
-  let plain = ''
-  for (let open = rest.indexOf('['); open >= 0; open = rest.indexOf('[')) {
-    const after = rest.slice(open + 1)
-    const close = after.indexOf(']')
-    const name = close >= 0 ? after.slice(0, close) : null
-    const ext = name?.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : ''
+  let plainStart = 0
+  let pos = 0
+  while (pos < text.length) {
+    const open = text.indexOf('[', pos)
+    if (open < 0) break
+    const close = text.indexOf(']', open + 1)
+    if (close < 0) break
+    const name = text.slice(open + 1, close)
+    const dot = name.lastIndexOf('.')
+    const ext = dot >= 0 ? name.slice(dot + 1) : ''
     const ok =
-      name !== null &&
-      (terminalImage(name) ||
-        (name.length > 0 &&
-          name.length <= 160 &&
-          !/[[\n]/.test(name) &&
-          name.trim() === name &&
-          ext.length >= 1 &&
-          ext.length <= 8 &&
-          /^[A-Za-z0-9]+$/.test(ext)))
-    if (ok && name !== null) {
-      plain += rest.slice(0, open)
-      if (plain) out.push({ text: plain })
-      plain = ''
+      terminalImage(name) ||
+      (name.length > 0 &&
+        name.length <= 160 &&
+        !/[[\n]/.test(name) &&
+        name.trim() === name &&
+        ext.length >= 1 &&
+        ext.length <= 8 &&
+        /^[A-Za-z0-9]+$/.test(ext))
+    if (ok) {
+      if (open > plainStart) out.push({ text: text.slice(plainStart, open) })
       out.push({ chip: name })
-      rest = after.slice(name.length + 1)
+      plainStart = close + 1
+      pos = close + 1
     } else {
-      plain += rest.slice(0, open + 1)
-      rest = after
+      pos = open + 1
     }
   }
-  plain += rest
-  if (plain) out.push({ text: plain })
+  if (plainStart < text.length) out.push({ text: text.slice(plainStart) })
   return out
 }
 

@@ -142,10 +142,10 @@ fn parse_orchestration_policy(val: Option<&Value>) -> AutomationOrchPolicy {
         policy.allow_orchestration = allow;
     }
     if let Some(d) = obj.get("maxDepth").and_then(Value::as_u64) {
-        policy.max_depth = (d as u8).min(crate::orchestration::MAX_DEPTH);
+        policy.max_depth = d.min(crate::orchestration::MAX_DEPTH as u64) as u8;
     }
     if let Some(n) = obj.get("maxWorkers").and_then(Value::as_u64) {
-        policy.max_workers = (n as usize).min(64);
+        policy.max_workers = n.min(64) as usize;
     }
     if let Some(secs) = obj.get("workerTimeoutSecs").and_then(Value::as_u64) {
         policy.worker_timeout_secs = Some(secs);
@@ -317,6 +317,10 @@ pub(crate) fn enforce_run_timeouts(shared: &Shared) {
         let now_utc = Utc::now();
         let mut out = Vec::new();
         for (schedule_id, runs) in &host.state.runs {
+            // Fast-path: skip disk-reading plugin manifests when no run is active.
+            if !runs.iter().any(|run| run["status"] == "running") {
+                continue;
+            }
             let Some(schedule) = host.state.schedules.get(schedule_id) else {
                 continue;
             };
@@ -936,20 +940,21 @@ pub(crate) fn brought(host: &Host, agent: &Value) -> Vec<String> {
 }
 
 pub(crate) fn next(cadence: &Value, after: DateTime<Utc>) -> Result<String, String> {
-    // To the second: a time on the minute is that minute, not a
-    // fraction of a second into it.
-    let after = DateTime::from_timestamp(after.timestamp(), 0).unwrap_or(after);
+    // To the second for whole-second cadences: a time on the minute is that minute,
+    // not a fraction of a second into it; sub-second intervals stay strictly monotonic.
+    let whole_sec = DateTime::from_timestamp(after.timestamp(), 0).unwrap_or(after);
     let when = match cadence["type"].as_str() {
         Some("every") => {
             let milliseconds = cadence["everyMs"]
                 .as_i64()
                 .filter(|value| *value > 0)
                 .ok_or("Expected a positive interval")?;
-            after
-                .checked_add_signed(chrono::Duration::milliseconds(milliseconds))
+            let base = if milliseconds < 1000 { after } else { whole_sec };
+            base.checked_add_signed(chrono::Duration::milliseconds(milliseconds))
                 .ok_or("Interval exceeds date range")?
         }
         Some("cron") => {
+            let after = whole_sec;
             let expression = cadence["expression"]
                 .as_str()
                 .ok_or("Missing cron expression")?;
@@ -1397,7 +1402,7 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
 /// a minute after the first, twice as long after each next, no longer
 /// than `BACKOFF`, and never sooner than its cadence had it (`next`,
 /// none when it is not to look again by itself).
-fn backoff(next: &Value, failures: u64, now: DateTime<Utc>) -> Option<String> {
+pub(crate) fn backoff(next: &Value, failures: u64, now: DateTime<Utc>) -> Option<String> {
     let next = DateTime::parse_from_rfc3339(next.as_str()?)
         .ok()?
         .with_timezone(&Utc);

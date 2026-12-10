@@ -92,62 +92,9 @@ export function PageTitle({ title, about, actions }: { title: ReactNode; about?:
   )
 }
 
-/** A titled group of rows. */
-export function Section({
-  title,
-  about,
-  actions,
-  children,
-  className,
-}: {
-  title?: ReactNode
-  about?: ReactNode
-  actions?: ReactNode
-  children: ReactNode
-  className?: string
-}) {
-  return (
-    <section className={cn('mb-7', className)}>
-      {(title || actions) && (
-        <div className="mb-2 flex items-end gap-2 px-0.5">
-          <div className="min-w-0 flex-1">
-            {title && <h2 className="text-[13px] font-semibold text-foreground/90">{title}</h2>}
-            {about && <p className="mt-0.5 text-[12.5px] text-muted-foreground">{about}</p>}
-          </div>
-          {actions}
-        </div>
-      )}
-      {children}
-    </section>
-  )
-}
-
 /** A card of rows: shadcn's card, without its own padding. */
 export function Card({ className, ...props }: ComponentProps<'div'>) {
   return <UICard className={cn('gap-0 overflow-hidden rounded-xl py-0 shadow-none', className)} {...props} />
-}
-
-/** A setting: its name and what it does on the left, its control on the right. */
-export function Row({
-  title,
-  hint,
-  children,
-  className,
-}: {
-  title: ReactNode
-  hint?: ReactNode
-  children?: ReactNode
-  className?: string
-}) {
-  return (
-    <div className={cn('flex min-h-[52px] items-center gap-4 px-4 py-3 [&+&]:border-t', className)}>
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] text-foreground">{title}</div>
-        {hint && <div className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{hint}</div>}
-      </div>
-      {children !== undefined && <div className="flex shrink-0 items-center gap-2">{children}</div>}
-    </div>
-  )
 }
 
 export function Switch(props: ComponentProps<typeof UISwitch>) {
@@ -346,28 +293,6 @@ export function Badge({
     >
       {children}
     </UIBadge>
-  )
-}
-
-export function Dot({
-  tone,
-  className,
-}: {
-  tone: 'muted' | 'success' | 'warning' | 'danger' | 'primary'
-  className?: string
-}) {
-  return (
-    <span
-      className={cn(
-        'inline-block size-2 shrink-0 rounded-full',
-        tone === 'muted' && 'bg-muted-foreground/40',
-        tone === 'success' && 'bg-success',
-        tone === 'warning' && 'bg-warning',
-        tone === 'danger' && 'bg-destructive',
-        tone === 'primary' && 'bg-primary',
-        className,
-      )}
-    />
   )
 }
 

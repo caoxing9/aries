@@ -131,9 +131,9 @@ fn is_safe_id(s: &str) -> bool {
 mod board;
 mod context;
 mod handlers_async;
-mod handlers_sync;
-mod lifecycle;
-mod mcp;
+pub(crate) mod handlers_sync;
+pub(crate) mod lifecycle;
+pub(crate) mod mcp;
 mod router;
 #[cfg(test)]
 mod tests;
@@ -142,14 +142,18 @@ pub(crate) use board::{
     board_dir, board_runs_dir, board_shared_dir, board_shared_dir_if_exists, remove_board_for_root,
     remove_board_shared_only, remove_isolated_run_dir,
 };
+#[cfg(test)]
+pub(crate) use board::{
+    copy_isolated_dir_artifacts, list_all_run_dir_relative_paths,
+    list_all_run_dir_relative_paths_checked,
+};
 pub(crate) use context::build_handoff_brief;
 pub(crate) use handlers_async::handle_async;
 pub(crate) use handlers_sync::handle_sync;
 pub(crate) use lifecycle::{
-    active_notifying_workers, has_active_notifying_subtree, is_collaboration_stopped,
-    is_notifying_worker, maybe_flush_inbox, on_finished, on_human_message, on_parent_archive,
-    on_parent_cancel, on_permission_settled, reconcile_inboxes, teardown_automation_children,
-    tree_stats, workers_under,
+    AgentIndex, has_active_notifying_subtree, is_collaboration_stopped, is_notifying_worker,
+    maybe_flush_inbox, on_finished, on_human_message, on_parent_archive, on_parent_cancel,
+    on_permission_settled, reconcile_inboxes, teardown_automation_children, workers_under,
 };
 pub use mcp::run_mcp_stdio;
 pub(crate) use router::{list_targets, resolve_route, resolve_target};
@@ -594,11 +598,11 @@ pub(crate) fn environment(host: &mut Host, agent_id: &str) -> Vec<(String, Strin
     env
 }
 
-/// Root conversation id for `agent_id`.
+/// Root conversation id for `agent_id` (cycle-safe, unbounded chain depth).
 pub(crate) fn root_of(state: &State, agent_id: &str) -> String {
     let mut cur = agent_id.to_owned();
-    let mut steps = 0;
-    while steps < 16 {
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(cur.clone()) {
         let Some(record) = state.agents.get(&cur) else {
             break;
         };
@@ -619,7 +623,6 @@ pub(crate) fn root_of(state: &State, agent_id: &str) -> String {
             .filter(|p| !p.is_empty() && *p != cur)
         {
             cur = parent.to_owned();
-            steps += 1;
             continue;
         }
         break;
@@ -627,7 +630,7 @@ pub(crate) fn root_of(state: &State, agent_id: &str) -> String {
     cur
 }
 
-/// Causal delegation depth of `agent_id` (0 for user-started conversations).
+/// Causal delegation depth of `agent_id` (0 for user-started conversations; cycle-safe).
 pub(crate) fn depth_of(state: &State, agent_id: &str) -> u8 {
     if let Some(d) = state
         .agents
@@ -639,28 +642,8 @@ pub(crate) fn depth_of(state: &State, agent_id: &str) -> u8 {
     }
     let mut depth: u8 = 0;
     let mut cur = agent_id.to_owned();
-    while depth < 16 {
-        let Some(parent) = state
-            .agents
-            .get(&cur)
-            .and_then(|a| a["parentAgentId"].as_str())
-            .filter(|p| !p.is_empty() && *p != cur)
-        else {
-            break;
-        };
-        depth += 1;
-        cur = parent.to_owned();
-    }
-    depth
-}
-
-/// Checks if `candidate_ancestor` is an ancestor of `agent_id` (or equal).
-fn is_ancestor(state: &State, agent_id: &str, candidate_ancestor: &str) -> bool {
-    let mut cur = agent_id.to_owned();
-    for _ in 0..16 {
-        if cur == candidate_ancestor {
-            return true;
-        }
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(cur.clone()) {
         let Some(parent) = state
             .agents
             .get(&cur)
@@ -673,7 +656,33 @@ fn is_ancestor(state: &State, agent_id: &str, candidate_ancestor: &str) -> bool 
         else {
             break;
         };
+        depth = depth.saturating_add(1);
         cur = parent.to_owned();
+    }
+    depth
+}
+
+/// Checks if `candidate_ancestor` is an ancestor of `agent_id` (or equal), cycle-safe with no depth cap.
+pub(crate) fn is_ancestor(state: &State, agent_id: &str, candidate_ancestor: &str) -> bool {
+    let mut cur = agent_id;
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(cur) {
+        if cur == candidate_ancestor {
+            return true;
+        }
+        let Some(parent) = state
+            .agents
+            .get(cur)
+            .and_then(|a| {
+                a["parentAgentId"]
+                    .as_str()
+                    .or_else(|| a.pointer("/lineage/parentAgentId").and_then(Value::as_str))
+            })
+            .filter(|p| !p.is_empty() && *p != cur)
+        else {
+            break;
+        };
+        cur = parent;
     }
     false
 }

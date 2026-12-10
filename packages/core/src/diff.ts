@@ -20,7 +20,7 @@ const MYERS_MAX_D = 1500
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
 const entriesCache = new WeakMap<Json, DiffLine[]>()
-const countsCache = new WeakMap<Json, [number, number]>()
+const countsCache = new WeakMap<Json, { detailType: string; counts: [number, number] }>()
 
 /** Splits text into logical lines: `""` -> [], `"a\n"` -> ["a"], CRLF normalized. */
 export function splitLines(text: string): string[] {
@@ -166,6 +166,9 @@ export function unifiedDiffLines(
 
   const out: string[] = []
   let idx = 0
+  let anchorIdx = 0
+  let oldAnchor = baseA
+  let newAnchor = baseB
   while (idx < ops.length) {
     if (ops[idx].kind === 'eq') {
       idx++
@@ -201,10 +204,8 @@ export function unifiedDiffLines(
       } else if (op.kind === 'del') oldCount++
       else newCount++
     }
-    let oldAnchor = baseA
-    let newAnchor = baseB
-    for (let i = 0; i < hunkStart; i++) {
-      const op = ops[i]
+    while (anchorIdx < hunkStart) {
+      const op = ops[anchorIdx++]
       if (op.kind === 'eq') {
         oldAnchor++
         newAnchor++
@@ -251,6 +252,13 @@ export function classifyUnifiedDiff(lines: string[]): DiffLine[] {
   let inUncountedHunk = false
 
   for (const text of lines) {
+    if (text.startsWith('diff --git ')) {
+      oldRem = 0
+      newRem = 0
+      inUncountedHunk = false
+      out.push({ kind: 'meta', text })
+      continue
+    }
     if (oldRem > 0 || newRem > 0) {
       if (text.startsWith('\\')) {
         out.push({ kind: 'meta', text })
@@ -349,7 +357,7 @@ export function editCountsOf(detail: Json, detailType: string): [number, number]
   if (added !== undefined && removed !== undefined) return [added, removed]
 
   const cached = countsCache.get(detail)
-  if (cached) return cached
+  if (cached && cached.detailType === detailType) return cached.counts
 
   let result: [number, number]
   if (typeof detail.unifiedDiff === 'string') {
@@ -365,6 +373,6 @@ export function editCountsOf(detail: Json, detailType: string): [number, number]
     result = [0, 0]
   }
 
-  countsCache.set(detail, result)
+  countsCache.set(detail, { detailType, counts: result })
   return result
 }

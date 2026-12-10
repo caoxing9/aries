@@ -145,7 +145,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 /// scripts are told it. `file` is the manifest it is in, to say so.
 /// Optional setup/install guidance attached to a parameter: copyable commands,
 /// optional install/remove button labels, and an optional `https://` docs link.
-fn param_guide(raw: &Value) -> Option<Value> {
+pub(crate) fn param_guide(raw: &Value) -> Option<Value> {
     let obj = raw.as_object()?;
     let commands: Vec<Value> = obj
         .get("commands")

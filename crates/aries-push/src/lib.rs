@@ -39,14 +39,20 @@ pub fn seal(to: &[u8; 32], plain: &[u8]) -> String {
 
 /// What was sealed to the public key of `secret`.
 pub fn open(secret: &[u8; 32], sealed: &str) -> Option<Vec<u8>> {
+    open_with_nonce(secret, sealed).map(|(plain, _)| plain)
+}
+
+fn open_with_nonce(secret: &[u8; 32], sealed: &str) -> Option<(Vec<u8>, [u8; 24])> {
     use crypto_box::aead::Aead;
     let wire = B64.decode(sealed.trim()).ok()?;
     if wire.len() < 32 + 24 {
         return None;
     }
     let from: [u8; 32] = wire[..32].try_into().ok()?;
+    let nonce: [u8; 24] = wire[32..56].try_into().ok()?;
     let b = crypto_box::SalsaBox::new(&crypto_box::PublicKey::from(from), &crypto_box::SecretKey::from(*secret));
-    b.decrypt(crypto_box::Nonce::from_slice(&wire[32..56]), &wire[56..]).ok()
+    let plain = b.decrypt(crypto_box::Nonce::from_slice(&nonce), &wire[56..]).ok()?;
+    Some((plain, nonce))
 }
 
 /// A keypair to seal to (its secret, its public key): tests' and a new
@@ -962,8 +968,9 @@ pub enum Act {
     /// it made for itself) goes, and so does its own pairing.
     Forget { device: String },
     /// The device's Live Activity of this computer, started by a push while
-    /// the app was not open: its token (empty: it ended).
-    Activity { live: String },
+    /// the app was not open: its token (empty: it ended), plus an optional
+    /// APNs device token identifying which paired device sent the report.
+    Activity { live: String, device: Option<String> },
 }
 
 /// The action a device sealed to the computer (the sealed JSON of
@@ -973,7 +980,10 @@ pub fn act_json(token: &str, at: u64, act: &Act) -> Value {
         Act::Permission { agent, permission, allow } => json!({ "token": token, "at": at, "kind": "permission", "agent": agent, "permission": permission, "allow": allow }),
         Act::Reply { agent, text } => json!({ "token": token, "at": at, "kind": "reply", "agent": agent, "text": text }),
         Act::Forget { device } => json!({ "token": token, "at": at, "kind": "forget", "device": device }),
-        Act::Activity { live } => json!({ "token": token, "at": at, "kind": "activity", "live": live }),
+        Act::Activity { live, device: Some(dev) } if !dev.is_empty() => {
+            json!({ "token": token, "at": at, "kind": "activity", "live": live, "device": dev })
+        }
+        Act::Activity { live, .. } => json!({ "token": token, "at": at, "kind": "activity", "live": live }),
     }
 }
 
@@ -981,7 +991,16 @@ pub fn act_json(token: &str, at: u64, act: &Act) -> Value {
 /// `tokens` (the paired devices') made it within the last ten minutes of
 /// `now` (seconds). The token it came with, too.
 pub fn check_act(secret: &[u8; 32], sealed: &str, tokens: &[String], now: u64) -> Result<(String, Act), &'static str> {
-    let plain = open(secret, sealed).ok_or("not for this computer")?;
+    check_act_inner(secret, sealed, tokens, now).map(|(token, _, _, act)| (token, act))
+}
+
+fn check_act_inner(
+    secret: &[u8; 32],
+    sealed: &str,
+    tokens: &[String],
+    now: u64,
+) -> Result<(String, u64, [u8; 24], Act), &'static str> {
+    let (plain, nonce) = open_with_nonce(secret, sealed).ok_or("not for this computer")?;
     let v: Value = serde_json::from_slice(&plain).map_err(|_| "not an action")?;
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
     let token = s("token");
@@ -1001,7 +1020,15 @@ pub fn check_act(secret: &[u8; 32], sealed: &str, tokens: &[String], now: u64) -
             if !live.is_empty() && !hex_token(&live) {
                 return Err("incomplete action");
             }
-            Act::Activity { live }
+            let dev = s("device");
+            let device = if dev.is_empty() {
+                None
+            } else if hex_token(&dev) {
+                Some(dev)
+            } else {
+                return Err("incomplete action");
+            };
+            Act::Activity { live, device }
         }
         _ => return Err("unknown action"),
     };
@@ -1014,7 +1041,181 @@ pub fn check_act(secret: &[u8; 32], sealed: &str, tokens: &[String], now: u64) -
     if !complete {
         return Err("incomplete action");
     }
-    Ok((token, act))
+    Ok((token, at, nonce, act))
+}
+
+/// Bounded replay-protection cache keyed by authenticated `(pairing_token, aead_nonce)`
+/// and retained for each action's full [`ACT_LIFE`] validity window around its authenticated
+/// `at` timestamp (covering clock skew in both directions).
+///
+/// Keying on the AEAD-authenticated nonce + pairing identity rather than the raw wire
+/// encoding makes replay detection immune to Curve25519 non-canonical ephemeral public key
+/// encodings and base64 re-encoding, and at capacity occupied unexpired entries are never
+/// evicted early.
+pub struct ActDeduper {
+    seen: std::collections::HashMap<(String, [u8; 24]), u64>,
+    store: Option<PathBuf>,
+    store_healthy: bool,
+}
+
+impl Default for ActDeduper {
+    fn default() -> Self {
+        Self {
+            seen: std::collections::HashMap::new(),
+            store: None,
+            store_healthy: true,
+        }
+    }
+}
+
+impl ActDeduper {
+    const MAX_ENTRIES: usize = 1024;
+
+    /// Loads any unexpired persisted replay entries from `path` and atomically persists
+    /// future accepted actions there (mode `0o600`), so replay protection survives restarts.
+    /// Distinguishes a missing store (`NotFound` -> healthy empty store) from an unreadable
+    /// or corrupt store (marks unhealthy and fails closed until repaired).
+    pub fn with_store(path: PathBuf, now: u64) -> Self {
+        let mut seen = std::collections::HashMap::new();
+        let store_healthy = match std::fs::read_to_string(&path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+            Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+                Ok(Value::Array(items)) => {
+                    let mut ok = true;
+                    for item in items {
+                        let (Some(pairing), Some(nonce_b64), Some(at)) = (
+                            item.get("p").and_then(Value::as_str),
+                            item.get("n").and_then(Value::as_str),
+                            item.get("at").and_then(Value::as_u64),
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        let Ok(decoded) = B64.decode(nonce_b64) else {
+                            ok = false;
+                            break;
+                        };
+                        let Ok(nonce) = <[u8; 24]>::try_from(decoded.as_slice()) else {
+                            ok = false;
+                            break;
+                        };
+                        if now.abs_diff(at) <= ACT_LIFE {
+                            seen.insert((pairing.to_owned(), nonce), at);
+                        }
+                    }
+                    ok
+                }
+                _ => false,
+            },
+        };
+        Self {
+            seen,
+            store: Some(path),
+            store_healthy,
+        }
+    }
+
+    /// Atomically persists the replay store via a mode-`0o600` sibling temporary file + rename.
+    fn persist(&self) -> Result<(), &'static str> {
+        use std::io::Write;
+        let Some(ref path) = self.store else {
+            return Ok(());
+        };
+        if self.seen.is_empty() {
+            match std::fs::remove_file(path) {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => return Err("replay store unavailable"),
+            }
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| "replay store unavailable")?;
+        }
+        let rows: Vec<Value> = self
+            .seen
+            .iter()
+            .map(|((pairing, nonce), at)| {
+                json!({
+                    "p": pairing,
+                    "n": B64.encode(nonce),
+                    "at": at,
+                })
+            })
+            .collect();
+        let data = Value::Array(rows).to_string();
+        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let write_res = (|| -> std::io::Result<()> {
+            let mut f = opts.open(&tmp)?;
+            f.write_all(data.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, path)?;
+            #[cfg(unix)]
+            if let Some(parent) = path.parent() {
+                let dir = std::fs::File::open(parent)?;
+                dir.sync_all()?;
+            }
+            Ok(())
+        })();
+        if write_res.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("replay store unavailable");
+        }
+        Ok(())
+    }
+
+    /// Checks and verifies `sealed`, rejecting any authenticated `(pairing, nonce)` already
+    /// accepted while its timestamp `at` remains valid under [`ACT_LIFE`]. Fails closed if a
+    /// configured persistent replay store is corrupt or cannot durably persist the receipt.
+    pub fn check_fresh(
+        &mut self,
+        secret: &[u8; 32],
+        sealed: &str,
+        tokens: &[String],
+        now: u64,
+    ) -> Result<(String, Act), &'static str> {
+        if self.store.is_some() && !self.store_healthy {
+            return Err("replay store unavailable");
+        }
+        let before = self.seen.len();
+        self.seen.retain(|_, &mut at| now.abs_diff(at) <= ACT_LIFE);
+        let pruned = self.seen.len() != before;
+        let (token, at, nonce, act) = match check_act_inner(secret, sealed, tokens, now) {
+            Ok(v) => v,
+            Err(e) => {
+                if pruned {
+                    let _ = self.persist();
+                }
+                return Err(e);
+            }
+        };
+        let key = (token.clone(), nonce);
+        if self.seen.contains_key(&key) {
+            if pruned {
+                let _ = self.persist();
+            }
+            return Err("replayed action");
+        }
+        if self.seen.len() >= Self::MAX_ENTRIES {
+            if pruned {
+                let _ = self.persist();
+            }
+            return Err("too many actions");
+        }
+        self.seen.insert(key.clone(), at);
+        if let Err(err) = self.persist() {
+            self.seen.remove(&key);
+            return Err(err);
+        }
+        Ok((token, act))
+    }
 }
 
 /// The gateway of a relay endpoint (`host:port`): the same server, over
@@ -1033,3 +1234,5 @@ pub(crate) fn now() -> u64 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pbt_tests;

@@ -193,91 +193,148 @@ pub(super) fn validate_rel_path(raw: &str) -> Result<std::path::PathBuf, String>
     Ok(normalized)
 }
 
-/// Scans an `isolated-dir` worker's `run_dir` (bounded to 200 files, depth 8,
-/// skipping hidden entries and build/cache directories) and returns
-/// `[{ relativePath, sizeBytes, modifiedAt }]`.
-pub(super) fn scan_run_dir_artifacts(run_dir: &Path) -> Vec<Value> {
-    const MAX_FILES: usize = 200;
-    const MAX_DEPTH: usize = 8;
-    const SKIP_DIRS: &[&str] = &[
-        "node_modules",
-        "target",
-        "__pycache__",
-        "cache",
-        "caches",
-        "dist",
-    ];
+const PREVIEW_SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "__pycache__",
+    "cache",
+    "caches",
+    "dist",
+];
+
+const FULL_COPY_SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "__pycache__",
+    ".git",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+];
+
+/// Walks `run_dir` collecting regular non-symlink, non-hidden files up to `max_files` and `max_depth`.
+/// Returns `(files, complete)` where `complete == false` whenever traversal hit `max_files`,
+/// `max_depth` (with a deeper subdirectory present), or encountered any directory/metadata read error.
+fn walk_run_dir_files(
+    run_dir: &Path,
+    max_files: usize,
+    max_depth: usize,
+    sort_entries: bool,
+    skip_dirs: &[&str],
+) -> (Vec<(String, fs::Metadata)>, bool) {
     let Ok(canon_root) = fs::canonicalize(run_dir) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    let mut results: Vec<(String, u64, String)> = Vec::new();
+    let mut complete = true;
+    let mut results: Vec<(String, fs::Metadata)> = Vec::new();
     let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(canon_root.clone(), 0)];
     while let Some((dir, depth)) = stack.pop() {
-        if depth > MAX_DEPTH || results.len() >= MAX_FILES {
+        if depth > max_depth {
+            complete = false;
+            continue;
+        }
+        if results.len() >= max_files {
+            complete = false;
             continue;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
+            complete = false;
             continue;
         };
-        let mut children: Vec<fs::DirEntry> = entries.flatten().collect();
-        children.sort_by_key(|e| e.file_name());
-        for entry in children {
-            if results.len() >= MAX_FILES {
-                break;
+        let mut children: Vec<fs::DirEntry> = Vec::new();
+        for item in entries {
+            match item {
+                Ok(entry) => children.push(entry),
+                Err(_) => complete = false,
             }
+        }
+        if sort_entries {
+            children.sort_by_key(|e| e.file_name());
+        }
+        for entry in children {
             let name = entry.file_name();
-            let name_str = name.to_string_lossy();
+            let Some(name_str) = name.to_str() else {
+                // Non-UTF-8 filename cannot be losslessly represented as a JSON/String path;
+                // mark scan incomplete so full apply never deletes an uncopied native file.
+                complete = false;
+                continue;
+            };
             if name_str.starts_with('.') {
                 continue;
             }
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
+                complete = false;
                 continue;
             };
             if meta.file_type().is_symlink() {
                 continue;
             }
             if meta.is_dir() {
-                if SKIP_DIRS
+                if skip_dirs
                     .iter()
                     .any(|skip| name_str.eq_ignore_ascii_case(skip))
                 {
                     continue;
                 }
-                if depth < MAX_DEPTH {
+                if depth < max_depth {
                     stack.push((path, depth + 1));
+                } else {
+                    complete = false;
                 }
             } else if meta.is_file() {
+                if results.len() >= max_files {
+                    complete = false;
+                    break;
+                }
                 let Ok(rel) = path.strip_prefix(&canon_root) else {
+                    complete = false;
                     continue;
                 };
-                let rel_str = rel
-                    .components()
-                    .filter_map(|c| match c {
-                        std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
-                if rel_str.is_empty() {
+                let mut parts = Vec::new();
+                let mut valid_utf8 = true;
+                for c in rel.components() {
+                    if let std::path::Component::Normal(p) = c {
+                        if let Some(s) = p.to_str() {
+                            parts.push(s);
+                        } else {
+                            valid_utf8 = false;
+                            break;
+                        }
+                    }
+                }
+                if !valid_utf8 {
+                    complete = false;
                     continue;
                 }
-                let modified_at = meta
-                    .modified()
-                    .ok()
-                    .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
-                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-                results.push((rel_str, meta.len(), modified_at));
+                let rel_str = parts.join("/");
+                if !rel_str.is_empty() {
+                    results.push((rel_str, meta));
+                }
             }
         }
     }
     results.sort_by(|a, b| a.0.cmp(&b.0));
-    results
+    (results, complete)
+}
+
+/// Scans an `isolated-dir` worker's `run_dir` (bounded to 200 files, depth 8,
+/// skipping hidden entries and build/cache directories) and returns
+/// `[{ relativePath, sizeBytes, modifiedAt }]`.
+pub(super) fn scan_run_dir_artifacts(run_dir: &Path) -> Vec<Value> {
+    walk_run_dir_files(run_dir, 200, 8, true, PREVIEW_SKIP_DIRS)
+        .0
         .into_iter()
-        .map(|(relative_path, size_bytes, modified_at)| {
+        .map(|(relative_path, meta)| {
+            let modified_at = meta
+                .modified()
+                .ok()
+                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
             json!({
                 "relativePath": relative_path,
-                "sizeBytes": size_bytes,
+                "sizeBytes": meta.len(),
                 "modifiedAt": modified_at,
             })
         })
@@ -325,86 +382,27 @@ pub(super) fn read_bounded_preview(
 }
 
 /// Lists all regular relative file paths inside an `isolated-dir` worker's
-/// `run_dir` (without the 200-file UI preview cap) for accurate full-apply checks.
-pub(super) fn list_all_run_dir_relative_paths(run_dir: &Path) -> Vec<String> {
-    const MAX_FILES: usize = 10_000;
-    const MAX_DEPTH: usize = 12;
-    const SKIP_DIRS: &[&str] = &[
-        "node_modules",
-        "target",
-        "__pycache__",
-        ".git",
-        ".venv",
-        "venv",
-        "dist",
-        "build",
-    ];
-    let Ok(canon_root) = fs::canonicalize(run_dir) else {
-        return Vec::new();
-    };
-    let mut results: Vec<String> = Vec::new();
-    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(canon_root.clone(), 0)];
-    while let Some((dir, depth)) = stack.pop() {
-        if results.len() >= MAX_FILES {
-            break;
-        }
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if results.len() >= MAX_FILES {
-                break;
-            }
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with('.') {
-                continue;
-            }
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.is_dir() {
-                if SKIP_DIRS
-                    .iter()
-                    .any(|skip| name_str.eq_ignore_ascii_case(skip))
-                {
-                    continue;
-                }
-                if depth < MAX_DEPTH {
-                    stack.push((path, depth + 1));
-                }
-            } else if meta.is_file() {
-                let Ok(rel) = path.strip_prefix(&canon_root) else {
-                    continue;
-                };
-                let rel_str = rel
-                    .components()
-                    .filter_map(|c| match c {
-                        std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
-                if !rel_str.is_empty() {
-                    results.push(rel_str);
-                }
-            }
-        }
-    }
-    results.sort();
+/// `run_dir` along with a `complete` flag indicating whether traversal finished
+/// without hitting the file/depth limits or any directory/metadata read error.
+pub(crate) fn list_all_run_dir_relative_paths_checked(run_dir: &Path) -> (Vec<String>, bool) {
+    let (entries, complete) = walk_run_dir_files(run_dir, 10_000, 12, false, FULL_COPY_SKIP_DIRS);
+    let mut results: Vec<String> = entries.into_iter().map(|(rel, _)| rel).collect();
     results.dedup();
-    results
+    (results, complete)
+}
+
+/// Lists all regular relative file paths inside an `isolated-dir` worker's
+/// `run_dir` (without the 200-file UI preview cap) for accurate full-apply checks.
+#[cfg(test)]
+pub(crate) fn list_all_run_dir_relative_paths(run_dir: &Path) -> Vec<String> {
+    list_all_run_dir_relative_paths_checked(run_dir).0
 }
 
 /// Safely copies all or selected relative `paths` from an `isolated-dir` worker's
 /// `run_dir` into `target_cwd`. Performs strict path-traversal & symlink-escape
 /// rejection, pre-flight conflict checks, and atomic `persist_noclobber` when
 /// `overwrite == false` so concurrent copies can never silently overwrite a file.
-pub(super) fn copy_isolated_dir_artifacts(
+pub(crate) fn copy_isolated_dir_artifacts(
     run_dir: &Path,
     target_cwd: &Path,
     paths: Option<&[String]>,
@@ -433,7 +431,7 @@ pub(super) fn copy_isolated_dir_artifacts(
             out
         }
         None => {
-            let all = list_all_run_dir_relative_paths(&canon_run);
+            let (all, _complete) = list_all_run_dir_relative_paths_checked(&canon_run);
             if all.is_empty() {
                 return Err("This worker has no produced files to copy".into());
             }

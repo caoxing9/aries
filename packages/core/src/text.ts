@@ -18,7 +18,7 @@ export interface QuotePiece {
 /** `text` cut where its quotes begin and end (runs of lines that start with `>`, outside code blocks). */
 export function quotePieces(text: string): QuotePiece[] {
   const pieces: QuotePiece[] = []
-  let fence: string | null = null
+  let fence: { char: string; len: number } | null = null
   const push = (line: string, quote: boolean) => {
     let words: string | undefined
     if (quote) {
@@ -35,14 +35,21 @@ export function quotePieces(text: string): QuotePiece[] {
     const lead = line.length - line.trimStart().length
     const trimmed = line.trimStart()
     if (fence) {
-      if (lead < 4 && trimmed.startsWith(fence)) fence = null
+      // CommonMark closing fence: < 4 leading spaces, same char repeated >= opening length, optional trailing spaces only.
+      if (lead < 4) {
+        const m = /^(`{3,}|~{3,})[ \t]*\r?$/.exec(trimmed)
+        if (m && m[1][0] === fence.char && m[1].length >= fence.len) fence = null
+      }
       push(line, false)
       continue
     }
-    if (lead < 4 && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
-      fence = trimmed.slice(0, 3)
-      push(line, false)
-      continue
+    if (lead < 4) {
+      const m = /^(`{3,}|~{3,})/.exec(trimmed)
+      if (m && (m[1][0] === '~' || !trimmed.slice(m[1].length).includes('`'))) {
+        fence = { char: m[1][0], len: m[1].length }
+        push(line, false)
+        continue
+      }
     }
     push(line, lead < 4 && trimmed.startsWith('>'))
   }
@@ -103,10 +110,14 @@ function normalize(path: string): string {
 export function fileOfLink(url: string, base?: string): string | null {
   let path = url.trim()
   const file = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(path)
-  if (file) path = file[1]
-  else if (base && path && !/^[a-z][a-z0-9+.-]*:|^[#?/~]/i.test(path))
-    path = normalize(`${base.replace(/\/+$/, '')}/${path}`)
-  path = decode(path)
+  if (file) {
+    path = normalize(decode(file[1]))
+  } else if (base && path && !/^[a-z][a-z0-9+.-]*:|^[#?/~]/i.test(path)) {
+    // Decode percent-escapes BEFORE normalizing so `%2e%2e` segments are collapsed.
+    path = normalize(`${base.replace(/\/+$/, '')}/${decode(path)}`)
+  } else {
+    path = decode(path)
+  }
   const at = path.lastIndexOf('#L')
   if (at >= 0) {
     const n = /^\d+/.exec(path.slice(at + 2))?.[0]
@@ -479,13 +490,6 @@ export function workingLabel(secs: number, zh = isZh()): string {
   return zh ? `工作中 ${dur}` : `Working ${dur}`
 }
 
-/** Seconds since a turn's message was sent (its `at`), counted from `fallback` when it has none. */
-export function secondsSince(at: string | undefined, fallback: number, now = Date.now()): number {
-  const began = Date.parse(at ?? '')
-  const from = Number.isFinite(began) && began <= now ? began : fallback
-  return Math.max(0, Math.floor((now - from) / 1000))
-}
-
 /** How long a running turn or background job has run, unified with compact elapsed format ("0s", "41s", "2m 41s"). */
 export function runTime(secs: number): string {
   return elapsedLive(secs)
@@ -538,37 +542,3 @@ export function gist(text: string, latest: boolean, max = 160): string {
   const chars = Array.from(plain)
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : plain
 }
-
-/** The words a turn goes by while no step has one, as Claude Code's status line has them. */
-export const VERBS_EN = [
-  'Thinking',
-  'Pondering',
-  'Brewing',
-  'Fermenting',
-  'Percolating',
-  'Mulling',
-  'Simmering',
-  'Tinkering',
-  'Crafting',
-  'Musing',
-  'Conjuring',
-  'Noodling',
-  'Ruminating',
-  'Whirring',
-  'Cogitating',
-  'Marinating',
-]
-export const VERBS_ZH = [
-  '思考中',
-  '琢磨中',
-  '酝酿中',
-  '发酵中',
-  '推敲中',
-  '构思中',
-  '打磨中',
-  '冥想中',
-  '捣鼓中',
-  '盘算中',
-  '斟酌中',
-  '沉吟中',
-]

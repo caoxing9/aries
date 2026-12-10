@@ -2,8 +2,12 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{process::Command, time::timeout};
 
-async fn command(cwd: &str, program: &str, args: &[&str]) -> Result<String, String> {
-    let output = timeout(
+async fn command_output(
+    cwd: &str,
+    program: &str,
+    args: &[&str],
+) -> Result<std::process::Output, String> {
+    timeout(
         Duration::from_secs(90),
         Command::new(program)
             .args(args)
@@ -16,13 +20,32 @@ async fn command(cwd: &str, program: &str, args: &[&str]) -> Result<String, Stri
     )
     .await
     .map_err(|_| format!("{program} timed out"))?
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())
+}
+
+async fn command(cwd: &str, program: &str, args: &[&str]) -> Result<String, String> {
+    let output = command_output(cwd, program, args).await?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout)
         .trim_end_matches('\n')
         .to_owned())
+}
+
+/// Runs a git command returning raw untrimmed stdout bytes (for `-z` NUL-delimited output),
+/// with the same 90s timeout, non-interactive env, and `kill_on_drop(true)` cancellation as `command`.
+async fn command_bytes(cwd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = command_output(cwd, "git", args).await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if stderr.is_empty() {
+            format!("git exited with status {}", output.status)
+        } else {
+            stderr
+        });
+    }
+    Ok(output.stdout)
 }
 
 /// A changed file is shown whole up to this many changed lines and this
@@ -436,12 +459,25 @@ pub async fn execute(kind: &str, cwd: &str, request: &Value) -> Result<Value, St
                 _ => return Err("Unknown merge method".into()),
             };
             command(cwd, "gh", &["pr", "merge", method]).await?;
+            // Record the exact remote PR head SHA confirmed by GitHub rather than local `HEAD`,
+            // so an unpushed local commit beyond the merged PR is never mistaken for merged.
+            if let Ok(text) = command(cwd, "gh", &["pr", "view", "--json", "headRefOid,state"]).await
+                && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+                && parsed["state"].as_str() == Some("MERGED")
+                && let Some(sha) = parsed["headRefOid"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                payload["mergedHeadSha"] = json!(sha);
+            }
         }
         // The branch here into its base: where the base is checked out
         // (the project's own folder, usually), merged there; checked
         // out nowhere, moved forward to this branch if it can be.
         "checkout_merge_request" => {
             let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+            let head_sha = git(&["rev-parse", "HEAD"]).await?;
             let base = match request["baseRef"].as_str().filter(|base| !base.is_empty()) {
                 Some(base) => base.trim_start_matches("origin/").to_owned(),
                 None => git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
@@ -483,6 +519,7 @@ pub async fn execute(kind: &str, cwd: &str, request: &Value) -> Result<Value, St
                 }
             }
             payload["baseRef"] = json!(base);
+            payload["mergedHeadSha"] = json!(head_sha.trim());
         }
         _ => return Err(format!("Unsupported Git operation: {kind}")),
     }
@@ -521,6 +558,35 @@ pub async fn head_sha(cwd: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+#[cfg(test)]
+pub(crate) async fn bench_diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool), String> {
+    diff_files_against(cwd, base).await
+}
+
+/// Splits a batched `git diff` stdout into `(header_line -> patch_slice)` chunks.
+/// Inside unified diff hunks every content line starts with `' '`, `'+'`, `'-'`, or `'\\'`,
+/// so a column-0 `"diff --git "` line is an unambiguous file boundary.
+fn split_batched_diff(output: &str) -> std::collections::HashMap<&str, &str> {
+    let mut map = std::collections::HashMap::new();
+    let mut cur_header: Option<&str> = None;
+    let mut cur_start = 0usize;
+    let mut offset = 0usize;
+    for line in output.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            if let Some(header) = cur_header {
+                map.insert(header, &output[cur_start..offset]);
+            }
+            cur_header = Some(line.trim_end_matches(['\r', '\n']));
+            cur_start = offset;
+        }
+        offset += line.len();
+    }
+    if let Some(header) = cur_header {
+        map.insert(header, &output[cur_start..]);
+    }
+    map
+}
+
 /// Builds the structured `DiffFile[]` array (tracked changes vs `base` plus
 /// untracked files) bounded by `LINES`, `PATCH`, `PATCHES`, and 200 files.
 async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool), String> {
@@ -530,11 +596,10 @@ async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool),
         &["diff", "--no-renames", "--numstat", "-z", base, "--"],
     )
     .await?;
-    let mut files = Vec::new();
-    let mut budget = PATCHES;
+    let mut rows: Vec<(String, Option<(u64, u64)>)> = Vec::new();
     let mut diff_too_large = false;
     for row in stats.split('\0').filter(|row| !row.is_empty()) {
-        if files.len() == 200 {
+        if rows.len() == 200 {
             diff_too_large = true;
             break;
         }
@@ -544,13 +609,80 @@ async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool),
         else {
             continue;
         };
-        let Some((added, removed)) = added.parse::<u64>().ok().zip(removed.parse::<u64>().ok())
-        else {
-            files.push(unshown(path, "binary", 0, 0));
+        let counts = added.parse::<u64>().ok().zip(removed.parse::<u64>().ok());
+        rows.push((path.to_owned(), counts));
+    }
+
+    // Fetch all eligible tracked patches in a single batched `git diff` invocation
+    // (instead of up to 200 sequential subprocesses), falling back per-file only if
+    // the combined output exceeds `PATCHES`.
+    let eligible: Vec<&str> = rows
+        .iter()
+        .filter_map(|(path, counts)| {
+            let (added, removed) = (*counts)?;
+            (added + removed <= LINES).then_some(path.as_str())
+        })
+        .collect();
+    let batched_output = if !eligible.is_empty() {
+        let mut args: Vec<&str> = Vec::with_capacity(eligible.len() + 8);
+        args.extend([
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            base,
+            "--",
+        ]);
+        args.extend(eligible.iter().copied());
+        capped(cwd, "git", &args, PATCHES).await?
+    } else {
+        None
+    };
+    let batched_map = batched_output
+        .as_deref()
+        .map(split_batched_diff)
+        .unwrap_or_default();
+
+    let mut files = Vec::with_capacity(rows.len());
+    let mut budget = PATCHES;
+    for (path, counts) in rows {
+        let Some((added, removed)) = counts else {
+            files.push(unshown(&path, "binary", 0, 0));
             continue;
         };
-        let patch = if added + removed > LINES || budget == 0 {
+        let patch: Option<String> = if added + removed > LINES || budget == 0 {
             None
+        } else if batched_output.is_some() {
+            let header = format!("diff --git a/{path} b/{path}");
+            let quoted = format!("diff --git \"a/{path}\" \"b/{path}\"");
+            let found = batched_map
+                .get(header.as_str())
+                .or_else(|| batched_map.get(quoted.as_str()))
+                .copied();
+            match found {
+                Some(slice) if slice.len() <= PATCH.min(budget) => Some(slice.to_owned()),
+                Some(_) => None,
+                None => {
+                    // Edge case (e.g. path containing quotes/tabs): fetch individually.
+                    capped(
+                        cwd,
+                        "git",
+                        &[
+                            "diff",
+                            "--no-renames",
+                            "--no-ext-diff",
+                            "--no-textconv",
+                            base,
+                            "--",
+                            &path,
+                        ],
+                        PATCH.min(budget),
+                    )
+                    .await?
+                }
+            }
         } else {
             capped(
                 cwd,
@@ -562,7 +694,7 @@ async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool),
                     "--no-textconv",
                     base,
                     "--",
-                    path,
+                    &path,
                 ],
                 PATCH.min(budget),
             )
@@ -570,10 +702,10 @@ async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool),
         };
         files.push(match patch {
             Some(patch) => {
-                budget -= patch.len();
-                diff(path, &patch)
+                budget = budget.saturating_sub(patch.len());
+                diff(&path, &patch)
             }
-            None => unshown(path, "too_large", added, removed),
+            None => unshown(&path, "too_large", added, removed),
         });
     }
     for path in command(cwd, "git", &["ls-files", "--others", "--exclude-standard", "-z"])
@@ -1151,11 +1283,10 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
 }
 
 fn validate_relative_git_path(path: &str) -> Result<&str, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
+    if path.is_empty() || path.trim().is_empty() || path.starts_with('-') || path.contains('\0') {
         return Err(format!("Invalid file path: {path}"));
     }
-    let p = Path::new(trimmed);
+    let p = Path::new(path);
     if p.is_absolute()
         || p.components().any(|c| {
             matches!(
@@ -1168,7 +1299,7 @@ fn validate_relative_git_path(path: &str) -> Result<&str, String> {
     {
         return Err(format!("Path traversal not allowed: {path}"));
     }
-    Ok(trimmed)
+    Ok(path)
 }
 
 async fn run_git_apply(
@@ -1405,7 +1536,7 @@ pub async fn apply_worker_worktree(
         .await?;
     }
     let range = format!("{base_sha}..HEAD");
-    let mut numstat_args = vec!["diff", "--no-renames", "--numstat", &range, "--"];
+    let mut numstat_args = vec!["diff", "-z", "--no-renames", "--numstat", &range, "--"];
     let mut diff_args = vec![
         "diff",
         "--binary",
@@ -1422,20 +1553,21 @@ pub async fn apply_worker_worktree(
     let mut deletions: u64 = 0;
     let mut files: Vec<String> = Vec::new();
     let mut applied_files: Vec<String> = Vec::new();
-    if let Ok(stats) = command(worker_cwd, "git", &numstat_args).await {
-        for row in stats.lines() {
-            let mut fields = row.splitn(3, '\t');
-            let (Some(add), Some(del), Some(path)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            additions += add.parse::<u64>().unwrap_or(0);
-            deletions += del.parse::<u64>().unwrap_or(0);
-            applied_files.push(path.to_owned());
-            if files.len() < 200 {
-                files.push(path.to_owned());
-            }
+    let stats_bytes = command_bytes(worker_cwd, &numstat_args).await?;
+    for record in stats_bytes.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+        let row = std::str::from_utf8(record)
+            .map_err(|_| "Worker diff contains a non-UTF-8 file path".to_owned())?;
+        let mut fields = row.splitn(3, '\t');
+        let (Some(add), Some(del), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        additions += add.parse::<u64>().unwrap_or(0);
+        deletions += del.parse::<u64>().unwrap_or(0);
+        applied_files.push(path.to_owned());
+        if files.len() < 200 {
+            files.push(path.to_owned());
         }
     }
     let summary = json!({
@@ -1627,23 +1759,25 @@ pub async fn worker_changed_files(worker_cwd: &str, base_sha: &str) -> Result<Ve
         return Err("Missing worker base commit".into());
     }
     let mut files: Vec<String> = Vec::new();
-    if let Ok(tracked) = command(
+    let tracked = command_bytes(
         worker_cwd,
-        "git",
-        &["diff", "--no-renames", "--name-only", base_sha, "--"],
+        &["diff", "-z", "--no-renames", "--name-only", base_sha, "--"],
     )
-    .await
-    {
-        for line in tracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            files.push(line.to_owned());
-        }
+    .await?;
+    for entry in tracked.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+        let path = std::str::from_utf8(entry)
+            .map_err(|_| "Worker worktree contains a non-UTF-8 tracked path".to_owned())?;
+        files.push(path.to_owned());
     }
-    if let Ok(untracked) =
-        command(worker_cwd, "git", &["ls-files", "--others", "--exclude-standard"]).await
-    {
-        for line in untracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            files.push(line.to_owned());
-        }
+    let untracked = command_bytes(
+        worker_cwd,
+        &["ls-files", "-z", "--others", "--exclude-standard"],
+    )
+    .await?;
+    for entry in untracked.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+        let path = std::str::from_utf8(entry)
+            .map_err(|_| "Worker worktree contains a non-UTF-8 untracked path".to_owned())?;
+        files.push(path.to_owned());
     }
     files.sort();
     files.dedup();
@@ -1663,9 +1797,26 @@ pub async fn branch_has_changes_since(
         return false;
     }
     let branch_ref = format!("refs/heads/{trimmed}");
-    let Ok(branch_sha) = command(root, "git", &["rev-parse", "--verify", "--quiet", &branch_ref]).await
-    else {
-        return false;
+    let branch_sha = match command(root, "git", &["rev-parse", "--verify", "--quiet", &branch_ref]).await {
+        Ok(sha) => sha,
+        Err(_) => {
+            // Fail CLOSED if `root` is not a valid git repository, git cannot be executed,
+            // or the ref lookup fails / emits any warning (e.g., damaged/unreadable ref).
+            // Only return `false` when `git for-each-ref` exits 0 with completely empty
+            // stdout AND stderr, confirming `branch_ref` is genuinely absent.
+            let Ok(output) =
+                command_output(root, "git", &["for-each-ref", "--format=%(objectname)", &branch_ref])
+                    .await
+            else {
+                return true;
+            };
+            if !output.status.success() {
+                return true;
+            }
+            let stdout_empty = String::from_utf8_lossy(&output.stdout).trim().is_empty();
+            let stderr_empty = String::from_utf8_lossy(&output.stderr).trim().is_empty();
+            return !(stdout_empty && stderr_empty);
+        }
     };
     let Some(base) = base_sha.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('-'))
     else {

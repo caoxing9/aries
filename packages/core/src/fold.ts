@@ -867,44 +867,135 @@ export function madeKind(name: string): boolean {
   return MADE_KINDS.has(name.slice(dot + 1).toLowerCase())
 }
 
-const withoutLinks = (text: string) =>
-  text
-    .split(/[\s"'()<>]+/)
-    .filter((w) => w && !w.includes('://'))
-    .join(' ')
+const MADE_EXT_RE = new RegExp(
+  `\\.(${[...MADE_KINDS].sort((a, b) => b.length - a.length).join('|')})(?![a-z0-9])`,
+  'gi',
+)
 
-const textByTool = new WeakMap<Tool, { summary: string; detail: Tool['detail']; text: string }>()
+const isUrlDelim = (ch: number): boolean =>
+  ch <= 32 || ch === 34 || ch === 39 || ch === 40 || ch === 41 || ch === 60 || ch === 62
+
+const isPathDelim = (ch: number): boolean => isUrlDelim(ch) || ch === 47 || ch === 92 || ch === 96
+
+const isListDelim = (ch: number): boolean =>
+  ch === 44 /* ',' */ ||
+  ch === 59 /* ';' */ ||
+  ch === 91 /* '[' */ ||
+  ch === 93 /* ']' */ ||
+  ch === 123 /* '{' */ ||
+  ch === 124 /* '|' */ ||
+  ch === 125 /* '}' */
 
 /**
- * Caches tokenized tool summary + serialized detail per immutable `Tool` item
- * (recomputing if `summary` or `detail` references are replaced).
+ * Single forward O(N) pass extracting extension-indexed candidate filenames:
+ * - Never walks backwards across delimiter-free spans (stays O(N) on comma-separated lists).
+ * - Preserves filenames containing `,` or `;` (e.g. `sales,final.pdf`) alongside list items.
  */
-function callText(item: Tool): string {
-  const cached = textByTool.get(item)
-  if (cached && cached.summary === item.summary && cached.detail === item.detail) {
-    return cached.text
+function scanMadeTokens(text: string, into: Map<string, Set<string>>): void {
+  if (!text || !text.includes('.')) return
+  MADE_EXT_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  let cursor = 0
+  let spanHasScheme = false
+  let pathStart = 0
+  let partStart = 0
+  while ((m = MADE_EXT_RE.exec(text)) !== null) {
+    const dotIdx = m.index
+    const end = dotIdx + m[0].length
+    while (cursor < dotIdx) {
+      const ch = text.charCodeAt(cursor)
+      if (isUrlDelim(ch)) {
+        spanHasScheme = false
+        pathStart = cursor + 1
+        partStart = cursor + 1
+      } else if (isPathDelim(ch)) {
+        pathStart = cursor + 1
+        partStart = cursor + 1
+      } else if (isListDelim(ch)) {
+        partStart = cursor + 1
+      } else if (
+        !spanHasScheme &&
+        ch === 58 /* ':' */ &&
+        cursor + 2 < text.length &&
+        text.charCodeAt(cursor + 1) === 47 /* '/' */ &&
+        text.charCodeAt(cursor + 2) === 47 /* '/' */
+      ) {
+        spanHasScheme = true
+      }
+      cursor++
+    }
+    if (spanHasScheme || partStart >= dotIdx) continue
+    const ext = m[1].toLowerCase()
+    let set = into.get(ext)
+    if (!set) {
+      set = new Set<string>()
+      into.set(ext, set)
+    }
+    // Always keep the sub-token for O(1) exact list lookups AND up to 256 chars of the
+    // enclosing path-delimited span so exact filenames containing `,`/`;` (e.g. `sales,final.pdf`,
+    // `draft.pdf,final.pdf`) match via `endsWith` at any position in a long list while staying O(N).
+    set.add(text.slice(Math.max(partStart, end - 256), end))
+    if (pathStart < partStart) {
+      set.add(text.slice(Math.max(pathStart, end - 256), end))
+    }
   }
-  const text = `${withoutLinks(item.summary)}\n${withoutLinks(JSON.stringify(item.detail))}\n`
-  textByTool.set(item, { summary: item.summary, detail: item.detail, text })
-  return text
+}
+
+const tokensByTool = new WeakMap<Tool, { summary: string; detail: Tool['detail']; byExt: Map<string, Set<string>> }>()
+
+/**
+ * Caches extension-indexed candidate filenames extracted from a tool's summary
+ * and detail (excluding URLs), keyed per immutable `Tool` item.
+ */
+function toolMadeTokens(item: Tool): Map<string, Set<string>> {
+  const cached = tokensByTool.get(item)
+  if (cached && cached.summary === item.summary && cached.detail === item.detail) {
+    return cached.byExt
+  }
+  const byExt = new Map<string, Set<string>>()
+  scanMadeTokens(item.summary, byExt)
+  scanMadeTokens(JSON.stringify(item.detail), byExt)
+  tokensByTool.set(item, { summary: item.summary, detail: item.detail, byExt })
+  return byExt
+}
+
+function bucketContainsFile(bucket: Set<string>, file: string): boolean {
+  if (bucket.has(file)) return true
+  for (const tok of bucket) {
+    if (tok.endsWith(file)) return true
+  }
+  return false
 }
 
 /** The files `run` (a turn) made for the user, each once, as written. */
 export function made(run: Item[]): string[] {
   const out: string[] = []
+  const seen = new Set<string>()
   const add = (p: string) => {
-    if (!out.includes(p)) out.push(p)
+    if (!seen.has(p)) {
+      seen.add(p)
+      out.push(p)
+    }
   }
-  let saidByCalls = ''
+  const byExt = new Map<string, Set<string>>()
   for (const item of run) {
     if (item.kind !== 'tool') continue
     if (item.status === 'failed' || item.detailType === 'fetch' || item.detailType === 'search') continue
-    saidByCalls += callText(item)
+    const toolMap = toolMadeTokens(item)
+    for (const [ext, set] of toolMap) {
+      let merged = byExt.get(ext)
+      if (!merged) {
+        merged = new Set<string>()
+        byExt.set(ext, merged)
+      }
+      for (const tok of set) merged.add(tok)
+    }
     if (item.detailType === 'write') {
       const path = field(item.detail, 'filePath') ?? item.summary
       if (madeKind(path)) add(path)
     }
   }
+  if (byExt.size === 0) return out
   let reply: string | undefined
   for (let i = run.length - 1; i >= 0; i--) {
     const it = run[i]
@@ -917,11 +1008,20 @@ export function made(run: Item[]): string[] {
   for (const raw of reply.split(/[\s`()[\]<>"'*|，。；：！？、《》「」『』（）]+/)) {
     const word = raw.replace(/[.,;:!?]+$/, '')
     if (!madeKind(word) || word.includes('://') || word.startsWith('www.')) continue
-    const chars = Array.from(word)
-    for (let at = 0; at < chars.length; at++) {
+    const ext = word.slice(word.lastIndexOf('.') + 1).toLowerCase()
+    const bucket = byExt.get(ext)
+    if (!bucket) continue
+    const lastSlash = word.lastIndexOf('/')
+    const base = lastSlash >= 0 ? word.slice(lastSlash + 1) : word
+    if (madeKind(base) && bucketContainsFile(bucket, base)) {
+      add(word)
+      continue
+    }
+    // Check suffixes of `base` (e.g. a non-ASCII prefix glued before a filename).
+    const chars = Array.from(base)
+    for (let at = 1; at < chars.length; at++) {
       const tail = chars.slice(at).join('')
-      const file = tail.split('/').pop() ?? tail
-      if (madeKind(file) && saidByCalls.includes(file)) {
+      if (madeKind(tail) && bucketContainsFile(bucket, tail)) {
         add(tail)
         break
       }

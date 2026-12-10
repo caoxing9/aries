@@ -242,7 +242,7 @@ const COMMANDS: [(&str, &str); 8] = [
 
 /// The skills in an answer to `skills/list`, enabled ones: each as a
 /// command is listed (`name`, `description`, `kind`) with its `path`.
-fn skills_of(result: &Value) -> Vec<Value> {
+pub(crate) fn skills_of(result: &Value) -> Vec<Value> {
     result["data"]
         .as_array()
         .into_iter()

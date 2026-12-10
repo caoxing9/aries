@@ -157,11 +157,14 @@ fn a_device_reports_its_live_activity_by_a_sealed_action() {
     let (secret, public) = keypair();
     let tokens = vec!["tok-phone".to_owned()];
     let sealed = |act: &Act| seal(&public, act_json("tok-phone", 1000, act).to_string().as_bytes());
-    let live = Act::Activity { live: "abcdef01".into() };
+    let live = Act::Activity { live: "abcdef01".into(), device: None };
     assert_eq!(check_act(&secret, &sealed(&live), &tokens, 1000), Ok(("tok-phone".into(), live)));
-    let ended = Act::Activity { live: String::new() };
+    let scoped = Act::Activity { live: "abcdef01".into(), device: Some("deadbeef".into()) };
+    assert_eq!(check_act(&secret, &sealed(&scoped), &tokens, 1000), Ok(("tok-phone".into(), scoped)));
+    let ended = Act::Activity { live: String::new(), device: None };
     assert_eq!(check_act(&secret, &sealed(&ended), &tokens, 1000), Ok(("tok-phone".into(), ended)));
-    assert_eq!(check_act(&secret, &sealed(&Act::Activity { live: "../x".into() }), &tokens, 1000), Err("incomplete action"));
+    assert_eq!(check_act(&secret, &sealed(&Act::Activity { live: "../x".into(), device: None }), &tokens, 1000), Err("incomplete action"));
+    assert_eq!(check_act(&secret, &sealed(&Act::Activity { live: "abcdef01".into(), device: Some("../bad".into()) }), &tokens, 1000), Err("incomplete action"));
 }
 
 #[test]

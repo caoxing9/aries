@@ -33,20 +33,20 @@ use std::{
 const GLOBAL: &str = ".agents/skills";
 
 /// The agents, by provider family.
-const AGENTS: [&str; 5] = ["claude", "codex", "gemini", "antigravity", "grok"];
+pub(crate) const AGENTS: [&str; 5] = ["claude", "codex", "gemini", "antigravity", "grok"];
 
 /// A place an agent keeps skills, under the user's home folder.
-struct Place {
-    id: &'static str,
-    dir: &'static str,
+pub(crate) struct Place {
+    pub(crate) id: &'static str,
+    pub(crate) dir: &'static str,
     /// The agents that read it.
-    read_by: &'static [&'static str],
+    pub(crate) read_by: &'static [&'static str],
     /// Whether global skills are linked into it (its agents do not read
     /// the global place, or did not once), when the folder holding it is there.
-    linked: bool,
+    pub(crate) linked: bool,
 }
 
-const PLACES: [Place; 7] = [
+pub(crate) const PLACES: [Place; 7] = [
     Place {
         id: "agents",
         dir: GLOBAL,
@@ -146,9 +146,7 @@ pub(crate) fn description(skill: &Path) -> String {
     front(skill, "description")
 }
 
-/// A field of a `SKILL.md`'s front matter, folded lines (`>`) joined.
-pub(crate) fn front(skill: &Path, key: &str) -> String {
-    let text = fs::read_to_string(skill.join("SKILL.md")).unwrap_or_default();
+fn front_in_text(text: &str, key: &str) -> String {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return String::new();
@@ -178,11 +176,56 @@ pub(crate) fn front(skill: &Path, key: &str) -> String {
     String::new()
 }
 
-/// When its `SKILL.md` last changed, in milliseconds since 1970.
-fn updated(skill: &Path) -> Option<u64> {
-    let at = fs::metadata(skill.join("SKILL.md")).ok()?.modified().ok()?;
-    let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
-    u64::try_from(since.as_millis()).ok()
+/// A field of a `SKILL.md`'s front matter, folded lines (`>`) joined.
+pub(crate) fn front(skill: &Path, key: &str) -> String {
+    let text = fs::read_to_string(skill.join("SKILL.md")).unwrap_or_default();
+    front_in_text(&text, key)
+}
+
+struct ParsedSkill {
+    has_front: bool,
+    name: String,
+    description: String,
+    updated: Option<u64>,
+}
+
+impl ParsedSkill {
+    fn read(dir: &Path) -> Self {
+        let path = dir.join("SKILL.md");
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let has_front = text.lines().next().map(str::trim) == Some("---");
+        let (name, description) = if has_front {
+            (front_in_text(&text, "name"), front_in_text(&text, "description"))
+        } else {
+            (String::new(), String::new())
+        };
+        let updated = fs::metadata(&path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| u64::try_from(d.as_millis()).ok());
+        Self {
+            has_front,
+            name,
+            description,
+            updated,
+        }
+    }
+
+    fn problems(&self, expected_name: &str) -> Vec<&'static str> {
+        let mut wrong = Vec::new();
+        if !self.has_front {
+            wrong.push("no-front-matter");
+            return wrong;
+        }
+        if self.description.is_empty() {
+            wrong.push("no-description");
+        }
+        if !self.name.is_empty() && self.name != expected_name {
+            wrong.push("name-differs");
+        }
+        wrong
+    }
 }
 
 /// What a skill's files hold, to tell two copies apart: `None` past what is
@@ -244,24 +287,6 @@ fn precedence(agent: &str) -> (&'static [&'static str], bool) {
     }
 }
 
-/// What is wrong with a skill an agent would load: said by a short code.
-fn problems(copy: &Copy) -> Vec<&'static str> {
-    let mut wrong = Vec::new();
-    let text = fs::read_to_string(copy.real.join("SKILL.md")).unwrap_or_default();
-    if text.lines().next().map(str::trim) != Some("---") {
-        wrong.push("no-front-matter");
-        return wrong;
-    }
-    if description(&copy.real).is_empty() {
-        wrong.push("no-description");
-    }
-    let named = front(&copy.real, "name");
-    if !named.is_empty() && named != copy.name {
-        wrong.push("name-differs");
-    }
-    wrong
-}
-
 /// Links in the agents' places to what is not there any more.
 fn broken_links(user: &Path) -> Vec<PathBuf> {
     let mut broken = Vec::new();
@@ -288,30 +313,42 @@ fn broken_links(user: &Path) -> Vec<PathBuf> {
 pub(crate) fn listed(user: &Path) -> Value {
     let copies = all_copies(user);
     let magpie = crate::magpie::Magpie::here(user);
-    let mut names: Vec<&str> = copies.iter().map(|c| c.name.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
-    let skills: Vec<Value> = names
+    let mut parsed_cache: std::collections::HashMap<PathBuf, ParsedSkill> =
+        std::collections::HashMap::new();
+    let mut by_name: std::collections::BTreeMap<&str, Vec<&Copy>> =
+        std::collections::BTreeMap::new();
+    for copy in &copies {
+        by_name.entry(copy.name.as_str()).or_default().push(copy);
+        parsed_cache
+            .entry(copy.real.clone())
+            .or_insert_with(|| ParsedSkill::read(&copy.real));
+    }
+    let skills: Vec<Value> = by_name
         .into_iter()
-        .map(|name| {
-            let these: Vec<&Copy> = copies.iter().filter(|c| c.name == name).collect();
-            let global = these.iter().find(|c| c.place.id == "agents");
-            // Versions: copies at one real folder are one; else by content.
-            let mut versions: Vec<(PathBuf, Option<u64>)> = Vec::new();
-            let version_of = |copy: &Copy, versions: &mut Vec<(PathBuf, Option<u64>)>| {
-                if let Some(at) = versions.iter().position(|(real, _)| *real == copy.real) {
-                    return at;
-                }
-                let print = fingerprint(&copy.real);
-                if let Some(at) = versions
-                    .iter()
-                    .position(|(_, other)| print.is_some() && *other == print)
-                {
-                    return at;
-                }
-                versions.push((copy.real.clone(), print));
-                versions.len() - 1
-            };
+        .map(|(name, these)| {
+            let global = these.iter().find(|c| c.place.id == "agents").copied();
+            // Versions: copies at one real folder are one; else lazily compare by content
+            // so single-real-path skills never read megabytes of assets to hash.
+            let mut versions: Vec<(PathBuf, Option<Option<u64>>)> = Vec::new();
+            let version_of =
+                |copy: &Copy, versions: &mut Vec<(PathBuf, Option<Option<u64>>)>| {
+                    if let Some(at) = versions.iter().position(|(real, _)| *real == copy.real) {
+                        return at;
+                    }
+                    if versions.is_empty() {
+                        versions.push((copy.real.clone(), None));
+                        return 0;
+                    }
+                    let print = fingerprint(&copy.real);
+                    for (at, (real, slot)) in versions.iter_mut().enumerate() {
+                        let other = *slot.get_or_insert_with(|| fingerprint(real));
+                        if print.is_some() && other == print {
+                            return at;
+                        }
+                    }
+                    versions.push((copy.real.clone(), Some(print)));
+                    versions.len() - 1
+                };
             // The global copy, if any, is version 0.
             if let Some(global) = global {
                 version_of(global, &mut versions);
@@ -323,16 +360,17 @@ pub(crate) fn listed(user: &Path) -> Value {
                         |_| copy.path.display().to_string(),
                         |rest| format!("~/{}", rest.display()),
                     );
+                    let meta = &parsed_cache[&copy.real];
                     json!({
                         "place": copy.place.id,
                         "path": copy.path,
                         "shown": shown,
-                        "description": description(&copy.real),
-                        "updated": updated(&copy.real),
+                        "description": meta.description,
+                        "updated": meta.updated,
                         "link": copy.link,
                         "version": version_of(copy, &mut versions),
                         "magpie": magpie.has_skill(copy.place.id, &copy.name, &copy.real),
-                        "problems": problems(copy),
+                        "problems": meta.problems(&copy.name),
                     })
                 })
                 .collect();
@@ -364,12 +402,13 @@ pub(crate) fn listed(user: &Path) -> Value {
                     (!found.is_empty()).then(|| ((*agent).to_owned(), json!(found)))
                 })
                 .collect();
-            let about = global.copied().unwrap_or(these[0]);
+            let about = global.unwrap_or(these[0]);
+            let about_meta = &parsed_cache[&about.real];
             json!({
                 "uses": uses,
                 "name": name,
-                "description": description(&about.real),
-                "updated": updated(&about.real),
+                "description": about_meta.description,
+                "updated": about_meta.updated,
                 "global": global.is_some(),
                 "agents": agents,
                 "magpie": listed_copies.iter().any(|c| c["magpie"] == true),
@@ -660,7 +699,7 @@ fn label(agent: &str) -> &str {
 
 /// The places a skill is to be in for every agent but those `off` to have
 /// it once: each read by none it is off for, nor by one given it already.
-fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
+pub(crate) fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
     let have: Vec<&str> = AGENTS
         .iter()
         .copied()
@@ -705,7 +744,7 @@ fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
 /// have it each hold it once (its folder, or a link to it), the others none.
 /// Every agent again: it is shared ([`share`]). What is turned off is
 /// remembered, for [`sync`] to leave it so.
-fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: bool) -> Result<(), String> {
+pub(crate) fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: bool) -> Result<(), String> {
     if !AGENTS.contains(&agent) {
         return Err(format!("No agent {agent}"));
     }
@@ -906,8 +945,13 @@ fn backups(home: &Path) -> Value {
 
 /// Deletes the backups older than `days` (all of them: 0).
 fn clear_backups(home: &Path, days: u64) -> Result<usize, String> {
-    let before = chrono::Local::now().timestamp_millis()
-        - i64::try_from(days).unwrap_or(0) * 24 * 60 * 60 * 1000;
+    let delta_ms = i64::try_from(days)
+        .ok()
+        .and_then(|d| d.checked_mul(24 * 60 * 60 * 1000))
+        .unwrap_or(i64::MAX);
+    let before = chrono::Local::now()
+        .timestamp_millis()
+        .saturating_sub(delta_ms);
     let mut cleared = 0;
     for backup in backups(home)["backups"].as_array().into_iter().flatten() {
         let old = days == 0 || backup["at"].as_i64().is_some_and(|at| at < before);
@@ -1105,16 +1149,28 @@ async fn scan(user: &Path, home: &Path, source: &str) -> Result<Value, String> {
         args.extend(["--", address.as_str(), into_text.as_str()]);
         crate::plugin::git(&args, &fetched).await?;
         match path {
-            Some(path) if !path.split('/').any(|part| part == "..") => into.join(path),
+            Some(path)
+                if !path.is_empty()
+                    && !Path::new(&path).is_absolute()
+                    && !path.starts_with('/')
+                    && !path.starts_with('\\')
+                    && !path.split('/').any(|part| part == "..") =>
+            {
+                into.join(path)
+            }
             _ => into,
         }
     };
+    let installed: std::collections::HashSet<String> = all_copies(user)
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
     let skills: Vec<Value> = found_in(&root)
         .into_iter()
         .filter_map(|dir| {
             let name = dir.file_name()?.to_str()?.to_owned();
             usable_name(&name).then(|| {
-                let there = all_copies(user).iter().any(|c| c.name == name);
+                let there = installed.contains(&name);
                 json!({"name":name,"description":description(&dir),"path":dir,"there":there})
             })
         })

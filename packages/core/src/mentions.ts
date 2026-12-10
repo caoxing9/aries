@@ -193,48 +193,110 @@ interface AliasEntry {
   providerId: string
   /** 0 = explicit `@model:<id>`, 1 = exact provider id, 2 = display label alias. */
   priority: number
+  lower: string
 }
 
-function buildProviderAliases(providers: readonly Provider[], onlyReady = true): AliasEntry[] {
+interface ProviderAliasIndex {
+  byId: Map<string, Provider>
+  aliases: AliasEntry[]
+  byFirstChar: Map<number, AliasEntry[]>
+}
+
+const allAliasCache = new WeakMap<readonly Provider[], ProviderAliasIndex>()
+const readyAliasCache = new WeakMap<readonly Provider[], ProviderAliasIndex>()
+const modelCandidatesCache = new WeakMap<Provider, { token: string; lower: string; modelId: string }[]>()
+
+function lowerAsciiCode(code: number): number {
+  return code >= 65 && code <= 90 ? code + 32 : code
+}
+
+function getProviderAliases(providers: readonly Provider[], onlyReady = true): ProviderAliasIndex {
+  const cache = onlyReady ? readyAliasCache : allAliasCache
+  const hit = cache.get(providers)
+  if (hit) return hit
   const source = onlyReady ? providers.filter(providerAvailable) : providers
+  const byId = new Map<string, Provider>()
   const list: AliasEntry[] = []
   for (const p of source) {
-    list.push({ token: `${MODEL_MENTION_PREFIX}${p.id}`, providerId: p.id, priority: 0 })
-    list.push({ token: p.id, providerId: p.id, priority: 1 })
-    if (p.label && p.label.toLowerCase() !== p.id.toLowerCase()) {
-      list.push({ token: p.label, providerId: p.id, priority: 2 })
+    byId.set(p.id, p)
+    const pref = `${MODEL_MENTION_PREFIX}${p.id}`
+    list.push({ token: pref, lower: pref.toLowerCase(), providerId: p.id, priority: 0 })
+    const idLower = p.id.toLowerCase()
+    list.push({ token: p.id, lower: idLower, providerId: p.id, priority: 1 })
+    if (p.label) {
+      const lblLower = p.label.toLowerCase()
+      if (lblLower !== idLower) {
+        list.push({ token: p.label, lower: lblLower, providerId: p.id, priority: 2 })
+      }
     }
   }
   // Match longest aliases first, breaking ties in favor of explicit `@model:<id>` then exact provider id over labels.
   list.sort((a, b) => b.token.length - a.token.length || a.priority - b.priority)
-  return list
+  const byFirstChar = new Map<number, AliasEntry[]>()
+  for (const entry of list) {
+    if (!entry.lower) continue
+    const ch = entry.lower.charCodeAt(0)
+    let bucket = byFirstChar.get(ch)
+    if (!bucket) {
+      bucket = []
+      byFirstChar.set(ch, bucket)
+    }
+    bucket.push(entry)
+  }
+  const res = { byId, aliases: list, byFirstChar }
+  cache.set(providers, res)
+  return res
 }
 
-function matchExplicitModel(rest: string, provider: Provider): { modelId: string; consumed: number } | null {
-  // Expect `:<modelId>` right after the provider token (with no leading space).
-  if (!rest.startsWith(':')) return null
-  const afterColon = rest.slice(1)
-  if (!afterColon || /\s/.test(afterColon[0])) return null
-
-  // Try matching known model ids/labels longest-first first (handles labels with spaces or colons).
-  const candidates: { token: string; modelId: string }[] = []
+function getModelCandidates(provider: Provider): { token: string; lower: string; modelId: string }[] {
+  const hit = modelCandidatesCache.get(provider)
+  if (hit) return hit
+  const candidates: { token: string; lower: string; modelId: string }[] = []
   for (const m of provider.models ?? []) {
-    candidates.push({ token: m.id, modelId: m.id })
-    if (m.label && m.label.toLowerCase() !== m.id.toLowerCase()) {
-      candidates.push({ token: m.label, modelId: m.id })
+    const idLower = m.id.toLowerCase()
+    candidates.push({ token: m.id, lower: idLower, modelId: m.id })
+    if (m.label) {
+      const lblLower = m.label.toLowerCase()
+      if (lblLower !== idLower) {
+        candidates.push({ token: m.label, lower: lblLower, modelId: m.id })
+      }
     }
   }
   candidates.sort((a, b) => b.token.length - a.token.length)
-  const lower = afterColon.toLowerCase()
+  modelCandidatesCache.set(provider, candidates)
+  return candidates
+}
+
+const isModelEdgeCode = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45
+
+const isModelBodyCode = (c: number): boolean => isModelEdgeCode(c) || c === 46 || c === 47
+
+function matchExplicitModelAt(
+  text: string,
+  start: number,
+  provider: Provider,
+): { modelId: string; consumed: number } | null {
+  // Expect `:<modelId>` right after the provider token (with no leading space).
+  if (text.charCodeAt(start) !== 58 /* ':' */) return null
+  const after = start + 1
+  if (after >= text.length || /\s/.test(text[after])) return null
+
+  // Try matching known model ids/labels longest-first (using original-text offsets so
+  // Unicode case folding like `İ` -> `i\u0307` can never shift indices).
+  const candidates = getModelCandidates(provider)
   for (const c of candidates) {
-    if (lower.startsWith(c.token.toLowerCase()) && isBoundary(afterColon[c.token.length])) {
+    const end = after + c.token.length
+    if (end <= text.length && isBoundary(text[end]) && text.slice(after, end).toLowerCase() === c.lower) {
       return { modelId: c.modelId, consumed: 1 + c.token.length }
     }
   }
-  // Fallback: accept an arbitrary non-whitespace model identifier (e.g. custom model id typed directly).
-  const m = afterColon.match(/^([A-Za-z0-9_-](?:[A-Za-z0-9._/-]*[A-Za-z0-9_-])?)(?=[^A-Za-z0-9._/-]|$)/)
-  if (m && m[1]) {
-    return { modelId: m[1], consumed: 1 + m[1].length }
+  // Fallback: scan full arbitrary custom model identifier through its delimiter (no length cap).
+  let end = after
+  while (end < text.length && isModelBodyCode(text.charCodeAt(end))) end++
+  if (end > after && isModelEdgeCode(text.charCodeAt(after)) && isModelEdgeCode(text.charCodeAt(end - 1))) {
+    const modelId = text.slice(after, end)
+    return { modelId, consumed: 1 + modelId.length }
   }
   return null
 }
@@ -247,27 +309,33 @@ function matchExplicitModel(rest: string, provider: Provider): { modelId: string
  */
 export function splitModelMentions(text: string, providers: readonly Provider[]): MentionTextPart[] {
   if (!text || !providers.length || !text.includes('@')) return text ? [{ text }] : []
-  const byId = new Map(providers.map((p) => [p.id, p]))
-  const aliases = buildProviderAliases(providers, false)
+  const { byId, byFirstChar } = getProviderAliases(providers, false)
   const out: MentionTextPart[] = []
   let plainStart = 0
   let pos = 0
 
   while (pos < text.length) {
     const at = text.indexOf('@', pos)
-    if (at < 0) break
+    if (at < 0 || at + 1 >= text.length) break
     const prev = at > 0 ? text[at - 1] : undefined
-    // Skip email addresses and embedded path segments (`foo@codex.com`, `a/b@codex`).
-    if (prev !== undefined && /[A-Za-z0-9._%+-/]/.test(prev)) {
+    // Skip email addresses and embedded path segments (`foo@codex.com`, `a/b@codex`),
+    // while allowing `,` so comma-chained mentions like `@Codex,@Gemini` highlight cleanly.
+    if (prev !== undefined && /[A-Za-z0-9._%+\-/]/.test(prev)) {
       pos = at + 1
       continue
     }
-    const afterAt = text.slice(at + 1)
-    const afterAtLower = afterAt.toLowerCase()
+    const start = at + 1
+    const first = text.charCodeAt(start)
+    const bucket = byFirstChar.get(first < 128 ? lowerAsciiCode(first) : text[start].toLowerCase().charCodeAt(0))
+    if (!bucket) {
+      pos = at + 1
+      continue
+    }
     let matched: AliasEntry | null = null
-    for (const entry of aliases) {
-      const tok = entry.token.toLowerCase()
-      if (afterAtLower.startsWith(tok) && isBoundary(afterAt[entry.token.length])) {
+    for (const entry of bucket) {
+      const tokLen = entry.token.length
+      if (start + tokLen > text.length || !isBoundary(text[start + tokLen])) continue
+      if (text.slice(start, start + tokLen).toLowerCase() === entry.lower) {
         matched = entry
         break
       }
@@ -276,11 +344,11 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
       pos = at + 1
       continue
     }
-    let end = at + 1 + matched.token.length
+    let end = start + matched.token.length
     let modelId: string | undefined
     const providerObj = byId.get(matched.providerId)
-    if (providerObj) {
-      const explicit = matchExplicitModel(text.slice(end), providerObj)
+    if (providerObj && text.charCodeAt(end) === 58 /* ':' */) {
+      const explicit = matchExplicitModelAt(text, end, providerObj)
       if (explicit) {
         modelId = explicit.modelId
         end += explicit.consumed
@@ -313,11 +381,9 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
  * mentions (`你先重构，顺便让 @Codex 审查`) so those flow naturally to the main AI.
  */
 export function parseLeadingModelMentions(raw: string, providers: readonly Provider[]): DirectModelDispatch | null {
-  const ready = providers.filter(providerAvailable)
-  if (ready.length < 2) return null
+  const { byId, aliases } = getProviderAliases(providers, true)
+  if (byId.size < 2) return null
 
-  const byId = new Map(ready.map((p) => [p.id, p]))
-  const aliases = buildProviderAliases(ready)
   let pos = 0
   const len = raw.length
   const targets: DirectModelTarget[] = []
@@ -328,23 +394,22 @@ export function parseLeadingModelMentions(raw: string, providers: readonly Provi
 
   skipSpaces()
   while (pos < len && raw[pos] === '@') {
-    const afterAt = raw.slice(pos + 1)
-    const afterAtLower = afterAt.toLowerCase()
+    const start = pos + 1
     let matched: AliasEntry | null = null
     for (const entry of aliases) {
-      const tok = entry.token.toLowerCase()
-      if (afterAtLower.startsWith(tok) && isBoundary(afterAt[entry.token.length])) {
+      const tokEnd = start + entry.token.length
+      if (tokEnd <= len && isBoundary(raw[tokEnd]) && raw.slice(start, tokEnd).toLowerCase() === entry.lower) {
         matched = entry
         break
       }
     }
     if (!matched) break
-    pos += 1 + matched.token.length
+    pos = start + matched.token.length
 
     let modelId: string | undefined
     const providerObj = byId.get(matched.providerId)
     if (providerObj) {
-      const explicit = matchExplicitModel(raw.slice(pos), providerObj)
+      const explicit = matchExplicitModelAt(raw, pos, providerObj)
       if (explicit) {
         modelId = explicit.modelId
         pos += explicit.consumed

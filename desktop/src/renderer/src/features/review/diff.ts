@@ -4,99 +4,20 @@
 // with: one column (unified) or old beside new (split). Pure: tested in
 // `diff.test.ts`.
 
-type Json = Record<string, unknown>
+import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
 
-export type LineKind = 'add' | 'remove' | 'context'
-
-export interface DiffLine {
-  kind: LineKind
-  content: string
-}
-
-export interface DiffHunk {
-  oldStart: number
-  oldCount: number
-  newStart: number
-  newCount: number
-  lines: DiffLine[]
-}
-
-export interface DiffFile {
-  path: string
-  oldPath?: string
-  isNew: boolean
-  isDeleted: boolean
-  additions: number
-  deletions: number
-  /** `ok`, or why there are no lines: `too_large` | `binary`. */
-  status: string
-  hunks: DiffHunk[]
-}
-
-export interface DiffSet {
-  files: DiffFile[]
-  /** More files than the service lists. */
-  tooLarge: boolean
-  error?: string
-}
-
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-
-export function diffFileOf(v: unknown): DiffFile | null {
-  const o = v as Json | null
-  const path = str(o?.path)
-  if (!o || !path) return null
-  const hunks = (Array.isArray(o.hunks) ? o.hunks : []).map((h): DiffHunk => {
-    const hj = h as Json
-    return {
-      oldStart: num(hj.oldStart),
-      oldCount: num(hj.oldCount),
-      newStart: num(hj.newStart),
-      newCount: num(hj.newCount),
-      lines: (Array.isArray(hj.lines) ? hj.lines : [])
-        .map((l): DiffLine | null => {
-          const t = str((l as Json).type)
-          if (t !== 'add' && t !== 'remove' && t !== 'context') return null
-          return { kind: t, content: str((l as Json).content) ?? '' }
-        })
-        .filter((l): l is DiffLine => !!l),
-    }
-  })
-  return {
-    path,
-    oldPath: str(o.oldPath),
-    isNew: o.isNew === true,
-    isDeleted: o.isDeleted === true,
-    additions: num(o.additions),
-    deletions: num(o.deletions),
-    status: str(o.status) ?? 'ok',
-    hunks,
-  }
-}
-
-/** The service's answer about an error: a string, or `{message}`. */
-export function errorOf(payload: Json): string | undefined {
-  const e = payload.error
-  if (typeof e === 'string') return e
-  if (e && typeof e === 'object') return str((e as Json).message) ?? JSON.stringify(e)
-  return undefined
-}
-
-export function diffSetOf(payload: Json): DiffSet {
-  return {
-    files: (Array.isArray(payload.files) ? payload.files : []).map(diffFileOf).filter((f): f is DiffFile => !!f),
-    tooLarge: payload.diffTooLarge === true,
-    error: errorOf(payload),
-  }
-}
-
-export function totals(files: DiffFile[]): { additions: number; deletions: number } {
-  return files.reduce((t, f) => ({ additions: t.additions + f.additions, deletions: t.deletions + f.deletions }), {
-    additions: 0,
-    deletions: 0,
-  })
-}
+export {
+  type DiffFile,
+  diffFileOf,
+  type DiffHunk,
+  type DiffLine,
+  type DiffSet,
+  diffSetOf,
+  errorOf,
+  hunkLabel,
+  type LineKind,
+  totals,
+} from '@aries/core/diffView'
 
 // ---------------------------------------------------------------------------
 // Rows
@@ -122,10 +43,6 @@ export interface HunkHeader {
   label: string
   /** Lines between the last hunk and this one that are not shown. */
   hidden: number
-}
-
-export function hunkLabel(h: DiffHunk): string {
-  return `@@ -${h.oldStart},${h.oldCount} +${h.newStart},${h.newCount} @@`
 }
 
 export function unifiedRows(file: DiffFile): (UnifiedRow | HunkHeader)[] {
@@ -246,51 +163,86 @@ const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu
 export function wordSpans(a: string, b: string): [Span[], Span[]] {
   const ta = a.match(TOKEN) ?? []
   const tb = b.match(TOKEN) ?? []
-  if (!ta.length || !tb.length || ta.length * tb.length > 160_000) return [[], []]
-  // LCS table, from the end.
   const n = ta.length
   const m = tb.length
-  const table: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      table[i][j] = ta[i] === tb[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+  if (!n || !m) return [[], []]
+
+  // Strip identical leading and trailing tokens so the LCS runs only on the differing middle.
+  let prefix = 0
+  while (prefix < n && prefix < m && ta[prefix] === tb[prefix]) prefix++
+  let suffix = 0
+  while (suffix + prefix < n && suffix + prefix < m && ta[n - 1 - suffix] === tb[m - 1 - suffix]) suffix++
+
+  const midN = n - prefix - suffix
+  const midM = m - prefix - suffix
+  if (midN * midM > 160_000) return [[], []]
+
+  const keptA = new Uint8Array(n)
+  const keptB = new Uint8Array(m)
+  for (let k = 0; k < prefix; k++) {
+    keptA[k] = 1
+    keptB[k] = 1
+  }
+  for (let k = 0; k < suffix; k++) {
+    keptA[n - 1 - k] = 1
+    keptB[m - 1 - k] = 1
+  }
+
+  if (midN > 0 && midM > 0) {
+    // Flat LCS table over only the middle slice.
+    const cols = midM + 1
+    const table = new Uint16Array((midN + 1) * cols)
+    for (let i = midN - 1; i >= 0; i--) {
+      const rowOff = i * cols
+      const nextOff = rowOff + cols
+      const tokA = ta[prefix + i]
+      for (let j = midM - 1; j >= 0; j--) {
+        if (tokA === tb[prefix + j]) {
+          table[rowOff + j] = table[nextOff + j + 1] + 1
+        } else {
+          const down = table[nextOff + j]
+          const right = table[rowOff + j + 1]
+          table[rowOff + j] = down >= right ? down : right
+        }
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < midN && j < midM) {
+      if (ta[prefix + i] === tb[prefix + j]) {
+        keptA[prefix + i] = 1
+        keptB[prefix + j] = 1
+        i++
+        j++
+      } else if (table[(i + 1) * cols + j] >= table[i * cols + j + 1]) i++
+      else j++
     }
   }
-  const keptA = Array.from({ length: n }, () => false)
-  const keptB = Array.from({ length: m }, () => false)
-  let i = 0
-  let j = 0
-  while (i < n && j < m) {
-    if (ta[i] === tb[j]) {
-      keptA[i++] = true
-      keptB[j++] = true
-    } else if (table[i + 1][j] >= table[i][j + 1]) i++
-    else j++
-  }
-  const spans = (tokens: string[], kept: boolean[]): Span[] => {
+
+  const spans = (tokens: string[], kept: Uint8Array, text: string): Span[] => {
     const out: Span[] = []
     let at = 0
-    tokens.forEach((tok, k) => {
-      const end = at + tok.length
+    for (let k = 0; k < tokens.length; k++) {
+      const end = at + tokens[k].length
       if (!kept[k]) {
         const last = out[out.length - 1]
         if (last && last[1] === at) last[1] = end
         else out.push([at, end])
       }
       at = end
-    })
+    }
     // Blanks at a span's edges are not what changed.
-    return out
-      .map(([from, to]): Span => {
-        const text = tokens.join('')
-        while (from < to && /\s/.test(text[from])) from++
-        while (to > from && /\s/.test(text[to - 1])) to--
-        return [from, to]
-      })
-      .filter(([from, to]) => to > from)
+    const trimmed: Span[] = []
+    for (let k = 0; k < out.length; k++) {
+      let [from, to] = out[k]
+      while (from < to && /\s/.test(text[from])) from++
+      while (to > from && /\s/.test(text[to - 1])) to--
+      if (to > from) trimmed.push([from, to])
+    }
+    return trimmed
   }
-  const sa = spans(ta, keptA)
-  const sb = spans(tb, keptB)
+  const sa = spans(ta, keptA, a)
+  const sb = spans(tb, keptB, b)
   const changed = (list: Span[], len: number) => list.reduce((t, [f, e]) => t + e - f, 0) / Math.max(1, len)
   // Hardly anything in common: the whole line changed, nothing to point at.
   if (changed(sa, a.length) > 0.7 && changed(sb, b.length) > 0.7) return [[], []]

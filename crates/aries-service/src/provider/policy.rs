@@ -433,6 +433,7 @@ fn evaluate_isolated_dir(
                 workspace_dir,
                 board_shared_dir,
                 is_git_worktree,
+                start.orchestration.aries_home.as_deref(),
             )
         }) {
             return Decision::Allow;
@@ -576,6 +577,34 @@ fn writes_within_roots(req: &ToolRequest<'_>, primary: &str, extra: &[String]) -
         .all(|p| path_within_any(p, &roots, true))
 }
 
+/// Canonicalizes `path` by resolving its nearest existing ancestor (following symlinks)
+/// and re-attaching any genuinely not-yet-created suffix components.
+/// Rejects dangling or unresolvable symlinks (fail-closed) by returning `None`.
+fn resolve_existing_prefix(path: &Path) -> Option<PathBuf> {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(canon) = std::fs::canonicalize(cur) {
+            let mut out = canon;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return Some(out);
+        }
+        // Only strip `cur` if it genuinely does not exist on disk (`NotFound`).
+        // A dangling symlink (or ELOOP/EACCES/ENOTDIR) MUST NOT be treated as a
+        // harmless missing filename, because creating/opening it could follow the
+        // link outside the allowed roots.
+        match std::fs::symlink_metadata(cur) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return None,
+        }
+        let name = cur.file_name()?;
+        tail.push(name.to_os_string());
+        cur = cur.parent()?;
+    }
+}
+
 fn path_within_any(raw_path: &str, roots: &[&Path], allow_relative: bool) -> bool {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
@@ -586,30 +615,76 @@ fn path_within_any(raw_path: &str, roots: &[&Path], allow_relative: bool) -> boo
         return false;
     }
     if p.is_absolute() {
-        if roots.iter().any(|root| p.starts_with(root)) {
-            return true;
-        }
-        // Handle macOS `/var` -> `/private/var` or symlinked workspace roots cleanly.
-        if let Ok(canon_p) = std::fs::canonicalize(p) {
-            return roots.iter().any(|root| {
-                std::fs::canonicalize(root)
-                    .map(|cr| canon_p.starts_with(&cr))
-                    .unwrap_or_else(|_| canon_p.starts_with(root))
-            });
-        }
-        // For not-yet-created files, canonicalize the nearest existing ancestor.
-        if let Some(parent) = p.parent()
-            && let Ok(canon_parent) = std::fs::canonicalize(parent)
-        {
-            return roots.iter().any(|root| {
-                std::fs::canonicalize(root)
-                    .map(|cr| canon_parent.starts_with(&cr))
-                    .unwrap_or_else(|_| canon_parent.starts_with(root))
-            });
-        }
-        false
+        let resolved_p = resolve_existing_prefix(p);
+        roots.iter().any(|root| {
+            // When `root` exists on disk, ALWAYS verify against canonicalized paths so
+            // symlinks (including dangling symlinks) pointing outside `root` are rejected.
+            if let Ok(canon_root) = std::fs::canonicalize(root) {
+                resolved_p
+                    .as_ref()
+                    .is_some_and(|rp| rp.starts_with(&canon_root))
+            } else {
+                // Non-existent synthetic root (e.g. pure unit tests): fall back to lexical prefix.
+                p.starts_with(root)
+            }
+        })
     } else {
-        allow_relative && !trimmed.starts_with('~')
+        if !allow_relative || trimmed.starts_with('~') {
+            return false;
+        }
+        // If the primary root exists on disk, fail-closed unless the relative path
+        // resolves strictly within `canon_root` (rejecting dangling symlinks too).
+        if let Some(primary) = roots.first()
+            && let Ok(canon_root) = std::fs::canonicalize(primary)
+        {
+            return resolve_existing_prefix(&canon_root.join(p))
+                .is_some_and(|resolved_rel| resolved_rel.starts_with(&canon_root));
+        }
+        true
+    }
+}
+
+/// Extracts file path operands from `sed` arguments, skipping `-e`/`--expression`
+/// scripts, other flags, `--` end-of-options, and the first positional script when `-e` is absent.
+fn sed_file_operands<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    let mut paths = Vec::new();
+    let mut has_e = false;
+    let mut after_dd = false;
+    let mut idx = 0;
+    while idx < rest.len() {
+        let a = rest[idx];
+        if !after_dd {
+            if a == "--" {
+                after_dd = true;
+                idx += 1;
+                continue;
+            }
+            if a == "-e" || a == "--expression" {
+                has_e = true;
+                idx += 2;
+                continue;
+            }
+            if a.starts_with("--expression=")
+                || (a.starts_with("-e") && a.len() > 2 && !a.starts_with("--"))
+            {
+                has_e = true;
+                idx += 1;
+                continue;
+            }
+            if a.starts_with('-') {
+                idx += 1;
+                continue;
+            }
+        }
+        paths.push(a);
+        idx += 1;
+    }
+    if has_e {
+        paths
+    } else if paths.len() >= 2 {
+        paths[1..].to_vec()
+    } else {
+        Vec::new()
     }
 }
 
@@ -654,7 +729,15 @@ fn is_reading_aries_skill(aries_home: &Path, req: &ToolRequest<'_>) -> bool {
             return false;
         }
         let bin = binary_name(&seg.argv);
-        if matches!(bin, Some("cat" | "head" | "tail" | "sed")) {
+        if bin == Some("sed") {
+            let rest: Vec<&str> = seg.argv.iter().skip(1).map(String::as_str).collect();
+            if !is_safe_readonly_sed(&rest) {
+                return false;
+            }
+            let file_args = sed_file_operands(&rest);
+            return !file_args.is_empty() && file_args.iter().all(|p| matches_skill(p));
+        }
+        if matches!(bin, Some("cat" | "head" | "tail")) {
             let paths: Vec<&str> = seg
                 .argv
                 .iter()
@@ -710,6 +793,8 @@ struct ShellSegment {
     redirects: Vec<(String, String)>,
     /// True if unquoted or double-quoted `$(...)` / backtick expansion appeared.
     has_unsafe_expansion: bool,
+    /// True if unquoted or double-quoted `$VAR` / `${VAR}` parameter expansion appeared.
+    has_var_expansion: bool,
 }
 
 /// If `argv` is a standard shell wrapper (`sh -c ...`, `/bin/zsh -lc ...`,
@@ -753,7 +838,7 @@ fn binary_name(argv: &[String]) -> Option<&str> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
-    Word { text: String, unsafe_exp: bool },
+    Word { text: String, unsafe_exp: bool, var_exp: bool },
     Pipe,
     And,
     Or,
@@ -956,6 +1041,7 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
                 }
                 let mut word = String::new();
                 let mut unsafe_exp = false;
+                let mut var_exp = false;
                 while i < chars.len() {
                     let ch = chars[i];
                     if ch.is_ascii_whitespace()
@@ -996,6 +1082,15 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
                                         && chars[i + 1] == '(')
                                 {
                                     unsafe_exp = true;
+                                } else if chars[i] == '$'
+                                    && i + 1 < chars.len()
+                                    && (chars[i + 1] == '{'
+                                        || chars[i + 1].is_ascii_alphabetic()
+                                        || chars[i + 1] == '_'
+                                        || chars[i + 1].is_ascii_digit()
+                                        || matches!(chars[i + 1], '@' | '*' | '?' | '#' | '$'))
+                                {
+                                    var_exp = true;
                                 }
                                 word.push(chars[i]);
                                 i += 1;
@@ -1027,6 +1122,17 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
                             word.push(ch);
                             i += 1;
                         }
+                        '$' if i + 1 < chars.len()
+                            && (chars[i + 1] == '{'
+                                || chars[i + 1].is_ascii_alphabetic()
+                                || chars[i + 1] == '_'
+                                || chars[i + 1].is_ascii_digit()
+                                || matches!(chars[i + 1], '@' | '*' | '?' | '#' | '$')) =>
+                        {
+                            var_exp = true;
+                            word.push(ch);
+                            i += 1;
+                        }
                         _ => {
                             word.push(ch);
                             i += 1;
@@ -1036,6 +1142,7 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
                 out.push(Tok::Word {
                     text: word,
                     unsafe_exp,
+                    var_exp,
                 });
             }
         }
@@ -1084,6 +1191,7 @@ fn parse_shell_statements_once(raw: &str) -> Option<Vec<ShellStatement>> {
         argv: Vec::new(),
         redirects: Vec::new(),
         has_unsafe_expansion: false,
+        has_var_expansion: false,
     };
     let mut heredoc_safe = false;
     let mut i = 0;
@@ -1097,6 +1205,7 @@ fn parse_shell_statements_once(raw: &str) -> Option<Vec<ShellStatement>> {
                     argv: Vec::new(),
                     redirects: Vec::new(),
                     has_unsafe_expansion: false,
+                    has_var_expansion: false,
                 },
             ));
         }
@@ -1136,18 +1245,24 @@ fn parse_shell_statements_once(raw: &str) -> Option<Vec<ShellStatement>> {
             }
             Tok::Redir(op) => {
                 // `2>&1` / `>&2` have their target as the next word (or inline).
-                let Some(Tok::Word { text, unsafe_exp }) = tokens.get(i + 1) else {
+                let Some(Tok::Word { text, unsafe_exp, var_exp }) = tokens.get(i + 1) else {
                     return None;
                 };
                 if *unsafe_exp {
                     cur_seg.has_unsafe_expansion = true;
                 }
+                if *var_exp {
+                    cur_seg.has_var_expansion = true;
+                }
                 cur_seg.redirects.push((op.clone(), text.clone()));
                 i += 1;
             }
-            Tok::Word { text, unsafe_exp } => {
+            Tok::Word { text, unsafe_exp, var_exp } => {
                 if *unsafe_exp {
                     cur_seg.has_unsafe_expansion = true;
+                }
+                if *var_exp {
+                    cur_seg.has_var_expansion = true;
                 }
                 if cur_seg.argv.is_empty() && is_env_assignment(text) {
                     cur_seg.env_vars.push(text.clone());
@@ -1286,7 +1401,10 @@ pub fn is_safe_readonly_shell(cmd: &str) -> bool {
     };
     for stmt in &stmts {
         for seg in &stmt.pipeline {
-            if seg.has_unsafe_expansion || !is_safe_env_assignments(&seg.env_vars) {
+            if seg.has_unsafe_expansion
+                || seg.has_var_expansion
+                || !is_safe_env_assignments(&seg.env_vars)
+            {
                 return false;
             }
             if !seg
@@ -1321,10 +1439,12 @@ fn is_safe_readonly_segment(argv: &[String]) -> bool {
             matches!(*a, "-x" | "-X" | "--exec" | "--exec-batch")
                 || a.starts_with("--exec=")
                 || a.starts_with("--exec-batch=")
+                || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains(['x', 'X']))
         }),
         "sort" => !rest.iter().any(|a| {
             *a == "-o"
                 || a.starts_with("-o")
+                || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('o'))
                 || *a == "--output"
                 || a.starts_with("--output=")
                 || *a == "--compress-program"
@@ -1516,32 +1636,97 @@ fn is_safe_readonly_git(args: &[&str], allow_identity: bool) -> bool {
     let Some((sub, rest)) = parse_git_subcommand(args, allow_identity) else {
         return false;
     };
-    if rest
-        .iter()
-        .any(|a| *a == "--output" || a.starts_with("--output="))
-    {
+    if rest.iter().any(|a| {
+        *a == "--output"
+            || a.starts_with("--output=")
+            || *a == "--ext-diff"
+            || *a == "--open-files-in-pager"
+            || a.starts_with("--open-files-in-pager=")
+    }) {
         return false;
     }
     match sub {
-        "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "blame" | "grep"
-        | "shortlog" | "describe" | "merge-base" | "rev-list" | "name-rev" | "for-each-ref"
-        | "cat-file" | "ls-tree" => true,
-        "branch" => !rest.iter().any(|f| {
-            matches!(
-                *f,
-                "-d" | "-D"
-                    | "-m"
-                    | "-M"
-                    | "-c"
-                    | "-C"
-                    | "-f"
-                    | "--delete"
-                    | "--move"
-                    | "--copy"
-                    | "--force"
-            )
+        "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "blame" | "shortlog"
+        | "describe" | "merge-base" | "rev-list" | "name-rev" | "for-each-ref" | "cat-file"
+        | "ls-tree" => true,
+        "grep" => !rest.iter().any(|a| {
+            *a == "-O"
+                || a.starts_with("-O")
+                || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('O'))
         }),
-        "tag" => rest.is_empty() || rest.iter().any(|f| matches!(*f, "-l" | "--list")),
+        "branch" => {
+            let mut has_list_mode = false;
+            let mut has_positional = false;
+            for &f in rest {
+                if matches!(
+                    f,
+                    "-d" | "-D"
+                        | "-m"
+                        | "-M"
+                        | "-c"
+                        | "-C"
+                        | "-f"
+                        | "--delete"
+                        | "--move"
+                        | "--copy"
+                        | "--force"
+                        | "--set-upstream-to"
+                        | "--unset-upstream"
+                        | "--edit-description"
+                ) || f.starts_with("--set-upstream-to=")
+                    || (f.starts_with('-')
+                        && !f.starts_with("--")
+                        && f[1..].contains(['d', 'D', 'm', 'M', 'c', 'C', 'f', 'u']))
+                {
+                    return false;
+                }
+                if matches!(
+                    f,
+                    "-l" | "--list"
+                        | "--show-current"
+                        | "--contains"
+                        | "--no-contains"
+                        | "--merged"
+                        | "--no-merged"
+                        | "--points-at"
+                ) {
+                    has_list_mode = true;
+                } else if !f.starts_with('-') {
+                    has_positional = true;
+                }
+            }
+            // Bare `git branch <name>` creates a new branch; allow positional args only in explicit list/query mode.
+            !has_positional || has_list_mode
+        }
+        "tag" => {
+            let mut has_list = rest.is_empty();
+            for &f in rest {
+                if matches!(
+                    f,
+                    "-d" | "--delete"
+                        | "-f"
+                        | "--force"
+                        | "-a"
+                        | "--annotate"
+                        | "-s"
+                        | "--sign"
+                        | "-u"
+                        | "-m"
+                        | "-F"
+                        | "-v"
+                        | "--verify"
+                ) || (f.starts_with('-')
+                    && !f.starts_with("--")
+                    && f[1..].contains(['d', 'f', 'a', 's', 'u', 'm', 'F']))
+                {
+                    return false;
+                }
+                if matches!(f, "-l" | "--list") {
+                    has_list = true;
+                }
+            }
+            has_list
+        }
         _ => false,
     }
 }
@@ -1599,6 +1784,120 @@ fn parse_git_subcommand<'a>(
     None
 }
 
+fn is_safe_sed_in_roots(rest: &[&str], effective_cwd: &Path, read_roots: &[&Path]) -> bool {
+    if !is_safe_readonly_sed(rest) {
+        return false;
+    }
+    sed_file_operands(rest).into_iter().all(|arg| {
+        if arg == "/dev/null" {
+            return true;
+        }
+        if arg.starts_with("~/")
+            || arg == "~"
+            || arg.contains("../")
+            || arg == ".."
+            || arg.ends_with("/..")
+        {
+            return false;
+        }
+        let p = Path::new(arg);
+        if p.is_absolute() {
+            path_within_any(arg, read_roots, false)
+        } else {
+            let joined = effective_cwd.join(p);
+            let joined_str = joined.to_string_lossy();
+            path_within_any(&joined_str, read_roots, false)
+        }
+    })
+}
+
+/// Soundly expands `reachable_cwds` across a `cd <target>` transition by checking EVERY
+/// currently reachable cwd resolves inside `allowed_roots` and unioning all resulting targets
+/// (over-approximating both `sh`/`bash` subshell pipelines, `zsh`/`lastpipe` current-shell
+/// pipelines, and conditional `&&`/`||` branches; capped at 16 states).
+fn advance_reachable_cwds(
+    reachable: &mut Vec<PathBuf>,
+    target: &str,
+    allowed_roots: &[&Path],
+) -> bool {
+    if target.is_empty() || target == "-" {
+        return false;
+    }
+    let p = Path::new(target);
+    let mut added: Vec<PathBuf> = Vec::new();
+    for base in reachable.iter() {
+        let next = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            base.join(p)
+        };
+        if !path_within_any(&next.to_string_lossy(), allowed_roots, false) {
+            return false;
+        }
+        if !reachable.contains(&next) && !added.contains(&next) {
+            added.push(next);
+        }
+    }
+    if reachable.len() + added.len() > 16 {
+        return false;
+    }
+    reachable.extend(added);
+    true
+}
+
+/// Read-only shell validation for a non-Git isolated worker running in a permitted read-only
+/// root (`workspace_dir` / `board_shared_dir`): enforces the same `sed` operand and `cd`
+/// containment against `read_roots` across every reachable working directory.
+fn is_safe_readonly_shell_in_roots(cmd: &str, start_cwd: &Path, read_roots: &[&Path]) -> bool {
+    let Some(stmts) = parse_shell_statements(cmd) else {
+        return false;
+    };
+    let mut reachable_cwds = vec![start_cwd.to_path_buf()];
+    for stmt in &stmts {
+        for seg in &stmt.pipeline {
+            if seg.has_unsafe_expansion
+                || seg.has_var_expansion
+                || !is_safe_env_assignments(&seg.env_vars)
+            {
+                return false;
+            }
+            if !seg
+                .redirects
+                .iter()
+                .all(|(op, t)| is_benign_devnull_redirect(op, t))
+            {
+                return false;
+            }
+            let refs: Vec<&str> = seg.argv.iter().map(String::as_str).collect();
+            let Some((&first, rest)) = refs.split_first() else {
+                return false;
+            };
+            let bin = binary_basename(first);
+            if bin == "cd" {
+                if rest.len() != 1
+                    || !advance_reachable_cwds(&mut reachable_cwds, rest[0], read_roots)
+                {
+                    return false;
+                }
+                continue;
+            }
+            if bin == "sed" {
+                if !reachable_cwds
+                    .iter()
+                    .all(|cwd| is_safe_sed_in_roots(rest, cwd, read_roots))
+                {
+                    return false;
+                }
+                continue;
+            }
+            if !is_safe_readonly_segment(&seg.argv) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Verifies a shell command is safe to auto-approve inside an isolated
 /// worker directory (`run_dir`, either a git worktree or a non-git run dir):
 /// - Rejects any command whose explicit `cmd_cwd` escapes `run_dir` (except
@@ -1617,6 +1916,7 @@ pub fn is_safe_isolated_shell(
     workspace_dir: &str,
     board_shared_dir: Option<&str>,
     is_git_worktree: bool,
+    aries_home: Option<&Path>,
 ) -> bool {
     let run_p = Path::new(run_dir);
     let tmp = Path::new("/tmp");
@@ -1635,12 +1935,25 @@ pub fn is_safe_isolated_shell(
             ro_roots.push(p);
         }
     }
+    // Always protect Aries's service home (skills, config, state, other worktrees) from writes,
+    // even when `aries_home` itself resides under `/tmp` (e.g. Linux CI temp dirs).
+    // `is_allowed_write_path` checks `run_p` first, so writes inside `run_p` remain allowed.
+    if let Some(home) = aries_home
+        && home != run_p
+    {
+        ro_roots.push(home);
+    }
+    let mut reachable_cwds: Vec<PathBuf> = vec![cmd_cwd
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| run_p.to_path_buf())];
     if let Some(cwd) = cmd_cwd.map(str::trim).filter(|s| !s.is_empty())
         && !path_within_any(cwd, &[run_p], true)
     {
         if !is_git_worktree
             && path_within_any(cwd, &read_roots, false)
-            && is_safe_readonly_shell(cmd)
+            && is_safe_readonly_shell_in_roots(cmd, Path::new(cwd), &read_roots)
         {
             return true;
         }
@@ -1651,7 +1964,10 @@ pub fn is_safe_isolated_shell(
     };
     for stmt in &stmts {
         for seg in &stmt.pipeline {
-            if seg.has_unsafe_expansion || !is_safe_env_assignments(&seg.env_vars) {
+            if seg.has_unsafe_expansion
+                || seg.has_var_expansion
+                || !is_safe_env_assignments(&seg.env_vars)
+            {
                 return false;
             }
             for (op, target) in &seg.redirects {
@@ -1665,7 +1981,22 @@ pub fn is_safe_isolated_shell(
                     return false;
                 }
             }
-            if !is_safe_isolated_segment(&seg.argv, &seg.env_vars, run_p, &read_roots, &ro_roots) {
+            if seg.argv.first().map(|s| binary_basename(s)) == Some("cd") {
+                if seg.argv.len() != 2
+                    || !advance_reachable_cwds(&mut reachable_cwds, &seg.argv[1], &[run_p])
+                {
+                    return false;
+                }
+                continue;
+            }
+            if !is_safe_isolated_segment(
+                &seg.argv,
+                &seg.env_vars,
+                run_p,
+                &reachable_cwds,
+                &read_roots,
+                &ro_roots,
+            ) {
                 return false;
             }
         }
@@ -1749,10 +2080,18 @@ fn is_safe_env_assignments(vars: &[String]) -> bool {
                 | "GIT_SSH"
                 | "GIT_SSH_COMMAND"
                 | "GIT_EXEC_PATH"
-                | "GIT_CONFIG_PARAMETERS"
-                | "GIT_CONFIG_GLOBAL"
+                | "GIT_PAGER"
+                | "GIT_EXTERNAL_DIFF"
+                | "GIT_EDITOR"
+                | "GIT_SEQUENCE_EDITOR"
+                | "GIT_ASKPASS"
+                | "SSH_ASKPASS"
+                | "PAGER"
+                | "EDITOR"
+                | "VISUAL"
         ) && !upper.starts_with("LD_")
             && !upper.starts_with("DYLD_")
+            && !upper.starts_with("GIT_CONFIG_")
     })
 }
 
@@ -1760,6 +2099,7 @@ fn is_safe_isolated_segment(
     argv: &[String],
     env_vars: &[String],
     wt: &Path,
+    reachable_cwds: &[PathBuf],
     read_roots: &[&Path],
     ro_roots: &[&Path],
 ) -> bool {
@@ -1771,13 +2111,28 @@ fn is_safe_isolated_segment(
         return false;
     };
     let bin = binary_basename(first);
-    // Validate `cd` and `git` BEFORE falling back to `is_safe_readonly_segment` so
-    // chained commands cannot `cd` or `git -C` outside the isolated run directory.
+    // Validate `cd`, `git`, and `sed` BEFORE falling back to `is_safe_readonly_segment` so
+    // chained commands cannot `cd`/`git -C` outside `wt` or `sed`-read arbitrary host files.
     if bin == "cd" {
-        return rest.len() == 1 && path_within_any(rest[0], &[wt], true);
+        return rest.len() == 1
+            && rest[0] != "-"
+            && reachable_cwds.iter().all(|base| {
+                let p = Path::new(rest[0]);
+                let next = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    base.join(p)
+                };
+                path_within_any(&next.to_string_lossy(), &[wt], false)
+            });
     }
     if bin == "git" {
         return is_safe_worktree_git(rest, wt);
+    }
+    if bin == "sed" {
+        return reachable_cwds
+            .iter()
+            .all(|cwd| is_safe_sed_in_roots(rest, cwd, read_roots));
     }
     if is_safe_readonly_segment(argv) {
         return true;
@@ -1788,8 +2143,26 @@ fn is_safe_isolated_segment(
             let mut idx = 0;
             let mut extra_env = Vec::new();
             while idx < rest.len() && (rest[idx].contains('=') || rest[idx].starts_with('-')) {
-                if rest[idx].contains('=') {
-                    extra_env.push(rest[idx].to_owned());
+                let tok = rest[idx];
+                if tok.contains('=') && !tok.starts_with('-') {
+                    extra_env.push(tok.to_owned());
+                } else {
+                    // Reject split-string (`-S`) and directory-changing (`-C`/`--chdir`) flags.
+                    if tok == "-S"
+                        || tok == "--split-string"
+                        || tok.starts_with("--split-string=")
+                        || tok == "-C"
+                        || tok == "--chdir"
+                        || tok.starts_with("--chdir=")
+                        || (tok.starts_with('-')
+                            && !tok.starts_with("--")
+                            && tok[1..].contains(['S', 'C']))
+                    {
+                        return false;
+                    }
+                    if tok == "-u" || tok == "--unset" {
+                        idx += 1;
+                    }
                 }
                 idx += 1;
             }
@@ -1797,10 +2170,11 @@ fn is_safe_isolated_segment(
                 return false;
             }
             if idx >= rest.len() {
-                return true;
+                // Only bare `env` (print env) with no flags/assignments is safe; otherwise reject.
+                return rest.is_empty();
             }
             let inner: Vec<String> = rest[idx..].iter().map(|s| (*s).to_owned()).collect();
-            is_safe_isolated_segment(&inner, &[], wt, read_roots, ro_roots)
+            is_safe_isolated_segment(&inner, &[], wt, reachable_cwds, read_roots, ro_roots)
         }
         "timeout" => {
             let mut idx = 0;
@@ -1813,17 +2187,9 @@ fn is_safe_isolated_segment(
                 return false;
             }
             let inner: Vec<String> = rest[idx..].iter().map(|s| (*s).to_owned()).collect();
-            is_safe_isolated_segment(&inner, &[], wt, read_roots, ro_roots)
+            is_safe_isolated_segment(&inner, &[], wt, reachable_cwds, read_roots, ro_roots)
         }
-        "echo" | "printf" | "test" | "[" | "awk" | "jq" | "sed" => {
-            // Allow `sed` (including `-i`) only when no argument escapes `run_dir`.
-            if bin == "sed"
-                && rest.iter().any(|a| *a == "-i" || a.starts_with("-i") || *a == "--in-place")
-            {
-                return paths_stay_in_worktree(rest, wt, ro_roots);
-            }
-            true
-        }
+        "echo" | "printf" | "test" | "[" | "jq" => true,
         // `cp` may read from read-only roots (`workspace_dir`, `board_shared_dir`)
         // as long as the destination stays strictly inside `run_dir` (or scratch `/tmp`
         // outside read-only roots). Reject `-t` / `--target-directory` which move

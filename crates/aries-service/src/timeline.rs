@@ -16,7 +16,7 @@
 
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     io::Write,
     path::{Path, PathBuf},
@@ -30,6 +30,8 @@ pub struct Row {
 
 pub struct Timeline {
     rows: Vec<Row>,
+    /// Index of the most recent `tool_call` row per non-empty `callId` for O(1) updates.
+    call_index: HashMap<String, usize>,
     seq: u64,
     path: PathBuf,
     /// The `start` of each row changed since the log was last written.
@@ -88,9 +90,18 @@ impl Timeline {
             Err(error) => return Err(error),
         }
         let rows: Vec<Row> = rows.into_values().collect();
+        let mut call_index = HashMap::new();
+        for (idx, row) in rows.iter().enumerate() {
+            if row.item["type"] == "tool_call"
+                && let Some(call) = row.item["callId"].as_str().filter(|c| !c.is_empty())
+            {
+                call_index.insert(call.to_owned(), idx);
+            }
+        }
         let timeline = Self {
             seq: rows.iter().map(|row| row.end).max().unwrap_or(0),
             unsaved: BTreeSet::new(),
+            call_index,
             rows,
             path,
         };
@@ -128,12 +139,10 @@ impl Timeline {
             fs::create_dir_all(dir)?;
         }
         let mut log = String::new();
-        for row in self
-            .rows
-            .iter()
-            .filter(|row| self.unsaved.contains(&row.start))
-        {
-            log.push_str(&Self::line(row));
+        for &start in &self.unsaved {
+            if let Ok(idx) = self.rows.binary_search_by_key(&start, |row| row.start) {
+                log.push_str(&Self::line(&self.rows[idx]));
+            }
         }
         let mut file = fs::OpenOptions::new()
             .create(true)
@@ -157,12 +166,12 @@ impl Timeline {
             && let Some(last) = self.rows.last_mut()
             && last.item["type"].as_str() == kind
         {
-            let joined = format!(
-                "{}{}",
-                last.item["text"].as_str().unwrap_or_default(),
-                item["text"].as_str().unwrap_or_default()
-            );
-            last.item["text"] = json!(joined);
+            let delta = item["text"].as_str().unwrap_or_default();
+            if let Some(Value::String(existing)) = last.item.get_mut("text") {
+                existing.push_str(delta);
+            } else {
+                last.item["text"] = json!(delta);
+            }
             if !item["at"].is_null() {
                 last.item["at"] = item["at"].clone();
             }
@@ -172,11 +181,10 @@ impl Timeline {
         }
         if kind == Some("tool_call")
             && let Some(call) = item["callId"].as_str().filter(|call| !call.is_empty())
-            && let Some(row) = self
-                .rows
-                .iter_mut()
-                .rev()
-                .find(|row| row.item["type"] == "tool_call" && row.item["callId"] == call)
+            && let Some(&idx) = self.call_index.get(call)
+            && let Some(row) = self.rows.get_mut(idx)
+            && row.item["type"] == "tool_call"
+            && row.item["callId"] == call
         {
             row.item = item.clone();
             row.end = seq;
@@ -204,6 +212,12 @@ impl Timeline {
             last.end = seq;
             self.unsaved.insert(last.start);
             return seq;
+        }
+        let idx = self.rows.len();
+        if kind == Some("tool_call")
+            && let Some(call) = item["callId"].as_str().filter(|call| !call.is_empty())
+        {
+            self.call_index.insert(call.to_owned(), idx);
         }
         self.rows.push(Row {
             start: seq,
@@ -243,6 +257,7 @@ impl Timeline {
             return Ok(());
         };
         self.rows.truncate(at);
+        self.call_index.retain(|_, idx| *idx < at);
         self.unsaved.clear();
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
@@ -382,16 +397,22 @@ impl Timeline {
         let at = cursor["seq"].as_u64().filter(|_| cursor["epoch"] == epoch);
         let (rows, older, newer, reset): (Vec<&Row>, bool, bool, bool) =
             match (request["direction"].as_str(), at) {
-                // Everything that changed since: a row begun before the
-                // cursor and written to after it comes too, and the
-                // client sees from its `seqStart` that it does not join.
+                // Everything that changed since: order by `row.end` ascending
+                // before slicing to `limit` so an earlier row updated in place
+                // (high `end`, low `start`) never pushes `endCursor` past
+                // unvisited rows with smaller `end`. Then sort the page back
+                // into display (`start`) order.
                 (Some("after"), Some(at)) => {
-                    let mut since = self.rows.iter().filter(|row| row.end > at);
-                    let rows: Vec<_> = since.by_ref().take(limit).collect();
-                    let older = rows
+                    let mut since: Vec<&Row> =
+                        self.rows.iter().filter(|row| row.end > at).collect();
+                    since.sort_unstable_by_key(|row| (row.end, row.start));
+                    let newer = since.len() > limit;
+                    since.truncate(limit);
+                    since.sort_unstable_by_key(|row| row.start);
+                    let older = since
                         .first()
                         .is_some_and(|first| first.start > self.rows[0].start);
-                    (rows, older, since.next().is_some(), false)
+                    (since, older, newer, false)
                 }
                 (Some("before"), Some(at)) => {
                     let until = self.rows.partition_point(|row| row.start < at);

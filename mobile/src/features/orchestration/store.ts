@@ -121,10 +121,6 @@ export const useMobileOrch = create<MobileOrchState>(() => ({
 
 const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
 
-export function openBoardPreview(boardId: string, item: BoardItem): void {
-  useMobileOrch.setState({ boardPreview: { boardId, item } })
-}
-
 export function closeBoardPreview(): void {
   useMobileOrch.setState({ boardPreview: null })
 }

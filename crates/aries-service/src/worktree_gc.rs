@@ -75,12 +75,107 @@ fn workspace_has_active_agent(host: &crate::host::Host, workspace_id: &str) -> b
     })
 }
 
+/// Component-aware path containment check in both directions so opening a workspace
+/// at `<managed-worktree>/packages/app` protects `<managed-worktree>` from deletion.
+pub(crate) fn paths_overlap(ref_dir: &Path, candidate: &Path) -> bool {
+    ref_dir.starts_with(candidate) || candidate.starts_with(ref_dir)
+}
+
+/// Returns `true` only when `worker` is a supervised (non-promoted) child whose
+/// parent conversation is archived. Promoted conversations own their checkout
+/// independently and must never be cleaned up because their former parent was archived.
+fn is_supervised_parent_archived(state: &crate::state::State, worker: &Value) -> bool {
+    if worker
+        .pointer("/lineage/visibility")
+        .and_then(Value::as_str)
+        == Some("promoted")
+    {
+        return false;
+    }
+    worker
+        .pointer("/lineage/parentAgentId")
+        .and_then(Value::as_str)
+        .and_then(|pid| state.agents.get(pid))
+        .is_some_and(|p| !p["archivedAt"].is_null())
+}
+
+/// Returns `true` if any workspace (other than `skip_workspace_id`) is active and
+/// overlaps `target_key`, or any non-archived / running agent (other than `skip_agent_id`)
+/// overlaps `target_key`.
+pub(crate) fn is_dir_referenced_active(
+    host: &crate::host::Host,
+    target_key: &Path,
+    skip_workspace_id: Option<&str>,
+    skip_agent_id: Option<&str>,
+) -> bool {
+    let active_ws = host.state.workspaces.iter().any(|(id, w)| {
+        skip_workspace_id != Some(id.as_str())
+            && (w["archivedAt"].is_null() || workspace_has_active_agent(host, id))
+            && w["workspaceDirectory"]
+                .as_str()
+                .is_some_and(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
+    });
+    if active_ws {
+        return true;
+    }
+    host.state.agents.iter().any(|(id, a)| {
+        if skip_agent_id == Some(id.as_str()) {
+            return false;
+        }
+        let live = a["archivedAt"].is_null()
+            || matches!(a["status"].as_str(), Some("running" | "initializing"))
+            || host.has_live_session(id);
+        if !live {
+            return false;
+        }
+        [
+            a["cwd"].as_str(),
+            a.pointer("/lineage/worktreeDir").and_then(Value::as_str),
+            a.pointer("/lineage/runDir").and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
+    })
+}
+
+/// Returns `true` if ANY workspace or agent in `host.state` overlaps `target_key`.
+pub(crate) fn is_dir_referenced_any(host: &crate::host::Host, target_key: &Path) -> bool {
+    let any_ws = host.state.workspaces.values().any(|w| {
+        w["workspaceDirectory"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
+    });
+    if any_ws {
+        return true;
+    }
+    host.state.agents.values().any(|a| {
+        [
+            a["cwd"].as_str(),
+            a.pointer("/lineage/worktreeDir").and_then(Value::as_str),
+            a.pointer("/lineage/runDir").and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
+    })
+}
+
 /// Called right after `checkout_merge_request` or `checkout_pr_merge_request`
-/// succeeds in `cwd`. Records `mergedAt` on any matching active worktree
-/// workspace, and when `autoArchiveAfterMerge` is enabled + the worktree is
-/// clean and idle, archives it (and reclaims disk immediately if configured).
-pub async fn after_workspace_merge(shared: &Shared, cwd: &str) -> Option<String> {
-    let (home, ws_id, should_archive, cleanup_immediately) = {
+/// succeeds in `cwd`. Records `mergedAt` and the confirmed `merged_head_sha`
+/// on any matching active worktree workspace, and when `autoArchiveAfterMerge`
+/// is enabled + the worktree is clean, idle, and matches the merged commit,
+/// archives it (and reclaims disk immediately if configured).
+pub async fn after_workspace_merge(
+    shared: &Shared,
+    cwd: &str,
+    merged_head_sha: Option<&str>,
+) -> Option<String> {
+    let confirmed_sha = merged_head_sha
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let (home, ws_id, root, base, should_archive, cleanup_immediately) = {
         let mut host = shared.borrow_mut();
         let home = host.home.clone();
         let found = host
@@ -93,21 +188,43 @@ pub async fn after_workspace_merge(shared: &Shared, cwd: &str) -> Option<String>
                     && w["workspaceDirectory"].as_str() == Some(cwd)
             })
             .map(|(id, _)| id.clone())?;
-        if let Some(ws) = host.state.workspaces.get_mut(&found) {
+        let (root, base) = if let Some(ws) = host.state.workspaces.get_mut(&found) {
             ws["mergedAt"] = now();
-        }
+            if let Some(ref sha) = confirmed_sha {
+                ws["mergedHeadSha"] = json!(sha);
+            } else if let Some(obj) = ws.as_object_mut() {
+                obj.remove("mergedHeadSha");
+            }
+            (
+                ws["projectRootPath"].as_str().unwrap_or_default().to_owned(),
+                ws.pointer("/gitRuntime/baseBranch")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            )
+        } else {
+            return None;
+        };
         let _ = host.persist();
         let config = crate::config::read(&home).unwrap_or(Value::Null);
         let auto_archive = auto_archive_after_merge(&config)
             && git::is_managed_worktree_path(&home, cwd)
             && !workspace_has_active_agent(&host, &found);
         let immediate = archived_cleanup_min_age_secs(&config) == Some(0);
-        (home, found, auto_archive, immediate)
+        (home, found, root, base, auto_archive, immediate)
     };
     if !should_archive {
         return None;
     }
     if git::is_worktree_clean(cwd).await != Ok(true) {
+        return None;
+    }
+    // Verify local HEAD actually matches the confirmed merged commit (or is an ancestor of base)
+    // so an unpushed local commit beyond a merged PR never gets auto-archived.
+    let local_matches_merged = match confirmed_sha.as_deref() {
+        Some(expected) => git::head_sha(cwd).await.is_some_and(|cur| cur == expected),
+        None => git::is_branch_merged(&root, cwd, base.as_deref()).await,
+    };
+    if !local_matches_merged {
         return None;
     }
     let archived_children = {
@@ -166,7 +283,7 @@ pub async fn cleanup_archived_workspace(
     shared: Shared,
     workspace_id: String,
 ) -> Result<bool, String> {
-    let (home, dir, root, base, merged_at) = {
+    let (home, dir, root, base, merged_head_sha) = {
         let host = shared.borrow();
         let Some(ws) = host.state.workspaces.get(&workspace_id) else {
             return Ok(false);
@@ -189,8 +306,10 @@ pub async fn cleanup_archived_workspace(
             .pointer("/gitRuntime/baseBranch")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let merged_at = !ws["mergedAt"].is_null();
-        (host.home.clone(), dir, root, base, merged_at)
+        let merged_head_sha = (!ws["mergedAt"].is_null())
+            .then(|| ws["mergedHeadSha"].as_str().map(str::to_owned))
+            .flatten();
+        (host.home.clone(), dir, root, base, merged_head_sha)
     };
 
     if !Path::new(&dir).is_dir() {
@@ -208,18 +327,26 @@ pub async fn cleanup_archived_workspace(
     if git::is_worktree_clean(&dir).await != Ok(true) {
         return Ok(false);
     }
-    if !merged_at && !git::is_branch_merged(&root, &dir, base.as_deref()).await {
+    let merged_at_matches_head = match merged_head_sha.as_deref() {
+        Some(expected_sha) => git::head_sha(&dir)
+            .await
+            .is_some_and(|cur| cur == expected_sha),
+        None => false,
+    };
+    if !merged_at_matches_head && !git::is_branch_merged(&root, &dir, base.as_deref()).await {
         return Ok(false);
     }
 
-    // Re-verify still archived and idle after async git checks.
+    // Re-verify still archived, idle, and not referenced by any other active workspace/worker after async git checks.
     {
         let host = shared.borrow();
+        let target_key = canon_key(Path::new(&dir));
         let ok = host.state.workspaces.get(&workspace_id).is_some_and(|ws| {
             ws["workspaceKind"] == "worktree"
                 && !ws["archivedAt"].is_null()
                 && ws["worktreeCleanedAt"].is_null()
-        }) && !workspace_has_active_agent(&host, &workspace_id);
+        }) && !workspace_has_active_agent(&host, &workspace_id)
+            && !is_dir_referenced_active(&host, &target_key, Some(&workspace_id), None);
         if !ok {
             return Ok(false);
         }
@@ -254,6 +381,11 @@ pub async fn cleanup_worker_if_safe(
             .and_then(|pid| host.state.agents.get(pid))
             .and_then(|p| p["cwd"].as_str())
             .map(str::to_owned);
+        let parent_archived = host
+            .state
+            .agents
+            .get(worker_id)
+            .is_some_and(|w| is_supervised_parent_archived(&host.state, w));
         let Some(w) = host.state.agents.get_mut(worker_id) else {
             return Ok(false);
         };
@@ -267,7 +399,7 @@ pub async fn cleanup_worker_if_safe(
         let settled = !w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
             || !w.pointer("/lineage/settledAt").is_none_or(Value::is_null);
         let archived = !w["archivedAt"].is_null();
-        if !settled && !(allow_archived_clean && archived) {
+        if !settled && !(allow_archived_clean && (archived || parent_archived)) {
             return Ok(false);
         }
         let wt = w
@@ -325,6 +457,23 @@ pub async fn cleanup_worker_if_safe(
                     return Ok(false);
                 }
             }
+            // Re-verify ownership, live status, and active overlapping references after async git checks.
+            {
+                let host = shared.borrow();
+                let target_key = canon_key(Path::new(&dir));
+                let still_eligible = host.state.agents.get(worker_id).is_some_and(|w| {
+                    let s = !w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
+                        || !w.pointer("/lineage/settledAt").is_none_or(Value::is_null);
+                    let a = !w["archivedAt"].is_null();
+                    let pa = is_supervised_parent_archived(&host.state, w);
+                    !matches!(w["status"].as_str(), Some("running" | "initializing"))
+                        && w.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                        && (s || (allow_archived_clean && (a || pa)))
+                }) && !is_dir_referenced_active(&host, &target_key, None, Some(worker_id));
+                if !still_eligible {
+                    return Ok(false);
+                }
+            }
             if exists {
                 git::remove_worker_worktree(&root, &dir, true).await?;
             }
@@ -337,6 +486,13 @@ pub async fn cleanup_worker_if_safe(
             let p = Path::new(&dir);
             if !settled && p.is_dir() && dir_has_any_file(p) {
                 return Ok(false);
+            }
+            {
+                let host = shared.borrow();
+                let target_key = canon_key(p);
+                if is_dir_referenced_active(&host, &target_key, None, Some(worker_id)) {
+                    return Ok(false);
+                }
             }
             orchestration::remove_isolated_run_dir(&home, &dir);
             return Ok(true);
@@ -471,11 +627,7 @@ pub fn spawn_periodic_sweep(shared: &Shared) {
                         .pointer("/lineage/appliedAt")
                         .and_then(Value::as_str)
                         .or_else(|| w.pointer("/lineage/settledAt").and_then(Value::as_str));
-                    let parent_archived = w
-                        .pointer("/lineage/parentAgentId")
-                        .and_then(Value::as_str)
-                        .and_then(|pid| host.state.agents.get(pid))
-                        .is_some_and(|p| !p["archivedAt"].is_null());
+                    let parent_archived = is_supervised_parent_archived(&host.state, w);
                     if archived || parent_archived {
                         worker_ids.push((id.clone(), true));
                     } else if let Some(ts) = settled_ts {
@@ -532,7 +684,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
         root: String,
         base: Option<String>,
         archived: bool,
-        merged_at: bool,
+        merged_head_sha: Option<String>,
         active_agent: bool,
     }
     struct WorkerSnap {
@@ -545,9 +697,10 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
         running: bool,
         settled: bool,
         archived: bool,
+        parent_archived: bool,
     }
 
-    let (home, ws_snaps, worker_snaps) = {
+    let (home, mut ws_snaps, mut worker_snaps) = {
         let host = shared.borrow();
         let home = host.home.clone();
         let ws_snaps: Vec<WsSnap> = host
@@ -571,7 +724,9 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     archived: !ws["archivedAt"].is_null(),
-                    merged_at: !ws["mergedAt"].is_null(),
+                    merged_head_sha: (!ws["mergedAt"].is_null())
+                        .then(|| ws["mergedHeadSha"].as_str().map(str::to_owned))
+                        .flatten(),
                     active_agent: workspace_has_active_agent(&host, id),
                 })
             })
@@ -587,6 +742,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                 let settled = !w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
                     || !w.pointer("/lineage/settledAt").is_none_or(Value::is_null);
                 let archived = !w["archivedAt"].is_null();
+                let parent_archived = is_supervised_parent_archived(&host.state, w);
                 if let Some(wt) = w
                     .pointer("/lineage/worktreeDir")
                     .and_then(Value::as_str)
@@ -618,6 +774,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                         running,
                         settled,
                         archived,
+                        parent_archived,
                     });
                 }
                 if w.pointer("/lineage/isolation").and_then(Value::as_str) == Some("isolated-dir")
@@ -636,6 +793,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                         running,
                         settled,
                         archived,
+                        parent_archived,
                     });
                 }
                 None
@@ -643,6 +801,10 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
             .collect();
         (home, ws_snaps, worker_snaps)
     };
+
+    // Prioritize active entries first so an archived record sharing a directory never shadows an active one.
+    ws_snaps.sort_by_key(|ws| ws.archived && !ws.active_agent);
+    worker_snaps.sort_by_key(|w| !(w.running || (!w.settled && !w.archived && !w.parent_archived)));
 
     let mut out: Vec<ClassifiedEntry> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -652,16 +814,24 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
             continue;
         }
         let key = canon_key(&ws.dir);
-        if !seen.insert(key) {
+        if !seen.insert(key.clone()) {
             continue;
         }
-        let (bucket, target) = if !ws.archived || ws.active_agent {
+        let overlapped_active = {
+            let host = shared.borrow();
+            is_dir_referenced_active(&host, &key, Some(&ws.id), None)
+        };
+        let (bucket, target) = if !ws.archived || ws.active_agent || overlapped_active {
             (Bucket::Active, None)
         } else {
             let dir_str = ws.dir.to_string_lossy();
             let clean = git::is_worktree_clean(&dir_str).await == Ok(true);
+            let merged_at_ok = match ws.merged_head_sha.as_deref() {
+                Some(sha) => clean && git::head_sha(&dir_str).await.is_some_and(|h| h == sha),
+                None => false,
+            };
             let merged =
-                clean && (ws.merged_at || git::is_branch_merged(&ws.root, &dir_str, ws.base.as_deref()).await);
+                clean && (merged_at_ok || git::is_branch_merged(&ws.root, &dir_str, ws.base.as_deref()).await);
             if clean && merged {
                 (Bucket::Cleanable, Some(CleanTarget::Workspace(ws.id)))
             } else {
@@ -680,10 +850,14 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
             continue;
         }
         let key = canon_key(&w.dir);
-        if !seen.insert(key) {
+        if !seen.insert(key.clone()) {
             continue;
         }
-        let (bucket, target) = if w.running {
+        let overlapped_active = {
+            let host = shared.borrow();
+            is_dir_referenced_active(&host, &key, None, Some(&w.id))
+        };
+        let (bucket, target) = if w.running || overlapped_active {
             (Bucket::Active, None)
         } else if w.settled {
             (
@@ -693,7 +867,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                     allow_archived_clean: false,
                 }),
             )
-        } else if w.archived {
+        } else if w.archived || w.parent_archived {
             let clean_and_empty = if w.is_worktree {
                 let dir_str = w.dir.to_string_lossy();
                 let clean = git::is_worktree_clean(&dir_str).await == Ok(true);
@@ -736,7 +910,19 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                 continue;
             }
             let key = canon_key(&p);
-            if !seen.insert(key) {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let referenced = {
+                let host = shared.borrow();
+                is_dir_referenced_any(&host, &key)
+            };
+            if referenced {
+                out.push(ClassifiedEntry {
+                    path: p,
+                    bucket: Bucket::Active,
+                    target: None,
+                });
                 continue;
             }
             let dir_str = p.to_string_lossy();
@@ -866,7 +1052,13 @@ pub async fn cleanup_all_eligible(shared: &Shared) -> Result<Value, String> {
                         Ok(c) => c,
                         Err(_) => !path.join(".git").exists(),
                     };
-                    if clean {
+                    // Re-verify live state after async git check so a concurrently created
+                    // workspace or worker using this directory is NEVER deleted (TOCTOU guard).
+                    let still_orphan = clean && {
+                        let host = shared.borrow();
+                        !is_dir_referenced_any(&host, &canon_key(&path))
+                    };
+                    if still_orphan {
                         std::fs::remove_dir_all(&path).is_ok()
                     } else {
                         false

@@ -2,7 +2,7 @@
 //! standing one at the gateway, which carries its pushes out and devices'
 //! actions in, and a device's short one that delivers an action.
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use futures_util::{SinkExt, StreamExt};
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Act, check_act, gateway_url, now, seal};
+use super::{Act, ActDeduper, gateway_url, now, seal};
 
 /// Where a computer's socket goes: the relay's server (`host:port`, over
 /// TLS or not) and the computer's id there.
@@ -33,10 +33,28 @@ pub async fn computer_loop(
     trust: impl Fn(&str, [u8; 32]) -> Option<[u8; 32]>,
     secret: impl Fn() -> Option<[u8; 32]>,
     tokens: impl Fn() -> Vec<String>,
+    rx: mpsc::UnboundedReceiver<Value>,
+    on_act: impl Fn(&str, Act),
+) {
+    computer_loop_persisted(None, target, trust, secret, tokens, rx, on_act).await;
+}
+
+/// Same as [`computer_loop`], optionally persisting unexpired replay receipts
+/// to `replay_store` so accepted push actions cannot be replayed across restarts.
+pub async fn computer_loop_persisted(
+    replay_store: Option<PathBuf>,
+    target: impl Fn() -> Option<Target>,
+    trust: impl Fn(&str, [u8; 32]) -> Option<[u8; 32]>,
+    secret: impl Fn() -> Option<[u8; 32]>,
+    tokens: impl Fn() -> Vec<String>,
     mut rx: mpsc::UnboundedReceiver<Value>,
     on_act: impl Fn(&str, Act),
 ) {
     let mut wait = Duration::from_secs(5);
+    let mut deduper = match replay_store {
+        Some(path) => ActDeduper::with_store(path, now()),
+        None => ActDeduper::default(),
+    };
     loop {
         let Some(t) = target() else {
             // No gateway: what was asked meanwhile is dropped.
@@ -52,7 +70,7 @@ pub async fn computer_loop(
         match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(&url)).await {
             Ok(Ok((ws, _))) => {
                 wait = Duration::from_secs(5);
-                let ended = serve(ws, &t, &mut rx, &trust, &secret, &tokens, &on_act, &target).await;
+                let ended = serve(ws, &t, &mut rx, &trust, &secret, &tokens, &on_act, &target, &mut deduper).await;
                 log::info!("push gateway {}: {ended}", t.endpoint);
             }
             Ok(Err(e)) => log::info!("push gateway {}: {e}", t.endpoint),
@@ -74,6 +92,7 @@ async fn serve<S>(
     tokens: &impl Fn() -> Vec<String>,
     on_act: &impl Fn(&str, Act),
     target: &impl Fn() -> Option<Target>,
+    deduper: &mut ActDeduper,
 ) -> String
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -124,7 +143,7 @@ where
                     }
                     Some("act") => {
                         let sealed = v.get("sealed").and_then(Value::as_str).unwrap_or_default();
-                        let checked = secret().ok_or("no bridge").and_then(|s| check_act(&s, sealed, &tokens(), now()));
+                        let checked = secret().ok_or("no bridge").and_then(|s| deduper.check_fresh(&s, sealed, &tokens(), now()));
                         let mut answer = json!({ "type": "acted", "from": v.get("from"), "ref": v.get("ref"), "ok": checked.is_ok() });
                         match checked {
                             Ok((token, act)) => on_act(&token, act),

@@ -123,6 +123,9 @@ fn codex_hits(text: &str) -> Vec<Hit> {
 
 /// Uses in an Aries timeline of an agent of `family`.
 fn timeline_hits(text: &str, family: &str) -> Vec<Hit> {
+    if !text.contains("SKILL.md") && !text.contains("\"Skill\"") {
+        return Vec::new();
+    }
     let mut hits = Vec::new();
     let mut at = 0;
     for line in text.lines() {
@@ -238,6 +241,7 @@ pub fn usage(user: &Path, home: &Path) -> Value {
     }
     let mut since: Option<u64> = None;
     let mut all: Vec<Hit> = Vec::new();
+    let mut cache_changed = false;
     for (path, kind) in sources {
         let Ok(meta) = fs::metadata(&path) else {
             continue;
@@ -253,8 +257,10 @@ pub fn usage(user: &Path, home: &Path) -> Value {
             .filter(|kept| kept["size"] == meta.len() && kept["modified"] == modified);
         let (hits, first) = if let Some(kept) = kept {
             let hits: Vec<Hit> = serde_json::from_value(kept["hits"].clone()).unwrap_or_default();
+            files.insert(key, kept.clone());
             (hits, kept["first"].as_u64())
         } else {
+            cache_changed = true;
             let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned();
             let hits = match kind.as_str() {
                 "claude" => claude_hits(&text),
@@ -268,20 +274,22 @@ pub fn usage(user: &Path, home: &Path) -> Value {
                     .or(entry["i"]["at"].as_str())
                     .and_then(millis)
             });
+            files.insert(
+                key,
+                json!({"size": meta.len(), "modified": modified, "first": first, "hits": hits}),
+            );
             (hits, first)
         };
         if let Some(first) = first.filter(|f| *f > 0) {
             since = Some(since.map_or(first, |s| s.min(first)));
         }
-        files.insert(
-            key,
-            json!({"size": meta.len(), "modified": modified, "first": first, "hits": hits}),
-        );
         all.extend(hits);
     }
-    cache["files"] = Value::Object(files);
-    if let Ok(bytes) = serde_json::to_vec(&cache) {
-        let _ = crate::state::write(home, CACHE, &bytes);
+    if cache_changed || files.len() != old.len() {
+        cache["files"] = Value::Object(files);
+        if let Ok(bytes) = serde_json::to_vec(&cache) {
+            let _ = crate::state::write(home, CACHE, &bytes);
+        }
     }
     // Each call once: Claude's are in its transcript and in Aries' timeline.
     let mut seen = HashSet::new();

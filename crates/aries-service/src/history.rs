@@ -29,8 +29,9 @@ use std::{
 #[derive(Default)]
 struct Items {
     list: Vec<Value>,
-    /// How many were there where what is asked for begins.
-    before: Option<usize>,
+    /// Type of the last emitted item (even when skipped before `from`), so
+    /// consecutive text blocks across the `from` boundary still insert `\n\n`.
+    last_kind: Option<&'static str>,
 }
 
 /// The lines of `record`, each with the byte it begins at.
@@ -44,33 +45,36 @@ fn lines(record: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 impl Items {
-    /// A line that begins at `start` is about to be read; what is asked
-    /// for is what the lines from `from` on say.
-    fn line(&mut self, start: usize, from: usize) {
-        if start >= from {
-            self.before.get_or_insert(self.list.len());
-        }
+    fn asked(self) -> Vec<Value> {
+        self.list
     }
 
-    /// What was asked for.
-    fn asked(mut self) -> Vec<Value> {
-        let before = self.before.unwrap_or(self.list.len());
-        self.list.split_off(before)
+    fn note_kind(&mut self, kind: &'static str) {
+        self.last_kind = Some(kind);
     }
 
     fn push(&mut self, item: Value) {
+        self.last_kind = match item["type"].as_str() {
+            Some("user_message") => Some("user_message"),
+            Some("assistant_message") => Some("assistant_message"),
+            Some("reasoning") => Some("reasoning"),
+            Some("tool_call") => Some("tool_call"),
+            Some("compaction") => Some("compaction"),
+            Some("todo") => Some("todo"),
+            _ => None,
+        };
         self.list.push(item);
     }
 
-    fn text(&mut self, kind: &str, text: &str) {
+    fn text(&mut self, kind: &'static str, text: &str) {
         self.text_at(kind, text, &Value::Null);
     }
 
-    fn text_at(&mut self, kind: &str, text: &str, at: &Value) {
+    fn text_at(&mut self, kind: &'static str, text: &str, at: &Value) {
         if text.trim().is_empty() {
             return;
         }
-        let follows = self.list.last().is_some_and(|last| last["type"] == kind);
+        let follows = self.last_kind == Some(kind);
         let text = if follows {
             format!("\n\n{text}")
         } else {
@@ -80,6 +84,7 @@ impl Items {
         if !at.is_null() {
             row["at"] = at.clone();
         }
+        self.last_kind = Some(kind);
         self.list.push(row);
     }
 }
@@ -104,11 +109,14 @@ fn claude(record: &str) -> Vec<Value> {
 /// agent a session started (`sidechain` true: every line of it is one).
 /// Only what its lines from byte `from` on say; a call made before that
 /// and answered after it is known by then.
-fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
+pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
+    if from >= record.len() {
+        return Vec::new();
+    }
     let mut items = Items::default();
     let mut calls: HashMap<String, (String, Value)> = HashMap::new();
     for (start, line) in lines(record) {
-        items.line(start, from);
+        let emit = start >= from;
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -125,8 +133,13 @@ fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
         match entry["type"].as_str() {
             Some("user") => {
                 if let Some(text) = content.as_str().and_then(typed) {
-                    items
-                        .push(json!({"type":"user_message","text":text,"messageId":entry["uuid"],"at":entry["timestamp"]}));
+                    if emit {
+                        items.push(
+                            json!({"type":"user_message","text":text,"messageId":entry["uuid"],"at":entry["timestamp"]}),
+                        );
+                    } else {
+                        items.note_kind("user_message");
+                    }
                 }
                 let mut words = Vec::new();
                 let mut pictures = Vec::new();
@@ -147,6 +160,10 @@ fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
                             let Some((name, input)) = calls.remove(id) else {
                                 continue;
                             };
+                            if !emit {
+                                items.note_kind("tool_call");
+                                continue;
+                            }
                             let text = said(&block["content"]);
                             let failed = block["is_error"] == true;
                             let detail = answered(
@@ -168,29 +185,41 @@ fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
                     }
                 }
                 if !words.is_empty() || !pictures.is_empty() {
-                    // Pictures alone: their names stand for the words (`textToSend`).
-                    let text = if words.is_empty() {
-                        pictures.iter().map(|name| format!("[{name}]")).collect::<Vec<_>>().join(" ")
+                    if emit {
+                        // Pictures alone: their names stand for the words (`textToSend`).
+                        let text = if words.is_empty() {
+                            pictures.iter().map(|name| format!("[{name}]")).collect::<Vec<_>>().join(" ")
+                        } else {
+                            words.join("\n\n")
+                        };
+                        let mut said = json!({"type":"user_message","text":text,"messageId":entry["uuid"],"at":entry["timestamp"]});
+                        if !pictures.is_empty() {
+                            said["images"] = json!(pictures);
+                        }
+                        items.push(said);
                     } else {
-                        words.join("\n\n")
-                    };
-                    let mut said = json!({"type":"user_message","text":text,"messageId":entry["uuid"],"at":entry["timestamp"]});
-                    if !pictures.is_empty() {
-                        said["images"] = json!(pictures);
+                        items.note_kind("user_message");
                     }
-                    items.push(said);
                 }
             }
             Some("assistant") if entry["message"]["model"] != "<synthetic>" => {
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
-                        Some("text") => items.text_at(
-                            "assistant_message",
-                            block["text"].as_str().unwrap_or_default(),
-                            &entry["timestamp"],
-                        ),
+                        Some("text") => {
+                            let txt = block["text"].as_str().unwrap_or_default();
+                            if emit {
+                                items.text_at("assistant_message", txt, &entry["timestamp"]);
+                            } else if !txt.trim().is_empty() {
+                                items.note_kind("assistant_message");
+                            }
+                        }
                         Some("thinking") => {
-                            items.text("reasoning", block["thinking"].as_str().unwrap_or_default())
+                            let txt = block["thinking"].as_str().unwrap_or_default();
+                            if emit {
+                                items.text("reasoning", txt);
+                            } else if !txt.trim().is_empty() {
+                                items.note_kind("reasoning");
+                            }
                         }
                         Some("tool_use") => {
                             let (Some(id), Some(name)) =
@@ -199,20 +228,28 @@ fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
                                 continue;
                             };
                             calls.insert(id.to_owned(), (name.to_owned(), block["input"].clone()));
-                            items.push(tool(
-                                id,
-                                name,
-                                "running",
-                                detail(name, &block["input"]),
-                                None,
-                            ));
+                            if emit {
+                                items.push(tool(
+                                    id,
+                                    name,
+                                    "running",
+                                    detail(name, &block["input"]),
+                                    None,
+                                ));
+                            } else {
+                                items.note_kind("tool_call");
+                            }
                         }
                         _ => {}
                     }
                 }
             }
             Some("system") if entry["subtype"] == "compact_boundary" => {
-                items.push(json!({"type":"compaction","status":"completed"}))
+                if emit {
+                    items.push(json!({"type":"compaction","status":"completed"}));
+                } else {
+                    items.note_kind("compaction");
+                }
             }
             _ => {}
         }
@@ -221,16 +258,85 @@ fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
 }
 
 #[cfg(test)]
+pub(crate) fn bench_codex_items(record: &str, from: usize) -> Vec<Value> {
+    codex_items(record, from)
+}
+
+#[cfg(test)]
 fn codex(record: &str) -> Vec<Value> {
     codex_items(record, 0)
+}
+
+fn codex_words(list: &Value) -> String {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str().or(part.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Returns the timeline item kind emitted by a single Codex JSONL line, if any.
+fn codex_line_kind(line: &str) -> Option<&'static str> {
+    if !line.contains("\"item_completed\"") {
+        return None;
+    }
+    let entry: Value = serde_json::from_str(line).ok()?;
+    if entry["type"] != "event_msg" || entry["payload"]["type"] != "item_completed" {
+        return None;
+    }
+    let item = &entry["payload"]["item"];
+    match item["type"].as_str()? {
+        "UserMessage" => (!codex_words(&item["content"]).trim().is_empty()).then_some("user_message"),
+        "AgentMessage" => (!codex_words(&item["content"]).trim().is_empty()).then_some("assistant_message"),
+        "Reasoning" => (!codex_words(&item["summary_text"]).trim().is_empty()).then_some("reasoning"),
+        "CommandExecution" | "McpToolCall" => Some("tool_call"),
+        _ => None,
+    }
 }
 
 /// Codex's record of a thread, as timeline items: what it noted as each
 /// item of a turn was done. Only what its lines from byte `from` on say.
 fn codex_items(record: &str, from: usize) -> Vec<Value> {
+    if from >= record.len() {
+        return Vec::new();
+    }
     let mut items = Items::default();
-    for (start, line) in lines(record) {
-        items.line(start, from);
+    // Fast-path incremental catch-up: find the start of the first line at or
+    // after `from`, and scan backwards for only the single preceding emitted
+    // item kind needed to preserve `\n\n` text joining.
+    let slice_start = if from == 0 {
+        0
+    } else {
+        let pos = if record.is_char_boundary(from) && (from == 0 || record.as_bytes()[from - 1] == b'\n') {
+            from
+        } else {
+            let mut at = record.len();
+            for (s, _) in lines(record) {
+                if s >= from {
+                    at = s;
+                    break;
+                }
+            }
+            at
+        };
+        if pos > 0 {
+            for prev_line in record[..pos].rsplit('\n') {
+                if let Some(kind) = codex_line_kind(prev_line) {
+                    items.note_kind(kind);
+                    break;
+                }
+            }
+        }
+        pos
+    };
+    if slice_start >= record.len() {
+        return Vec::new();
+    }
+    for line in record[slice_start..].split_inclusive('\n') {
+        if !line.contains("\"item_completed\"") {
+            continue;
+        }
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -239,14 +345,6 @@ fn codex_items(record: &str, from: usize) -> Vec<Value> {
         }
         let item = &entry["payload"]["item"];
         let id = item["id"].as_str().unwrap_or_default();
-        let words = |list: &Value| -> String {
-            list.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|part| part["text"].as_str().or(part.as_str()))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        };
         let status = if item["status"]
             .as_str()
             .is_some_and(|status| status.to_lowercase().contains("fail"))
@@ -257,7 +355,7 @@ fn codex_items(record: &str, from: usize) -> Vec<Value> {
         };
         match item["type"].as_str() {
             Some("UserMessage") => {
-                let text = words(&item["content"]);
+                let text = codex_words(&item["content"]);
                 if !text.trim().is_empty() {
                     let mut said = json!({"type":"user_message","text":text,"messageId":id});
                     if !entry["timestamp"].is_null() {
@@ -268,10 +366,10 @@ fn codex_items(record: &str, from: usize) -> Vec<Value> {
             }
             Some("AgentMessage") => items.text_at(
                 "assistant_message",
-                &words(&item["content"]),
+                &codex_words(&item["content"]),
                 &entry["timestamp"],
             ),
-            Some("Reasoning") => items.text("reasoning", &words(&item["summary_text"])),
+            Some("Reasoning") => items.text("reasoning", &codex_words(&item["summary_text"])),
             Some("CommandExecution") => {
                 let command = match &item["command"] {
                     Value::Array(parts) => parts
