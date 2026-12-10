@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aries · Privacy Policy</title>
+    <meta name="description" content="How the Aries apps for Mac, iPhone, iPad and Android handle your data." />
+    <link rel="icon" href="icon.png" />
+    <style>
+      :root {
+        --bg: #0b0820;
+        --ink: #f4f1ff;
+        --dim: #a9a3c7;
+        --line: rgba(255, 255, 255, 0.09);
+        --accent: #ff5fa8;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          17px/1.65 -apple-system,
+          BlinkMacSystemFont,
+          'SF Pro Text',
+          'PingFang SC',
+          'Helvetica Neue',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 48px 24px 96px;
+      }
+      a {
+        color: var(--accent);
+      }
+      nav a {
+        color: var(--ink);
+        text-decoration: none;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      nav img {
+        width: 28px;
+        height: 28px;
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.15;
+        margin: 40px 0 8px;
+      }
+      h2 {
+        font-size: 22px;
+        margin: 40px 0 8px;
+        padding-top: 24px;
+        border-top: 1px solid var(--line);
+      }
+      .dim {
+        color: var(--dim);
+      }
+      li {
+        margin: 6px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="./"><img src="icon.png" alt="" />Aries</a>
+      </nav>
+
+      <h1>Privacy Policy</h1>
+      <p class="dim">Last updated: December 10, 2026</p>
+
+      <p>
+        Aries is a set of apps (for Mac, iPhone, iPad and Android) that let you run and command AI coding agents, such
+        as Claude Code, Codex, Gemini CLI, Antigravity and Grok Build, on your own computer. This policy explains what
+        data the apps handle and where it goes. In short: your conversations, code and files stay on your own devices;
+        we do not run accounts, analytics, advertising or tracking.
+      </p>
+
+      <h2>Data we do not collect</h2>
+      <ul>
+        <li>No account or sign-in with us. Aries has no user database.</li>
+        <li>No analytics, advertising identifiers, crash reporting SDKs or third-party trackers.</li>
+        <li>We do not sell, rent or share your data, and we do not use it to track you across apps or websites.</li>
+      </ul>
+
+      <h2>Your conversations, code and files</h2>
+      <p>
+        Agents run on your computer. Their conversations, the files they read and change, and your settings are stored
+        on that computer. The phone app shows them by connecting to your computer, which you pair by scanning a QR code
+        it displays.
+      </p>
+      <ul>
+        <li>On the same network the phone connects to your computer directly.</li>
+        <li>
+          Elsewhere it connects peer to peer or, when that is not possible, through a relay server we operate. Traffic
+          through the relay is end-to-end encrypted between your phone and your computer; the relay forwards it and
+          cannot read or store it.
+        </li>
+        <li>
+          The agents themselves send your prompts and code to the AI provider you chose (for example Anthropic, OpenAI,
+          Google or xAI) under your own account with that provider. Their handling of that data is governed by their
+          privacy policies, not this one.
+        </li>
+      </ul>
+
+      <h2>Notifications</h2>
+      <p>
+        If you allow notifications, your phone's Apple Push Notification service token is kept by your computer and sent
+        with each notification to our push gateway, which forwards it to Apple. A notification's text (for example the
+        conversation's name and the agent's request) passes through the gateway and Apple so it can be shown; it is
+        encrypted to the gateway on the way and is not stored. You can turn on "Hide content" in Settings to send only a
+        generic status such as "Waiting for your approval".
+      </p>
+
+      <h2>Camera, microphone and photos</h2>
+      <ul>
+        <li>Camera: used only to scan the pairing QR code. Images are not saved or sent anywhere.</li>
+        <li>
+          Microphone: used only while you dictate a message. The audio is sent to your own computer, which turns it into
+          text with the speech model or service you set up there.
+        </li>
+        <li>Photos and files you choose to attach are sent to your computer for the agent to use.</li>
+      </ul>
+
+      <h2>Feedback you send</h2>
+      <p>
+        If you send feedback from the app, the text you write, the screenshots you attach and basic technical details
+        (app version, operating system and device model) are sent through our relay and filed as an issue in the public
+        GitHub repository <a href="https://github.com/caoxing9/aries/issues">caoxing9/aries</a>, where anyone can read
+        it. Do not include personal information you do not want to be public. Sending feedback is always optional.
+      </p>
+
+      <h2>Children</h2>
+      <p>Aries is a developer tool and is not directed to children under 13.</p>
+
+      <h2>Changes</h2>
+      <p>
+        If this policy changes we will update this page and its date. The apps are open source (<a
+          href="https://github.com/caoxing9/aries"
+          >github.com/caoxing9/aries</a
+        >), so you can check what they do.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Questions or requests: open an issue at
+        <a href="https://github.com/caoxing9/aries/issues">github.com/caoxing9/aries/issues</a>.
+      </p>
+    </main>
+  </body>
+</html>
