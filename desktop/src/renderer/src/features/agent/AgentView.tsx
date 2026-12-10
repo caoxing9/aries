@@ -254,7 +254,7 @@ export function AgentView({ agent }: { agent: Agent }) {
         )}
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />
-        <LimitBanner provider={agent.provider} />
+        <LimitBanner provider={agent.provider} model={agent.model} />
         <Composer
           ctx={{ key: agent.id, cwd, agentId: agent.id, provider: agent.provider }}
           placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}

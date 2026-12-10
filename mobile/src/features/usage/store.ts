@@ -6,6 +6,7 @@
 import { File, Paths } from 'expo-file-system'
 import { create } from 'zustand'
 import { uuid } from '@aries/core/session'
+import { session } from '@/lib/app'
 import { useHosts } from '@/lib/hosts'
 import { notify } from '@/lib/notice'
 import { hostUsage, planLimits, resetCredits, spendResetCredit, UsageUnavailable } from './api'
@@ -163,7 +164,12 @@ export function refreshIfStale(maxAgeMs = 60_000): void {
 /** The attempts' names by provider and credit: a retry after no answer is the same attempt, not a second credit. */
 const attempts = new Map<string, string>()
 
-export const providerName = (provider: string): string => (provider === 'codex' ? 'Codex' : 'Claude')
+export const providerName = (provider: string): string =>
+  get().limits?.find((p) => p.id === provider)?.name ??
+  session()
+    ?.store.getState()
+    .providers.find((p) => p.id === provider)?.label ??
+  (provider === 'codex' ? 'Codex' : provider === 'claude' ? 'Claude' : provider)
 
 /** Spends one of `provider`'s reset credits (asked first by the screen); says how it went. */
 export async function spendReset(provider: string, creditId?: string): Promise<void> {

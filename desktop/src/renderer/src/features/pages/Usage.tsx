@@ -5,12 +5,13 @@
 // runs out at the pace so far; a provider's banked limit resets, each used
 // after asking.
 
-import { Activity, Download, Info, RotateCw, Ticket } from 'lucide-react'
+import { Activity, AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } from 'lucide-react'
+import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { t, tf } from '@/i18n'
+import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, notify, onConnected, showPage, useApp } from '@/store/app'
@@ -36,8 +37,19 @@ import {
   tokensTotal,
   windowLength,
 } from '../../../../shared/usage'
+import { ProviderMark } from '../ProviderMark'
 import { useHosts } from '../hosts/store'
-import { type ProviderUsage, type UsageWindow, usageOf } from './records'
+import {
+  compactWindowParts,
+  groupUsageByFamily,
+  type ProviderUsage,
+  type UsageColumn,
+  type UsageFamilyGroup,
+  type UsageWindow,
+  usageOf,
+  windowEffectiveUsed,
+  windowRemainingPct,
+} from './records'
 import { loadAgentUpdate, updateAgent, usePages } from './store'
 import { Segmented, Spinner } from '@/components/blocks'
 import { SectionCard, TitledPage, SectionLabel } from './frame'
@@ -186,8 +198,16 @@ onConnected(() => {
 /** The attempts' names by provider and credit: a retry after no answer is the same attempt, not a second credit. */
 const attempts = new Map<string, string>()
 
+function providerDisplayName(providerId: string): string {
+  const fromLimits = useUsage.getState().limits?.find((u) => u.id === providerId)?.name
+  if (fromLimits) return fromLimits
+  const fromAgents = useApp.getState().providers.find((a) => a.id === providerId)?.label
+  if (fromAgents) return fromAgents
+  return providerId === 'codex' ? 'Codex' : providerId === 'claude' ? 'Claude' : providerId
+}
+
 async function spendReset(provider: string, creditId?: string): Promise<void> {
-  const name = provider === 'codex' ? 'Codex' : 'Claude'
+  const name = providerDisplayName(provider)
   const key = `${provider}\u0000${creditId ?? ''}`
   const requestId = attempts.get(key) ?? crypto.randomUUID().replace(/-/g, '')
   attempts.set(key, requestId)
@@ -436,47 +456,119 @@ function Trend({
   )
 }
 
-function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
-  const now = nowSecs()
-  const used = Math.max(0, Math.min(100, w.used ?? 0))
-  const [bar, text] =
-    used >= 90
-      ? ['bg-destructive', 'text-destructive']
-      : used >= 70
-        ? ['bg-warning', 'text-warning']
-        : ['bg-primary', 'text-primary']
-  const resets = w.resetsAt ? rfc3339(w.resetsAt) : null
+const leftTone = (left: number) => (left < 10 ? 'text-destructive' : left < 25 ? 'text-warning' : 'text-success')
+const leftBar = (left: number) => (left < 10 ? 'bg-destructive' : left < 25 ? 'bg-warning' : 'bg-success')
+
+const ROW_BADGE_TONES = [
+  'bg-[#7c6ac7]/15 text-[#6654b3] dark:bg-[#9b8be0]/20 dark:text-[#c7bdf2]',
+  'bg-[#3d7ef2]/15 text-[#2d66cc] dark:bg-[#5c98ff]/20 dark:text-[#a6c8ff]',
+  'bg-[#2f9e7e]/15 text-[#227a61] dark:bg-[#49c09e]/20 dark:text-[#98e6ce]',
+  'bg-[#c97a3d]/15 text-[#a15d29] dark:bg-[#e3985d]/20 dark:text-[#f5c79e]',
+  'bg-[#6d8299]/15 text-[#52657a] dark:bg-[#8fa6bf]/20 dark:text-[#c3d3e5]',
+  'bg-[#9d6bc4]/15 text-[#7f4fa6] dark:bg-[#b889de]/20 dark:text-[#dfc3f5]',
+] as const
+
+function shortTimeLeft(secs: number): string {
+  const d = Math.floor(secs / 86_400)
+  const h = Math.floor((secs % 86_400) / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  return `${Math.max(1, m)}m`
+}
+
+function columnTitle(col: UsageColumn): string {
+  const { group, cadence } = compactWindowParts(col)
+  return group ? `${group} ${cadence}` : cadence
+}
+
+function WindowCell({
+  usage,
+  window: w,
+  points,
+  family,
+}: {
+  usage: ProviderUsage
+  window: UsageWindow | undefined
+  points: Point[]
+  family: string
+}) {
+  if (!w || w.used === undefined) {
+    return <span className="text-[12px] text-muted-foreground/40">—</span>
+  }
+  const nowMs = Date.now()
+  const now = Math.floor(nowMs / 1000)
+  const eff = windowEffectiveUsed(w, nowMs)
+  if (!eff) return <span className="text-[12px] text-muted-foreground/40">—</span>
+  const used = eff.used
+  const left = Math.round(Math.max(0, Math.min(100, 100 - used)))
+  const resetsSec = w.resetsAt ? rfc3339(w.resetsAt) : null
+  const resetsIn = eff.resets && eff.resets > nowMs ? shortTimeLeft(Math.round((eff.resets - nowMs) / 1000)) : ''
+  const untouched = !resetsIn && left >= 100 && family === 'antigravity'
   const length = windowLength(w.id, w.label)
-  const current = currentWindow(points, resets)
-  const runsOut = w.used !== undefined ? forecast(current, now, w.used, resets, length) : null
+  const current = currentWindow(points, resetsSec)
+  const runsOut = forecast(current, now, used, resetsSec, length)
+  const tone = leftTone(left)
+  const bar = leftBar(left)
+
   return (
-    <div className="flex flex-col gap-[5px]">
-      <div className="flex">
-        <span className="flex-1 text-[12px]">{w.label}</span>
-        <span className="font-mono text-[12px] text-muted-foreground">{`${Math.round(used)}%`}</span>
-      </div>
-      <div
-        className="h-1.5 rounded-full bg-muted"
-        role="meter"
-        aria-label={w.label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={used}
-      >
-        <div className={cn('h-full rounded-full', bar)} style={{ width: `${used}%` }} />
-      </div>
-      {current.length >= 2 && <Trend points={current} resets={resets} length={length} tone={text} />}
-      <div className="flex gap-2">
-        {resets !== null && (
-          <span className="flex-1 text-[11px] text-muted-foreground/70">{tf('Resets {}', timeLabel(resets))}</span>
-        )}
-        {runsOut !== null && (
-          <span className="text-[11px] font-medium text-warning">
-            {tf('At this pace, used up around {}', timeLabel(runsOut))}
+    <HoverCard.Root openDelay={160} closeDelay={100}>
+      <HoverCard.Trigger asChild>
+        <div
+          tabIndex={0}
+          className="flex min-w-[116px] cursor-default items-center gap-1.5 rounded-md py-0.5 outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          role="meter"
+          aria-label={`${usage.name} ${w.label}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={left}
+        >
+          <span className="h-[6px] min-w-[34px] flex-1 overflow-hidden rounded-full bg-muted">
+            {left > 0 && (
+              <span
+                className={cn('block h-full rounded-full', bar)}
+                style={{ width: `${left}%`, minWidth: left < 4 ? 4 : undefined }}
+              />
+            )}
           </span>
-        )}
-      </div>
-    </div>
+          <span className={cn('w-8 shrink-0 text-right font-mono text-[12px] font-semibold tabular-nums', tone)}>
+            {left}%
+          </span>
+          <span className="min-w-[44px] shrink-0 text-right font-mono text-[11px] whitespace-nowrap text-muted-foreground/75 tabular-nums">
+            {resetsIn || (untouched ? t('Unused') : '')}
+          </span>
+        </div>
+      </HoverCard.Trigger>
+      <HoverCard.Portal>
+        <HoverCard.Content
+          side="top"
+          align="center"
+          sideOffset={6}
+          className="z-50 flex w-[264px] flex-col gap-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-[12.5px] font-semibold">{usage.name}</span>
+            <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{tf('{}% left', left)}</span>
+          </div>
+          <div className="text-[11.5px] text-muted-foreground">
+            {w.label} · {tf('{}% used', Math.round(used))}
+          </div>
+          {current.length >= 2 && <Trend points={current} resets={resetsSec} length={length} tone={tone} />}
+          <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+            {resetsSec !== null && eff.resets && eff.resets > nowMs ? (
+              <span>{tf('Resets {}', timeLabel(resetsSec))}</span>
+            ) : untouched ? (
+              <span>{t('Window not started')}</span>
+            ) : null}
+            {runsOut !== null && (
+              <span className="font-medium text-warning">
+                {tf('At this pace, used up around {}', timeLabel(runsOut))}
+              </span>
+            )}
+          </div>
+        </HoverCard.Content>
+      </HoverCard.Portal>
+    </HoverCard.Root>
   )
 }
 
@@ -545,79 +637,289 @@ function UpdateCli({ program, provider }: { program: string; provider: string })
   )
 }
 
-function ProviderCard({
-  usage,
+function FamilyMatrix({
+  group,
   remote,
   onUse,
 }: {
-  usage: ProviderUsage
+  group: UsageFamilyGroup
   remote: boolean
   onUse: (provider: string, option: ResetOption) => void
 }) {
   const history = useUsage((s) => s.history)
-  const credits = useUsage((s) => s.credits?.find((c) => c.provider === usage.id))
-  const busy = useUsage((s) => s.using === usage.id)
-  const showResets = !!credits && (credits.available > 0 || !!credits.error)
+  const allCredits = useUsage((s) => s.credits)
+  const usingProvider = useUsage((s) => s.using)
+  const [sortCol, setSortCol] = useState<string | null>(null)
+  const [onlyAvailable, setOnlyAvailable] = useState(false)
+
+  const multi = group.accounts.length > 1
+  const availableCount = group.healthyCount + group.lowCount
+  const canFilter = multi && group.exhaustedCount > 0 && availableCount > 0
+  const nowMs = Date.now()
+  const creditsByProvider = new Map(
+    (allCredits ?? [])
+      .filter((c) => group.accounts.some((a) => a.id === c.provider) && (c.available > 0 || !!c.error))
+      .map((c) => [c.provider, c]),
+  )
+  const hasCreditsCol = creditsByProvider.size > 0
+  const hasPlanCol = group.columns.length <= 3 && group.accounts.some((a) => !!a.plan)
+  const hasBuiltinClaude = group.accounts.some((a) => a.id === 'claude')
+
+  const activeSortCol = sortCol && group.columns.some((c) => c.id === sortCol) ? sortCol : null
+  let rows = group.accounts.map((usage, originalIndex) => ({ usage, originalIndex }))
+  if (onlyAvailable && canFilter) {
+    rows = rows.filter(({ usage }) => {
+      const lefts = usage.windows
+        .map((w) => windowRemainingPct(w, nowMs)?.left)
+        .filter((v): v is number => v !== undefined)
+      return lefts.length > 0 && Math.min(...lefts) > 0
+    })
+  }
+  if (activeSortCol) {
+    rows = [...rows].sort((a, b) => {
+      const wa = a.usage.windows.find((w) => w.id === activeSortCol)
+      const wb = b.usage.windows.find((w) => w.id === activeSortCol)
+      const la = wa ? (windowRemainingPct(wa, nowMs)?.left ?? -1) : -1
+      const lb = wb ? (windowRemainingPct(wb, nowMs)?.left ?? -1) : -1
+      return lb - la || a.originalIndex - b.originalIndex
+    })
+  }
+
+  const toggleSort = (colId: string) => {
+    if (!multi) return
+    setSortCol((prev) => (prev === colId ? null : colId))
+  }
+
+  const windowColSpan = Math.max(1, group.columns.length)
+
   return (
-    <SectionCard className="flex min-w-[300px] flex-1 flex-col gap-4 p-4">
-      <div className="flex items-center gap-2">
-        <span className="text-[14px] font-medium">{usage.name}</span>
-        <span className="text-[12px] text-muted-foreground">{usage.plan ?? ''}</span>
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
+          <ProviderMark family={group.family} size={17} />
+          <h3 className="text-[14.5px] font-semibold">{group.name}</h3>
+        </div>
+        {multi && (
+          <span className="rounded-full border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {tf('{} accounts', group.accounts.length)}
+          </span>
+        )}
+        {multi && availableCount > 0 && (
+          <span className="rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
+            {tf('{} available', availableCount)}
+          </span>
+        )}
+        {multi && group.exhaustedCount > 0 && (
+          <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+            {tf('{} exhausted', group.exhaustedCount)}
+          </span>
+        )}
+        <div className="flex-1" />
+        {activeSortCol && (
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-[11.5px]" onClick={() => setSortCol(null)}>
+            {t('Reset order')}
+          </Button>
+        )}
+        {canFilter && (
+          <Button
+            size="sm"
+            variant={onlyAvailable ? 'secondary' : 'outline'}
+            aria-pressed={onlyAvailable}
+            className="h-7 px-2.5 text-[11.5px]"
+            onClick={() => setOnlyAvailable((v) => !v)}
+          >
+            {t('Available only')}
+          </Button>
+        )}
       </div>
-      {usage.error && <span className="text-[12px] text-muted-foreground">{usage.error}</span>}
-      {usage.updateProgram && !remote && <UpdateCli program={usage.updateProgram} provider={usage.id} />}
-      {usage.windows.map((w) => (
-        <WindowRow key={w.id} w={w} points={history[limitKey(usage, w)] ?? []} />
-      ))}
-      {showResets && (
-        <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
-          {credits.error && (
-            <span className="text-[11px] text-muted-foreground/70">{tf('Resets: {}', credits.error)}</span>
-          )}
-          {credits.options
-            .filter((o) => o.count > 0)
-            .map((o) => {
-              const expires = o.expiresAt ? rfc3339(o.expiresAt) : null
-              return (
-                <ResetLine
-                  key={`${o.creditId ?? ''}${o.kind}${o.label}`}
-                  title={`${o.label} × ${o.count}`}
-                  note={expires !== null ? tf('expires {}', timeLabel(expires)) : undefined}
-                  action={
-                    busy ? (
-                      <Spinner className="size-4" />
+
+      <SectionCard>
+        {multi && group.accounts.length >= 3 && (
+          <div className="flex items-center justify-between gap-2 border-b bg-secondary/35 px-4 py-2 text-[11.5px] text-muted-foreground">
+            <span>
+              {tf('{} of {} accounts', rows.length, group.accounts.length)} ·{' '}
+              {t('Click a column header to sort by remaining quota')}
+            </span>
+          </div>
+        )}
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-[12px]">
+            <thead>
+              <tr className="border-b text-left text-[11.5px] font-medium text-muted-foreground">
+                <th className="py-2.5 pr-3 pl-4 font-medium whitespace-nowrap">{t('Account')}</th>
+                {hasPlanCol && <th className="px-3 py-2.5 font-medium whitespace-nowrap">{t('Plan')}</th>}
+                {group.columns.map((col) => {
+                  const sorted = activeSortCol === col.id
+                  return (
+                    <th
+                      key={col.id}
+                      aria-sort={multi ? (sorted ? 'descending' : 'none') : undefined}
+                      className="px-3 py-2.5 font-medium whitespace-nowrap"
+                    >
+                      <button
+                        type="button"
+                        disabled={!multi}
+                        onClick={() => toggleSort(col.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 text-left',
+                          multi && 'cursor-pointer hover:text-foreground',
+                          sorted && 'text-foreground',
+                        )}
+                      >
+                        <span>{columnTitle(col)}</span>
+                        {multi && col.avgLeft !== null && (
+                          <span className="font-mono text-[10.5px] font-normal text-muted-foreground/75">
+                            {tf('avg {}%', col.avgLeft)}
+                          </span>
+                        )}
+                        {sorted && <ArrowDown className="size-3" />}
+                      </button>
+                    </th>
+                  )
+                })}
+                {!group.columns.length && <th className="px-3 py-2.5 font-medium">{t('Status')}</th>}
+                {hasCreditsCol && (
+                  <th className="py-2.5 pr-4 pl-3 font-medium whitespace-nowrap">{t('Limit resets')}</th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ usage, originalIndex }) => {
+                const credits = creditsByProvider.get(usage.id)
+                const busy = usingProvider === usage.id
+                const onlyError = usage.windows.length === 0 && (!!usage.error || !!usage.updateProgram)
+                return (
+                  <tr
+                    key={usage.id}
+                    className="border-t border-border/60 transition-colors first:border-t-0 hover:bg-secondary/35"
+                  >
+                    <td className="py-2.5 pr-3 pl-4 align-middle whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        {multi && (
+                          <span
+                            className={cn(
+                              'inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] font-mono text-[10.5px] font-semibold',
+                              ROW_BADGE_TONES[originalIndex % ROW_BADGE_TONES.length],
+                            )}
+                          >
+                            {originalIndex + 1}
+                          </span>
+                        )}
+                        <span className="font-medium text-foreground">{usage.name}</span>
+                        {!hasPlanCol && usage.plan && (
+                          <span className="text-[11px] text-muted-foreground">{usage.plan}</span>
+                        )}
+                        {!onlyError && usage.error && (
+                          <span title={usage.error} className="inline-flex text-warning">
+                            <AlertCircle className="size-3.5" />
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    {hasPlanCol && (
+                      <td className="px-3 py-2.5 align-middle whitespace-nowrap text-muted-foreground">
+                        {usage.plan ?? '—'}
+                      </td>
+                    )}
+                    {onlyError ? (
+                      <td colSpan={windowColSpan} className="px-3 py-2.5 align-middle">
+                        <div className="flex flex-wrap items-center gap-3">
+                          {usage.error && <span className="text-[12px] text-muted-foreground">{usage.error}</span>}
+                          {usage.updateProgram && !remote && (
+                            <UpdateCli program={usage.updateProgram} provider={usage.id} />
+                          )}
+                        </div>
+                      </td>
                     ) : (
-                      <Button size="sm" variant="outline" onClick={() => onUse(usage.id, o)}>
-                        {t('Use')}
-                      </Button>
-                    )
-                  }
-                />
-              )
-            })}
+                      <>
+                        {group.columns.map((col) => {
+                          const w = usage.windows.find((x) => x.id === col.id)
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 align-middle">
+                              <WindowCell
+                                usage={usage}
+                                window={w}
+                                points={w ? (history[limitKey(usage, w)] ?? []) : []}
+                                family={group.family}
+                              />
+                            </td>
+                          )
+                        })}
+                        {!group.columns.length && <td className="px-3 py-2.5 align-middle text-muted-foreground">—</td>}
+                      </>
+                    )}
+                    {hasCreditsCol && (
+                      <td className="py-2.5 pr-4 pl-3 align-middle whitespace-nowrap">
+                        {credits ? (
+                          <div className="flex flex-col gap-1.5">
+                            {credits.error && (
+                              <span className="text-[11px] text-muted-foreground/70">
+                                {tf('Resets: {}', credits.error)}
+                              </span>
+                            )}
+                            {credits.options
+                              .filter((o) => o.count > 0)
+                              .map((o) => {
+                                const expires = o.expiresAt ? rfc3339(o.expiresAt) : null
+                                return (
+                                  <div
+                                    key={`${o.creditId ?? ''}${o.kind}${o.label}`}
+                                    className="flex items-center gap-2"
+                                    title={expires !== null ? tf('expires {}', timeLabel(expires)) : undefined}
+                                  >
+                                    <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
+                                      <Ticket className="size-3" />
+                                      {o.label} × {o.count}
+                                    </span>
+                                    {busy ? (
+                                      <Spinner className="size-3.5" />
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-6 px-2 text-[11px]"
+                                        onClick={() => onUse(usage.id, o)}
+                                      >
+                                        {t('Use')}
+                                      </Button>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground/40">—</span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
-      )}
-      {/* Claude Code's own account: its banked resets are Claude Code's to show and use. */}
-      {usage.id === 'claude' && (
-        <div className="border-t border-border/60 pt-2">
-          <ResetLine
-            title={t('Limit resets')}
-            note={t('Claude Code shows how many are left and asks before using one')}
-            action={
-              <Button size="sm" variant="outline" onClick={() => openLimitReset(remote)}>
-                {t('Open')}
-              </Button>
-            }
-          />
-        </div>
-      )}
-    </SectionCard>
+        {hasBuiltinClaude && (
+          <div className="border-t border-border/60 px-4 py-2.5">
+            <ResetLine
+              title={t('Limit resets')}
+              note={t('Claude Code shows how many are left and asks before using one')}
+              action={
+                <Button size="sm" variant="outline" onClick={() => openLimitReset(remote)}>
+                  {t('Open')}
+                </Button>
+              }
+            />
+          </div>
+        )}
+      </SectionCard>
+    </div>
   )
 }
 
 /** Spending a reset credit cannot be undone: said, and asked first. */
 function UseResetDialog({ provider, option, onClose }: { provider: string; option: ResetOption; onClose: () => void }) {
-  const name = provider === 'codex' ? 'Codex' : 'Claude'
+  const name = providerDisplayName(provider)
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex flex-col gap-4 sm:max-w-none" style={{ width: 'min(468px, calc(100vw - 48px))' }}>
@@ -651,29 +953,37 @@ function UseResetDialog({ provider, option, onClose }: { provider: string; optio
   )
 }
 
-/** The plan limits, as the service reports them, each with its trend. */
+/** The plan limits, grouped by provider family in a unified account matrix. */
 function LimitsSection() {
+  useZh()
   const limits = useUsage((s) => s.limits)
   const error = useUsage((s) => s.limitsError)
   const agents = useApp((s) => s.providers)
   const hosts = useHosts((s) => s.state)
   const remote = !!hosts && hosts.current !== null && !hosts.spaces.some((s) => s.id === hosts.current)
   const [using, setUsing] = useState<{ provider: string; option: ResetOption } | null>(null)
-  // Only the agents this host has and has on: the service also reports providers nobody uses here.
-  const list = limits && agents.length ? limits.filter((u) => agents.some((a) => a.id === u.id && a.enabled)) : limits
+  // Exclude explicitly disabled agents while preserving plugin-contributed quota entries.
+  const list =
+    limits && agents.length
+      ? limits.filter((u) => {
+          const known = agents.find((a) => a.id === u.id)
+          return !known || known.enabled
+        })
+      : limits
+  const groups = list ? groupUsageByFamily(list, agents) : null
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-5">
       <h2 className="text-[16px] font-medium">{t('Plan limits')}</h2>
-      {!list && <div className="h-[140px] animate-pulse rounded-xl bg-muted/50" />}
-      {list && list.length === 0 && (
+      {!groups && <div className="h-[140px] animate-pulse rounded-xl bg-muted/50" />}
+      {groups && groups.length === 0 && (
         <p className="text-[14px] text-muted-foreground">{error ?? t('No usage reported by your providers')}</p>
       )}
-      {list && list.length > 0 && (
-        <div className="flex flex-wrap gap-4">
-          {list.map((u) => (
-            <ProviderCard
-              key={u.id}
-              usage={u}
+      {groups && groups.length > 0 && (
+        <div className="flex flex-col gap-6">
+          {groups.map((group) => (
+            <FamilyMatrix
+              key={group.family}
+              group={group}
               remote={remote}
               onUse={(provider, option) => setUsing({ provider, option })}
             />
@@ -686,6 +996,7 @@ function LimitsSection() {
 }
 
 function UsagePage() {
+  useZh()
   useEffect(() => {
     refreshUsage()
   }, [])

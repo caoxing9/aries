@@ -1,4 +1,5 @@
 use crate::provider;
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -63,16 +64,25 @@ pub fn cached_quota(provider_id: &str) -> Option<Value> {
     crate::agent_usage::cached(provider_id).or_else(|| crate::claude_usage::cached(provider_id))
 }
 
-async fn codex(method: &str, params: &Value) -> Result<Value, String> {
-    let binary = provider::binary("codex").ok_or("Codex is not installed")?;
-    let mut child = Command::new(binary)
-        .arg("app-server")
+async fn codex(settings: &Value, method: &str, params: &Value) -> Result<Value, String> {
+    let binary = provider::executable("codex", settings).ok_or("Codex is not installed")?;
+    let mut cmd = Command::new(binary);
+    if let Some(extra) = settings["command"].as_array() {
+        cmd.args(extra.iter().skip(1).filter_map(Value::as_str));
+    }
+    cmd.arg("app-server")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .kill_on_drop(true);
+    cmd.envs(
+        settings["env"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| Some((key, value.as_str()?))),
+    );
+    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
     let mut input = child.stdin.take().ok_or("Missing CLI input")?;
     let mut lines = BufReader::new(child.stdout.take().ok_or("Missing CLI output")?).lines();
     let exchange = async {
@@ -127,7 +137,7 @@ fn iso(date: &Value) -> Option<String> {
         .map(|time| time.to_utc().to_rfc3339())
 }
 
-fn credits(summary: &Value) -> Value {
+fn credits(provider_id: &str, summary: &Value) -> Value {
     let mut usable: Vec<_> = summary["credits"]
         .as_array()
         .into_iter()
@@ -151,25 +161,115 @@ fn credits(summary: &Value) -> Value {
     if available > 0 && options.is_empty() {
         options.push(json!({"kind":"reset","label":"Rate limit reset","count":available}));
     }
-    json!({"provider":"codex","available":available,"expiresAt":options.first().map(|option|&option["expiresAt"]),"options":options})
+    json!({"provider":provider_id,"available":available,"expiresAt":options.first().map(|option|&option["expiresAt"]),"options":options})
 }
 
-/// Codex's plan windows, as an entry of `provider.usage.list.response`;
+fn has_nonempty_str(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+}
+
+fn has_isolated_codex_command(settings: &Value) -> bool {
+    let Some(items) = settings["command"].as_array() else {
+        return false;
+    };
+    let Some(first) = items
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    // Any command invoking the stock `codex` executable without `CODEX_HOME` (even with flags
+    // like `-c model_reasoning_effort=...`) shares the default sign-in and is not isolated.
+    let stem = Path::new(first)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(first);
+    !stem.eq_ignore_ascii_case("codex")
+}
+
+/// Whether `name`/`settings` is an enabled Codex subscription account with an isolated profile
+/// (skips custom API-endpoint gateways like `OPENAI_BASE_URL` and non-default entries that would
+/// silently share the default `CODEX_HOME`).
+fn is_codex_subscription_account(name: &str, settings: &Value) -> bool {
+    if settings["enabled"] == false {
+        return false;
+    }
+    if name == "codex" {
+        if !settings["extends"].is_null() {
+            return false;
+        }
+    } else if provider::family(name, settings) != Some("codex") {
+        return false;
+    }
+    // Custom endpoint providers route to third-party APIs rather than a ChatGPT/Codex plan.
+    if has_nonempty_str(settings.pointer("/env/OPENAI_BASE_URL")) {
+        return false;
+    }
+    if name != "codex" {
+        let has_home = has_nonempty_str(settings.pointer("/env/CODEX_HOME"));
+        if !has_home && !has_isolated_codex_command(settings) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Enabled Codex subscription accounts: built-in `"codex"` (unless disabled, re-extended, or pointed
+/// at a custom endpoint) plus each configured account extending it with an isolated `CODEX_HOME` or
+/// custom command wrapper.
+fn codex_providers(config: &Value) -> Vec<(String, Value)> {
+    let listed = config["providers"].as_object();
+    let mut found = Vec::new();
+    let own = listed
+        .and_then(|all| all.get("codex"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if is_codex_subscription_account("codex", &own) {
+        found.push(("codex".to_owned(), own));
+    }
+    for (name, settings) in listed.into_iter().flatten() {
+        if name != "codex" && is_codex_subscription_account(name, settings) {
+            found.push((name.clone(), settings.clone()));
+        }
+    }
+    found
+}
+
+/// One Codex account's plan windows, as an entry of `provider.usage.list.response`;
 /// none where Codex is not installed.
-async fn codex_usage() -> Option<Value> {
-    provider::binary("codex")?;
-    Some(match codex("account/rateLimits/read", &Value::Null).await {
+async fn codex_usage(name: &str, settings: &Value) -> Option<Value> {
+    provider::executable("codex", settings)?;
+    let label = settings["label"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if name == "codex" { "Codex" } else { name });
+    Some(match codex(settings, "account/rateLimits/read", &Value::Null).await {
         Ok(limits) => {
             let limits = &limits["rateLimits"];
             let mut windows = Vec::new();
-            for (id, label) in [("primary", "Session"), ("secondary", "Weekly")] {
+            for (id, kind, label) in [
+                ("primary", "session", "Session"),
+                ("secondary", "weekly", "Weekly"),
+            ] {
                 if limits[id].is_object() {
-                    windows.push(json!({"id":id,"label":label,"usedPct":limits[id]["usedPercent"],"resetsAt":iso(&limits[id]["resetsAt"])}));
+                    windows.push(json!({
+                        "id": id,
+                        "kind": kind,
+                        "label": label,
+                        "usedPct": limits[id]["usedPercent"],
+                        "resetsAt": iso(&limits[id]["resetsAt"]),
+                    }));
                 }
             }
-            json!({"providerId":"codex","displayName":"Codex","planLabel":limits["planType"],"windows":windows})
+            json!({"providerId":name,"family":"codex","displayName":label,"planLabel":limits["planType"],"windows":windows})
         }
-        Err(error) => json!({"providerId":"codex","displayName":"Codex","windows":[],"error":error}),
+        Err(error) => json!({"providerId":name,"family":"codex","displayName":label,"windows":[],"error":error}),
     })
 }
 
@@ -188,17 +288,23 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                 }
             }
             let claude = async {
-                let mut read = Vec::new();
-                for name in &claudes {
-                    read.extend(crate::claude_usage::read(name, &config["providers"][name]).await);
-                }
-                read
+                let tasks = claudes
+                    .iter()
+                    .map(|name| crate::claude_usage::read(name, &config["providers"][name]));
+                join_all(tasks).await.into_iter().flatten().collect::<Vec<_>>()
+            };
+            let codex_list = codex_providers(&config);
+            let codex_all = async {
+                let tasks = codex_list
+                    .iter()
+                    .map(|(name, settings)| codex_usage(name, settings));
+                join_all(tasks).await.into_iter().flatten().collect::<Vec<_>>()
             };
             // Antigravity's and Grok's, where they are there; and what the
             // integrations there read (`usage` in a manifest).
             let (mut providers, codex, agents, more) = tokio::join!(
                 claude,
-                codex_usage(),
+                codex_all,
                 crate::agent_usage::read(&config, home),
                 crate::plugin::usage(home)
             );
@@ -214,17 +320,33 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
             Ok(json!({"providers":providers}))
         }
         Some("provider.credits.list.request") => {
-            if provider::binary("codex").is_none() {
-                return Ok(json!({"providers":[]}));
-            }
-            let limits = codex("account/rateLimits/read", &Value::Null).await?;
-            Ok(json!({"providers":[credits(&limits["rateLimitResetCredits"])]}))
+            let config = crate::config::read(home).map_err(|error| error.to_string())?;
+            let list = codex_providers(&config);
+            let tasks = list.into_iter().map(|(name, settings)| async move {
+                provider::executable("codex", &settings)?;
+                Some(
+                    match codex(&settings, "account/rateLimits/read", &Value::Null).await {
+                        Ok(limits) => credits(&name, &limits["rateLimitResetCredits"]),
+                        Err(error) => {
+                            json!({"provider": name, "available": 0, "options": [], "error": error})
+                        }
+                    },
+                )
+            });
+            let providers: Vec<Value> = join_all(tasks).await.into_iter().flatten().collect();
+            Ok(json!({"providers":providers}))
         }
         Some("provider.credits.use.request") => {
+            let config = crate::config::read(home).map_err(|error| error.to_string())?;
             let input = &request["input"];
-            if input["provider"] != "codex" {
-                return Err("Reset credits are unavailable for this provider".into());
-            }
+            let provider_id = input["provider"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("Reset credits are unavailable for this provider")?;
+            let (_, settings) = codex_providers(&config)
+                .into_iter()
+                .find(|(name, _)| name == provider_id)
+                .ok_or("Reset credits are unavailable for this provider")?;
             let key = input["requestId"]
                 .as_str()
                 .filter(|key| {
@@ -239,7 +361,7 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
             if input["creditId"].is_string() {
                 params["creditId"] = input["creditId"].clone()
             }
-            let result = codex("account/rateLimitResetCredit/consume", &params).await?;
+            let result = codex(&settings, "account/rateLimitResetCredit/consume", &params).await?;
             let outcome = match result["outcome"].as_str() {
                 Some("reset") => "reset",
                 Some("nothingToReset") => "nothing_to_reset",
@@ -280,13 +402,145 @@ mod tests {
 
     #[test]
     fn available_credits_group_by_kind_and_spend_first_expiry() {
-        let available = credits(&json!({"credits":[
+        let available = credits(
+            "codex",
+            &json!({"credits":[
             {"id":"later","status":"available","resetType":"session","expiresAt":"2027-02-01T00:00:00Z"},
             {"id":"first","status":"available","resetType":"session","expiresAt":"2027-01-01T00:00:00Z"},
-            {"id":"spent","status":"redeemed"}]}));
+            {"id":"spent","status":"redeemed"}]}),
+        );
+        assert_eq!(available["provider"], "codex");
         assert_eq!(available["available"], 2);
         assert_eq!(available["options"][0]["creditId"], "first");
         assert_eq!(available["options"][0]["count"], 2);
+    }
+
+    #[test]
+    fn codex_providers_include_enabled_builtin_and_isolated_extended_accounts() {
+        let cfg = json!({
+            "providers": {
+                "codex-work": {"extends": "codex", "label": "Work", "env": {"CODEX_HOME": "/tmp/codex-work"}},
+                "codex-wrapper": {"extends": "codex", "label": "Wrapper", "command": ["/bin/codex-wrap", "--profile", "team"]},
+                "codex-wrapper-bin": {"extends": "codex", "label": "WrapperBin", "command": ["/usr/local/bin/codex-work"]},
+                "codex-plain-cmd": {"extends": "codex", "label": "PlainCmd", "command": ["codex"]},
+                "codex-flag-cmd": {"extends": "codex", "label": "FlagCmd", "command": ["codex", "-c", "model_reasoning_effort=\"high\""]},
+                "codex-str-cmd": {"extends": "codex", "label": "StrCmd", "command": "/bin/codex-wrap"},
+                "codex-shared": {"extends": "codex", "label": "NoHome"},
+                "codex-gateway": {"extends": "codex", "label": "Gateway", "env": {"OPENAI_BASE_URL": "https://proxy.example/v1", "OPENAI_API_KEY": "sk-1", "CODEX_HOME": "/tmp/gw"}},
+                "codex-off": {"extends": "codex", "enabled": false, "env": {"CODEX_HOME": "/tmp/off"}},
+                "parker": {"extends": "antigravity"}
+            }
+        });
+        let mut names: Vec<String> = codex_providers(&cfg).into_iter().map(|(n, _)| n).collect();
+        names.sort();
+        assert_eq!(names, ["codex", "codex-work", "codex-wrapper", "codex-wrapper-bin"]);
+
+        let disabled = json!({
+            "providers": {
+                "codex": {"enabled": false},
+                "codex-work": {"extends": "codex", "env": {"CODEX_HOME": "/tmp/codex-work"}}
+            }
+        });
+        let names: Vec<String> = codex_providers(&disabled).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["codex-work"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_credits_list_and_use_route_to_exact_profile_and_reject_disabled() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let log = home.join("consume.log");
+        let wrapper = home.join("mock-codex.sh");
+        let script = format!(
+            "#!/bin/sh\n\
+             PROFILE=\"default\"\n\
+             if [ \"$1\" = \"--profile\" ]; then PROFILE=\"$2\"; shift 2; fi\n\
+             if [ -n \"$CODEX_HOME\" ]; then PROFILE=\"$PROFILE:$CODEX_HOME\"; fi\n\
+             while IFS= read -r line; do\n\
+               case \"$line\" in\n\
+                 *'\"method\":\"initialize\"'*) printf '{{\"id\":1,\"result\":{{}}}}\\n' ;;\n\
+                 *'\"method\":\"account/rateLimits/read\"'*)\n\
+                   printf '{{\"id\":2,\"result\":{{\"rateLimitResetCredits\":{{\"availableCount\":1,\"credits\":[{{\"id\":\"cr-%s\",\"status\":\"available\",\"resetType\":\"session\",\"title\":\"Reset\"}}]}}}}}}\\n' \"$PROFILE\" ;;\n\
+                 *'\"method\":\"account/rateLimitResetCredit/consume\"'*)\n\
+                   printf '%s\\n' \"$PROFILE\" >> '{}'\n\
+                   printf '{{\"id\":2,\"result\":{{\"outcome\":\"reset\"}}}}\\n' ;;\n\
+               esac\n\
+             done\n",
+            log.display()
+        );
+        std::fs::write(&wrapper, script).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg = json!({
+            "providers": {
+                "codex": {
+                    "command": [wrapper.display().to_string(), "--profile", "main"],
+                    "env": {"CODEX_HOME": "/home/main"}
+                },
+                "codex-team": {
+                    "extends": "codex",
+                    "command": [wrapper.display().to_string(), "--profile", "team"],
+                    "env": {"CODEX_HOME": "/home/team"}
+                },
+                "codex-disabled": {
+                    "extends": "codex",
+                    "enabled": false,
+                    "command": [wrapper.display().to_string(), "--profile", "disabled"],
+                    "env": {"CODEX_HOME": "/home/disabled"}
+                },
+                "codex-plain-alias": {
+                    "extends": "codex",
+                    "command": ["codex"]
+                },
+                "codex-flag-alias": {
+                    "extends": "codex",
+                    "command": ["codex", "-c", "model_reasoning_effort=\"high\""]
+                },
+                "codex-str-alias": {
+                    "extends": "codex",
+                    "command": wrapper.display().to_string()
+                }
+            }
+        });
+        std::fs::write(home.join("config.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+
+        let listed = handle(&json!({"type": "provider.credits.list.request"}), home)
+            .await
+            .unwrap();
+        let items = listed["providers"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let team = items.iter().find(|p| p["provider"] == "codex-team").unwrap();
+        assert_eq!(team["options"][0]["creditId"], "cr-team:/home/team");
+
+        let used = handle(
+            &json!({
+                "type": "provider.credits.use.request",
+                "input": {"provider": "codex-team", "requestId": "req-1", "creditId": "cr-team:/home/team"}
+            }),
+            home,
+        )
+        .await
+        .unwrap();
+        assert_eq!(used["outcome"], "reset");
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "team:/home/team");
+
+        for blocked in ["codex-disabled", "codex-plain-alias", "codex-flag-alias", "codex-str-alias"] {
+            let err = handle(
+                &json!({
+                    "type": "provider.credits.use.request",
+                    "input": {"provider": blocked, "requestId": format!("req-{blocked}")}
+                }),
+                home,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains("unavailable"), "{blocked}: {err}");
+        }
+        // None of the rejected requests ever touched the default profile.
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "team:/home/team");
     }
 
     /// The whole answer on this host, with its own sign-ins: run by hand

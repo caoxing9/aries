@@ -342,7 +342,7 @@ export { limitWindow }
 const heard = new Set<string>()
 
 /** Over the composer, as Claude Code's: once the agent's plan is near a limit, which and when it starts again. */
-export function LimitBanner({ provider }: { provider: string }) {
+export function LimitBanner({ provider, model }: { provider: string; model?: string }) {
   const [, tick] = useState(0)
   useZh()
   useEffect(() => {
@@ -359,11 +359,11 @@ export function LimitBanner({ provider }: { provider: string }) {
       ['Approaching your weekly limit', "You've reached your weekly limit", 7 * 86_400, 'week'],
     ] as const
   )
-    .map(([near, at, len, key]) => ({ near, at, key, w: limitWindow(p, len) }))
+    .map(([near, at, len, key]) => ({ near, at, key, w: limitWindow(p, len, Date.now(), model) }))
     .filter((x) => x.w && x.w.pct >= 80)
     .sort((a, b) => (b.w?.pct ?? 0) - (a.w?.pct ?? 0))[0]
   if (!found?.w) return null
-  const id = `${provider}:${found.key}:${found.w.resets ?? ''}`
+  const id = `${provider}:${model ?? ''}:${found.key}:${found.w.resets ?? ''}`
   if (heard.has(id)) return null
   const reached = found.w.pct >= 100
   let when = ''

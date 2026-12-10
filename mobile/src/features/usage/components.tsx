@@ -4,16 +4,19 @@
 import { useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'
+import { ProviderMark } from '@/components/ProviderMark'
 import { Segmented } from '@/features/settings/ui'
 import { useApp } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import {
   compact,
+  compactWindowParts,
   currentWindow,
   dayLabel,
   dollars,
   forecast,
+  groupUsageByFamily,
   hitRate,
   nowSecs,
   type Point,
@@ -25,8 +28,11 @@ import {
   timeLabel,
   type Totals,
   tokensTotal,
+  type UsageFamilyGroup,
   type UsageWindow,
+  windowEffectiveUsed,
   windowLength,
+  windowRemainingPct,
 } from './report'
 import { limitKey, providerName, spendReset, useUsage } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
@@ -271,36 +277,54 @@ function Trend({
   )
 }
 
-function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
+const leftTone = (left: number) => (left < 10 ? 'text-destructive' : left < 25 ? 'text-warning' : 'text-success')
+const leftBar = (left: number) => (left < 10 ? 'bg-destructive' : left < 25 ? 'bg-warning' : 'bg-success')
+
+function compactLabel(w: UsageWindow): string {
+  const { group, cadence } = compactWindowParts(w)
+  return group ? `${group} ${cadence}` : cadence
+}
+
+function WindowRow({ w, points, family }: { w: UsageWindow; points: Point[]; family: string }) {
+  const nowMs = Date.now()
   const now = nowSecs()
-  const used = Math.max(0, Math.min(100, w.used ?? 0))
-  const tone = used >= 90 ? 'bg-destructive' : used >= 70 ? 'bg-warning' : 'bg-primary'
+  const eff = windowEffectiveUsed(w, nowMs)
+  const left = eff ? Math.round(Math.max(0, Math.min(100, 100 - eff.used))) : null
+  const tone = left !== null ? leftTone(left) : 'text-muted-foreground'
+  const bar = left !== null ? leftBar(left) : 'bg-secondary'
   const resets = w.resetsAt ? rfc3339(w.resetsAt) : null
+  const activeReset = resets !== null && resets > now ? resets : null
+  const untouched = eff !== null && activeReset === null && left !== null && left >= 100 && family === 'antigravity'
   const length = windowLength(w.id, w.label)
   const current = currentWindow(points, resets)
-  const runsOut = w.used !== undefined ? forecast(current, now, w.used, resets, length) : null
+  const runsOut = eff !== null ? forecast(current, now, eff.used, resets, length) : null
   return (
     <View className="gap-1.5">
       <View className="flex-row items-baseline gap-2">
         <Text className="flex-1 text-sm text-foreground">{w.label}</Text>
-        {w.used !== undefined && (
-          <Text className="font-mono text-xs text-muted-foreground">{tf('{}% left', Math.round(100 - used))}</Text>
-        )}
+        <Text className={`font-mono text-xs font-medium ${tone}`}>{left !== null ? tf('{}% left', left) : '—'}</Text>
       </View>
       <View
         className="h-1.5 overflow-hidden rounded-full bg-secondary"
         accessibilityRole="progressbar"
         accessibilityLabel={w.label}
-        accessibilityValue={{ min: 0, max: 100, now: Math.round(used) }}
+        accessibilityValue={left !== null ? { min: 0, max: 100, now: left } : { min: 0, max: 100 }}
       >
-        <View className={`h-full rounded-full ${tone}`} style={{ width: `${used}%` }} />
+        {left !== null && left > 0 && (
+          <View
+            className={`h-full rounded-full ${bar}`}
+            style={{ width: `${left}%`, minWidth: left < 4 ? 4 : undefined }}
+          />
+        )}
       </View>
-      {current.length >= 2 && <Trend points={current} resets={resets} length={length} tone={tone} />}
-      {(resets !== null || runsOut !== null) && (
+      {current.length >= 2 && <Trend points={current} resets={resets} length={length} tone={bar} />}
+      {(activeReset !== null || untouched || runsOut !== null) && (
         <View className="flex-row flex-wrap gap-x-2">
-          {resets !== null && (
-            <Text className="flex-1 text-[11px] text-faint">{tf('Resets {}', timeLabel(resets))}</Text>
-          )}
+          {activeReset !== null ? (
+            <Text className="flex-1 text-[11px] text-faint">{tf('Resets {}', timeLabel(activeReset))}</Text>
+          ) : untouched ? (
+            <Text className="flex-1 text-[11px] text-faint">{t('Unused')}</Text>
+          ) : null}
           {runsOut !== null && (
             <Text className="text-[11px] font-medium text-warning">
               {tf('At this pace, used up around {}', timeLabel(runsOut))}
@@ -309,6 +333,82 @@ function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
         </View>
       )}
     </View>
+  )
+}
+
+function WindowTile({
+  w,
+  points,
+  family,
+  defaultTrend,
+}: {
+  w: UsageWindow
+  points: Point[]
+  family: string
+  defaultTrend: boolean
+}) {
+  const [expanded, setExpanded] = useState(defaultTrend)
+  const nowMs = Date.now()
+  const now = nowSecs()
+  const eff = windowEffectiveUsed(w, nowMs)
+  const left = eff ? Math.round(Math.max(0, Math.min(100, 100 - eff.used))) : null
+  const tone = left !== null ? leftTone(left) : 'text-muted-foreground'
+  const bar = left !== null ? leftBar(left) : 'bg-secondary'
+  const resets = w.resetsAt ? rfc3339(w.resetsAt) : null
+  const activeReset = resets !== null && resets > now ? resets : null
+  const untouched = eff !== null && activeReset === null && left !== null && left >= 100 && family === 'antigravity'
+  const length = windowLength(w.id, w.label)
+  const current = currentWindow(points, resets)
+  const runsOut = eff !== null ? forecast(current, now, eff.used, resets, length) : null
+  const hasTrend = current.length >= 2
+
+  return (
+    <Pressable
+      disabled={!hasTrend}
+      onPress={() => setExpanded((v) => !v)}
+      accessibilityRole={hasTrend ? 'button' : undefined}
+      accessibilityState={hasTrend ? { expanded } : undefined}
+      className="flex-1 gap-1.5 rounded-lg bg-secondary/45 px-2.5 py-2"
+    >
+      <View className="flex-row items-baseline justify-between gap-1.5">
+        <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>
+          {compactLabel(w)}
+        </Text>
+        <Text className={`font-mono text-xs font-semibold ${tone}`}>{left !== null ? `${left}%` : '—'}</Text>
+      </View>
+      <View
+        className="h-1.5 overflow-hidden rounded-full bg-secondary"
+        accessibilityRole="progressbar"
+        accessibilityLabel={w.label}
+        accessibilityValue={left !== null ? { min: 0, max: 100, now: left } : { min: 0, max: 100 }}
+      >
+        {left !== null && left > 0 && (
+          <View
+            className={`h-full rounded-full ${bar}`}
+            style={{ width: `${left}%`, minWidth: left < 4 ? 4 : undefined }}
+          />
+        )}
+      </View>
+      {hasTrend && expanded && <Trend points={current} resets={resets} length={length} tone={bar} />}
+      {(activeReset !== null || untouched || runsOut !== null) && (
+        <View className="gap-0.5">
+          {activeReset !== null ? (
+            <Text className="text-[10.5px] text-faint" numberOfLines={1}>
+              {tf('Resets {}', timeLabel(activeReset))}
+            </Text>
+          ) : untouched ? (
+            <Text className="text-[10.5px] text-faint" numberOfLines={1}>
+              {t('Unused')}
+            </Text>
+          ) : null}
+          {runsOut !== null && (
+            <Text className="text-[10.5px] font-medium text-warning" numberOfLines={1}>
+              {tf('At this pace, used up around {}', timeLabel(runsOut))}
+            </Text>
+          )}
+        </View>
+      )}
+    </Pressable>
   )
 }
 
@@ -353,22 +453,72 @@ function confirmReset(provider: string, option: ResetOption): void {
   )
 }
 
-function ProviderCard({ usage }: { usage: ProviderUsage }) {
+function AccountSection({
+  usage,
+  family,
+  multi,
+  index,
+  defaultTrend,
+}: {
+  usage: ProviderUsage
+  family: string
+  multi: boolean
+  index?: number
+  defaultTrend: boolean
+}) {
   const host = useUsage((s) => s.host)
   const history = useUsage((s) => s.history)
   const credits = useUsage((s) => s.credits?.find((c) => c.provider === usage.id))
   const busy = useUsage((s) => s.using === usage.id)
   const showResets = !!credits && (credits.available > 0 || !!credits.error)
+  const useGrid = multi || usage.windows.length >= 3
+  const pairs: UsageWindow[][] = []
+  if (useGrid) {
+    for (let i = 0; i < usage.windows.length; i += 2) pairs.push(usage.windows.slice(i, i + 2))
+  }
+
   return (
-    <View className="mx-4 gap-4 rounded-xl bg-card p-4">
-      <View className="flex-row items-baseline gap-2">
-        <Text className="text-base font-semibold text-foreground">{usage.name}</Text>
-        {!!usage.plan && <Text className="text-xs text-muted-foreground">{usage.plan}</Text>}
+    <View className="gap-3 p-4">
+      <View className="flex-row items-center gap-2">
+        {multi ? (
+          <View className="h-5 min-w-5 items-center justify-center rounded-md bg-secondary px-1">
+            <Text className="font-mono text-[11px] font-semibold text-muted-foreground">{index}</Text>
+          </View>
+        ) : (
+          <ProviderMark family={family} size={18} badge={false} />
+        )}
+        <Text className="flex-1 text-base font-semibold text-foreground" numberOfLines={1}>
+          {usage.name}
+        </Text>
+        {!!usage.plan && (
+          <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+            {usage.plan}
+          </Text>
+        )}
       </View>
       {!!usage.error && <Text className="text-xs text-muted-foreground">{usage.error}</Text>}
-      {usage.windows.map((w) => (
-        <WindowRow key={w.id} w={w} points={history[limitKey(host, usage, w)] ?? []} />
-      ))}
+      {useGrid ? (
+        <View className="gap-2">
+          {pairs.map((pair, rowIndex) => (
+            <View key={rowIndex} className="flex-row gap-2">
+              {pair.map((w) => (
+                <WindowTile
+                  key={w.id}
+                  w={w}
+                  points={history[limitKey(host, usage, w)] ?? []}
+                  family={family}
+                  defaultTrend={defaultTrend}
+                />
+              ))}
+              {pair.length === 1 && <View className="flex-1" />}
+            </View>
+          ))}
+        </View>
+      ) : (
+        usage.windows.map((w) => (
+          <WindowRow key={w.id} w={w} points={history[limitKey(host, usage, w)] ?? []} family={family} />
+        ))
+      )}
       {showResets && (
         <View className="gap-2.5 border-t border-border pt-3">
           {!!credits.error && <Text className="text-[11px] text-faint">{tf('Resets: {}', credits.error)}</Text>}
@@ -412,20 +562,103 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
   )
 }
 
+function FamilyUsageCard({ group }: { group: UsageFamilyGroup }) {
+  const [onlyAvailable, setOnlyAvailable] = useState(false)
+  const multi = group.accounts.length > 1
+  const availableCount = group.healthyCount + group.lowCount
+  const canFilter = multi && group.exhaustedCount > 0 && availableCount > 0
+  const nowMs = Date.now()
+  const indexed = group.accounts.map((usage, originalIndex) => ({ usage, originalIndex }))
+  const accounts =
+    onlyAvailable && canFilter
+      ? indexed.filter(({ usage }) => {
+          const lefts = usage.windows
+            .map((w) => windowRemainingPct(w, nowMs)?.left)
+            .filter((v): v is number => v !== undefined)
+          return lefts.length > 0 && Math.min(...lefts) > 0
+        })
+      : indexed
+
+  if (!multi) {
+    return (
+      <View className="mx-4 overflow-hidden rounded-xl bg-card">
+        <AccountSection usage={group.accounts[0]} family={group.family} multi={false} defaultTrend />
+      </View>
+    )
+  }
+
+  return (
+    <View className="mx-4 overflow-hidden rounded-xl bg-card">
+      <View className="flex-row flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <ProviderMark family={group.family} size={18} badge={false} />
+        <Text className="text-base font-semibold text-foreground">{group.name}</Text>
+        <View className="rounded-full bg-secondary px-2 py-0.5">
+          <Text className="text-[11px] font-medium text-muted-foreground">
+            {tf('{} accounts', group.accounts.length)}
+          </Text>
+        </View>
+        {availableCount > 0 && (
+          <View className="rounded-full bg-success/15 px-2 py-0.5">
+            <Text className="text-[11px] font-medium text-success">{tf('{} available', availableCount)}</Text>
+          </View>
+        )}
+        {group.exhaustedCount > 0 && (
+          <View className="rounded-full bg-destructive/15 px-2 py-0.5">
+            <Text className="text-[11px] font-medium text-destructive">{tf('{} exhausted', group.exhaustedCount)}</Text>
+          </View>
+        )}
+        {canFilter && (
+          <Pressable
+            onPress={() => setOnlyAvailable((v) => !v)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: onlyAvailable }}
+            className={`ml-auto rounded-full px-2.5 py-1 ${onlyAvailable ? 'bg-primary' : 'bg-secondary'}`}
+          >
+            <Text
+              className={`text-[11px] font-medium ${onlyAvailable ? 'text-primary-foreground' : 'text-foreground'}`}
+            >
+              {t('Available only')}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+      {accounts.map(({ usage: u, originalIndex }, i) => (
+        <View key={u.id}>
+          {i > 0 && <View className="h-px bg-border" />}
+          <AccountSection
+            usage={u}
+            family={group.family}
+            multi
+            index={originalIndex + 1}
+            defaultTrend={group.accounts.length <= 2}
+          />
+        </View>
+      ))}
+    </View>
+  )
+}
+
 export function LimitsSection() {
   const limits = useUsage((s) => s.limits)
   const error = useUsage((s) => s.limitsError)
   const loading = useUsage((s) => s.loadingLimits)
   const agents = useApp((s) => s.providers)
-  // Only the agents this computer has on: the service also reports providers nobody uses here.
-  const list = limits && agents.length ? limits.filter((u) => agents.some((a) => a.id === u.id && a.enabled)) : limits
+  // Exclude explicitly disabled agents while preserving plugin-contributed quota entries.
+  const list =
+    limits && agents.length
+      ? limits.filter((u) => {
+          const known = agents.find((a) => a.id === u.id)
+          return !known || known.enabled
+        })
+      : limits
+  const groups = list ? groupUsageByFamily(list, agents) : null
   return (
     <View className="mb-8 gap-3">
-      <SectionTitle title={t('Plan limits')} trailing={loading && list ? <WorkingMark size={16} /> : undefined} />
-      {!list && <Placeholder height={140} />}
-      {list && list.length === 0 && <Muted>{error ?? t('No usage reported by your providers')}</Muted>}
-      {list?.map((u) => (
-        <ProviderCard key={u.id} usage={u} />
+      <SectionTitle title={t('Plan limits')} trailing={loading && groups ? <WorkingMark size={16} /> : undefined} />
+      {!groups && <Placeholder height={140} />}
+      {groups && groups.length === 0 && <Muted>{error ?? t('No usage reported by your providers')}</Muted>}
+      {groups?.map((g) => (
+        <FamilyUsageCard key={g.family} group={g} />
       ))}
     </View>
   )
