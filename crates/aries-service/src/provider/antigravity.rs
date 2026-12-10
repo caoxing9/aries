@@ -8,10 +8,12 @@
 //! `--gemini-dir` (under `~/.aries/providers/antigravity/` by default): its
 //! sign-in, settings and conversations, with global rules and skills linked
 //! from `~/.gemini`. Auto-update is disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`),
-//! and personal Google accounts (`oauth-personal`) set `SSH_CONNECTION` so
-//! `agy` 1.5.x keeps credentials per-profile instead of in one shared OS
-//! keyring entry, signing in through `agy acp --login` (paste-code flow)
-//! and signing out through ACP's native `logout` RPC.
+//! and personal Google accounts (`oauth-personal`) set
+//! `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` alongside `SSH_CONNECTION` so every
+//! `agy` 1.5.x release (including 1.5.16+ on macOS with an unlocked login
+//! Keychain) keeps credentials per-profile instead of in one shared OS keyring
+//! entry, signing in through `agy acp --login` (paste-code flow) and signing
+//! out through ACP's native `logout` RPC.
 
 use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, acp::row};
 use serde_json::{Value, json};
@@ -56,6 +58,7 @@ pub(crate) const REMOVED: &[&str] = &[
     "AGY_ACP_ENABLE_OAUTH",
     "GEMINI_HOME",
     "AGY_ACP_FORCE_FILE_STORAGE",
+    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     "ANTIGRAVITY_HARNESS_PATH",
     "BROWSER",
@@ -79,6 +82,7 @@ const REMOVED_CODE_LOGIN: &[&str] = &[
     "AGY_ACP_ENABLE_OAUTH",
     "GEMINI_HOME",
     "AGY_ACP_FORCE_FILE_STORAGE",
+    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     "ANTIGRAVITY_HARNESS_PATH",
     "BROWSER",
@@ -113,9 +117,12 @@ const METHODS: [&str; 4] = [
 ];
 
 fn has_token(home: &Path) -> bool {
-    TOKEN_FILES
-        .iter()
-        .any(|name| home.join(APP_DATA).join(name).is_file())
+    TOKEN_FILES.iter().any(|name| {
+        home.join(APP_DATA)
+            .join(name)
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    })
 }
 
 pub(crate) fn read_auth_state(home: &Path, expected_method: &str) -> Option<String> {
@@ -207,6 +214,21 @@ pub(crate) fn auth_status(settings: &Value) -> Value {
                 "unauthenticated"
             } else if recorded.as_deref() == Some("authenticated") || has_models {
                 "authenticated"
+            } else {
+                "unknown"
+            }
+        }
+        "oauth-personal" => {
+            // `oauth-personal` forces per-profile file storage
+            // (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`), so a profile without a
+            // local token file is not signed in even if an older Keychain-era
+            // `aries-auth.json` or `aries-models.json` remains on disk.
+            if recorded.as_deref() == Some("unauthenticated") {
+                "unauthenticated"
+            } else if token_file {
+                "authenticated"
+            } else if recorded.as_deref() == Some("authenticated") || has_models {
+                "unauthenticated"
             } else {
                 "unknown"
             }
@@ -401,11 +423,12 @@ fn private(_path: &Path, _mode: u32) -> io::Result<()> {
 /// What the CLI's environment has over the service's (from which
 /// [`REMOVED`] is left out).
 fn environment(home: &Path, run: &Path, browser: &Path, method: &str) -> Vec<(String, String)> {
-    // The 1.5 CLI ignores `AGY_ACP_FORCE_FILE_STORAGE` and keeps Google
-    // sign-ins in one shared OS keyring entry for every profile unless it
-    // believes it runs over SSH; `oauth-personal` therefore sets
-    // `SSH_CONNECTION` and signs in via `agy acp --login`. Other methods
-    // (including Gemini Enterprise, which has no `--login`) leave it unset.
+    // The 1.5 CLI ignores `AGY_ACP_FORCE_FILE_STORAGE`, and 1.5.16+ ignores
+    // `SSH_CONNECTION` on macOS whenever the login Keychain is unlocked unless
+    // `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is set. `oauth-personal` therefore
+    // sets both so every 1.5 release keeps Google sign-ins in each profile's
+    // own token file and signs in via `agy acp --login`. Other methods
+    // (including Gemini Enterprise, which has no `--login`) leave both unset.
     let mut env = vec![
         (HOME_VAR.to_owned(), home.display().to_string()),
         ("AGY_ACP_FORCE_FILE_STORAGE".to_owned(), "1".to_owned()),
@@ -419,6 +442,7 @@ fn environment(home: &Path, run: &Path, browser: &Path, method: &str) -> Vec<(St
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "127.0.0.1 0 127.0.0.1 0".to_owned());
         env.push(("SSH_CONNECTION".to_owned(), ssh));
+        env.push(("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_owned(), "1".to_owned()));
     }
     // Python splits `BROWSER` at the path separator.
     let browser = browser.display().to_string();
@@ -5449,12 +5473,13 @@ mod tests {
         }
         assert_eq!(get(&personal, "GEMINI_HOME"), Some("/h"));
         assert_eq!(get(&personal, "AGY_ACP_FORCE_FILE_STORAGE"), Some("1"));
+        assert_eq!(get(&personal, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"), Some("1"));
         assert_eq!(get(&personal, "AGY_CLI_DISABLE_AUTO_UPDATE"), Some("true"));
         assert_eq!(get(&personal, "TMPDIR"), Some("/h/runs/1"));
         assert_eq!(get(&personal, "BROWSER"), Some("/h/browser"));
         assert!(get(&personal, "SSH_CONNECTION").is_some());
 
-        // Only `oauth-personal` has `--login` and isolates via `SSH_CONNECTION`.
+        // Only `oauth-personal` has `--login` and forces per-profile file storage.
         for other in ["oauth-business", "gemini-api-key", "agent-platform"] {
             let env = environment(
                 Path::new("/h"),
@@ -5463,6 +5488,7 @@ mod tests {
                 other,
             );
             assert_eq!(get(&env, "SSH_CONNECTION"), None, "{other}");
+            assert_eq!(get(&env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"), None, "{other}");
             assert_eq!(get(&env, "AGY_CLI_DISABLE_AUTO_UPDATE"), Some("true"), "{other}");
         }
     }
@@ -5472,6 +5498,7 @@ mod tests {
         let raw = json!({
             "env": {
                 "GEMINI_HOME": "/h",
+                "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "0",
                 "GEMINI_API_KEY": "g-key",
                 "GOOGLE_API_KEY": "v-key",
                 "CUSTOM": "keep"
@@ -5506,12 +5533,26 @@ mod tests {
         std::fs::write(app.join("acp_token.json"), "{}").unwrap();
         assert_eq!(auth_status(&settings)["authStatus"], "authenticated");
         std::fs::remove_file(app.join("acp_token.json")).unwrap();
-        // Verified marker (e.g. macOS Keychain storage with no token file) counts as authenticated.
+        // Empty token files do not count as authenticated.
+        std::fs::write(app.join("antigravity-oauth-token"), "").unwrap();
+        assert_eq!(auth_status(&settings)["authStatus"], "unknown");
+        std::fs::remove_file(app.join("antigravity-oauth-token")).unwrap();
+        // Legacy Keychain-era `oauth-personal` marker with no local token file
+        // requires signing in again into isolated file storage.
         save_auth_state(dir.path(), "oauth-personal", "authenticated");
-        assert_eq!((&auth_status(&settings)["loggedIn"], &auth_status(&settings)["authStatus"]), (&json!(true), &json!("authenticated")));
-        // Explicit sign-out wins until re-authenticated.
+        assert_eq!((&auth_status(&settings)["loggedIn"], &auth_status(&settings)["authStatus"]), (&json!(false), &json!("unauthenticated")));
+        // Explicit sign-out wins even when a stale token file exists.
+        std::fs::write(app.join("antigravity-oauth-token"), "{}").unwrap();
         save_auth_state(dir.path(), "oauth-personal", "unauthenticated");
         assert_eq!((&auth_status(&settings)["loggedIn"], &auth_status(&settings)["authStatus"]), (&json!(false), &json!("unauthenticated")));
+        std::fs::remove_file(app.join("antigravity-oauth-token")).unwrap();
+        // `oauth-business` may store credentials in the OS keyring without a local token file.
+        let business = json!({"authMethod":"oauth-business","env":{"GEMINI_HOME":dir.path()}});
+        assert_eq!(auth_status(&business)["authStatus"], "unknown");
+        save_auth_state(dir.path(), "oauth-business", "authenticated");
+        assert_eq!((&auth_status(&business)["loggedIn"], &auth_status(&business)["authStatus"]), (&json!(true), &json!("authenticated")));
+        save_auth_state(dir.path(), "oauth-business", "unauthenticated");
+        assert_eq!((&auth_status(&business)["loggedIn"], &auth_status(&business)["authStatus"]), (&json!(false), &json!("unauthenticated")));
         // Switching authMethod ignores another method's marker.
         let key_missing = json!({"authMethod":"gemini-api-key","env":{"GEMINI_HOME":dir.path()}});
         assert_eq!(auth_status(&key_missing)["authStatus"], "unauthenticated");

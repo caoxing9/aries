@@ -97,6 +97,43 @@ fn keep_cached(name: &str, fingerprint: u64, entry: &Value) {
         .insert(name.to_owned(), (Instant::now(), fingerprint, entry.clone()));
 }
 
+fn forget_cached(name: &str) {
+    let mut guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.remove(name);
+    }
+}
+
+/// Cache key for Antigravity usage that tracks provider settings plus the
+/// active sign-in state and token file metadata so sign-out or switching
+/// Google accounts invalidates the 60s cache immediately.
+fn antigravity_cache_key(name: &str, settings: &Value) -> u64 {
+    let mut hash = settings_fingerprint(settings);
+    let mix = |hash: &mut u64, bytes: &[u8]| {
+        for byte in bytes {
+            *hash ^= *byte as u64;
+            *hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    match sign_in(name, settings) {
+        None => mix(&mut hash, b"|none"),
+        Some(SignIn::Keyring) => mix(&mut hash, b"|keyring"),
+        Some(SignIn::File(path)) => {
+            mix(&mut hash, b"|file|");
+            mix(&mut hash, path.to_string_lossy().as_bytes());
+            if let Ok(meta) = std::fs::metadata(&path) {
+                mix(&mut hash, &meta.len().to_le_bytes());
+                if let Ok(modified) = meta.modified()
+                    && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+                {
+                    mix(&mut hash, &since.as_nanos().to_le_bytes());
+                }
+            }
+        }
+    }
+    hash
+}
+
 fn prune_cached(active_names: &[String]) {
     let mut guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(map) = guard.as_mut() {
@@ -116,11 +153,14 @@ pub async fn read(config: &Value, home: &Path) -> Vec<Value> {
         .collect();
     prune_cached(&active_names);
     let agy_tasks = agy_list.into_iter().map(|(name, settings)| async move {
-        let key = settings_fingerprint(&settings);
+        let key = antigravity_cache_key(&name, &settings);
         if let Some(hit) = fresh_cached(&name, key) {
             return Some(hit);
         }
-        let entry = antigravity_usage(&name, &settings, home).await?;
+        let Some(entry) = antigravity_usage(&name, &settings, home).await else {
+            forget_cached(&name);
+            return None;
+        };
         keep_cached(&name, key, &entry);
         Some(entry)
     });
@@ -257,12 +297,17 @@ fn sign_in(name: &str, settings: &Value) -> Option<SignIn> {
         return None;
     }
     let token = folder.join(antigravity::APP_DATA).join(TOKEN);
-    if token.is_file() {
+    if token.metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
         return Some(SignIn::File(token));
     }
-    // The keyring holds one sign-in for every profile: only the built-in
-    // provider's is read from it.
-    (state.as_deref() == Some("authenticated") && name == "antigravity").then_some(SignIn::Keyring)
+    // `oauth-personal` always stores credentials in the profile's own token file
+    // (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`), so a personal profile without one is
+    // not signed in. `oauth-business` may keep its sign-in in the OS keyring,
+    // which is shared across profiles, so only the built-in provider reads it.
+    (method == "oauth-business"
+        && state.as_deref() == Some("authenticated")
+        && name == "antigravity")
+        .then_some(SignIn::Keyring)
 }
 
 /// `1.5.22` of what `agy --version` prints.
@@ -364,6 +409,7 @@ async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<
                             .current_dir(&private)
                             .env("HOME", &private)
                             .env("USERPROFILE", &private)
+                            .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
                             .env("AGY_ACP_FORCE_FILE_STORAGE", "1")
                             .env("SSH_CONNECTION", ssh);
                         ask_agy(asked).await
@@ -870,7 +916,12 @@ mod tests {
         assert!(names("grok").is_empty());
     }
 
-    fn signed(folder: &Path, status: Option<&str>, token: bool) -> Value {
+    fn signed_with_method(
+        folder: &Path,
+        method: &str,
+        status: Option<&str>,
+        token: bool,
+    ) -> Value {
         let app = folder.join(antigravity::APP_DATA);
         std::fs::create_dir_all(&app).unwrap();
         let _ = std::fs::remove_file(app.join(TOKEN));
@@ -881,11 +932,15 @@ mod tests {
         if let Some(status) = status {
             std::fs::write(
                 app.join(antigravity::AUTH_STATE_FILE),
-                json!({"authMethod":"oauth-personal","status":status}).to_string(),
+                json!({"authMethod":method,"status":status}).to_string(),
             )
             .unwrap();
         }
-        json!({"env":{"GEMINI_HOME":folder}})
+        json!({"authMethod":method,"env":{"GEMINI_HOME":folder}})
+    }
+
+    fn signed(folder: &Path, status: Option<&str>, token: bool) -> Value {
+        signed_with_method(folder, "oauth-personal", status, token)
     }
 
     #[test]
@@ -897,11 +952,15 @@ mod tests {
             Some(SignIn::File(_))
         ));
         assert!(matches!(sign_in("work", &settings), Some(SignIn::File(_))));
-        // Signed in through the service, the CLI keeping its token in the keyring.
-        let settings = signed(dir.path(), Some("authenticated"), false);
-        assert_eq!(sign_in("antigravity", &settings), Some(SignIn::Keyring));
-        // Another account is not read from the keyring every profile shares.
-        assert_eq!(sign_in("work", &settings), None);
+        // `oauth-personal` uses per-profile file storage, so without a token file it is not read
+        // from the shared OS keyring (neither for the built-in nor for an added account).
+        let personal_no_file = signed(dir.path(), Some("authenticated"), false);
+        assert_eq!(sign_in("antigravity", &personal_no_file), None);
+        assert_eq!(sign_in("work", &personal_no_file), None);
+        // `oauth-business` may keep its token in the OS keyring: only the built-in provider reads it.
+        let business_keyring = signed_with_method(dir.path(), "oauth-business", Some("authenticated"), false);
+        assert_eq!(sign_in("antigravity", &business_keyring), Some(SignIn::Keyring));
+        assert_eq!(sign_in("work", &business_keyring), None);
         // Another account without GEMINI_HOME does not fall back to the default profile.
         assert_eq!(sign_in("work", &json!({})), None);
         // Never found signed in, or signed out.
@@ -936,8 +995,8 @@ mod tests {
             format!(
                 "#!/bin/sh\n[ \"$1\" = \"--version\" ] && echo {version} && exit 0\n\
                  [ \"$1 $2\" = \"usage --json\" ] || exit 9\n\
-                 if [ -f \"$HOME/.gemini/antigravity-cli/{TOKEN}\" ]; then echo \"file|$HOME|$GEMINI_HOME\" > '{}';\n\
-                 else echo \"keyring|$HOME|$GEMINI_HOME\" > '{}'; fi\n\
+                 if [ -f \"$HOME/.gemini/antigravity-cli/{TOKEN}\" ]; then echo \"file|$HOME|$GEMINI_HOME|${{AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-none}}\" > '{}';\n\
+                 else echo \"keyring|$HOME|$GEMINI_HOME|${{AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-none}}\" > '{}'; fi\n\
                  echo '{said}'\n",
                 seen.display(),
                 seen.display()
@@ -963,7 +1022,7 @@ mod tests {
         assert_eq!(read["windows"][1]["usedPct"], 75.0, "{read:?}");
         let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
         let (private, copy) = copied(&service, "antigravity");
-        assert_eq!(seen.trim(), format!("file|{}|", private.display()));
+        assert_eq!(seen.trim(), format!("file|{}||1", private.display()));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -972,8 +1031,22 @@ mod tests {
                 0o600
             );
         }
-        // The token in the keyring: the person's own home, and no copy kept.
-        let mut settings = signed(&folder, Some("authenticated"), false);
+        // A second `oauth-personal` profile keeps its own isolated token copy and env flag.
+        let parker_folder = dir.path().join("parker");
+        let mut parker_settings = signed(&parker_folder, Some("authenticated"), true);
+        parker_settings["command"] = json!([agy]);
+        parker_settings["label"] = json!("Parker");
+        let parker_read = antigravity_usage("parker", &parker_settings, &service)
+            .await
+            .expect("parker entry");
+        assert_eq!(parker_read["providerId"], "parker");
+        assert_eq!(parker_read["displayName"], "Parker");
+        let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+        let (parker_private, parker_copy) = copied(&service, "parker");
+        assert_eq!(seen.trim(), format!("file|{}||1", parker_private.display()));
+        assert_ne!(parker_copy, copy);
+        // `oauth-business` token in the keyring: the person's own home, no file-storage override, and no copy kept.
+        let mut settings = signed_with_method(&folder, "oauth-business", Some("authenticated"), false);
         settings["command"] = json!([agy]);
         let read = antigravity_usage("antigravity", &settings, &service)
             .await
@@ -983,7 +1056,7 @@ mod tests {
         // (`keyring` or `file`, as the person's own home has it.)
         assert!(
             seen.trim()
-                .ends_with(&format!("|{}|", std::env::var("HOME").unwrap())),
+                .ends_with(&format!("|{}||none", std::env::var("HOME").unwrap())),
             "{seen}"
         );
         assert!(!copy.exists());
@@ -1036,5 +1109,21 @@ mod tests {
         let settings = signed(&folder, Some("unauthenticated"), true);
         assert!(antigravity_usage("team_work", &settings, &service).await.is_none());
         assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn antigravity_cache_key_changes_on_sign_out_and_token_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = signed(dir.path(), Some("authenticated"), true);
+        let k1 = antigravity_cache_key("parker", &settings);
+        // Replacing the token file with a different payload invalidates the cache key.
+        let token = dir.path().join(antigravity::APP_DATA).join(TOKEN);
+        std::fs::write(&token, "{\"token\":{\"access_token\":\"next\"}}").unwrap();
+        let k2 = antigravity_cache_key("parker", &settings);
+        assert_ne!(k1, k2);
+        // Signing out also changes the cache key immediately.
+        let signed_out = signed(dir.path(), Some("unauthenticated"), true);
+        let k3 = antigravity_cache_key("parker", &signed_out);
+        assert_ne!(k2, k3);
     }
 }

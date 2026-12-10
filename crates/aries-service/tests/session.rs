@@ -4156,7 +4156,7 @@ say() { printf '%s\n' "$1"; }
 note() { printf '%s\n' "$1" >> agy-calls; }
 update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agy-1\",\"update\":$1}}"; }
 note "args $*"
-note "env FS=$AGY_ACP_FORCE_FILE_STORAGE UPD=${AGY_CLI_DISABLE_AUTO_UPDATE:-none} SSH=${SSH_CONNECTION:-none} KEY=${GEMINI_API_KEY:-none} HOME=$GEMINI_HOME BROWSER=${BROWSER:-} TMP=$TMPDIR"
+note "env FS=$AGY_ACP_FORCE_FILE_STORAGE FTOK=${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-none} UPD=${AGY_CLI_DISABLE_AUTO_UPDATE:-none} SSH=${SSH_CONNECTION:-none} KEY=${GEMINI_API_KEY:-none} HOME=$GEMINI_HOME BROWSER=${BROWSER:-} TMP=$TMPDIR"
 version=$(cat agy-version 2>/dev/null || echo 1.5.14)
 opened='{"sessionId":"agy-1","modes":{"availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}],"currentModeId":"default"},"configOptions":[{"id":"model","category":"model","type":"select","currentValue":"gemini-3-pro","options":[{"value":"gemini-3-pro","name":"Gemini 3 Pro"},{"value":"claude-sonnet","name":"Claude Sonnet"}]}]}'
 turns=0
@@ -4344,7 +4344,7 @@ say() { printf '%s\n' "$1"; }
 D="$GEMINI_HOME/.."
 case " $* " in
     *" --login "*)
-        printf 'login SSH=%s DISPLAY=%s UPD=%s\n' "${SSH_CONNECTION:-none}" "${DISPLAY:-none}" "${AGY_CLI_DISABLE_AUTO_UPDATE:-none}" >> "$D/agy-login.log"
+        printf 'login SSH=%s FTOK=%s DISPLAY=%s UPD=%s\n' "${SSH_CONNECTION:-none}" "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-none}" "${DISPLAY:-none}" "${AGY_CLI_DISABLE_AUTO_UPDATE:-none}" >> "$D/agy-login.log"
         say "Open this link in a browser to log in with Google:"
         say ""
         say "  https://accounts.google.com/o/oauth2/auth?access_type=offline&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=code-s1"
@@ -4362,6 +4362,7 @@ while IFS= read -r line; do
             rm -f "$GEMINI_HOME/antigravity-acp/antigravity-oauth-token" "$GEMINI_HOME/antigravity-acp/acp_token.json"
             say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
         *'"method":"authenticate"'*)
+            printf 'auth FTOK=%s SSH=%s\n' "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-none}" "${SSH_CONNECTION:-none}" >> "$D/agy-auth.log"
             if [ -f "$GEMINI_HOME/antigravity-acp/antigravity-oauth-token" ] || [ -f "$GEMINI_HOME/antigravity-acp/acp_token.json" ]; then
                 say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"
             else
@@ -4416,7 +4417,14 @@ async fn antigravity_signs_in_to_google_by_its_own_and_takes_a_pasted_reply() {
         }}).to_string(),
     )
     .unwrap();
-    service.cli_with_env("start", &[("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-0")]);
+    service.cli_with_env(
+        "start",
+        &[
+            ("DISPLAY", ":0"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "0"),
+        ],
+    );
     let mut socket = service.connect(true).await;
 
     // 1. Personal Google account: runs `agy acp --login` (SSH_CONNECTION set,
@@ -4440,8 +4448,11 @@ async fn antigravity_signs_in_to_google_by_its_own_and_takes_a_pasted_reply() {
     assert_eq!((&ended["payload"]["success"], &ended["payload"]["error"]), (&json!(true), &Value::Null), "{ended}");
     assert_eq!(fs::read_to_string(service.0.path().join("code.txt")).unwrap(), "4/0Ab-code_1");
     let login_log = fs::read_to_string(service.0.path().join("agy-login.log")).unwrap();
-    assert!(login_log.contains("DISPLAY=none UPD=true"), "{login_log}");
+    assert!(login_log.contains("FTOK=1 DISPLAY=none UPD=true"), "{login_log}");
     assert!(!login_log.contains("SSH=none"), "{login_log}");
+    let auth_log = fs::read_to_string(service.0.path().join("agy-auth.log")).unwrap();
+    assert!(auth_log.contains("auth FTOK=1 "), "{auth_log}");
+    fs::remove_file(service.0.path().join("agy-auth.log")).unwrap();
     let diagnostic = ask(&mut socket, json!({"type":"provider_diagnostic_request","provider":"personal"})).await;
     assert!(diagnostic["payload"]["diagnostic"].as_str().unwrap().contains(r#""loggedIn":true"#), "{diagnostic}");
     let models: Value =
@@ -4479,6 +4490,8 @@ async fn antigravity_signs_in_to_google_by_its_own_and_takes_a_pasted_reply() {
     let models: Value =
         serde_json::from_slice(&fs::read(business_home.join("antigravity-acp/aries-models.json")).unwrap()).unwrap();
     assert_eq!(models[1]["id"], "claude-sonnet");
+    let business_auth_log = fs::read_to_string(service.0.path().join("agy-auth.log")).unwrap();
+    assert!(business_auth_log.contains("auth FTOK=none "), "{business_auth_log}");
 
     // Signed out again, the link given to the browser stand-in instead;
     // the sign-in ends when asked to.
@@ -4519,7 +4532,14 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     )
     .unwrap();
     // What the service's own environment holds is not the CLI's.
-    service.cli_with_env("start", &[("GEMINI_API_KEY", "leaked"), ("BROWSER", "open")]);
+    service.cli_with_env(
+        "start",
+        &[
+            ("GEMINI_API_KEY", "leaked"),
+            ("BROWSER", "open"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "0"),
+        ],
+    );
     let mut socket = service.connect(true).await;
     let created = ask(&mut socket, json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
@@ -4581,9 +4601,10 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
         calls.contains(&format!("args acp --gemini-dir {home} --app-data-dir antigravity-acp\n")),
         "{calls}"
     );
-    // `oauth-personal` sets `SSH_CONNECTION` so agy 1.5 keeps its sign-in in
-    // this profile instead of the shared OS keyring, and disables auto-update.
-    assert!(calls.contains("FS=1 UPD=true "), "{calls}");
+    // `oauth-personal` sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and `SSH_CONNECTION`
+    // so every agy 1.5 release keeps its sign-in in this profile instead of the shared
+    // OS keyring, and disables auto-update.
+    assert!(calls.contains("FS=1 FTOK=1 UPD=true "), "{calls}");
     assert!(!calls.contains("SSH=none "), "{calls}");
     assert!(calls.contains(&format!("KEY=none HOME={home} BROWSER={home}/browser TMP={home}/runs/")), "{calls}");
     assert!(calls.contains(r#""clientInfo":{"name":"aries""#), "{calls}");

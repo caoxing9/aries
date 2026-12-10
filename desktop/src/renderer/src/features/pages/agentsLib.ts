@@ -292,8 +292,8 @@ export function loginCommand(base: Base, dir: string): string {
       return (
         `mkdir -p ${app} && printf '%s' '{"auth":{"type":"oauth-personal"}}' > ${app}/settings.json && ` +
         `env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_APPLICATION_CREDENTIALS -u GOOGLE_CLOUD_PROJECT ` +
-        `-u DISPLAY -u WAYLAND_DISPLAY GEMINI_HOME=${d} AGY_ACP_FORCE_FILE_STORAGE=1 ` +
-        `AGY_CLI_DISABLE_AUTO_UPDATE=true SSH_CONNECTION='127.0.0.1 0 127.0.0.1 0' ` +
+        `-u DISPLAY -u WAYLAND_DISPLAY GEMINI_HOME=${d} AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 ` +
+        `AGY_ACP_FORCE_FILE_STORAGE=1 AGY_CLI_DISABLE_AUTO_UPDATE=true SSH_CONNECTION='127.0.0.1 0 127.0.0.1 0' ` +
         `agy acp --gemini-dir ${d} --app-data-dir antigravity-acp --login`
       )
     }

@@ -99,6 +99,7 @@ describe('agents', () => {
       },
     })
     const agy = loginCommand('antigravity', '/h/.aries/providers/antigravity/w')
+    expect(agy).toContain('AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1')
     expect(
       agy.endsWith('agy acp --gemini-dir /h/.aries/providers/antigravity/w --app-data-dir antigravity-acp --login'),
     ).toBe(true)
