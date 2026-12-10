@@ -478,5 +478,17 @@
   "Move the secrets agents use into a vault of their own and connect a service account to it. Agents then read without unlock prompts, from your phone and automations too, and see nothing else; revoking it takes one click in 1Password.": "把 Agent 要用的密钥移到一个单独的保险库，再连接一个只能读这个保险库的服务账号。之后 Agent 读取密钥不会弹窗，从手机发起的对话和自动化也能读到，而且看不到其他任何内容；要撤销，在 1Password 里点一下就行。",
   "Set up a service account": "设置服务账号",
   "Not now": "暂不",
-  "Aries reads 1Password with the service account set in Settings › Environment: it reads only the vaults it was given there.": "Aries 正在用“设置 › 环境”里的服务账号读取 1Password：它只能读取授权给它的保险库。"
+  "Aries reads 1Password with the service account set in Settings › Environment: it reads only the vaults it was given there.": "Aries 正在用“设置 › 环境”里的服务账号读取 1Password：它只能读取授权给它的保险库。",
+  "Plan": "套餐",
+  "Unused": "未开始",
+  "Window not started": "额度窗口尚未开始",
+  "{} accounts": "{} 个账号",
+  "{} available": "{} 可用",
+  "{} exhausted": "{} 耗尽",
+  "Available only": "仅看可用账号",
+  "{} of {} accounts": "共 {} / {} 个账号",
+  "Click a column header to sort by remaining quota": "点击表头按余量排序",
+  "avg {}%": "均值 {}%",
+  "Switch account": "切换账号",
+  "Other providers": "其他提供商"
 }

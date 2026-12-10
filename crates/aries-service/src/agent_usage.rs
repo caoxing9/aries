@@ -20,8 +20,10 @@
 //! `_x.ai/billing`, as Lody reads it.
 
 use crate::provider::{self, antigravity};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
@@ -46,21 +48,28 @@ const WEEKLY: &str = "USAGE_PERIOD_TYPE_WEEKLY";
 /// asks the CLIs, which ask their services.
 const FRESH: Duration = Duration::from_secs(60);
 
-/// The last reading, with the settings it was read with.
-static KEPT: Mutex<Option<(Instant, String, Vec<Value>)>> = Mutex::new(None);
+/// The last successful reading per provider, with a fingerprint of the settings it was read with.
+static KEPT: Mutex<Option<HashMap<String, (Instant, u64, Value)>>> = Mutex::new(None);
+
+/// Deterministic 64-bit FNV-1a fingerprint so `KEPT` tracks setting changes without retaining raw env values.
+fn settings_fingerprint(settings: &Value) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in settings.to_string().as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
 
 /// Fast, non-blocking lookup of the last cached Antigravity/Grok quota entry for `name`
 /// (never spawns CLIs).
 pub fn cached(name: &str) -> Option<Value> {
     let guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (at, _, entries) = guard.as_ref()?;
+    let (at, _, entry) = guard.as_ref()?.get(name)?;
     let age = at.elapsed();
-    if age > Duration::from_secs(30 * 60) {
+    if age > Duration::from_secs(30 * 60) || entry["error"].is_string() {
         return None;
     }
-    let entry = entries
-        .iter()
-        .find(|e| e["providerId"].as_str() == Some(name) && e["error"].is_null())?;
     let windows = entry["windows"].as_array().filter(|w| !w.is_empty())?;
     let mut out = json!({
         "windows": windows,
@@ -72,28 +81,75 @@ pub fn cached(name: &str) -> Option<Value> {
     Some(out)
 }
 
+fn fresh_cached(name: &str, fingerprint: u64) -> Option<Value> {
+    let guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (at, known, entry) = guard.as_ref()?.get(name)?;
+    (at.elapsed() < FRESH && *known == fingerprint).then(|| entry.clone())
+}
+
+fn keep_cached(name: &str, fingerprint: u64, entry: &Value) {
+    if entry["error"].is_string() {
+        return;
+    }
+    let mut guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(name.to_owned(), (Instant::now(), fingerprint, entry.clone()));
+}
+
+fn prune_cached(active_names: &[String]) {
+    let mut guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.retain(|k, _| active_names.iter().any(|name| name == k));
+    }
+}
+
 /// The entries of each Antigravity and Grok provider that is there.
 /// `home`: the service's, where the copies of tokens are kept.
 pub async fn read(config: &Value, home: &Path) -> Vec<Value> {
-    let key = config["providers"].to_string();
-    if let Some((at, known, entries)) = KEPT.lock().unwrap().as_ref()
-        && at.elapsed() < FRESH
-        && *known == key
-    {
-        return entries.clone();
-    }
-    let mut entries = Vec::new();
-    for (name, settings) in providers(config, "antigravity") {
-        entries.extend(antigravity_usage(&name, &settings, home).await);
-    }
-    for (name, settings) in providers(config, "grok") {
-        entries.extend(grok_usage(&name, &settings).await);
-    }
-    // Kept only when all were read: an error is asked about again.
-    if !entries.iter().any(|entry| entry["error"].is_string()) {
-        *KEPT.lock().unwrap() = Some((Instant::now(), key, entries.clone()));
-    }
-    entries
+    let agy_list = providers(config, "antigravity");
+    let grok_list = providers(config, "grok");
+    let active_names: Vec<String> = agy_list
+        .iter()
+        .chain(grok_list.iter())
+        .map(|(name, _)| name.clone())
+        .collect();
+    prune_cached(&active_names);
+    let agy_tasks = agy_list.into_iter().map(|(name, settings)| async move {
+        let key = settings_fingerprint(&settings);
+        if let Some(hit) = fresh_cached(&name, key) {
+            return Some(hit);
+        }
+        let entry = antigravity_usage(&name, &settings, home).await?;
+        keep_cached(&name, key, &entry);
+        Some(entry)
+    });
+    let grok_tasks = grok_list.into_iter().map(|(name, settings)| async move {
+        let key = settings_fingerprint(&settings);
+        if let Some(hit) = fresh_cached(&name, key) {
+            return Some(hit);
+        }
+        let entry = grok_usage(&name, &settings).await?;
+        keep_cached(&name, key, &entry);
+        Some(entry)
+    });
+    let (agy, grok) = tokio::join!(join_all(agy_tasks), join_all(grok_tasks));
+    agy.into_iter().chain(grok).flatten().collect()
+}
+
+fn display_label(name: &str, settings: &Value, builtin: &str, default_label: &str) -> String {
+    settings["label"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            if name == builtin {
+                default_label.to_owned()
+            } else {
+                name.to_owned()
+            }
+        })
 }
 
 /// The service's providers of `family` that are on: itself (whether or
@@ -183,6 +239,18 @@ fn sign_in(name: &str, settings: &Value) -> Option<SignIn> {
     if !ACCOUNTS.contains(&method) {
         return None;
     }
+    // A custom Antigravity account must have its own `GEMINI_HOME`; falling back
+    // to the built-in default folder would read the default account's quota twice.
+    if name != "antigravity"
+        && settings
+            .pointer("/env/GEMINI_HOME")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+            .is_none()
+    {
+        return None;
+    }
     let folder = antigravity::home(settings)?;
     let state = antigravity::read_auth_state(&folder, method);
     if state.as_deref() == Some("unauthenticated") {
@@ -204,14 +272,41 @@ fn version(said: &str) -> Option<(u64, u64, u64)> {
     Some((next()?, next()?, next().unwrap_or(0)))
 }
 
+/// Collision-free, case-insensitive-safe filesystem key so distinct provider IDs
+/// (e.g. `team/work` vs `team_work`, or `Work` vs `work` on macOS APFS) never overwrite
+/// each other's copied credential file during parallel quota reads.
+fn safe_dir_key(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "_{byte:02x}");
+        }
+    }
+    if out.is_empty() {
+        "_empty".to_owned()
+    } else {
+        out
+    }
+}
+
 /// Where the copy of a provider's token goes, in a home of its own: `(home, copy)`.
 fn copied(home: &Path, name: &str) -> (PathBuf, PathBuf) {
-    let private = home
-        .join("usage")
-        .join("antigravity")
-        .join(name.replace(['/', '\\'], "_"));
+    let private = home.join("usage").join("antigravity").join(safe_dir_key(name));
     let copy = private.join(".gemini/antigravity-cli").join(TOKEN);
     (private, copy)
+}
+
+/// Legacy token copy path written by older releases (`name.replace(['/', '\\'], "_")`),
+/// cleaned up on read/sign-out whenever it differs from the new collision-free path.
+fn legacy_copied(home: &Path, name: &str) -> PathBuf {
+    home.join("usage")
+        .join("antigravity")
+        .join(name.replace(['/', '\\'], "_"))
+        .join(".gemini/antigravity-cli")
+        .join(TOKEN)
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -229,23 +324,20 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
-async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Vec<Value> {
-    let label = settings["label"]
-        .as_str()
-        .unwrap_or("Antigravity")
-        .to_owned();
+async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<Value> {
+    let label = display_label(name, settings, "antigravity", "Antigravity");
     let how = sign_in(name, settings);
     let (private, copy) = copied(home, name);
+    let legacy = legacy_copied(home, name);
+    if legacy != copy {
+        let _ = std::fs::remove_file(&legacy);
+    }
     if !matches!(how, Some(SignIn::File(_))) {
         // Signed out, or into the keyring: no copy of a token is kept.
         let _ = std::fs::remove_file(&copy);
     }
-    let Some(how) = how else {
-        return Vec::new();
-    };
-    let Some(agy) = provider::executable("antigravity", settings) else {
-        return Vec::new();
-    };
+    let how = how?;
+    let agy = provider::executable("antigravity", settings)?;
     let mut asked = command(&agy, settings, &[]);
     asked.arg("--version");
     let known = output(asked, Duration::from_secs(10))
@@ -286,18 +378,23 @@ async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Vec<Val
             }
         }
     };
-    match said {
-        Ok(summary) => antigravity_entries(name, &label, &summary),
+    Some(match said {
+        Ok(summary) => antigravity_entry(name, &label, &summary),
         Err(error) => {
-            let mut entry =
-                json!({"providerId":name,"displayName":label,"windows":[],"error":error});
+            let mut entry = json!({
+                "providerId": name,
+                "family": "antigravity",
+                "displayName": label,
+                "windows": [],
+                "error": error,
+            });
             // Which CLI to update: a client on this computer offers to, the way it was installed.
             if error == UPDATE {
                 entry["updateProgram"] = json!(agy.display().to_string());
             }
-            vec![entry]
+            entry
         }
-    }
+    })
 }
 
 /// `agy usage --json`'s summary, or why there is none.
@@ -325,82 +422,143 @@ async fn ask_agy(command: Command) -> Result<Value, &'static str> {
     Ok(said["command"]["data"].clone())
 }
 
-/// A group's limits as windows: `5h` and `weekly`.
-fn antigravity_windows(group: &Value) -> Vec<Value> {
-    let mut windows = Vec::new();
-    for bucket in group["buckets"].as_array().into_iter().flatten() {
-        let Some(left) = bucket["remaining_fraction"].as_f64() else {
-            continue;
-        };
-        let kind = bucket["window"]
-            .as_str()
-            .or_else(|| bucket["id"].as_str())
-            .unwrap_or_default();
-        let label = match kind {
-            "5h" => "Session",
-            "weekly" => "Weekly",
-            _ => bucket["name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(kind),
-        };
-        if label.is_empty() {
-            continue;
-        }
-        windows.push(json!({
-            "id": if kind.is_empty() { label } else { kind },
-            "label": label,
-            "usedPct": round(100.0 - left.clamp(0.0, 1.0) * 100.0),
-            "resetsAt": iso(&bucket["reset_time"]),
-        }));
-    }
-    windows
+fn antigravity_window_sort_key(window: &Value) -> (u8, String, u8, String) {
+    let id = window["id"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let group = window["group"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let id_prefix = id.rsplit_once('-').map(|(head, _)| head).unwrap_or("");
+    let group_rank = if id_prefix == "gemini"
+        || id_prefix.starts_with("gemini-")
+        || group.starts_with("gemini")
+    {
+        0
+    } else if id_prefix == "3p"
+        || id_prefix.starts_with("3p-")
+        || group.contains("claude")
+        || group.contains("gpt")
+    {
+        1
+    } else {
+        2
+    };
+    let group_key = if !group.is_empty() && group != "antigravity" {
+        group
+    } else if !id_prefix.is_empty() {
+        id_prefix.to_owned()
+    } else {
+        id.clone()
+    };
+    let kind_rank = match window["kind"].as_str().unwrap_or_default() {
+        "session" => 0,
+        "weekly" => 1,
+        "monthly" => 2,
+        _ => 3,
+    };
+    (group_rank, group_key, kind_rank, id)
 }
 
-/// What was said as entries: one for each group of models, which share
-/// limits (Gemini's, Claude and GPT's). The first is the provider's own,
-/// which the composer's warning looks for.
-fn antigravity_entries(name: &str, label: &str, summary: &Value) -> Vec<Value> {
-    let groups: Vec<(&Value, Vec<Value>)> = summary["groups"]
+/// All model groups' limits inside one provider entry, keeping each bucket's
+/// stable id (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`, …) sorted by
+/// model family then cadence so multi-account tables and model-specific banners
+/// align cleanly.
+fn antigravity_entry(name: &str, label: &str, summary: &Value) -> Value {
+    let groups: Vec<&Value> = summary["groups"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|group| group.is_object())
-        .map(|group| (group, antigravity_windows(group)))
-        .filter(|(_, windows)| !windows.is_empty())
         .collect();
-    let only = groups.len() == 1;
-    let entries: Vec<Value> = groups
-        .into_iter()
-        .enumerate()
-        .map(|(at, (group, windows))| {
-            let models = group["name"]
+    let multi_group = groups.len() > 1;
+    let mut windows = Vec::new();
+    for (group_index, group) in groups.into_iter().enumerate() {
+        let group_name = group["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        for bucket in group["buckets"].as_array().into_iter().flatten() {
+            let Some(left) = bucket["remaining_fraction"].as_f64() else {
+                continue;
+            };
+            let window_kind = bucket["window"].as_str().unwrap_or_default();
+            let kind = match window_kind {
+                "5h" => "session",
+                "weekly" => "weekly",
+                "monthly" => "monthly",
+                _ => "other",
+            };
+            let short_window = match window_kind {
+                "5h" => "5h",
+                "weekly" => "Weekly",
+                "monthly" => "Monthly",
+                _ => bucket["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(window_kind),
+            };
+            let raw_id = bucket["id"]
                 .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("Group {}", at + 1));
-            json!({
-                "providerId": if at == 0 { name.to_owned() } else { format!("{name}/{}", at + 1) },
-                "displayName": if only { label.to_owned() } else { format!("{label} · {models}") },
-                "windows": windows,
-            })
-        })
-        .collect();
-    if entries.is_empty() {
-        return vec![json!({"providerId":name,"displayName":label,"windows":[]})];
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let base_id = raw_id
+                .or_else(|| (!window_kind.is_empty()).then_some(window_kind))
+                .or_else(|| (!short_window.is_empty()).then_some(short_window))
+                .unwrap_or("quota");
+            let id = if windows.iter().any(|w: &Value| w["id"] == base_id) {
+                format!("{base_id}-{}", group_index + 1)
+            } else {
+                base_id.to_owned()
+            };
+            let window_label = if multi_group {
+                let prefix = group_name
+                    .as_deref()
+                    .unwrap_or("Antigravity");
+                if short_window.is_empty() {
+                    prefix.to_owned()
+                } else {
+                    format!("{prefix} · {short_window}")
+                }
+            } else if window_kind == "5h" {
+                "Session".to_owned()
+            } else if !short_window.is_empty() {
+                short_window.to_owned()
+            } else {
+                id.clone()
+            };
+            let mut row = json!({
+                "id": id,
+                "kind": kind,
+                "label": window_label,
+                "usedPct": round(100.0 - left.clamp(0.0, 1.0) * 100.0),
+                "resetsAt": iso(&bucket["reset_time"]),
+            });
+            if let Some(group_name) = group_name.as_deref() {
+                row["group"] = json!(group_name);
+            }
+            windows.push(row);
+        }
     }
-    entries
+    windows.sort_by_key(antigravity_window_sort_key);
+    json!({
+        "providerId": name,
+        "family": "antigravity",
+        "displayName": label,
+        "windows": windows,
+    })
 }
 
 // ----------------------------------------------------------------------- Grok
 
-async fn grok_usage(name: &str, settings: &Value) -> Vec<Value> {
-    let Some(grok) = provider::executable("grok", settings) else {
-        return Vec::new();
-    };
+async fn grok_usage(name: &str, settings: &Value) -> Option<Value> {
+    let grok = provider::executable("grok", settings)?;
     // An older Grok Build takes `acp` (below) for a prompt: it is asked
     // nothing.
     if provider::grok::check(&grok, settings).await.is_err() {
-        return Vec::new();
+        return None;
     }
     let mut asked = command(&grok, settings, &[]);
     asked.args(["usage", "--json"]);
@@ -426,10 +584,16 @@ async fn grok_usage(name: &str, settings: &Value) -> Vec<Value> {
         (plan, windows) = grok_billing(billing.as_ref());
     }
     if windows.is_empty() {
-        return Vec::new();
+        return None;
     }
-    let label = settings["label"].as_str().unwrap_or("Grok");
-    vec![json!({"providerId":name,"displayName":label,"planLabel":plan,"windows":windows})]
+    let label = display_label(name, settings, "grok", "Grok");
+    Some(json!({
+        "providerId": name,
+        "family": "grok",
+        "displayName": label,
+        "planLabel": plan,
+        "windows": windows,
+    }))
 }
 
 /// `_x.ai/billing` of Grok's ACP server, after `initialize`.
@@ -621,25 +785,32 @@ mod tests {
     }
 
     #[test]
-    fn each_group_of_models_is_an_entry_the_first_the_provider_s_own() {
-        let read = antigravity_entries(
+    fn all_model_groups_stay_in_one_entry_sorted_by_model_family() {
+        let read = antigravity_entry(
             "antigravity",
             "Antigravity",
-            &json!({"groups":[gemini(), others()]}),
+            &json!({"groups":[others(), gemini()]}),
         );
-        assert_eq!(read[0]["providerId"], "antigravity");
-        assert_eq!(read[0]["displayName"], "Antigravity · Gemini models");
+        assert_eq!(read["providerId"], "antigravity");
+        assert_eq!(read["family"], "antigravity");
+        assert_eq!(read["displayName"], "Antigravity");
         assert_eq!(
-            read[0]["windows"],
+            read["windows"],
             json!([
-                {"id":"weekly","label":"Weekly","usedPct":75.0,"resetsAt":"2026-12-07T00:00:00Z"},
-                {"id":"5h","label":"Session","usedPct":0.0,"resetsAt":null}])
+                {"id":"gemini-5h","kind":"session","label":"Gemini models · 5h","group":"Gemini models","usedPct":0.0,"resetsAt":null},
+                {"id":"gemini-weekly","kind":"weekly","label":"Gemini models · Weekly","group":"Gemini models","usedPct":75.0,"resetsAt":"2026-12-07T00:00:00Z"},
+                {"id":"3p-weekly","kind":"weekly","label":"Claude and GPT models · Weekly","group":"Claude and GPT models","usedPct":10.0,"resetsAt":null}
+            ])
         );
-        assert_eq!(read[1]["providerId"], "antigravity/2");
-        assert_eq!(read[1]["windows"][0]["usedPct"], 10.0);
-        let only = antigravity_entries("antigravity", "Antigravity", &json!({"groups":[gemini()]}));
-        assert_eq!(only.len(), 1);
-        assert_eq!(only[0]["displayName"], "Antigravity");
+        let only = antigravity_entry("parker", "Parker", &json!({"groups":[gemini()]}));
+        assert_eq!(only["providerId"], "parker");
+        assert_eq!(only["displayName"], "Parker");
+        assert_eq!(only["windows"][0]["label"], "Session");
+        assert_eq!(only["windows"][1]["label"], "Weekly");
+        assert_eq!(display_label("antigravity", &json!({}), "antigravity", "Antigravity"), "Antigravity");
+        assert_eq!(display_label("parker", &json!({}), "antigravity", "Antigravity"), "parker");
+        assert_eq!(display_label("parker", &json!({"label": "  "}), "antigravity", "Antigravity"), "parker");
+        assert_eq!(display_label("parker", &json!({"label": "Parker"}), "antigravity", "Antigravity"), "Parker");
     }
 
     #[test]
@@ -731,6 +902,8 @@ mod tests {
         assert_eq!(sign_in("antigravity", &settings), Some(SignIn::Keyring));
         // Another account is not read from the keyring every profile shares.
         assert_eq!(sign_in("work", &settings), None);
+        // Another account without GEMINI_HOME does not fall back to the default profile.
+        assert_eq!(sign_in("work", &json!({})), None);
         // Never found signed in, or signed out.
         assert_eq!(
             sign_in("antigravity", &signed(dir.path(), None, false)),
@@ -784,8 +957,10 @@ mod tests {
         let agy = fake_agy(dir.path(), "1.5.23");
         let mut settings = signed(&folder, Some("authenticated"), true);
         settings["command"] = json!([agy]);
-        let read = antigravity_usage("antigravity", &settings, &service).await;
-        assert_eq!(read[0]["windows"][0]["usedPct"], 75.0, "{read:?}");
+        let read = antigravity_usage("antigravity", &settings, &service)
+            .await
+            .expect("entry");
+        assert_eq!(read["windows"][1]["usedPct"], 75.0, "{read:?}");
         let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
         let (private, copy) = copied(&service, "antigravity");
         assert_eq!(seen.trim(), format!("file|{}|", private.display()));
@@ -800,8 +975,10 @@ mod tests {
         // The token in the keyring: the person's own home, and no copy kept.
         let mut settings = signed(&folder, Some("authenticated"), false);
         settings["command"] = json!([agy]);
-        let read = antigravity_usage("antigravity", &settings, &service).await;
-        assert_eq!(read[0]["windows"][0]["usedPct"], 75.0, "{read:?}");
+        let read = antigravity_usage("antigravity", &settings, &service)
+            .await
+            .expect("entry");
+        assert_eq!(read["windows"][1]["usedPct"], 75.0, "{read:?}");
         let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
         // (`keyring` or `file`, as the person's own home has it.)
         assert!(
@@ -814,10 +991,12 @@ mod tests {
         std::fs::remove_file(dir.path().join("seen")).unwrap();
         let mut settings = signed(&folder, Some("authenticated"), true);
         settings["command"] = json!([fake_agy(dir.path(), "1.5.14")]);
-        let read = antigravity_usage("antigravity", &settings, &service).await;
-        assert_eq!(read[0]["error"], UPDATE);
+        let read = antigravity_usage("antigravity", &settings, &service)
+            .await
+            .expect("update entry");
+        assert_eq!(read["error"], UPDATE);
         assert_eq!(
-            read[0]["updateProgram"],
+            read["updateProgram"],
             dir.path().join("agy").display().to_string()
         );
         assert!(!dir.path().join("seen").exists());
@@ -827,8 +1006,35 @@ mod tests {
         assert!(
             antigravity_usage("antigravity", &settings, &service)
                 .await
-                .is_empty()
+                .is_none()
         );
         assert!(!copy.exists());
+    }
+
+    #[test]
+    fn safe_dir_key_avoids_separator_underscore_and_case_collisions() {
+        assert_ne!(safe_dir_key("team/work"), safe_dir_key("team_work"));
+        assert_ne!(safe_dir_key("team\\work"), safe_dir_key("team/work"));
+        assert_ne!(safe_dir_key("a_2fb"), safe_dir_key("a/b"));
+        assert_ne!(
+            safe_dir_key("Work").to_ascii_lowercase(),
+            safe_dir_key("work").to_ascii_lowercase()
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_usage_cleans_up_legacy_token_copy_on_upgrade_and_sign_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = dir.path().join("service");
+        let folder = dir.path().join("team-work");
+        let legacy = legacy_copied(&service, "team_work");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "stale-oauth-token").unwrap();
+        assert!(legacy.is_file());
+
+        // Even when signed out, the stale legacy OAuth token copy is removed.
+        let settings = signed(&folder, Some("unauthenticated"), true);
+        assert!(antigravity_usage("team_work", &settings, &service).await.is_none());
+        assert!(!legacy.exists());
     }
 }

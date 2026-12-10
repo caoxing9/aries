@@ -47,7 +47,7 @@ const WORDS = {
   quietHint: ['Agents show up here as they work', '代理开始工作时会出现在这里'],
   newChat: NEW_CONVERSATION,
   openAries: OPEN_ARIES,
-  weekLeft: ['Left this week', '本周剩余'],
+  quotaLeft: ['Quota left', '剩余额度'],
 } as const
 const word = (key: keyof typeof WORDS, zh: boolean) => WORDS[key][zh ? 1 : 0]
 
@@ -156,14 +156,29 @@ function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
   if (!usage.length) return null
   return (
     <div className="mx-2.5 mt-1.5 border-t border-white/10 pt-2.5">
-      <div className="mb-1.5 text-[11px] text-white/40">{word('weekLeft', zh)}</div>
+      <div className="mb-1.5 text-[11px] text-white/40">{word('quotaLeft', zh)}</div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
         {usage.slice(0, 4).map((u) => (
           <div key={u.id} className="flex min-w-0 items-center gap-2">
-            <span className="w-[72px] shrink-0 truncate text-[11.5px] text-white/75">{u.name}</span>
-            <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
-              <span className={cn('block h-full rounded-full', usageTone(u.left))} style={{ width: `${u.left}%` }} />
+            <span className="flex w-[84px] shrink-0 items-baseline gap-1 text-[11.5px] text-white/75">
+              <span className="min-w-0 truncate">{u.name}</span>
+              {u.count && u.count > 1 && (
+                <span className="shrink-0 font-mono text-[10px] text-white/45">×{u.count}</span>
+              )}
             </span>
+            {u.segments && u.segments.length >= 2 ? (
+              <span className="flex h-1 flex-1 gap-0.5 overflow-hidden">
+                {u.segments.map((seg, idx) => (
+                  <span key={idx} className="h-full flex-1 overflow-hidden rounded-full bg-white/10">
+                    <span className={cn('block h-full rounded-full', usageTone(seg))} style={{ width: `${seg}%` }} />
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+                <span className={cn('block h-full rounded-full', usageTone(u.left))} style={{ width: `${u.left}%` }} />
+              </span>
+            )}
             <span className={cn('w-8 shrink-0 text-right font-mono text-[11px]', usageText(u.left))}>{u.left}%</span>
           </div>
         ))}

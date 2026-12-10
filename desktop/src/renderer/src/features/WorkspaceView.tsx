@@ -129,7 +129,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   {/* What is left of each agent's plan this week, at the top right. */}
-                  {fits && showUsage && <UsageSummary />}
+                  {fits && showUsage && <UsageSummary agent={activeAgent} />}
                   {/* The open conversation's state and actions. */}
                   {agent && !drafting && <AgentTools />}
                   <SessionInspectorTrigger

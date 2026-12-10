@@ -134,7 +134,14 @@ fn on_a_plan(settings: &Value) -> bool {
 
 fn window(id: &str, label: &str, used: &Value, resets: &Value) -> Option<Value> {
     let used = used.as_f64().or_else(|| used.as_str()?.parse().ok())?;
-    Some(json!({"id":id,"label":label,"usedPct":used,"resetsAt":resets.as_str()}))
+    let kind = if id == "five_hour" {
+        "session"
+    } else if id == "weekly" || id.starts_with("weekly_") {
+        "weekly"
+    } else {
+        "other"
+    };
+    Some(json!({"id":id,"kind":kind,"label":label,"usedPct":used,"resetsAt":resets.as_str()}))
 }
 
 /// A name as an id's letters: `Fable Pro` as `fable_pro`.
@@ -276,9 +283,13 @@ pub async fn read(name: &str, settings: &Value) -> Option<Value> {
         return None;
     }
     let login = signed_in(settings).await?;
-    let label = settings["label"].as_str().filter(|label| !label.is_empty()).unwrap_or("Claude");
+    let label = settings["label"]
+        .as_str()
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .unwrap_or(if name == "claude" { "Claude" } else { name });
     let entry = |windows: Vec<Value>, error: Option<&str>| {
-        json!({"providerId":name,"displayName":label,"planLabel":login.plan,"windows":windows,"error":error})
+        json!({"providerId":name,"family":"claude","displayName":label,"planLabel":login.plan,"windows":windows,"error":error})
     };
     let now = Instant::now();
     let (recent, waiting) = kept(name, |kept| {

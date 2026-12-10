@@ -502,71 +502,26 @@ export function pluginStanding(p: Plugin): { label: string; tone: 'muted' | 'dan
 // ---------------------------------------------------------------------------
 // Usage
 
-export interface UsageWindow {
-  id: string
-  label: string
-  /** Used, in percent; none when not reported. */
-  used?: number
-  resetsAt?: string
-}
-
-export interface ProviderUsage {
-  id: string
-  name: string
-  plan?: string
-  error?: string
-  /** The CLI to update before its limits can be read (an Antigravity too old to say them). */
-  updateProgram?: string
-  windows: UsageWindow[]
-}
-
-/** The provider's window of `seconds` (`5h`, `week`), its used percentage and when it resets. */
-export function limitWindow(
-  p: ProviderUsage,
-  seconds: number,
-  now = Date.now(),
-): { pct: number; resets?: number } | null {
-  const length = (id: string, label: string) => {
-    const s = `${id} ${label}`.toLowerCase()
-    if (/five_hour|5h|5-hour|session/.test(s)) return 5 * 3600
-    if (/week|seven_day|7d/.test(s)) return 7 * 86_400
-    return null
-  }
-  const w = p.windows
-    .filter((x) => x.used !== undefined && length(x.id, x.label) === seconds)
-    .sort((a, b) => a.id.length - b.id.length)[0]
-  if (!w || w.used === undefined) return null
-  const resets = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN
-  // Past its reset, the reading is of the window before (one kept while the provider could not be asked again):
-  // nothing of this one is known to be used yet.
-  if (Number.isFinite(resets) && resets <= now) return { pct: 0 }
-  return { pct: w.used, resets: Number.isFinite(resets) ? resets : undefined }
-}
-
-export function usageOf(payload: unknown): ProviderUsage[] {
-  return list(payload, 'providers')
-    .map((p): ProviderUsage | null => {
-      const name = filled(s(p, 'displayName')) ?? s(p, 'providerId')
-      if (!name) return null
-      return {
-        id: s(p, 'providerId') ?? name,
-        name,
-        plan: filled(s(p, 'planLabel')),
-        error: filled(s(p, 'error')),
-        updateProgram: filled(s(p, 'updateProgram')),
-        windows: list(p, 'windows')
-          .map((w): UsageWindow | null => {
-            const label = s(w, 'label')
-            if (!label) return null
-            const used =
-              n(w, 'usedPct') ?? (n(w, 'remainingPct') !== undefined ? 100 - n(w, 'remainingPct')! : undefined)
-            return { id: s(w, 'id') ?? label, label, used, resetsAt: filled(s(w, 'resetsAt')) }
-          })
-          .filter(present),
-      }
-    })
-    .filter(present)
-}
+export {
+  type AccountQuotaSummary,
+  accountQuotaSummary,
+  accountSummaryLeft,
+  compactWindowParts,
+  familyDisplayName,
+  groupUsageByFamily,
+  inferUsageFamily,
+  limitWindow,
+  type ProviderUsage,
+  sortUsageWindows,
+  type UsageColumn,
+  type UsageFamilyGroup,
+  usageOf,
+  type UsageWindow,
+  windowCadenceSeconds,
+  windowEffectiveUsed,
+  windowMatchesModel,
+  windowRemainingPct,
+} from '@aries/core/usage'
 
 /** "Resets in 3h 20m", "Resets Mon 9:00", or nothing when unknown or past. */
 export function resetsIn(at: string | undefined, now = Date.now()): string | undefined {

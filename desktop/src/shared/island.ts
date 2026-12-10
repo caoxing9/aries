@@ -35,8 +35,8 @@ export interface IslandState {
   zh: boolean
   /** Counts up with each change that is heard (the island gives a little bounce). */
   bump: number
-  /** What is left of each plan (its week, else its 5 hours), in percent. */
-  usage: { id: string; name: string; left: number }[]
+  /** What is left of each provider family's plan (its week, else its 5 hours), in percent. */
+  usage: { id: string; name: string; left: number; count?: number; segments?: number[] }[]
 }
 
 /** Where the island sits: over the notch, or (no notch) under the menu bar. */

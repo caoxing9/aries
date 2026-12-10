@@ -10,20 +10,40 @@ import { answerPermission, newChatHere, openAgent, useApp } from '@/store/app'
 import { create } from 'zustand'
 import { chiptuneHeard, menuBarIconOn, notchIslandOn, useSettings } from '@/store/settings'
 import { playTune } from '@/lib/chiptune'
-import { limitWindow, useLimits } from './composer/bars'
+import { useLimits } from './composer/bars'
+import { accountSummaryLeft, groupUsageByFamily } from './pages/records'
 import { openWorkerView } from './orchestration/store'
 import type { IslandRow, IslandState } from '../../../shared/island'
 import { islandRowsOf, islandSound, islandStateOf } from './islandState'
 
-/** What is left of each plan: its week, else its 5 hours (as the usage pill reads them, without the plans taken out of it). */
+/** What is left of each provider family's plan: its week, else its 5 hours (without families hidden from the pill). */
 function usageLeft(): IslandState['usage'] {
   const hidden = useSettings.getState().hiddenUsage
-  return useLimits.get().flatMap((p) => {
-    if (hidden.includes(p.id)) return []
-    const used = (limitWindow(p, 7 * 86_400) ?? limitWindow(p, 5 * 3600))?.pct
-    if (used === undefined) return []
-    const name = p.id === 'codex' ? 'Codex' : p.id === 'claude' ? 'Claude' : p.name || p.id
-    return [{ id: p.id, name, left: Math.round(Math.min(100, Math.max(0, 100 - used))) }]
+  const agents = useApp.getState().providers
+  const now = Date.now()
+  const raw = useLimits.get()
+  const enabled = agents.length
+    ? raw.filter((u) => {
+        const known = agents.find((a) => a.id === u.id)
+        return !known || known.enabled
+      })
+    : raw
+  return groupUsageByFamily(enabled, agents, now).flatMap((g) => {
+    if (hidden.includes(g.family)) return []
+    const lefts = g.accounts.map((a) => accountSummaryLeft(a, now)).filter((v): v is number => v !== null)
+    if (!lefts.length) return []
+    const count = lefts.length
+    const segments = count >= 2 && count <= 4 ? lefts : undefined
+    const familyLeft = Math.round(lefts.reduce((a, b) => a + b, 0) / count)
+    return [
+      {
+        id: g.family,
+        name: g.name,
+        left: familyLeft,
+        ...(count > 1 ? { count } : {}),
+        ...(segments ? { segments } : {}),
+      },
+    ]
   })
 }
 
