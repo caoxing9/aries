@@ -81,7 +81,7 @@
 
   /* Same Wi-Fi: a radar sweeping the room, the Macs nearby popping up on it. */
   .feature.lan .kicker { color: #5fe0c1; }
-  .feature.lan .lan-shot { width: 100%; max-width: 520px; justify-self: center; box-shadow: 0 30px 80px #5fe0c11f, 0 10px 30px #0008; }
+  .feature.lan .lan-shot { width: 100%; max-width: 760px; justify-self: center; box-shadow: 0 30px 80px #5fe0c11f, 0 10px 30px #0008; }
   .radar {
     position: relative; width: 100%; max-width: 340px; aspect-ratio: 1; margin: 30px 0 0;
     border-radius: 50%; overflow: hidden;
@@ -190,6 +190,10 @@
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.02-1.5-2.62-1.7-3.19-1.72-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.1 8.79.73 1.06 1.6 2.25 2.74 2.2 1.1-.04 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.08 2.65-2.14.84-1.23 1.18-2.42 1.2-2.48-.03-.01-2.3-.88-2.32-3.5zM14.18 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.65-1.05 1.68-.92 2.68.97.07 1.96-.5 2.56-1.23z"/></svg>
         <span class="en">Download for Mac</span><span class="zh">下载 Mac 版</span>
       </a>
+      <a class="btn ghost" href="https://testflight.apple.com/join/tBunR8gu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 5.2h3"/></svg>
+        <span class="en">iPhone beta (TestFlight)</span><span class="zh">iPhone 公测版（TestFlight）</span>
+      </a>
       <a class="btn ghost" href="#install">
         <span class="en">Install with Homebrew</span><span class="zh">用 Homebrew 安装</span>
       </a>
@@ -223,8 +227,8 @@
           <span class="peer p4">Sam's MacBook Air</span>
         </div>
       </div>
-      <img class="shot lan-shot" src="screenshots/nearby-dark.webp" width="1300" height="1500" loading="lazy"
-        alt="Add host: four Macs found on this network, one paired already and three to pair">
+      <img class="shot lan-shot" src="screenshots/nearby-dark.webp" width="2000" height="1442" loading="lazy"
+        alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
     </div>
 
     <div class="feature">
@@ -253,8 +257,8 @@
         <h3><span class="en">Know when an agent needs you.</span><span class="zh">智能体需要你时，一眼就知道。</span></h3>
         <p><span class="en">Agents report in the Mac's notch, the iPhone's Dynamic Island and the Lock Screen. Approve right there, or jump into the conversation.</span><span class="zh">智能体的进展显示在 Mac 刘海、iPhone 灵动岛和锁屏上。直接在那里批准，或者点开对话。</span></p>
       </div>
-      <img class="shot" src="screenshots/island-dark.webp" loading="lazy"
-        alt="The island open under the notch: a conversation waiting for approval, two running, one done, and each provider's usage left this week">
+      <img class="shot" src="screenshots/island-dark.webp" width="3360" height="1400" loading="lazy"
+        alt="The island open under the notch: a conversation waiting for approval, two running, one done, and each provider's usage left this week; on the iPhone, the same approval arriving">
     </div>
 
     <div class="feature">
@@ -267,13 +271,53 @@
         alt="The command palette over a conversation">
     </div>
 
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">Shared memory</span><span class="zh">共享记忆</span></div>
+        <h3><span class="en">Tell one agent, and every agent knows.</span><span class="zh">告诉一个智能体，所有智能体都记得。</span></h3>
+        <p><span class="en">One memory for Claude, Codex, Gemini, Antigravity and Grok: how you like to work, and what each project needs. Agents search it and save to it through an MCP server; what a worker suggests waits for you to keep. It is plain files you can read and edit.</span><span class="zh">一份记忆，Claude、Codex、Gemini、Antigravity 和 Grok 共用：你的工作习惯，以及每个项目要注意的事。智能体通过 MCP 服务查询和写入；子任务提出的记忆要等你确认才生效。都是普通文件，随时可以查看和修改。</span></p>
+      </div>
+      <img class="shot" src="screenshots/memory-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="Settings, Memory: what every agent remembers of you and of each project, one memory a worker suggested waiting for review">
+    </div>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">Skills and MCP</span><span class="zh">技能与 MCP</span></div>
+        <h3><span class="en">Set it up once, for every agent.</span><span class="zh">配一次，所有智能体都能用。</span></h3>
+        <p><span class="en">A skill or an MCP server one agent has, every agent can have: Aries writes each into that agent’s own files, the way it reads them. See who has what and how much each skill is used, and share the rest in one click.</span><span class="zh">某个智能体有的技能或 MCP 服务，其他智能体也都能用：Aries 按各自的格式写进它们自己的配置文件。谁有什么、每个技能用了多少，一目了然；没共享的一键共享。</span></p>
+      </div>
+      <img class="shot" src="screenshots/skills-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="Settings, Skills: the skills each agent has, which are shared with every agent, and how much each is used">
+    </div>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">1Password</span><span class="zh">1Password</span></div>
+        <h3><span class="en">Secrets, without pasting them.</span><span class="zh">密钥不用再到处粘贴。</span></h3>
+        <p><span class="en">Give agents their API keys as 1Password references. Aries reads them when an agent starts and hands them over as environment variables, telling the agent their names, never their values. With a service account, a conversation from your phone or a nightly automation can read them too.</span><span class="zh">用 1Password 引用把 API 密钥交给智能体。智能体启动时 Aries 从 1Password 读取，作为环境变量传进去，只告诉智能体变量名，从不暴露值。配上服务账号，手机上发起的对话、夜里跑的自动化也能读到。</span></p>
+      </div>
+      <img class="shot" src="screenshots/secrets-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="Settings, Environment: secrets kept as 1Password references, and how Aries reads them">
+    </div>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">Voice</span><span class="zh">语音输入</span></div>
+        <h3><span class="en">Talk to your agents.</span><span class="zh">直接对智能体说话。</span></h3>
+        <p><span class="en">Dictate with macOS, or with a speech model that runs on your Mac (SenseVoice, Qwen3-ASR) and knows your project’s terms. On the phone it is your Mac that listens, and the words appear as you speak.</span><span class="zh">用 macOS 自带听写，或在 Mac 上运行的语音模型（SenseVoice、Qwen3-ASR），还能认识你项目里的专有名词。在手机上说话时由 Mac 来识别，边说边出字。</span></p>
+      </div>
+      <img class="shot" src="screenshots/voice-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="Settings, Dictation: macOS dictation, two speech models to run on the Mac, or a cloud service">
+    </div>
+
     <div class="grid">
       <div class="card"><b><span class="en">On your phone</span><span class="zh">手机上也能用</span></b><span><span class="en">Pair an iPhone or Android by QR code. On the LAN directly, anywhere else peer to peer or through a relay, end-to-end encrypted.</span><span class="zh">扫码配对 iPhone 或 Android。局域网直连，在外点对点或通过中继，端到端加密。</span></span></div>
       <div class="card"><b><span class="en">Workspaces</span><span class="zh">项目与工作区</span></b><span><span class="en">Local folders or git worktrees, several agents per workspace as tabs, with their models, modes and thinking.</span><span class="zh">本地文件夹或 git worktree，一个工作区多个智能体标签页，各选模型、模式和思考深度。</span></span></div>
       <div class="card"><b><span class="en">Live timeline</span><span class="zh">实时时间线</span></b><span><span class="en">Streaming output, tool calls, plans, permission cards, sub-agents and background work, with rewind and fork.</span><span class="zh">流式输出、工具调用、计划、权限卡片、子智能体和后台任务，支持回退和分叉。</span></span></div>
       <div class="card"><b><span class="en">Terminals and files</span><span class="zh">终端与文件</span></b><span><span class="en">A terminal panel under the workspace, a file tree and an editor; any file downloads to the device you are on.</span><span class="zh">工作区下方的终端面板、文件树和编辑器；任何文件都能下载到当前设备。</span></span></div>
       <div class="card"><b><span class="en">Automations</span><span class="zh">自动化</span></b><span><span class="en">Start a conversation or a command on a schedule or when something happens, and install plugins others share.</span><span class="zh">到点或有事发生时开对话或运行命令，还能安装别人分享的插件。</span></span></div>
-      <div class="card"><b><span class="en">Dictation</span><span class="zh">语音输入</span></b><span><span class="en">Speak to an agent through macOS dictation, a speech model on your Mac, or a cloud service of your own.</span><span class="zh">对智能体说话：macOS 自带听写、Mac 上运行的语音模型，或你自己的云端服务。</span></span></div>
+      <div class="card"><b><span class="en">Plan usage</span><span class="zh">套餐用量</span></b><span><span class="en">What is left of each provider’s plan this week, at the notch and on the phone.</span><span class="zh">各服务商套餐本周还剩多少，刘海和手机上都能看到。</span></span></div>
     </div>
   </section>
 
@@ -296,7 +340,7 @@ brew install --cask aries</code></pre>
       <div role="tabpanel" id="tab-curl" hidden>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh</code></pre>
       </div>
-      <p class="small"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. The iPhone and Android apps are in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 和 Android 版正在内测。</span></p>
+      <p class="small"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. The iPhone app is in public beta: <a href="https://testflight.apple.com/join/tBunR8gu">join it on TestFlight</a>, then pair it with the Mac app (Settings → Pair a device). The Android app is in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 版已开放公测：<a href="https://testflight.apple.com/join/tBunR8gu">在 TestFlight 加入</a>，再在 Mac 应用里配对（设置 → 配对设备）。Android 版正在内测。</span></p>
     </div>
   </section>
 
