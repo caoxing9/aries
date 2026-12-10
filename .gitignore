@@ -6,5 +6,5 @@ dist/
 .claude/worktrees/
 vendor/magpie/
 
-# The npm workspace (desktop, mobile, packages).
+# The pnpm workspace (desktop, mobile, packages).
 node_modules/

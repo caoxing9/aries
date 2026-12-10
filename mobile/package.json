@@ -9,13 +9,12 @@
     "ios": "expo run:ios",
     "android": "expo run:android",
     "prebuild": "expo prebuild --clean",
-    "postinstall": "cd .. && patch-package --patch-dir mobile/patches --error-on-fail",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@aries/bridge": "*",
-    "@aries/core": "*",
+    "@aries/bridge": "workspace:*",
+    "@aries/core": "workspace:*",
     "@bacons/apple-targets": "^5.0.0",
     "@expo/metro-runtime": "~58.0.19",
     "@expo/ui": "~58.1.1",
@@ -71,7 +70,6 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
-    "patch-package": "^8.0.1",
     "vitest": "^5.1.2"
   }
 }

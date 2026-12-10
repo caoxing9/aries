@@ -1,0 +1,31 @@
+# The workspace: the Mac app (desktop/), the phone app (mobile/) and what
+# they share (packages/), with one lock (pnpm-lock.yaml).
+packages:
+  - packages/*
+  - desktop
+  - mobile
+
+# node_modules laid out flat, as npm does: Metro, React Native's
+# autolinking and CocoaPods look for packages there.
+nodeLinker: hoisted
+
+# One copy of each across the apps: two Reacts, or two Reanimateds, in one
+# bundle break at run time.
+overrides:
+  react: 19.3.0
+  react-dom: 19.3.0
+  react-native-reanimated: 4.7.1
+  react-native-worklets: 0.13.0
+  react-native-gesture-handler: ~3.3.0
+
+# Applied on install, the lock records each patch's hash.
+patchedDependencies:
+  # Code spans' background and padding on iOS.
+  react-native-enriched-markdown@1.2.0: mobile/patches/react-native-enriched-markdown@1.2.0.patch
+
+# Dependencies' install scripts run only when listed true here.
+allowBuilds:
+  # Fetches the grammars and math fonts its iOS and Android code build in.
+  react-native-enriched-markdown: true
+  # Windows installers only.
+  electron-winstaller: false

@@ -4,7 +4,7 @@
 // note on a reply, the question and permission cards, the browser beside
 // the conversation and the Artifacts page; in English, then in Chinese.
 // Screenshots go to e2e/shots/parity-timeline-<lang>-*.png.
-//   npm run build && node e2e/parity-timeline.mjs
+//   pnpm run build && node e2e/parity-timeline.mjs
 import { launch } from './harness.mjs'
 import { seed } from './timeline-seed.mjs'
 

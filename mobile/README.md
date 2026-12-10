@@ -2,7 +2,7 @@
 
 The phone app: an Expo (React Native) client of `aries-service`, reached
 through the Mac app's LAN bridge, peer to peer, or the relay. It shares the Mac app's
-logic through the npm workspace: `@aries/core` (the service's model, the
+logic through the pnpm workspace: `@aries/core` (the service's model, the
 timeline and its folding, the sidebar's rules, the session, the strings)
 and `@aries/bridge` (the encrypted channel, pairing links, reaching a
 host).
@@ -10,12 +10,12 @@ host).
 ## Develop
 
 ```sh
-npm install                      # from the repository root
+pnpm install                     # from the repository root
 cd mobile
-npx expo prebuild -p ios         # ios/ (not committed), from app.config.ts
+pnpm exec expo prebuild -p ios   # ios/ (not committed), from app.config.ts
 cd ios && LANG=en_US.UTF-8 pod install && cd ..
-npx expo run:ios                 # or build with xcodebuild, then `npx expo start`
-npm run typecheck
+pnpm exec expo run:ios           # or build with xcodebuild, then `pnpm exec expo start`
+pnpm run typecheck
 ```
 
 Peer to peer is `modules/aries-p2p`: `crates/aries-p2p` built in Rust as
@@ -42,7 +42,7 @@ Sounds (dictation beginning and ending, a message sent) are the Mac's notes
 is silenced.
 
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
-(after `npm run build` in `desktop/`) writes its pairing link to
+(after `pnpm run build` in `desktop/`) writes its pairing link to
 `/tmp/aries-phone-host.link`; `xcrun simctl openurl booted "$(cat /tmp/aries-phone-host.link)"`
 pairs the Simulator with it.
 

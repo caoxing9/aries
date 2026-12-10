@@ -3,7 +3,7 @@
 // once the record is fetched again, rather than kept as one still on its way
 // (it was, and a second rewind of it then failed: "That message is not in
 // this conversation").
-//   npm run build && node e2e/rewind-last.mjs
+//   pnpm run build && node e2e/rewind-last.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch()

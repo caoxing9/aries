@@ -129,13 +129,13 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 
 ```sh
 cd mobile
-npx expo run:ios --device --configuration Release
+pnpm exec expo run:ios --device --configuration Release
 ```
 
 第一次 Xcode 会要求选择签名团队：在 *Signing & Capabilities* 里选你的（用免费 Apple ID 时，还要在那里给应用换一个
 自己的 bundle identifier）。然后在 iPhone 上信任你的 Apple ID（*设置 → 通用 → VPN与设备管理*）。免费签名 7 天有效，到期后再运行一次即可。
 
-Android 上，安装 Android 工作流构建的 APK（Actions → Android → Run workflow），或者连上手机后运行 `npx expo run:android`。
+Android 上，安装 Android 工作流构建的 APK（Actions → Android → Run workflow），或者连上手机后运行 `pnpm exec expo run:android`。
 
 **连接 Mac。** 在要连接的 Mac 应用中打开 *设置 → 配对设备*，用 iPhone 扫描二维码。正式版与 Beta 并排运行时，请扫对应版本的码。之后轻点手机首页的主机名称，即可从底部列表切换已配对的电脑。
 
@@ -143,17 +143,17 @@ Android 上，安装 Android 工作流构建的 APK（Actions → Android → Ru
 
 ## 从源码构建
 
-需要：装有 Xcode 的 macOS、[Rust](https://rustup.rs)（stable）、Node.js 22 和 Git。
+需要：装有 Xcode 的 macOS、[Rust](https://rustup.rs)（stable）、Node.js 22、[pnpm](https://pnpm.io/installation) 12（`npm i -g pnpm`，会自动切到 `package.json` 指定的版本）和 Git。
 
 ### Mac 应用
 
 ```sh
 cargo build -p aries-service    # 先构建服务，一次即可
 cd desktop
-npm install
-ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev   # 热重载，用单独的服务目录
-npm run typecheck && npm test    # 类型检查和单元测试
-npm run dist                     # 按本机架构打包为 dist/Aries-<版本>-mac-<arm64|x64>.dmg
+pnpm install
+ARIES_SERVICE_HOME=~/.aries-dev/service pnpm run dev  # 热重载，用单独的服务目录
+pnpm run typecheck && pnpm test  # 类型检查和单元测试
+pnpm run dist                    # 按本机架构打包为 dist/Aries-<版本>-mac-<arm64|x64>.dmg
 ```
 
 开发时请用单独的服务目录，默认目录是已安装应用在用的。更多见 [`desktop/README.md`](desktop/README.md)。
@@ -161,10 +161,10 @@ npm run dist                     # 按本机架构打包为 dist/Aries-<版本>-
 ### 手机应用
 
 ```sh
-npm install                      # 在仓库根目录（npm workspace）
+pnpm install                     # 在仓库根目录（pnpm workspace）
 cd mobile
-npx expo run:ios                 # 构建并在 iOS 模拟器里运行（Android：`npx expo run:android`）
-npm run typecheck
+pnpm exec expo run:ios           # 构建并在 iOS 模拟器里运行（Android：`pnpm exec expo run:android`）
+pnpm run typecheck
 ```
 
 手机通过 Mac 应用的局域网桥或中继连接电脑：`node desktop/e2e/phone-host.mjs` 会在临时目录里起一台供测试的电脑。
@@ -189,7 +189,7 @@ cargo test --workspace --locked  # 服务和推送
 | `crates/aries-push/` | 推送通知的共用部分（加密封装、网关连接），服务和中继都用 |
 | `crates/aries-p2p/` | 手机和 Mac 桥之间的点对点连接（iroh）：Mac 上的 `aries-p2p` 程序和手机端的原生库 |
 | `assets/app-icon/` | 应用图标：SVG 源文件，`build.sh` 重新生成所有尺寸 |
-| `package.json` | npm workspace，以及各端共用的版本号 |
+| `package.json` | pnpm workspace，以及各端共用的版本号 |
 | `Casks/`、`install.sh`、`scripts/` | Homebrew cask、安装脚本、版本与发布辅助脚本 |
 
 ## 发布

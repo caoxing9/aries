@@ -4,7 +4,7 @@
 // Session logs of Claude Code and Codex are written into the throwaway
 // home first, so Usage has days and models to show; a space is made for
 // its monthly limit.
-//   npm run build && node e2e/parity-pages-plugins.mjs
+//   pnpm run build && node e2e/parity-pages-plugins.mjs
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

@@ -1,10 +1,10 @@
 // Phones and hosts from end to end, in the app: its bridge, with a phone
-// that is the earlier phone app's Rust code (`e2e/interop`, `npm run interop`
+// that is the earlier phone app's Rust code (`e2e/interop`, `pnpm run interop`
 // builds it) on the LAN and through a local relay; a pairing request
 // allowed; another computer (a second service behind a Rust bridge) added
 // from the host line's menu, connected to and back; a new space. All from
 // Settings › Connections and the host line's menu.
-//   npm run build && node e2e/hosts.mjs
+//   pnpm run build && node e2e/hosts.mjs
 // Everything in throwaway homes, on loopback: no real relay, no Bonjour.
 
 import { execFileSync, spawn } from 'node:child_process'
@@ -19,7 +19,7 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const INTEROP = join(desktop, 'e2e', 'interop', 'target', 'debug', 'aries-interop')
 const RELAY = join(desktop, '..', 'relay', 'target', 'debug', 'aries-relay')
 const SERVICE = join(desktop, '..', 'target', 'debug', 'aries-service')
-for (const bin of [INTEROP, RELAY]) if (!existsSync(bin)) throw new Error(`Build it first (npm run interop): ${bin}`)
+for (const bin of [INTEROP, RELAY]) if (!existsSync(bin)) throw new Error(`Build it first (pnpm run interop): ${bin}`)
 
 const children = []
 function run(bin, args, env = {}) {

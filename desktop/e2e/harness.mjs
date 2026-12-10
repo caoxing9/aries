@@ -1,4 +1,4 @@
-// Runs the built app (`npm run build` first) against a service of its own:
+// Runs the built app (`pnpm run build` first) against a service of its own:
 // a throwaway HOME with a git project in it, `aries-service` from the
 // workspace's `target/`, and Claude Code pointed at a local mock of the
 // Anthropic API. Nothing of the real `~/.aries`, `~/.paseo` or account is

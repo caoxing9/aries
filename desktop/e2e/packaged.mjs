@@ -1,4 +1,4 @@
-// The packaged app (`npm run dist` first) starts the service it carries:
+// The packaged app (`pnpm run dist` first) starts the service it carries:
 // opened with a throwaway HOME and service home, nothing of the real
 // `~/.aries` touched. The service is stopped afterwards.
 //   node e2e/packaged.mjs [path/to/Aries.app]

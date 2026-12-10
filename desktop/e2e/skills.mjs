@@ -2,7 +2,7 @@
 // HOME, listed with who has them, found by search and by agent; one shared
 // from its details (with another version in Codex's), one from its row; the global ones linked for Claude
 // and Antigravity, the other version kept aside.
-//   npm run build && node e2e/skills.mjs
+//   pnpm run build && node e2e/skills.mjs
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

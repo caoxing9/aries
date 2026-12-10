@@ -2,7 +2,7 @@
 // English and Chinese (`e2e/shots/parity-dialogs-<lang>-*`):
 // add project, a project's menu, rename and settings, import projects,
 // an update, ⌘K. (Feedback and labels are the frame's; where links open, the timeline's.)
-//   npm run build && node e2e/parity-pages-dialogs.mjs [en|zh]
+//   pnpm run build && node e2e/parity-pages-dialogs.mjs [en|zh]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sets the app's version in the workspace's package.json (what
 # version.sh reads), the service's Cargo.toml, the Mac and phone apps'
-# package.json and the lock files: set-version.sh v0.2.0
+# package.json and Cargo.lock: set-version.sh v0.2.0
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 V="${1#v}"
@@ -19,13 +19,6 @@ for manifest in ("package.json", "desktop/package.json", "mobile/package.json"):
     d = json.load(open(p))
     d["version"] = v
     open(p, "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-# The workspace's one lock names each app's version.
-p = f"{root}/package-lock.json"
-d = json.load(open(p))
-for key in ("", "desktop", "mobile"):
-    if key in d["packages"]:
-        d["packages"][key]["version"] = v
-open(p, "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 p = f"{root}/Cargo.lock"
 s = open(p).read()
 s = re.sub(r'(?m)^(name = "aries-service"\n)version = "[^"]*"', lambda m: m[1] + f'version = "{v}"', s)

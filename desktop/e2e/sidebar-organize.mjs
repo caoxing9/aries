@@ -1,6 +1,6 @@
 // Organizing the sidebar, as Claude's: by project, in one list, by agent;
 // sorted.
-//   npm run build && node e2e/sidebar-organize.mjs [en|zh]
+//   pnpm run build && node e2e/sidebar-organize.mjs [en|zh]
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 

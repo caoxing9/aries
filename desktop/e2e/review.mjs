@@ -3,7 +3,7 @@
 // with line comments and a note sent to the agent, split view, and git
 // through the palette: commit, push, switching branch, stash and pop, and
 // a pull request (a stand-in `gh` on PATH).
-//   npm run build && node e2e/review.mjs
+//   pnpm run build && node e2e/review.mjs
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

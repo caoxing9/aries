@@ -5,7 +5,7 @@
 //   4. Review with… button in Changes panel + read-only reviewer + Send to fix
 //   5. Structured in-place Handoff (claude -> codex) + handoff timeline divider
 //   6. Global Needs you (Decisions) inbox page
-//   npm run build && node e2e/orchestration.mjs
+//   pnpm run build && node e2e/orchestration.mjs
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'

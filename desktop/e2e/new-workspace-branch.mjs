@@ -6,7 +6,7 @@
 // typed); Worktree on or off is kept for the next new conversation. The
 // worktrees made are checked for their branch's files. Screenshots to
 // e2e/shots/new-workspace-branch-*.png.
-//   npm run build && node e2e/new-workspace-branch.mjs
+//   pnpm run build && node e2e/new-workspace-branch.mjs
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'

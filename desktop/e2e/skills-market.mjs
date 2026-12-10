@@ -2,7 +2,7 @@
 // the vendors' collections listed, one vendor's alone, a search that finds
 // skills.sh's too, one looked at (its SKILL.md and files) and added for
 // every agent, where it came from said in its details.
-//   npm run build && node e2e/skills-market.mjs
+//   pnpm run build && node e2e/skills-market.mjs
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

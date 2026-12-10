@@ -62,13 +62,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: package-lock.json
       - name: Version
         run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
       - name: Dependencies
-        working-directory: desktop
-        run: npm ci -w aries-desktop
+        uses: pnpm/setup@v3
+        with:
+          cache: true
+          save-cache: false
+          require-lockfile: true
       # What this release changes, for the update dialog when it cannot read
       # GitHub itself: electron-builder puts build/release-notes.md in
       # `latest-mac.yml` as its releaseNotes.
@@ -110,8 +111,8 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             EXTRA="-c.mac.identity=-"
           fi
-          npx electron-vite build
-          npx electron-builder --mac --arm64 --x64 --publish never $EXTRA
+          pnpm exec electron-vite build
+          pnpm exec electron-builder --mac --arm64 --x64 --publish never $EXTRA
       # electron-builder puts the arm64 app in dist/mac-arm64, the x64 one in
       # dist/mac.
       - name: Check the apps
