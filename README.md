@@ -14,9 +14,14 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/badge/Download_for_Mac-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac"></a>
+  <a href="https://testflight.apple.com/join/tBunR8gu"><img src="https://img.shields.io/badge/iPhone_beta_on_TestFlight-0D96F6?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone beta on TestFlight"></a>
+</p>
+
 ---
 
-<img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
+<img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel; in front, the same conversation on the iPhone">
 
 Aries runs your coding agents (Claude Code, Codex, Gemini CLI, Antigravity and Grok Build) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
@@ -56,6 +61,10 @@ in [`packages/`](packages).
 See the [native service guide](docs/native-service.md) for what the host service covers, and [`desktop/README.md`](desktop/README.md) for what the Mac app does.
 
 ### A closer look
+
+**On your phone.** The iPhone app (public beta on [TestFlight](https://testflight.apple.com/join/tBunR8gu)) pairs with your Mac by QR code or right over the Wi-Fi: every conversation, its diffs, and its approvals, wherever you are.
+
+<img src="docs/screenshots/nearby-dark.webp" alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
 
 **At the notch, and on the phone.** The agents at work, at the top of the screen: answer an approval from there, or open a conversation. The iPhone gets the same approval.
 
