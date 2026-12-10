@@ -44,7 +44,7 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 
 ### 截图
 
-**刘海灵动岛。** 智能体的进展就在屏幕顶部：在这里直接批准，或点开对话。
+**刘海灵动岛，还有手机。** 智能体的进展就在屏幕顶部：在这里直接批准，或点开对话。iPhone 上也会收到同一条审批。
 
 <img src="docs/screenshots/island-dark.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成，下方是各服务商本周剩余用量">
 
@@ -60,6 +60,24 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 
 <img src="docs/screenshots/palette-dark.webp" alt="对话上方的命令面板">
 
+**共享记忆。** 所有智能体共用一份记忆，不管是哪家的：你的习惯、每个项目要注意的事。智能体会查询和写入；子任务提出的记忆等你确认。
+
+<img src="docs/screenshots/memory-dark.webp" alt="设置 › 记忆：所有智能体记得的关于你和各项目的事，还有一条子任务提出、等你确认的记忆">
+
+**技能与 MCP。** 一个智能体有的，所有智能体都能有：Aries 按各自的格式写进它们自己的配置文件。
+
+<img src="docs/screenshots/skills-dark.webp" alt="设置 › 技能：每个智能体有哪些技能、哪些已共享给所有智能体、各用了多少">
+
+<img src="docs/screenshots/mcp-dark.webp" alt="设置 › MCP：每个智能体有哪些 MCP 服务，哪些还没共享给所有智能体">
+
+**1Password。** API 密钥以 1Password 引用的形式保存，智能体启动时读取；只告诉智能体变量名，从不暴露值。
+
+<img src="docs/screenshots/secrets-dark.webp" alt="设置 › 环境：以 1Password 引用保存的密钥，以及 Aries 读取它们的方式">
+
+**语音输入。** macOS 自带听写，或在 Mac 上运行的语音模型；手机说话也由 Mac 识别。
+
+<img src="docs/screenshots/voice-dark.webp" alt="设置 › 听写：macOS 听写、两个可在 Mac 上运行的语音模型，或云端服务">
+
 <details>
 <summary>浅色模式</summary>
 
@@ -70,6 +88,16 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 <img src="docs/screenshots/review-light.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
 
 <img src="docs/screenshots/palette-light.webp" alt="对话上方的命令面板">
+
+<img src="docs/screenshots/memory-light.webp" alt="设置 › 记忆（浅色）">
+
+<img src="docs/screenshots/skills-light.webp" alt="设置 › 技能（浅色）">
+
+<img src="docs/screenshots/mcp-light.webp" alt="设置 › MCP（浅色）">
+
+<img src="docs/screenshots/secrets-light.webp" alt="设置 › 环境（浅色）">
+
+<img src="docs/screenshots/voice-light.webp" alt="设置 › 听写（浅色）">
 
 </details>
 
@@ -124,7 +152,9 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 
 ### iPhone 和 Android
 
-要从源码装到自己的 iPhone 上，在 Xcode 登录 Apple ID（*Settings → Accounts*），连上 iPhone，打开
+**iPhone**：在 [TestFlight](https://testflight.apple.com/join/tBunR8gu) 加入公测（先装苹果的 TestFlight 应用），再和 Mac 配对（见下文）。
+
+如果想从源码自己装到 iPhone 上，在 Xcode 登录 Apple ID（*Settings → Accounts*），连上 iPhone，打开
 *开发者模式*（*设置 → 隐私与安全性*），准备好构建工具（见下文），然后运行
 
 ```sh
