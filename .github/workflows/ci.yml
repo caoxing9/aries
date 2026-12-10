@@ -200,6 +200,15 @@ jobs:
         with:
           key: rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # `Swatinem/rust-cache` prunes `target/sherpa-onnx-prebuilt/` while keeping
+      # `sherpa-onnx-sys` build-script fingerprints; drop stale fingerprints so
+      # Cargo re-runs `build.rs` and restores the prebuilt static libraries.
+      - name: Restore sherpa-onnx-sys build when prebuilt libs were pruned
+        run: |
+          if [ -d target ] && [ -z "$(find target/sherpa-onnx-prebuilt -name 'libsherpa-onnx-c-api.a' 2>/dev/null)" ]; then
+            rm -rf target/sherpa-onnx-prebuilt
+            find target -maxdepth 4 \( -name 'sherpa-onnx-sys' -o -name 'sherpa-onnx-sys-*' -o -name 'libsherpa_onnx_sys-*' \) -prune -exec rm -rf {} +
+          fi
       # Every test in a process of its own, all at once: cargo test runs the
       # test binaries one after another (the workspace has no doctests).
       - uses: taiki-e/install-action@v2
@@ -257,6 +266,13 @@ jobs:
           key: ${{ matrix.cache_key }}
           workspaces: ${{ matrix.rust_workspaces }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore sherpa-onnx-sys build when prebuilt libs were pruned
+        working-directory: .
+        run: |
+          if [ -d target ] && [ -z "$(find target/sherpa-onnx-prebuilt -name 'libsherpa-onnx-c-api.a' 2>/dev/null)" ]; then
+            rm -rf target/sherpa-onnx-prebuilt
+            find target -maxdepth 4 \( -name 'sherpa-onnx-sys' -o -name 'sherpa-onnx-sys-*' -o -name 'libsherpa_onnx_sys-*' \) -prune -exec rm -rf {} +
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -314,6 +330,13 @@ jobs:
         with:
           key: desktop-universal
           save-if: false
+      - name: Restore sherpa-onnx-sys build when prebuilt libs were pruned
+        working-directory: .
+        run: |
+          if [ -d target ] && [ -z "$(find target/sherpa-onnx-prebuilt -name 'libsherpa-onnx-c-api.a' 2>/dev/null)" ]; then
+            rm -rf target/sherpa-onnx-prebuilt
+            find target -maxdepth 4 \( -name 'sherpa-onnx-sys' -o -name 'sherpa-onnx-sys-*' -o -name 'libsherpa_onnx_sys-*' \) -prune -exec rm -rf {} +
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
