@@ -302,10 +302,40 @@ export function fileFrames(
   return frames
 }
 
-/** A file's name as the service takes it: no folders, at most 255 bytes. */
+function utf8ByteLength(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 0
+  if (cp <= 0x7f) return 1
+  if (cp <= 0x7ff) return 2
+  if (cp <= 0xffff) return 3
+  return 4
+}
+
+/** A file's name as the service takes it: no folders, at most 200 UTF-8 bytes without splitting surrogate pairs. */
 export function uploadName(name: string): string {
   const base = name.split(/[\\/]/).pop()?.trim() || 'file'
-  return base.length > 200 ? `${base.slice(0, 180)}…${base.slice(-16)}` : base
+  const chars = Array.from(base)
+  let totalBytes = 0
+  for (const ch of chars) totalBytes += utf8ByteLength(ch)
+  if (totalBytes <= 200) return base
+  // Keep up to 160 bytes from the start + `…` (3 bytes) + up to 32 bytes from the end (<= 195 bytes <= 200).
+  let head = ''
+  let headBytes = 0
+  for (const ch of chars) {
+    const b = utf8ByteLength(ch)
+    if (headBytes + b > 160) break
+    head += ch
+    headBytes += b
+  }
+  let tail = ''
+  let tailBytes = 0
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const ch = chars[i]
+    const b = utf8ByteLength(ch)
+    if (tailBytes + b > 32) break
+    tail = ch + tail
+    tailBytes += b
+  }
+  return `${head}…${tail}`
 }
 
 /**

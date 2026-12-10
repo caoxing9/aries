@@ -224,7 +224,6 @@
   "Started clean conversation in {}": "已在 {} 中开启干净对话",
   "Stop stalled delegated workers after this long so the main thread never hangs": "子任务卡死超过此时长后自动中止，避免主对话无限等待",
   "Stop worker": "停止该子任务",
-  "Sub-agents": "内置子 Agent",
   "Subtask": "子对话",
   "Subtask limits": "子任务限额与超时",
   "Subtasks": "子任务展示",

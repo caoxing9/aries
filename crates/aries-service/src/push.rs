@@ -72,15 +72,29 @@ struct Live {
 
 pub struct Pusher {
     home: PathBuf,
-    file: ServiceFile,
+    pub(crate) file: ServiceFile,
     read_at: Option<SystemTime>,
     /// To the gateway's socket, once it runs.
-    tx: Option<mpsc::UnboundedSender<Value>>,
+    pub(crate) tx: Option<mpsc::UnboundedSender<Value>>,
     /// Turns' ends waiting to be said, with when.
     waiting: Vec<(Instant, Note)>,
-    /// Each device's Live Activity, by the pairing token it registered
-    /// with; the tokens kept in `push-activity.json`.
+    /// Each device's Live Activity, keyed uniquely per device (`"{pairing}:{apns_token}"`)
+    /// so two devices sharing a pairing token never collide or thrash Live Activity pushes.
     lives: HashMap<String, Live>,
+}
+
+fn live_key(w: &Wants) -> String {
+    if w.token.is_empty() {
+        w.pairing.clone()
+    } else {
+        format!("{}:{}", w.pairing, w.token)
+    }
+}
+
+fn is_supervised_worker(record: &Value) -> bool {
+    let has_parent = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
+    has_parent
+        && record.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
 }
 
 impl Pusher {
@@ -120,9 +134,33 @@ impl Pusher {
 
     /// The device that registered with `pairing` says which Live Activity of
     /// this computer shows on it now (empty: none), from a push's start
-    /// while the app was not open.
-    pub fn reported(&mut self, pairing: &str, live: String) {
-        let l = self.lives.entry(pairing.to_owned()).or_default();
+    /// while the app was not open. When `device` (the APNs token) is supplied,
+    /// updates only that device; for legacy reports without `device`, updates
+    /// only when `pairing` resolves uniquely so one phone never overwrites another.
+    pub fn reported(&mut self, pairing: &str, device: Option<&str>, live: String) {
+        let matching: Vec<&Wants> = self
+            .file
+            .devices
+            .iter()
+            .filter(|w| w.pairing == pairing)
+            .collect();
+        let target_key = if let Some(dev) = device.filter(|d| !d.is_empty()) {
+            matching
+                .iter()
+                .find(|w| w.token == dev)
+                .map(|w| live_key(w))
+        } else if matching.len() == 1 {
+            Some(live_key(matching[0]))
+        } else if matching.is_empty() {
+            Some(pairing.to_owned())
+        } else {
+            // Ambiguous legacy report across multiple phones sharing a pairing: do not clobber.
+            None
+        };
+        let Some(key) = target_key else {
+            return;
+        };
+        let l = self.lives.entry(key).or_default();
         l.since = (!live.is_empty()).then(Instant::now);
         l.token = live;
         l.started = None;
@@ -137,8 +175,21 @@ impl Pusher {
     pub fn live(&mut self, state: &crate::state::State) {
         let Some(tx) = self.tx.clone() else { return };
         let devices: Vec<Wants> = self.file.devices.iter().filter(|w| !w.activity.start.is_empty() || !w.activity.live.is_empty()).cloned().collect();
+        // Migrate legacy bare-`pairing` keys from older `push-activity.json` files when unique.
+        for w in &devices {
+            let key = live_key(w);
+            if key != w.pairing && !self.lives.contains_key(&key) {
+                let shared_pairing = devices.iter().filter(|o| o.pairing == w.pairing).count() > 1;
+                if !shared_pairing
+                    && let Some(old) = self.lives.remove(&w.pairing)
+                {
+                    self.lives.insert(key, old);
+                }
+            }
+        }
+        let valid_keys: std::collections::HashSet<String> = devices.iter().map(live_key).collect();
         let before = self.lives.len();
-        self.lives.retain(|pairing, _| devices.iter().any(|w| &w.pairing == pairing));
+        self.lives.retain(|key, _| valid_keys.contains(key));
         let mut keep = before != self.lives.len();
         if devices.is_empty() {
             if keep {
@@ -149,7 +200,7 @@ impl Pusher {
         let (now, unix) = (Instant::now(), chrono::Utc::now().timestamp());
         let summary = summary(state, unix);
         for w in devices {
-            let live = self.lives.entry(w.pairing.clone()).or_default();
+            let live = self.lives.entry(live_key(&w)).or_default();
             // The phone said another (or none) when it registered.
             if w.activity.live != live.registered {
                 live.registered = w.activity.live.clone();
@@ -276,10 +327,12 @@ impl Pusher {
 /// client's requests.
 pub fn start(shared: &Shared) {
     let (tx, rx) = mpsc::unbounded_channel();
+    let replay_store = shared.borrow().home.join("push-seen.json");
     shared.borrow_mut().push.tx = Some(tx);
     let (s1, s2, s3, s4, s5) = (shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone());
     tokio::task::spawn_local(async move {
-        gateway::computer_loop(
+        gateway::computer_loop_persisted(
+            Some(replay_store),
             move || {
                 let host = s1.borrow();
                 let f = &host.push.file;
@@ -327,8 +380,11 @@ fn take(shared: &Shared, token: &str, act: Act) {
             host.push.file.devices.retain(|w| w.pairing != token);
             return;
         }
-        Act::Activity { live } => {
-            shared.borrow_mut().push.reported(token, live);
+        Act::Activity { live, device } => {
+            shared
+                .borrow_mut()
+                .push
+                .reported(token, device.as_deref(), live);
             return;
         }
     };
@@ -367,7 +423,7 @@ pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: Str
         })
         .unwrap_or_default()
         .to_owned();
-    let worker = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
+    let worker = is_supervised_worker(record);
     Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule, worker })
 }
 
@@ -387,7 +443,7 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
             if !record["archivedAt"].is_null() {
                 return None;
             }
-            let has_parent = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
+            let has_parent = is_supervised_worker(record);
             let asked = record["pendingPermissions"].as_array().and_then(|a| a.first());
             let attention = record["requiresAttention"] == true;
 
@@ -469,7 +525,7 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
 /// Where an agent works, as the sidebar names it: its project's own record
 /// (a workspace keeps a copy of the names it was made with, which a rename
 /// leaves behind), and a worktree's branch.
-fn place(state: &crate::state::State, workspace: &Value) -> String {
+pub(crate) fn place(state: &crate::state::State, workspace: &Value) -> String {
     let named = |v: &Value| v["projectDisplayName"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     let project = workspace["projectId"]
         .as_str()
@@ -521,8 +577,7 @@ pub fn quiet(record: &Value, kind: Kind) -> bool {
     if scheduled && kind == Kind::Finished {
         return true;
     }
-    let has_parent = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
-    if has_parent {
+    if is_supervised_worker(record) {
         let non_notifying = record.pointer("/lineage/notifyParent").and_then(Value::as_bool) == Some(false);
         return !non_notifying;
     }
@@ -803,7 +858,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
 
         // The phone says which it is (woken by the start).
-        p.reported("pair", "ab12".into());
+        p.reported("pair", None, "ab12".into());
         assert!(std::fs::read_to_string(home.join(LIVES)).unwrap().contains("ab12"));
         p.live(&state);
         let update = rx.try_recv().unwrap();

@@ -46,6 +46,12 @@ pub(super) fn is_notifying_worker_busy(
     }
     if matches!(agent["status"].as_str(), Some("running" | "initializing"))
         || agent.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+        || (agent
+            .pointer("/lineage/deferredParentNotification")
+            .and_then(Value::as_bool)
+            == Some(true)
+            && agent["status"] != "error"
+            && !is_collaboration_stopped(state, worker_id))
     {
         return true;
     }
@@ -91,26 +97,170 @@ pub(crate) fn has_active_notifying_subtree(state: &State, agent_id: &str) -> boo
     has_active_notifying_subtree_inner(state, agent_id, &mut visited)
 }
 
-/// Number of active supervised child workers under `parent_id` that are
-/// configured to automatically wake `parent_id` — including direct notifying
-/// children that are running, initializing, settling, or waiting on their own
-/// active notifying descendants to synthesize.
-pub(crate) fn active_notifying_workers(state: &State, parent_id: &str) -> usize {
-    state
-        .agents
-        .iter()
-        .filter(|(child_id, a)| {
-            a["archivedAt"].is_null()
-                && a.pointer("/lineage/parentAgentId").and_then(Value::as_str) == Some(parent_id)
-                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
-                && is_notifying_worker(a)
-                && {
-                    let mut visited = std::collections::HashSet::new();
-                    visited.insert(parent_id.to_owned());
-                    is_notifying_worker_busy(state, child_id, &mut visited)
+/// Precomputed parent -> supervised-children adjacency index over `State::agents`,
+/// turning batch `enrich_agent` / `active_notifying_workers` / `tree_stats` from
+/// O(A^2) into O(A).
+pub(crate) struct AgentIndex<'a> {
+    by_parent: std::collections::HashMap<&'a str, Vec<&'a str>>,
+    by_lineage_parent: std::collections::HashMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> AgentIndex<'a> {
+    pub(crate) fn build(state: &'a State) -> Self {
+        let mut by_parent: std::collections::HashMap<&'a str, Vec<&'a str>> =
+            std::collections::HashMap::new();
+        let mut by_lineage_parent: std::collections::HashMap<&'a str, Vec<&'a str>> =
+            std::collections::HashMap::new();
+        for (id, agent) in &state.agents {
+            if agent.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted") {
+                continue;
+            }
+            if let Some(pid) = agent["parentAgentId"].as_str().or_else(|| {
+                agent
+                    .pointer("/lineage/parentAgentId")
+                    .and_then(Value::as_str)
+            }) {
+                by_parent.entry(pid).or_default().push(id.as_str());
+            }
+            if agent["archivedAt"].is_null()
+                && let Some(lpid) = agent
+                    .pointer("/lineage/parentAgentId")
+                    .and_then(Value::as_str)
+            {
+                by_lineage_parent.entry(lpid).or_default().push(id.as_str());
+            }
+        }
+        Self {
+            by_parent,
+            by_lineage_parent,
+        }
+    }
+
+    fn is_notifying_worker_busy_indexed(
+        &self,
+        state: &State,
+        worker_id: &str,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> bool {
+        let Some(worker) = state.agents.get(worker_id) else {
+            return false;
+        };
+        if matches!(worker["status"].as_str(), Some("running" | "initializing"))
+            || worker
+                .pointer("/lineage/settling")
+                .and_then(Value::as_bool)
+                == Some(true)
+            || (worker
+                .pointer("/lineage/deferredParentNotification")
+                .and_then(Value::as_bool)
+                == Some(true)
+                && worker["status"] != "error"
+                && !is_collaboration_stopped(state, worker_id))
+        {
+            return true;
+        }
+        self.has_active_notifying_subtree_indexed(state, worker_id, visited)
+    }
+
+    fn has_active_notifying_subtree_indexed(
+        &self,
+        state: &State,
+        agent_id: &str,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> bool {
+        if !visited.insert(agent_id.to_owned()) {
+            return false;
+        }
+        let Some(agent) = state.agents.get(agent_id) else {
+            return false;
+        };
+        if !agent["archivedAt"].is_null()
+            || is_collaboration_stopped(state, agent_id)
+            || agent["status"] == "error"
+            || agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= MAX_CONSECUTIVE_FAILURES
+        {
+            return false;
+        }
+        if state.inbox.get(agent_id).is_some_and(|q| !q.is_empty()) {
+            return true;
+        }
+        if let Some(children) = self.by_lineage_parent.get(agent_id) {
+            for &child_id in children {
+                if let Some(child) = state.agents.get(child_id)
+                    && is_notifying_worker(child)
+                    && self.is_notifying_worker_busy_indexed(state, child_id, visited)
+                {
+                    return true;
                 }
-        })
-        .count()
+            }
+        }
+        false
+    }
+
+    pub(crate) fn active_notifying_workers(&self, state: &State, parent_id: &str) -> usize {
+        let Some(children) = self.by_lineage_parent.get(parent_id) else {
+            return 0;
+        };
+        children
+            .iter()
+            .filter(|&&child_id| {
+                state.agents.get(child_id).is_some_and(|a| {
+                    is_notifying_worker(a) && {
+                        let mut visited = std::collections::HashSet::new();
+                        visited.insert(parent_id.to_owned());
+                        self.is_notifying_worker_busy_indexed(state, child_id, &mut visited)
+                    }
+                })
+            })
+            .count()
+    }
+
+    pub(crate) fn workers_under(&self, agent_id: &str) -> Vec<&'a str> {
+        let Some(direct) = self.by_parent.get(agent_id) else {
+            return Vec::new();
+        };
+        let mut found: Vec<&'a str> = Vec::with_capacity(direct.len());
+        let mut seen: std::collections::HashSet<&'a str> = std::collections::HashSet::new();
+        for &cid in direct {
+            if cid != agent_id && seen.insert(cid) {
+                found.push(cid);
+            }
+        }
+        let mut at = 0;
+        while at < found.len() {
+            let parent = found[at];
+            if let Some(kids) = self.by_parent.get(parent) {
+                for &cid in kids {
+                    if cid != agent_id && seen.insert(cid) {
+                        found.push(cid);
+                    }
+                }
+            }
+            at += 1;
+        }
+        found
+    }
+
+    pub(crate) fn tree_stats(&self, state: &State, agent_id: &str) -> Option<Value> {
+        let descendant_ids = self.workers_under(agent_id);
+        if descendant_ids.is_empty() {
+            return None;
+        }
+        let descendants: Vec<&Value> = descendant_ids
+            .into_iter()
+            .filter_map(|id| state.agents.get(id))
+            .filter(|a| {
+                a["archivedAt"].is_null()
+                    && a.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff")
+            })
+            .collect();
+        compute_tree_stats(state.agents.get(agent_id), descendants)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn tree_stats(state: &State, agent_id: &str) -> Option<Value> {
+    AgentIndex::build(state).tree_stats(state, agent_id)
 }
 
 /// Counts non-archived, non-handoff workers under `root_id`, scoped to
@@ -296,10 +446,11 @@ pub(crate) fn teardown_automation_children(
     canceled
 }
 
-/// True if `agent_id` or any ancestor up to root has `collaborationStopped == true`.
+/// True if `agent_id` or any ancestor up to root has `collaborationStopped == true` (cycle-safe, unbounded).
 pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
     let mut cur = agent_id;
-    for _ in 0..=MAX_DEPTH + 2 {
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(cur) {
         let Some(agent) = state.agents.get(cur) else {
             break;
         };
@@ -309,7 +460,8 @@ pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
         let Some(parent) = agent
             .pointer("/lineage/parentAgentId")
             .and_then(Value::as_str)
-            .filter(|p| !p.is_empty())
+            .or_else(|| agent["parentAgentId"].as_str())
+            .filter(|p| !p.is_empty() && *p != cur)
         else {
             break;
         };
@@ -466,26 +618,50 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
 pub(crate) fn reconcile_inboxes(shared: &Shared) {
     crate::schedule::enforce_run_timeouts(shared);
     enforce_worker_timeouts(shared);
-    let due_parents: Vec<String> = {
+    let (deferred_workers, due_parents): (Vec<String>, Vec<String>) = {
         let mut host = shared.borrow_mut();
         host.keepalive_waiting_parents();
-        if host.state.inbox.is_empty() {
-            return;
-        }
-        let now = Instant::now();
-        host.state
-            .inbox
+        // Always check idle workers with a persisted `deferredParentNotification` marker
+        // even when `state.inbox` is empty (e.g., after a service restart mid-settling).
+        let deferred: Vec<String> = host
+            .state
+            .agents
             .iter()
-            .filter(|(parent_id, items)| {
-                !items.is_empty()
-                    && host
-                        .inbox_retry
-                        .get(*parent_id)
-                        .is_none_or(|(_, next_at)| now >= *next_at)
+            .filter(|(id, a)| {
+                a["archivedAt"].is_null()
+                    && a["status"] == "idle"
+                    && is_notifying_worker(a)
+                    && a.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                    && a.pointer("/lineage/deferredParentNotification")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                    && !is_collaboration_stopped(&host.state, id)
+                    && !has_active_notifying_subtree(&host.state, id)
             })
-            .map(|(parent_id, _)| parent_id.clone())
-            .collect()
+            .map(|(id, _)| id.clone())
+            .collect();
+        let now = Instant::now();
+        let parents: Vec<String> = if host.state.inbox.is_empty() {
+            Vec::new()
+        } else {
+            host.state
+                .inbox
+                .iter()
+                .filter(|(parent_id, items)| {
+                    !items.is_empty()
+                        && host
+                            .inbox_retry
+                            .get(*parent_id)
+                            .is_none_or(|(_, next_at)| now >= *next_at)
+                })
+                .map(|(parent_id, _)| parent_id.clone())
+                .collect()
+        };
+        (deferred, parents)
     };
+    for worker_id in deferred_workers {
+        maybe_release_deferred_parent_notification(shared, &worker_id);
+    }
     for parent_id in due_parents {
         maybe_flush_inbox(shared, &parent_id);
     }
@@ -657,40 +833,14 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) -> Vec<String> 
 /// only with it, they go with it. One promoted, or handed off to, is a
 /// conversation of its own, and so is what it started.
 pub(crate) fn workers_under(state: &State, agent_id: &str) -> Vec<String> {
-    let mut found = vec![agent_id.to_owned()];
-    let mut at = 0;
-    while at < found.len() {
-        let parent = found[at].clone();
-        for (id, agent) in &state.agents {
-            if agent["parentAgentId"].as_str().or_else(|| {
-                agent
-                    .pointer("/lineage/parentAgentId")
-                    .and_then(Value::as_str)
-            }) == Some(parent.as_str())
-                && agent.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
-                && !found.contains(id)
-            {
-                found.push(id.clone());
-            }
-        }
-        at += 1;
-    }
-    found.split_off(1)
+    AgentIndex::build(state)
+        .workers_under(agent_id)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 
-/// Rolled-up orchestration tree stats (`totalWorkers`, `activeWorkers`,
-/// `totalCostUsd`, `totalDurationMs`) across `agent_id` and all of its
-/// non-archived supervised descendants. Returns `None` when `agent_id` has no
-/// supervised workers so ordinary single-agent conversations carry zero extra fields.
-pub(crate) fn tree_stats(state: &State, agent_id: &str) -> Option<Value> {
-    let descendants: Vec<&Value> = workers_under(state, agent_id)
-        .into_iter()
-        .filter_map(|id| state.agents.get(&id))
-        .filter(|a| {
-            a["archivedAt"].is_null()
-                && a.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff")
-        })
-        .collect();
+fn compute_tree_stats(root: Option<&Value>, descendants: Vec<&Value>) -> Option<Value> {
     if descendants.is_empty() {
         return None;
     }
@@ -708,7 +858,7 @@ pub(crate) fn tree_stats(state: &State, agent_id: &str) -> Option<Value> {
     let mut has_cost = false;
     let mut total_duration_ms = 0u64;
 
-    let all_nodes = state.agents.get(agent_id).into_iter().chain(descendants);
+    let all_nodes = root.into_iter().chain(descendants);
     for node in all_nodes {
         if let Some(cost) = node
             .pointer("/lastUsage/totalCostUsd")
@@ -767,6 +917,17 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             .and_then(Value::as_str)
             .map(str::to_owned);
         let notify_parent = is_notifying_worker(agent) && !defer_to_own_subtree;
+        let mut persisted_defer = false;
+        if defer_to_own_subtree && is_notifying_worker(agent) {
+            if let Some(lineage) = agent["lineage"].as_object_mut() {
+                lineage.insert("deferredParentNotification".into(), json!(true));
+                lineage.insert(
+                    "deferredReply".into(),
+                    json!(truncate_chars(reply.unwrap_or_default().trim(), 6000)),
+                );
+                persisted_defer = true;
+            }
+        }
         let canceled_by_parent = agent
             .pointer("/lineage/canceledByParent")
             .and_then(Value::as_bool)
@@ -837,7 +998,7 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             "reply": truncate_chars(reply.unwrap_or_default().trim(), 6000),
             "at": now(),
         });
-        if interruption.is_some() {
+        if interruption.is_some() || persisted_defer {
             let _ = host.persist();
             host.update_agent(agent_id);
         }
@@ -985,12 +1146,28 @@ pub(super) fn finish_worker_delivery(
         let canceled = delivery["status"] == "canceled";
         let (tripped, parent_stopped, canceled_children, nested_escalation) = {
             let mut host = shared.borrow_mut();
+            // Clear any deferred parent-notification marker atomically in the same persisted
+            // transaction that enqueues the parent delivery (or confirms parent is gone), so a
+            // service restart mid-settling scan can never lose the deferred completion.
+            let cleared_deferred = host
+                .state
+                .agents
+                .get_mut(agent_id)
+                .and_then(|a| a["lineage"].as_object_mut())
+                .is_some_and(|lineage| {
+                    let a = lineage.remove("deferredParentNotification").is_some();
+                    let b = lineage.remove("deferredReply").is_some();
+                    a || b
+                });
             let exists = host
                 .state
                 .agents
                 .get(&parent_id)
                 .is_some_and(|p| p["archivedAt"].is_null());
             if !exists {
+                if cleared_deferred {
+                    let _ = host.persist();
+                }
                 return;
             }
             let root = root_of(&host.state, &parent_id);
@@ -1149,17 +1326,58 @@ pub(super) fn finish_worker_delivery(
             maybe_flush_inbox(shared, &parent_id);
         }
     } else if let Some(parent_id) = parent_id {
-        // Non-notifying worker (e.g. review or side chat) settled: refresh parent/root `orchStats`.
-        let mut host = shared.borrow_mut();
-        let root = root_of(&host.state, &parent_id);
-        host.update_agent(&parent_id);
-        if root != parent_id {
-            host.update_agent(&root);
+        // Non-notifying worker (or notifying worker that deferred to its own subtree):
+        // refresh parent/root `orchStats` without clearing a freshly-persisted defer marker.
+        {
+            let mut host = shared.borrow_mut();
+            let root = root_of(&host.state, &parent_id);
+            host.update_agent(&parent_id);
+            if root != parent_id {
+                host.update_agent(&root);
+            }
         }
+        maybe_release_deferred_parent_notification(shared, &parent_id);
     }
 
     // If `agent_id` itself is a parent that just finished its turn, drain its queued inbox.
     maybe_flush_inbox(shared, agent_id);
+}
+
+/// If `agent_id` is an idle notifying worker that previously deferred notifying its own parent
+/// while waiting on its subtree, and its entire notifying subtree + inbox are now empty (e.g.,
+/// its last child was canceled by parent, promoted, or archived), release the deferred completion
+/// upward so its parent never stalls indefinitely.
+pub(crate) fn maybe_release_deferred_parent_notification(shared: &Shared, agent_id: &str) {
+    let deferred_reply: Option<String> = {
+        let host = shared.borrow();
+        let should_release = host.state.agents.get(agent_id).is_some_and(|a| {
+            a["archivedAt"].is_null()
+                && a["status"] == "idle"
+                && is_notifying_worker(a)
+                && a.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                && a.pointer("/lineage/deferredParentNotification")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+        }) && !is_collaboration_stopped(&host.state, agent_id)
+            && !has_active_notifying_subtree(&host.state, agent_id);
+        if !should_release {
+            return;
+        }
+        // Keep `deferredParentNotification` / `deferredReply` persisted on disk until
+        // `finish_worker_delivery` durably enqueues the delivery into `state.inbox[parent_id]`.
+        host.state
+            .agents
+            .get(agent_id)
+            .and_then(|a| a.pointer("/lineage/deferredReply"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    on_finished(
+        shared,
+        agent_id,
+        &Outcome::Completed,
+        deferred_reply.as_deref(),
+    );
 }
 
 /// Lifecycle hook called when a permission request is resolved on `agent_id`.
@@ -1210,9 +1428,13 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             return;
         }
         let Some(queued) = host.state.inbox.get(parent_id) else {
+            drop(host);
+            maybe_release_deferred_parent_notification(shared, parent_id);
             return;
         };
         if queued.is_empty() {
+            drop(host);
+            maybe_release_deferred_parent_notification(shared, parent_id);
             return;
         }
 

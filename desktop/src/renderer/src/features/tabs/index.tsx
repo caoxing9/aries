@@ -70,8 +70,3 @@ export function useWorkspacePane(workspace: Workspace | undefined): ReactNode | 
     </Suspense>
   )
 }
-
-/** Whether a file or diff shows (the header then names the workspace, not the conversation). */
-export function usePaneShown(workspace: Workspace | undefined): boolean {
-  return usePanes((s) => !!workspace && !!s.shown[workspace.directory])
-}

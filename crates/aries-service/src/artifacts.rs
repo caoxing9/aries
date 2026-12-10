@@ -192,6 +192,22 @@ fn dimensions(path: &Path) -> Option<(u32, u32)> {
     None
 }
 
+/// Whether `real` should be excluded as a tool cache or system scratch file,
+/// given the canonicalized workspace `root` (when available).
+pub(crate) fn is_skipped(real: &Path, root: Option<&Path>) -> bool {
+    let shown = real.display().to_string();
+    // Inside the conversation's own folder only its tools' folders are
+    // left out (a project kept under /tmp is still a project).
+    // Use `Path::strip_prefix` so sibling directories sharing a string prefix
+    // (e.g. `/tmp/app-other` vs `/tmp/app`) are never misclassified as inside.
+    let (inside, judged) = match root.and_then(|r| real.strip_prefix(r).ok()) {
+        Some(rel) => (true, format!("/{}", rel.display())),
+        None => (false, shown.clone()),
+    };
+    SKIPPED.iter().any(|skip| judged.contains(skip))
+        || (!inside && SCRATCH.iter().any(|scratch| shown.starts_with(scratch)))
+}
+
 /// The files of `found` on this computer now, once each (the surer way it
 /// was found kept), newest first, each said as a list shows it. A named
 /// one only if it changed since the conversation began (`since`, Unix
@@ -213,27 +229,16 @@ pub fn existing(
             *kept = source;
         }
     }
-    let root = fs::canonicalize(cwd)
-        .ok()
-        .map(|root| root.display().to_string());
+    let root = fs::canonicalize(cwd).ok();
     let mut out = Vec::new();
     for (path, source) in best {
         let Ok(real) = fs::canonicalize(&path) else {
             continue;
         };
-        let shown = real.display().to_string();
-        // Inside the conversation's own folder only its tools' folders are
-        // left out (a project kept under /tmp is still a project).
-        let judged = match root.as_deref().and_then(|root| shown.strip_prefix(root)) {
-            Some(inside) => inside,
-            None => shown.as_str(),
-        };
-        let inside = judged.len() < shown.len();
-        if SKIPPED.iter().any(|skip| judged.contains(skip))
-            || !inside && SCRATCH.iter().any(|scratch| shown.starts_with(scratch))
-        {
+        if is_skipped(&real, root.as_deref()) {
             continue;
         }
+        let shown = real.display().to_string();
         let Ok(meta) = fs::metadata(&real) else {
             continue;
         };

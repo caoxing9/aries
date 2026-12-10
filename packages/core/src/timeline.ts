@@ -318,6 +318,83 @@ export function cutBefore(items: Item[], messageId: string): Item[] {
   return at < 0 ? items : items.slice(0, at)
 }
 
+function applyLiveInPlace(out: Item[], incoming: Item): boolean {
+  const last = out[out.length - 1]
+  switch (incoming.kind) {
+    case 'assistant':
+      if (last?.kind === 'assistant') {
+        out[out.length - 1] = { ...last, text: last.text + incoming.text, at: incoming.at ?? last.at }
+        return true
+      }
+      if (incoming.text.trim()) {
+        out.push(incoming)
+        return true
+      }
+      return false
+    case 'reasoning':
+      if (last?.kind === 'reasoning') out[out.length - 1] = { ...last, text: last.text + incoming.text }
+      else out.push(incoming)
+      return true
+    case 'tool': {
+      if (!incoming.callId) break
+      for (let i = out.length - 1; i >= 0; i--) {
+        const row = out[i]
+        if (row.kind === 'tool' && row.callId === incoming.callId) {
+          out[i] = incoming
+          return true
+        }
+      }
+      out.push(incoming)
+      return true
+    }
+    case 'user': {
+      const start = Math.max(0, out.length - 4)
+      for (let i = start; i < out.length; i++) {
+        const row = out[i]
+        if (
+          row.kind === 'user' &&
+          ((incoming.messageId !== undefined && row.messageId === incoming.messageId) ||
+            (row.messageId === undefined && incoming.messageId === undefined && row.text === incoming.text))
+        ) {
+          return false
+        }
+      }
+      out.push(incoming)
+      return true
+    }
+    case 'todo': {
+      for (let i = out.length - 1; i >= 0; i--) {
+        const row = out[i]
+        if (row.kind === 'user') break
+        if (row.kind === 'todo') {
+          out[i] = incoming
+          return true
+        }
+      }
+      out.push(incoming)
+      return true
+    }
+    case 'retry':
+      if (last?.kind === 'retry') out[out.length - 1] = incoming
+      else out.push(incoming)
+      return true
+    case 'notice': {
+      if (incoming.message !== COMPACTING && incoming.message !== COMPACTED) break
+      for (let i = out.length - 1; i >= 0; i--) {
+        const row = out[i]
+        if (row.kind === 'notice' && row.message === COMPACTING) {
+          if (incoming.message === COMPACTED) out[i] = incoming
+          return true
+        }
+      }
+      out.push(incoming)
+      return true
+    }
+  }
+  out.push(incoming)
+  return true
+}
+
 /**
  * Joins a live item onto the rows, as the service's own client does:
  * assistant and reasoning text come as deltas appended to the row being
@@ -327,81 +404,23 @@ export function cutBefore(items: Item[], messageId: string): Item[] {
  */
 export function applyLive(items: Item[], incoming: Item): Item[] {
   const last = items[items.length - 1]
-  const out = items.slice()
-  switch (incoming.kind) {
-    case 'assistant':
-      if (last?.kind === 'assistant') {
-        out[out.length - 1] = { ...last, text: last.text + incoming.text, at: incoming.at ?? last.at }
-      } else if (incoming.text.trim()) {
-        out.push(incoming)
-      } else {
+  // Fast no-op checks before allocating a shallow copy.
+  if (incoming.kind === 'assistant' && last?.kind !== 'assistant' && !incoming.text.trim()) return items
+  if (incoming.kind === 'user') {
+    const start = Math.max(0, items.length - 4)
+    for (let i = start; i < items.length; i++) {
+      const row = items[i]
+      if (
+        row.kind === 'user' &&
+        ((incoming.messageId !== undefined && row.messageId === incoming.messageId) ||
+          (row.messageId === undefined && incoming.messageId === undefined && row.text === incoming.text))
+      ) {
         return items
       }
-      return out
-    case 'reasoning':
-      if (last?.kind === 'reasoning') out[out.length - 1] = { ...last, text: last.text + incoming.text }
-      else out.push(incoming)
-      return out
-    case 'tool': {
-      if (!incoming.callId) break
-      for (let i = out.length - 1; i >= 0; i--) {
-        const row = out[i]
-        if (row.kind === 'tool' && row.callId === incoming.callId) {
-          out[i] = incoming
-          return out
-        }
-      }
-      out.push(incoming)
-      return out
-    }
-    case 'user': {
-      const duplicate = out
-        .slice(-4)
-        .some(
-          (row) =>
-            row.kind === 'user' &&
-            ((incoming.messageId !== undefined && row.messageId === incoming.messageId) ||
-              (row.messageId === undefined && row.text === incoming.text)),
-        )
-      if (duplicate) return items
-      out.push(incoming)
-      return out
-    }
-    case 'todo': {
-      for (let i = out.length - 1; i >= 0; i--) {
-        const row = out[i]
-        if (row.kind === 'user') break
-        if (row.kind === 'todo') {
-          out[i] = incoming
-          return out
-        }
-      }
-      out.push(incoming)
-      return out
-    }
-    case 'retry':
-      if (last?.kind === 'retry') out.pop()
-      out.push(incoming)
-      return out
-    case 'notice': {
-      if (incoming.message !== COMPACTING && incoming.message !== COMPACTED) break
-      let underWay = -1
-      for (let i = out.length - 1; i >= 0; i--) {
-        const row = out[i]
-        if (row.kind === 'notice' && row.message === COMPACTING) {
-          underWay = i
-          break
-        }
-      }
-      if (underWay >= 0) {
-        if (incoming.message === COMPACTED) out[underWay] = incoming
-        return out
-      }
-      out.push(incoming)
-      return out
     }
   }
-  out.push(incoming)
+  const out = items.slice()
+  applyLiveInPlace(out, incoming)
   return out
 }
 
@@ -421,14 +440,33 @@ export function joinLive(
 
 /** A page of the service's rows, each compaction, retry run and turn's task list as its one row. */
 export function settled(rows: Item[]): Item[] {
-  let items: Item[] = []
+  const items: Item[] = []
+  let turnTodoIdx = -1
+  let compactingIdx = -1
   for (const row of rows) {
-    if (
-      (row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) ||
-      row.kind === 'todo' ||
-      row.kind === 'retry'
-    ) {
-      items = applyLive(items, row)
+    if (row.kind === 'user') {
+      turnTodoIdx = -1
+      items.push(row)
+    } else if (row.kind === 'todo') {
+      if (turnTodoIdx >= 0) items[turnTodoIdx] = row
+      else {
+        turnTodoIdx = items.length
+        items.push(row)
+      }
+    } else if (row.kind === 'retry') {
+      const last = items[items.length - 1]
+      if (last?.kind === 'retry') items[items.length - 1] = row
+      else items.push(row)
+    } else if (row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) {
+      if (compactingIdx >= 0) {
+        if (row.message === COMPACTED) {
+          items[compactingIdx] = row
+          compactingIdx = -1
+        }
+      } else {
+        if (row.message === COMPACTING) compactingIdx = items.length
+        items.push(row)
+      }
     } else {
       items.push(row)
     }

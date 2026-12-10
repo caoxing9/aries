@@ -1007,14 +1007,17 @@ pub fn handle_in(
         "mcp/remove" => {
             let seen = Seen::read(user, providers)?;
             let only = agents_in(request, "agents");
-            for name in strings(&request["names"]) {
-                for (file, servers) in seen.files.iter().zip(&seen.servers) {
-                    if !servers.contains_key(&name)
-                        || (!only.is_empty() && !only.contains(&file.agent))
-                    {
+            let names = strings(&request["names"]);
+            for (file, servers) in seen.files.iter().zip(&seen.servers) {
+                if !only.is_empty() && !only.contains(&file.agent) {
+                    continue;
+                }
+                let mut takes: Vec<Change<'_>> = Vec::new();
+                for name in &names {
+                    if !servers.contains_key(name) {
                         continue;
                     }
-                    if seen.magpies(file, &name) {
+                    if seen.magpies(file, name) {
                         outcome.fail(
                             file.agent,
                             format!(
@@ -1024,8 +1027,11 @@ pub fn handle_in(
                         );
                         continue;
                     }
-                    match change(file, &[Change::Take(&name)], &aside) {
-                        Ok(()) => outcome.done += 1,
+                    takes.push(Change::Take(name));
+                }
+                if !takes.is_empty() {
+                    match change(file, &takes, &aside) {
+                        Ok(()) => outcome.done += takes.len(),
                         Err(e) => outcome.fail(file.agent, e),
                     }
                 }

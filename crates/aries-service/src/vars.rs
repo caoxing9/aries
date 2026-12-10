@@ -80,6 +80,9 @@ thread_local! {
     static CACHE: RefCell<HashMap<String, (String, u64)>> = RefCell::new(HashMap::new());
     /// Whether what the Keychain keeps was brought into `CACHE`.
     static LOADED: Cell<bool> = const { Cell::new(false) };
+    /// Monotonic generation bumped on every cache invalidation (`forget` / `forget_all`)
+    /// so an in-flight `read_all` can never write stale values back after an account change.
+    static CACHE_GEN: Cell<u64> = const { Cell::new(0) };
     /// Why a reference could not be read, and when, by account and
     /// reference: not asked again until [`RETRY_AFTER`] has passed.
     static FAILED: RefCell<HashMap<String, (String, Instant)>> = RefCell::new(HashMap::new());
@@ -113,7 +116,7 @@ fn is_token(token: &str) -> bool {
         && !token.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-fn read_store(home: &Path) -> io::Result<Value> {
+pub(crate) fn read_store(home: &Path) -> io::Result<Value> {
     match fs::read(home.join(FILE)) {
         Ok(bytes) => {
             let mut store: Value = serde_json::from_slice(&bytes)?;
@@ -202,7 +205,7 @@ pub fn refused(name: &str) -> Option<&'static str> {
 
 /// The variables as a client is shown them: a secret's value never, a
 /// 1Password reference always (it is where the value is, not the value).
-fn shown(store: &Value) -> Value {
+pub(crate) fn shown(store: &Value) -> Value {
     let vars: Vec<Value> = store["vars"]
         .as_array()
         .into_iter()
@@ -239,8 +242,13 @@ fn cache_key(account: Option<&str>, reference: &str) -> String {
     format!("{}\n{reference}", account.unwrap_or_default())
 }
 
+fn bump_cache_gen() {
+    CACHE_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
 fn forget(account: Option<&str>, value: &str) {
     if is_reference(value) {
+        bump_cache_gen();
         let key = cache_key(account, value);
         CACHE.with(|cache| cache.borrow_mut().remove(&key));
         FAILED.with(|failed| failed.borrow_mut().remove(&key));
@@ -248,10 +256,14 @@ fn forget(account: Option<&str>, value: &str) {
 }
 
 /// Everything read from 1Password, and every failure, forgotten: the
-/// account they are read from changed.
-fn forget_all() {
+/// account they are read from changed. Also clears the Keychain and marks
+/// `LOADED = true` so a post-restart `load_kept` never resurrects stale secrets.
+pub(crate) fn forget_all() {
+    bump_cache_gen();
+    LOADED.with(|loaded| loaded.set(true));
     CACHE.with(|cache| cache.borrow_mut().clear());
     FAILED.with(|failed| failed.borrow_mut().clear());
+    keychain::clear(keychain::VALUES);
 }
 
 /// The choice of how long values are kept: one of [`KEEPS`].
@@ -472,7 +484,7 @@ fn account_of(store: &Value) -> Option<String> {
 /// it is while its name or kind changes). `previous` renames. `account`
 /// is the 1Password account a reference is in; left out with the value,
 /// it stays as it was.
-fn set(home: &Path, request: &Value) -> Result<(), String> {
+pub(crate) fn set(home: &Path, request: &Value) -> Result<(), String> {
     let name = request["name"].as_str().map(str::trim).unwrap_or_default();
     if let Some(why) = refused(name) {
         return Err(format!("{name}: {why}"));
@@ -484,7 +496,14 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     let before = store["vars"]
         .as_array()
         .and_then(|vars| vars.iter().find(|var| var["name"] == previous))
-        .map(|var| (account_for(&store, var), var["account"].clone()));
+        .map(|var| {
+            (
+                account_for(&store, var),
+                reading_account(&store, var),
+                var["account"].clone(),
+                var["secret"] == true,
+            )
+        });
     let vars = store["vars"].as_array_mut().expect("an array");
     if previous != name && vars.iter().any(|var| var["name"] == name) {
         return Err(format!("{name} is already set"));
@@ -495,6 +514,16 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
         (None, Some(at)) => vars[at]["value"].as_str().unwrap_or_default().to_owned(),
         (None, None) => return Err(format!("{name} needs a value")),
     };
+    let next_secret = request["secret"] == true;
+    // Confidentiality invariant: flipping an existing non-reference secret to plain
+    // without supplying a new value would expose the stored secret in the next `env/list`.
+    if request["value"].as_str().is_none()
+        && before.as_ref().is_some_and(|(_, _, _, was_secret)| *was_secret)
+        && !next_secret
+        && !is_reference(&value)
+    {
+        return Err("Provide a new value to make a secret visible".into());
+    }
     if value.contains('\0') {
         return Err("A value cannot hold a NUL character".into());
     }
@@ -504,7 +533,7 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     if value.starts_with(ENVIRONMENT_SCHEME) && !is_reference(&value) {
         return Err("Not a secret of a 1Password Environment".into());
     }
-    let mut entry = json!({"name":name,"value":value,"secret":request["secret"] == true});
+    let mut entry = json!({"name":name,"value":value,"secret":next_secret});
     // An Environment's secret: the Environment's name, to show it by.
     if environment_reference(&value).is_some() {
         let given = request["environment"]
@@ -520,7 +549,7 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     let account = if request.get("account").is_none() && request["value"].is_null() {
         before
             .as_ref()
-            .map(|(_, own)| own.clone())
+            .map(|(_, _, own, _)| own.clone())
             .unwrap_or_default()
     } else {
         json!(given_account)
@@ -530,10 +559,15 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     }
     match at {
         Some(at) => {
-            forget(
-                before.and_then(|(read_from, _)| read_from).as_deref(),
-                vars[at]["value"].as_str().unwrap_or_default(),
-            );
+            // Load Keychain cache BEFORE forgetting so post-restart edits never resurrect old values.
+            load_kept(keep);
+            let old_val = vars[at]["value"].as_str().unwrap_or_default().to_owned();
+            if let Some((acct, read_acct, _, _)) = before {
+                forget(acct.as_deref(), &old_val);
+                if read_acct != acct {
+                    forget(read_acct.as_deref(), &old_val);
+                }
+            }
             vars[at] = entry;
             save_kept(keep);
         }
@@ -542,19 +576,23 @@ fn set(home: &Path, request: &Value) -> Result<(), String> {
     write_store(home, &store).map_err(|error| error.to_string())
 }
 
-fn remove(home: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn remove(home: &Path, name: &str) -> Result<(), String> {
     let mut store = read_store(home).map_err(|error| error.to_string())?;
     let keep = keep_of(&store);
-    let read_from = store["vars"]
+    let accounts = store["vars"]
         .as_array()
         .and_then(|vars| vars.iter().find(|var| var["name"] == name))
-        .map(|var| account_for(&store, var));
+        .map(|var| (account_for(&store, var), reading_account(&store, var)));
     let vars = store["vars"].as_array_mut().expect("an array");
     if let Some(at) = vars.iter().position(|var| var["name"] == name) {
-        forget(
-            read_from.flatten().as_deref(),
-            vars[at]["value"].as_str().unwrap_or_default(),
-        );
+        load_kept(keep);
+        let old_val = vars[at]["value"].as_str().unwrap_or_default().to_owned();
+        if let Some((acct, read_acct)) = accounts {
+            forget(acct.as_deref(), &old_val);
+            if read_acct != acct {
+                forget(read_acct.as_deref(), &old_val);
+            }
+        }
         vars.remove(at);
         save_kept(keep);
     }
@@ -1043,6 +1081,7 @@ async fn resolve_each(
             accounts.push(account);
         }
     }
+    let batch_gen = CACHE_GEN.with(Cell::get);
     let (mut values, mut failed) = (Vec::new(), Vec::new());
     for account in accounts {
         let these: Vars = references
@@ -1050,19 +1089,33 @@ async fn resolve_each(
             .filter(|(_, _, of)| of == account)
             .map(|(name, reference, _)| (name.clone(), reference.clone()))
             .collect();
-        let (read, not) = resolve_with(program, &these, account.as_deref(), fresh, keep).await;
+        let (read, not) =
+            resolve_with_gen(program, &these, account.as_deref(), fresh, keep, batch_gen).await;
         values.extend(read);
         failed.extend(not);
     }
     (values, failed)
 }
 
+#[cfg(test)]
 async fn resolve_with(
     program: &Path,
     references: &[(String, String)],
     account: Option<&str>,
     fresh: bool,
     keep: Option<u64>,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let gen_before = CACHE_GEN.with(Cell::get);
+    resolve_with_gen(program, references, account, fresh, keep, gen_before).await
+}
+
+async fn resolve_with_gen(
+    program: &Path,
+    references: &[(String, String)],
+    account: Option<&str>,
+    fresh: bool,
+    keep: Option<u64>,
+    batch_gen: u64,
 ) -> (Vec<(String, String)>, Vec<(String, String)>) {
     load_kept(keep);
     // Read within how long the user keeps values; older, read again.
@@ -1097,25 +1150,44 @@ async fn resolve_with(
     }
     let asked = !wanted.is_empty();
     if asked {
-        for (reference, read) in wanted.iter().zip(read_all(program, account, &wanted).await) {
-            let key = cache_key(account, reference);
-            let error = match read {
-                Ok(value) if !value.is_empty() => {
-                    FAILED.with(|failed| failed.borrow_mut().remove(&key));
-                    CACHE.with(|cache| cache.borrow_mut().insert(key, (value, now_secs())));
-                    continue;
+        if CACHE_GEN.with(Cell::get) != batch_gen {
+            for reference in &wanted {
+                errors.insert(
+                    reference,
+                    "1Password settings changed while reading".to_owned(),
+                );
+            }
+        } else {
+            let read_results = read_all(program, account, &wanted).await;
+            if CACHE_GEN.with(Cell::get) != batch_gen {
+                for reference in &wanted {
+                    errors.insert(
+                        reference,
+                        "1Password settings changed while reading".to_owned(),
+                    );
                 }
-                Ok(_) => "This field is empty in 1Password".to_owned(),
-                Err(error) => error,
-            };
-            FAILED.with(|failed| {
-                failed
-                    .borrow_mut()
-                    .insert(key, (error.clone(), Instant::now()))
-            });
-            errors.insert(reference, error);
+            } else {
+                for (reference, read) in wanted.iter().zip(read_results) {
+                    let key = cache_key(account, reference);
+                    let error = match read {
+                        Ok(value) if !value.is_empty() => {
+                            FAILED.with(|failed| failed.borrow_mut().remove(&key));
+                            CACHE.with(|cache| cache.borrow_mut().insert(key, (value, now_secs())));
+                            continue;
+                        }
+                        Ok(_) => "This field is empty in 1Password".to_owned(),
+                        Err(error) => error,
+                    };
+                    FAILED.with(|failed| {
+                        failed
+                            .borrow_mut()
+                            .insert(key, (error.clone(), Instant::now()))
+                    });
+                    errors.insert(reference, error);
+                }
+                save_kept(keep);
+            }
         }
-        save_kept(keep);
     }
     for (name, reference) in references {
         match cached(reference) {
@@ -1522,12 +1594,14 @@ fn fields_of(item: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Sets several at once (from a 1Password item): all are checked first,
-/// so none is set when one cannot be.
-fn import(home: &Path, request: &Value) -> Result<(), String> {
-    let vars = request["vars"].as_array().ok_or("No variables given")?;
-    let mut names = Vec::new();
-    for var in vars {
+/// Sets several at once (from a 1Password item): all are validated up front
+/// and committed atomically in a single store write + single Keychain flush.
+pub(crate) fn import(home: &Path, request: &Value) -> Result<(), String> {
+    let incoming = request["vars"].as_array().ok_or("No variables given")?;
+    let mut names = Vec::with_capacity(incoming.len());
+    let mut validated: Vec<(String, String, bool, Option<String>, Option<String>)> =
+        Vec::with_capacity(incoming.len());
+    for var in incoming {
         let name = var["name"].as_str().map(str::trim).unwrap_or_default();
         if let Some(why) = refused(name) {
             return Err(format!("{name}: {why}"));
@@ -1535,22 +1609,75 @@ fn import(home: &Path, request: &Value) -> Result<(), String> {
         if names.contains(&name) {
             return Err(format!("{name} is given twice"));
         }
-        if !var["value"]
+        let value = var["value"]
             .as_str()
-            .is_some_and(|value| !value.is_empty() && !value.contains('\0'))
-        {
-            return Err(format!("{name} needs a value"));
+            .filter(|v| !v.is_empty() && !v.contains('\0'))
+            .ok_or_else(|| format!("{name} needs a value"))?;
+        if value.starts_with("op://") && !is_reference(value) {
+            return Err("Use a 1Password reference like op://vault/item/field".into());
         }
+        if value.starts_with(ENVIRONMENT_SCHEME) && !is_reference(value) {
+            return Err("Not a secret of a 1Password Environment".into());
+        }
+        let acct = account_given(&var["account"])?;
+        let env_label = var["environment"]
+            .as_str()
+            .map(|n| n.trim().chars().take(200).collect::<String>())
+            .filter(|n| !n.is_empty());
+        let secret = var["secret"] != false;
         names.push(name);
+        validated.push((name.to_owned(), value.to_owned(), secret, acct, env_label));
     }
-    for var in vars {
-        set(
-            home,
-            &json!({"name":var["name"],"value":var["value"],"secret":var["secret"] != false,
-                "account":var["account"],"environment":var["environment"]}),
-        )?;
+
+    let mut store = read_store(home).map_err(|error| error.to_string())?;
+    let keep = keep_of(&store);
+    let mut touched_existing = false;
+    let mut to_forget: Vec<(Option<String>, Option<String>, String)> = Vec::new();
+    for (name, _, _, _, _) in &validated {
+        if let Some(existing) = store["vars"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|v| v["name"] == name.as_str()))
+        {
+            touched_existing = true;
+            to_forget.push((
+                account_for(&store, existing),
+                reading_account(&store, existing),
+                existing["value"].as_str().unwrap_or_default().to_owned(),
+            ));
+        }
     }
-    Ok(())
+    if touched_existing {
+        load_kept(keep);
+        for (acct, read_acct, old_val) in to_forget {
+            forget(acct.as_deref(), &old_val);
+            if read_acct != acct {
+                forget(read_acct.as_deref(), &old_val);
+            }
+        }
+    }
+    let vars = store["vars"].as_array_mut().expect("an array");
+    for (name, value, secret, acct, env_label) in validated {
+        let mut entry = json!({"name": name, "value": value, "secret": secret});
+        if environment_reference(&value).is_some()
+            && let Some(env_name) = env_label
+        {
+            entry["environment"] = json!(env_name);
+        }
+        if is_reference(&value)
+            && let Some(a) = acct
+        {
+            entry["account"] = json!(a);
+        }
+        if let Some(at) = vars.iter().position(|v| v["name"] == name.as_str()) {
+            vars[at] = entry;
+        } else {
+            vars.push(entry);
+        }
+    }
+    if touched_existing {
+        save_kept(keep);
+    }
+    write_store(home, &store).map_err(|error| error.to_string())
 }
 
 /// What the agents' own settings give (`agent_env`), by agent: names,
@@ -1736,7 +1863,10 @@ async fn handle_with(program: &Path, home: PathBuf, request: &Value) -> Result<V
                 if !KEEPS.iter().any(|(name, _)| *name == keep) {
                     return Err(format!("Not a choice of how long to keep: {keep}"));
                 }
-                store["onePasswordKeep"] = json!(keep);
+                if store["onePasswordKeep"].as_str() != Some(keep) {
+                    store["onePasswordKeep"] = json!(keep);
+                    bump_cache_gen();
+                }
             }
             write_store(&home, &store).map_err(|error| error.to_string())?;
             save_kept(keep_of(&store));

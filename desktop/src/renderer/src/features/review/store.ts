@@ -292,14 +292,6 @@ export function removeComment(cwd: string, id: string): void {
   )
 }
 
-export function editComment(cwd: string, id: string, text: string): void {
-  patch(
-    'comments',
-    cwd,
-    (get().comments[cwd] ?? []).map((c) => (c.id === id ? { ...c, text } : c)),
-  )
-}
-
 /** Where a note is kept: a diff tab's own, of one file or of all (`null`). */
 export const noteKey = (cwd: string, path: string | null): string => `${cwd}\0${path ?? ''}`
 

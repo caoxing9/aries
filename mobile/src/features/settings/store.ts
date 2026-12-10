@@ -193,10 +193,7 @@ export function setPushEvent(event: keyof PushEvents, on: boolean): void {
 // ---------------------------------------------------------------------------
 // For the rest of the app
 
-/** How much bigger (or smaller) than the default the text is: 1 at 16 pt. */
-export const textScale = (): number => settings().textSize / DEFAULT_TEXT_SIZE
 export const useTextScale = (): number => useSettings((s) => s.textSize / DEFAULT_TEXT_SIZE)
-export const useTextSize = (): number => useSettings((s) => s.textSize)
 
 export const toolDisplay = (): ToolDisplay => settings().toolDisplay
 export const useToolDisplay = (): ToolDisplay => useSettings((s) => s.toolDisplay)
@@ -205,11 +202,9 @@ export const turnDuration = (): TurnDurationPlacement => settings().turnDuration
 export const useTurnDuration = (): TurnDurationPlacement => useSettings((s) => s.turnDuration)
 
 export const sendBehavior = (): SendBehavior => settings().sendBehavior
-export const useSendBehavior = (): SendBehavior => useSettings((s) => s.sendBehavior)
 
 /** The notification preferences now (push registration reads these). */
 export const pushPrefs = (): PushPrefs => settings().push
-export const usePushPrefs = (): PushPrefs => useSettings((s) => s.push)
 
 /** Called whenever the notification preferences change (to register again); returns the way to stop. */
 export function onPushPrefs(listener: (prefs: PushPrefs) => void): () => void {

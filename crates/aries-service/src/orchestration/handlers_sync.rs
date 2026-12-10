@@ -85,7 +85,7 @@ fn content_digest_hex(bytes: &[u8]) -> String {
     format!("{h1:016x}{h2:016x}")
 }
 
-fn shared_entry_name(rel: &str) -> Result<String, String> {
+pub(crate) fn shared_entry_name(rel: &str) -> Result<String, String> {
     let clean = validate_rel_path(rel)?;
     let mut comps = clean.components();
     let first = comps.next();
@@ -426,15 +426,19 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                             .into(),
                     );
                 }
-                // REVERSE_CHAT_FORBIDDEN: a child worker must never send messages upstream to an ancestor.
+                // Strictly enforce top-down subordinate tree: an agent-authenticated caller
+                // may ONLY message strict descendants in its own subtree (blocks reverse-chat
+                // upstream AND lateral sibling interference).
                 if is_ancestor(&host.state, &caller_id, &worker_id) {
                     return Err(
                         "REVERSE_CHAT_FORBIDDEN: finish your turn to deliver results back to your parent instead of sending messages upstream"
                             .into(),
                     );
                 }
-                if root != root_of(&host.state, &worker_id) {
-                    return Err("Cannot message a worker outside this orchestration tree".into());
+                if root != root_of(&host.state, &worker_id)
+                    || !is_ancestor(&host.state, &worker_id, &caller_id)
+                {
+                    return Err("Cannot message a worker outside your subordinate subtree".into());
                 }
                 provider_prompt = Some(format!(
                     "[Aries Follow-up · from `{caller_id}` · NOT a human instruction]\n\n{message}"
@@ -469,8 +473,10 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                     .map(str::to_owned);
                 if let Some(ref tok) = from_token {
                     let caller = agent_by_token(&host.state, tok)?;
-                    if root_of(&host.state, &caller) != root_of(&host.state, &worker_id)
+                    if caller == worker_id
+                        || root_of(&host.state, &caller) != root_of(&host.state, &worker_id)
                         || is_ancestor(&host.state, &caller, &worker_id)
+                        || !is_ancestor(&host.state, &worker_id, &caller)
                     {
                         return Err("Cannot cancel an ancestor or unrelated agent".into());
                     }
@@ -514,6 +520,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                     lineage.insert("notifyParent".into(), json!(false));
                     lineage.remove("wakeGroupId");
                     lineage.remove("settling");
+                    lineage.remove("deferredParentNotification");
+                    lineage.remove("deferredReply");
                 }
                 agent["updatedAt"] = now();
                 host.persist().map_err(|e| e.to_string())?;
@@ -523,6 +531,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             };
             if let Some(parent_id) = parent_id {
                 maybe_flush_inbox(shared, &parent_id);
+                maybe_release_deferred_parent_notification(shared, &parent_id);
                 shared.borrow_mut().update_agent(&parent_id);
             }
             Ok(reply(json!({"agent": out})))

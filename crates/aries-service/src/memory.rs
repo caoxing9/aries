@@ -128,7 +128,7 @@ impl Memory {
 
     /// A memory from its file's contents; one without front matter is the
     /// user's own, written by hand.
-    fn parse(id: &str, contents: &str, modified: i64) -> Option<Memory> {
+    pub(crate) fn parse(id: &str, contents: &str, modified: i64) -> Option<Memory> {
         let mut memory = Memory {
             id: id.to_owned(),
             kind: "fact".into(),
@@ -138,7 +138,10 @@ impl Memory {
             updated: modified,
             ..Memory::default()
         };
-        let body = match contents.strip_prefix("---\n") {
+        let body = match contents
+            .strip_prefix("---\r\n")
+            .or_else(|| contents.strip_prefix("---\n"))
+        {
             Some(rest) => {
                 let end = rest.find("\n---")?;
                 for line in rest[..end].lines() {
@@ -665,6 +668,14 @@ pub fn looks_secret(text: &str, values: &[String]) -> bool {
     {
         return true;
     }
+    // PEM private key blocks contain spaces inside the header line (`-----BEGIN RSA PRIVATE KEY-----`),
+    // so check before splitting on whitespace.
+    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY")
+        || text.contains("-----BEGIN OPENSSH PRIVATE KEY")
+        || text.contains("-----BEGIN PGP PRIVATE KEY")
+    {
+        return true;
+    }
     const PREFIXES: [&str; 14] = [
         "sk-", "sk_live_", "sk_test_", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "AKIA",
         "AIza", "glpat-", "-----BEGIN", "eyJhbGciOi",
@@ -721,7 +732,8 @@ pub fn role_of(agent: &Value) -> Role {
         .as_str()
         .or_else(|| lineage["parentAgentId"].as_str())
         .is_some_and(|p| !p.is_empty());
-    if !parent {
+    if !parent || lineage["visibility"].as_str() == Some("promoted") || !agent["promotedAt"].is_null()
+    {
         return Role::Full;
     }
     match (lineage["role"].as_str(), lineage["isolation"].as_str()) {

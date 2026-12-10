@@ -215,6 +215,9 @@ pub(crate) fn unified_diff(old: &str, new: &str) -> (String, u64, u64) {
     // consecutive equal lines.
     let mut diff = String::new();
     let mut idx = 0;
+    let mut anchor_idx = 0;
+    let mut old_anchor = base_a;
+    let mut new_anchor = base_b;
     while idx < ops.len() {
         if matches!(ops[idx], Op::Equal(_, _)) {
             idx += 1;
@@ -258,11 +261,9 @@ pub(crate) fn unified_diff(old: &str, new: &str) -> (String, u64, u64) {
                 Op::Insert(_) => new_count += 1,
             }
         }
-        // Compute 0-based anchor coordinates before the hunk.
-        let mut old_anchor = base_a;
-        let mut new_anchor = base_b;
-        for &op in &ops[..hunk_start] {
-            match op {
+        // Advance 0-based anchor coordinates incrementally (O(N) total across all hunks).
+        while anchor_idx < hunk_start {
+            match ops[anchor_idx] {
                 Op::Equal(_, _) => {
                     old_anchor += 1;
                     new_anchor += 1;
@@ -270,6 +271,7 @@ pub(crate) fn unified_diff(old: &str, new: &str) -> (String, u64, u64) {
                 Op::Delete(_) => old_anchor += 1,
                 Op::Insert(_) => new_anchor += 1,
             }
+            anchor_idx += 1;
         }
         let old_start = if old_count == 0 {
             old_anchor
@@ -281,9 +283,8 @@ pub(crate) fn unified_diff(old: &str, new: &str) -> (String, u64, u64) {
         } else {
             new_anchor + 1
         };
-        diff.push_str(&format!(
-            "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
-        ));
+        use std::fmt::Write;
+        let _ = writeln!(diff, "@@ -{old_start},{old_count} +{new_start},{new_count} @@");
         for &op in slice {
             match op {
                 Op::Equal(i, _) => {

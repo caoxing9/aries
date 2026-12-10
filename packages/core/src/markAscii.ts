@@ -97,9 +97,15 @@ interface Shape {
   polys: Pt[][]
   lines: Pt[][]
   width: number
+  halfW2: number
   /** What it covers at most: left, top, right, bottom. */
   box: [number, number, number, number]
 }
+
+const HAIR_BASE = flatten(SWAY_HAIR)
+const REST_BALL_CY = swayRest(1).ball.cy
+const CIRCLE_COS = Array.from({ length: 20 }, (_, i) => Math.cos((i * Math.PI) / 10))
+const CIRCLE_SIN = Array.from({ length: 20 }, (_, i) => Math.sin((i * Math.PI) / 10))
 
 /** A path's lines, its curves cut into short straight steps; one list of points for each `M`. */
 function flatten(d: string, map: (p: Pt) => Pt = (p) => p): Pt[][] {
@@ -153,45 +159,86 @@ function flatten(d: string, map: (p: Pt) => Pt = (p) => p): Pt[][] {
 
 /** A circle, as a polygon. */
 const circle = (cx: number, cy: number, r: number): Pt[] =>
-  Array.from({ length: 20 }, (_, i) => [cx + r * Math.cos((i * Math.PI) / 10), cy + r * Math.sin((i * Math.PI) / 10)])
+  Array.from({ length: 20 }, (_, i) => [cx + r * CIRCLE_COS[i], cy + r * CIRCLE_SIN[i]])
 
 function inside(poly: Pt[], x: number, y: number): boolean {
   let hit = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i]
-    const [xj, yj] = poly[j]
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit
+    const pi = poly[i]
+    const pj = poly[j]
+    const yi = pi[1]
+    const yj = pj[1]
+    if (yi > y !== yj > y && x < ((pj[0] - pi[0]) * (y - yi)) / (yj - yi) + pi[0]) hit = !hit
   }
   return hit
 }
 
 /** The nearest of a shape's edges to (x, y): how far, and the way it goes. */
 function nearest(shape: Shape, x: number, y: number): { d: number; dx: number; dy: number } {
-  let best = { d: Infinity, dx: 1, dy: 0 }
+  let bestD2 = Infinity
+  let bestDx = 1
+  let bestDy = 0
   const each = (list: Pt[], closed: boolean) => {
     const n = list.length
-    for (let i = 0; i + (closed ? 0 : 1) < n; i++) {
+    const limit = closed ? n : n - 1
+    for (let i = 0; i < limit; i++) {
       const a = list[i]
-      const b = list[(i + 1) % n]
+      const b = list[i + 1 === n ? 0 : i + 1]
       const vx = b[0] - a[0]
       const vy = b[1] - a[1]
       const l2 = vx * vx + vy * vy
       if (!l2) continue
-      const t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l2))
-      const d = Math.hypot(a[0] + vx * t - x, a[1] + vy * t - y)
-      if (d < best.d) best = { d, dx: vx, dy: vy }
+      let t = ((x - a[0]) * vx + (y - a[1]) * vy) / l2
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
+      const rx = a[0] + vx * t - x
+      const ry = a[1] + vy * t - y
+      const d2 = rx * rx + ry * ry
+      if (d2 < bestD2) {
+        bestD2 = d2
+        bestDx = vx
+        bestDy = vy
+      }
     }
   }
   for (const p of shape.polys) each(p, true)
-  for (const l of shape.lines) each(l, false)
-  return best
+  if (shape.lines !== shape.polys) {
+    for (const l of shape.lines) each(l, false)
+  }
+  return { d: Math.sqrt(bestD2), dx: bestDx, dy: bestDy }
+}
+
+function withinDist2(lists: Pt[][], closed: boolean, x: number, y: number, maxD2: number): boolean {
+  for (let p = 0; p < lists.length; p++) {
+    const list = lists[p]
+    const n = list.length
+    const limit = closed ? n : n - 1
+    for (let i = 0; i < limit; i++) {
+      const a = list[i]
+      const b = list[i + 1 === n ? 0 : i + 1]
+      const vx = b[0] - a[0]
+      const vy = b[1] - a[1]
+      const l2 = vx * vx + vy * vy
+      if (!l2) continue
+      let t = ((x - a[0]) * vx + (y - a[1]) * vy) / l2
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
+      const rx = a[0] + vx * t - x
+      const ry = a[1] + vy * t - y
+      if (rx * rx + ry * ry <= maxD2) return true
+    }
+  }
+  return false
 }
 
 function holds(shape: Shape, x: number, y: number): boolean {
   const b = shape.box
   if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return false
-  for (const p of shape.polys) if (inside(p, x, y)) return true
-  if (shape.lines.length && nearest(shape, x, y).d <= shape.width / 2) return true
+  for (let i = 0; i < shape.polys.length; i++) if (inside(shape.polys[i], x, y)) return true
+  if (shape.lines.length) {
+    if (shape.polys.length && withinDist2(shape.polys, true, x, y, shape.halfW2)) return true
+    if (shape.lines !== shape.polys && withinDist2(shape.lines, false, x, y, shape.halfW2)) return true
+  }
   return false
 }
 
@@ -199,34 +246,48 @@ function holds(shape: Shape, x: number, y: number): boolean {
 function shapesOf(pose: SwayPose, ballCy: number): Shape[] {
   const W = SWAY_WIDTHS
   const turn = (pose.hair.turn * Math.PI) / 180
+  const cosT = Math.cos(turn)
+  const sinT = Math.sin(turn)
   const [cx, cy] = SWAY_CROWN
-  const hairAt = (p: Pt): Pt => {
-    const dx = p[0] - cx
-    const dy = p[1] - cy
-    return [
-      cx + dx * Math.cos(turn) - dy * Math.sin(turn) + pose.hair.x,
-      cy + dx * Math.sin(turn) + dy * Math.cos(turn) + pose.hair.y,
-    ]
-  }
+  const hx = pose.hair.x
+  const hy = pose.hair.y
+  const hairPolys: Pt[][] = HAIR_BASE.map((poly) =>
+    poly.map((p): Pt => {
+      const dx = p[0] - cx
+      const dy = p[1] - cy
+      return [cx + dx * cosT - dy * sinT + hx, cy + dx * sinT + dy * cosT + hy]
+    }),
+  )
   const shape = (part: Shape['part'], polys: Pt[][], lines: Pt[][] = [], width = 0): Shape => {
-    const all = polys.flat().concat(lines.flat())
-    const xs = all.map((q) => q[0])
-    const ys = all.map((q) => q[1])
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    const scan = (lists: Pt[][]) => {
+      for (let i = 0; i < lists.length; i++) {
+        const list = lists[i]
+        for (let j = 0; j < list.length; j++) {
+          const px = list[j][0]
+          const py = list[j][1]
+          if (px < minX) minX = px
+          if (px > maxX) maxX = px
+          if (py < minY) minY = py
+          if (py > maxY) maxY = py
+        }
+      }
+    }
+    scan(polys)
+    if (lines !== polys) scan(lines)
     const pad = width / 2
-    const box: Shape['box'] = [
-      Math.min(...xs) - pad,
-      Math.min(...ys) - pad,
-      Math.max(...xs) + pad,
-      Math.max(...ys) + pad,
-    ]
-    return { part, polys, lines, width, box }
+    return { part, polys, lines, width, halfW2: pad * pad, box: [minX - pad, minY - pad, maxX + pad, maxY + pad] }
   }
+  const torso = flatten(pose.torso)
   return [
-    shape('hair', flatten(SWAY_HAIR, hairAt)),
+    shape('hair', hairPolys),
     shape('button', [circle(pose.button.cx, pose.button.cy, W.button * 1.6)]),
     shape('strap', flatten(pose.strap)),
     // The top drawn with its round edge: its outline, as wide again as half that edge.
-    shape('top', flatten(pose.torso), flatten(pose.torso), W.edge),
+    shape('top', torso, torso, W.edge),
     shape('neck', flatten(pose.neck)),
     shape('arm', [], flatten(pose.armL).concat(flatten(pose.armR)), W.arm),
     shape('pants', flatten(pose.pants)),
@@ -262,7 +323,7 @@ export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows:
   const { cols, rows } = grid
   const w = MARK_VIEW / cols
   const h = MARK_VIEW / rows
-  const ballCy = swayRest(1).ball.cy
+  const ballCy = REST_BALL_CY
   const shapes = shapesOf(pose, ballCy)
   // The legs' slants: from the middle of each hip to its hem's.
   const pts = [...pose.pants.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((q): Pt => [Number(q[1]), Number(q[2])])
@@ -283,22 +344,23 @@ export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows:
   const text: string[] = []
   const parts: AsciiPart[][] = []
   const S = 3
+  const counts = new Int32Array(shapes.length)
   for (let r = 0; r < rows; r++) {
     let line = ''
     const row: AsciiPart[] = []
     for (let c = 0; c < cols; c++) {
       // What covers each of a few points across the cell: the topmost shape there.
-      const count = new Map<Shape, number>()
+      counts.fill(0)
       let total = 0
       // How low in the cell what covers it is, on the whole (0 its top row of points, S - 1 its bottom).
       let low = 0
       for (let i = 0; i < S; i++) {
+        const x = (c + (i + 0.5) / S) * w
         for (let j = 0; j < S; j++) {
-          const x = (c + (i + 0.5) / S) * w
           const y = (r + (j + 0.5) / S) * h
-          for (const s of shapes) {
-            if (holds(s, x, y)) {
-              count.set(s, (count.get(s) ?? 0) + 1)
+          for (let si = 0; si < shapes.length; si++) {
+            if (holds(shapes[si], x, y)) {
+              counts[si]++
               total++
               low += j
               break
@@ -311,15 +373,16 @@ export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows:
         row.push(' ')
         continue
       }
-      let top: Shape = shapes[0]
+      let topIdx = 0
       let most = -1
-      for (const s of shapes) {
-        const k = count.get(s) ?? 0
+      for (let si = 0; si < shapes.length; si++) {
+        const k = counts[si]
         if (k > most) {
           most = k
-          top = s
+          topIdx = si
         }
       }
+      const top = shapes[topIdx]
       const x = (c + 0.5) * w
       const y = (r + 0.5) * h
       // Whole: nothing of the ground in the cell, so it is inside the figure rather than on its edge.

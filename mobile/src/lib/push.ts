@@ -217,6 +217,9 @@ async function onResponse(response: Notifications.NotificationResponse): Promise
   }
 }
 
+/** Last APNs device token observed on this phone, carried in background Live Activity reports. */
+let lastApnsToken = ''
+
 /** Tells the computer in use what this phone wants to hear (or that it wants nothing). */
 export async function register(): Promise<void> {
   if (Platform.OS !== 'ios') return
@@ -233,6 +236,7 @@ export async function register(): Promise<void> {
         .status === 'granted'
     if (granted) token = (await Notifications.getDevicePushTokenAsync().catch(() => null))?.data ?? ''
   }
+  if (token) lastApnsToken = token
   const env =
     (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development'
       ? 'development'
@@ -290,7 +294,15 @@ async function tellActivity(a: Showing): Promise<void> {
   const g = gateways[host.id]
   const cred = credentialsOf(host)
   if (!g?.gateway || !cred) return
-  await act(g, cred.key, { token: cred.token, at: Math.floor(Date.now() / 1000), kind: 'activity', live: a.token })
+  const apns = lastApnsToken || ((await Notifications.getDevicePushTokenAsync().catch(() => null))?.data ?? '')
+  if (apns) lastApnsToken = apns
+  await act(g, cred.key, {
+    token: cred.token,
+    at: Math.floor(Date.now() / 1000),
+    kind: 'activity',
+    live: a.token,
+    ...(apns ? { device: apns } : {}),
+  })
 }
 
 /** Approvals answered on the Live Activity: each sent as a notification's Allow or Deny, then off the list; one older than ten minutes (the computer refuses it) dropped. */

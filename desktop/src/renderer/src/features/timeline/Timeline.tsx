@@ -911,6 +911,7 @@ const STICK_PX = 40
 const SETTLE_MS = 700
 
 const NO_FOLDS: Record<string, boolean> = {}
+const NO_ITEMS: Item[] = []
 
 export function Timeline({
   agentId,
@@ -943,7 +944,7 @@ export function Timeline({
   const atEnd = useRef(true)
   // Kept while older rows are put above, so what is on screen stays put.
   const anchor = useRef<{ height: number; top: number } | null>(null)
-  const items = timeline?.items ?? []
+  const items = timeline?.items ?? NO_ITEMS
   const agent = useApp((s) => s.agents[agentId])
   const dir = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
   const cwd = dir ?? agent?.cwd ?? ''

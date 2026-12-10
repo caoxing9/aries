@@ -818,66 +818,6 @@ export async function dispatchMentionedModels(
   return { created, failedTargets }
 }
 
-/** Spawns a supervised parallel worker (isolated worktree/folder or read-only) docked beside the main thread. */
-export async function spawnDelegatedWorker(
-  parent: Agent,
-  opts: {
-    provider: string
-    model?: string
-    modeId?: string
-    prompt: string
-    label?: string
-    isolation: 'worktree' | 'isolated' | 'readonly'
-    notifyParent?: boolean
-    context?: WorkerContextSpec
-  },
-): Promise<Agent | null> {
-  const created = await spawnDelegatedWorkers(parent, {
-    prompt: opts.prompt,
-    label: opts.label,
-    isolation: opts.isolation === 'readonly' ? 'readonly' : 'isolated',
-    notifyParent: opts.notifyParent ?? true,
-    context: opts.context,
-    targets: [{ provider: opts.provider, model: opts.model, modeId: opts.modeId }],
-  })
-  return created[0] ?? null
-}
-
-/** Publishes a note, verdict, or file onto the conversation's Shared Collaboration Board. */
-export async function publishBoardItem(
-  agent: Agent,
-  opts: {
-    title: string
-    kind?: 'note' | 'file' | 'diff' | 'verdict'
-    summary?: string
-    content?: string
-    sourcePath?: string
-  },
-): Promise<BoardItem | null> {
-  try {
-    const payload = await client.request(
-      'agent.board.publish.request',
-      {
-        agentId: agent.id,
-        title: opts.title,
-        kind: opts.kind ?? 'note',
-        ...(opts.summary ? { summary: opts.summary } : {}),
-        ...(opts.content !== undefined ? { content: opts.content } : {}),
-        ...(opts.sourcePath ? { sourcePath: opts.sourcePath } : {}),
-      },
-      30_000,
-    )
-    const board = boardOf(payload.board)
-    if (board) upsertBoard(board)
-    const item = boardItemOf(payload.item)
-    notify(t('Saved to shared notes'))
-    return item
-  } catch (error) {
-    failed(t('Could not save shared note'))(error)
-    return null
-  }
-}
-
 /** Updates a text/markdown Shared Note in place (e.g. correcting an off-track AI conclusion). */
 export async function updateBoardItem(
   boardId: string,

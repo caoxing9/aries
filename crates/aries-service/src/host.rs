@@ -414,6 +414,7 @@ impl Host {
             }
             if let Some(lineage) = agent["lineage"].as_object_mut() {
                 lineage.remove("settling");
+                lineage.remove("cleaning");
             }
             if let Some(obj) = agent.as_object_mut() {
                 obj.remove("turnStartedAt");
@@ -1521,13 +1522,13 @@ fn normalize_dirs(value: &Value, cwd: &str) -> Vec<String> {
     out
 }
 
-pub(crate) fn provider_features(
-    home: &std::path::Path,
+fn provider_features_from_config(
+    config: Option<&Value>,
     provider: &str,
     cwd: Option<&str>,
     values: &Value,
 ) -> Vec<Value> {
-    let Ok(config) = crate::config::read(home) else {
+    let Some(config) = config else {
         return Vec::new();
     };
     let settings = &config["providers"][provider];
@@ -1535,6 +1536,16 @@ pub(crate) fn provider_features(
         Some("antigravity") => provider::antigravity::features(settings, cwd, values),
         _ => Vec::new(),
     }
+}
+
+pub(crate) fn provider_features(
+    home: &std::path::Path,
+    provider: &str,
+    cwd: Option<&str>,
+    values: &Value,
+) -> Vec<Value> {
+    let config = crate::config::read(home).ok();
+    provider_features_from_config(config.as_ref(), provider, cwd, values)
 }
 
 fn feature_values_of(agent: &Value) -> Value {
@@ -1552,7 +1563,12 @@ fn feature_values_of(agent: &Value) -> Value {
     Value::Object(map)
 }
 
-fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
+fn enrich_agent_with(
+    config: Option<&Value>,
+    index: &crate::orchestration::AgentIndex<'_>,
+    state: &State,
+    agent: &Value,
+) -> Value {
     let mut out = agent.clone();
     crate::orchestration::strip_internal_fields(&mut out);
     if let Some(id) = out["id"].as_str().map(str::to_owned) {
@@ -1560,23 +1576,42 @@ fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
         if pending > 0 {
             out["pendingInboxCount"] = json!(pending);
         }
-        let waiting = crate::orchestration::active_notifying_workers(state, &id);
+        let waiting = index.active_notifying_workers(state, &id);
         if waiting > 0 {
             out["waitingOnWorkers"] = json!(waiting);
         }
-        if let Some(stats) = crate::orchestration::tree_stats(state, &id) {
+        if let Some(stats) = index.tree_stats(state, &id) {
             out["orchStats"] = stats;
         }
     }
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
         let cwd = out["cwd"].as_str().map(str::to_owned);
         let values = feature_values_of(&out);
-        let features = provider_features(home, &provider, cwd.as_deref(), &values);
+        let features = provider_features_from_config(config, &provider, cwd.as_deref(), &values);
         if !features.is_empty() || out["features"].is_array() {
             out["features"] = Value::Array(features);
         }
     }
     out
+}
+
+fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
+    let config = crate::config::read(home).ok();
+    let index = crate::orchestration::AgentIndex::build(state);
+    enrich_agent_with(config.as_ref(), &index, state, agent)
+}
+
+pub(crate) fn enrich_batch<'a>(
+    home: &std::path::Path,
+    state: &'a State,
+    agents: impl IntoIterator<Item = &'a Value>,
+) -> Vec<Value> {
+    let config = crate::config::read(home).ok();
+    let index = crate::orchestration::AgentIndex::build(state);
+    agents
+        .into_iter()
+        .map(|agent| enrich_agent_with(config.as_ref(), &index, state, agent))
+        .collect()
 }
 
 pub(crate) fn enrich(home: &std::path::Path, state: &State, agent: &Value) -> Value {
@@ -1873,8 +1908,8 @@ pub(crate) fn send_turn(
         .map(str::to_owned)
         .unwrap_or_else(id);
     let receipt = |seq: u64| json!({"agentId":agent_id,"messageId":message_id,"seq":seq});
-    if let Some(worker) = host.state.agents.get_mut(agent_id)
-        && let Some(lineage) = worker["lineage"].as_object_mut()
+    if let Some(worker) = host.state.agents.get(agent_id)
+        && let Some(lineage) = worker["lineage"].as_object()
     {
         if lineage.get("cleaning").and_then(Value::as_bool) == Some(true) {
             return Err("Worker is currently being cleaned up".into());
@@ -1887,8 +1922,6 @@ pub(crate) fn send_turn(
         {
             return Err("Worker workspace was already cleaned up".into());
         }
-        lineage.remove("settledAt");
-        lineage.remove("settledReason");
     }
     if let Some(seq) = host.timeline(agent_id)?.sent(&message_id) {
         return Ok(receipt(seq));
@@ -1939,6 +1972,16 @@ pub(crate) fn send_turn(
         said["images"] = json!(pictures);
     }
     let seq = host.append(agent_id, said)?;
+    if let Some(worker) = host.state.agents.get_mut(agent_id)
+        && let Some(lineage) = worker["lineage"].as_object_mut()
+    {
+        lineage.remove("appliedAt");
+        lineage.remove("appliedPaths");
+        lineage.remove("settledAt");
+        lineage.remove("settledReason");
+        lineage.remove("deferredParentNotification");
+        lineage.remove("deferredReply");
+    }
     host.stopping.remove(agent_id);
     // Track this turn for transient network recovery; any prior waiting recovery
     // is cancelled cleanly by bumping `recovery_gen` and waking its timer.
@@ -3000,13 +3043,14 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             json!({"entries":host.state.workspaces.values().filter(|workspace|workspace["archivedAt"].is_null()).collect::<Vec<_>>()})
         }
         "fetch_agents_request" => {
-            let entries: Vec<Value> = host
-                .state
-                .agents
-                .values()
-                .filter(|agent| agent["archivedAt"].is_null())
-                .map(|agent| enrich_agent(&host.home, &host.state, agent))
-                .collect();
+            let entries = enrich_batch(
+                &host.home,
+                &host.state,
+                host.state
+                    .agents
+                    .values()
+                    .filter(|agent| agent["archivedAt"].is_null()),
+            );
             json!({"entries":entries})
         }
         "fetch_agent_request" => {
@@ -3286,10 +3330,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             entries.sort_by(|left, right| {
                 right["updatedAt"].as_str().cmp(&left["updatedAt"].as_str())
             });
-            let enriched: Vec<Value> = entries
-                .into_iter()
-                .map(|agent| enrich_agent(&host.home, &host.state, agent))
-                .collect();
+            let enriched = enrich_batch(&host.home, &host.state, entries);
             json!({"entries":enriched})
         }
         "update_agent_request"

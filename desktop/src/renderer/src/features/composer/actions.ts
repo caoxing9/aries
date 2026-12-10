@@ -16,8 +16,8 @@ import { createTerminal, sendInput, useTerminals } from '../terminal/terminals'
 import { attachmentsOf, deliver, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { onThisMac, useComposerUi } from './attach'
-import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments, setTextSpec } from './doc'
-import { edit, stateOf, viewOf } from './editor'
+import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments } from './doc'
+import { edit, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
 import { type Native, terminalLine } from '@aries/core/slash'
 import {
@@ -402,34 +402,3 @@ export function focusShown(): void {
     if (key) viewOf(key)?.focus()
   }, 80)
 }
-
-/** A message of the conversation attached as context: its words, quoted, at the top of the composer. */
-export function attachAsContext(agentId: string, message: string): void {
-  const body = message.trim()
-  if (!body) return
-  const quote = body
-    .split('\n')
-    .map((l) => (l ? `> ${l}` : '>'))
-    .join('\n')
-  edit(
-    agentId,
-    (st) => {
-      const empty = !st.doc.toString().replaceAll('￼', '').trim() && !st.doc.toString().includes('￼')
-      const insert = `${quote}\n`
-      return {
-        changes: { from: 0, to: empty ? st.doc.length : 0, insert },
-        selection: { anchor: empty ? insert.length : st.doc.length + insert.length },
-        scrollIntoView: true,
-      }
-    },
-    useApp.getState().drafts[agentId] ?? '',
-  )
-  viewOf(agentId)?.focus()
-}
-
-/** Replaces composer `key`'s text, its chips gone (the draft given back as text). */
-export function setComposerText(key: string, text: string): void {
-  edit(key, (st) => setTextSpec(st, text), text)
-}
-
-export const composerState = stateOf

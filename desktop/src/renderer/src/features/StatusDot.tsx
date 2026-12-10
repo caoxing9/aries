@@ -18,22 +18,3 @@ export function StatusDot({ status, className }: { status: string; className?: s
   if (!tone) return <span className={cn('size-2 shrink-0', className)} />
   return <span className={cn('size-2 shrink-0 rounded-full', tone, className)} />
 }
-
-export function statusLabel(status: string): string {
-  switch (status) {
-    case 'running':
-    case 'initializing':
-      return 'Working'
-    case 'needs_input':
-    case 'needs-you':
-    case 'attention':
-      return 'Needs you'
-    case 'failed':
-    case 'error':
-      return 'Failed'
-    case 'done':
-      return 'Finished'
-    default:
-      return ''
-  }
-}

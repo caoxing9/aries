@@ -1474,7 +1474,7 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
 /// where only a skill is offered, finds them: a skill is anything not built in (the user's, a project's, a plugin's), or
 /// a built-in one Claude Code describes for its menu (its bundled skills: `dataviz`, `simplify`, …). A version that
 /// does not say what is built in is left as it is.
-fn with_skills_marked(mut commands: Value) -> Value {
+pub(crate) fn with_skills_marked(mut commands: Value) -> Value {
     let Some(list) = commands.as_array_mut() else {
         return commands;
     };

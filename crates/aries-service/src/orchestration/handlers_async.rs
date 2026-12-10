@@ -67,7 +67,11 @@ pub(crate) async fn handle_async(
             let (cwd, need_brief) = {
                 let host = shared.borrow();
                 let record = host.state.agents.get(&agent_id).ok_or("Unknown agent")?;
-                if handoff_mode == "in_place" && record["status"] == "running" {
+                if handoff_mode == "in_place"
+                    && (matches!(record["status"].as_str(), Some("running" | "initializing"))
+                        || record.pointer("/lineage/settling").and_then(Value::as_bool)
+                            == Some(true))
+                {
                     return Err("The agent is working: stop it first".into());
                 }
                 let cwd = record["cwd"].as_str().unwrap_or_default().to_owned();
@@ -227,9 +231,15 @@ pub(crate) async fn handle_async(
                 let out = host::enrich(&host.home, &host.state, &host.state.agents[&new_id]);
                 Ok(reply(json!({"agent": out, "mode": "new_conversation"})))
             } else {
-                // Seamless in-place provider segment switch!
+                // Seamless in-place provider segment switch! Re-verify idle after `.await`.
                 let (from_provider, from_model, old_session) = {
                     let record = host.state.agents.get(&agent_id).ok_or("Unknown agent")?;
+                    if matches!(record["status"].as_str(), Some("running" | "initializing"))
+                        || record.pointer("/lineage/settling").and_then(Value::as_bool)
+                            == Some(true)
+                    {
+                        return Err("The agent is working: stop it first".into());
+                    }
                     (
                         record["provider"].as_str().unwrap_or_default().to_owned(),
                         record["model"].clone(),
@@ -507,6 +517,11 @@ pub(crate) async fn handle_async(
                                 policy.max_workers
                             ));
                         }
+                    }
+                    if !can_orchestrate_in(Some(&host.home), &host.state, &parent_id) {
+                        return Err(
+                            "Orchestration is disabled or not allowed for this agent".into(),
+                        );
                     }
                     if parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
                         >= MAX_CONSECUTIVE_FAILURES
@@ -1506,8 +1521,22 @@ pub(crate) async fn handle_async(
                 },
             }
 
+            struct ApplyGuard {
+                shared: Shared,
+                worker_id: String,
+            }
+            impl Drop for ApplyGuard {
+                fn drop(&mut self) {
+                    if let Ok(mut host) = self.shared.try_borrow_mut()
+                        && let Some(worker) = host.state.agents.get_mut(&self.worker_id)
+                        && let Some(lineage) = worker["lineage"].as_object_mut()
+                    {
+                        lineage.remove("cleaning");
+                    }
+                }
+            }
             let target = {
-                let host = shared.borrow();
+                let mut host = shared.borrow_mut();
                 if let Some(tok) = request["token"]
                     .as_str()
                     .map(str::trim)
@@ -1519,7 +1548,9 @@ pub(crate) async fn handle_async(
                     }
                 }
                 let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
-                if worker["status"] == "running" {
+                if matches!(worker["status"].as_str(), Some("running" | "initializing"))
+                    || worker.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+                {
                     return Err("Worker is still running: stop it before applying changes".into());
                 }
                 if worker.pointer("/lineage/cleaning").and_then(Value::as_bool) == Some(true) {
@@ -1543,7 +1574,7 @@ pub(crate) async fn handle_async(
                     .pointer("/lineage/isolation")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if isolation == "isolated-dir" {
+                let target = if isolation == "isolated-dir" {
                     let run_dir = worker
                         .pointer("/lineage/runDir")
                         .and_then(Value::as_str)
@@ -1585,7 +1616,18 @@ pub(crate) async fn handle_async(
                         repo_root: root,
                         branch,
                     }
+                };
+                // Reserve worker across async copy/git/removal so concurrent follow-ups or GC cannot race.
+                if let Some(w) = host.state.agents.get_mut(&worker_id)
+                    && w["lineage"].is_object()
+                {
+                    w["lineage"]["cleaning"] = json!(true);
                 }
+                target
+            };
+            let _apply_guard = ApplyGuard {
+                shared: shared.clone(),
+                worker_id: worker_id.clone(),
             };
 
             match target {
@@ -1598,19 +1640,19 @@ pub(crate) async fn handle_async(
                     let src = std::path::PathBuf::from(&run_dir);
                     let dst = std::path::PathBuf::from(&parent_cwd);
                     let selected_for_copy = selected_paths.clone();
-                    let (copied, all_files) = tokio::task::spawn_blocking(move || {
+                    let (copied, all_files, scan_complete) = tokio::task::spawn_blocking(move || {
                         let copied = copy_isolated_dir_artifacts(
                             &src,
                             &dst,
                             selected_for_copy.as_deref(),
                             overwrite,
                         )?;
-                        let all_files = list_all_run_dir_relative_paths(&src);
-                        Ok::<(Vec<String>, Vec<String>), String>((copied, all_files))
+                        let (all_files, scan_complete) = list_all_run_dir_relative_paths_checked(&src);
+                        Ok::<(Vec<String>, Vec<String>, bool), String>((copied, all_files, scan_complete))
                     })
                     .await
                     .map_err(|e| e.to_string())??;
-                    let (merged_applied, fully_applied) = {
+                    let (merged_applied, fully_applied, overlapped_ref) = {
                         let host = shared.borrow();
                         let existing = host
                             .state
@@ -1618,23 +1660,37 @@ pub(crate) async fn handle_async(
                             .get(&worker_id)
                             .and_then(|w| w.pointer("/lineage/appliedPaths"));
                         let merged = merge_applied_paths(existing, &copied);
-                        let full = selected_paths.is_none()
-                            || all_files.is_empty()
-                            || all_files.iter().all(|f| merged.contains(f));
-                        (merged, full)
+                        // Require a complete scan AND every enumerated file present in `merged`
+                        // before declaring `fullyApplied` or deleting the source run directory.
+                        let full = scan_complete
+                            && (all_files.is_empty() || all_files.iter().all(|f| merged.contains(f)));
+                        let canon_run =
+                            std::fs::canonicalize(&run_dir).unwrap_or_else(|_| std::path::PathBuf::from(&run_dir));
+                        let overlapped = crate::worktree_gc::is_dir_referenced_active(
+                            &host,
+                            &canon_run,
+                            None,
+                            Some(&worker_id),
+                        );
+                        (merged, full, overlapped)
                     };
-                    if remove_after && fully_applied {
+                    let mut removed_dir = false;
+                    if remove_after && fully_applied && !overlapped_ref {
                         remove_isolated_run_dir(&home, &run_dir);
+                        removed_dir = !Path::new(&run_dir).exists();
                     }
                     let mut host = shared.borrow_mut();
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
+                        if let Some(lineage) = worker["lineage"].as_object_mut() {
+                            lineage.remove("cleaning");
+                        }
                         worker["lineage"]["appliedPaths"] = json!(merged_applied);
                         if fully_applied {
                             let ts = now();
                             worker["lineage"]["appliedAt"] = ts.clone();
                             worker["lineage"]["settledAt"] = ts;
                             worker["lineage"]["settledReason"] = json!("applied");
-                            if remove_after {
+                            if removed_dir {
                                 worker["lineage"]["worktreeRemoved"] = json!(true);
                             }
                         }
@@ -1687,9 +1743,9 @@ pub(crate) async fn handle_async(
                         selected_paths.as_deref(),
                     )
                     .await?;
-                    let all_changed = git::worker_changed_files(&worker_cwd, &base_sha)
-                        .await
-                        .unwrap_or_default();
+                    let all_changed_res = git::worker_changed_files(&worker_cwd, &base_sha).await;
+                    let all_changed_ok = all_changed_res.is_ok();
+                    let all_changed = all_changed_res.unwrap_or_default();
                     let applied_now: Vec<String> = summary["appliedFiles"]
                         .as_array()
                         .or_else(|| summary["files"].as_array())
@@ -1698,7 +1754,7 @@ pub(crate) async fn handle_async(
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect();
-                    let (merged_applied, fully_applied) = {
+                    let (merged_applied, fully_applied, overlapped_ref) = {
                         let host = shared.borrow();
                         let existing = host
                             .state
@@ -1711,24 +1767,43 @@ pub(crate) async fn handle_async(
                             &applied_now
                         };
                         let merged = merge_applied_paths(existing, newly);
-                        let full = selected_paths.is_none()
-                            || all_changed.is_empty()
-                            || all_changed.iter().all(|f| merged.contains(f));
-                        (merged, full)
+                        let full = all_changed_ok
+                            && (selected_paths.is_none()
+                                || all_changed.is_empty()
+                                || all_changed.iter().all(|f| merged.contains(f)));
+                        let canon_wt = std::fs::canonicalize(&worker_cwd)
+                            .unwrap_or_else(|_| std::path::PathBuf::from(&worker_cwd));
+                        let overlapped = crate::worktree_gc::is_dir_referenced_active(
+                            &host,
+                            &canon_wt,
+                            None,
+                            Some(&worker_id),
+                        );
+                        (merged, full, overlapped)
                     };
                     let diff_stat_clean = json!({
                         "additions": summary["additions"],
                         "deletions": summary["deletions"],
                         "files": summary["files"],
                     });
-                    if remove_after && fully_applied {
-                        let _ = git::remove_worker_worktree(&repo_root, &worker_cwd, false).await;
-                        if let Some(ref br) = branch {
-                            let _ = git::delete_worker_branch(&repo_root, br).await;
+                    let mut removed_wt = false;
+                    if remove_after && fully_applied && !overlapped_ref {
+                        if git::remove_worker_worktree(&repo_root, &worker_cwd, false)
+                            .await
+                            .is_ok()
+                            && !Path::new(&worker_cwd).exists()
+                        {
+                            removed_wt = true;
+                            if let Some(ref br) = branch {
+                                let _ = git::delete_worker_branch(&repo_root, br).await;
+                            }
                         }
                     }
                     let mut host = shared.borrow_mut();
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
+                        if let Some(lineage) = worker["lineage"].as_object_mut() {
+                            lineage.remove("cleaning");
+                        }
                         worker["lineage"]["appliedPaths"] = json!(merged_applied);
                         if selected_paths.is_none() || worker["lineage"]["diffStat"].is_null() {
                             worker["lineage"]["diffStat"] = diff_stat_clean.clone();
@@ -1738,7 +1813,7 @@ pub(crate) async fn handle_async(
                             worker["lineage"]["appliedAt"] = ts.clone();
                             worker["lineage"]["settledAt"] = ts;
                             worker["lineage"]["settledReason"] = json!("applied");
-                            if remove_after {
+                            if removed_wt {
                                 worker["lineage"]["worktreeRemoved"] = json!(true);
                             }
                         }
@@ -2232,6 +2307,7 @@ pub(crate) async fn handle_async(
                     if err_msg.is_none() {
                         lineage.insert("worktreeRemoved".into(), json!(true));
                     } else if had_new_changes {
+                        lineage.remove("appliedAt");
                         lineage.remove("settledAt");
                         lineage.remove("settledReason");
                     }

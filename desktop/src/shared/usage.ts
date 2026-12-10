@@ -7,15 +7,45 @@
 // A report travels as JSON (`reportToJson`), which a phone asking this
 // computer for its usage reads.
 
-export type Source = 'claude' | 'codex'
+import {
+  civil,
+  dayLabel,
+  type ModelRow,
+  nowSecs,
+  type Range,
+  type Report,
+  rfc3339,
+  type Source,
+  type Stats,
+  type Tokens,
+  tokensTotal,
+  type Totals,
+} from '@aries/core/usage'
 
-/** `input` is the uncached part of the prompt only; cache reads and writes are counted apart. */
-export interface Tokens {
-  input: number
-  output: number
-  cacheRead: number
-  cacheWrite: number
-}
+export {
+  cacheHitRate,
+  civil,
+  compact,
+  currentWindow,
+  dayLabel,
+  dollars,
+  forecast,
+  type LimitHistory,
+  type ModelRow,
+  nowSecs,
+  type Point,
+  type Range,
+  recordLimit,
+  type Report,
+  reportFromJson,
+  rfc3339,
+  type Source,
+  type Stats,
+  type Tokens,
+  tokensTotal,
+  type Totals,
+  windowLength,
+} from '@aries/core/usage'
 
 /** One model response's usage, as a log records it. */
 export interface Entry {
@@ -28,53 +58,10 @@ export interface Entry {
   key: string | null
 }
 
-export interface Totals {
-  tokens: Tokens
-  /** USD at API list prices, of the tokens of priced models. */
-  cost: number
-  /** Tokens of models the price table does not know. */
-  unpriced: number
-  responses: number
-}
-
-export interface ModelRow {
-  source: Source
-  model: string
-  priced: boolean
-  totals: Totals
-}
-
-export interface Stats {
-  totals: Totals
-  /** The costliest first. */
-  models: ModelRow[]
-  /** Oldest first, every day of the range. */
-  days: Totals[]
-}
-
-export type Range = 'today' | 'week' | 'month'
-
-export interface Report {
-  today: Stats
-  week: Stats
-  month: Stats
-  /** The local day (days since the epoch) the last column is. */
-  lastDay: number
-  files: number
-}
-
 export const rangeDays = (r: Range): number => (r === 'today' ? 1 : r === 'week' ? 7 : 30)
 
 const zero = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
 const empty = (): Totals => ({ tokens: zero(), cost: 0, unpriced: 0, responses: 0 })
-
-export const tokensTotal = (t: Tokens): number => t.input + t.output + t.cacheRead + t.cacheWrite
-
-/** The share of the prompt served from the cache; `null` with no prompt. */
-export function cacheHitRate(t: Tokens): number | null {
-  const prompt = t.input + t.cacheRead + t.cacheWrite
-  return prompt > 0 ? t.cacheRead / prompt : null
-}
 
 // ---------------------------------------------------------------- prices
 
@@ -191,20 +178,6 @@ export function parsePriceList(text: string): Map<string, Price> {
 
 // ---------------------------------------------------------------- parsing
 
-/** Unix seconds of an RFC 3339 time; `null` when it is not one. */
-export function rfc3339(s: string): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?/.exec(s)
-  if (!m) return null
-  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number)
-  let t = Date.UTC(y, mo - 1, d, h, mi, sec) / 1000
-  const zone = m[7]
-  if (zone && zone !== 'Z') {
-    const sign = zone[0] === '+' ? 1 : -1
-    t -= sign * (Number(zone.slice(1, 3)) * 3600 + Number(zone.slice(4, 6)) * 60)
-  }
-  return t
-}
-
 const num = (v: unknown, k: string): number => {
   const x = (v as Record<string, unknown> | null)?.[k]
   return typeof x === 'number' && x >= 0 ? x : 0
@@ -298,8 +271,6 @@ export const localOffset = (at: number): number => -new Date(at * 1000).getTimez
 export const localDay = (at: number, offset: (at: number) => number = localOffset): number =>
   Math.floor((at + offset(at)) / 86_400)
 
-export const nowSecs = (): number => Math.floor(Date.now() / 1000)
-
 function addTokens(a: Tokens, b: Tokens): void {
   a.input += b.input
   a.output += b.output
@@ -328,12 +299,6 @@ function dedupe(entries: Iterable<Entry>, keep: (e: Entry) => boolean): Entry[] 
     }
   }
   return [...keyed.values(), ...loose]
-}
-
-/** (year, month, day) of days since the epoch. */
-export function civil(days: number): [number, number, number] {
-  const d = new Date(days * 86_400_000)
-  return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]
 }
 
 /** What `entries` cost in the local calendar month of `now` (a space's monthly cap). */
@@ -402,47 +367,7 @@ export function reportToJson(r: Report): Record<string, unknown> {
   }
 }
 
-function tokensFrom(v: unknown): Tokens | null {
-  if (!Array.isArray(v) || v.length < 4 || !v.slice(0, 4).every((x) => typeof x === 'number')) return null
-  return { input: v[0], output: v[1], cacheRead: v[2], cacheWrite: v[3] }
-}
-function totalsFrom(v: unknown): Totals | null {
-  const o = obj(v)
-  const tokens = tokensFrom(o?.t)
-  if (!o || !tokens || typeof o.c !== 'number' || typeof o.u !== 'number' || typeof o.r !== 'number') return null
-  return { tokens, cost: o.c, unpriced: o.u, responses: o.r }
-}
-function statsFrom(v: unknown): Stats | null {
-  const o = obj(v)
-  const totals = totalsFrom(o?.totals)
-  if (!o || !totals || !Array.isArray(o.models) || !Array.isArray(o.days)) return null
-  const models = o.models.flatMap((m): ModelRow[] => {
-    const r = obj(m)
-    const t = totalsFrom(r?.t)
-    if (!r || !t || typeof r.m !== 'string') return []
-    return [{ source: r.s === 'claude' ? 'claude' : 'codex', model: r.m, priced: r.p === true, totals: t }]
-  })
-  const days = o.days.map(totalsFrom).filter((d): d is Totals => d !== null)
-  return { totals, models, days }
-}
-
-export function reportFromJson(v: unknown): Report | null {
-  const o = obj(v)
-  if (!o) return null
-  const today = statsFrom(o.today)
-  const week = statsFrom(o.week)
-  const month = statsFrom(o.month)
-  if (!today || !week || !month || typeof o.lastDay !== 'number') return null
-  return { today, week, month, lastDay: o.lastDay, files: typeof o.files === 'number' ? o.files : 0 }
-}
-
 // ---------------------------------------------------------------- words
-
-/** A local day as `11-12`. */
-export function dayLabel(day: number): string {
-  const [, m, d] = civil(day)
-  return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-}
 
 /** A moment in local time: `14:05` today, `11-12 14:05` otherwise. */
 export function timeLabel(at: number, offset: (at: number) => number = localOffset): string {
@@ -451,111 +376,4 @@ export function timeLabel(at: number, offset: (at: number) => number = localOffs
   const hm = `${String(Math.floor(secs / 3600)).padStart(2, '0')}:${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`
   const day = Math.floor(local / 86_400)
   return day === localDay(nowSecs(), offset) ? hm : `${dayLabel(day)} ${hm}`
-}
-
-/** A short count: 950, 12.3K, 4.56M, 1.2B. */
-export function compact(n: number): string {
-  if (n < 1_000) return String(Math.round(n))
-  if (n < 1_000_000) return `${(n / 1e3).toFixed(1)}K`
-  if (n < 1_000_000_000) return `${(n / 1e6).toFixed(2)}M`
-  return `${(n / 1e9).toFixed(2)}B`
-}
-
-/** Dollars: cents under $100, whole dollars above. */
-export function dollars(v: number): string {
-  if (v >= 100) return `$${Math.round(v).toLocaleString('en-US')}`
-  return `$${v.toFixed(2)}`
-}
-
-// ---------------------------------------------------------------- limits over time
-
-/** A reading of a limit window: when, % used, when it resets. */
-export interface Point {
-  at: number
-  pct: number
-  resets: number | null
-}
-
-/** By window: `provider/window id`. */
-export type LimitHistory = Record<string, Point[]>
-
-const KEEP_SECS = 30 * 86_400
-const MAX_POINTS = 400
-const MAX_WINDOWS = 64
-const SAME_READING_GAP = 15 * 60
-const RESET_SLACK = 10 * 60
-
-function sameWindow(a: number | null, b: number | null): boolean {
-  if (a !== null && b !== null) return Math.abs(a - b) <= RESET_SLACK
-  return a === null && b === null
-}
-
-/** Adds a reading of window `key`; false when it added nothing (the same reading again soon after). */
-export function recordLimit(h: LimitHistory, key: string, at: number, pct: number, resets: number | null): boolean {
-  const points = (h[key] ??= [])
-  const last = points[points.length - 1]
-  if (last && last.pct === pct && sameWindow(last.resets, resets) && at - last.at < SAME_READING_GAP) return false
-  points.push({ at, pct, resets })
-  h[key] = points.filter((p) => at - p.at <= KEEP_SECS).slice(-MAX_POINTS)
-  for (const [k, list] of Object.entries(h)) {
-    const tail = list[list.length - 1]
-    if (!tail || at - tail.at > KEEP_SECS) delete h[k]
-  }
-  const keys = Object.keys(h)
-  if (keys.length > MAX_WINDOWS) {
-    keys
-      .sort((a, b) => (h[a].at(-1)?.at ?? 0) - (h[b].at(-1)?.at ?? 0))
-      .slice(0, keys.length - MAX_WINDOWS)
-      .forEach((k) => delete h[k])
-  }
-  return true
-}
-
-/** The trailing points of the window that resets at `resets`: since the reset time last changed or the use last fell. */
-export function currentWindow(points: Point[], resets: number | null): Point[] {
-  let start = points.length
-  while (start > 0) {
-    const p = points[start - 1]
-    if (!sameWindow(p.resets, resets)) break
-    if (start < points.length && points[start].pct < p.pct) break
-    start -= 1
-  }
-  return points.slice(start)
-}
-
-/** How long a window lasts, when its id or label says. */
-export function windowLength(id: string, label: string): number | null {
-  const s = `${id} ${label}`.toLowerCase()
-  if (['five_hour', '5h', '5-hour', 'session'].some((w) => s.includes(w))) return 5 * 3600
-  if (['week', 'seven_day', '7d'].some((w) => s.includes(w))) return 7 * 86_400
-  if (s.includes('daily') || s.includes('day')) return 86_400
-  return null
-}
-
-/** When the window runs out at the pace so far, if that is before it resets. */
-export function forecast(
-  points: Point[],
-  now: number,
-  pct: number,
-  resets: number | null,
-  length: number | null,
-): number | null {
-  if (resets === null || pct >= 100 || pct <= 0 || resets <= now) return null
-  let rate: number | null = null
-  if (length !== null) {
-    const elapsed = now - (resets - length)
-    if (elapsed >= 60) rate = pct / elapsed
-  }
-  if (rate === null) {
-    const first = points[0]
-    const last = points[points.length - 1]
-    if (first && last) {
-      const span = last.at - first.at
-      const rise = last.pct - first.pct
-      if (span >= 600 && rise > 0) rate = rise / span
-    }
-  }
-  if (rate === null) return null
-  const out = now + Math.ceil((100 - pct) / rate)
-  return out < resets ? out : null
 }

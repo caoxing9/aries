@@ -33,6 +33,12 @@ mod skills_market;
 mod skills_usage;
 mod vars;
 mod worktree_gc;
+#[cfg(test)]
+mod perf_bench;
+#[cfg(test)]
+mod pbt_tests;
+#[cfg(test)]
+mod formal_verify;
 
 use futures_util::{SinkExt, StreamExt};
 use host::{Host, Shared, envelope};
@@ -515,10 +521,11 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     }
                                     tokio::task::spawn_local(async move {
                                         let result = git::execute(&kind,&cwd,&request).await;
-                                        let auto_archived = if result.is_ok()
+                                        let auto_archived = if let Ok(ref res) = result
                                             && matches!(kind.as_str(), "checkout_merge_request" | "checkout_pr_merge_request")
                                         {
-                                            worktree_gc::after_workspace_merge(&shared_git, &cwd).await
+                                            let merged_sha = res["mergedHeadSha"].as_str();
+                                            worktree_gc::after_workspace_merge(&shared_git, &cwd, merged_sha).await
                                         } else {
                                             None
                                         };

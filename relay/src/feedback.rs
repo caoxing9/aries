@@ -625,35 +625,43 @@ pub async fn serve_file(mut stream: TcpStream, desk: Arc<Desk>) {
     let (method, path) = (first.next().unwrap_or_default(), first.next().unwrap_or_default());
     let range = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("range")).map(|(_, v)| v.trim().to_owned()));
     let name = path.split('?').next().unwrap_or_default().strip_prefix("/feedback/files/").unwrap_or_default();
-    let file = match &desk.files {
-        Some(files) if kept_name(name) => tokio::fs::read(files.dir.join(name)).await.ok(),
+    let opened = match &desk.files {
+        Some(files) if kept_name(name) => tokio::fs::File::open(files.dir.join(name)).await.ok(),
         _ => None,
     };
-    let Some(bytes) = file else {
+    let Some(mut file) = opened else {
         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
         return;
     };
-    let len = bytes.len();
+    let Ok(meta) = file.metadata().await else {
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        return;
+    };
+    let len = meta.len() as usize;
     let (status, from, to) = match range.as_deref().and_then(|r| byte_range(r, len)) {
         Some((from, to)) => ("206 Partial Content", from, to),
         None => ("200 OK", 0, len.saturating_sub(1)),
     };
-    let part = if len == 0 { &bytes[..] } else { &bytes[from..=to] };
+    let part_len = if len == 0 { 0 } else { to - from + 1 };
     let mut answer = format!(
         "HTTP/1.1 {status}\r\ncontent-type: {}\r\ncontent-length: {}\r\naccept-ranges: bytes\r\n\
          cache-control: public, max-age=31536000, immutable\r\nx-content-type-options: nosniff\r\n\
          content-security-policy: default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox\r\n\
          connection: close\r\n",
         type_of(name.rsplit('.').next().unwrap_or_default()),
-        part.len()
+        part_len
     );
     if status.starts_with("206") {
         answer += &format!("content-range: bytes {from}-{to}/{len}\r\n");
     }
     answer += "\r\n";
     let _ = stream.write_all(answer.as_bytes()).await;
-    if method == "GET" {
-        let _ = stream.write_all(part).await;
+    if method == "GET" && part_len > 0 {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        if from == 0 || file.seek(std::io::SeekFrom::Start(from as u64)).await.is_ok() {
+            let mut limited = file.take(part_len as u64);
+            let _ = tokio::io::copy(&mut limited, &mut stream).await;
+        }
     }
     let _ = stream.shutdown().await;
 }
