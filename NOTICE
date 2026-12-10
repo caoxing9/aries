@@ -1,0 +1,14 @@
+Aries
+Copyright 2026 The Aries contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Aries began as a native client for Paseo (https://github.com/getpaseo/paseo),
+Copyright (c) 2025-present Mohamed Boudra, licensed under the Apache License,
+Version 2.0, and its service still speaks Paseo's protocol and imports its data.
+
+Some of the service's behaviour follows T3 Code
+(https://github.com/pingdotgg/t3code), Copyright (c) 2026 T3 Tools Inc.,
+licensed under the MIT License.
+
+Third-party packages Aries depends on keep their own licenses.

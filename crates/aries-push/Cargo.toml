@@ -3,6 +3,7 @@ name = "aries-push"
 version = "0.2.86"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
 
 # Push notifications (`docs/push.md`), shared by the app (a phone's
 # registration, its actions) and the service (what it sends, and the

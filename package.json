@@ -2,6 +2,7 @@
   "name": "aries",
   "version": "0.2.220",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "lint": "oxlint packages desktop/src desktop/e2e mobile/src",
     "fmt": "oxfmt packages desktop/src desktop/e2e mobile/src",

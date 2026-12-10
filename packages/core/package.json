@@ -2,6 +2,7 @@
   "name": "@aries/core",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "What the Mac app and the phone app share: the service's model, the timeline and its folding, conversation helpers, slash commands and the Chinese strings. Pure TypeScript, no DOM, no Node.",
   "type": "module",
   "exports": {

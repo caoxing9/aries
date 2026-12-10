@@ -250,3 +250,8 @@ Auto release → Run workflow。
 ## 致谢
 
 - Mac 应用基于 [Electron](https://www.electronjs.org)、[React](https://react.dev) 和 [shadcn/ui](https://ui.shadcn.com)；手机应用基于 [Expo](https://expo.dev)、[React Native](https://reactnative.dev) 和 [Uniwind](https://uniwind.dev)。
+- Aries 最初是 [Paseo](https://github.com/getpaseo/paseo) 的原生客户端，服务的部分行为参考了 [T3 Code](https://github.com/pingdotgg/t3code)。
+
+## 许可证
+
+[Apache License 2.0](LICENSE)，署名见 [NOTICE](NOTICE)。Aries 的名称和图标不随许可证授予衍生项目使用。
