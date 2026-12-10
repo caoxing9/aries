@@ -277,3 +277,10 @@ the phone app's type check and bundle, the shared packages' tests, and the Rust 
 - The Mac app is built with [Electron](https://www.electronjs.org), [React](https://react.dev) and
   [shadcn/ui](https://ui.shadcn.com); the phone app with [Expo](https://expo.dev),
   [React Native](https://reactnative.dev) and [Uniwind](https://uniwind.dev).
+- Aries began as a native client for [Paseo](https://github.com/getpaseo/paseo), and some of the service's behaviour
+  follows [T3 Code](https://github.com/pingdotgg/t3code).
+
+## License
+
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attributions. The name Aries and its icon are not licensed for
+use by forks.

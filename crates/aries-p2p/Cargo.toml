@@ -3,6 +3,7 @@ name = "aries-p2p"
 version = "0.2.169"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
 
 # Peer to peer between a device and its paired computer (iroh: QUIC, hole
 # punching, through a relay when it cannot be direct). A session over it is

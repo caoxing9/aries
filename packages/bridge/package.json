@@ -2,6 +2,7 @@
   "name": "@aries/bridge",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "The encrypted channel between a phone and a computer: Noise NK, the relay's records, pairing links. Pure TypeScript, runs in Node and in Hermes.",
   "type": "module",
   "exports": {

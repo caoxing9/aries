@@ -3,6 +3,7 @@ name = "aries-interop"
 version = "0.0.0"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
 description = "The earlier phone app's Rust code for the bridge's channel and push (src/relay.rs, as it was), run against the Mac app's and the phone app's TypeScript"
 
 # A tool of the Electron app's tests, built on its own: not a member of the
