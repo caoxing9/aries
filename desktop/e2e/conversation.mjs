@@ -3,7 +3,7 @@
 // view, slash commands and @ mentions, a message queued while the agent
 // works, find and the outline, background work and its stop, rewind and
 // fork. Screenshots go to e2e/shots/conversation-*.png.
-//   npm run build && node e2e/conversation.mjs
+//   pnpm run build && node e2e/conversation.mjs
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

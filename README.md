@@ -145,14 +145,14 @@ To install from source on your own iPhone, sign in to Xcode (*Settings → Accou
 
 ```sh
 cd mobile
-npx expo run:ios --device --configuration Release
+pnpm exec expo run:ios --device --configuration Release
 ```
 
 Xcode asks for a signing team the first time: pick yours in *Signing & Capabilities* (with a free Apple ID, also give
 the app a bundle identifier of your own there). Then trust your Apple ID on the iPhone (*Settings → General → VPN &
 Device Management*). Free signing lasts 7 days: run it again then.
 
-On Android, install the APK the Android workflow builds (Actions → Android → Run workflow), or `npx expo run:android`
+On Android, install the APK the Android workflow builds (Actions → Android → Run workflow), or `pnpm exec expo run:android`
 with the phone plugged in.
 
 **Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
@@ -161,17 +161,17 @@ On the same LAN, the phone can connect directly. From another network it reaches
 
 ## Build from source
 
-Requirements: macOS with Xcode, [Rust](https://rustup.rs) (stable), Node.js 22 and Git.
+Requirements: macOS with Xcode, [Rust](https://rustup.rs) (stable), Node.js 22, [pnpm](https://pnpm.io/installation) 12 (`npm i -g pnpm`: it takes the version `package.json` names) and Git.
 
 ### The Mac app
 
 ```sh
 cargo build -p aries-service    # the service, once
 cd desktop
-npm install
-ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev   # hot reload, on a service of its own
-npm run typecheck && npm test    # types and unit tests
-npm run dist                     # dist/Aries-<version>-mac-<arm64|x64>.dmg, for this Mac
+pnpm install
+ARIES_SERVICE_HOME=~/.aries-dev/service pnpm run dev  # hot reload, on a service of its own
+pnpm run typecheck && pnpm test  # types and unit tests
+pnpm run dist                    # dist/Aries-<version>-mac-<arm64|x64>.dmg, for this Mac
 ```
 
 Use a service home of its own while developing: the default one is the installed app's. More in
@@ -180,10 +180,10 @@ Use a service home of its own while developing: the default one is the installed
 ### The phone app
 
 ```sh
-npm install                      # from the repository root (the npm workspace)
+pnpm install                     # from the repository root (the pnpm workspace)
 cd mobile
-npx expo run:ios                 # build and run in the iOS Simulator (`npx expo run:android`: Android)
-npm run typecheck
+pnpm exec expo run:ios           # build and run in the iOS Simulator (`pnpm exec expo run:android`: Android)
+pnpm run typecheck
 ```
 
 It talks to a computer through the Mac app's LAN bridge or the relay: `node desktop/e2e/phone-host.mjs` runs one on a
@@ -208,7 +208,7 @@ cargo test --workspace --locked  # the service and push
 | `crates/aries-push/` | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's |
 | `crates/aries-p2p/` | Peer to peer (iroh) between a phone and the Mac's bridge: the Mac's `aries-p2p` and the phones' native library |
 | `assets/app-icon/` | The app icon: SVG sources, `build.sh` regenerates every size |
-| `package.json` | The npm workspace, and the version every build takes |
+| `package.json` | The pnpm workspace, and the version every build takes |
 | `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers |
 
 ## Release

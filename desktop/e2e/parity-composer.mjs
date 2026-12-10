@@ -3,7 +3,7 @@
 // conversation while it works (stop, send as, the queue, Escape holding it
 // and taking it back), idle, and `/mcp`. In English, then in Chinese.
 // Screenshots go to e2e/shots/parity-composer-<lang>-*.png.
-//   npm run build && node e2e/parity-composer.mjs [en|zh]
+//   pnpm run build && node e2e/parity-composer.mjs [en|zh]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

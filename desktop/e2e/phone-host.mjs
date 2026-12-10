@@ -2,7 +2,7 @@
 // home (its own service, Claude Code pointed at the local mock), a project
 // with a conversation in it, and its pairing link written to `$LINK_FILE`
 // (default /tmp/aries-phone-host.link). Stays up until stopped.
-//   npm run build && node e2e/phone-host.mjs
+//   pnpm run build && node e2e/phone-host.mjs
 import { writeFileSync } from 'node:fs'
 import { launch } from './harness.mjs'
 

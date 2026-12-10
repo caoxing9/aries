@@ -2,7 +2,7 @@
 // (dnd-kit): dragged and by the keyboard, kept, folded away by a drag; and
 // at the header's right, what is left of the plans this week (a stand-in
 // `codex` on PATH says its limits).
-//   npm run build && node e2e/panes.mjs
+//   pnpm run build && node e2e/panes.mjs
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

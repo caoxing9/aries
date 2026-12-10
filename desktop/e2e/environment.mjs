@@ -2,7 +2,7 @@
 // set from the page, each kept under its own tab, as GitHub does; a reference checked against a stand-in
 // `op`; the secret never comes back to the page or any client, and keeps
 // its value when renamed.
-//   npm run build && node e2e/environment.mjs
+//   pnpm run build && node e2e/environment.mjs
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'

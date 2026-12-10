@@ -3,7 +3,7 @@
 // as it was. The two have the conversation's draft, its queue, the settings
 // and the sidebar's arrangement in common, not where they are; what is done
 // once for the app (notifications, the queue's sending) is done once.
-//   npm run build && node e2e/windows.mjs [en|zh]
+//   pnpm run build && node e2e/windows.mjs [en|zh]
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 

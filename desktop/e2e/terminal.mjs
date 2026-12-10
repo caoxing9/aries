@@ -2,7 +2,7 @@
 // a shell in the Terminal panel (tabs, input, Unicode, resize, replay),
 // the Files panel's tree and context menu, the editor's save and its
 // conflict, an image, a download, and a file opened from the conversation.
-//   npm run build && node e2e/terminal.mjs
+//   pnpm run build && node e2e/terminal.mjs
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'

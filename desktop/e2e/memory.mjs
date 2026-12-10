@@ -3,7 +3,7 @@
 // kept; one is added for the project, edited, pinned, retired and brought
 // back, then deleted (its file moved aside); what Claude Code keeps in its
 // own memory of the project is shown, read only.
-//   npm run build && node e2e/memory.mjs
+//   pnpm run build && node e2e/memory.mjs
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

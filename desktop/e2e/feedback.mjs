@@ -2,7 +2,7 @@
 // program refused; submitted through the real relay (`relay/`, built here)
 // to a stand-in for GitHub's API. The issue links the files, and the relay
 // serves them back as they were.
-//   npm run build && node e2e/feedback.mjs
+//   pnpm run build && node e2e/feedback.mjs
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'

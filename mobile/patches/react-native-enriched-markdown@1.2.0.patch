@@ -1,7 +1,7 @@
-diff --git a/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m b/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m
+diff --git a/ios/renderer/CodeRenderer.m b/ios/renderer/CodeRenderer.m
 index d0a9b3a..1dd8e87 100644
---- a/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m
-+++ b/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m
+--- a/ios/renderer/CodeRenderer.m
++++ b/ios/renderer/CodeRenderer.m
 @@ -8,6 +8,14 @@
  #import "StyleConfig.h"
  #import <React/RCTFont.h>
@@ -31,10 +31,10 @@ index d0a9b3a..1dd8e87 100644
    }
  }
  
-diff --git a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h
+diff --git a/ios/utils/CodeBackground.h b/ios/utils/CodeBackground.h
 index 17f1982..aac318f 100644
---- a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h
-+++ b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h
+--- a/ios/utils/CodeBackground.h
++++ b/ios/utils/CodeBackground.h
 @@ -6,6 +6,9 @@ NS_ASSUME_NONNULL_BEGIN
  
  extern NSString *const CodeAttributeName;
@@ -45,10 +45,10 @@ index 17f1982..aac318f 100644
  @interface CodeBackground : NSObject
  
  - (instancetype)initWithConfig:(StyleConfig *)config;
-diff --git a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m
+diff --git a/ios/utils/CodeBackground.m b/ios/utils/CodeBackground.m
 index 5e5d5bf..91598da 100644
---- a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m
-+++ b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m
+--- a/ios/utils/CodeBackground.m
++++ b/ios/utils/CodeBackground.m
 @@ -4,7 +4,8 @@
  
  NSString *const CodeAttributeName = @"Code";

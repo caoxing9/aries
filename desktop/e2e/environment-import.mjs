@@ -2,7 +2,7 @@
 // settings brought over, by name, so every agent has it; a secret's value
 // never comes to the page, a name an agent's sign-in owns is not offered,
 // and one brought over already is not ticked again.
-//   npm run build && node e2e/environment-import.mjs
+//   pnpm run build && node e2e/environment-import.mjs
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

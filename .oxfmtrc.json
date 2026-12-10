@@ -24,6 +24,6 @@
     "**/.expo/**",
     "**/__snapshots__/**",
     "desktop/e2e/shots/**",
-    "package-lock.json"
+    "pnpm-lock.yaml"
   ]
 }

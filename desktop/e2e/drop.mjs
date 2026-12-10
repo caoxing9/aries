@@ -1,7 +1,7 @@
 // Files dragged over the window: the main area marked as a place to drop
 // them; let go on the composer's text or on the empty middle of the page,
 // they attach to the composer on screen.
-//   npm run build && node e2e/drop.mjs
+//   pnpm run build && node e2e/drop.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch({ env: { ARIES_LANG: 'zh' } })

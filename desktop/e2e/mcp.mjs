@@ -3,7 +3,7 @@
 // the rest (but not to Codex or Grok, which have no SSE); one added for some agents,
 // its secret a ${NAME}; one changed; one removed; the one magpie wrote shown
 // as magpie's and left alone.
-//   npm run build && node e2e/mcp.mjs
+//   pnpm run build && node e2e/mcp.mjs
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

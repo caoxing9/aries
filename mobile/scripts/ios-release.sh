@@ -43,7 +43,7 @@ else
 fi
 export APPLE_TEAM_ID="$TEAM"
 
-CI=1 npx expo prebuild -p ios --clean --no-install
+CI=1 pnpm exec expo prebuild -p ios --clean --no-install
 (cd ios && pod install)
 
 # Each target signs with its own profile (one given on the command line

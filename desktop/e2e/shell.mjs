@@ -2,7 +2,7 @@
 // traffic lights, back and forward, the menu's commands, notifications and
 // the Dock's badge, `aries://` links, the appearance, diagnostics, the
 // update button, and the window's place kept.
-//   npm run build && node e2e/shell.mjs
+//   pnpm run build && node e2e/shell.mjs
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

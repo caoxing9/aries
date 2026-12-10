@@ -1,4 +1,4 @@
-// Metro, in the npm workspace (packages/ are TypeScript sources), with
+// Metro, in the pnpm workspace (packages/ are TypeScript sources), with
 // Uniwind's Tailwind classes compiled from global.css.
 const { getDefaultConfig } = require('expo/metro-config')
 const { withUniwindConfig } = require('uniwind/metro')

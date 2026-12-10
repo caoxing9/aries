@@ -3,7 +3,7 @@
 // dialogs, screenshotted (`e2e/shots/parity-pages-<lang>-*.png`). It checks
 // the words each section shows are there, the language picker switches the
 // page, and the settings take.
-//   npm run build && node e2e/parity-pages.mjs [en|zh]
+//   pnpm run build && node e2e/parity-pages.mjs [en|zh]
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

@@ -5,7 +5,7 @@
 // tabs and "+", a project's new conversation and its draft row, archiving
 // with Undo, the sidebar folded and back, the report-an-issue form, ⌘Q's
 // hint, ⌘1–9, the language applied app-wide, the Mac kept awake.
-//   npm run build && node e2e/parity-frame.mjs
+//   pnpm run build && node e2e/parity-frame.mjs
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 

@@ -23,14 +23,14 @@ desktop/
 ```sh
 cargo build -p aries-service        # from the repository root, once
 cd desktop
-npm install
-npm run dev                          # Electron with hot reload
+pnpm install
+pnpm run dev                         # Electron with hot reload
 ```
 
-`npm run typecheck`, `npm test` (Vitest) and `npm run build` run in CI on
+`pnpm run typecheck`, `pnpm test` (Vitest) and `pnpm run build` run in CI on
 every pull request, and so do the e2e suites and the interop tests (the
 Desktop e2e job, on macOS).
-`npm run e2e` and `npm run e2e:shell` run the built app on a throwaway home
+`pnpm run e2e` and `pnpm run e2e:shell` run the built app on a throwaway home
 (`e2e/harness.mjs`), with screenshots in `e2e/shots/`.
 
 The app starts the service on `~/.aries/service`, the one the installed
@@ -38,7 +38,7 @@ Aries uses. **Use a throwaway home while developing**: the service adopts
 `~/.paseo` on its first start and stops the Paseo daemons it finds.
 
 ```sh
-ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev
+ARIES_SERVICE_HOME=~/.aries-dev/service pnpm run dev
 ```
 
 | Variable | What it does |
@@ -172,7 +172,7 @@ the lists' logic in `lib/sidebar.ts`:
 
 ```sh
 cd desktop
-npm run dist          # release service, then dist/Aries-<version>-mac-<arm64|x64>.{dmg,zip}, for this Mac
+pnpm run dist         # release service, then dist/Aries-<version>-mac-<arm64|x64>.{dmg,zip}, for this Mac
 ```
 
 `scripts/stage-service.sh` builds `aries-service` in release mode and puts
@@ -183,7 +183,7 @@ is carried: the service runs the agents' CLIs, which it finds on the login
 shell's `PATH`, in the usual install folders and inside the Claude and Codex
 apps. `--universal` builds an arm64 and x86_64 service
 in one binary (needs both targets: `rustup target add aarch64-apple-darwin
-x86_64-apple-darwin`), for `npm run package -- --arm64 --x64`, as a release
+x86_64-apple-darwin`), for `pnpm run package --arm64 --x64`, as a release
 does. Both in one run: it writes one `aries-mac.yml` with both zips.
 
 Signing uses a "Developer ID Application" identity from the keychain, or
@@ -194,7 +194,7 @@ Resources too. Notarization runs when `APPLE_API_KEY` (path to the .p8),
 ad hoc so the arm64 app opens (`--x64` on an Intel Mac):
 
 ```sh
-CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
+CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --mac --arm64 --publish never -c.mac.identity=-
 node e2e/packaged.mjs      # opens it on a throwaway home: it must run the service it carries
 ```
 
@@ -341,7 +341,7 @@ second; `aries.log` names it, once an hour. A phone's GitHub (its pull requests)
 
 ### Phones and hosts, tested against the earlier phone app's code
 
-`npm run interop` builds `e2e/interop` (the earlier phone app's `relay.rs`, kept there as it was for phones not updated yet, and
+`pnpm run interop` builds `e2e/interop` (the earlier phone app's `relay.rs`, kept there as it was for phones not updated yet, and
 `aries-push`, compiled as they are) and `../relay`, then runs them against
 this app's bridge and client with a service and a relay of their own: a phone
 pairing, listing projects over the LAN and through the relay, registering for

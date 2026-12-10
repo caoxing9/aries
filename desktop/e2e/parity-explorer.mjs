@@ -1,7 +1,7 @@
 // The explorer's Changes and Files pages, the diff and file tabs, line
 // comments, ⌘P, the terminal panel and git's sheets; in English, then in
 // Chinese.
-//   npm run build && node e2e/parity-explorer.mjs
+//   pnpm run build && node e2e/parity-explorer.mjs
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

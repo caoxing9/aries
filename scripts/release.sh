@@ -51,7 +51,7 @@ git rev-parse -q --verify "refs/tags/v$NEXT" >/dev/null && { echo "v$NEXT is tag
 scripts/set-version.sh "$NEXT"
 # Cargo.lock names the crate's version too.
 cargo update --quiet --offline --package aries 2>/dev/null || cargo check --quiet
-git add package.json package-lock.json desktop/package.json mobile/package.json crates/aries-service/Cargo.toml Cargo.lock
+git add package.json desktop/package.json mobile/package.json crates/aries-service/Cargo.toml Cargo.lock
 git commit --quiet -m "chore(release): $NEXT"
 
 if [ "$DIRECT" = 0 ]; then

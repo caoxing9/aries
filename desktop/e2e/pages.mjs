@@ -1,7 +1,7 @@
 // The app's pages, each driven in the real app against a service of its
 // own: Search, the palette and shortcuts, projects (new folder, settings,
 // rename), automations, plugins, settings, usage, history and import.
-//   npm run build && node e2e/pages.mjs
+//   pnpm run build && node e2e/pages.mjs
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

@@ -1,4 +1,4 @@
-# Packaging the desktop app (electron-builder): `npm run dist`; a release
+# Packaging the desktop app (electron-builder): `pnpm run dist`; a release
 # is `.github/workflows/release.yml`.
 #
 # This is Aries for the Mac, `dev.aries.app`. An app with Sophon's old id,
