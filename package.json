@@ -1,6 +1,6 @@
 {
   "name": "aries",
-  "version": "0.2.217",
+  "version": "0.2.218",
   "private": true,
   "scripts": {
     "lint": "oxlint packages desktop/src desktop/e2e mobile/src",
