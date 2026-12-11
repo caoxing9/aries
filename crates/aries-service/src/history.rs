@@ -950,6 +950,36 @@ pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Val
     Ok((items, text.len()))
 }
 
+/// The model and reasoning effort `session` ran on last, as its CLI's record
+/// says them: Claude Code's on each reply (`message.model`, `effort`), Codex's
+/// on each turn (`turn_context`). Either is `None` where the record does not
+/// say it (an older CLI, a session that never answered).
+pub fn last_choice(family: &str, settings: &Value, session: &str) -> (Option<String>, Option<String>) {
+    record(family, settings, session)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|text| last_choice_in(family, &text))
+        .unwrap_or_default()
+}
+
+fn last_choice_in(family: &str, record: &str) -> (Option<String>, Option<String>) {
+    let (mut model, mut effort) = (None, None);
+    let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    for (_, line) in lines(record) {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        let (said_model, said_effort) = match (family, entry["type"].as_str()) {
+            // A reply Claude Code made up itself (an API error) names no model.
+            ("claude", Some("assistant")) if entry["message"]["model"] != "<synthetic>" => {
+                (&entry["message"]["model"], &entry["effort"])
+            }
+            ("codex", Some("turn_context")) => (&entry["payload"]["model"], &entry["payload"]["effort"]),
+            _ => continue,
+        };
+        model = text(said_model).or(model);
+        effort = text(said_effort).or(effort);
+    }
+    (model, effort)
+}
+
 /// What was said in `session` of a provider of `family`, by its CLI's
 /// record: nothing if there is no such record here.
 pub fn read(family: &str, settings: &Value, session: &str) -> Vec<Value> {
@@ -1092,6 +1122,31 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_session_is_taken_on_the_model_and_effort_it_ran_on_last() {
+        let lines = |entries: &[Value]| entries.iter().map(|e| format!("{e}\n")).collect::<String>();
+        let claude = lines(&[
+            json!({"type":"user","permissionMode":"default","message":{"content":"go"}}),
+            json!({"type":"assistant","effort":"high","message":{"model":"claude-sonnet-5-5","content":[]}}),
+            json!({"type":"user","message":{"content":"/model opus"}}),
+            json!({"type":"assistant","effort":"xhigh","message":{"model":"claude-opus-5-5","content":[]}}),
+            // An API error Claude Code answers with itself: not a model it ran on.
+            json!({"type":"assistant","message":{"model":"<synthetic>","content":[]}}),
+        ]);
+        assert_eq!(last_choice_in("claude", &claude), (Some("claude-opus-5-5".into()), Some("xhigh".into())));
+        // An older Claude Code: no effort said.
+        let older = lines(&[json!({"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[]}})]);
+        assert_eq!(last_choice_in("claude", &older), (Some("claude-sonnet-4-5".into()), None));
+        let codex = lines(&[
+            json!({"type":"turn_context","payload":{"model":"gpt-5-codex","effort":"medium"}}),
+            json!({"type":"turn_context","payload":{"model":"gpt-5.5","effort":"xhigh"}}),
+        ]);
+        assert_eq!(last_choice_in("codex", &codex), (Some("gpt-5.5".into()), Some("xhigh".into())));
+        // Nothing answered yet, and a line cut short.
+        let unanswered = lines(&[json!({"type":"user","message":{"content":"go"}})]) + "{\"type\":\"assi";
+        assert_eq!(last_choice_in("claude", &unanswered), (None, None));
+    }
 
     #[test]
     fn an_agent_a_session_started_is_read_from_its_own_record() {

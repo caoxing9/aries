@@ -2700,6 +2700,21 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 if said.is_empty() {
                     return Err("That session has no record on this host".into());
                 }
+                // The model and effort it ran on last, where its agent still offers them; else
+                // those asked for (the client's default for new conversations).
+                let (model, thinking) = {
+                    let (settings, handle) = (settings.clone(), handle.clone());
+                    let asked = (
+                        request["modelId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned),
+                        request["thinkingOptionId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned),
+                    );
+                    tokio::task::spawn_blocking(move || {
+                        let (model, effort) = crate::history::last_choice(family, &settings, &handle);
+                        crate::models::kept_choice(model, effort, &crate::models::list(family, &settings), asked)
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?
+                };
                 let title: String = said
                     .iter()
                     .find(|item| item["type"] == "user_message")
@@ -2729,7 +2744,8 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 let created = now();
                 let agent = json!({"id":agent_id,"provider":provider,"cwd":workspace["workspaceDirectory"],
                     "workspaceId":workspace["id"],"status":"idle","labels":{},"persistence":{"sessionId":handle},
-                    "currentModeId":provider::mode(family, None),"availableModes":provider::modes(family),
+                    "model":model,"thinkingOptionId":thinking,
+                    "currentModeId":provider::mode(family, request["modeId"].as_str()),"availableModes":provider::modes(family),
                     "pendingPermissions":[],"title":title,"createdAt":created,"updatedAt":created});
                 host.state.agents.insert(agent_id.clone(), agent);
                 if family == "antigravity" {
