@@ -63,7 +63,16 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  type DragEvent,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -205,6 +214,14 @@ export function currentSidebarEntries(): SidebarEntry[] {
     grouping,
   )
 }
+
+// Custom groups turned off: a sidebar by group goes back to by project.
+const offGroups = () => {
+  if (!useSettings.getState().customGroups && useLayout.getState().organize.mode === 'group')
+    setOrganize({ mode: 'project' })
+}
+offGroups()
+useSettings.subscribe(offGroups)
 
 // What opens when the open row is archived: the row beside it, as listed now.
 setSidebarRows(currentSidebarEntries)
@@ -551,6 +568,7 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
   const providers = useApp((s) => s.providers)
   const agents = useApp((s) => s.agents)
   const display = useSettings((s) => s.orchestrationDisplay)
+  const custom = useSettings((s) => s.customGroups)
   const used = useMemo(() => new Set(Object.values(agents).map((a) => a.provider)), [agents])
   const choices = providers.filter((p) => used.has(p.id))
   const pick = (label: string, checked: boolean, onSelect: () => void, icon?: ReactNode) => (
@@ -584,7 +602,7 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
             {pick(t('By project'), organize.mode === 'project', () => setOrganize({ mode: 'project' }), <Folder />)}
             {pick(t('By agent'), organize.mode === 'agent', () => setOrganize({ mode: 'agent' }), <Bot />)}
             {pick(t('In one list'), organize.mode === 'list', () => setOrganize({ mode: 'list' }), <List />)}
-            {pick(t('By group'), organize.mode === 'group', () => setOrganize({ mode: 'group' }), <Users />)}
+            {custom && pick(t('By group'), organize.mode === 'group', () => setOrganize({ mode: 'group' }), <Users />)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub>
@@ -767,11 +785,39 @@ function SectionHeading({
   )
 }
 
+/** What a conversation's row carries while dragged into a group. */
+const DRAGGED = 'application/x-aries-agent'
+
 /** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent, a group of the user's. */
 function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
   const own = group.group
+  // A group of the user's, or Ungrouped: a conversation dropped on it is put in it (or in none).
+  const target = !!own || group.key === 'ungrouped'
+  const [over, setOver] = useState(false)
+  const carries = (e: DragEvent) => target && e.dataTransfer.types.includes(DRAGGED)
   return (
-    <div className="mb-3" data-testid="sidebar-section" data-group={own?.id}>
+    <div
+      className={cn('mb-3 rounded-lg transition-colors', over && 'bg-sidebar-accent/60 ring-1 ring-primary/40')}
+      data-testid="sidebar-section"
+      data-group={own?.id}
+      onDragOver={(e) => {
+        if (!carries(e)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        setOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false)
+      }}
+      onDrop={(e) => {
+        setOver(false)
+        const id = carries(e) ? e.dataTransfer.getData(DRAGGED) : ''
+        if (!id) return
+        e.preventDefault()
+        setGroup(id, own?.id ?? null)
+        if (own) expand(group.key)
+      }}
+    >
       <SectionHeading
         title={own ? own.name : t(group.title)}
         folded={folded}
@@ -785,7 +831,7 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
           ))}
           {own && group.agents.length === 0 && (
             <div className="mx-2 px-2 pb-1 text-[12px] text-muted-foreground/70">
-              {t('Put a conversation here from its menu: Move to group')}
+              {t('Drag a conversation here, or use its menu: Move to group')}
             </div>
           )}
         </div>
@@ -1155,6 +1201,7 @@ function Row({
   actions,
   menu,
   testId,
+  dragId,
 }: {
   selected: boolean
   /** True when a supervised child worker of this conversation is currently selected. */
@@ -1172,12 +1219,23 @@ function Row({
   actions: ReactNode
   menu: ReactNode
   testId: string
+  /** A conversation's id, to be dragged into a group of the user's. */
+  dragId?: string
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div
       className={cn('mx-2 mb-0.5 rounded-lg transition-colors', selected && 'bg-sidebar-accent')}
       data-testid={testId}
+      draggable={!!dragId || undefined}
+      onDragStart={
+        dragId
+          ? (e) => {
+              e.dataTransfer.setData(DRAGGED, dragId)
+              e.dataTransfer.effectAllowed = 'move'
+            }
+          : undefined
+      }
       data-status={status}
       data-selected={selected || undefined}
     >
@@ -1306,6 +1364,7 @@ function RowMenu({
   workspaceId?: string
   archive: ReactNode
 }) {
+  const custom = useSettings((s) => s.customGroups)
   return (
     <>
       {agent && (
@@ -1321,7 +1380,7 @@ function RowMenu({
         label={pinned ? t('Unpin') : t('Pin')}
         onSelect={() => onPin(!pinned)}
       />
-      {agent && <MoveToGroup agent={agent} />}
+      {agent && custom && <MoveToGroup agent={agent} />}
       {workspaceId && (
         <>
           <MenuLine />
@@ -1371,6 +1430,7 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
   const treeExpanded = userExpanded ?? hasAttentionWorker
   const toggleTree = () => setUserExpanded(!treeExpanded)
   const title = conversationTitle(agent)
+  const dragGroups = useLayout((l) => l.organize.mode === 'group')
   const leadingMark = (
     <ProviderStack agent={agent} size={18} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
   )
@@ -1378,6 +1438,7 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
     <>
       <Row
         testId="conversation-row"
+        dragId={dragGroups ? agent.id : undefined}
         selected={selected}
         activeChild={isCurrentAgent && !!openWorker}
         onOpen={(e) => {

@@ -135,6 +135,8 @@ export interface Settings {
   updateEvery: UpdateEvery
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
   numberShortcuts: boolean
+  /** The sidebar's own groups (a customer, a matter): "By group" in its organize menu and "Move to group" on its rows. */
+  customGroups: boolean
   /** The interface's font family (`fontFamily`); empty, the system's. */
   fontFamily: string
   /** The font of code, terminals and numbers (`monoFontFamily`); empty, Menlo. */
@@ -222,6 +224,7 @@ export const defaultSettings: Settings = {
   lidWhen: 'always',
   updateEvery: '5m',
   numberShortcuts: true,
+  customGroups: false,
   fontFamily: '',
   monoFontFamily: '',
   fontSize: 14,
