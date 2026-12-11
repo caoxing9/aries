@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "aries-service"
-version = "0.2.226"
+version = "0.2.227"
 dependencies = [
  "aries-push",
  "base64 0.22.1",
