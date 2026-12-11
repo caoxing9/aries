@@ -1,7 +1,9 @@
 # Builds Aries for macOS (Apple silicon and Intel: the Electron app in desktop/),
 # publishes a GitHub Release with the update manifest the Mac app checks
 # (`latest-mac.yml`), then starts the phone apps' builds of that tag, iOS
-# (ios.yml) and Android (android.yml) at once.
+# (ios.yml) and Android (android.yml) at once. Aries for Windows is built
+# beside the Mac's and added to the release once it is out (`windows`,
+# `release-windows`): a Windows build that fails holds back no release.
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 name: Release
@@ -160,6 +162,72 @@ jobs:
           name: macos
           path: out/*
 
+  # Aries for Windows (x64): an NSIS installer, not signed yet, and the
+  # update manifest (`aries.yml`) the installed app checks. Built while the
+  # Mac's is, and cancelled by a newer release as that one is.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    concurrency:
+      group: release-windows
+      cancel-in-progress: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-windows
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Version
+        run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
+      - name: Dependencies
+        uses: pnpm/setup@v3
+        with:
+          cache: true
+          save-cache: false
+          require-lockfile: true
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$(scripts/version.sh)" "${{ github.sha }}" > desktop/build/release-notes.md
+          [ -s desktop/build/release-notes.md ] || rm desktop/build/release-notes.md
+      - name: The service
+        working-directory: desktop
+        run: scripts/stage-service.sh
+      - name: Package
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          pnpm exec electron-vite build
+          pnpm exec electron-builder --win --x64 --publish never
+      - name: Check the app
+        working-directory: desktop
+        run: |
+          test -f dist/win-unpacked/Aries.exe
+          test -f dist/win-unpacked/resources/service/aries-service.exe
+          test -f dist/win-unpacked/resources/service/aries-p2p.exe
+          dist/win-unpacked/resources/service/aries-service.exe --version
+          # The update the installed app downloads.
+          V=$(../scripts/version.sh)
+          grep -F "url: Aries-$V-windows-x64.exe" dist/aries.yml
+      - name: The release files
+        run: |
+          V=$(scripts/version.sh)
+          mkdir -p out
+          cp "desktop/dist/Aries-$V-windows-x64.exe" "desktop/dist/Aries-$V-windows-x64.exe.blockmap" desktop/dist/aries.yml out/
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+
   # Only gh and the files: Linux, not one of the few Macs.
   release:
     needs: macos
@@ -175,10 +243,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+      # The Mac's files: Windows' are added by `release-windows`.
       - uses: actions/download-artifact@v4
         with:
+          name: macos
           path: dist
-          merge-multiple: true
       - name: Version
         run: |
           scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
@@ -240,3 +309,29 @@ jobs:
           TAG="v$(scripts/version.sh)"
           gh workflow run ios.yml --ref "$TAG"
           gh workflow run android.yml --ref "$TAG"
+
+  # Windows' installer and update manifest, into the release once it is
+  # out. Also under a name without the version, for the download link
+  # (releases/latest/download/Aries-windows-x64.exe).
+  release-windows:
+    needs: [windows, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - name: Into the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
+          V=$(scripts/version.sh)
+          cp "dist/Aries-$V-windows-x64.exe" dist/Aries-windows-x64.exe
+          ls -la dist
+          gh release upload "v$V" dist/* --clobber
