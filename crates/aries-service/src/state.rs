@@ -85,6 +85,11 @@ pub struct State {
     /// Lazily created collaboration board metadata keyed by root agent id.
     #[serde(default)]
     pub boards: BTreeMap<String, Value>,
+    /// The sidebar's groups the user made (a customer, a matter), in
+    /// their order: `{id, name}`. A conversation is in one by its
+    /// `aries.group` label.
+    #[serde(default)]
+    pub sidebar_groups: Vec<Value>,
 }
 
 impl State {

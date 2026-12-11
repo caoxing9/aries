@@ -19,5 +19,18 @@
   "This computer": "这台电脑",
   "Work in an isolated copy of the repository": "在仓库的独立副本中工作",
   "{} timed out": "{} 超时",
-  "New": "新建"
+  "New": "新建",
+  "Groups": "分组",
+  "By group": "按自定义分组",
+  "New group…": "新建分组…",
+  "New group": "新建分组",
+  "Rename group": "重命名分组",
+  "Delete group": "删除分组",
+  "Its conversations stay, ungrouped": "其中的会话保留，变为未分组",
+  "Move to group": "移到分组",
+  "No group": "不分组",
+  "Ungrouped": "未分组",
+  "Put a conversation here from its menu: Move to group": "在会话的菜单里选「移到分组」放进来",
+  "Could not save the groups": "无法保存分组",
+  "Could not move the conversation": "无法移动会话"
 }

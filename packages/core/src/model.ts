@@ -650,6 +650,8 @@ export interface Agent {
   pinned: boolean
   /** Its title was given by someone (Rename; the label `aries.named`), not taken from its first message. */
   named?: boolean
+  /** The sidebar group of the user's it is in (the label `aries.group`). */
+  group?: string
   /** Started by a schedule's run (the label `paseo.schedule-id`). */
   scheduled?: boolean
   pending: Permission[]
@@ -800,6 +802,7 @@ export function agentOf(v: unknown): Agent | null {
     archived: isSet(v, 'archivedAt'),
     pinned: str(labels, 'aries.pinned') === '1',
     named: str(labels, 'aries.named') === '1',
+    ...(str(labels, 'aries.group') ? { group: str(labels, 'aries.group') } : {}),
     scheduled: isSet(labels, 'aries.schedule-id') || isSet(labels, 'paseo.schedule-id'),
     pending: arr(v, 'pendingPermissions')
       .map(permissionOf)

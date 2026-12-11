@@ -7,7 +7,8 @@
 // window's.
 
 import { create } from 'zustand'
-import { DEFAULT_ORGANIZE, type Organize } from '@aries/core/sidebar'
+import { DEFAULT_ORGANIZE, type Organize, type UserGroup } from '@aries/core/sidebar'
+import { saveSidebarGroups, setAgentGroup, useApp } from './app'
 import { isMainWindow } from '@/lib/window'
 import { share } from './share'
 
@@ -80,7 +81,9 @@ function load(): Layout {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Layout>
     // Sections, which there were once, are not carried over.
     const { sections: _gone, ...organize } = (saved.organize ?? {}) as Partial<Organize> & { sections?: unknown }
-    const layout = stripEphemeral({ ...initial, ...saved, organize: { ...DEFAULT_ORGANIZE, ...organize } })
+    // The groups were once kept here; the service keeps them now.
+    const { grouping: _local, ...rest } = saved as Partial<Layout> & { grouping?: unknown }
+    const layout = stripEphemeral({ ...initial, ...rest, organize: { ...DEFAULT_ORGANIZE, ...organize } })
     // A layout from before the explorer: its right panel becomes the explorer's tab.
     if (saved.explorerTabs === undefined && saved.right && !EPHEMERAL_TABS.has(saved.right)) {
       layout.explorerTabs = [saved.right]
@@ -187,3 +190,38 @@ export function moveProject(ids: string[], id: string, index: number): void {
 export function setOrganize(patch: Partial<Organize>): void {
   useLayout.setState((l) => ({ organize: { ...l.organize, ...patch } }))
 }
+
+// The user's own groups: the service keeps them (every client has them); what is folded is this Mac's.
+
+const newGroupId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+const groups = (): UserGroup[] => useApp.getState().sidebarGroups
+
+/** A new group, last of them; its id. With `agentId`, that conversation is put in it. */
+export function addGroup(name: string, agentId?: string): string {
+  const id = newGroupId()
+  saveSidebarGroups([...groups(), { id, name }])
+  if (agentId) setAgentGroup(agentId, id)
+  return id
+}
+
+export function renameGroup(id: string, name: string): void {
+  saveSidebarGroups(groups().map((g) => (g.id === id ? { ...g, name } : g)))
+}
+
+/** A group taken away; its conversations are in none again (the service sees to it; nothing of theirs goes). */
+export function removeGroup(id: string): void {
+  saveSidebarGroups(groups().filter((g) => g.id !== id))
+  useLayout.setState((l) => ({ collapsed: l.collapsed.filter((k) => k !== `group:${id}`) }))
+}
+
+/** A group moved up (-1) or down (+1) among them. */
+export function moveGroup(id: string, by: number): void {
+  const list = [...groups()]
+  const at = list.findIndex((g) => g.id === id)
+  const to = at + by
+  if (at < 0 || to < 0 || to >= list.length) return
+  list.splice(to, 0, ...list.splice(at, 1))
+  saveSidebarGroups(list)
+}
+
+export { setAgentGroup as setGroup }
