@@ -16,7 +16,11 @@
 
 <p align="center">
   <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/badge/Download_for_Mac-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac"></a>
-  <a href="https://testflight.apple.com/join/tBunR8gu"><img src="https://img.shields.io/badge/iPhone_beta_on_TestFlight-0D96F6?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone beta on TestFlight"></a>
+  <a href="https://apps.apple.com/app/aries-ai-agents/id6843902835"><img src="docs/badges/app-store-en.svg" height="40" alt="Download on the App Store"></a>
+</p>
+
+<p align="center">
+  <sub>iPhone and iPad · newest builds in the <a href="https://testflight.apple.com/join/tBunR8gu">TestFlight beta</a></sub>
 </p>
 
 ---
@@ -62,7 +66,7 @@ See the [native service guide](docs/native-service.md) for what the host service
 
 ### A closer look
 
-**On your phone.** The iPhone app (public beta on [TestFlight](https://testflight.apple.com/join/tBunR8gu)) pairs with your Mac by QR code or right over the Wi-Fi: every conversation, its diffs, and its approvals, wherever you are.
+**On your phone.** The iPhone app (on the [App Store](https://apps.apple.com/app/aries-ai-agents/id6843902835)) pairs with your Mac by QR code or right over the Wi-Fi: every conversation, its diffs, and its approvals, wherever you are.
 
 <img src="docs/screenshots/nearby-dark.webp" alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
 
@@ -177,7 +181,9 @@ the app and restarts it. The cask installs whichever release is newest and leave
 
 ### iPhone and Android
 
-**iPhone**: join the public beta on [TestFlight](https://testflight.apple.com/join/tBunR8gu) (install Apple's TestFlight app first), then pair it with your Mac (below).
+**iPhone and iPad**: install Aries from the [App Store](https://apps.apple.com/app/aries-ai-agents/id6843902835), then pair it with your Mac (below). To get new builds before
+they reach the App Store, join the [TestFlight beta](https://testflight.apple.com/join/tBunR8gu) instead (install Apple's TestFlight app first); it is also the
+way in from China mainland, where the App Store does not carry Aries yet.
 
 To build it from source for your own iPhone instead, sign in to Xcode (*Settings → Accounts*), plug in the iPhone, turn on
 *Developer Mode* (*Settings → Privacy & Security*), set up the build tools (below) and run

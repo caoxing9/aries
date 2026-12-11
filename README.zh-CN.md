@@ -16,7 +16,11 @@
 
 <p align="center">
   <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD_Mac_%E7%89%88-000000?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版"></a>
-  <a href="https://testflight.apple.com/join/tBunR8gu"><img src="https://img.shields.io/badge/iPhone_%E5%85%AC%E6%B5%8B%EF%BC%88TestFlight%EF%BC%89-0D96F6?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone 公测（TestFlight）"></a>
+  <a href="https://apps.apple.com/app/aries-ai-agents/id6843902835"><img src="docs/badges/app-store-zh.svg" height="40" alt="从 App Store 下载"></a>
+</p>
+
+<p align="center">
+  <sub>支持 iPhone 和 iPad · 抢先体验新版本或在中国大陆安装：<a href="https://testflight.apple.com/join/tBunR8gu">TestFlight 公测</a></sub>
 </p>
 
 ---
@@ -49,7 +53,7 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 
 ### 截图
 
-**手机上。** iPhone 版（[TestFlight](https://testflight.apple.com/join/tBunR8gu) 公测中）扫码或在同一个 Wi-Fi 下直接和 Mac 配对：所有对话、改动和审批，走到哪儿都能处理。
+**手机上。** iPhone 版（[App Store](https://apps.apple.com/app/aries-ai-agents/id6843902835) 下载）扫码或在同一个 Wi-Fi 下直接和 Mac 配对：所有对话、改动和审批，走到哪儿都能处理。
 
 <img src="docs/screenshots/nearby-dark.webp" alt="添加主机：同一网络里找到四台 Mac，其中一台已配对；旁边是通过局域网连着这台 Mac 的 iPhone">
 
@@ -161,7 +165,8 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 
 ### iPhone 和 Android
 
-**iPhone**：在 [TestFlight](https://testflight.apple.com/join/tBunR8gu) 加入公测（先装苹果的 TestFlight 应用），再和 Mac 配对（见下文）。
+**iPhone 和 iPad**：从 [App Store](https://apps.apple.com/app/aries-ai-agents/id6843902835) 安装 Aries，再和 Mac 配对（见下文）。想在新版本上架前抢先用，可以改为加入
+[TestFlight 公测](https://testflight.apple.com/join/tBunR8gu)（先装苹果的 TestFlight 应用）；中国大陆区 App Store 暂未上架 Aries，大陆用户也请走 TestFlight。
 
 如果想从源码自己装到 iPhone 上，在 Xcode 登录 Apple ID（*Settings → Accounts*），连上 iPhone，打开
 *开发者模式*（*设置 → 隐私与安全性*），准备好构建工具（见下文），然后运行
