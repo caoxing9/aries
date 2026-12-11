@@ -2,7 +2,7 @@
   "name": "aries-desktop",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.2.225",
+  "version": "0.2.226",
   "description": "Aries desktop: an Electron client for aries-service",
   "author": "Aries contributors",
   "main": "out/main/index.js",
