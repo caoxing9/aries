@@ -45,6 +45,7 @@ import {
   workChanges,
   workTally,
 } from '@aries/core/fold'
+import type { ArtifactItem } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
@@ -69,6 +70,7 @@ import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
+import { openFile } from '@/features/files/open'
 import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
 import { subscribeTick } from '@/features/orchestration/activity'
@@ -1179,12 +1181,18 @@ function FilesCard({
   title,
   files,
   icon,
+  openFrom,
 }: {
   title: string
   files: { path: string; added?: number; removed?: number }[]
   icon: Pick<IconProps, 'sf' | 'md'>
+  /** The conversation the files are of: each opens on its page (a picture drawn, a video played). */
+  openFrom?: Agent
 }) {
   const [open, setOpen] = useState(false)
+  const workspaceDir = useApp((s) =>
+    openFrom?.workspaceId ? s.workspaces[openFrom.workspaceId]?.directory : undefined,
+  )
   const added = files.reduce((n, f) => n + (f.added ?? 0), 0)
   const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0)
   return (
@@ -1208,15 +1216,79 @@ function FilesCard({
         />
       </Pressable>
       {open &&
-        files.map((f) => (
-          <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
-            <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
-              {shortPath(f.path)}
-            </Text>
-            <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
-          </View>
-        ))}
+        files.map((f) => {
+          const line = (
+            <>
+              <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
+                {shortPath(f.path)}
+              </Text>
+              <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
+            </>
+          )
+          if (!openFrom) {
+            return (
+              <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
+                {line}
+              </View>
+            )
+          }
+          return (
+            <Pressable
+              key={f.path}
+              onPress={() =>
+                openFile(f.path, {
+                  agentId: openFrom.id,
+                  workspaceId: openFrom.workspaceId,
+                  workspaceDir,
+                  cwd: openFrom.cwd,
+                })
+              }
+              accessibilityRole="link"
+              accessibilityLabel={f.path}
+              className="flex-row items-center gap-2 border-t border-border px-3 py-2 active:bg-accent"
+            >
+              {line}
+              <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />
+            </Pressable>
+          )
+        })}
     </View>
+  )
+}
+
+/** A file the turn made for the user (`ArtifactMetadata.UserFacing`); pressed, it opens on its page. */
+function ArtifactCard({ artifact: a, agent }: { artifact: ArtifactItem; agent: Agent }) {
+  const workspaceDir = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
+  const name = a.path.split('/').pop() || a.path
+  return (
+    <Pressable
+      onPress={() =>
+        openFile(a.path, { agentId: agent.id, workspaceId: agent.workspaceId, workspaceDir, cwd: agent.cwd })
+      }
+      accessibilityRole="link"
+      accessibilityLabel={name}
+      className="gap-1.5 rounded-2xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 active:opacity-70"
+    >
+      <View className="flex-row flex-wrap items-center gap-1.5">
+        <Icon sf="sparkles" md="auto-awesome" size={14} color="primary" />
+        <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
+          {name}
+        </Text>
+        <View className="rounded-full bg-primary/10 px-2 py-0.5">
+          <Text className="text-[10px] font-medium text-primary">{t('Artifact')}</Text>
+        </View>
+        {a.requestFeedback && (
+          <View className="rounded-full bg-primary/15 px-2 py-0.5">
+            <Text className="text-[10px] font-semibold text-primary">{t('Feedback requested')}</Text>
+          </View>
+        )}
+      </View>
+      {!!a.summary && (
+        <Text selectable className="text-xs leading-[18px] text-foreground">
+          {a.summary}
+        </Text>
+      )}
+    </Pressable>
   )
 }
 
@@ -1496,6 +1568,7 @@ export const RowView = memo(function RowView({
           title={files.length === 1 ? t('Made 1 file') : tf('Made {} files', files.length)}
           files={files}
           icon={{ sf: 'shippingbox', md: 'inventory-2' }}
+          openFrom={agent}
         />
       )
     }
@@ -1504,32 +1577,9 @@ export const RowView = memo(function RowView({
       if (!list.length) return null
       return (
         <View className="my-1 gap-2">
-          {list.map((a) => {
-            const name = a.path.split('/').pop() || a.path
-            return (
-              <View key={a.path} className="gap-1.5 rounded-2xl border border-primary/25 bg-primary/5 px-3.5 py-2.5">
-                <View className="flex-row flex-wrap items-center gap-1.5">
-                  <Icon sf="sparkles" md="auto-awesome" size={14} color="primary" />
-                  <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
-                    {name}
-                  </Text>
-                  <View className="rounded-full bg-primary/10 px-2 py-0.5">
-                    <Text className="text-[10px] font-medium text-primary">{t('Artifact')}</Text>
-                  </View>
-                  {a.requestFeedback && (
-                    <View className="rounded-full bg-primary/15 px-2 py-0.5">
-                      <Text className="text-[10px] font-semibold text-primary">{t('Feedback requested')}</Text>
-                    </View>
-                  )}
-                </View>
-                {!!a.summary && (
-                  <Text selectable className="text-xs leading-[18px] text-foreground">
-                    {a.summary}
-                  </Text>
-                )}
-              </View>
-            )
-          })}
+          {list.map((a) => (
+            <ArtifactCard key={a.path} artifact={a} agent={agent} />
+          ))}
         </View>
       )
     }
