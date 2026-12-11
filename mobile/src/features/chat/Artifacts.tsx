@@ -5,7 +5,7 @@
 // the conversation's workspace as the workspace's, one elsewhere as the
 // conversation's artifact, which the service reads for it.
 
-import { router, Stack } from 'expo-router'
+import { Stack } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/conversation'
@@ -13,6 +13,7 @@ import { Icon } from '@/components/Icon'
 import { WorkingMark } from '@/components/WorkingMark'
 import { Note } from '@/features/changes/parts'
 import { iconOf } from '@/features/files/FolderScreen'
+import { openFile } from '@/features/files/open'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 
@@ -94,24 +95,8 @@ export function ArtifactsScreen({ agentId }: { agentId: string }) {
     return out
   }, [list])
 
-  const show = (a: Artifact) => {
-    const inside = cwd && agent?.workspaceId && a.path.startsWith(`${cwd}/`)
-    if (inside)
-      router.push({
-        pathname: '/file',
-        params: { workspaceId: agent.workspaceId!, path: a.path.slice(cwd.length + 1), size: String(a.size) },
-      })
-    else
-      router.push({
-        pathname: '/file',
-        params: {
-          artifactOf: agentId,
-          dir: a.path.slice(0, a.path.lastIndexOf('/')),
-          path: a.path.slice(a.path.lastIndexOf('/') + 1),
-          size: String(a.size),
-        },
-      })
-  }
+  const show = (a: Artifact) =>
+    openFile(a.path, { agentId, workspaceId: agent?.workspaceId, workspaceDir: cwd }, a.size)
 
   return (
     <View className="flex-1 bg-grouped">
