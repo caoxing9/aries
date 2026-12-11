@@ -373,8 +373,10 @@ function HostLine() {
   const current = hosts?.current ? all.find((h) => h.id === hosts.current) : undefined
   const otherSpaces = hosts?.spaces.filter((s) => s.id !== null) ?? []
   const mySpace = hosts?.spaces.find((s) => s.id === null)
-  // Another computer's or space's name; this Mac's first space's once there are others beside it.
-  const remote = current?.name ?? (otherSpaces.length && mySpace ? mySpace.name : undefined)
+  // This Mac's first space's name: the one it was given, else "My space" once there are others beside it.
+  const myName = mySpace?.named ? mySpace.name : otherSpaces.length ? t('My space') : undefined
+  // Another computer's or space's name; this Mac's first space's when it has one.
+  const remote = current?.name ?? myName
   const words =
     conn.status === 'connecting'
       ? remote
@@ -406,7 +408,7 @@ function HostLine() {
           </DropdownMenuLabel>
           <MenuRow
             icon={<Cpu />}
-            label={mySpace && otherSpaces.length ? mySpace.name : t('This Mac')}
+            label={myName ?? t('This Mac')}
             checked={!hosts?.current}
             onSelect={() => void window.aries.hosts?.switchTo(null)}
           />
@@ -448,8 +450,9 @@ function HostLine() {
             label={t('Pair a device…')}
             onSelect={() => showPage('settings', { tab: 'connections', pair: String(Date.now()) })}
           />
-          {/* The space in use, renamed here as in Settings › Connections; its removal stays there, with what it keeps. */}
-          {otherSpaces.length > 0 && (!current || hosts?.spaces.some((s) => s.id === current.id)) && (
+          {/* The space in use, renamed here as in Settings › Connections (the only one too: its name then heads
+              this line); its removal stays there, with what it keeps. */}
+          {mySpace && (!current || hosts?.spaces.some((s) => s.id === current.id)) && (
             <MenuRow
               icon={<Pencil />}
               label={t('Rename this space…')}
@@ -457,7 +460,7 @@ function HostLine() {
                 openFrameDialog({
                   kind: 'rename-space',
                   id: current?.id ?? null,
-                  name: current?.name ?? mySpace?.name ?? '',
+                  name: current?.name ?? myName ?? mySpace.name,
                 })
               }
             />

@@ -146,9 +146,11 @@ function state(): HostsState {
   const file = loadHosts()
   const current = file.current
   const first = firstSpaceHome()
+  const given = mySpaceName()
   const mine: HostView = {
     id: null,
-    name: mySpaceName() ?? (spaces().length ? 'My space' : deviceName()),
+    name: given ?? (spaces().length ? 'My space' : deviceName()),
+    named: given !== null,
     kind: 'mac',
     detail: [short(first), `port ${portOf(first) ?? 6767}`].join(' · '),
     current: current === null,
