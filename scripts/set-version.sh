@@ -6,7 +6,10 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 V="${1#v}"
 case "$V" in refs/tags/*) V="${V#refs/tags/v}" ;; esac
-python3 - "$ROOT" "$V" <<'PY'
+# `python` where there is no `python3` that runs (Windows).
+PYTHON=python3
+python3 -c '' 2>/dev/null || PYTHON=python
+"$PYTHON" - "$ROOT" "$V" <<'PY'
 import json, re, sys
 root, v = sys.argv[1], sys.argv[2]
 for manifest in ("crates/aries-service/Cargo.toml",):

@@ -163,6 +163,7 @@ function runScript(
     const child = spawn(process.execPath, [path, sdk, claude, ...args], {
       env: { ...serviceEnv(claude), ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     })
     let buffer = ''
     child.stdout.on('data', (chunk: Buffer) => {
@@ -197,7 +198,12 @@ function askServers(claude: string, cwd: string): Promise<McpServer[]> {
   return new Promise((resolve, reject) => {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
     // The agents' own environment: with the Finder's `PATH`, a server run by `npx` would fail here only.
-    const child = spawn(claude, args, { cwd, env: serviceEnv(claude), stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(claude, args, {
+      cwd,
+      env: serviceEnv(claude),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
     let latest: McpServer[] | null = null
     let stderr = ''
     let again: NodeJS.Timeout | undefined

@@ -1,15 +1,25 @@
 //! Installing an agent's CLI on this host, each with its own installer,
 //! into `~/.local/bin` (where [`super::binary`] looks): what a person
-//! would paste into a terminal, run for them.
+//! would paste into a terminal, run for them. On Windows the vendors'
+//! PowerShell installers, each into its own folder [`super::on_host`]
+//! looks in.
 
 use std::{env, path::PathBuf, process::Stdio, time::Duration};
 
 /// How long an installer may take (a download over a slow line).
 const LIMIT: Duration = Duration::from_secs(15 * 60);
 
-/// The shell script that installs `family`'s CLI on this host, or why
-/// there is none.
+/// The script that installs `family`'s CLI on this host (for `bash`, or on
+/// Windows for PowerShell), or why there is none.
 pub(crate) fn script(family: &str) -> Result<String, String> {
+    if cfg!(windows) {
+        windows_script(family)
+    } else {
+        unix_script(family)
+    }
+}
+
+fn unix_script(family: &str) -> Result<String, String> {
     let curl = |url: &str| format!("curl -fsSL --retry 3 {url} | bash");
     Ok(match family {
         "claude" => curl("https://claude.ai/install.sh"),
@@ -49,49 +59,46 @@ pub(crate) fn script(family: &str) -> Result<String, String> {
     })
 }
 
+/// Each vendor's own Windows installer, as its docs give it: Claude Code
+/// into `~\.local\bin`, Codex into `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`,
+/// Grok Build into `~\.grok\bin`, Antigravity's `agy` into
+/// `%LOCALAPPDATA%\agy\bin`; Gemini CLI with npm into its global folder
+/// (`%APPDATA%\npm`, no administrator needed).
+fn windows_script(family: &str) -> Result<String, String> {
+    let irm = |url: &str| format!("irm {url} | iex");
+    Ok(match family {
+        "claude" => irm("https://claude.ai/install.ps1"),
+        "codex" => irm("https://chatgpt.com/codex/install.ps1"),
+        "grok" => irm("https://x.ai/cli/unified/install.ps1"),
+        "antigravity" => irm("https://antigravity.google/cli/install.ps1"),
+        "gemini" => {
+            let npm = super::on_host("npm")
+                .ok_or("Gemini CLI installs with npm: install Node.js 20 or later first")?;
+            let npm = npm.display().to_string().replace('\'', "''");
+            format!(
+                "& '{npm}' install -g @google/gemini-cli@latest; \
+                 if ($LASTEXITCODE -ne 0) {{ throw \"npm stopped ($LASTEXITCODE)\" }}"
+            )
+        }
+        _ => return Err("Aries does not install this agent".to_owned()),
+    })
+}
+
 /// Runs `family`'s installer; where its CLI now is, or why it is not.
 pub(crate) async fn run(family: &str) -> Result<PathBuf, String> {
     let script = script(family)?;
-    let home = env::var("HOME").map_err(|_| "No home folder to install into".to_owned())?;
+    env::var_os("HOME").ok_or_else(|| "No home folder to install into".to_owned())?;
+    let mut command = if cfg!(windows) {
+        crate::platform::powershell(&script)
+    } else {
+        let mut command = tokio::process::Command::new("/bin/bash");
+        command.arg("-c").arg(&script);
+        command
+    };
     // The system's tools, and the folder of the npm used (its `node`).
-    let mut path = "/usr/bin:/bin:/usr/sbin:/sbin".to_owned();
-    if let Some(dir) = super::on_host("npm")
-        .as_deref()
-        .and_then(|npm| npm.parent())
-    {
-        path = format!("{}:{path}", dir.display());
-    }
-    let mut command = tokio::process::Command::new("/bin/bash");
-    command
-        .arg("-c")
-        .arg(&script)
-        .env_clear()
-        .env("PATH", path)
-        .env("HOME", &home)
-        // Its own shell, for an installer that puts `~/.local/bin` on its `PATH`.
-        .env(
-            "SHELL",
-            env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_owned()),
-        )
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    for name in [
-        "USER",
-        "LANG",
-        "TMPDIR",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
-        "NO_PROXY",
-        "https_proxy",
-        "http_proxy",
-        "no_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ] {
-        if let Some(value) = env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    let npm = super::on_host("npm");
+    crate::platform::installer_env(&mut command, npm.as_deref().and_then(|npm| npm.parent()));
+    command.stdin(Stdio::null()).kill_on_drop(true);
     let out = tokio::time::timeout(LIMIT, command.output())
         .await
         .map_err(|_| "The installer took too long".to_owned())?
@@ -123,8 +130,13 @@ mod tests {
     #[test]
     fn every_family_has_an_installer_or_says_why() {
         for family in ["claude", "codex", "grok", "antigravity"] {
-            assert!(script(family).unwrap().contains("curl"), "{family}");
+            assert!(unix_script(family).unwrap().contains("curl"), "{family}");
+            assert!(
+                windows_script(family).unwrap().starts_with("irm https://"),
+                "{family}"
+            );
         }
         assert!(script("nothing").is_err());
+        assert!(windows_script("nothing").is_err());
     }
 }

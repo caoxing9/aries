@@ -729,15 +729,17 @@ pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
 }
 
 /// Where `provider` (a program's name) is on this host: on the service's
-/// `PATH`, or where the CLIs and their tools are usually installed.
+/// `PATH`, or where the CLIs and their tools are usually installed. On
+/// Windows under any of the names a command runs by (`claude.exe`,
+/// `gemini.cmd`), and in the folders its installers use.
 pub(crate) fn on_host(provider: &str) -> Option<PathBuf> {
-    let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+    let mut dirs: Vec<PathBuf> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(provider))
         .collect();
     // Where the CLIs are installed, for a service started with a bare
     // `PATH` (an app opened from the Finder has no shell's).
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = &home {
         for dir in [
             ".local/bin",
             ".claude/local",
@@ -745,35 +747,66 @@ pub(crate) fn on_host(provider: &str) -> Option<PathBuf> {
             ".npm-global/bin",
             ".volta/bin",
         ] {
-            paths.push(home.join(dir).join(provider));
+            dirs.push(home.join(dir));
+        }
+        if provider == "grok" {
+            dirs.push(home.join(".grok/bin"));
         }
     }
-    if provider == "grok" && let Some(home) = env::var_os("HOME") {
-        paths.push(PathBuf::from(home).join(".grok/bin/grok"));
-    }
-    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        paths.push(PathBuf::from(dir).join(provider));
+    if cfg!(windows) {
+        // npm's global folder (Gemini CLI, Codex from npm), and where the
+        // PowerShell installers put Codex (`install.ps1`) and Antigravity's
+        // `agy`.
+        if let Some(roaming) = env::var_os("APPDATA").map(PathBuf::from) {
+            dirs.push(roaming.join("npm"));
+        }
+        if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            dirs.push(
+                local
+                    .join("Programs")
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin"),
+            );
+            dirs.push(local.join("agy").join("bin"));
+        }
+        if let Some(programs) = env::var_os("ProgramFiles").map(PathBuf::from) {
+            dirs.push(programs.join("nodejs"));
+        }
+    } else {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            dirs.push(PathBuf::from(dir));
+        }
     }
     // Installed with npm under nvm (Gemini CLI's own way): the newest
     // Node's first.
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = &home {
         let mut nodes: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
             .into_iter()
             .flatten()
             .flatten()
-            .map(|entry| entry.path().join("bin").join(provider))
+            .map(|entry| entry.path().join("bin"))
             .collect();
         nodes.sort_by_key(|path| std::cmp::Reverse(node_version(path)));
-        paths.extend(nodes);
+        dirs.extend(nodes);
+    }
+    if let Some(found) = dirs
+        .iter()
+        .find_map(|dir| crate::platform::in_dir(dir, provider))
+    {
+        return Some(found);
     }
     if cfg!(target_os = "macos") && provider == "codex" {
         for app in ["ChatGPT", "Codex"] {
-            paths.push(
-                format!("/Applications/{app}.app/Contents/Resources/codex-cli/bin/codex").into(),
-            );
+            let path = PathBuf::from(format!(
+                "/Applications/{app}.app/Contents/Resources/codex-cli/bin/codex"
+            ));
+            if path.is_file() {
+                return Some(path);
+            }
         }
     }
-    paths.into_iter().find(|path| path.is_file())
+    None
 }
 
 /// The Node version a path under `~/.nvm/versions/node/v<version>/` is of.

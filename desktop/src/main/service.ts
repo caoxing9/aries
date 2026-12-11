@@ -20,6 +20,9 @@ export function serviceHome(): string {
   return process.env.ARIES_SERVICE_HOME || join(homedir(), '.aries', 'service')
 }
 
+/** A program's file name: `.exe` on Windows. */
+const exe = (name: string): string => (process.platform === 'win32' ? `${name}.exe` : name)
+
 /**
  * The service program: `ARIES_SERVICE_BIN`; inside a packaged app, the one
  * it carries; in development, the workspace's `target/` build; else the
@@ -28,18 +31,18 @@ export function serviceHome(): string {
 export function serviceProgram(): string | null {
   const candidates = [
     process.env.ARIES_SERVICE_BIN,
-    process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, 'aries-service'),
+    process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, exe('aries-service')),
     // `Resources/service/`, beside the plugins that come with it
     // (`scripts/stage-service.sh`).
-    app.isPackaged ? join(process.resourcesPath, 'service', 'aries-service') : undefined,
-    app.isPackaged ? join(process.resourcesPath, 'aries-service') : undefined,
+    app.isPackaged ? join(process.resourcesPath, 'service', exe('aries-service')) : undefined,
+    app.isPackaged ? join(process.resourcesPath, exe('aries-service')) : undefined,
     // `desktop/` sits in the Cargo workspace.
-    join(app.getAppPath(), '..', 'target', 'debug', 'aries-service'),
-    join(app.getAppPath(), '..', 'target', 'release', 'aries-service'),
+    join(app.getAppPath(), '..', 'target', 'debug', exe('aries-service')),
+    join(app.getAppPath(), '..', 'target', 'release', exe('aries-service')),
     ...(process.env.PATH ?? '')
       .split(delimiter)
       .filter(Boolean)
-      .map((dir) => join(dir, 'aries-service')),
+      .map((dir) => join(dir, exe('aries-service'))),
   ]
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
@@ -51,13 +54,13 @@ export function serviceProgram(): string | null {
  */
 export function p2pProgram(): string | null {
   const candidates = [
-    process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, 'aries-p2p'),
-    app.isPackaged ? join(process.resourcesPath, 'service', 'aries-p2p') : undefined,
-    join(app.getAppPath(), '..', 'target', 'debug', 'aries-p2p'),
-    join(app.getAppPath(), '..', 'target', 'release', 'aries-p2p'),
+    process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, exe('aries-p2p')),
+    app.isPackaged ? join(process.resourcesPath, 'service', exe('aries-p2p')) : undefined,
+    join(app.getAppPath(), '..', 'target', 'debug', exe('aries-p2p')),
+    join(app.getAppPath(), '..', 'target', 'release', exe('aries-p2p')),
   ]
   const service = serviceProgram()
-  if (service) candidates.push(join(dirname(service), 'aries-p2p'))
+  if (service) candidates.push(join(dirname(service), exe('aries-p2p')))
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
 
@@ -87,19 +90,39 @@ function servicePath(program: string): string {
     dirname(program),
     dirname(realpathSafe(program)),
     ...shellPath,
-    ...(process.env.PATH ?? '').split(delimiter),
+    ...pathOf(process.env).split(delimiter),
     join(home, '.local', 'bin'),
     join(home, '.claude', 'local'),
     join(home, '.cargo', 'bin'),
     join(home, '.bun', 'bin'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-    '/usr/bin',
-    '/bin',
-    '/usr/sbin',
-    '/sbin',
+    ...(process.platform === 'win32' ? windowsDirs(home) : unixDirs),
   ]
   return [...new Set(dirs.filter(Boolean))].join(delimiter)
+}
+
+const unixDirs = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
+
+/**
+ * Where Windows' installers put the agents' CLIs and their tools: npm's
+ * global folder, Codex's and Antigravity's PowerShell installers, Grok
+ * Build's, Node and Git.
+ */
+function windowsDirs(home: string): string[] {
+  const { APPDATA, LOCALAPPDATA, ProgramFiles } = process.env
+  return [
+    APPDATA && join(APPDATA, 'npm'),
+    LOCALAPPDATA && join(LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin'),
+    LOCALAPPDATA && join(LOCALAPPDATA, 'agy', 'bin'),
+    join(home, '.grok', 'bin'),
+    ProgramFiles && join(ProgramFiles, 'nodejs'),
+    ProgramFiles && join(ProgramFiles, 'Git', 'cmd'),
+  ].filter((dir): dir is string => !!dir)
+}
+
+/** `PATH` of `env`, under whatever case Windows gave its name (`Path`). */
+function pathOf(env: NodeJS.ProcessEnv): string {
+  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH')
+  return (key && env[key]) || ''
 }
 
 function realpathSafe(path: string): string {
@@ -120,9 +143,15 @@ export function serviceEnv(program: string): NodeJS.ProcessEnv {
   for (const [key, value] of Object.entries(process.env)) {
     if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_AGENT_|CODEX_)/.test(key) && key !== 'CODEX_HOME') continue
     if (['CLAUDECODE', 'CLAUDE_EFFORT', 'CLAUDE_PID', 'ELECTRON_RUN_AS_NODE'].includes(key)) continue
+    // One `PATH`: on Windows it may be `Path`, and two of them in a
+    // child's environment would leave which one it reads to chance.
+    if (key.toUpperCase() === 'PATH') continue
     env[key] = value
   }
   env.PATH = servicePath(program)
+  // The user's folder, which the service and the tools it runs read from
+  // `HOME`; Windows sets only `USERPROFILE`.
+  if (process.platform === 'win32' && !env.HOME) env.HOME = homedir()
   return env
 }
 
@@ -145,6 +174,7 @@ export function stopNow(home: string): void {
       env: serviceEnv(program),
       timeout: 20_000,
       stdio: 'ignore',
+      windowsHide: true,
     })
 }
 
@@ -161,7 +191,11 @@ export async function daemon(command: 'start' | 'stop', home: string): Promise<v
   const program = serviceProgram()
   if (!program) throw new Error('aries-service was not found. Build it with `cargo build -p aries-service`.')
   try {
-    await run(program, ['daemon', command, '--home', home], { env: serviceEnv(program), timeout: 20_000 })
+    await run(program, ['daemon', command, '--home', home], {
+      env: serviceEnv(program),
+      timeout: 20_000,
+      windowsHide: true,
+    })
   } catch (error) {
     const err = error as { stderr?: string; stdout?: string; message: string }
     const said = `${err.stderr ?? ''}\n${err.stdout ?? ''}`

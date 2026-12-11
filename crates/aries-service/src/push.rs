@@ -127,8 +127,11 @@ impl Pusher {
         if kept.is_empty() {
             let _ = std::fs::remove_file(path);
         } else if std::fs::write(&path, Value::Object(kept).to_string()).is_ok() {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
         }
     }
 

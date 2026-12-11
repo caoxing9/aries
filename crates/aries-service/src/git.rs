@@ -917,8 +917,7 @@ async fn run_worktree_setup(home: &Path, source_root: &str, worktree_dir: &str) 
     }
     let output = match timeout(
         Duration::from_secs(60),
-        Command::new("sh")
-            .args(["-c", hook])
+        crate::platform::sh(hook)
             .current_dir(worktree_dir)
             .env("ARIES_SOURCE_DIR", source_root)
             .env("ARIES_WORKTREE_DIR", worktree_dir)

@@ -152,8 +152,11 @@ function start(): void {
         execFile('open', ['-a', appName, path], (err) => resolve(!err))
       })
     }
+    // On Windows the editors' commands are `code.cmd` and the like, which
+    // Node runs only through `cmd`.
+    const [program, args] = process.platform === 'win32' ? ['cmd.exe', ['/d', '/c', cli, path]] : [cli, [path]]
     return new Promise<boolean>((resolve) => {
-      execFile(cli, [path], (err) => resolve(!err))
+      execFile(program, args, { windowsHide: true }, (err) => resolve(!err))
     })
   })
   ipcMain.handle('dialog:pickFolder', async (event) => {

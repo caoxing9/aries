@@ -80,6 +80,20 @@ mac:
 dmg:
   title: Aries ${version}
 
+# Windows (x64): an installer, built unsigned by CI when it is run by hand
+# (ci.yml, "Package Windows"). Not released yet: no update feed for it.
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: Aries-${version}-windows-${arch}.${ext}
+  icon: ../assets/app-icon/icon-macos-1024.png
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+
 # Where a packaged app looks for its updates (written into its
 # `app-update.yml`): the newest release, where the release workflow puts
 # `aries-mac.yml` and the zip. A channel of its own: `latest-mac.yml` is
