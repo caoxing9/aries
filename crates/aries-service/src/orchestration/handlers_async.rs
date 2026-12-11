@@ -446,19 +446,29 @@ pub(crate) async fn handle_async(
                 );
                 let effective_max_depth =
                     auto_policy.map_or(MAX_DEPTH, |p| p.max_depth.min(MAX_DEPTH));
+                // Agent-initiated delegations (`from_token.is_some()`) always honor the user's
+                // configured `orchestration.workerTimeoutSecs` (or automation policy cap) instead
+                // of letting an LLM guess a shorter/custom per-worker `timeoutSecs` that overrides
+                // user Settings. Host/UI/direct RPC callers (`from_token.is_none()`) may still pass
+                // an explicit per-worker `timeoutSecs`.
+                let requested_timeout_secs = if from_token.is_some() {
+                    None
+                } else {
+                    timeout_secs
+                };
                 let effective_timeout_secs = match auto_policy {
                     Some(policy) => match policy.worker_timeout_secs {
-                        Some(0) => timeout_secs,
+                        Some(0) => requested_timeout_secs,
                         other => {
                             let cap = other
                                 .unwrap_or(crate::schedule::DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS);
-                            match timeout_secs {
+                            match requested_timeout_secs {
                                 Some(0) | None => Some(cap),
                                 Some(req) => Some(req.min(cap)),
                             }
                         }
                     },
-                    None => timeout_secs,
+                    None => requested_timeout_secs,
                 };
                 let reservation_key = (root_id.clone(), automation_run_id.clone());
                 if from_token.is_some() {

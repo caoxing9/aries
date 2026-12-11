@@ -1499,6 +1499,19 @@ impl Codex {
         if let Some(standing) = standing {
             return (self.emit)(Event::Subagent(json!({"id":thread,"status":standing})));
         }
+        if matches!(
+            method,
+            "item/agentMessage/delta" | "item/reasoning/summaryTextDelta"
+        ) {
+            if params["delta"].as_str().is_some_and(|d| !d.is_empty()) {
+                (self.emit)(Event::Activity);
+            }
+            return;
+        }
+        if is_codex_activity_delta(method, params) {
+            (self.emit)(Event::Activity);
+            return;
+        }
         let item = &params["item"];
         let done = method == "item/completed";
         if !done && method != "item/started" {
@@ -1632,6 +1645,9 @@ impl Codex {
             {
                 self.item(json!({"type":"reasoning","text":"\n\n"}));
             }
+            _ if is_codex_activity_delta(method, params) => {
+                (self.emit)(Event::Activity);
+            }
             "item/started" | "item/completed" => {
                 let streamed = item["id"]
                     .as_str()
@@ -1718,6 +1734,24 @@ impl Codex {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// Returns `true` for Codex app-server streaming/progress notifications that
+/// indicate live forward work without emitting a standalone timeline item.
+fn is_codex_activity_delta(method: &str, params: &Value) -> bool {
+    match method {
+        "item/commandExecution/outputDelta"
+        | "item/fileChange/outputDelta"
+        | "item/plan/delta"
+        | "item/reasoning/textDelta" => params["delta"].as_str().is_some_and(|d| !d.is_empty()),
+        "item/mcpToolCall/progress" => {
+            params["message"]
+                .as_str()
+                .is_some_and(|m| !m.trim().is_empty())
+                || params.get("progress").is_some_and(|v| !v.is_null())
+        }
+        _ => false,
     }
 }
 

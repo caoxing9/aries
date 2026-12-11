@@ -6243,3 +6243,368 @@ async fn board_update_delete_clear_and_verdict_dedup() {
     assert!(!Path::new(&bin_path).exists(), "remaining backing file must be deleted on clearAll");
     assert_eq!(cleared["payload"]["board"]["items"], json!([]));
 }
+
+#[tokio::test]
+async fn agent_delegated_timeout_cannot_override_user_config_and_active_worker_refreshes_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    // User explicitly configured 60-minute worker timeout in Settings.
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "orchestration": {
+                "workerTimeoutSecs": 3600
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    let slow_init_flag = dir.path().join("slow_init_flag");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+SLOW_INIT="{slow_init}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            if [ -f "$SLOW_INIT" ]; then sleep 1.4; fi
+            say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-to\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            if printf '%s' "$line" | grep -q "SILENT_3S"; then
+                sleep 3
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"Silent 3s finished"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "ACTIVE_4S"; then
+                for i in 1 2 3 4 5 6 7 8 9; do
+                    sleep 0.45
+                    say "{{\"method\":\"item/started\",\"params\":{{\"item\":{{\"type\":\"commandExecution\",\"id\":\"c$i\",\"command\":\"step $i\",\"cwd\":\"/tmp\",\"status\":\"inProgress\"}}}}}}"
+                    say "{{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"commandExecution\",\"id\":\"c$i\",\"command\":\"step $i\",\"cwd\":\"/tmp\",\"status\":\"completed\"}}}}}}"
+                done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m2","text":"Active 4s finished"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "STREAMING_CMD"; then
+                say '{{"method":"item/started","params":{{"item":{{"type":"commandExecution","id":"long1","command":"run e2e","cwd":"/tmp","status":"inProgress"}}}}}}'
+                for i in 1 2 3 4 5 6 7 8 9; do
+                    sleep 0.45
+                    say "{{\"method\":\"item/commandExecution/outputDelta\",\"params\":{{\"itemId\":\"long1\",\"delta\":\"line $i\\n\"}}}}"
+                done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"commandExecution","id":"long1","command":"run e2e","cwd":"/tmp","status":"completed"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m3","text":"Streaming command finished"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "STREAMING_SUBAGENT"; then
+                say '{{"method":"item/started","params":{{"item":{{"type":"collabAgentToolCall","id":"subcall1","prompt":"Inspect child","receiverThreadIds":["codex-child-1"],"status":"inProgress"}}}}}}'
+                for i in 1 2 3 4 5 6 7 8 9; do
+                    sleep 0.45
+                    say "{{\"method\":\"item/agentMessage/delta\",\"params\":{{\"threadId\":\"codex-child-1\",\"itemId\":\"cm1\",\"delta\":\"chunk $i \"}}}}"
+                done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"collabAgentToolCall","id":"subcall1","prompt":"Inspect child","receiverThreadIds":["codex-child-1"],"status":"completed"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m4","text":"Streaming subagent finished"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "STREAMING_MCP"; then
+                say '{{"method":"item/started","params":{{"item":{{"type":"mcpToolCall","id":"mcp1","server":"docs","tool":"search","status":"inProgress"}}}}}}'
+                for i in 1 2 3 4 5 6 7 8 9; do
+                    sleep 0.45
+                    say "{{\"method\":\"item/mcpToolCall/progress\",\"params\":{{\"itemId\":\"mcp1\",\"message\":\"scanning batch $i\"}}}}"
+                done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"mcpToolCall","id":"mcp1","server":"docs","tool":"search","status":"completed"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m5","text":"Streaming MCP finished"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "DELAYED_HANDSHAKE"; then
+                sleep 1.2
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m6","text":"Delayed handshake finished"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "STALL_AFTER_STEP"; then
+                sleep 0.5
+                say '{{"method":"item/started","params":{{"item":{{"type":"commandExecution","id":"cs1","command":"step 1","cwd":"/tmp","status":"inProgress"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"commandExecution","id":"cs1","command":"step 1","cwd":"/tmp","status":"completed"}}}}}}'
+                # Now stall silently forever until inactivity timeout fires.
+                continue
+            else
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m0","text":"Quick done"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            fi ;;
+    esac
+done
+"#,
+            slow_init = slow_init_flag.display(),
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Test timeout config and activity refresh"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    let state: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let parent_token = state["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 1. Agent-authenticated delegation passing `timeoutSecs: 1` MUST NOT override user's 3600s config.
+    let agent_spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": parent_token,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "respect-user-config",
+            "timeoutSecs": 1,
+            "prompt": "SILENT_3S"
+        }),
+    )
+    .await;
+    let agent_worker_id = agent_spawned["payload"]["workerId"]
+        .as_str()
+        .expect("workerId")
+        .to_owned();
+    assert!(
+        agent_spawned["payload"]["agent"]
+            .pointer("/lineage/timeoutSecs")
+            .is_none_or(Value::is_null),
+        "agent-delegated worker must not persist LLM-supplied timeoutSecs: {agent_spawned}"
+    );
+    wait_turn_done(&mut sock, &agent_worker_id).await;
+    let agent_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": agent_worker_id}),
+    )
+    .await;
+    assert_eq!(
+        agent_after["payload"]["agent"]["status"], "idle",
+        "worker obeying 3600s user config must complete 3s silent run cleanly: {agent_after}"
+    );
+    assert_eq!(
+        agent_after["payload"]["agent"]["lineage"]["outcome"],
+        "completed"
+    );
+
+    // 2. Active workers (multi-step tools, single streaming command, streaming native subagent,
+    //    MCP tool progress, and slow handshake followed by live turn) must all refresh inactivity
+    //    timeout and complete cleanly well past `timeoutSecs: 2`.
+    for (label, prompt, slow_init) in [
+        ("active-worker", "ACTIVE_4S", false),
+        ("streaming-cmd-worker", "STREAMING_CMD", false),
+        ("streaming-subagent-worker", "STREAMING_SUBAGENT", false),
+        ("streaming-mcp-worker", "STREAMING_MCP", false),
+        ("delayed-handshake-worker", "DELAYED_HANDSHAKE", true),
+    ] {
+        if slow_init {
+            fs::write(&slow_init_flag, "1").unwrap();
+        } else {
+            let _ = fs::remove_file(&slow_init_flag);
+        }
+        let active_spawned = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "parentAgentId": parent_id,
+                "to": "codex",
+                "role": "worker",
+                "isolation": "readonly",
+                "notifyParent": false,
+                "label": label,
+                "timeoutSecs": 2,
+                "prompt": prompt
+            }),
+        )
+        .await;
+        let active_worker_id = active_spawned["payload"]["workerId"]
+            .as_str()
+            .expect("workerId")
+            .to_owned();
+        wait_turn_done(&mut sock, &active_worker_id).await;
+        let active_after = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_request", "agentId": active_worker_id}),
+        )
+        .await;
+        assert_eq!(
+            active_after["payload"]["agent"]["status"], "idle",
+            "{label} must refresh inactivity timeout and finish cleanly: {active_after}"
+        );
+        assert_eq!(
+            active_after["payload"]["agent"]["lineage"]["outcome"],
+            "completed"
+        );
+    }
+    let _ = fs::remove_file(&slow_init_flag);
+
+    // 3. Worker that emits one step and then genuinely stalls MUST time out after inactivity.
+    let stalled_spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "readonly",
+            "notifyParent": true,
+            "label": "stalled-after-step",
+            "timeoutSecs": 2,
+            "prompt": "STALL_AFTER_STEP"
+        }),
+    )
+    .await;
+    let stalled_worker_id = stalled_spawned["payload"]["workerId"]
+        .as_str()
+        .expect("workerId")
+        .to_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("Worker timed out after 2s of inactivity") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "stalled worker should time out after inactivity; claude log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let stalled_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": stalled_worker_id}),
+    )
+    .await;
+    assert_eq!(stalled_after["payload"]["agent"]["status"], "error");
+}
+
+#[tokio::test]
+async fn simultaneous_cohort_timeouts_emit_single_circuit_breaker_notification() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"codex-cb\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"t1"}}}'
+            continue ;;
+    esac
+done
+"#,
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Test single circuit breaker notification"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    for idx in 1..=4 {
+        let spawned = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "parentAgentId": parent_id,
+                "to": "codex",
+                "role": "worker",
+                "isolation": "readonly",
+                "wakeGroupId": "g-cb",
+                "notifyParent": true,
+                "label": format!("cb-worker-{idx}"),
+                "timeoutSecs": 1,
+                "prompt": "STALL"
+            }),
+        )
+        .await;
+        assert!(spawned["payload"]["workerId"].is_string(), "{spawned}");
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let fetched = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_request", "agentId": parent_id}),
+        )
+        .await;
+        if fetched["payload"]["agent"]["consecutiveWorkerFailures"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 4
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for all 4 workers to fail: {fetched}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let timeline_path = svc
+        .0
+        .path()
+        .join("timelines")
+        .join(format!("{parent_id}.jsonl"));
+    let timeline = fs::read_to_string(&timeline_path).unwrap_or_default();
+    let breaker_notices = timeline
+        .lines()
+        .filter(|l| l.contains("Worker circuit breaker paused automatic wakeups"))
+        .count();
+    assert_eq!(
+        breaker_notices, 1,
+        "expected exactly 1 circuit breaker notification across 4 simultaneous failures, got {breaker_notices}: {timeline}"
+    );
+}

@@ -365,26 +365,62 @@ pub(crate) fn worker_timeout_secs(config: &Value, agent: &Value) -> u64 {
 }
 
 /// Resolves per-worker timeout with any owning automation's `workerTimeoutSecs` cap applied.
+/// Workers delegated by an agent (`lineage.managedBy == "agent"`) always resolve from the
+/// user's `config.orchestration.workerTimeoutSecs` and any owning automation policy rather
+/// than an LLM-supplied `lineage.timeoutSecs` (including records persisted by older builds).
 pub(crate) fn effective_worker_timeout_secs(
     home: &Path,
     config: &Value,
     state: &State,
     agent: &Value,
 ) -> u64 {
-    let base = worker_timeout_secs(config, agent);
     let agent_id = agent["id"].as_str().unwrap_or_default();
-    let Some(policy) = (!agent_id.is_empty())
+    let policy = (!agent_id.is_empty())
         .then(|| crate::schedule::orchestration_policy_in(Some(home), state, agent_id))
-        .flatten()
-    else {
-        return base;
+        .flatten();
+    let is_agent_managed = agent
+        .pointer("/lineage/managedBy")
+        .and_then(Value::as_str)
+        == Some("agent");
+    let config_timeout = || {
+        config
+            .pointer("/orchestration/workerTimeoutSecs")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_WORKER_TIMEOUT_SECS)
     };
-    let cap = match policy.worker_timeout_secs {
-        Some(0) => return base,
-        Some(explicit) => explicit,
-        None => crate::schedule::DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS,
+    let Some(policy) = policy else {
+        return if is_agent_managed {
+            config_timeout()
+        } else {
+            worker_timeout_secs(config, agent)
+        };
     };
-    if base == 0 { cap } else { base.min(cap) }
+    match policy.worker_timeout_secs {
+        Some(0) => {
+            if is_agent_managed {
+                config_timeout()
+            } else {
+                worker_timeout_secs(config, agent)
+            }
+        }
+        Some(explicit) => {
+            if is_agent_managed {
+                explicit
+            } else {
+                let base = worker_timeout_secs(config, agent);
+                if base == 0 { explicit } else { base.min(explicit) }
+            }
+        }
+        None => {
+            let cap = crate::schedule::DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS;
+            let base = if is_agent_managed {
+                config_timeout()
+            } else {
+                worker_timeout_secs(config, agent)
+            };
+            if base == 0 { cap } else { base.min(cap) }
+        }
+    }
 }
 
 /// Immediately cancels and drops all running/initializing supervised descendants
@@ -528,10 +564,13 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
     canceled
 }
 
-/// Checks active supervised workers against their turn timeout. Workers waiting
-/// on `pendingPermissions` are never timed out. A timed-out worker is dropped,
-/// marked `error` with `"Worker timed out after Xs"`, and delivered to its parent
-/// so any siblings sharing a `wakeGroupId` are immediately unblocked.
+/// Checks active supervised workers against their inactivity timeout. Workers
+/// waiting on `pendingPermissions` are never timed out, and live progress
+/// events (tool calls, assistant/reasoning output, native subagent items)
+/// refresh `timeoutBaseAt` so active long-running workers are not killed
+/// mid-flight. A stalled worker is dropped, marked `error` with
+/// `"Worker timed out after Xs of inactivity"`, and delivered to its parent so
+/// any siblings sharing a `wakeGroupId` are immediately unblocked.
 pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
     let timed_out: Vec<(String, u64)> = {
         let host = shared.borrow();
@@ -566,6 +605,10 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
                 if timeout_secs == 0 {
                     return None;
                 }
+                if let Some(last_activity) = host.last_activity(agent_id) {
+                    return (last_activity.elapsed() >= Duration::from_secs(timeout_secs))
+                        .then(|| (agent_id.clone(), timeout_secs));
+                }
                 let anchor_str = agent["timeoutBaseAt"]
                     .as_str()
                     .or_else(|| agent["turnStartedAt"].as_str())
@@ -581,7 +624,7 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
     for (worker_id, timeout_secs) in timed_out {
         let outcome = Outcome::failed_with(
             FailureKind::Fatal,
-            format!("Worker timed out after {timeout_secs}s"),
+            format!("Worker timed out after {timeout_secs}s of inactivity"),
         );
         let (force_canceled_descendants, reply) = {
             let mut host = shared.borrow_mut();
@@ -1144,7 +1187,7 @@ pub(super) fn finish_worker_delivery(
         let failed = delivery["status"] == "failed";
         let interrupted = delivery["status"] == "interrupted";
         let canceled = delivery["status"] == "canceled";
-        let (tripped, parent_stopped, canceled_children, nested_escalation) = {
+        let (breaker_active, parent_stopped, canceled_children, nested_escalation) = {
             let mut host = shared.borrow_mut();
             // Clear any deferred parent-notification marker atomically in the same persisted
             // transaction that enqueues the parent delivery (or confirms parent is gone), so a
@@ -1188,13 +1231,16 @@ pub(super) fn finish_worker_delivery(
                     queue.drain(0..excess);
                 }
             }
-            let mut tripped = false;
+            let mut breaker_active = false;
+            let mut just_tripped = false;
             if let Some(parent) = host.state.agents.get_mut(&parent_id) {
                 if failed {
-                    let count = parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) + 1;
+                    let prev = parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0);
+                    let count = prev + 1;
                     parent["consecutiveWorkerFailures"] = json!(count);
                     if count >= MAX_CONSECUTIVE_FAILURES {
-                        tripped = true;
+                        breaker_active = true;
+                        just_tripped = prev < MAX_CONSECUTIVE_FAILURES;
                         parent["requiresAttention"] = json!(true);
                         parent["attentionReason"] = json!("error");
                     }
@@ -1204,7 +1250,7 @@ pub(super) fn finish_worker_delivery(
             }
             let mut canceled_children: Vec<String> = Vec::new();
             let mut nested_escalation: Option<(String, Value)> = None;
-            if tripped {
+            if just_tripped {
                 let msg = format!(
                     "Worker circuit breaker paused automatic wakeups after {MAX_CONSECUTIVE_FAILURES} consecutive failures. Review worker logs or resume collaboration."
                 );
@@ -1301,7 +1347,7 @@ pub(super) fn finish_worker_delivery(
                 host.update_agent(&root);
             }
             (
-                tripped,
+                breaker_active,
                 parent_stopped,
                 canceled_children,
                 nested_escalation,
@@ -1322,7 +1368,7 @@ pub(super) fn finish_worker_delivery(
         }
         // Always attempt to flush unless circuit breaker or stop barrier is engaged,
         // so canceling one worker unblocks any completed siblings waiting in its cohort.
-        if !tripped && !parent_stopped {
+        if !breaker_active && !parent_stopped {
             maybe_flush_inbox(shared, &parent_id);
         }
     } else if let Some(parent_id) = parent_id {

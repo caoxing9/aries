@@ -522,6 +522,138 @@ fn worker_timeout_secs_respects_per_worker_config_and_zero_disable() {
 }
 
 #[test]
+fn effective_worker_timeout_ignores_agent_managed_override_and_skill_omits_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::default();
+    state
+        .agents
+        .insert("root".into(), json!({"id": "root", "status": "idle"}));
+
+    let agent_worker = json!({
+        "id": "w-agent",
+        "parentAgentId": "root",
+        "lineage": {
+            "parentAgentId": "root",
+            "rootAgentId": "root",
+            "role": "worker",
+            "managedBy": "agent",
+            "timeoutSecs": 900
+        }
+    });
+    let user_worker = json!({
+        "id": "w-user",
+        "parentAgentId": "root",
+        "lineage": {
+            "parentAgentId": "root",
+            "rootAgentId": "root",
+            "role": "worker",
+            "managedBy": "user",
+            "timeoutSecs": 45
+        }
+    });
+    state.agents.insert("w-agent".into(), agent_worker.clone());
+    state.agents.insert("w-user".into(), user_worker.clone());
+
+    let default_cfg = json!({});
+    let hour_cfg = json!({"orchestration": {"workerTimeoutSecs": 3600}});
+    let off_cfg = json!({"orchestration": {"workerTimeoutSecs": 0}});
+
+    // Agent-managed non-automation workers must follow user config, never a persisted/guessed 900s.
+    assert_eq!(
+        effective_worker_timeout_secs(dir.path(), &default_cfg, &state, &agent_worker),
+        DEFAULT_WORKER_TIMEOUT_SECS
+    );
+    assert_eq!(
+        effective_worker_timeout_secs(dir.path(), &hour_cfg, &state, &agent_worker),
+        3600
+    );
+    assert_eq!(
+        effective_worker_timeout_secs(dir.path(), &off_cfg, &state, &agent_worker),
+        0
+    );
+
+    // Direct/user-managed per-worker overrides remain honored.
+    assert_eq!(
+        effective_worker_timeout_secs(dir.path(), &hour_cfg, &state, &user_worker),
+        45
+    );
+
+    // Older automation workers with stale LLM-supplied `lineage.timeoutSecs` must also
+    // resolve from the schedule policy + user Settings identically to freshly spawned workers.
+    for (sched_id, policy_json, stale_worker_timeout, cfg, expected) in [
+        (
+            "sched-uncapped",
+            json!({"allowOrchestration": true, "workerTimeoutSecs": 0}),
+            900u64,
+            &hour_cfg,
+            3600u64,
+        ),
+        (
+            "sched-explicit-longer",
+            json!({"allowOrchestration": true, "workerTimeoutSecs": 1800}),
+            900u64,
+            &json!({"orchestration": {"workerTimeoutSecs": 900}}),
+            1800u64,
+        ),
+        (
+            "sched-explicit-short",
+            json!({"allowOrchestration": true, "workerTimeoutSecs": 45}),
+            900u64,
+            &hour_cfg,
+            45u64,
+        ),
+        (
+            "sched-default-cap",
+            json!({"allowOrchestration": true}),
+            300u64,
+            &hour_cfg,
+            crate::schedule::DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS,
+        ),
+    ] {
+        let root_id = format!("root-{sched_id}");
+        let worker_id = format!("worker-{sched_id}");
+        state.schedules.insert(
+            sched_id.into(),
+            json!({
+                "id": sched_id,
+                "name": sched_id,
+                "orchestration": policy_json,
+            }),
+        );
+        state.agents.insert(
+            root_id.clone(),
+            json!({
+                "id": root_id,
+                "status": "idle",
+                "labels": {"aries.schedule-id": sched_id},
+            }),
+        );
+        let auto_worker = json!({
+            "id": worker_id,
+            "parentAgentId": root_id,
+            "lineage": {
+                "parentAgentId": root_id,
+                "rootAgentId": root_id,
+                "role": "worker",
+                "managedBy": "agent",
+                "timeoutSecs": stale_worker_timeout
+            }
+        });
+        state.agents.insert(worker_id, auto_worker.clone());
+        assert_eq!(
+            effective_worker_timeout_secs(dir.path(), cfg, &state, &auto_worker),
+            expected,
+            "automation {sched_id} should ignore stale LLM timeoutSecs={stale_worker_timeout}"
+        );
+    }
+
+    assert!(
+        !SKILL_CONTENT.contains("--timeout"),
+        "SKILL_CONTENT should not encourage agents to pass --timeout"
+    );
+}
+
+#[test]
 fn tree_stats_rolls_up_workers_cost_and_duration_and_omits_single_chats() {
     let mut state = State::default();
     state.agents.insert(
@@ -1009,6 +1141,12 @@ fn mcp_schema_stays_compact_and_includes_apply_and_cleanup() {
     assert!(actions.contains(&"apply"));
     assert!(actions.contains(&"cleanup"));
     assert_eq!(schema["inputSchema"]["properties"]["force"]["type"], "boolean");
+    assert!(
+        schema["inputSchema"]["properties"]
+            .get("timeoutSecs")
+            .is_none(),
+        "mcp_tool_schema must not expose undescribed timeoutSecs that causes LLMs to override user settings"
+    );
 }
 
 #[test]
