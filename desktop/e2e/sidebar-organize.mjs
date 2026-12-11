@@ -86,7 +86,7 @@ async function pass(lang) {
     await sidebar.getByRole('button', { name: T('New group…', '新建分组…') }).click()
     await page.getByRole('dialog').locator('input').fill('Acme')
     await page.getByRole('button', { name: T('Create', '创建') }).click()
-    const acme = sidebar.locator('[data-testid="sidebar-section"][data-group]')
+    const acme = sidebar.locator('[data-testid="sidebar-section"][data-group]').filter({ hasText: 'Acme' })
     await acme.getByText('Acme').waitFor()
     check((await acme.getByTestId('conversation-row').count()) === 0, 'a new group, empty')
     const row = sidebar.getByTestId('conversation-row').filter({ hasText: 'Create the invoice notes' }).first()
@@ -112,6 +112,31 @@ async function pass(lang) {
       'kept by the service: Acme still has both after a reload',
     )
     await shot('3-by-group')
+    // A second group, dragged by its heading above the first; kept by the service too.
+    await sidebar.getByRole('button', { name: T('New group…', '新建分组…') }).click()
+    await page.getByRole('dialog').locator('input').fill('Beta')
+    await page.getByRole('button', { name: T('Create', '创建') }).click()
+    const names = () =>
+      sidebar
+        .locator('[data-testid="sidebar-section"][data-group]')
+        .evaluateAll((els) => els.map((el) => el.querySelector('button')?.getAttribute('aria-label')))
+    await sidebar.getByRole('button', { name: 'Beta', exact: true }).waitFor()
+    check((await names()).join() === 'Acme,Beta', 'Beta made, after Acme')
+    const from = await sidebar.getByRole('button', { name: 'Beta', exact: true }).boundingBox()
+    const to = await sidebar.getByRole('button', { name: 'Acme', exact: true }).boundingBox()
+    await page.mouse.move(from.x + 20, from.y + from.height / 2)
+    await page.mouse.down()
+    for (let i = 1; i <= 10; i++) await page.mouse.move(from.x + 20, from.y + ((to.y - from.y) * i) / 10)
+    await page.mouse.move(from.x + 20, to.y)
+    await page.mouse.up()
+    await page.waitForFunction(() => {
+      const els = document.querySelectorAll('[data-testid="sidebar-section"][data-group] button')
+      return [...els].map((b) => b.getAttribute('aria-label')).filter((n) => n === 'Acme' || n === 'Beta').join() === 'Beta,Acme'
+    })
+    check(true, 'Beta dragged above Acme')
+    await page.reload()
+    await sidebar.getByRole('button', { name: 'Beta', exact: true }).waitFor()
+    check((await names()).join() === 'Beta,Acme', 'the order kept by the service after a reload')
     if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
     console.log(`sidebar-organize ${lang}: ok`)
   } catch (error) {

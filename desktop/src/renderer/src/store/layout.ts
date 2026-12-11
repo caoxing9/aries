@@ -214,12 +214,11 @@ export function removeGroup(id: string): void {
   useLayout.setState((l) => ({ collapsed: l.collapsed.filter((k) => k !== `group:${id}`) }))
 }
 
-/** A group moved up (-1) or down (+1) among them. */
-export function moveGroup(id: string, by: number): void {
+/** A group moved to `to` among them (up from its menu, or dragged). */
+export function moveGroup(id: string, to: number): void {
   const list = [...groups()]
   const at = list.findIndex((g) => g.id === id)
-  const to = at + by
-  if (at < 0 || to < 0 || to >= list.length) return
+  if (at < 0 || to < 0 || to >= list.length || to === at) return
   list.splice(to, 0, ...list.splice(at, 1))
   saveSidebarGroups(list)
 }
