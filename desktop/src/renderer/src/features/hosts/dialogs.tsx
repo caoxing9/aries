@@ -82,7 +82,7 @@ export function PairingRequestDialog() {
               <span className="text-[12px] text-muted-foreground">{t('Joins the space')}</span>
               <SharedSegmented
                 value={space}
-                options={spaces.map((s) => ({ id: s.id, label: s.id === null ? t('My space') : s.name }))}
+                options={spaces.map((s) => ({ id: s.id, label: s.id === null && !s.named ? t('My space') : s.name }))}
                 onChange={setSpace}
               />
             </div>

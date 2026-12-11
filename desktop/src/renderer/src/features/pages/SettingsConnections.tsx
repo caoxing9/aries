@@ -323,7 +323,7 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
     <SCard>
       {spaces.map((h) =>
         h.id === null ? (
-          <SRow key="mine" title={spaces.length > 1 && h.name !== 'My space' ? h.name : t('My space')} hint={detail(h)}>
+          <SRow key="mine" title={h.named ? h.name : t('My space')} hint={detail(h)}>
             <div className="flex items-center gap-1">
               {switchButton(h)}
               <Button

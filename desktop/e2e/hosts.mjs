@@ -212,6 +212,13 @@ try {
   await main.getByRole('button', { name: 'Switch', exact: true }).first().click()
   await page.locator('aside').getByText('proj-a').first().waitFor({ timeout: 30_000 })
 
+  // The only space renamed from the host line's menu: its name heads the line from then on.
+  await page.getByTestId('host-line').click()
+  await page.getByRole('menuitem', { name: 'Rename this space…' }).click()
+  await dialog.getByRole('textbox').fill('Desk')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByTestId('host-line').getByText('Desk', { exact: true }).waitFor({ timeout: 10_000 })
+
   // A space of its own: made, in use, then back to the first.
   await main.getByRole('button', { name: 'New space…', exact: true }).click()
   await dialog.getByPlaceholder('Name, e.g. Lin').fill('Lin')

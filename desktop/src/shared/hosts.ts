@@ -15,6 +15,8 @@ export interface HostView {
   running?: boolean
   /** A space's service home (its folder), for its monthly cap. */
   home?: string
+  /** The first space: its name is one the user gave it, not the default. */
+  named?: boolean
 }
 
 export interface HostsState {
