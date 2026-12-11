@@ -65,6 +65,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import {
   createContext,
+  type CSSProperties,
   type DragEvent,
   type MouseEvent,
   type ReactNode,
@@ -718,6 +719,21 @@ function ProjectList() {
             />
           ))}
         </SortableProjects>
+      ) : organize.mode === 'group' ? (
+        <>
+          <SortableGroups order={rest.flatMap((g) => (g.group ? [g.group.id] : []))}>
+            {rest
+              .filter((g) => g.group)
+              .map((g) => (
+                <SortableSection key={g.key} group={g} folded={collapsed.includes(g.key)} badges={badges} />
+              ))}
+          </SortableGroups>
+          {rest
+            .filter((g) => !g.group)
+            .map((g) => (
+              <ConversationSection key={g.key} group={g} folded={collapsed.includes(g.key)} badges={badges} />
+            ))}
+        </>
       ) : (
         rest.map((g) =>
           organize.mode === 'list' ? (
@@ -745,17 +761,20 @@ function SectionHeading({
   folded,
   onToggle,
   menu,
+  handle,
 }: {
   title: string
   folded: boolean
   onToggle: () => void
   /** A group of the user's: its menu, under the pointer at the heading's end. */
   menu?: ReactNode
+  /** A group of the user's: what picks it up to drag it among the others. */
+  handle?: DragHandle
 }) {
   if (menu) {
     return (
       <div className="group/section relative">
-        <SectionHeading title={title} folded={folded} onToggle={onToggle} />
+        <SectionHeading title={title} folded={folded} onToggle={onToggle} handle={handle} />
         <div className="absolute top-1 right-3 opacity-0 transition-opacity group-hover/section:opacity-100 has-[[data-state=open]]:opacity-100 has-focus-visible:opacity-100">
           {menu}
         </div>
@@ -765,9 +784,18 @@ function SectionHeading({
   return (
     <button
       type="button"
+      ref={handle?.ref}
+      {...handle?.attributes}
+      {...handle?.listeners}
       aria-label={title}
       aria-expanded={!folded}
+      aria-roledescription={handle ? t('Group, can be dragged into another place') : undefined}
       onClick={onToggle}
+      onKeyDown={(e) => {
+        // Enter folds or unfolds; Space picks the group up for the arrow keys.
+        if (e.key === 'Enter') return
+        handle?.listeners?.onKeyDown?.(e)
+      }}
       className="group/heading mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
       <span className="truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">
@@ -788,8 +816,80 @@ function SectionHeading({
 /** What a conversation's row carries while dragged into a group. */
 const DRAGGED = 'application/x-aries-agent'
 
+/** What drags a group of the user's: dnd-kit's activator, put on its heading. */
+type DragHandle = {
+  ref: (el: HTMLElement | null) => void
+  attributes: ReturnType<typeof useSortable>['attributes']
+  listeners: ReturnType<typeof useSortable>['listeners']
+}
+
+/**
+ * The user's groups, in the order dragged (as the projects): a drag starts
+ * once the pointer has gone 5px from the heading (a press alone folds it).
+ */
+function SortableGroups({ order, children }: { order: string[]; children: ReactNode }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return
+    moveGroup(String(active.id), order.indexOf(String(over.id)))
+  }
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+      onDragEnd={onDragEnd}
+    >
+      <SortableContext items={order} strategy={verticalListSortingStrategy}>
+        <div>{children}</div>
+      </SortableContext>
+    </DndContext>
+  )
+}
+
+/** A group of the user's, dragged by its heading among the others. */
+function SortableSection(props: { group: ConversationGroup; folded: boolean; badges: Badges }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: props.group.group!.id,
+  })
+  return (
+    <ConversationSection
+      {...props}
+      sortable={{
+        ref: setNodeRef,
+        style: {
+          transform: CSS.Translate.toString(transform),
+          transition,
+          position: 'relative',
+          zIndex: isDragging ? 10 : undefined,
+        },
+        dragging: isDragging,
+        handle: { ref: setActivatorNodeRef, attributes, listeners },
+      }}
+    />
+  )
+}
+
 /** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent, a group of the user's. */
-function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
+function ConversationSection({
+  group,
+  folded,
+  badges,
+  sortable,
+}: {
+  group: ConversationGroup
+  folded: boolean
+  badges: Badges
+  sortable?: {
+    ref: (el: HTMLElement | null) => void
+    style: CSSProperties
+    dragging: boolean
+    handle: DragHandle
+  }
+}) {
   const own = group.group
   // A group of the user's, or Ungrouped: a conversation dropped on it is put in it (or in none).
   const target = !!own || group.key === 'ungrouped'
@@ -797,7 +897,13 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
   const carries = (e: DragEvent) => target && e.dataTransfer.types.includes(DRAGGED)
   return (
     <div
-      className={cn('mb-3 rounded-lg transition-colors', over && 'bg-sidebar-accent/60 ring-1 ring-primary/40')}
+      ref={sortable?.ref}
+      style={sortable?.style}
+      className={cn(
+        'mb-3 rounded-lg transition-colors',
+        over && 'bg-sidebar-accent/60 ring-1 ring-primary/40',
+        sortable?.dragging && 'bg-sidebar shadow-sm',
+      )}
       data-testid="sidebar-section"
       data-group={own?.id}
       onDragOver={(e) => {
@@ -823,6 +929,7 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
         folded={folded}
         onToggle={() => toggleCollapsed(group.key)}
         menu={own && <GroupMenu group={own} />}
+        handle={sortable?.handle}
       />
       {!folded && (
         <div>
@@ -862,9 +969,9 @@ function GroupMenu({ group }: { group: UserGroup }) {
           label={t('Rename')}
           onSelect={() => openFrameDialog({ kind: 'rename-group', id: group.id, name: group.name })}
         />
-        {at > 0 && <MenuRow icon={<ArrowUp />} label={t('Move up')} onSelect={() => moveGroup(group.id, -1)} />}
+        {at > 0 && <MenuRow icon={<ArrowUp />} label={t('Move up')} onSelect={() => moveGroup(group.id, at - 1)} />}
         {at < groups.length - 1 && (
-          <MenuRow icon={<ArrowDown />} label={t('Move down')} onSelect={() => moveGroup(group.id, 1)} />
+          <MenuRow icon={<ArrowDown />} label={t('Move down')} onSelect={() => moveGroup(group.id, at + 1)} />
         )}
         <DropdownMenuSeparator />
         <MenuRow
