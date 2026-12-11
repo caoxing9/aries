@@ -108,6 +108,9 @@ pub enum Event {
     ContextMode(String),
     /// A turn is underway.
     Busy,
+    /// Live forward progress (e.g. streaming command output or native subagent
+    /// deltas) that does not produce a timeline item of its own.
+    Activity,
     /// Nothing is; how what was underway ended.
     Idle(Outcome),
 }

@@ -50,6 +50,11 @@ struct ActiveTurn {
     recovering: bool,
     /// Optional wake handle for immediate manual retry (`retry_agent_request`).
     wake: Option<Rc<Notify>>,
+    /// Exact monotonic timestamp of the latest live forward activity on this turn,
+    /// used by inactivity timeout enforcement without throttle drift.
+    last_activity: Instant,
+    /// Last time `record["timeoutBaseAt"]` was formatted to RFC3339 on activity.
+    last_timeout_bump: Option<Instant>,
 }
 
 /// How an agent stands to its CLI's record, before the record is read for
@@ -1259,22 +1264,66 @@ impl Host {
         Some(reply)
     }
 
+    /// Returns the exact monotonic timestamp of the latest live activity on an
+    /// active turn, if one is currently tracked in memory.
+    pub(crate) fn last_activity(&self, agent: &str) -> Option<Instant> {
+        self.active_turns.get(agent).map(|active| active.last_activity)
+    }
+
+    /// Records live forward progress for inactivity timeout tracking: updates the
+    /// exact monotonic `last_activity` on every qualifying event and throttles
+    /// RFC3339 formatting into `record["timeoutBaseAt"]` so high-frequency
+    /// streaming deltas avoid unnecessary allocations.
+    fn touch_timeout_base(&mut self, agent: &str) {
+        let now_instant = Instant::now();
+        let should_format = match self.active_turns.get_mut(agent) {
+            Some(active) => {
+                if active.recovering {
+                    return;
+                }
+                active.last_activity = now_instant;
+                let due = active
+                    .last_timeout_bump
+                    .is_none_or(|t| now_instant.duration_since(t) >= Duration::from_millis(250));
+                if due {
+                    active.last_timeout_bump = Some(now_instant);
+                }
+                due
+            }
+            None => true,
+        };
+        if should_format
+            && let Some(record) = self.state.agents.get_mut(agent)
+            && matches!(record["status"].as_str(), Some("running" | "initializing"))
+        {
+            record["timeoutBaseAt"] = now();
+        }
+    }
+
     /// What the agent's session said happened.
     fn heard(&mut self, agent: &str, event: Event) {
         let Some(record) = self.state.agents.get_mut(agent) else {
             return;
         };
         match event {
+            Event::Activity => {
+                self.touch_timeout_base(agent);
+                return;
+            }
             Event::Item(item) => {
                 let made_progress = item["type"] == "tool_call"
                     || (item["type"] == "assistant_message"
                         && !item["text"].as_str().unwrap_or_default().trim().is_empty());
+                let live_activity = is_live_activity_item(&item);
                 if made_progress && let Some(active) = self.active_turns.get_mut(agent) {
                     active.progressed = true;
                     if !active.recovering && active.recovery_attempts > 0 {
                         active.recovery_attempts = 0;
                         active.recovery_started = None;
                     }
+                }
+                if live_activity {
+                    self.touch_timeout_base(agent);
                 }
                 if let Err(error) = self.append(agent, item) {
                     eprintln!("Saving a timeline item: {error}");
@@ -1350,6 +1399,9 @@ impl Host {
                 return;
             }
             Event::Sub { id, item } => {
+                if is_live_activity_item(&item) {
+                    self.touch_timeout_base(agent);
+                }
                 let kept = self.subtimeline(agent, &id).and_then(|timeline| {
                     timeline.push(&item);
                     if matches!(
@@ -1366,6 +1418,7 @@ impl Host {
                 return;
             }
             Event::Subagent(known) => {
+                self.touch_timeout_base(agent);
                 self.subagent(agent, &known);
                 if let Err(error) = self.persist() {
                     eprintln!("Saving a sub-agent: {error}");
@@ -1383,6 +1436,7 @@ impl Host {
             Event::Busy => {
                 record["promptSuggestion"] = Value::Null;
                 if record["status"] == "running" {
+                    self.touch_timeout_base(agent);
                     return;
                 }
                 let started_at = now();
@@ -1391,6 +1445,11 @@ impl Host {
                 record["timeoutBaseAt"] = started_at;
                 record["readTo"] = Value::Null;
                 record["requiresAttention"] = json!(false);
+                if let Some(active) = self.active_turns.get_mut(agent) {
+                    let now_instant = Instant::now();
+                    active.last_activity = now_instant;
+                    active.last_timeout_bump = Some(now_instant);
+                }
                 self.stopping.remove(agent);
                 self.publish(
                     "agent_stream",
@@ -1489,6 +1548,11 @@ impl Host {
                 }
                 if empty && matches!(record["status"].as_str(), Some("running" | "initializing")) {
                     record["timeoutBaseAt"] = now();
+                    if let Some(active) = self.active_turns.get_mut(agent) {
+                        let now_instant = Instant::now();
+                        active.last_activity = now_instant;
+                        active.last_timeout_bump = Some(now_instant);
+                    }
                 }
                 self.publish(
                     "agent_stream",
@@ -1501,6 +1565,15 @@ impl Host {
         }
         self.update_agent(agent);
     }
+}
+
+fn is_live_activity_item(item: &Value) -> bool {
+    item["type"] == "tool_call"
+        || item["type"] == "todo"
+        || (matches!(
+            item["type"].as_str(),
+            Some("assistant_message" | "reasoning")
+        ) && !item["text"].as_str().unwrap_or_default().trim().is_empty())
 }
 
 fn normalize_dirs(value: &Value, cwd: &str) -> Vec<String> {
@@ -2006,6 +2079,8 @@ pub(crate) fn send_turn(
             recovery_gen: prev_gen.wrapping_add(1),
             recovering: false,
             wake: None,
+            last_activity: Instant::now(),
+            last_timeout_bump: None,
         },
     );
     // The last turn's end is no news now.
@@ -4570,5 +4645,94 @@ mod tests {
                 );
             })
             .await;
+    }
+
+    #[test]
+    fn touch_timeout_base_tracks_exact_monotonic_activity_and_respects_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+        let agent_id = "w-activity".to_owned();
+        host.state.agents.insert(
+            agent_id.clone(),
+            json!({
+                "id": agent_id,
+                "status": "running",
+                "timeoutBaseAt": now(),
+            }),
+        );
+        let initial = Instant::now() - Duration::from_millis(50);
+        host.active_turns.insert(
+            agent_id.clone(),
+            ActiveTurn {
+                message_id: "m1".into(),
+                provider_prompt: "run".into(),
+                images: Vec::new(),
+                progressed: false,
+                recovery_attempts: 0,
+                recovery_started: None,
+                recovery_gen: 1,
+                recovering: false,
+                wake: None,
+                last_activity: initial,
+                // Pretend RFC3339 formatting just happened so the 250ms throttle is active.
+                last_timeout_bump: Some(Instant::now()),
+            },
+        );
+
+        // Non-progress items (notifications / blank text) must NOT refresh `last_activity`.
+        host.heard(
+            &agent_id,
+            Event::Item(json!({"type": "notification", "message": "still waiting"})),
+        );
+        host.heard(
+            &agent_id,
+            Event::Item(json!({"type": "assistant_message", "text": "   "})),
+        );
+        assert_eq!(host.last_activity(&agent_id), Some(initial));
+
+        // Even inside the 250ms string-format throttle window, qualifying events MUST advance
+        // the exact monotonic `last_activity` timestamp without drift.
+        host.heard(&agent_id, Event::Activity);
+        let after_activity = host.last_activity(&agent_id).unwrap();
+        assert!(
+            after_activity > initial,
+            "Event::Activity must advance monotonic last_activity immediately"
+        );
+
+        // Nested subagent `todo` items (e.g. Claude TodoWrite) also count as live activity.
+        std::thread::sleep(Duration::from_millis(5));
+        host.heard(
+            &agent_id,
+            Event::Sub {
+                id: "sub-1".into(),
+                item: json!({"type": "todo", "items": []}),
+            },
+        );
+        let after_sub_todo = host.last_activity(&agent_id).unwrap();
+        assert!(
+            after_sub_todo > after_activity,
+            "Event::Sub todo must advance monotonic last_activity"
+        );
+
+        // A provider emitting `Event::Busy` after `send_turn` already marked the agent
+        // `running` (e.g. after a slow startup handshake) refreshes `last_activity` without
+        // emitting a duplicate `turn_started`.
+        std::thread::sleep(Duration::from_millis(5));
+        host.heard(&agent_id, Event::Busy);
+        let after_busy = host.last_activity(&agent_id).unwrap();
+        assert!(
+            after_busy > after_sub_todo,
+            "Event::Busy on an already-running turn must refresh last_activity"
+        );
+
+        // While offline recovery is underway, `touch_timeout_base` must NOT extend the timer.
+        host.active_turns.get_mut(&agent_id).unwrap().recovering = true;
+        std::thread::sleep(Duration::from_millis(5));
+        host.heard(&agent_id, Event::Activity);
+        assert_eq!(
+            host.last_activity(&agent_id),
+            Some(after_busy),
+            "recovering turn must not refresh inactivity deadline"
+        );
     }
 }

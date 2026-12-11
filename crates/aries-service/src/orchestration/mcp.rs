@@ -21,7 +21,6 @@ pub(crate) fn mcp_tool_schema() -> Value {
                 "label": {"type": "string"},
                 "full": {"type": "boolean"},
                 "force": {"type": "boolean"},
-                "timeoutSecs": {"type": "integer"},
                 "op": {"type": "string"},
                 "itemId": {"type": "string"},
                 "title": {"type": "string"},
@@ -105,7 +104,6 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "wakeGroupId": args["group"],
                         "label": args["label"],
                         "thinkingOptionId": args["effort"],
-                        "timeoutSecs": args["timeoutSecs"],
                         "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
                     })),
                     "status" => Ok(json!({
