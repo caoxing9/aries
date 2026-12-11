@@ -61,6 +61,9 @@
   .btn:hover { transform: translateY(-1px); }
   .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; color: #fff; box-shadow: 0 10px 30px #ff5fa833; }
   .btn.ghost { background: var(--card); }
+  .store { display: inline-flex; border-radius: 12px; transition: transform .15s ease; }
+  .store:hover { transform: translateY(-1px); }
+  .store img { display: block; height: 48px; width: auto; }
   .btn svg { width: 18px; height: 18px; }
   .small { font-size: 14px; color: var(--dim); }
   .small a { color: var(--ink); }
@@ -159,7 +162,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
-    .btn, .tabs button { transition: none; }
+    .btn, .store, .tabs button { transition: none; }
     .radar .sweep, .radar .ping { animation: none; }
     .radar .peer { animation: none; opacity: 1; transform: translate(-50%, -50%); }
   }
@@ -190,17 +193,17 @@
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.02-1.5-2.62-1.7-3.19-1.72-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.1 8.79.73 1.06 1.6 2.25 2.74 2.2 1.1-.04 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.08 2.65-2.14.84-1.23 1.18-2.42 1.2-2.48-.03-.01-2.3-.88-2.32-3.5zM14.18 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.65-1.05 1.68-.92 2.68.97.07 1.96-.5 2.56-1.23z"/></svg>
         <span class="en">Download for Mac</span><span class="zh">下载 Mac 版</span>
       </a>
-      <a class="btn ghost" href="https://testflight.apple.com/join/tBunR8gu">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 5.2h3"/></svg>
-        <span class="en">iPhone beta (TestFlight)</span><span class="zh">iPhone 公测版（TestFlight）</span>
+      <a class="store" href="https://apps.apple.com/app/aries-ai-agents/id6843902835">
+        <img class="en" src="badges/app-store-en.svg" width="144" height="48" alt="Download on the App Store">
+        <img class="zh" src="badges/app-store-zh.svg" width="131" height="48" alt="从 App Store 下载">
       </a>
       <a class="btn ghost" href="#install">
         <span class="en">Install with Homebrew</span><span class="zh">用 Homebrew 安装</span>
       </a>
     </div>
     <p class="small">
-      <span class="en">macOS 14 or later · Apple silicon · <a id="intel" href="https://github.com/caoxing9/aries/releases/latest">Intel version</a> · <span id="ver">free and open source</span></span>
-      <span class="zh">macOS 14 及以上 · Apple 芯片 · <a id="intel-zh" href="https://github.com/caoxing9/aries/releases/latest">Intel 版</a> · <span id="ver-zh">免费开源</span></span>
+      <span class="en">macOS 14 or later · Apple silicon · <a id="intel" href="https://github.com/caoxing9/aries/releases/latest">Intel version</a> · <span id="ver">free and open source</span> · iPhone <a href="https://testflight.apple.com/join/tBunR8gu">beta on TestFlight</a></span>
+      <span class="zh">macOS 14 及以上 · Apple 芯片 · <a id="intel-zh" href="https://github.com/caoxing9/aries/releases/latest">Intel 版</a> · <span id="ver-zh">免费开源</span> · iPhone <a href="https://testflight.apple.com/join/tBunR8gu">TestFlight 公测版</a></span>
     </p>
     <img class="shot hero-shot" src="screenshots/conversation-dark.webp" width="3264" height="2084"
       alt="An agent's finished turn in Aries: its plan, changes and test results beside the reply, and the diff it left in the Changes panel">
@@ -340,7 +343,7 @@ brew install --cask aries</code></pre>
       <div role="tabpanel" id="tab-curl" hidden>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh</code></pre>
       </div>
-      <p class="small"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. The iPhone app is in public beta: <a href="https://testflight.apple.com/join/tBunR8gu">join it on TestFlight</a>, then pair it with the Mac app (Settings → Pair a device). The Android app is in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 版已开放公测：<a href="https://testflight.apple.com/join/tBunR8gu">在 TestFlight 加入</a>，再在 Mac 应用里配对（设置 → 配对设备）。Android 版正在内测。</span></p>
+      <p class="small"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. Get the iPhone and iPad app on the <a href="https://apps.apple.com/app/aries-ai-agents/id6843902835">App Store</a> (or try the newest builds in the <a href="https://testflight.apple.com/join/tBunR8gu">TestFlight beta</a>, also the way to install it in China mainland), then pair it with the Mac app (Settings → Pair a device). The Android app is in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 和 iPad 版在 <a href="https://apps.apple.com/app/aries-ai-agents/id6843902835">App Store</a> 下载（想抢先用新版本可以加入 <a href="https://testflight.apple.com/join/tBunR8gu">TestFlight 公测</a>；中国大陆区 App Store 暂未上架，也请走 TestFlight），再在 Mac 应用里配对（设置 → 配对设备）。Android 版正在内测。</span></p>
     </div>
   </section>
 
