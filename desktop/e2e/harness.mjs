@@ -77,7 +77,8 @@ export async function launch({
   // Its own profile (localStorage: the layout, settings), not the one a dev run keeps.
   const app = await _electron.launch({
     executablePath: electronPath,
-    args: [desktop, `--user-data-dir=${join(root, 'user-data')}`],
+    // Muted: a fresh profile's alert sound is the 8-bit one, heard on the machine running the tests.
+    args: [desktop, `--user-data-dir=${join(root, 'user-data')}`, '--mute-audio'],
     cwd: desktop,
     env,
   })

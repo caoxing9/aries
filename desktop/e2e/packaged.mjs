@@ -26,7 +26,7 @@ mkdirSync(serviceHome, { recursive: true })
 const env = { ...process.env, HOME: home, ARIES_SERVICE_HOME: serviceHome, ARIES_E2E: '1' }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'ARIES_SERVICE_BIN', 'ARIES_SERVICE_DIR']) delete env[key]
 
-const app = await _electron.launch({ executablePath: executable, env })
+const app = await _electron.launch({ executablePath: executable, args: ['--mute-audio'], env })
 try {
   const page = await app.firstWindow()
   await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })

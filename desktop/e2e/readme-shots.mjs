@@ -815,7 +815,8 @@ const WALLPAPER = `<html><body style="margin:0;background:
 
 const app = await _electron.launch({
   executablePath: electronPath,
-  args: [desktop, `--user-data-dir=${join(root, 'user-data')}`],
+  // Muted: a fresh profile's alert sound is the 8-bit one, heard on the machine running the tests.
+    args: [desktop, `--user-data-dir=${join(root, 'user-data')}`, '--mute-audio'],
   cwd: desktop,
   env,
 })
