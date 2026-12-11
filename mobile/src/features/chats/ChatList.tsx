@@ -1,5 +1,6 @@
 // The conversations, newest first, the pinned in a section of their own
-// above the rest: the Chats tab's list on a phone, the sidebar's beside the
+// above the rest, and with groups made (a customer, a matter; on the
+// desktop or here) each group's in its own: the Chats tab's list on a phone, the sidebar's beside the
 // conversation on a wide window (an iPad, an unfolded iPhone Duo). Plain
 // rows the width of their column, as T3 Code's phone app lists threads.
 
@@ -8,7 +9,7 @@ import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
 import { placeName } from '@aries/core/attention'
-import { conversationTitle, hiddenRuns, type RowStatus } from '@aries/core/sidebar'
+import { conversationTitle, groupOf, hiddenRuns, type RowStatus } from '@aries/core/sidebar'
 import type { Agent } from '@aries/core/model'
 import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
@@ -16,6 +17,7 @@ import { StatusGlyph } from '@/components/StatusGlyph'
 import { promptName } from '@/components/NamePrompt'
 import { rowLongPress, SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
+import { choose } from '@/features/chat/Rows'
 import { archiveWithUndo } from '@/features/chat/store'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
 import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
@@ -31,12 +33,14 @@ export function compose() {
   router.push('/new')
 }
 
-type Section = { key: string; title: string; data: Agent[] }
+/** `own`: a group the user made, its title their words (not translated). */
+type Section = { key: string; title: string; own?: boolean; data: Agent[] }
 
 /** The conversations matching `query` (title, workspace, project), the pinned first. */
 export function useChatSections(query: string): Section[] {
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
+  const groups = useApp((s) => s.sidebarGroups)
   return useMemo(() => {
     const all = Object.values(agents)
     const hidden = hiddenRuns(all)
@@ -52,13 +56,25 @@ export function useChatSections(query: string): Section[] {
     const isPinned = (a: Agent) => !!(a.pinned || (a.workspaceId && workspaces[a.workspaceId]?.pinned))
     const pinned = shown.filter(isPinned)
     const rest = shown.filter((a) => !isPinned(a))
+    // By the groups made: each with conversations in it, then those in none.
+    if (groups.length) {
+      const grouped: Section[] = groups
+        .map((g) => ({ key: `group:${g.id}`, title: g.name, own: true, data: rest.filter((a) => a.group === g.id) }))
+        .filter((g) => g.data.length)
+      const none = rest.filter((a) => !groupOf(groups, a))
+      return [
+        ...(pinned.length ? [{ key: 'pinned', title: 'Pinned', data: pinned }] : []),
+        ...grouped,
+        ...(none.length ? [{ key: 'ungrouped', title: 'Ungrouped', data: none }] : []),
+      ]
+    }
     // Headed only when there is something pinned: else one plain list, as before.
     if (!pinned.length) return rest.length ? [{ key: 'recent', title: '', data: rest }] : []
     return [
       { key: 'pinned', title: 'Pinned', data: pinned },
       ...(rest.length ? [{ key: 'recent', title: 'Recent', data: rest }] : []),
     ]
-  }, [agents, workspaces, query])
+  }, [agents, workspaces, groups, query])
 }
 
 type ListProps = Omit<ComponentProps<typeof SectionList<Agent, Section>>, 'sections' | 'renderItem'>
@@ -84,7 +100,7 @@ export function ChatList({
     ({ section }: { section: Section }) =>
       section.title ? (
         <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">
-          {t(section.title)}
+          {section.own ? section.title : t(section.title)}
         </Text>
       ) : null,
     [],
@@ -239,6 +255,7 @@ const Row = memo(function Row({
   const pinLabel = ownPinned ? t('Unpin') : t('Pin')
   const archiveLabel = t('Archive')
   const renameLabel = t('Rename')
+  const moveLabel = t('Move to group')
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
   const leading = useMemo(
     () => [
@@ -271,8 +288,9 @@ const Row = memo(function Row({
         label: renameLabel,
         run: () => promptName(renameLabel, title, (name) => void session()?.renameAgent(agentId, name)),
       },
+      { label: moveLabel, run: () => moveToGroup(agentId) },
     ],
-    [agentId, title, renameLabel],
+    [agentId, title, renameLabel, moveLabel],
   )
 
   return (
@@ -335,3 +353,19 @@ const Row = memo(function Row({
     </SwipeRow>
   )
 })
+
+/** A conversation's "Move to group": the groups made (its own marked), none, or a new one. */
+function moveToGroup(agentId: string): void {
+  const s = session()
+  if (!s) return
+  const { sidebarGroups: groups, agents } = s.store.getState()
+  const current = agents[agentId]?.group
+  choose(t('Move to group'), [
+    ...groups.map((g) => ({
+      label: g.id === current ? `✓ ${g.name}` : g.name,
+      run: () => s.setAgentGroup(agentId, g.id),
+    })),
+    ...(current ? [{ label: t('No group'), run: () => s.setAgentGroup(agentId, null) }] : []),
+    { label: t('New group…'), run: () => promptName(t('New group'), '', (name) => s.addGroupWith(name, agentId)) },
+  ])
+}

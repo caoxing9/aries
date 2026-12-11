@@ -21,6 +21,7 @@ import {
 } from './model'
 import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf } from './timeline'
 import { messagePictures } from './conversation'
+import { type UserGroup, userGroupsOf } from './sidebar'
 
 type Json = Record<string, unknown>
 
@@ -52,6 +53,8 @@ export interface SessionState {
   loaded: boolean
   /** Workspace labels' colours, by name. */
   labelColors: Record<string, string>
+  /** The sidebar's groups the user made (a customer, a matter), in order; a conversation is in one by its `group`. */
+  sidebarGroups: UserGroup[]
 }
 
 /** What a session asks of its app. */
@@ -130,6 +133,7 @@ export const emptySession = (): SessionState => ({
   timelines: {},
   loaded: false,
   labelColors: {},
+  sidebarGroups: [],
 })
 
 export type Session = ReturnType<typeof createSession>
@@ -300,6 +304,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           'agent_attention_required',
           'providers_snapshot_update',
           'board_update',
+          'sidebar_groups_update',
         ],
       })
       .catch(() => {})
@@ -327,6 +332,46 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       .catch(failed('Could not load'))
       .finally(() => client.state.status === 'open' && set({ loaded: true }))
     loadLabels()
+    loadSidebarGroups()
+  }
+
+  /** The sidebar's groups, from the service. One from before them has none, quietly. */
+  function loadSidebarGroups(): void {
+    client
+      .request('sidebar.group.list.request')
+      .then((p) => set({ sidebarGroups: userGroupsOf(p) }))
+      .catch(() => {})
+  }
+
+  /** The sidebar's groups set (made, renamed, moved, taken away): shown at once, kept by the service. */
+  function saveSidebarGroups(groups: UserGroup[]): void {
+    set({ sidebarGroups: groups })
+    client
+      .request('sidebar.group.set.request', { groups })
+      .then((p) => set({ sidebarGroups: userGroupsOf(p) }))
+      .catch((error) => {
+        loadSidebarGroups()
+        failed('Could not save the groups')(error)
+      })
+  }
+
+  /** A conversation put in a group, or (`null`) in none. */
+  function setAgentGroup(agentId: string, groupId: string | null): void {
+    const agent = get().agents[agentId]
+    if (agent) {
+      const { group: _old, ...rest } = agent
+      upsertAgent(groupId ? { ...rest, group: groupId } : rest)
+    }
+    client
+      .request('update_agent_request', { agentId, labels: { 'aries.group': groupId ?? '' } })
+      .catch(failed('Could not move the conversation'))
+  }
+
+  /** A new group, last of them, `agentId` put in it. */
+  function addGroupWith(name: string, agentId: string): void {
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    saveSidebarGroups([...get().sidebarGroups, { id, name }])
+    setAgentGroup(agentId, id)
   }
 
   function loadLabels(): void {
@@ -411,6 +456,9 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       }
       case 'providers_snapshot_update':
         setProviders(payload)
+        return
+      case 'sidebar_groups_update':
+        set({ sidebarGroups: userGroupsOf(payload) })
         return
       case 'agent_stream': {
         if (!agentId) return
@@ -735,6 +783,9 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     handoffAgent,
     renameAgent,
     pinAgent,
+    saveSidebarGroups,
+    setAgentGroup,
+    addGroupWith,
     archiveAgent,
     createAgent,
     addProject,

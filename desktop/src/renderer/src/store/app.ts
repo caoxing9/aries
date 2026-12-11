@@ -18,6 +18,7 @@ import {
   type Workspace,
   workspaceOf,
 } from '@aries/core/model'
+import { type UserGroup, userGroupsOf } from '@aries/core/sidebar'
 import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 import { share } from './share'
@@ -93,6 +94,8 @@ interface State {
   loaded: boolean
   /** Workspace labels' colours, by name (`workspace.label.list`). */
   labelColors: Record<string, string>
+  /** The sidebar's groups the user made (a customer, a matter), in order: the service's, every client's. */
+  sidebarGroups: UserGroup[]
   /** Where a page was opened from: its Back goes there. */
   returnTo: { view: View; drafting: string | null } | null
 }
@@ -111,6 +114,7 @@ export const useApp = create<State>(() => ({
   lastChoice: loadChoice(),
   loaded: false,
   labelColors: {},
+  sidebarGroups: [],
   returnTo: null,
 }))
 
@@ -314,6 +318,7 @@ async function sync(): Promise<void> {
         'agent_attention_required',
         'providers_snapshot_update',
         'board_update',
+        'sidebar_groups_update',
       ],
     })
     .catch(() => {})
@@ -344,6 +349,39 @@ async function sync(): Promise<void> {
     .finally(() => client.state.status === 'open' && set({ loaded: true }))
   loadLabels()
   loadBoards()
+  loadSidebarGroups()
+}
+
+/** The sidebar's groups, from the service. One from before them has none, quietly. */
+export function loadSidebarGroups(): void {
+  client
+    .request('sidebar.group.list.request')
+    .then((p) => set({ sidebarGroups: userGroupsOf(p) }))
+    .catch(() => {})
+}
+
+/** The sidebar's groups set (made, renamed, moved, taken away): shown at once, kept by the service. */
+export function saveSidebarGroups(groups: UserGroup[]): void {
+  set({ sidebarGroups: groups })
+  client
+    .request('sidebar.group.set.request', { groups })
+    .then((p) => set({ sidebarGroups: userGroupsOf(p) }))
+    .catch((error) => {
+      loadSidebarGroups()
+      failed('Could not save the groups')(error)
+    })
+}
+
+/** A conversation put in a group, or (`null`) in none. */
+export function setAgentGroup(agentId: string, groupId: string | null): void {
+  const agent = get().agents[agentId]
+  if (agent) {
+    const { group: _old, ...rest } = agent
+    upsertAgent(groupId ? { ...rest, group: groupId } : rest)
+  }
+  client
+    .request('update_agent_request', { agentId, labels: { 'aries.group': groupId ?? '' } })
+    .catch(failed('Could not move the conversation'))
 }
 
 /** The workspace labels' colours. A service from before them says so, quietly. */
@@ -430,6 +468,9 @@ function onEvent(type: string, payload: Json): void {
     }
     case 'providers_snapshot_update':
       setProviders(payload)
+      return
+    case 'sidebar_groups_update':
+      set({ sidebarGroups: userGroupsOf(payload) })
       return
     case 'agent_stream': {
       if (!agentId) return

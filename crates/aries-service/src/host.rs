@@ -1022,6 +1022,38 @@ impl Host {
         );
     }
 
+    /// The sidebar's groups set to `groups` (each `{id, name}`, in
+    /// order; those without either left out). A conversation of a group
+    /// gone is in none again. Kept, and told to every client.
+    pub(crate) fn set_sidebar_groups(&mut self, groups: &Value) -> Result<Vec<Value>, String> {
+        let groups: Vec<Value> = groups
+            .as_array()
+            .ok_or("groups must be a list")?
+            .iter()
+            .filter_map(|group| {
+                let id = group["id"].as_str()?.trim();
+                let name = group["name"].as_str()?.trim();
+                (!id.is_empty() && !name.is_empty()).then(|| json!({"id": id, "name": name}))
+            })
+            .collect();
+        let kept: HashSet<&str> = groups.iter().filter_map(|g| g["id"].as_str()).collect();
+        let mut orphaned = Vec::new();
+        for (id, agent) in self.state.agents.iter_mut() {
+            let group = agent.pointer("/labels/aries.group").and_then(Value::as_str);
+            if group.is_some_and(|group| !group.is_empty() && !kept.contains(group)) {
+                agent["labels"]["aries.group"] = json!("");
+                orphaned.push(id.clone());
+            }
+        }
+        self.state.sidebar_groups = groups.clone();
+        self.persist().map_err(|error| error.to_string())?;
+        self.publish("sidebar_groups_update", json!({"groups": groups}));
+        for id in orphaned {
+            self.update_agent(&id);
+        }
+        Ok(groups)
+    }
+
     /// Tells clients the agent as it is now, and its workspace if what
     /// its agents add up to changed with it.
     pub(crate) fn update_agent(&mut self, agent: &str) {
@@ -3836,6 +3868,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
         }
         "directory_suggestions_request" => crate::projects::suggestions(request)?,
+        "sidebar.group.list.request" => json!({"groups": host.state.sidebar_groups}),
+        "sidebar.group.set.request" => {
+            let groups = host.set_sidebar_groups(&request["groups"])?;
+            json!({"groups": groups})
+        }
         "workspace.label.list.request" => {
             json!({"labels":host.state.labels.values().collect::<Vec<_>>()})
         }
@@ -4547,6 +4584,34 @@ fn schedule_recovery(shared: &Shared, agent: &str, outcome: &Outcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_groups_are_kept_and_a_gone_groups_conversations_are_in_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+        for (id, group) in [("a", "g1"), ("b", "g2"), ("c", "")] {
+            host.state.agents.insert(
+                id.into(),
+                json!({"id": id, "provider": "claude", "cwd": "/", "labels": {"aries.group": group}}),
+            );
+        }
+        let mut events = host.events.subscribe();
+        let kept = host
+            .set_sidebar_groups(&json!([
+                {"id": "g1", "name": " Acme "},
+                {"id": "", "name": "no id"},
+                {"id": "g3", "name": ""}
+            ]))
+            .unwrap();
+        assert_eq!(kept, vec![json!({"id": "g1", "name": "Acme"})]);
+        assert_eq!(host.state.agents["a"]["labels"]["aries.group"], "g1");
+        assert_eq!(host.state.agents["b"]["labels"]["aries.group"], "");
+        assert_eq!(host.state.agents["c"]["labels"]["aries.group"], "");
+        let first = events.try_recv().unwrap().to_string();
+        assert!(first.contains("sidebar_groups_update"), "{first}");
+        let saved = State::load(dir.path()).unwrap();
+        assert_eq!(saved.sidebar_groups, kept);
+    }
 
     #[test]
     fn host_port_of_url_parses_schemes_proxies_and_ipv6() {

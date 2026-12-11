@@ -400,9 +400,10 @@ export const LABEL_COLORS = [
 // ---------------------------------------------------------------------------
 // Organizing the sidebar, as Claude's: by project (the default), by agent,
 // or in one list; sorted by last activity or by creation; one agent's
-// conversations only.
+// conversations only. Or by the user's own groups (a customer, a matter):
+// made by hand, a conversation put in one wherever its folder is.
 
-export type SidebarMode = 'project' | 'agent' | 'list'
+export type SidebarMode = 'project' | 'agent' | 'list' | 'group'
 export type SidebarSort = 'updated' | 'created'
 
 export interface Organize {
@@ -436,22 +437,68 @@ export function shownConversations(lists: Lists, organize: Organize): Agent[] {
 }
 
 export interface ConversationGroup {
-  /** What folds it: `agent:<id>`, `recents`, `pinned`. */
+  /** What folds it: `agent:<id>`, `group:<id>`, `ungrouped`, `recents`, `pinned`. */
   key: string
   title: string
   agents: Agent[]
+  /** A group of the user's: its own (renamed, removed). */
+  group?: UserGroup
 }
 
-/** By agent or in one list: the conversations not pinned. */
+/** A group the user made (the service keeps them, in their order); a conversation is in one by its `group`. */
+export interface UserGroup {
+  id: string
+  name: string
+}
+
+/** The sidebar's groups as the service tells them. */
+export const userGroupsOf = (p: Record<string, unknown>): UserGroup[] =>
+  (Array.isArray(p.groups) ? (p.groups as Record<string, unknown>[]) : [])
+    .filter((g) => typeof g.id === 'string' && typeof g.name === 'string')
+    .map((g) => ({ id: g.id as string, name: g.name as string }))
+
+/** What folds a group of the user's. */
+export const userGroupKey = (id: string): string => `group:${id}`
+
+/** The group a conversation is in, if it still is. */
+export function groupOf(groups: UserGroup[], agent: Agent): UserGroup | undefined {
+  return agent.group ? groups.find((g) => g.id === agent.group) : undefined
+}
+
+/**
+ * By the user's groups: each of them in their order (an empty one too, to
+ * put conversations in), then those in none under "Ungrouped".
+ */
+function userGroups(rest: Agent[], groups: UserGroup[]): ConversationGroup[] {
+  const by = new Map<string, Agent[]>(groups.map((g) => [g.id, []]))
+  const none: Agent[] = []
+  for (const a of rest) {
+    const list = by.get(a.group ?? '')
+    if (list) list.push(a)
+    else none.push(a)
+  }
+  const out: ConversationGroup[] = groups.map((g) => ({
+    key: userGroupKey(g.id),
+    title: g.name,
+    agents: by.get(g.id) ?? [],
+    group: g,
+  }))
+  if (none.length) out.push({ key: 'ungrouped', title: 'Ungrouped', agents: none })
+  return out
+}
+
+/** By agent, in one list or by the user's groups: the conversations not pinned. */
 export function conversationGroups(
   lists: Lists,
   organize: Organize,
   providerLabel: (id: string) => string,
+  groups: UserGroup[] = [],
 ): ConversationGroup[] {
   const rest = shownConversations(lists, organize)
     .filter((a) => !a.pinned)
     .sort(newestFirst(organize.sort))
   if (organize.mode === 'list') return [{ key: 'recents', title: 'Recents', agents: rest }]
+  if (organize.mode === 'group') return userGroups(rest, groups)
   const byAgent = new Map<string, Agent[]>()
   for (const a of rest) {
     let arr = byAgent.get(a.provider)
@@ -498,6 +545,7 @@ export function organizedEntries(
   collapsed: string[],
   organize: Organize,
   providerLabel: (id: string) => string,
+  userGroupList: UserGroup[] = [],
 ): SidebarEntry[] {
   const conversation = (a: Agent): SidebarEntry => ({ kind: 'conversation', agentId: a.id })
   if (organize.mode === 'project') {
@@ -508,7 +556,7 @@ export function organizedEntries(
     return [...pinned, ...projects]
   }
   const pinned = collapsed.includes('pinned') ? [] : pinnedConversations(lists, organize).map(conversation)
-  const rest = conversationGroups(lists, organize, providerLabel)
+  const rest = conversationGroups(lists, organize, providerLabel, userGroupList)
     .filter((g) => !collapsed.includes(g.key))
     .flatMap((g) => g.agents.map(conversation))
   return [...pinned, ...rest]

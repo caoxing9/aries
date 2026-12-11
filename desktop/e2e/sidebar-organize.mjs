@@ -1,5 +1,5 @@
 // Organizing the sidebar, as Claude's: by project, in one list, by agent;
-// sorted.
+// sorted; by the user's own groups.
 //   pnpm run build && node e2e/sidebar-organize.mjs [en|zh]
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
@@ -58,17 +58,31 @@ async function pass(lang) {
     const sort = await page.evaluate(() => JSON.parse(localStorage.getItem('aries.layout') ?? '{}').organize?.sort)
     check(sort === 'created', 'sorted by date created, and kept')
 
-    // No sections of one's own (Claude has none): the organize menu has no New section.
-    await sidebar
-      .getByRole('button', { name: T('Organize sidebar', '整理侧边栏') })
-      .first()
-      .click()
-    await page.getByRole('menuitem', { name: T('Sort by', '排序方式') }).waitFor()
+    // By the user's own groups (a customer): made by hand, a conversation moved in from its menu.
+    await organize(T('Organize sidebar', '整理侧边栏'), T('By group', '按自定义分组'))
+    await page.locator('[data-organize="group"]').waitFor()
+    await sidebar.getByRole('button', { name: T('New group…', '新建分组…') }).click()
+    await page.getByRole('dialog').locator('input').fill('Acme')
+    await page.getByRole('button', { name: T('Create', '创建') }).click()
+    const acme = sidebar.locator('[data-testid="sidebar-section"][data-group]')
+    await acme.getByText('Acme').waitFor()
+    check((await acme.getByTestId('conversation-row').count()) === 0, 'a new group, empty')
+    const row = sidebar.getByTestId('conversation-row').filter({ hasText: 'Create the invoice notes' }).first()
+    await row.click({ button: 'right' })
+    const move = page.getByRole('menuitem', { name: T('Move to group', '移到分组') })
+    await move.focus()
+    await page.keyboard.press('ArrowRight')
+    await page.getByRole('menuitem', { name: 'Acme', exact: true }).click()
+    await acme.getByText('Create the invoice notes').waitFor()
+    check(true, 'moved into Acme')
+    // Kept by the service (every client's), not this window: so after a reload.
+    await page.reload()
+    await acme.getByText('Create the invoice notes').waitFor()
     check(
-      (await page.getByRole('menuitem', { name: T('New section', '新建分组') }).count()) === 0,
-      'no New section in the organize menu',
+      (await acme.getByTestId('conversation-row').count()) === 1,
+      'kept by the service: Acme still has it after a reload',
     )
-    await page.keyboard.press('Escape')
+    await shot('3-by-group')
     if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
     console.log(`sidebar-organize ${lang}: ok`)
   } catch (error) {

@@ -5,7 +5,11 @@
 import {
   Activity,
   AppWindow,
+  ArrowDown,
   ArrowDownUp,
+  ArrowUp,
+  FolderInput,
+  Users,
   Bell,
   Bot,
   List,
@@ -66,6 +70,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import {
@@ -90,7 +97,9 @@ import {
   type ConversationGroup,
   conversationGroups,
   type Group,
+  groupOf,
   groups as groupsOf,
+  type UserGroup,
   type Organize,
   organizedEntries,
   pinnedConversations,
@@ -124,7 +133,16 @@ import {
   showPage,
   useApp,
 } from '@/store/app'
-import { expand, moveProject, setOrganize, toggleCollapsed, useLayout } from '@/store/layout'
+import {
+  expand,
+  moveGroup,
+  moveProject,
+  removeGroup,
+  setGroup,
+  setOrganize,
+  toggleCollapsed,
+  useLayout,
+} from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
 import { useHosts } from './hosts/store'
@@ -172,6 +190,7 @@ function useLists() {
 export function currentSidebarEntries(): SidebarEntry[] {
   const { projects, workspaces, agents, view, providers } = useApp.getState()
   const { projectOrder, collapsed, organize } = useLayout.getState()
+  const grouping = useApp.getState().sidebarGroups
   return organizedEntries(
     {
       projects,
@@ -183,6 +202,7 @@ export function currentSidebarEntries(): SidebarEntry[] {
     collapsed,
     organize,
     (id) => providers.find((p) => p.id === id)?.label ?? id,
+    grouping,
   )
 }
 
@@ -493,6 +513,7 @@ const MODE_TITLE: Record<SidebarMode, string> = {
   project: 'Projects',
   agent: 'Conversations by agent',
   list: 'Recents',
+  group: 'Groups',
 }
 
 /**
@@ -518,6 +539,9 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
       <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
       {bare && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
+      {organize.mode === 'group' && (
+        <RowButton icon={<Plus />} label={t('New group…')} onClick={() => openFrameDialog({ kind: 'new-group' })} />
+      )}
     </div>
   )
 }
@@ -545,6 +569,12 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
+        {organize.mode === 'group' && (
+          <>
+            <MenuRow icon={<Plus />} label={t('New group…')} onSelect={() => openFrameDialog({ kind: 'new-group' })} />
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger className="gap-2 text-[13px]">
             <PanelLeft className="size-4 text-muted-foreground" />
@@ -554,6 +584,7 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
             {pick(t('By project'), organize.mode === 'project', () => setOrganize({ mode: 'project' }), <Folder />)}
             {pick(t('By agent'), organize.mode === 'agent', () => setOrganize({ mode: 'agent' }), <Bot />)}
             {pick(t('In one list'), organize.mode === 'list', () => setOrganize({ mode: 'list' }), <List />)}
+            {pick(t('By group'), organize.mode === 'group', () => setOrganize({ mode: 'group' }), <Users />)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub>
@@ -600,25 +631,26 @@ function ProjectList() {
   const all = useLists()
   const collapsed = useLayout((l) => l.collapsed)
   const organize = useLayout((l) => l.organize)
+  const grouping = useApp((s) => s.sidebarGroups)
   const providers = useApp((s) => s.providers)
   const label = useMemo(() => (id: string) => providers.find((p) => p.id === id)?.label ?? id, [providers])
   // By project, what the agent filter takes away is not in its project.
   const lists = useMemo(() => projectLists(all, organize), [all, organize])
   const groups = useMemo(() => groupsOf(lists), [lists])
   const rest = useMemo(
-    () => (organize.mode === 'project' ? [] : conversationGroups(all, organize, label)),
-    [all, organize, label],
+    () => (organize.mode === 'project' ? [] : conversationGroups(all, organize, label, grouping)),
+    [all, organize, label, grouping],
   )
   const held = useCommandHeld()
   const numbers = useSettings((s) => s.numberShortcuts)
   const badges = useMemo(() => {
     const map: Badges = new Map()
     if (!held || !numbers) return map
-    organizedEntries(all, collapsed, organize, label)
+    organizedEntries(all, collapsed, organize, label, grouping)
       .slice(0, 9)
       .forEach((e, i) => map.set(e.kind === 'conversation' ? `a:${e.agentId}` : `w:${e.workspaceId}`, i + 1))
     return map
-  }, [held, numbers, all, collapsed, organize, label])
+  }, [held, numbers, all, collapsed, organize, label, grouping])
 
   // A project's new conversation unfolds it.
   useEffect(() => onNewChat((projectId) => expand(projectId)), [])
@@ -626,7 +658,7 @@ function ProjectList() {
   const nothing =
     organize.mode === 'project'
       ? groups.length === 0
-      : rest.every((g) => g.agents.length === 0) && pinnedConversations(all, organize).length === 0
+      : rest.every((g) => g.agents.length === 0 && !g.group) && pinnedConversations(all, organize).length === 0
   if (nothing) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -690,7 +722,28 @@ function ProjectList() {
  * the pointer; the label darkens and a chevron after it shows (always, when
  * folded). A press folds or unfolds the group.
  */
-function SectionHeading({ title, folded, onToggle }: { title: string; folded: boolean; onToggle: () => void }) {
+function SectionHeading({
+  title,
+  folded,
+  onToggle,
+  menu,
+}: {
+  title: string
+  folded: boolean
+  onToggle: () => void
+  /** A group of the user's: its menu, under the pointer at the heading's end. */
+  menu?: ReactNode
+}) {
+  if (menu) {
+    return (
+      <div className="group/section relative">
+        <SectionHeading title={title} folded={folded} onToggle={onToggle} />
+        <div className="absolute top-1 right-3 opacity-0 transition-opacity group-hover/section:opacity-100 has-[[data-state=open]]:opacity-100 has-focus-visible:opacity-100">
+          {menu}
+        </div>
+      </div>
+    )
+  }
   return (
     <button
       type="button"
@@ -714,19 +767,99 @@ function SectionHeading({ title, folded, onToggle }: { title: string; folded: bo
   )
 }
 
-/** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent. */
+/** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent, a group of the user's. */
 function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
+  const own = group.group
   return (
-    <div className="mb-3" data-testid="sidebar-section">
-      <SectionHeading title={t(group.title)} folded={folded} onToggle={() => toggleCollapsed(group.key)} />
+    <div className="mb-3" data-testid="sidebar-section" data-group={own?.id}>
+      <SectionHeading
+        title={own ? own.name : t(group.title)}
+        folded={folded}
+        onToggle={() => toggleCollapsed(group.key)}
+        menu={own && <GroupMenu group={own} />}
+      />
       {!folded && (
         <div>
           {group.agents.map((a) => (
             <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
           ))}
+          {own && group.agents.length === 0 && (
+            <div className="mx-2 px-2 pb-1 text-[12px] text-muted-foreground/70">
+              {t('Put a conversation here from its menu: Move to group')}
+            </div>
+          )}
         </div>
       )}
     </div>
+  )
+}
+
+/** A group of the user's: renamed, moved among the others, taken away (its conversations stay, in none). */
+function GroupMenu({ group }: { group: UserGroup }) {
+  const groups = useApp((s) => s.sidebarGroups)
+  const at = groups.findIndex((g) => g.id === group.id)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('More')}
+          data-testid="group-menu"
+          className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground"
+        >
+          <Ellipsis className="size-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        <MenuRow
+          icon={<Pencil />}
+          label={t('Rename')}
+          onSelect={() => openFrameDialog({ kind: 'rename-group', id: group.id, name: group.name })}
+        />
+        {at > 0 && <MenuRow icon={<ArrowUp />} label={t('Move up')} onSelect={() => moveGroup(group.id, -1)} />}
+        {at < groups.length - 1 && (
+          <MenuRow icon={<ArrowDown />} label={t('Move down')} onSelect={() => moveGroup(group.id, 1)} />
+        )}
+        <DropdownMenuSeparator />
+        <MenuRow
+          icon={<Trash2 />}
+          label={t('Delete group')}
+          description={t('Its conversations stay, ungrouped')}
+          danger
+          onSelect={() => removeGroup(group.id)}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** A conversation's "Move to group": the user's groups, none, a new one. */
+function MoveToGroup({ agent }: { agent: Agent }) {
+  const groups = useApp((s) => s.sidebarGroups)
+  const right = useContext(RightClicked)
+  const Sub = right ? ContextMenuSub : DropdownMenuSub
+  const Trigger = right ? ContextMenuSubTrigger : DropdownMenuSubTrigger
+  const Content = right ? ContextMenuSubContent : DropdownMenuSubContent
+  const current = groupOf(groups, agent)
+  return (
+    <Sub>
+      <Trigger className="gap-2">
+        <FolderInput className="size-4 text-muted-foreground" />
+        {t('Move to group')}
+      </Trigger>
+      <Content className="max-h-80 min-w-44 overflow-y-auto">
+        {groups.map((g) => (
+          <MenuRow key={g.id} label={g.name} checked={current?.id === g.id} onSelect={() => setGroup(agent.id, g.id)} />
+        ))}
+        {current && <MenuRow label={t('No group')} onSelect={() => setGroup(agent.id, null)} />}
+        {groups.length > 0 && <MenuLine />}
+        <MenuRow
+          icon={<Plus />}
+          label={t('New group…')}
+          onSelect={() => openFrameDialog({ kind: 'new-group', agentId: agent.id })}
+        />
+      </Content>
+    </Sub>
   )
 }
 
@@ -1188,6 +1321,7 @@ function RowMenu({
         label={pinned ? t('Unpin') : t('Pin')}
         onSelect={() => onPin(!pinned)}
       />
+      {agent && <MoveToGroup agent={agent} />}
       {workspaceId && (
         <>
           <MenuLine />

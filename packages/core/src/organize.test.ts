@@ -66,6 +66,30 @@ describe('organizing the sidebar', () => {
     ])
   })
 
+  it("groups by the user's own groups, wherever the conversations' folders are", () => {
+    const grouping = [
+      { id: 'g1', name: 'Acme' },
+      { id: 'g2', name: 'Empty' },
+    ]
+    // a3 is in w1, a5 in w2: one customer across two folders. a1's group is gone.
+    const shown = [
+      agent('a1', { group: 'gone' }),
+      agent('a2', { provider: 'codex' }),
+      agent('a3', { group: 'g1' }),
+      agent('a4', { workspaceId: 'w2', pinned: true }),
+      agent('a5', { workspaceId: 'w2', group: 'g1' }),
+    ]
+    const organize = { ...DEFAULT_ORGANIZE, mode: 'group' as const }
+    const groups = conversationGroups(lists(shown), organize, (id) => id, grouping)
+    expect(groups.map((g) => [g.key, g.title, g.agents.map((a) => a.id)])).toEqual([
+      ['group:g1', 'Acme', ['a5', 'a3']],
+      ['group:g2', 'Empty', []],
+      ['ungrouped', 'Ungrouped', ['a2', 'a1']],
+    ])
+    const entries = organizedEntries(lists(shown), ['group:g1'], organize, (id) => id, grouping)
+    expect(entries.map((e) => (e.kind === 'conversation' ? e.agentId : e.workspaceId))).toEqual(['a4', 'a2', 'a1'])
+  })
+
   it('shows one agent only, by project too', () => {
     const shown = projectLists(lists(all), { ...DEFAULT_ORGANIZE, agent: 'codex' })
     expect(Object.keys(shown.agents)).toEqual(['a2'])
