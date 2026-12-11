@@ -87,6 +87,7 @@ jobs:
             echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
             APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
             "$APKSIGNER" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --out "$OUT" build/unsigned.apk
+            rm -f build/unsigned.apk
           else
             mv build/unsigned.apk "$OUT"
           fi
