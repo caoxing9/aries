@@ -140,9 +140,21 @@ pub fn execute(root: &Path, request: &Value) -> io::Result<Value> {
             // Taken, unless by the entry itself under its other name
             // (`readme` to `README` where case does not tell files apart).
             if let Ok(taken) = directory.symlink_metadata(&destination) {
-                use cap_std::fs::MetadataExt;
-                let moved = directory.symlink_metadata(path)?;
-                if (taken.dev(), taken.ino()) != (moved.dev(), moved.ino()) {
+                #[cfg(unix)]
+                let same = {
+                    use cap_std::fs::MetadataExt;
+                    let moved = directory.symlink_metadata(path)?;
+                    (taken.dev(), taken.ino()) == (moved.dev(), moved.ino())
+                };
+                // No inode to compare: the same entry when only the case of
+                // its name changes (Windows' file systems ignore case).
+                #[cfg(not(unix))]
+                let same = {
+                    let _ = taken;
+                    destination.to_string_lossy().to_lowercase()
+                        == path.to_string_lossy().to_lowercase()
+                };
+                if !same {
                     return Err(io::Error::other("Destination exists"));
                 }
             }

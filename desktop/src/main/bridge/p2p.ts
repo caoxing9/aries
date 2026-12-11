@@ -126,7 +126,7 @@ export class P2pHost {
       if (asked) this.options.onRelay?.(asked)
     }
     const args = ['host', String(this.options.port), ...(this.relayNow ? [this.relayNow] : [])]
-    const child = spawn(this.options.program, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(this.options.program, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child = child
     child.stdin.write(`${b64(this.options.secret)}\n`)
     const started = Date.now()

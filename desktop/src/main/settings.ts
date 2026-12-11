@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { BrowserWindow, ipcMain, shell } from 'electron'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
@@ -113,7 +113,8 @@ function watchSettingsFile(): void {
 
 function openSettingsFile(): void {
   if (!existsSync(settingsFile())) writePrivate(settingsFile(), {})
-  execFile('/usr/bin/open', ['-t', settingsFile()], () => {})
+  if (process.platform === 'darwin') execFile('/usr/bin/open', ['-t', settingsFile()], () => {})
+  else void shell.openPath(settingsFile())
 }
 
 function openServiceConfigFile(): void {
@@ -173,8 +174,12 @@ function caskFromWrapper(script: string): string | null {
   return null
 }
 
-export function installOf(real: string): Install | null {
+export function installOf(path: string): Install | null {
+  // Windows' `\` as `/`, so one set of markers reads both.
+  const real = path.replace(/\\/g, '/')
   if (real.includes('/.local/share/claude/versions/')) return { kind: 'claude-native' }
+  // Windows: Claude Code's native installer copies itself to `~\.local\bin`.
+  if (real.endsWith('/.local/bin/claude.exe')) return { kind: 'claude-native' }
   const after = (marker: string): string | null => {
     const i = real.indexOf(marker)
     if (i < 0) return null
@@ -195,7 +200,9 @@ export function installOf(real: string): Install | null {
   if (
     real.endsWith('/.local/bin/agy') ||
     real.includes('/antigravity/bin/agy') ||
-    real.includes('/.local/share/antigravity/')
+    real.includes('/.local/share/antigravity/') ||
+    // Windows: `%LOCALAPPDATA%\agy\bin\agy.exe`.
+    real.endsWith('/agy/bin/agy.exe')
   ) {
     return { kind: 'agy-native' }
   }
@@ -212,12 +219,18 @@ export function resolveInstall(path: string): Install | null {
   }
   const direct = installOf(real)
   if (direct) return direct
-  // Homebrew casks using `command_wrapper` (e.g. antigravity-cli) place a small shell shim in `bin/` instead of symlinking into `Caskroom/`.
+  // Homebrew casks using `command_wrapper` (e.g. antigravity-cli) place a small shell shim in `bin/` instead of symlinking into `Caskroom/`;
+  // npm on Windows a small `.cmd` shim, not a link, that names its package's folder.
   try {
     const st = statSync(real)
     if (!st.isFile() || st.size > 4096) return null
-    const cask = caskFromWrapper(readFileSync(real, 'utf8'))
+    const text = readFileSync(real, 'utf8')
+    const cask = caskFromWrapper(text)
     if (cask) return { kind: 'brew-cask', name: cask }
+    if (/\.(cmd|ps1)$/i.test(real)) {
+      const pkg = /[\\/]node_modules[\\/]((?:@[^\\/"\s]+[\\/])?[^\\/"\s]+)/.exec(text)?.[1]
+      if (pkg) return installOf(`/node_modules/${pkg.replace(/\\/g, '/')}`)
+    }
   } catch {
     // unreadable or gone
   }
@@ -242,9 +255,12 @@ export function commandLine(i: Install): string {
 
 const brew = (): string => ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find((p) => existsSync(p)) ?? 'brew'
 function tool(name: string): string {
-  const dirs = [...(process.env.PATH ?? '').split(':').filter(Boolean), '/opt/homebrew/bin', '/usr/local/bin']
+  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), '/opt/homebrew/bin', '/usr/local/bin']
   return dirs.map((d) => join(d, name)).find((p) => existsSync(p)) ?? name
 }
+
+/** An npm package's name, as `npm install` takes it and nothing more. */
+const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
 
 function run(
   program: string,
@@ -253,16 +269,21 @@ function run(
   timeout = 600_000,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(program, args, { env, timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) {
-        const text = `${stdout}${stderr}`
-        const last = text
-          .split('\n')
-          .reverse()
-          .find((l) => l.trim())
-        reject(new Error(last?.trim() || error.message))
-      } else resolve(String(stdout))
-    })
+    execFile(
+      program,
+      args,
+      { env, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) {
+          const text = `${stdout}${stderr}`
+          const last = text
+            .split('\n')
+            .reverse()
+            .find((l) => l.trim())
+          reject(new Error(last?.trim() || error.message))
+        } else resolve(String(stdout))
+      },
+    )
   })
 }
 
@@ -325,7 +346,7 @@ export interface AgentCli {
 }
 
 async function agentCli(path: unknown): Promise<AgentCli> {
-  if (typeof path !== 'string' || !path.startsWith('/')) return { install: null, command: null, latest: null }
+  if (typeof path !== 'string' || !isAbsolute(path)) return { install: null, command: null, latest: null }
   const install = resolveInstall(path)
   // No network under the e2e harness: what it says it is, nothing newer.
   const newest = install && !process.env.ARIES_E2E ? await latest(install).catch(() => null) : null
@@ -333,17 +354,21 @@ async function agentCli(path: unknown): Promise<AgentCli> {
 }
 
 export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (typeof path !== 'string' || !path.startsWith('/')) return { ok: false, error: 'no such program' }
+  if (typeof path !== 'string' || !isAbsolute(path)) return { ok: false, error: 'no such program' }
   const install = resolveInstall(path)
   if (!install) return { ok: false, error: 'Aries does not know how it was installed' }
-  const [program, args] =
-    install.kind === 'claude-native' || install.kind === 'agy-native'
-      ? [path, ['update']]
-      : install.kind === 'brew-cask'
-        ? [brew(), ['upgrade', '--cask', install.name]]
-        : install.kind === 'brew-formula'
-          ? [brew(), ['upgrade', install.name]]
-          : [tool('npm'), ['install', '-g', `${install.name}@latest`]]
+  if (install.kind === 'npm' && !NPM_NAME.test(install.name)) return { ok: false, error: 'not an npm package' }
+  const [program, args]: [string, string[]] =
+    // npm is `npm.cmd` on Windows, which Node runs only through `cmd`.
+    install.kind === 'npm' && process.platform === 'win32'
+      ? ['cmd.exe', ['/d', '/c', 'npm', 'install', '-g', `${install.name}@latest`]]
+      : install.kind === 'claude-native' || install.kind === 'agy-native'
+        ? [path, ['update']]
+        : install.kind === 'brew-cask'
+          ? [brew(), ['upgrade', '--cask', install.name]]
+          : install.kind === 'brew-formula'
+            ? [brew(), ['upgrade', install.name]]
+            : [tool('npm'), ['install', '-g', `${install.name}@latest`]]
   try {
     const env: NodeJS.ProcessEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' }
     if (install.kind === 'agy-native') {

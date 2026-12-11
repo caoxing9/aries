@@ -760,6 +760,7 @@ async fn install_op(home: &Path) -> Result<Value, String> {
     .map_err(|_| {
         format!("The op {version} downloaded is not signed by 1Password, so it was not installed")
     })?;
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&unpacked, fs::Permissions::from_mode(0o755))

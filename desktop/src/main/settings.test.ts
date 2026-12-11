@@ -72,6 +72,25 @@ describe('settings CLI install detection', () => {
     })
   })
 
+  it("recognizes the Windows installs: native claude and agy, npm, and npm's .cmd shims", () => {
+    expect(installOf('C:\\Users\\me\\.local\\bin\\claude.exe')).toEqual({ kind: 'claude-native' })
+    expect(installOf('C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe')).toEqual({ kind: 'agy-native' })
+    expect(installOf('C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js')).toEqual({
+      kind: 'npm',
+      name: '@openai/codex',
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'aries-npm-shim-'))
+    roots.push(dir)
+    const shim = join(dir, 'gemini.cmd')
+    writeFileSync(
+      shim,
+      ['@ECHO off', 'SET dp0=%~dp0', '"%_prog%"  "%dp0%\\node_modules\\@google\\gemini-cli\\dist\\index.js" %*'].join(
+        '\r\n',
+      ),
+    )
+    expect(resolveInstall(shim)).toEqual({ kind: 'npm', name: '@google/gemini-cli' })
+  })
+
   it('recognizes Homebrew cask command_wrapper scripts on disk and ignores comments or option-like tokens', () => {
     const dir = mkdtempSync(join(tmpdir(), 'aries-cask-wrapper-'))
     roots.push(dir)

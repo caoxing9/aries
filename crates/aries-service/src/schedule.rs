@@ -613,10 +613,8 @@ async fn script(
     env: Vec<(String, String)>,
     patience: Duration,
 ) -> Result<String, String> {
-    let mut shell = tokio::process::Command::new("sh");
+    let mut shell = crate::platform::sh(&command);
     shell
-        .arg("-c")
-        .arg(&command)
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

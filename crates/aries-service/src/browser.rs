@@ -50,6 +50,9 @@ const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
 /// Astral's installer, leaving the user's shell files alone.
 const INSTALL_UV: &str =
     "curl -LsSf --retry 3 https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh";
+/// Its Windows installer, for PowerShell, leaving the user's `PATH` alone.
+const INSTALL_UV_WINDOWS: &str =
+    "$env:UV_NO_MODIFY_PATH = '1'; irm https://astral.sh/uv/install.ps1 | iex";
 /// How long a download may take, over a slow line.
 const LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -58,8 +61,17 @@ pub fn uvx() -> Option<PathBuf> {
     crate::provider::on_host("uvx")
 }
 
-/// The server's command and arguments, run by `uvx`.
+/// The server's command and arguments, run by `uvx`: through `env`, for
+/// its telemetry turned off, where there is one (not on Windows).
 pub fn command(uvx: &Path) -> (String, Vec<String>) {
+    if cfg!(windows) {
+        return (
+            uvx.display().to_string(),
+            ["--python", PYTHON, PACKAGE, "--cli-mcp"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
+    }
     (
         "/usr/bin/env".to_owned(),
         vec![
@@ -189,44 +201,31 @@ async fn ready() -> Result<(), String> {
     let uvx = match uvx() {
         Some(uvx) => uvx,
         None => {
-            run("/bin/sh", &["-c", INSTALL_UV]).await?;
+            let install = if cfg!(windows) {
+                crate::platform::powershell(INSTALL_UV_WINDOWS)
+            } else {
+                let mut command = tokio::process::Command::new("/bin/sh");
+                command.args(["-c", INSTALL_UV]);
+                command
+            };
+            run(install, "the uv installer").await?;
             uvx().ok_or("uv was installed, but uvx is still not found")?
         }
     };
-    let program = uvx.display().to_string();
-    run(&program, &["--python", PYTHON, PACKAGE, "--help"]).await
+    let mut server = tokio::process::Command::new(&uvx);
+    server.args(["--python", PYTHON, PACKAGE, "--help"]);
+    run(server, &uvx.display().to_string()).await
 }
 
-/// Runs `program` with the system's tools and the user's network settings;
-/// why it failed, in its last line.
-async fn run(program: &str, args: &[&str]) -> Result<(), String> {
-    let home = env::var("HOME").map_err(|_| "No home folder".to_owned())?;
-    let mut command = tokio::process::Command::new(program);
+/// Runs `command` (`program`, for what is said of it) with the system's
+/// tools and the user's network settings; why it failed, in its last line.
+async fn run(mut command: tokio::process::Command, program: &str) -> Result<(), String> {
+    env::var_os("HOME").ok_or_else(|| "No home folder".to_owned())?;
+    crate::platform::installer_env(&mut command, None);
     command
-        .args(args)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("HOME", &home)
         .env("ANONYMIZED_TELEMETRY", "false")
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    for name in [
-        "USER",
-        "LANG",
-        "TMPDIR",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
-        "NO_PROXY",
-        "https_proxy",
-        "http_proxy",
-        "no_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ] {
-        if let Some(value) = env::var_os(name) {
-            command.env(name, value);
-        }
-    }
     let out = tokio::time::timeout(LIMIT, command.output())
         .await
         .map_err(|_| format!("{program} took too long"))?

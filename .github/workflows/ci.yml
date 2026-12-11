@@ -359,6 +359,46 @@ jobs:
             desktop/dist/*.dmg
             desktop/dist/*.zip
 
+  # The desktop app for Windows (x64, an unsigned NSIS installer), when the
+  # workflow is started by hand, as the macOS package above.
+  windows:
+    name: Package Windows
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/setup@v3
+        with:
+          cache: true
+          save-cache: false
+          require-lockfile: true
+      - run: scripts/stage-service.sh
+      - name: Package (unsigned)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          pnpm exec electron-vite build
+          pnpm exec electron-builder --win --x64 --publish never
+      - name: Check the app
+        run: |
+          test -f dist/win-unpacked/Aries.exe
+          test -f dist/win-unpacked/resources/service/aries-service.exe
+          test -f dist/win-unpacked/resources/service/aries-p2p.exe
+          dist/win-unpacked/resources/service/aries-service.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aries-windows
+          path: desktop/dist/*.exe
+
   relay:
     name: Relay
     needs: changes

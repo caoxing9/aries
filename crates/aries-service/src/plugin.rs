@@ -975,19 +975,10 @@ pub(crate) async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
         .to_owned())
 }
 
-/// Sends SIGKILL to every process in Unix process group `pgid`.
+/// Ends every process in the group (on Windows, the tree) the command
+/// started as `pgid`.
 fn kill_process_group(pgid: u32) {
-    #[cfg(unix)]
-    {
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", &format!("-{pgid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(unix))]
-    let _ = pgid;
+    crate::platform::kill_tree(pgid);
 }
 
 /// Runs a plugin shell command in its own process group so timeouts and
@@ -1000,10 +991,8 @@ async fn run_in_group(
     timeout: Duration,
     timeout_msg: &str,
 ) -> Result<std::process::Output, String> {
-    let mut cmd = tokio::process::Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(dir)
+    let mut cmd = crate::platform::sh(command);
+    cmd.current_dir(dir)
         .envs(envs)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1076,9 +1065,7 @@ async fn run(
 ) -> Result<String, String> {
     let output = tokio::time::timeout(
         patience,
-        tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
+        crate::platform::sh(command)
             .current_dir(plugin["dir"].as_str().unwrap_or_default())
             .envs(environment(home, plugin))
             .stdin(Stdio::null())
@@ -1144,7 +1131,9 @@ pub(crate) fn clear(path: &Path) -> Result<(), String> {
     let Ok(kind) = fs::symlink_metadata(path) else {
         return Ok(());
     };
-    if kind.file_type().is_symlink() || kind.is_file() {
+    if kind.file_type().is_symlink() {
+        crate::platform::remove_link(path)
+    } else if kind.is_file() {
         fs::remove_file(path)
     } else {
         fs::remove_dir_all(path)
@@ -1188,10 +1177,7 @@ pub async fn add(home: &Path, source: &str) -> Result<Value, String> {
         let id = plugin["id"].as_str().unwrap_or_default().to_owned();
         let target = plugins.join(&id);
         clear(&target)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&folder, &target).map_err(|error| error.to_string())?;
-        #[cfg(not(unix))]
-        return Err("A folder can be linked on macOS and Linux only".into());
+        crate::platform::link_dir(&folder, &target).map_err(|error| error.to_string())?;
         id
     } else {
         let incoming = plugins.join(format!(".incoming-{}", crate::state::id()));
@@ -1261,9 +1247,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             .collect();
         let output = tokio::time::timeout(
             Duration::from_secs(60),
-            tokio::process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("{offered} \"$@\""))
+            crate::platform::sh(&format!("{offered} \"$@\""))
                 .arg("aries-plugin")
                 .args(args)
                 .current_dir(plugin["dir"].as_str().unwrap_or_default())
@@ -1445,9 +1429,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
         if let Some(command) = param["optionsFrom"].as_str() {
             let output = tokio::time::timeout(
                 Duration::from_secs(30),
-                tokio::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(command)
+                crate::platform::sh(command)
                     .current_dir(plugin["dir"].as_str().unwrap_or_default())
                     .envs(environment(&home, &plugin))
                     .stdin(Stdio::null())

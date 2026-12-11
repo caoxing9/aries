@@ -420,7 +420,7 @@ pub(crate) fn listed(user: &Path) -> Value {
     let broken: Vec<Value> = broken_links(user)
         .into_iter()
         .map(|path| {
-            let target = fs::read_link(&path).unwrap_or_default();
+            let target = crate::platform::read_link(&path).unwrap_or_default();
             json!({"path": path, "target": target})
         })
         .collect();
@@ -428,20 +428,19 @@ pub(crate) fn listed(user: &Path) -> Value {
 }
 
 /// Whether `link` is a link Aries made to a global skill that is gone.
-#[cfg(unix)]
 fn dangling_ours(link: &Path, global: &Path) -> bool {
-    fs::read_link(link).is_ok_and(|target| target.starts_with(global) && !link.exists())
+    crate::platform::read_link(link)
+        .is_ok_and(|target| target.starts_with(global) && !link.exists())
 }
 
 /// Links each global skill into `dir` where nothing of its name is, but
 /// for those `kept_from` says are not for it, and takes away links there to
 /// global skills that are gone.
-#[cfg(unix)]
 pub fn link_into(user: &Path, dir: &Path, kept_from: impl Fn(&str) -> bool) {
     let global = user.join(GLOBAL);
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         if dangling_ours(&entry.path(), &global) {
-            let _ = fs::remove_file(entry.path());
+            let _ = crate::platform::remove_link(&entry.path());
         }
     }
     let Ok(global_real) = global.canonicalize() else {
@@ -456,13 +455,10 @@ pub fn link_into(user: &Path, dir: &Path, kept_from: impl Fn(&str) -> bool) {
             continue;
         }
         if fs::create_dir_all(dir).is_ok() {
-            let _ = std::os::unix::fs::symlink(global.join(&skill.name), &link);
+            let _ = crate::platform::link_dir(&global.join(&skill.name), &link);
         }
     }
 }
-
-#[cfg(not(unix))]
-pub fn link_into(_user: &Path, _dir: &Path, _kept_from: impl Fn(&str) -> bool) {}
 
 /// Links the global skills into the places of the agents that do not read
 /// them where they are, for those of them on this Mac, but where a skill
@@ -479,10 +475,9 @@ pub fn sync(user: &Path, home: &Path) {
             }
             continue;
         }
-        #[cfg(unix)]
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
             if dangling_ours(&entry.path(), &global) {
-                let _ = fs::remove_file(entry.path());
+                let _ = crate::platform::remove_link(&entry.path());
             }
         }
     }
@@ -615,9 +610,8 @@ fn share(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String
         if target.symlink_metadata().is_ok() {
             move_aside(&target, &aside, "agents")?;
         }
-        #[cfg(unix)]
         {
-            use std::os::unix::fs::symlink;
+            use crate::platform::link_dir as symlink;
             if chosen.link {
                 // Kept by something else (a link to its folder): linked to
                 // from the global place too, left where it is.
@@ -650,19 +644,17 @@ fn share(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), String
         }
         // A link to the folder just moved: made again to where it is now.
         if copy.link && copy.real == chosen.real {
-            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
+            crate::platform::remove_link(&copy.path).map_err(|e| e.to_string())?;
             if copy.place.linked {
-                std::os::unix::fs::symlink(&target, &copy.path).map_err(|e| e.to_string())?;
+                crate::platform::link_dir(&target, &copy.path).map_err(|e| e.to_string())?;
             }
             continue;
         }
         // Another version, or the same one again where its agent reads the
         // global place too: aside, and a link where one is wanted.
         move_aside(&copy.path, &aside, copy.place.id)?;
-        #[cfg(unix)]
         if copy.place.linked {
-            std::os::unix::fs::symlink(&target, &copy.path).map_err(|e| e.to_string())?;
+            crate::platform::link_dir(&target, &copy.path).map_err(|e| e.to_string())?;
         }
     }
     keep_off(home, name, &[])?;
@@ -817,7 +809,9 @@ pub(crate) fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: b
         let to = user.join(into.dir).join(name);
         if to.symlink_metadata().is_ok() {
             match copies.iter().find(|c| c.path == to) {
-                Some(c) if c.link => fs::remove_file(&to).map_err(|e| e.to_string())?,
+                Some(c) if c.link => {
+                    crate::platform::remove_link(&to).map_err(|e| e.to_string())?
+                }
                 _ => move_aside(&to, &aside, into.id)?,
             }
         }
@@ -842,19 +836,18 @@ pub(crate) fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: b
             continue;
         }
         if copy.link {
-            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
+            crate::platform::remove_link(&copy.path).map_err(|e| e.to_string())?;
         } else {
             move_aside(&copy.path, &aside, copy.place.id)?;
         }
     }
-    #[cfg(unix)]
     for p in chosen.iter().filter(|p| here(p)) {
         let link = user.join(p.dir).join(name);
         if link == target || link.symlink_metadata().is_ok() {
             continue;
         }
         fs::create_dir_all(user.join(p.dir)).map_err(|e| e.to_string())?;
-        std::os::unix::fs::symlink(&target, &link).map_err(|e| e.to_string())?;
+        crate::platform::link_dir(&target, &link).map_err(|e| e.to_string())?;
     }
     keep_off(home, name, &off)?;
     sync(user, home);
@@ -890,13 +883,12 @@ fn keep_one(user: &Path, home: &Path, name: &str, path: &Path) -> Result<(), Str
             continue;
         }
         if copy.link {
-            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
+            crate::platform::remove_link(&copy.path).map_err(|e| e.to_string())?;
         } else {
             move_aside(&copy.path, &aside, copy.place.id)?;
         }
-        #[cfg(unix)]
         if copy.place.read_by.iter().any(|a| !covered.contains(a)) {
-            std::os::unix::fs::symlink(&target, &copy.path).map_err(|e| e.to_string())?;
+            crate::platform::link_dir(&target, &copy.path).map_err(|e| e.to_string())?;
             covered.extend(copy.place.read_by.iter().copied());
         }
     }
@@ -992,7 +984,7 @@ fn remove(user: &Path, home: &Path, aside: &Path, name: &str) -> Result<(), Stri
             continue;
         }
         if copy.link {
-            fs::remove_file(&copy.path).map_err(|e| e.to_string())?;
+            crate::platform::remove_link(&copy.path).map_err(|e| e.to_string())?;
         } else {
             move_aside(&copy.path, aside, copy.place.id)?;
         }
@@ -1329,7 +1321,7 @@ fn handle_in(user: &Path, home: &Path, request: &Value) -> Result<Value, String>
         "skills/clean-links" => {
             let mut cleaned = Vec::new();
             for path in broken_links(user) {
-                fs::remove_file(&path).map_err(|e| e.to_string())?;
+                crate::platform::remove_link(&path).map_err(|e| e.to_string())?;
                 cleaned.push(path);
             }
             let mut list = listed(user);

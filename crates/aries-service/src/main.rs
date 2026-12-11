@@ -18,6 +18,7 @@ mod models;
 mod orchestration;
 mod pack;
 mod pictures;
+mod platform;
 mod plugin;
 mod projects;
 mod provider;
@@ -742,7 +743,7 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
             .create(true)
             .append(true)
             .open(home.join("service.log"))?;
-        Command::new(environment::current_exe()?)
+        platform::in_background(&mut Command::new(environment::current_exe()?))
             .args(["daemon", "run", "--home"])
             .arg(&home)
             .stdin(Stdio::null())
@@ -899,9 +900,7 @@ async fn plugins(home: &Path, args: &[String]) -> Result<(), Error> {
             .ok_or("There is nothing to set up here")?;
         let data = plugin::data(home, id);
         fs::create_dir_all(&data)?;
-        let status = Command::new("sh")
-            .arg("-c")
-            .arg(format!("{setup} \"$@\""))
+        let status = platform::sh_std(&format!("{setup} \"$@\""))
             .arg("aries-plugin")
             .args(rest)
             .current_dir(found["dir"].as_str().unwrap_or_default())
@@ -1861,6 +1860,7 @@ async fn automation(home: &Path, action: &str, args: &[String]) -> Result<(), Er
 fn main() -> Result<(), Error> {
     // Before the runtime: nothing else reads the environment yet.
     env::scrub();
+    platform::ensure_home();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -1980,7 +1980,7 @@ async fn run() -> Result<(), Error> {
                 .create(true)
                 .append(true)
                 .open(home.join("service.log"))?;
-            let mut child = Command::new(environment::current_exe()?)
+            let mut child = platform::in_background(&mut Command::new(environment::current_exe()?))
                 .args(["daemon", "run", "--home"])
                 .arg(&home)
                 .stdin(Stdio::null())
