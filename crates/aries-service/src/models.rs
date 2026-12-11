@@ -273,9 +273,76 @@ fn gemini(settings: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// What a session brought in from its CLI goes on with: the model it ran on
+/// last (`said_model`, `history::last_choice`) where its agent still offers it
+/// (a dated id, `claude-sonnet-4-5-20250929`, as its undated one), with the
+/// effort it ran on where that model takes it. Else the model and effort
+/// `asked` for: a client's own default for new conversations.
+pub fn kept_choice(
+    said_model: Option<String>,
+    said_effort: Option<String>,
+    offered: &[Value],
+    asked: (Option<String>, Option<String>),
+) -> (Option<String>, Option<String>) {
+    let listed = |id: &str| offered.iter().find(|model| model["id"] == id);
+    let model = said_model.and_then(|id| {
+        // Nothing offered to hold it to (the CLI's list not kept here): the CLI knows its own models.
+        if offered.is_empty() || listed(&id).is_some() {
+            return Some(id);
+        }
+        id.rsplit_once('-')
+            .filter(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(undated, _)| undated.to_owned())
+            .filter(|undated| listed(undated).is_some())
+    });
+    let Some(model) = model else { return asked };
+    let takes = |effort: &String| {
+        offered.is_empty()
+            || listed(&model).is_some_and(|listed| {
+                listed["thinkingOptions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|option| option["id"] == effort.as_str())
+            })
+    };
+    // The level asked for, only with the model it was asked for with.
+    let effort = said_effort
+        .filter(takes)
+        .or_else(|| asked.1.filter(|_| asked.0.as_deref() == Some(model.as_str())));
+    (Some(model), effort)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brought_in_session_goes_on_with_what_it_ran_on() {
+        let offered = [
+            json!({"id":"claude-opus-5-5","thinkingOptions":[{"id":"high"},{"id":"xhigh"}]}),
+            json!({"id":"claude-sonnet-4-5","thinkingOptions":[{"id":"low"},{"id":"high"}]}),
+            json!({"id":"claude-haiku-4-5","thinkingOptions":[]}),
+        ];
+        let s = |text: &str| Some(text.to_owned());
+        let asked = || (s("claude-sonnet-4-5"), s("low"));
+        // Its own model and effort, over the default asked for.
+        assert_eq!(kept_choice(s("claude-opus-5-5"), s("xhigh"), &offered, asked()), (s("claude-opus-5-5"), s("xhigh")));
+        // A dated id, as the undated one listed; an effort that model does not take: the one asked for, with its model.
+        assert_eq!(
+            kept_choice(s("claude-sonnet-4-5-20250929"), s("max"), &offered, asked()),
+            (s("claude-sonnet-4-5"), s("low"))
+        );
+        // Its model, without an effort said or one the model takes: none (the CLI's own for it).
+        assert_eq!(kept_choice(s("claude-opus-5-5"), None, &offered, asked()), (s("claude-opus-5-5"), None));
+        assert_eq!(kept_choice(s("claude-haiku-4-5"), s("high"), &offered, asked()), (s("claude-haiku-4-5"), None));
+        // A model no longer offered, or none said: what was asked for.
+        assert_eq!(kept_choice(s("claude-opus-3"), s("high"), &offered, asked()), asked());
+        assert_eq!(kept_choice(None, s("high"), &offered, asked()), asked());
+        assert_eq!(kept_choice(None, None, &offered, (None, None)), (None, None));
+        // No list kept here: the CLI's own ids as they are.
+        assert_eq!(kept_choice(s("claude-opus-5-5"), s("xhigh"), &[], asked()), (s("claude-opus-5-5"), s("xhigh")));
+    }
 
     fn ids(models: &[Value], key: &str) -> Vec<Value> {
         models.iter().map(|model| model[key].clone()).collect()

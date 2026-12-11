@@ -15,6 +15,7 @@ import { openImportProjects } from './dialogStore'
 import { type ImportProject, importProjectsOf, type RecentSession, sessionOf } from './records'
 import { Tick, usePicked } from './pick'
 import { Mark } from '../composer/marks'
+import { importChoice } from '../agent/pickers'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
 // ---------------------------------------------------------------------------
@@ -34,9 +35,19 @@ export const useImporting = create<ImportState>(() => ({ busy: new Set(), done: 
 async function importOne(s: RecentSession): Promise<string | null> {
   useImporting.setState((st) => ({ busy: new Set(st.busy).add(s.handle) }))
   try {
+    // Settings › New conversations for its agent, where the session's own record does not name its model.
+    const choice = importChoice(useApp.getState().providers.find((p) => p.id === s.provider))
     const payload = await client.request(
       'import_agent_request',
-      { providerId: s.provider, providerHandleId: s.handle, cwd: s.cwd, ...(s.title ? { title: s.title } : {}) },
+      {
+        providerId: s.provider,
+        providerHandleId: s.handle,
+        cwd: s.cwd,
+        ...(s.title ? { title: s.title } : {}),
+        ...(choice.model ? { modelId: choice.model } : {}),
+        ...(choice.thinkingId ? { thinkingOptionId: choice.thinkingId } : {}),
+        ...(choice.modeId ? { modeId: choice.modeId } : {}),
+      },
       120_000,
     )
     const agent = agentOf(payload.agent)

@@ -61,17 +61,8 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   const { defaultModel: d, defaultPermission } = useSettings.getState()
   // Settings › Agents & models › Default model, when its agent offers it now; else the one used last.
   const dp = d && usable.find((p) => p.id === d.provider)
-  const dm = dp ? offeredModels(dp, localModels(dp.id)).find((m) => m.id === d!.model) : undefined
-  if (d && dp && dm) {
-    const thinking =
-      d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
-    return {
-      provider: dp.id,
-      model: dm.id,
-      thinkingId: thinking,
-      modeId: resolveDefaultMode(dp, defaultPermission),
-    }
-  }
+  const configured = dp && settingsChoice(dp)
+  if (configured) return configured
   if (last && usable.some((p) => p.id === last.provider)) {
     const base = ownAgent(usable, last)
     if (defaultPermission !== 'default') {
@@ -81,6 +72,31 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
     return base
   }
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
+}
+
+/** Settings › Agents & models › Default model with its reasoning and the default permission, when it is `provider`'s and offered now. */
+function settingsChoice(provider: Provider): NewAgentChoice | null {
+  const { defaultModel: d, defaultPermission } = useSettings.getState()
+  if (d?.provider !== provider.id) return null
+  const dm = offeredModels(provider, localModels(provider.id)).find((m) => m.id === d.model)
+  if (!dm) return null
+  const thinking =
+    d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
+  return {
+    provider: provider.id,
+    model: dm.id,
+    thinkingId: thinking,
+    modeId: resolveDefaultMode(provider, defaultPermission),
+  }
+}
+
+/**
+ * What a session brought in from `provider`'s CLI is asked to start with: Settings' default model when it is
+ * that agent's, else the agent's own default; the default permission. The service keeps the model and effort
+ * the session ran on last over these, where its record says them.
+ */
+export function importChoice(provider: Provider | undefined): NewAgentChoice {
+  return (provider && settingsChoice(provider)) || choiceFor(provider)
 }
 
 /**
