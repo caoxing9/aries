@@ -256,6 +256,7 @@ const Row = memo(function Row({
   const archiveLabel = t('Archive')
   const renameLabel = t('Rename')
   const moveLabel = t('Move to group')
+  const grouping = useApp((s) => s.sidebarGroups.length > 0)
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
   const leading = useMemo(
     () => [
@@ -288,9 +289,10 @@ const Row = memo(function Row({
         label: renameLabel,
         run: () => promptName(renameLabel, title, (name) => void session()?.renameAgent(agentId, name)),
       },
-      { label: moveLabel, run: () => moveToGroup(agentId) },
+      // Groups are turned on and made on the desktop; here, once there are some.
+      ...(grouping ? [{ label: moveLabel, run: () => moveToGroup(agentId) }] : []),
     ],
-    [agentId, title, renameLabel, moveLabel],
+    [agentId, title, renameLabel, moveLabel, grouping],
   )
 
   return (

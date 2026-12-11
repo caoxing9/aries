@@ -58,7 +58,29 @@ async function pass(lang) {
     const sort = await page.evaluate(() => JSON.parse(localStorage.getItem('aries.layout') ?? '{}').organize?.sort)
     check(sort === 'created', 'sorted by date created, and kept')
 
-    // By the user's own groups (a customer): made by hand, a conversation moved in from its menu.
+    // By the user's own groups: only once turned on in Settings.
+    await sidebar
+      .getByRole('button', { name: T('Organize sidebar', '整理侧边栏') })
+      .first()
+      .click()
+    const organizeItem = page.getByRole('menuitem', { name: T('Organize sidebar', '整理侧边栏'), exact: true })
+    await organizeItem.focus()
+    await page.keyboard.press('ArrowRight')
+    await page.getByRole('menuitem', { name: T('In one list', '单一列表') }).waitFor()
+    check(
+      (await page.getByRole('menuitem', { name: T('By group', '按自定义分组') }).count()) === 0,
+      'no By group until Custom groups is on',
+    )
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('aries.settings') ?? '{}')
+      localStorage.setItem('aries.settings', JSON.stringify({ ...s, customGroups: true }))
+    })
+    await page.reload()
+    await sidebar.getByTestId('conversation-row').first().waitFor()
+
+    // A group made by hand, a conversation moved in from its menu.
     await organize(T('Organize sidebar', '整理侧边栏'), T('By group', '按自定义分组'))
     await page.locator('[data-organize="group"]').waitFor()
     await sidebar.getByRole('button', { name: T('New group…', '新建分组…') }).click()
@@ -75,12 +97,19 @@ async function pass(lang) {
     await page.getByRole('menuitem', { name: 'Acme', exact: true }).click()
     await acme.getByText('Create the invoice notes').waitFor()
     check(true, 'moved into Acme')
+    // Or dragged onto the group.
+    const ungrouped = sidebar.locator('[data-testid="sidebar-section"]:not([data-group])').last()
+    const dragged = ungrouped.getByTestId('conversation-row').first()
+    const name = (await dragged.innerText()).split('\n')[0].trim()
+    await dragged.dragTo(acme.getByRole('button', { name: 'Acme', exact: true }))
+    await acme.getByText(name).waitFor()
+    check((await acme.getByTestId('conversation-row').count()) === 2, `dragged “${name}” into Acme`)
     // Kept by the service (every client's), not this window: so after a reload.
     await page.reload()
     await acme.getByText('Create the invoice notes').waitFor()
     check(
-      (await acme.getByTestId('conversation-row').count()) === 1,
-      'kept by the service: Acme still has it after a reload',
+      (await acme.getByTestId('conversation-row').count()) === 2,
+      'kept by the service: Acme still has both after a reload',
     )
     await shot('3-by-group')
     if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)

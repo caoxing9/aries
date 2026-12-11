@@ -791,6 +791,19 @@ function Chat() {
               ]}
             />
           </SRow>
+          <SRow
+            id="custom-groups"
+            title={t('Custom groups')}
+            hint={t(
+              'Group conversations your own way, such as by customer, wherever their folders are. Then pick By group in Organize sidebar',
+            )}
+          >
+            <Switch
+              checked={s.customGroups}
+              onCheckedChange={(customGroups) => updateSettings({ customGroups })}
+              aria-label={t('Custom groups')}
+            />
+          </SRow>
         </SCard>
       </SSection>
       <SSection title={t('New conversations')}>
