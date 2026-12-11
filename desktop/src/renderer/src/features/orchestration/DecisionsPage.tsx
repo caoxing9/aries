@@ -13,11 +13,14 @@ import {
   FolderOutput,
   GitBranch,
   Play,
+  X,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
+import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { isSupervisedWorker, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
@@ -25,6 +28,8 @@ import { PermissionCard } from '../agent/PermissionCard'
 import { Mark } from '../composer/marks'
 import {
   applyWorkerChanges,
+  dismissAllProblems,
+  dismissProblem,
   globalAttentionSummary,
   openWorkerDiffDialog,
   openWorkerView,
@@ -36,6 +41,7 @@ function DecisionsPage() {
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const { decisions, problems, readyWorkers } = useMemo(() => globalAttentionSummary(agents), [agents])
+  const [discardTarget, setDiscardTarget] = useState<{ ids: string[]; count: number } | null>(null)
 
   const jumpTo = (agentId: string, parentId?: string) => {
     const target = agents[agentId]
@@ -141,15 +147,48 @@ function DecisionsPage() {
           {/* 2. Problems (failed runs, stopped collaboration, tripped circuit breakers) */}
           {problems.length > 0 && (
             <section className="flex flex-col gap-2">
-              <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                <span>{t('Problems')}</span>
-                <span className="rounded-full bg-(--danger)/15 px-1.5 py-0.5 text-[10.5px] text-(--danger)">
-                  {problems.length}
-                </span>
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+                  <span>{t('Problems')}</span>
+                  <span className="rounded-full bg-(--danger)/15 px-1.5 py-0.5 text-[10.5px] text-(--danger)">
+                    {problems.length}
+                  </span>
+                </h2>
+                {problems.length > 1 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground"
+                    data-testid="dismiss-all-problems"
+                    onClick={() => {
+                      const ids = problems.map((a) => a.id)
+                      const queuedTotal = problems.reduce(
+                        (n, a) => n + (isCollaborationPaused(a) ? (a.pendingInboxCount ?? 0) : 0),
+                        0,
+                      )
+                      if (queuedTotal > 0) setDiscardTarget({ ids, count: queuedTotal })
+                      else void dismissAllProblems(ids)
+                    }}
+                  >
+                    {t('Clear all')}
+                  </Button>
+                )}
+              </div>
               {problems.map((a) => {
-                const paused = a.collaborationStopped || (a.consecutiveWorkerFailures ?? 0) >= 3
+                const paused = isCollaborationPaused(a)
+                const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
                 const interrupted = !paused && workerOutcome(a) === 'interrupted'
+                const rawParent = isSupervisedWorker(a) && a.parentId ? agents[a.parentId] : undefined
+                const parent = rawParent && !rawParent.archived ? rawParent : undefined
+                const pendingInbox = a.pendingInboxCount ?? 0
+                const reason = paused
+                  ? breakerTripped
+                    ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
+                    : t('Worker orchestration paused — click Resume to deliver queued results')
+                  : interrupted
+                    ? a.lineage?.interruptedReason || t('Interrupted')
+                    : t('Last turn failed')
+                const dismissLabel = paused && pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')
                 return (
                   <div
                     key={a.id}
@@ -158,37 +197,63 @@ function DecisionsPage() {
                     }`}
                   >
                     <AlertTriangle className={`size-4 shrink-0 ${interrupted ? 'text-(--warn)' : 'text-(--danger)'}`} />
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate text-[13.5px] font-medium text-foreground">
-                        {a.lineage?.label || conversationTitle(a)}
-                      </span>
-                      <span className="text-[12px] text-muted-foreground">
-                        {paused
-                          ? t('Worker orchestration paused — click Resume to deliver queued results')
-                          : interrupted
-                            ? a.lineage?.interruptedReason || t('Interrupted')
-                            : t('Last turn failed')}
-                      </span>
+                    <div className="flex min-w-[200px] flex-1 flex-col gap-0.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-[13.5px] font-medium text-foreground">
+                          {a.lineage?.label || conversationTitle(a)}
+                        </span>
+                        {parent && (
+                          <span
+                            className="max-w-[240px] shrink-0 truncate text-[11.5px] text-muted-foreground"
+                            title={conversationTitle(parent)}
+                          >
+                            {tf('in {}', conversationTitle(parent))}
+                          </span>
+                        )}
+                        {paused && pendingInbox > 0 && (
+                          <span className="shrink-0 rounded-md bg-(--warn)/15 px-1.5 py-0.5 text-[11px] font-medium text-(--warn) tabular-nums">
+                            {tf('{} queued', pendingInbox)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[12px] text-muted-foreground">{reason}</span>
                     </div>
-                    {paused && (
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {paused && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8 px-3 text-[12.5px]"
+                          onClick={() => void resumeCollaboration(a.id)}
+                        >
+                          <Play className="size-3.5" />
+                          {t('Resume')}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        variant="secondary"
-                        className="h-8 px-3 text-[12.5px]"
-                        onClick={() => void resumeCollaboration(a.id)}
+                        variant="ghost"
+                        className="h-8 px-2.5 text-[12.5px]"
+                        onClick={() => jumpTo(a.id, parent?.id)}
                       >
-                        <Play className="size-3.5" />
-                        {t('Resume')}
+                        {t('Open')}
                       </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2.5 text-[12.5px]"
-                      onClick={() => jumpTo(a.id, a.parentId)}
-                    >
-                      {t('Open')}
-                    </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 px-2 text-[12.5px] text-muted-foreground hover:text-foreground"
+                        title={dismissLabel}
+                        aria-label={dismissLabel}
+                        data-testid={`dismiss-problem-${a.id}`}
+                        onClick={() => {
+                          if (paused && pendingInbox > 0) setDiscardTarget({ ids: [a.id], count: pendingInbox })
+                          else void dismissProblem(a.id)
+                        }}
+                      >
+                        <X className="size-3.5" />
+                        {t('Dismiss')}
+                      </Button>
+                    </div>
                   </div>
                 )
               })}
@@ -280,6 +345,31 @@ function DecisionsPage() {
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={discardTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDiscardTarget(null)
+        }}
+        title={t('Discard queued results?')}
+        description={
+          discardTarget
+            ? tf(
+                discardTarget.count === 1
+                  ? 'Discard {} queued worker result and clear this notice?'
+                  : 'Discard {} queued worker results and clear this notice?',
+                discardTarget.count,
+              )
+            : ''
+        }
+        confirm={t('Discard')}
+        cancel={t('Cancel')}
+        destructive
+        onConfirm={() => {
+          if (!discardTarget) return
+          if (discardTarget.ids.length === 1) void dismissProblem(discardTarget.ids[0])
+          else void dismissAllProblems(discardTarget.ids)
+        }}
+      />
     </div>
   )
 }

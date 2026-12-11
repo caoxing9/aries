@@ -36,6 +36,8 @@ export {
   clearBoard,
   closeWorkerView,
   deleteBoardItem,
+  dismissAllProblems,
+  dismissProblem,
   dispatchMentionedModels,
   globalAttentionSummary,
   openAskAnotherModelDialog,

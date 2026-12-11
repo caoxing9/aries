@@ -90,10 +90,22 @@ export interface GlobalAttentionSummary {
 export const MAX_CONSECUTIVE_WORKER_FAILURES = 3
 
 /**
+ * True when `a` has an active collaboration pause or tripped circuit breaker
+ * that the user can resume. Legacy timed-out supervised workers and torn-down
+ * scheduled runs that have no queued deliveries are excluded.
+ */
+export function isCollaborationPaused(a: Agent): boolean {
+  const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+  if (!a.collaborationStopped && !breakerTripped) return false
+  if ((isSupervisedWorker(a) || a.scheduled) && (a.pendingInboxCount ?? 0) === 0) return false
+  return true
+}
+
+/**
  * Aggregates everything needing the user across all non-archived conversations and
  * supervised workers (shared by Desktop's "Needs you" page and Mobile's Decisions screen):
  * - `decisions`: pending permissions / questions across both top-level threads and workers
- * - `problems`: errored turns, stopped collaboration, or tripped circuit breakers
+ * - `problems`: errored turns, interrupted runs, stopped collaboration, or tripped circuit breakers
  * - `readyWorkers`: idle supervised workers with unapplied git worktree diffs or unapplied
  *   `isolated-dir` artifacts (finishing alone never counts)
  */
@@ -112,9 +124,9 @@ export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAtt
     for (const permission of a.pending) {
       decisions.push({ agent: a, parent, permission })
     }
-    const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+    const paused = isCollaborationPaused(a)
     const interrupted = a.requiresAttention && a.attentionReason === 'interrupted'
-    if ((a.requiresAttention && a.status === 'error') || interrupted || a.collaborationStopped || breakerTripped) {
+    if ((a.requiresAttention && a.status === 'error') || interrupted || paused) {
       problems.push(a)
     }
     // Only unapplied changes count; a worker merely finishing is not a decision.

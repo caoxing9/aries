@@ -3,7 +3,7 @@
 // structured delivery parsing & worker matching, selective diff/artifact apply
 // paths, direct @model spawn planning, and compact stats formatting.
 
-import { globalAttentionCount, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import { globalAttentionCount, isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import {
   type Agent,
   type AgentOrchStats,
@@ -492,7 +492,7 @@ export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Age
   }
 
   const breakerTripped = (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
-  const paused = !!agent.collaborationStopped || breakerTripped
+  const paused = isCollaborationPaused(agent)
 
   return {
     workers,

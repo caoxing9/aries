@@ -152,8 +152,9 @@ pub(crate) use handlers_async::handle_async;
 pub(crate) use handlers_sync::handle_sync;
 pub(crate) use lifecycle::{
     AgentIndex, has_active_notifying_subtree, is_collaboration_stopped, is_notifying_worker,
-    maybe_flush_inbox, on_finished, on_human_message, on_parent_archive, on_parent_cancel,
-    on_permission_settled, reconcile_inboxes, teardown_automation_children, workers_under,
+    maybe_flush_inbox, on_dismiss_collaboration, on_finished, on_human_message, on_parent_archive,
+    on_parent_cancel, on_permission_settled, reconcile_inboxes, teardown_automation_children,
+    workers_under,
 };
 pub use mcp::run_mcp_stdio;
 pub(crate) use router::{list_targets, resolve_route, resolve_target};
@@ -525,6 +526,7 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("forkFallbackContext");
         obj.remove("workerInstructions");
         obj.remove("timeoutBaseAt");
+        obj.remove("subtreeStopped");
     }
 }
 

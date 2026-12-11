@@ -62,6 +62,7 @@ import {
   workerUrgencyRank,
   type Workspace,
 } from '@aries/core/model'
+import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, openAgent, stopAgent, useApp } from '@/store/app'
@@ -84,6 +85,7 @@ import {
   cleanupSettledWorkers,
   clearBoard,
   deleteBoardItem,
+  dismissProblem,
   openBoardItemPreview,
   openDelegateDialog,
   openHandoffDialog,
@@ -391,6 +393,7 @@ function SessionInspectorBody({
   const [showAllWorkers, setShowAllWorkers] = useState(false)
   const [collapsedPhases, setCollapsedPhases] = useState<Record<string, boolean>>({})
   const [cleaningSettled, setCleaningSettled] = useState(false)
+  const [confirmDismissPaused, setConfirmDismissPaused] = useState(false)
   const preferredEditor = useSettings((s) => s.preferredEditor)
   const agents = useApp((s) => s.agents)
   const boards = useApp((s) => s.boards)
@@ -414,7 +417,7 @@ function SessionInspectorBody({
   const scripts = scriptsOf(workspace)
   const activeNotifyingWorkers = workers.filter((w) => isRunning(w) && w.lineage?.notifyParent).length
   const pendingInbox = agent?.pendingInboxCount ?? 0
-  const paused = !!agent?.collaborationStopped || (agent?.consecutiveWorkerFailures ?? 0) >= 3
+  const paused = agent ? isCollaborationPaused(agent) : false
   const orchStatsSummary = useMemo(() => {
     const stats = agent?.orchStats
     if (!stats || stats.totalWorkers <= 0) return ''
@@ -430,6 +433,10 @@ function SessionInspectorBody({
   useEffect(() => {
     setConfirmClearBoard(false)
   }, [agent?.id, boardItems.length])
+
+  useEffect(() => {
+    setConfirmDismissPaused(false)
+  }, [agent?.id, pendingInbox])
 
   useEffect(() => {
     let alive = true
@@ -830,7 +837,7 @@ function SessionInspectorBody({
               <span className="min-w-0 flex-1 truncate text-foreground">
                 {pendingInbox > 0
                   ? tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)
-                  : (agent.consecutiveWorkerFailures ?? 0) >= 3
+                  : (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
                     ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
                     : t('Worker collaboration paused after stop')}
               </span>
@@ -842,6 +849,31 @@ function SessionInspectorBody({
                 <Play className="size-2.5" />
                 {t('Resume')}
               </button>
+              {confirmDismissPaused && pendingInbox > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDismissPaused(false)
+                    void dismissProblem(agent.id)
+                  }}
+                  className="shrink-0 rounded-md bg-(--danger) px-1.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+                >
+                  {t('Discard')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  title={pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')}
+                  aria-label={pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')}
+                  onClick={() => {
+                    if (pendingInbox > 0) setConfirmDismissPaused(true)
+                    else void dismissProblem(agent.id)
+                  }}
+                  className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
             </div>
           )}
           {!paused && activeNotifyingWorkers > 0 && (
@@ -1186,7 +1218,7 @@ export function SessionInspectorTrigger({
   const workerSummary = useApp((s): string => {
     if (!agentId) return ''
     const self = s.agents[agentId]
-    const paused = !!self?.collaborationStopped || (self?.consecutiveWorkerFailures ?? 0) >= 3
+    const paused = self ? isCollaborationPaused(self) : false
     const pendingInbox = self?.pendingInboxCount ?? 0
     let needs = 0
     let running = 0
