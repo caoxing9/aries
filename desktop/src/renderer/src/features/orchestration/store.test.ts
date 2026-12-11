@@ -1,14 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Provider } from '@aries/core/model'
+import { client, useApp } from '@/store/app'
+import { useNotice } from '@/store/notice'
 import {
   buildForwardAttachments,
   defaultHandoffMode,
   defaultWorktreeMode,
+  dismissAllProblems,
+  dismissProblem,
   globalAttentionSummary,
   modeRank,
   parseRoutePreview,
   pickDefaultCompareWorkers,
   planDelegateSpawns,
+  resumeCollaboration,
   setTreeExpanded,
   toggleCompareWorker,
   useOrchestration,
@@ -355,5 +360,85 @@ describe('M3 Meta-Router, multi-target fan-out, forward & compare helpers', () =
     expect(tree()).toEqual({ 'parent-2': true })
     setTreeExpanded('parent-2', null)
     expect(tree()).toEqual({})
+  })
+})
+
+describe('dismissProblem & dismissAllProblems', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useNotice.setState({ notice: null })
+  })
+
+  it('deduplicates ids, guards concurrent dismiss/resume races, and shows a single toast on batch success or error', async () => {
+    const req = vi.spyOn(client, 'request').mockImplementation(async (_type, body) => ({
+      agent: {
+        id: (body as { agentId: string }).agentId,
+        workspaceId: 'w1',
+        title: 'Task',
+        provider: 'claude',
+        cwd: '/repo',
+        status: 'idle',
+        requiresAttention: false,
+        collaborationStopped: false,
+        pendingPermissions: [],
+        createdAt: '2026-12-03T00:00:00Z',
+        updatedAt: '2026-12-03T00:00:00Z',
+      },
+    }))
+
+    // Duplicate IDs are deduplicated and a single success toast is emitted.
+    const cleared = await dismissAllProblems(['a1', 'a1', 'a2'])
+    expect(cleared).toBe(2)
+    expect(req).toHaveBeenCalledTimes(2)
+    expect(req).toHaveBeenCalledWith('clear_agent_attention', { agentId: 'a1', dismissCollaboration: true })
+    expect(useApp.getState().agents.a1?.requiresAttention).toBe(false)
+    expect(useNotice.getState().notice?.tone).toBe('info')
+
+    // Partial failure emits a single error toast (never an N-toast storm or conflicting success toast).
+    req.mockReset()
+    let calls = 0
+    req.mockImplementation(async (_type, body) => {
+      calls++
+      if ((body as { agentId: string }).agentId === 'bad-2') throw new Error('offline')
+      return {
+        agent: {
+          id: (body as { agentId: string }).agentId,
+          workspaceId: 'w1',
+          title: 'Ok',
+          provider: 'claude',
+          cwd: '/repo',
+          status: 'idle',
+          requiresAttention: false,
+          pendingPermissions: [],
+          createdAt: '',
+          updatedAt: '',
+        },
+      }
+    })
+    const notifySpy = vi.spyOn(useNotice, 'setState')
+    const partial = await dismissAllProblems(['ok-1', 'bad-2', 'ok-3'])
+    expect(partial).toBe(2)
+    expect(calls).toBe(3)
+    expect(notifySpy).toHaveBeenCalledTimes(1)
+    expect(useNotice.getState().notice?.tone).toBe('error')
+
+    // Concurrent dismiss + resume on the same agentId cannot send competing RPCs.
+    req.mockReset()
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    req.mockImplementation(async () => {
+      await gate
+      return {}
+    })
+    const first = dismissProblem('race-1')
+    const blockedResume = await resumeCollaboration('race-1')
+    const blockedDismiss = await dismissProblem('race-1')
+    expect(blockedResume).toBe(false)
+    expect(blockedDismiss).toBe(false)
+    expect(req).toHaveBeenCalledTimes(1)
+    release()
+    expect(await first).toBe(true)
   })
 })

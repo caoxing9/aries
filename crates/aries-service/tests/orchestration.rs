@@ -2448,7 +2448,21 @@ done
     )
     .await;
     assert_eq!(a_after["payload"]["agent"]["status"], "error");
-    assert_eq!(a_after["payload"]["agent"]["collaborationStopped"], true);
+    assert_ne!(
+        a_after["payload"]["agent"]["collaborationStopped"], true,
+        "timed-out worker A must NOT expose user-facing collaborationStopped: {a_after}"
+    );
+    assert!(
+        a_after["payload"]["agent"].get("subtreeStopped").is_none(),
+        "internal subtreeStopped must be stripped from client payloads: {a_after}"
+    );
+    let persisted_after: Value =
+        serde_json::from_str(&fs::read_to_string(svc.0.path().join("state.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        persisted_after["agents"][&worker_a_id]["subtreeStopped"], true,
+        "timed-out worker A must set internal subtreeStopped barrier in persisted state"
+    );
     assert_eq!(
         a_after["payload"]["agent"]["pendingInboxCount"]
             .as_u64()
@@ -2498,6 +2512,13 @@ done
     .await;
     assert_eq!(a_resumed["payload"]["agent"]["status"], "idle");
     assert_ne!(a_resumed["payload"]["agent"]["collaborationStopped"], true);
+    let persisted_resumed: Value =
+        serde_json::from_str(&fs::read_to_string(svc.0.path().join("state.json")).unwrap())
+            .unwrap();
+    assert_ne!(
+        persisted_resumed["agents"][&worker_a_id]["subtreeStopped"], true,
+        "explicit follow-up must clear internal subtreeStopped on worker A"
+    );
 }
 
 #[tokio::test]
@@ -4726,6 +4747,28 @@ async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans
             "timed out automation must leave zero running orphan workers: {w}"
         );
     }
+    let to_root_agent = ask(
+        &mut sock,
+        json!({ "type": "fetch_agent_request", "agentId": to_root }),
+    )
+    .await;
+    assert_ne!(
+        to_root_agent["payload"]["agent"]["collaborationStopped"], true,
+        "timed-out automation root must NOT expose user-facing collaborationStopped: {to_root_agent}"
+    );
+    assert!(
+        to_root_agent["payload"]["agent"]
+            .get("subtreeStopped")
+            .is_none(),
+        "internal subtreeStopped must be stripped from client payloads: {to_root_agent}"
+    );
+    let persisted: Value =
+        serde_json::from_str(&fs::read_to_string(svc.0.path().join("state.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        persisted["agents"][to_root]["subtreeStopped"], true,
+        "timed-out automation root must keep internal subtreeStopped barrier"
+    );
 }
 
 #[tokio::test]
@@ -6607,4 +6650,467 @@ done
         breaker_notices, 1,
         "expected exactly 1 circuit breaker notification across 4 simultaneous failures, got {breaker_notices}: {timeline}"
     );
+
+    // Dismissing the tripped circuit breaker clears attention, failure count, and queued inbox
+    // without waking the parent conversation.
+    let dismissed_cb = ask(
+        &mut sock,
+        json!({
+            "type": "clear_agent_attention",
+            "agentId": parent_id,
+            "dismissCollaboration": true
+        }),
+    )
+    .await;
+    assert_eq!(dismissed_cb["payload"]["agent"]["requiresAttention"], false);
+    assert_eq!(
+        dismissed_cb["payload"]["agent"]["consecutiveWorkerFailures"]
+            .as_u64()
+            .unwrap_or(0),
+        0
+    );
+    assert_eq!(
+        dismissed_cb["payload"]["agent"]["pendingInboxCount"]
+            .as_u64()
+            .unwrap_or(0),
+        0
+    );
+    assert_ne!(
+        dismissed_cb["payload"]["agent"]["collaborationStopped"], true
+    );
+}
+
+#[tokio::test]
+async fn dismiss_collaboration_clears_paused_parent_and_inbox_without_wakeup() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let repo_dir = repo.path().canonicalize().unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = svc.0.path().join("claude.log");
+    let codex_log = svc.0.path().join("codex.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Test dismiss paused collaboration"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // Spawn a first worker so canceling parent engages `collaborationStopped = true`.
+    let w1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "notifyParent": false,
+            "label": "seed-worker",
+            "prompt": "Seed"
+        }),
+    )
+    .await;
+    let w1_id = w1["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &w1_id).await;
+
+    ask(
+        &mut sock,
+        json!({"type": "cancel_agent_request", "agentId": parent_id}),
+    )
+    .await;
+
+    // Spawn a notifying worker while paused -> delivery queues in inbox without waking parent.
+    let w2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "notifyParent": true,
+            "label": "queued-while-paused",
+            "prompt": "Edit worker2"
+        }),
+    )
+    .await;
+    let w2_id = w2["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &w2_id).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let paused_state = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": parent_id}),
+    )
+    .await;
+    assert_eq!(paused_state["payload"]["agent"]["collaborationStopped"], true);
+    assert_eq!(paused_state["payload"]["agent"]["pendingInboxCount"], 1);
+
+    // Plain `clear_agent_attention` (e.g. opening the tab) must NOT discard the paused state or inbox.
+    let viewed = ask(
+        &mut sock,
+        json!({"type": "clear_agent_attention", "agentId": parent_id}),
+    )
+    .await;
+    assert_eq!(viewed["payload"]["agent"]["collaborationStopped"], true);
+    assert_eq!(viewed["payload"]["agent"]["pendingInboxCount"], 1);
+
+    // Explicit dismiss clears `collaborationStopped` and discards queued inbox without waking parent.
+    let dismissed = ask(
+        &mut sock,
+        json!({
+            "type": "clear_agent_attention",
+            "agentId": parent_id,
+            "dismissCollaboration": true
+        }),
+    )
+    .await;
+    assert_eq!(dismissed["payload"]["agent"]["requiresAttention"], false);
+    assert_ne!(dismissed["payload"]["agent"]["collaborationStopped"], true);
+    assert_eq!(
+        dismissed["payload"]["agent"]["pendingInboxCount"]
+            .as_u64()
+            .unwrap_or(0),
+        0
+    );
+
+    // Wait across a reconciler tick (> 2s) and confirm parent was NOT woken up.
+    tokio::time::sleep(Duration::from_millis(2_400)).await;
+    let log_after = fs::read_to_string(&claude_log).unwrap_or_default();
+    assert!(
+        !log_after.contains("Created worker2.txt"),
+        "dismissing paused collaboration must discard queued delivery without waking parent: {log_after}"
+    );
+}
+
+#[tokio::test]
+async fn dismiss_paused_root_clears_descendant_inbox_and_deferred_notification_without_wakeup() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let repo_dir = repo.path().canonicalize().unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = svc.0.path().join("claude.log");
+    let codex_log = svc.0.path().join("codex.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+
+    // Seed a realistic persisted state where Root is user-paused (`collaborationStopped: true`),
+    // child W1 is idle with BOTH a queued grandchild delivery in `inbox[W1]` AND
+    // `lineage.deferredParentNotification: true` (waiting on its subtree when Root was stopped).
+    let root_id = "root-paused-nested";
+    let child_id = "worker-nested-1";
+    let ws_id = "ws-dismiss-nested";
+    let seeded = json!({
+        "projects": {
+            "p1": {
+                "projectId": "p1",
+                "projectRootPath": repo_dir.display().to_string(),
+                "projectDisplayName": "repo",
+                "projectKind": "git"
+            }
+        },
+        "workspaces": {
+            ws_id: {
+                "id": ws_id,
+                "projectId": "p1",
+                "projectRootPath": repo_dir.display().to_string(),
+                "projectDisplayName": "repo",
+                "projectKind": "git",
+                "workspaceDirectory": repo_dir.display().to_string(),
+                "name": "repo",
+                "workspaceKind": "directory"
+            }
+        },
+        "agents": {
+            root_id: {
+                "id": root_id,
+                "provider": "claude",
+                "cwd": repo_dir.display().to_string(),
+                "workspaceId": ws_id,
+                "status": "idle",
+                "currentModeId": "auto",
+                "availableModes": [],
+                "pendingPermissions": [],
+                "title": "Root",
+                "createdAt": "2026-12-11T00:00:00Z",
+                "updatedAt": "2026-12-11T00:00:00Z",
+                "collaborationStopped": true,
+                "requiresAttention": false
+            },
+            child_id: {
+                "id": child_id,
+                "provider": "codex",
+                "cwd": repo_dir.display().to_string(),
+                "workspaceId": ws_id,
+                "parentAgentId": root_id,
+                "status": "idle",
+                "currentModeId": "auto",
+                "availableModes": [],
+                "pendingPermissions": [],
+                "title": "Child W1",
+                "createdAt": "2026-12-11T00:01:00Z",
+                "updatedAt": "2026-12-11T00:01:00Z",
+                "requiresAttention": false,
+                "lineage": {
+                    "parentAgentId": root_id,
+                    "rootAgentId": root_id,
+                    "role": "worker",
+                    "visibility": "supervised",
+                    "isolation": "shared-readonly",
+                    "notifyParent": true,
+                    "deferredParentNotification": true,
+                    "deferredReply": "stale intermediate reply"
+                }
+            }
+        },
+        "inbox": {
+            child_id: [{
+                "id": "d-grandchild",
+                "workerId": "grandchild-1",
+                "provider": "codex",
+                "role": "worker",
+                "label": "grandchild",
+                "isolation": "shared-readonly",
+                "status": "completed",
+                "reply": "grandchild done",
+                "at": "2026-12-11T00:02:00Z"
+            }]
+        }
+    });
+    fs::write(
+        svc.0.path().join("state.json"),
+        serde_json::to_vec(&seeded).unwrap(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let before_child = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": child_id}),
+    )
+    .await;
+    assert_eq!(before_child["payload"]["agent"]["pendingInboxCount"], 1);
+
+    // Dismissing the paused root must also clear descendant inbox & deferredParentNotification.
+    let dismissed = ask(
+        &mut sock,
+        json!({
+            "type": "clear_agent_attention",
+            "agentId": root_id,
+            "dismissCollaboration": true
+        }),
+    )
+    .await;
+    assert_ne!(dismissed["payload"]["agent"]["collaborationStopped"], true);
+
+    let after_child = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": child_id}),
+    )
+    .await;
+    assert_eq!(
+        after_child["payload"]["agent"]["pendingInboxCount"]
+            .as_u64()
+            .unwrap_or(0),
+        0,
+        "dismissing paused root must clear descendant queued inbox: {after_child}"
+    );
+    assert!(
+        after_child["payload"]["agent"]["lineage"]
+            .get("deferredParentNotification")
+            .is_none(),
+        "dismissing paused root must strip descendant deferredParentNotification: {after_child}"
+    );
+
+    // Wait across a reconciler tick (> 2s) and confirm NEITHER child NOR root was woken up.
+    tokio::time::sleep(Duration::from_millis(2_400)).await;
+    assert!(
+        !claude_log.exists() || fs::read_to_string(&claude_log).unwrap_or_default().is_empty(),
+        "root must NOT be woken after dismiss: {}",
+        fs::read_to_string(&claude_log).unwrap_or_default()
+    );
+    assert!(
+        !codex_log.exists() || fs::read_to_string(&codex_log).unwrap_or_default().is_empty(),
+        "descendant must NOT be woken after dismiss: {}",
+        fs::read_to_string(&codex_log).unwrap_or_default()
+    );
+}
+
+#[tokio::test]
+async fn resume_clears_intermediate_ancestor_subtree_stopped_and_error_attention() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let repo_dir = repo.path().canonicalize().unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = svc.0.path().join("claude.log");
+    let codex_log = svc.0.path().join("codex.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+
+    // Depth-2 chain: root -> mid (subtreeStopped: true) -> leaf (has queued inbox + error attention).
+    let root_id = "root-depth2";
+    let mid_id = "mid-depth2";
+    let leaf_id = "leaf-depth2";
+    let ws_id = "ws-resume-depth2";
+    let seeded = json!({
+        "projects": {
+            "p1": {
+                "projectId": "p1",
+                "projectRootPath": repo_dir.display().to_string(),
+                "projectDisplayName": "repo",
+                "projectKind": "git"
+            }
+        },
+        "workspaces": {
+            ws_id: {
+                "id": ws_id,
+                "projectId": "p1",
+                "projectRootPath": repo_dir.display().to_string(),
+                "projectDisplayName": "repo",
+                "projectKind": "git",
+                "workspaceDirectory": repo_dir.display().to_string(),
+                "name": "repo",
+                "workspaceKind": "directory"
+            }
+        },
+        "agents": {
+            root_id: {
+                "id": root_id,
+                "provider": "claude",
+                "cwd": repo_dir.display().to_string(),
+                "workspaceId": ws_id,
+                "status": "idle",
+                "currentModeId": "auto",
+                "availableModes": [],
+                "pendingPermissions": [],
+                "title": "Root",
+                "createdAt": "2026-12-11T00:00:00Z",
+                "updatedAt": "2026-12-11T00:00:00Z"
+            },
+            mid_id: {
+                "id": mid_id,
+                "provider": "claude",
+                "cwd": repo_dir.display().to_string(),
+                "workspaceId": ws_id,
+                "parentAgentId": root_id,
+                "status": "error",
+                "currentModeId": "auto",
+                "availableModes": [],
+                "pendingPermissions": [],
+                "title": "Mid",
+                "createdAt": "2026-12-11T00:01:00Z",
+                "updatedAt": "2026-12-11T00:01:00Z",
+                "subtreeStopped": true,
+                "requiresAttention": true,
+                "attentionReason": "error",
+                "lineage": {
+                    "parentAgentId": root_id,
+                    "rootAgentId": root_id,
+                    "role": "worker",
+                    "visibility": "supervised",
+                    "isolation": "shared-readonly"
+                }
+            },
+            leaf_id: {
+                "id": leaf_id,
+                "provider": "claude",
+                "cwd": repo_dir.display().to_string(),
+                "workspaceId": ws_id,
+                "parentAgentId": mid_id,
+                "status": "idle",
+                "currentModeId": "auto",
+                "availableModes": [],
+                "pendingPermissions": [],
+                "title": "Leaf",
+                "createdAt": "2026-12-11T00:02:00Z",
+                "updatedAt": "2026-12-11T00:02:00Z",
+                "subtreeStopped": true,
+                "requiresAttention": true,
+                "attentionReason": "error",
+                "lineage": {
+                    "parentAgentId": mid_id,
+                    "rootAgentId": root_id,
+                    "role": "worker",
+                    "visibility": "supervised",
+                    "isolation": "shared-readonly"
+                }
+            }
+        },
+        "inbox": {
+            leaf_id: [{
+                "id": "d-leaf-1",
+                "workerId": "sub-1",
+                "provider": "codex",
+                "role": "worker",
+                "label": "sub-1",
+                "isolation": "shared-readonly",
+                "status": "completed",
+                "reply": "DELIVERED_TO_DEPTH2",
+                "at": "2026-12-11T00:03:00Z"
+            }]
+        }
+    });
+    fs::write(
+        svc.0.path().join("state.json"),
+        serde_json::to_vec(&seeded).unwrap(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let resumed = ask(
+        &mut sock,
+        json!({"type": "agent.inbox.resume.request", "agentId": leaf_id}),
+    )
+    .await;
+    assert_eq!(
+        resumed["payload"]["remainingInbox"], 0,
+        "resuming depth-2 worker must clear intermediate ancestor subtreeStopped and flush inbox: {resumed}"
+    );
+    wait_turn_done(&mut sock, leaf_id).await;
+
+    let leaf_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": leaf_id}),
+    )
+    .await;
+    assert_eq!(leaf_after["payload"]["agent"]["attentionReason"], "finished");
+    let log = fs::read_to_string(&claude_log).unwrap_or_default();
+    assert!(
+        log.contains("DELIVERED_TO_DEPTH2"),
+        "expected depth-2 inbox delivery to reach leaf worker after resume: {log}"
+    );
+
+    // Resuming an errored agent with an empty inbox immediately clears `requiresAttention` and `status`.
+    let resumed_mid = ask(
+        &mut sock,
+        json!({"type": "agent.inbox.resume.request", "agentId": mid_id}),
+    )
+    .await;
+    assert_eq!(resumed_mid["payload"]["remainingInbox"], 0);
+    let mid_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": mid_id}),
+    )
+    .await;
+    assert_eq!(mid_after["payload"]["agent"]["status"], "idle");
+    assert_eq!(mid_after["payload"]["agent"]["requiresAttention"], false);
 }

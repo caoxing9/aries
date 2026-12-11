@@ -391,6 +391,9 @@ export function openWorkerView(parentId: string, workerId: string): void {
   set({ openWorker: { parentId, workerId } })
   setPinnedWatchAgent(workerId)
   void loadTimeline(workerId)
+  if (useApp.getState().agents[workerId]?.requiresAttention) {
+    client.request('clear_agent_attention', { agentId: workerId }).catch(() => {})
+  }
   if (canDockWorkerRight()) {
     const winW = typeof window !== 'undefined' ? window.innerWidth : 1440
     const ideal = Math.max(460, Math.min(620, Math.round(winW * 0.42), winW - 600))
@@ -1102,9 +1105,50 @@ export async function cleanupSettledWorkers(parentAgentId: string): Promise<numb
   }
 }
 
+const dismissingAgents = new Set<string>()
+
+async function dismissProblemOne(agentId: string, silent: boolean): Promise<{ ok: boolean; error?: unknown }> {
+  if (dismissingAgents.has(agentId) || resumingAgents.has(agentId)) return { ok: false }
+  dismissingAgents.add(agentId)
+  try {
+    const payload = await client.request('clear_agent_attention', {
+      agentId,
+      dismissCollaboration: true,
+    })
+    const updated = agentOf(payload.agent)
+    if (updated) upsertAgent(updated)
+    return { ok: true }
+  } catch (error) {
+    if (!silent) failed(t('Could not clear notification'))(error)
+    return { ok: false, error }
+  } finally {
+    dismissingAgents.delete(agentId)
+  }
+}
+
+/** Dismisses a problem notification (failed, interrupted, paused, or circuit-broken) without waking the agent. */
+export async function dismissProblem(agentId: string): Promise<boolean> {
+  return (await dismissProblemOne(agentId, false)).ok
+}
+
+/** Dismisses all listed problem notifications without triggering agent wakeups. */
+export async function dismissAllProblems(agentIds: string[]): Promise<number> {
+  const unique = [...new Set(agentIds)]
+  if (unique.length === 0) return 0
+  const results = await Promise.all(unique.map((id) => dismissProblemOne(id, true)))
+  const cleared = results.filter((r) => r.ok).length
+  const firstError = results.find((r) => !r.ok && r.error !== undefined)?.error
+  if (firstError !== undefined) {
+    failed(t('Could not clear notification'))(firstError)
+  } else if (cleared > 0) {
+    notify(t('Notifications cleared'))
+  }
+  return cleared
+}
+
 /** Resumes collaboration / clears circuit breaker and flushes waiting inbox deliveries. */
 export async function resumeCollaboration(agentId: string): Promise<boolean> {
-  if (resumingAgents.has(agentId)) return false
+  if (resumingAgents.has(agentId) || dismissingAgents.has(agentId)) return false
   resumingAgents.add(agentId)
   try {
     await client.request('agent.inbox.resume.request', { agentId })

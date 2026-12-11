@@ -3455,6 +3455,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let mut archived_parent: Option<String> = None;
             let mut renamed = None;
             let mut restart_if_idle = false;
+            let mut dismiss_paused: Option<bool> = None;
             match kind {
                 "archive_agent_request" => {
                     archived_parent = agent
@@ -3524,7 +3525,25 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     agent["additionalDirectories"] = json!(dirs);
                     restart_if_idle = true;
                 }
-                "clear_agent_attention" => agent["requiresAttention"] = json!(false),
+                "clear_agent_attention" => {
+                    agent["requiresAttention"] = json!(false);
+                    if request["dismissCollaboration"] == true {
+                        let was_collaboration_stopped = agent["collaborationStopped"] == true;
+                        let was_breaker = agent["consecutiveWorkerFailures"]
+                            .as_u64()
+                            .unwrap_or(0)
+                            >= crate::orchestration::MAX_CONSECUTIVE_FAILURES;
+                        if was_collaboration_stopped {
+                            agent["collaborationStopped"] = json!(false);
+                        }
+                        if was_breaker {
+                            agent["consecutiveWorkerFailures"] = json!(0);
+                        }
+                        if was_collaboration_stopped || was_breaker {
+                            dismiss_paused = Some(was_collaboration_stopped);
+                        }
+                    }
+                }
                 "refresh_agent_request" => {
                     if request["restore"] == true {
                         agent["archivedAt"] = Value::Null;
@@ -3553,6 +3572,15 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     }
                 }
             }
+            let dismissed_descendants = if let Some(was_collaboration_stopped) = dismiss_paused {
+                crate::orchestration::on_dismiss_collaboration(
+                    host,
+                    agent_id,
+                    was_collaboration_stopped,
+                )
+            } else {
+                Vec::new()
+            };
             if archived {
                 host.drop_session(agent_id);
                 let children = crate::orchestration::on_parent_archive(host, agent_id);
@@ -3621,6 +3649,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 host.publish(kind, payload);
             }
             host.update_agent(agent_id);
+            for desc_id in &dismissed_descendants {
+                host.update_agent(desc_id);
+            }
             if let Some(id) = emptied {
                 host.publish("workspace_update", json!({"kind":"remove","id":id}));
             }

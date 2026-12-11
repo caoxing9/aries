@@ -272,12 +272,53 @@ export async function cleanupWorker(workerId: string, force = false): Promise<bo
   }
 }
 
+const dismissingAgents = new Set<string>()
 const resumingAgents = new Set<string>()
+
+async function dismissProblemOne(agentId: string, silent: boolean): Promise<{ ok: boolean; error?: unknown }> {
+  const s = session()
+  if (!s || dismissingAgents.has(agentId) || resumingAgents.has(agentId)) return { ok: false }
+  dismissingAgents.add(agentId)
+  try {
+    const payload = await s.client.request('clear_agent_attention', {
+      agentId,
+      dismissCollaboration: true,
+    })
+    const updated = agentOf(payload.agent)
+    if (updated) s.upsertAgent(updated)
+    return { ok: true }
+  } catch (error) {
+    if (!silent) failed(t('Could not clear notification'))(error)
+    return { ok: false, error }
+  } finally {
+    dismissingAgents.delete(agentId)
+  }
+}
+
+/** Dismisses a problem notification (failed, interrupted, paused, or circuit-broken) without waking the agent. */
+export async function dismissProblem(agentId: string): Promise<boolean> {
+  return (await dismissProblemOne(agentId, false)).ok
+}
+
+/** Dismisses all listed problem notifications without triggering agent wakeups. */
+export async function dismissAllProblems(agentIds: string[]): Promise<number> {
+  const unique = [...new Set(agentIds)]
+  if (unique.length === 0) return 0
+  const results = await Promise.all(unique.map((id) => dismissProblemOne(id, true)))
+  const cleared = results.filter((r) => r.ok).length
+  const firstError = results.find((r) => !r.ok && r.error !== undefined)?.error
+  if (firstError !== undefined) {
+    failed(t('Could not clear notification'))(firstError)
+  } else if (cleared > 0) {
+    notify(t('Notifications cleared'))
+  }
+  return cleared
+}
 
 /** Resumes paused collaboration or clears a tripped circuit breaker (`agent.inbox.resume.request`). */
 export async function resumeCollaboration(agentId: string): Promise<boolean> {
   const s = session()
-  if (!s || resumingAgents.has(agentId)) return false
+  if (!s || resumingAgents.has(agentId) || dismissingAgents.has(agentId)) return false
   resumingAgents.add(agentId)
   try {
     await s.client.request('agent.inbox.resume.request', { agentId })

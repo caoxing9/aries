@@ -544,23 +544,43 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 if !host.state.agents.contains_key(&agent_id) {
                     return Err("Unknown agent".into());
                 }
-                let root = root_of(&host.state, &agent_id);
-                host.inbox_retry.remove(&agent_id);
-                host.inbox_retry.remove(&root);
-                if let Some(root_agent) = host.state.agents.get_mut(&root) {
-                    root_agent["collaborationStopped"] = json!(false);
-                }
-                if let Some(agent) = host.state.agents.get_mut(&agent_id) {
-                    agent["collaborationStopped"] = json!(false);
-                    agent["consecutiveWorkerFailures"] = json!(0);
-                    if agent["status"] == "error" {
-                        agent["status"] = json!("idle");
+                // Walk the full ancestor chain up to root so intermediate depth >= 2
+                // barriers (`collaborationStopped` or `subtreeStopped`) cannot keep
+                // blocking `maybe_flush_inbox` after the user explicitly resumes.
+                let chain = ancestors_to_root(&host.state, &agent_id);
+                let mut updated = Vec::new();
+                for node_id in &chain {
+                    host.inbox_retry.remove(node_id);
+                    if let Some(node) = host.state.agents.get_mut(node_id) {
+                        let mut touched = node_id == &agent_id;
+                        if node["collaborationStopped"] == true {
+                            node["collaborationStopped"] = json!(false);
+                            touched = true;
+                        }
+                        if node["subtreeStopped"] == true {
+                            node["subtreeStopped"] = json!(false);
+                            touched = true;
+                        }
+                        if node_id == &agent_id {
+                            node["consecutiveWorkerFailures"] = json!(0);
+                            if node["status"] == "error" {
+                                node["status"] = json!("idle");
+                            }
+                            if matches!(
+                                node["attentionReason"].as_str(),
+                                Some("error" | "interrupted")
+                            ) {
+                                node["requiresAttention"] = json!(false);
+                            }
+                        }
+                        if touched {
+                            updated.push(node_id.clone());
+                        }
                     }
                 }
                 host.persist().map_err(|e| e.to_string())?;
-                host.update_agent(&agent_id);
-                if root != agent_id {
-                    host.update_agent(&root);
+                for node_id in &updated {
+                    host.update_agent(node_id);
                 }
             }
             maybe_flush_inbox(shared, &agent_id);

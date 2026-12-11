@@ -3,6 +3,7 @@ import {
   alertsBetween,
   globalAttentionCount,
   globalAttentionSummary,
+  isCollaborationPaused,
   notificationText,
   placeName,
   waitingCount,
@@ -327,5 +328,148 @@ describe('globalAttentionSummary', () => {
 
     const phases = groupWorkersByPhase([agentManagedWt, userUnmergedWt])
     expect(phases.map((p) => p.wakeGroupId ?? p.id)).toEqual(['stage-1', 'w:w-user-wt'])
+  })
+
+  it('ignores legacy collaborationStopped on timed-out leaf workers and scheduled runs without queued inbox', () => {
+    const parent = agent({ id: 'p-main', status: 'idle', collaborationStopped: false })
+    const legacyTimedOutLeaf = agent({
+      id: 'w-legacy-timeout',
+      parentId: 'p-main',
+      status: 'error',
+      requiresAttention: false,
+      attentionReason: 'error',
+      collaborationStopped: true,
+      lineage: {
+        parentAgentId: 'p-main',
+        visibility: 'supervised',
+        role: 'worker',
+        managedBy: 'agent',
+        outcome: 'failed',
+      },
+    })
+    const legacyScheduledRun = agent({
+      id: 'auto-1',
+      status: 'error',
+      scheduled: true,
+      requiresAttention: false,
+      collaborationStopped: true,
+    })
+    const nestedWorkerWithQueuedInbox = agent({
+      id: 'w-nested-queued',
+      parentId: 'p-main',
+      status: 'idle',
+      collaborationStopped: true,
+      pendingInboxCount: 2,
+      lineage: {
+        parentAgentId: 'p-main',
+        visibility: 'supervised',
+        role: 'worker',
+      },
+    })
+    const userPausedRoot = agent({
+      id: 'p-paused',
+      status: 'idle',
+      collaborationStopped: true,
+    })
+
+    expect(isCollaborationPaused(legacyTimedOutLeaf)).toBe(false)
+    expect(isCollaborationPaused(legacyScheduledRun)).toBe(false)
+    expect(isCollaborationPaused(nestedWorkerWithQueuedInbox)).toBe(true)
+    expect(isCollaborationPaused(userPausedRoot)).toBe(true)
+
+    const summary = globalAttentionSummary({
+      'p-main': parent,
+      'w-legacy-timeout': legacyTimedOutLeaf,
+      'auto-1': legacyScheduledRun,
+      'w-nested-queued': nestedWorkerWithQueuedInbox,
+      'p-paused': userPausedRoot,
+    })
+    expect(summary.problems.map((a) => a.id).sort()).toEqual(['p-paused', 'w-nested-queued'])
+    expect(summary.total).toBe(2)
+  })
+
+  it('classifies circuit-breaker states consistently across user roots, scheduled runs, supervised workers, and promoted chats', () => {
+    const userRootBreaker = agent({
+      id: 'root-cb',
+      status: 'idle',
+      consecutiveWorkerFailures: 3,
+      requiresAttention: false,
+    })
+    const scheduledTornDownRead = agent({
+      id: 'auto-cb-read',
+      status: 'error',
+      scheduled: true,
+      consecutiveWorkerFailures: 3,
+      requiresAttention: false,
+      pendingInboxCount: 0,
+    })
+    const scheduledTornDownUnread = agent({
+      id: 'auto-cb-unread',
+      status: 'error',
+      scheduled: true,
+      consecutiveWorkerFailures: 3,
+      requiresAttention: true,
+      pendingInboxCount: 0,
+    })
+    const scheduledWithInbox = agent({
+      id: 'auto-cb-queued',
+      status: 'idle',
+      scheduled: true,
+      consecutiveWorkerFailures: 3,
+      pendingInboxCount: 2,
+    })
+    const workerTornDownUnread = agent({
+      id: 'w-cb-unread',
+      parentId: 'root-cb',
+      status: 'error',
+      consecutiveWorkerFailures: 3,
+      requiresAttention: true,
+      pendingInboxCount: 0,
+      lineage: { parentAgentId: 'root-cb', visibility: 'supervised', role: 'worker' },
+    })
+    const workerWithInbox = agent({
+      id: 'w-cb-queued',
+      parentId: 'root-cb',
+      status: 'idle',
+      consecutiveWorkerFailures: 3,
+      requiresAttention: false,
+      pendingInboxCount: 3,
+      lineage: { parentAgentId: 'root-cb', visibility: 'supervised', role: 'worker' },
+    })
+    const promotedChatBreaker = agent({
+      id: 'promoted-cb',
+      parentId: 'root-cb',
+      status: 'idle',
+      consecutiveWorkerFailures: 3,
+      lineage: { parentAgentId: 'root-cb', visibility: 'promoted', role: 'worker' },
+    })
+
+    expect(isCollaborationPaused(userRootBreaker)).toBe(true)
+    expect(isCollaborationPaused(scheduledTornDownRead)).toBe(false)
+    expect(isCollaborationPaused(scheduledTornDownUnread)).toBe(false)
+    expect(isCollaborationPaused(scheduledWithInbox)).toBe(true)
+    expect(isCollaborationPaused(workerTornDownUnread)).toBe(false)
+    expect(isCollaborationPaused(workerWithInbox)).toBe(true)
+    expect(isCollaborationPaused(promotedChatBreaker)).toBe(true)
+
+    const summary = globalAttentionSummary({
+      'root-cb': userRootBreaker,
+      'auto-cb-read': scheduledTornDownRead,
+      'auto-cb-unread': scheduledTornDownUnread,
+      'auto-cb-queued': scheduledWithInbox,
+      'w-cb-unread': workerTornDownUnread,
+      'w-cb-queued': workerWithInbox,
+      'promoted-cb': promotedChatBreaker,
+    })
+    // Read torn-down scheduled run is excluded; unread torn-down scheduled/worker
+    // runs still appear in Problems as errored turns (not paused).
+    expect(summary.problems.map((a) => a.id).sort()).toEqual([
+      'auto-cb-queued',
+      'auto-cb-unread',
+      'promoted-cb',
+      'root-cb',
+      'w-cb-queued',
+      'w-cb-unread',
+    ])
   })
 })

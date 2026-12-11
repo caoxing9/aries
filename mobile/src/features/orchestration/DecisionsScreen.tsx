@@ -5,17 +5,29 @@
 
 import { router, Stack } from 'expo-router'
 import { useMemo } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { type Agent, isSupervisedWorker, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
+import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import {
+  type Agent,
+  isSupervisedWorker,
+  isWorkerActionableForApply,
+  providerFamily,
+  workerOutcome,
+} from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { PermissionCard } from '@/features/chat/Permission'
 import { useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
-import { applyWorkerChanges, globalAttentionSummary, resumeCollaboration } from './store'
+import {
+  applyWorkerChanges,
+  dismissAllProblems,
+  dismissProblem,
+  globalAttentionSummary,
+  resumeCollaboration,
+} from './store'
 
 export function DecisionsScreen() {
   useZh()
@@ -118,27 +130,113 @@ export function DecisionsScreen() {
           </View>
         )}
 
-        {/* 2. Problems (stopped collaboration, tripped circuit breakers, failed turns) */}
+        {/* 2. Problems (stopped collaboration, tripped circuit breakers, failed/interrupted turns) */}
         {problems.length > 0 && (
           <View className="gap-2">
-            <SectionHeader title={t('Problems')} count={problems.length} tone="destructive" />
+            <SectionHeader
+              title={t('Problems')}
+              count={problems.length}
+              tone="destructive"
+              action={
+                problems.length > 1
+                  ? {
+                      label: t('Clear all'),
+                      onPress: () => {
+                        const ids = problems.map((a) => a.id)
+                        const queuedTotal = problems.reduce(
+                          (n, a) => n + (isCollaborationPaused(a) ? (a.pendingInboxCount ?? 0) : 0),
+                          0,
+                        )
+                        if (queuedTotal > 0) {
+                          Alert.alert(
+                            t('Discard queued results?'),
+                            tf(
+                              queuedTotal === 1
+                                ? 'Discard {} queued worker result and clear this notice?'
+                                : 'Discard {} queued worker results and clear this notice?',
+                              queuedTotal,
+                            ),
+                            [
+                              { text: t('Cancel'), style: 'cancel' },
+                              { text: t('Discard'), style: 'destructive', onPress: () => void dismissAllProblems(ids) },
+                            ],
+                          )
+                        } else {
+                          void dismissAllProblems(ids)
+                        }
+                      },
+                    }
+                  : undefined
+              }
+            />
             {problems.map((a) => {
-              const paused =
-                !!a.collaborationStopped || (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+              const paused = isCollaborationPaused(a)
+              const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+              const interrupted = !paused && workerOutcome(a) === 'interrupted'
+              const rawParent = isSupervisedWorker(a) && a.parentId ? agents[a.parentId] : undefined
+              const parent = rawParent && !rawParent.archived ? rawParent : undefined
+              const pendingInbox = a.pendingInboxCount ?? 0
+              const reason = paused
+                ? breakerTripped
+                  ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
+                  : t('Worker orchestration paused — click Resume to deliver queued results')
+                : interrupted
+                  ? a.lineage?.interruptedReason || t('Interrupted')
+                  : t('Last turn failed')
+              const handleDismiss = () => {
+                if (paused && pendingInbox > 0) {
+                  Alert.alert(
+                    t('Discard queued results?'),
+                    tf(
+                      pendingInbox === 1
+                        ? 'Discard {} queued worker result and clear this notice?'
+                        : 'Discard {} queued worker results and clear this notice?',
+                      pendingInbox,
+                    ),
+                    [
+                      { text: t('Cancel'), style: 'cancel' },
+                      { text: t('Discard'), style: 'destructive', onPress: () => void dismissProblem(a.id) },
+                    ],
+                  )
+                } else {
+                  void dismissProblem(a.id)
+                }
+              }
               return (
-                <View key={a.id} className="gap-2.5 rounded-2xl border border-destructive/30 bg-card p-3.5">
+                <View
+                  key={a.id}
+                  className={`gap-2.5 rounded-2xl border bg-card p-3.5 ${
+                    interrupted ? 'border-warning/40' : 'border-destructive/30'
+                  }`}
+                >
                   <View className="flex-row items-start gap-2.5">
-                    <Icon sf="exclamationmark.triangle.fill" md="warning" size={16} color="destructive" />
+                    <Icon
+                      sf="exclamationmark.triangle.fill"
+                      md="warning"
+                      size={16}
+                      color={interrupted ? 'warning' : 'destructive'}
+                    />
                     <View className="min-w-0 flex-1 gap-0.5">
                       <Text className="text-sm font-semibold text-foreground" numberOfLines={1}>
                         {a.lineage?.label || conversationTitle(a)}
                       </Text>
                       <Text className="text-xs leading-[18px] text-muted-foreground">
-                        {paused
-                          ? t('Worker orchestration paused — click Resume to deliver queued results')
-                          : t('Last turn failed')}
+                        {parent ? `${tf('in {}', conversationTitle(parent))} · ` : ''}
+                        {paused && pendingInbox > 0 ? `${tf('{} queued', pendingInbox)} · ` : ''}
+                        {reason}
                       </Text>
                     </View>
+                    <Pressable
+                      onPress={handleDismiss}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        paused && pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')
+                      }
+                      className="size-7 items-center justify-center rounded-full active:bg-secondary"
+                    >
+                      <Icon sf="xmark" md="close" size={13} color="muted-foreground" />
+                    </Pressable>
                   </View>
                   <View className="flex-row gap-2.5">
                     {paused && (
@@ -151,7 +249,7 @@ export function DecisionsScreen() {
                       </Pressable>
                     )}
                     <Pressable
-                      onPress={() => jumpTo(a)}
+                      onPress={() => jumpTo(a, parent)}
                       className="h-10 flex-1 items-center justify-center rounded-full bg-secondary px-3.5 active:opacity-75"
                     >
                       <Text className="text-[13px] font-semibold text-foreground">{t('Open')}</Text>
@@ -248,10 +346,12 @@ function SectionHeader({
   title,
   count,
   tone,
+  action,
 }: {
   title: string
   count: number
   tone: 'primary' | 'destructive' | 'muted'
+  action?: { label: string; onPress: () => void }
 }) {
   const pill = tone === 'primary' ? 'bg-primary/15' : tone === 'destructive' ? 'bg-destructive/15' : 'bg-secondary'
   const text =
@@ -262,6 +362,16 @@ function SectionHeader({
       <View className={`rounded-full px-2 py-0.5 ${pill}`}>
         <Text className={`text-[11px] font-semibold ${text}`}>{count}</Text>
       </View>
+      {action && (
+        <Pressable
+          onPress={action.onPress}
+          hitSlop={8}
+          accessibilityRole="button"
+          className="ml-auto active:opacity-60"
+        >
+          <Text className="text-xs font-medium text-muted-foreground">{action.label}</Text>
+        </Pressable>
+      )}
     </View>
   )
 }

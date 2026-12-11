@@ -18,7 +18,14 @@ import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
 import { BoardNoteReader } from './BoardPreviewModal'
-import { clearBoard, deleteBoardItem, formatOrchStats, resumeCollaboration, summarizeConversationSquad } from './store'
+import {
+  clearBoard,
+  deleteBoardItem,
+  dismissProblem,
+  formatOrchStats,
+  resumeCollaboration,
+  summarizeConversationSquad,
+} from './store'
 
 export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   useZh()
@@ -121,6 +128,33 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                 ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
                 : t('Worker orchestration paused — click Resume to deliver queued results')}
             </Text>
+            <Pressable
+              onPress={() => {
+                if (squad.queuedCount > 0) {
+                  Alert.alert(
+                    t('Discard queued results?'),
+                    tf(
+                      squad.queuedCount === 1
+                        ? 'Discard {} queued worker result and clear this notice?'
+                        : 'Discard {} queued worker results and clear this notice?',
+                      squad.queuedCount,
+                    ),
+                    [
+                      { text: t('Cancel'), style: 'cancel' },
+                      { text: t('Discard'), style: 'destructive', onPress: () => void dismissProblem(agent.id) },
+                    ],
+                  )
+                } else {
+                  void dismissProblem(agent.id)
+                }
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={squad.queuedCount > 0 ? t('Dismiss and discard queued results') : t('Dismiss')}
+              className="size-7 items-center justify-center rounded-full active:bg-secondary"
+            >
+              <Icon sf="xmark" md="close" size={13} color="muted-foreground" />
+            </Pressable>
           </View>
           <Pressable
             onPress={() => void resumeCollaboration(agent.id)}

@@ -281,6 +281,35 @@ impl State {
                 }
             }
         }
+
+        // Third pass: migrate legacy `collaborationStopped: true` persisted by
+        // earlier versions during timed-out worker or automation teardown to the
+        // internal `subtreeStopped` barrier, so historical workers / terminated
+        // automation runs no longer surface as user-paused collaborations.
+        for (agent_id, agent) in &mut self.agents {
+            if agent["collaborationStopped"] != true {
+                continue;
+            }
+            if self.inbox.get(agent_id).is_some_and(|q| !q.is_empty()) {
+                continue;
+            }
+            let is_supervised_worker = agent
+                .pointer("/lineage/visibility")
+                .and_then(Value::as_str)
+                == Some("supervised")
+                && agent["parentAgentId"]
+                    .as_str()
+                    .is_some_and(|p| !p.is_empty())
+                && agent.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff");
+            let is_scheduled_root = agent
+                .pointer("/labels/aries.schedule-id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
+            if is_supervised_worker || is_scheduled_root {
+                agent["collaborationStopped"] = json!(false);
+                agent["subtreeStopped"] = json!(true);
+            }
+        }
     }
 }
 
@@ -492,6 +521,115 @@ mod tests {
         assert_eq!(state.workspaces["w_removed"]["archivedAt"], removed_at);
         assert_eq!(state.workspaces["w_dangling"]["archivedAt"], removed_at);
         assert_eq!(state.agents["a_removed_orphan"]["archivedAt"], removed_at);
+
+        // Idempotent when run again.
+        let snapshot: Value = serde_json::to_value(&state).unwrap();
+        state.reconcile();
+        assert_eq!(serde_json::to_value(&state).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn reconcile_migrates_legacy_collaboration_stopped_on_supervised_workers_only() {
+        let mut state = State::default();
+        // Legacy timed-out supervised worker (empty inbox): must migrate to subtreeStopped.
+        state.agents.insert(
+            "w_timed_out".into(),
+            json!({
+                "id": "w_timed_out",
+                "parentAgentId": "root_1",
+                "status": "error",
+                "collaborationStopped": true,
+                "requiresAttention": false,
+                "lineage": {
+                    "parentAgentId": "root_1",
+                    "rootAgentId": "root_1",
+                    "role": "worker",
+                    "visibility": "supervised",
+                    "outcome": "failed"
+                }
+            }),
+        );
+        // Legacy terminated automation root (empty inbox): must migrate to subtreeStopped.
+        state.agents.insert(
+            "auto_root".into(),
+            json!({
+                "id": "auto_root",
+                "status": "error",
+                "collaborationStopped": true,
+                "labels": { "aries.schedule-id": "sched-1" }
+            }),
+        );
+        // Genuine user-paused root conversation: must keep collaborationStopped = true.
+        state.agents.insert(
+            "root_paused".into(),
+            json!({
+                "id": "root_paused",
+                "status": "idle",
+                "collaborationStopped": true
+            }),
+        );
+        // Promoted standalone conversation (retains parentAgentId): must keep collaborationStopped = true.
+        state.agents.insert(
+            "promoted_chat".into(),
+            json!({
+                "id": "promoted_chat",
+                "parentAgentId": "root_1",
+                "status": "idle",
+                "collaborationStopped": true,
+                "lineage": {
+                    "parentAgentId": "root_1",
+                    "role": "worker",
+                    "visibility": "promoted"
+                }
+            }),
+        );
+        // Handoff conversation (retains parentAgentId): must keep collaborationStopped = true.
+        state.agents.insert(
+            "handoff_chat".into(),
+            json!({
+                "id": "handoff_chat",
+                "parentAgentId": "root_1",
+                "status": "idle",
+                "collaborationStopped": true,
+                "lineage": {
+                    "parentAgentId": "root_1",
+                    "role": "handoff",
+                    "visibility": "supervised"
+                }
+            }),
+        );
+        // Supervised worker with non-empty queued inbox: must NOT be silently migrated.
+        state.agents.insert(
+            "w_with_inbox".into(),
+            json!({
+                "id": "w_with_inbox",
+                "parentAgentId": "root_1",
+                "status": "idle",
+                "collaborationStopped": true,
+                "lineage": {
+                    "parentAgentId": "root_1",
+                    "role": "worker",
+                    "visibility": "supervised"
+                }
+            }),
+        );
+        state
+            .inbox
+            .insert("w_with_inbox".into(), vec![json!({"id": "d1"})]);
+
+        state.reconcile();
+
+        assert_eq!(state.agents["w_timed_out"]["collaborationStopped"], false);
+        assert_eq!(state.agents["w_timed_out"]["subtreeStopped"], true);
+        assert_eq!(state.agents["auto_root"]["collaborationStopped"], false);
+        assert_eq!(state.agents["auto_root"]["subtreeStopped"], true);
+        assert_eq!(state.agents["root_paused"]["collaborationStopped"], true);
+        assert!(state.agents["root_paused"].get("subtreeStopped").is_none());
+        assert_eq!(state.agents["promoted_chat"]["collaborationStopped"], true);
+        assert!(state.agents["promoted_chat"].get("subtreeStopped").is_none());
+        assert_eq!(state.agents["handoff_chat"]["collaborationStopped"], true);
+        assert!(state.agents["handoff_chat"].get("subtreeStopped").is_none());
+        assert_eq!(state.agents["w_with_inbox"]["collaborationStopped"], true);
 
         // Idempotent when run again.
         let snapshot: Value = serde_json::to_value(&state).unwrap();

@@ -19,12 +19,14 @@ import {
   Square,
   SquareTerminal,
   Users,
+  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
+import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import {
   type Agent,
   groupWorkersByPhase,
@@ -47,7 +49,13 @@ import {
 import { runTime } from '@aries/core/text'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { Mark } from '../composer/marks'
-import { applyWorkerChanges, openWorkersCompare, openWorkerView, resumeCollaboration } from '../orchestration'
+import {
+  applyWorkerChanges,
+  dismissProblem,
+  openWorkersCompare,
+  openWorkerView,
+  resumeCollaboration,
+} from '../orchestration'
 import { subscribeTick, useElapsed, workerActivitySummary } from '../orchestration/activity'
 import { Spark } from '../shell/StatusMark'
 import { StatusDot } from '../StatusDot'
@@ -71,14 +79,19 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const managedWorkers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   useEffect(() => {
     setChosen(undefined)
     setAllTodos(false)
+    setConfirmDiscard(false)
   }, [agent.id])
   const running = isRunning(agent)
   const display = useSettings((s) => s.orchestrationDisplay)
-  const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
+  const paused = isCollaborationPaused(agent)
   const pendingInbox = agent.pendingInboxCount ?? 0
+  useEffect(() => {
+    if (!paused || pendingInbox === 0) setConfirmDiscard(false)
+  }, [paused, pendingInbox])
   const parts: Part[] = []
   // One authoritative active checklist pinned over the composer (while running and while paused mid-way).
   if (todos) parts.push('todo')
@@ -127,7 +140,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
         >
           <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
           <span className="min-w-0 flex-1 truncate text-foreground">
-            {(agent.consecutiveWorkerFailures ?? 0) >= 3
+            {(agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
               ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
               : t('Worker collaboration paused after stop')}
           </span>
@@ -145,6 +158,34 @@ export function WorkTracks({ agent }: { agent: Agent }) {
             <Play className="size-3" />
             {t('Resume')}
           </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+            title={pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')}
+            aria-label={pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')}
+            onClick={() => {
+              if (pendingInbox > 0) setConfirmDiscard(true)
+              else void dismissProblem(agent.id)
+            }}
+          >
+            <X className="size-3" />
+          </Button>
+          <ConfirmDialog
+            open={confirmDiscard}
+            onOpenChange={setConfirmDiscard}
+            title={t('Discard queued results?')}
+            description={tf(
+              pendingInbox === 1
+                ? 'Discard {} queued worker result and clear this notice?'
+                : 'Discard {} queued worker results and clear this notice?',
+              pendingInbox,
+            )}
+            confirm={t('Discard')}
+            cancel={t('Cancel')}
+            destructive
+            onConfirm={() => void dismissProblem(agent.id)}
+          />
         </div>
       )}
       {parts.length > 0 && (
@@ -493,7 +534,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const inlineLiveWorkers = display === 'inline' && activeWorkers.length >= 2 ? [] : activeWorkers
   const activeNotifyingWorkers = activeWorkers.filter((w) => w.lineage?.notifyParent).length
   const pendingInbox = agent.pendingInboxCount ?? 0
-  const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
+  const paused = isCollaborationPaused(agent)
   // Only surface the manual "Summarize now" recovery bar when NO notifying workers are still running
   // (during a normal cohort wait, siblings are still running and auto-summarize happens once they finish).
   const showPendingInbox = pendingInbox > 0 && activeNotifyingWorkers === 0 && !isRunning(agent) && !paused

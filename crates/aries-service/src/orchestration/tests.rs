@@ -244,6 +244,8 @@ fn strip_internal_fields_removes_fork_and_worker_instruction_metadata() {
         "forkFrom": "parent-sid",
         "forkFallbackContext": "context",
         "workerInstructions": "readonly rules",
+        "timeoutBaseAt": "2026-12-11T00:00:00Z",
+        "subtreeStopped": true,
         "title": "Side chat"
     });
     strip_internal_fields(&mut record);
@@ -252,7 +254,35 @@ fn strip_internal_fields_removes_fork_and_worker_instruction_metadata() {
     assert!(record.get("forkFrom").is_none());
     assert!(record.get("forkFallbackContext").is_none());
     assert!(record.get("workerInstructions").is_none());
+    assert!(record.get("timeoutBaseAt").is_none());
+    assert!(record.get("subtreeStopped").is_none());
     assert_eq!(record["title"], "Side chat");
+}
+
+#[test]
+fn is_collaboration_stopped_honors_internal_subtree_stopped_barrier() {
+    let mut state = State::default();
+    state.agents.insert("root".into(), json!({"id": "root"}));
+    state.agents.insert(
+        "worker".into(),
+        json!({
+            "id": "worker",
+            "parentAgentId": "root",
+            "subtreeStopped": true,
+            "lineage": {"parentAgentId": "root", "rootAgentId": "root", "visibility": "supervised"}
+        }),
+    );
+    state.agents.insert(
+        "grandchild".into(),
+        json!({
+            "id": "grandchild",
+            "parentAgentId": "worker",
+            "lineage": {"parentAgentId": "worker", "rootAgentId": "root", "visibility": "supervised"}
+        }),
+    );
+    assert!(!is_collaboration_stopped(&state, "root"));
+    assert!(is_collaboration_stopped(&state, "worker"));
+    assert!(is_collaboration_stopped(&state, "grandchild"));
 }
 
 #[test]

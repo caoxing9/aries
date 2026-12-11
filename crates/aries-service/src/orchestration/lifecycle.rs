@@ -451,7 +451,7 @@ pub(crate) fn teardown_automation_children(
         && (!descendants.is_empty() || has_pending_spawns)
         && let Some(root) = host.state.agents.get_mut(root_agent_id)
     {
-        root["collaborationStopped"] = json!(true);
+        root["subtreeStopped"] = json!(true);
     }
 
     let mut canceled = Vec::new();
@@ -482,7 +482,32 @@ pub(crate) fn teardown_automation_children(
     canceled
 }
 
-/// True if `agent_id` or any ancestor up to root has `collaborationStopped == true` (cycle-safe, unbounded).
+/// Cycle-safe chain starting at `agent_id` and walking parent links up to root.
+pub(super) fn ancestors_to_root(state: &State, agent_id: &str) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut cur = agent_id;
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(cur) {
+        let Some(agent) = state.agents.get(cur) else {
+            break;
+        };
+        chain.push(cur.to_owned());
+        let Some(parent) = agent
+            .pointer("/lineage/parentAgentId")
+            .and_then(Value::as_str)
+            .or_else(|| agent["parentAgentId"].as_str())
+            .filter(|p| !p.is_empty() && *p != cur)
+        else {
+            break;
+        };
+        cur = parent;
+    }
+    chain
+}
+
+/// True if `agent_id` or any ancestor up to root has `collaborationStopped == true`
+/// (user-paused root collaboration) or `subtreeStopped == true` (internal teardown barrier
+/// for timed-out workers and terminated automations). Cycle-safe and unbounded.
 pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
     let mut cur = agent_id;
     let mut visited = std::collections::HashSet::new();
@@ -490,7 +515,7 @@ pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
         let Some(agent) = state.agents.get(cur) else {
             break;
         };
-        if agent["collaborationStopped"] == true {
+        if agent["collaborationStopped"] == true || agent["subtreeStopped"] == true {
             return true;
         }
         let Some(parent) = agent
@@ -506,13 +531,75 @@ pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
     false
 }
 
+/// Cleans up queued deliveries and deferred parent-notification markers when the user
+/// explicitly dismisses a paused collaboration or tripped circuit breaker on `agent_id`,
+/// preventing `reconcile_inboxes` from unexpectedly waking `agent_id` or its descendants
+/// on the next tick. Returns any descendant IDs whose state changed so the caller can
+/// broadcast `agent_update` after persisting.
+pub(crate) fn on_dismiss_collaboration(
+    host: &mut Host,
+    agent_id: &str,
+    was_collaboration_stopped: bool,
+) -> Vec<String> {
+    host.state.inbox.remove(agent_id);
+    host.inbox_retry.remove(agent_id);
+    if let Some(lineage) = host
+        .state
+        .agents
+        .get_mut(agent_id)
+        .and_then(|a| a["lineage"].as_object_mut())
+    {
+        lineage.remove("deferredParentNotification");
+        lineage.remove("deferredReply");
+    }
+    if !was_collaboration_stopped {
+        return Vec::new();
+    }
+    let descendants: Vec<String> = host
+        .state
+        .agents
+        .iter()
+        .filter(|(id, a)| {
+            id.as_str() != agent_id
+                && a["archivedAt"].is_null()
+                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && is_ancestor(&host.state, id, agent_id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut changed = Vec::new();
+    for desc_id in descendants {
+        let had_inbox = host
+            .state
+            .inbox
+            .remove(&desc_id)
+            .is_some_and(|q| !q.is_empty());
+        host.inbox_retry.remove(&desc_id);
+        let cleared_deferred = host
+            .state
+            .agents
+            .get_mut(&desc_id)
+            .and_then(|a| a["lineage"].as_object_mut())
+            .is_some_and(|lineage| {
+                let a = lineage.remove("deferredParentNotification").is_some();
+                let b = lineage.remove("deferredReply").is_some();
+                a || b
+            });
+        if had_inbox || cleared_deferred {
+            changed.push(desc_id);
+        }
+    }
+    changed
+}
+
 /// Scoped subtree teardown when a single supervised worker `worker_id` times out.
 ///
-/// Unlike `on_parent_cancel` (which engages `root.collaborationStopped` on root cancel),
-/// this NEVER stops `root` or healthy sibling branches:
+/// Unlike `on_parent_cancel` (which engages user-facing `root.collaborationStopped` on root cancel),
+/// this NEVER stops `root` or healthy sibling branches and never pollutes user-facing
+/// `collaborationStopped`:
 /// - clears `state.inbox` and `inbox_retry` for `worker_id` and its non-promoted descendants
 ///   so already-queued deliveries cannot immediately restart the timed-out worker
-/// - marks `worker_id` (and its descendants) `collaborationStopped = true`
+/// - marks `worker_id` (and its descendants) `subtreeStopped = true` (internal stop barrier)
 /// - marks `lineage.canceledByParent = true` on active descendants, drops their sessions
 ///   immediately, and finishes them with `Outcome::Canceled`.
 pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<String> {
@@ -532,7 +619,7 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
     host.state.inbox.remove(worker_id);
     host.inbox_retry.remove(worker_id);
     if let Some(worker) = host.state.agents.get_mut(worker_id) {
-        worker["collaborationStopped"] = json!(true);
+        worker["subtreeStopped"] = json!(true);
     }
 
     let mut canceled = Vec::new();
@@ -540,7 +627,7 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
         host.state.inbox.remove(&child_id);
         host.inbox_retry.remove(&child_id);
         let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
-            child["collaborationStopped"] = json!(true);
+            child["subtreeStopped"] = json!(true);
             let active = matches!(child["status"].as_str(), Some("running" | "initializing"));
             if active {
                 if !child["lineage"].is_object() {
@@ -715,6 +802,7 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
 /// - consumes any `pendingHandoff` brief to prepend to the provider prompt (without cluttering the user bubble).
 pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String> {
     let root = root_of(&host.state, agent_id);
+    let chain = ancestors_to_root(&host.state, agent_id);
     host.inbox_retry.remove(agent_id);
     host.inbox_retry.remove(&root);
     if agent_id == root
@@ -723,6 +811,9 @@ pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String
         if root_agent["collaborationStopped"] == true {
             root_agent["collaborationStopped"] = json!(false);
         }
+        if root_agent["subtreeStopped"] == true {
+            root_agent["subtreeStopped"] = json!(false);
+        }
         if root_agent["consecutiveWorkerFailures"]
             .as_u64()
             .unwrap_or(0)
@@ -730,10 +821,23 @@ pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String
         {
             root_agent["consecutiveWorkerFailures"] = json!(0);
         }
+    } else {
+        // An explicit human follow-up to a nested worker unblocks internal timeout
+        // barriers along its ancestor chain without overriding a user-paused root.
+        for anc_id in chain.iter().skip(1) {
+            if let Some(anc) = host.state.agents.get_mut(anc_id)
+                && anc["subtreeStopped"] == true
+            {
+                anc["subtreeStopped"] = json!(false);
+            }
+        }
     }
     let agent = host.state.agents.get_mut(agent_id)?;
     if agent["collaborationStopped"] == true {
         agent["collaborationStopped"] = json!(false);
+    }
+    if agent["subtreeStopped"] == true {
+        agent["subtreeStopped"] = json!(false);
     }
     if agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) > 0 {
         agent["consecutiveWorkerFailures"] = json!(0);
