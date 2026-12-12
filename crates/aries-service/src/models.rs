@@ -189,11 +189,23 @@ fn codex(catalog: &Value, config: &str) -> Vec<Value> {
                     Some(option)
                 })
                 .collect();
+            // The speeds beyond the standard one this model takes (Fast,
+            // Ultrafast), with its own line on each.
+            let speeds: Vec<Value> = model["service_tiers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tier| {
+                    let id = tier["id"].as_str()?;
+                    Some(json!({"id":id,"label":tier["name"].as_str().unwrap_or(id),
+                        "description":tier["description"].as_str().unwrap_or_default()}))
+                })
+                .collect();
             Some((
                 model["priority"].as_i64().unwrap_or(i64::MAX),
                 json!({"id":id,"label":model["display_name"].as_str().unwrap_or(id),
                     "description":model["description"],"isDefault":starts,"isSelectable":true,
-                    "thinkingOptions":options,"defaultThinkingOptionId":level}),
+                    "thinkingOptions":options,"defaultThinkingOptionId":level,"speedOptions":speeds}),
             ))
         })
         .collect();
@@ -236,6 +248,74 @@ fn read(path: PathBuf) -> Value {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(Value::Null)
+}
+
+/// Codex's catalog and config here.
+fn codex_here(settings: &Value) -> (Value, String) {
+    let dir = kept(settings, "CODEX_HOME", ".codex");
+    let config = fs::read_to_string(dir.join("config.toml")).unwrap_or_default();
+    (read(codex_catalog(&config, &dir)), config)
+}
+
+/// The speeds Codex here offers beyond its standard one (Fast is
+/// `priority`, Ultrafast `ultrafast`), as any model of its catalog has
+/// them — `None` if none does — and the one its config starts on
+/// (`default` for the standard one).
+pub(crate) fn codex_speeds(settings: &Value) -> Option<(Vec<Value>, String)> {
+    let (catalog, config) = codex_here(settings);
+    codex_speeds_in(&catalog, &config)
+}
+
+fn codex_speeds_in(catalog: &Value, config: &str) -> Option<(Vec<Value>, String)> {
+    let mut speeds: Vec<Value> = Vec::new();
+    for tier in catalog["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|model| model["service_tiers"].as_array().into_iter().flatten())
+    {
+        let Some(id) = tier["id"].as_str() else {
+            continue;
+        };
+        let about = tier["description"].as_str().unwrap_or_default();
+        match speeds.iter_mut().find(|speed| speed["id"] == id) {
+            // Each model says its own (1.5x, 2x): where they differ, none is said.
+            Some(speed) if speed["description"] != about => speed["description"] = json!(""),
+            Some(_) => {}
+            None => speeds.push(json!({"id":id,"label":tier["name"].as_str().unwrap_or(id),
+                "description":about})),
+        }
+    }
+    if speeds.is_empty() {
+        return None;
+    }
+    let configured = match top(config, "service_tier").as_deref() {
+        Some("fast") => "priority".to_owned(),
+        Some(tier) if speeds.iter().any(|speed| speed["id"] == tier) => tier.to_owned(),
+        _ => "default".to_owned(),
+    };
+    Some((speeds, configured))
+}
+
+/// The speeds `model` takes in Codex's catalog here; `None` if the
+/// catalog does not have it.
+pub(crate) fn codex_model_speeds(settings: &Value, model: &str) -> Option<Vec<String>> {
+    codex_model_speeds_in(&codex_here(settings).0, model)
+}
+
+fn codex_model_speeds_in(catalog: &Value, model: &str) -> Option<Vec<String>> {
+    let found = catalog["models"]
+        .as_array()?
+        .iter()
+        .find(|listed| listed["slug"] == model)?;
+    Some(
+        found["service_tiers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tier| tier["id"].as_str().map(str::to_owned))
+            .collect(),
+    )
 }
 
 /// The models of a provider of `family`, as its CLI lists them on this
@@ -430,6 +510,32 @@ mod tests {
             [true, false, false]
         );
         assert!(claude(&Value::Null, &Value::Null).is_empty());
+    }
+
+    #[test]
+    fn codex_offers_the_speeds_its_catalog_has() {
+        let catalog = json!({"models":[
+            {"slug":"a","service_tiers":[{"id":"priority","name":"Fast","description":"2x speed"}]},
+            {"slug":"b","service_tiers":[{"id":"priority","name":"Fast","description":"1.5x speed"},
+                {"id":"ultrafast","name":"Ultrafast","description":"Fastest"}]},
+            {"slug":"c"}]});
+        let (speeds, configured) = codex_speeds_in(&catalog, "").unwrap();
+        assert_eq!(
+            speeds,
+            [
+                json!({"id":"priority","label":"Fast","description":""}),
+                json!({"id":"ultrafast","label":"Ultrafast","description":"Fastest"})
+            ]
+        );
+        assert_eq!(configured, "default");
+        let starts = |config: &str| codex_speeds_in(&catalog, config).unwrap().1;
+        assert_eq!(starts("service_tier = \"fast\"\n"), "priority");
+        assert_eq!(starts("service_tier = \"ultrafast\"\n"), "ultrafast");
+        assert_eq!(starts("service_tier = \"flex\"\n"), "default");
+        assert_eq!(codex_speeds_in(&json!({"models":[{"slug":"c"}]}), ""), None);
+        assert_eq!(codex_model_speeds_in(&catalog, "b").unwrap(), ["priority", "ultrafast"]);
+        assert_eq!(codex_model_speeds_in(&catalog, "c").unwrap(), Vec::<String>::new());
+        assert_eq!(codex_model_speeds_in(&catalog, "other"), None);
     }
 
     #[test]

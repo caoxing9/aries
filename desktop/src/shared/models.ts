@@ -24,6 +24,8 @@ export interface LocalModel {
   /** The catalog's line on a level, by id, where it has one. */
   thinkingNotes?: Record<string, string>
   defaultThinking?: string
+  /** The speeds it takes beyond the standard one (Codex's Fast, Ultrafast): [id, label, the catalog's line]. */
+  speeds?: [string, string, string][]
 }
 
 const str = (v: unknown, key: string): string | undefined => {
@@ -96,6 +98,11 @@ export function parseCodex(text: string): LocalModel[] | null {
         if (note) thinkingNotes[effort] = note
         return [[effort, title(effort)]]
       })
+      const tiers = (m as Json).service_tiers
+      const speeds = (Array.isArray(tiers) ? tiers : []).flatMap((t): [string, string, string][] => {
+        const tid = str(t, 'id')
+        return tid ? [[tid, str(t, 'name') ?? tid, str(t, 'description') ?? '']] : []
+      })
       const priority =
         typeof (m as Json).priority === 'number' ? ((m as Json).priority as number) : Number.MAX_SAFE_INTEGER
       return [
@@ -108,6 +115,7 @@ export function parseCodex(text: string): LocalModel[] | null {
             thinking,
             ...(Object.keys(thinkingNotes).length ? { thinkingNotes } : {}),
             defaultThinking: str(m, 'default_reasoning_level'),
+            ...(speeds.length ? { speeds } : {}),
           },
         ],
       ]

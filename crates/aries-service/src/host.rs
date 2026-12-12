@@ -1639,6 +1639,7 @@ fn provider_features_from_config(
     let settings = &config["providers"][provider];
     match provider::family(provider, settings) {
         Some("antigravity") => provider::antigravity::features(settings, cwd, values),
+        Some("codex") => provider::codex::features(settings, values),
         _ => Vec::new(),
     }
 }

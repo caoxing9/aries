@@ -1129,6 +1129,10 @@ impl Codex {
         if let Some(sandbox_policy) = turn_sandbox_policy(&self.start) {
             params["sandboxPolicy"] = sandbox_policy;
         }
+        let model = self.start.model.clone().or_else(|| self.model.clone());
+        if let Some(tier) = service_tier(&self.start, model.as_deref()) {
+            params["serviceTier"] = json!(tier);
+        }
         self.request("turn/start", params, Sent::Turn)
             .await
             .map(drop)
@@ -1783,12 +1787,52 @@ fn codex_failure(error: &Value, message: &str) -> Outcome {
     Outcome::failed_with(kind, message)
 }
 
+/// Codex's speed in the model picker (`/fast` in its CLI): Standard and
+/// the tiers its catalog offers (Fast, Ultrafast), as last chosen here,
+/// else as its config starts.
+pub(crate) fn features(settings: &Value, values: &Value) -> Vec<Value> {
+    let Some((speeds, configured)) = crate::models::codex_speeds(settings) else {
+        return Vec::new();
+    };
+    let mut options = vec![json!({"id":"default","label":"Standard","description":""})];
+    options.extend(speeds);
+    let value = values["service_tier"]
+        .as_str()
+        .filter(|chosen| options.iter().any(|option| option["id"] == *chosen))
+        .unwrap_or(&configured);
+    vec![json!({
+        "id": "service_tier",
+        "label": "Speed",
+        "description": "Codex's service tier (Fast, Ultrafast), as each model takes them",
+        "type": "select",
+        "value": value,
+        "options": options,
+    })]
+}
+
+/// The service tier said to Codex for `model`: only once a speed has been
+/// chosen here (unset, its own config decides); one the model lacks comes
+/// down to Fast where it has that, else to Standard.
+fn service_tier(start: &Start, model: Option<&str>) -> Option<String> {
+    let chosen = start.features["service_tier"].as_str()?;
+    let offered = model.and_then(|model| crate::models::codex_model_speeds(&start.settings, model));
+    Some(match offered {
+        Some(offered) if chosen != "default" && !offered.iter().any(|tier| tier == chosen) => {
+            if offered.iter().any(|tier| tier == "priority") { "priority" } else { "default" }.to_owned()
+        }
+        _ => chosen.to_owned(),
+    })
+}
+
 /// Builds the shared `thread/start` / `thread/resume` / `thread/fork` parameter
 /// object from `Start`, translating `AccessPolicy` into Codex's kernel-enforced
 /// sandbox & approval policy (`ReadOnly` -> `sandbox=read-only` + `approvalPolicy=never`;
 /// autonomous `IsolatedDir` -> `sandbox=workspace-write` + `approvalPolicy=never`).
 fn thread_base_params(start: &Start) -> Value {
     let mut params = json!({"cwd": start.cwd, "model": start.model});
+    if let Some(tier) = service_tier(start, start.model.as_deref()) {
+        params["serviceTier"] = json!(tier);
+    }
     if let Some(extra) = &start.append_system_prompt {
         params["developerInstructions"] = json!(extra);
     }
@@ -2079,6 +2123,14 @@ mod tests {
         assert_eq!(ro_params["approvalPolicy"], "never");
         assert_eq!(ro_params["developerInstructions"], "Stay concise.");
         assert!(turn_sandbox_policy(&start).is_none());
+        // Codex's speed is said only once chosen here; one the model is
+        // not in the catalog for is said as chosen.
+        assert_eq!(ro_params.get("serviceTier"), None);
+        start.features = json!({"service_tier": "ultrafast"});
+        assert_eq!(thread_base_params(&start)["serviceTier"], "ultrafast");
+        start.features = json!({"service_tier": "default"});
+        assert_eq!(thread_base_params(&start)["serviceTier"], "default");
+        start.features = Value::Null;
 
         // Autonomous isolated worktree runs kernel workspace-write sandbox with zero prompts,
         // granting write access ONLY to `run_dir` + optional `git_dir` (never `workspace_dir`

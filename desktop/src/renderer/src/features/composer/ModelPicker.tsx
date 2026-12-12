@@ -45,6 +45,8 @@ import {
   forbiddenModel,
   fullAccess,
   isSpeed,
+  speedFor,
+  speedOptions,
   loadLocalModels,
   localModels,
   modelLabel,
@@ -141,7 +143,10 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
   const name = modelLabel(c, provider, local)
   const levels = thinkingOptions(provider, c.model, local)
   const thinking = levels.find((o) => o.id === c.thinking)?.label
-  const fast = c.features.some((f) => isSpeed(f.id) && f.value === true)
+  const speeds = speedOptions(provider, c.model, local)
+  const fast = c.features.some(
+    (f) => isSpeed(f.id) && (f.value === true || (f.type === 'select' && speedFor(f.value, speeds) !== 'default')),
+  )
 
   useEffect(() => {
     const onOpen = () => setOpen(true)
@@ -577,7 +582,11 @@ function Reasoning({ target }: { target: ControlTarget }) {
   )
 }
 
-function Segments({ items }: { items: { label: string; glyph?: React.ReactNode; on: boolean; press: () => void }[] }) {
+function Segments({
+  items,
+}: {
+  items: { label: string; glyph?: React.ReactNode; title?: string; on: boolean; press: () => void }[]
+}) {
   return (
     <div className="flex rounded-lg bg-foreground/5 p-0.5">
       {items.map((s) => (
@@ -586,6 +595,7 @@ function Segments({ items }: { items: { label: string; glyph?: React.ReactNode; 
           type="button"
           aria-pressed={s.on}
           aria-label={s.label}
+          title={s.title || undefined}
           onClick={s.press}
           className={cn(
             'flex h-6 items-center justify-center gap-1 rounded-md px-2 text-[13px] hover:bg-accent/70 hover:text-foreground [&_svg]:size-3',
@@ -602,6 +612,10 @@ function Segments({ items }: { items: { label: string; glyph?: React.ReactNode; 
 
 function Footer({ target }: { target: ControlTarget }) {
   const c = target.controls
+  const provider = useApp((s) => s.providers).find((p) => p.id === c.provider)
+  const local = useLocal((s) => s.models)
+  // A speed choice shows only the speeds this model has, and not at all where it has none.
+  const speeds = speedOptions(provider, c.model, local)
   return (
     <div className="flex min-h-[45px] flex-wrap items-center gap-2 border-t border-border/70 bg-foreground/[0.025] px-3 py-2">
       {c.provider === 'codex' && <CodexBehind />}
@@ -614,6 +628,19 @@ function Footer({ target }: { target: ControlTarget }) {
               { label: t('Fast'), glyph: <Zap />, on: f.value === true, press: () => target.setFeature(f.id, true) },
             ]}
           />
+        ) : f.type === 'select' && isSpeed(f.id) ? (
+          speeds.length > 0 && (
+            <Segments
+              key={f.id}
+              items={[{ id: 'default', label: 'Standard', description: '' }, ...speeds].map((o) => ({
+                label: t(o.label),
+                title: o.description ? t(o.description) : undefined,
+                glyph: o.id !== 'default' ? <Zap /> : undefined,
+                on: speedFor(f.value, speeds) === o.id,
+                press: () => target.setFeature(f.id, o.id),
+              }))}
+            />
+          )
         ) : f.type === 'toggle' ? (
           <Tooltip key={f.id}>
             <TooltipTrigger asChild>

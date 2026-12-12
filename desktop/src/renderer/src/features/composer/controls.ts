@@ -84,6 +84,28 @@ export function thinkingOptions(
   return m?.thinking ?? []
 }
 
+/** The speeds `model` takes beyond the standard one (Codex's Fast, Ultrafast), with its own line on each. */
+export function speedOptions(
+  provider: Provider | undefined,
+  model: string | undefined,
+  local = useLocal.getState().models,
+): Opt[] {
+  const own = model ? localModels(provider?.id ?? '', local)?.find((m) => m.id === model) : undefined
+  if (own) return (own.speeds ?? []).map(([id, label, description]) => ({ id, label, description }))
+  const m =
+    (model && provider?.models.find((x) => x.id === model)) ||
+    provider?.models.find((x) => x.isDefault) ||
+    provider?.models[0]
+  return m?.speeds ?? []
+}
+
+/** The speed a model goes at for a chosen one: one it lacks comes down to Fast where it has that, else Standard (as the service says it). */
+export function speedFor(chosen: unknown, speeds: Opt[]): string {
+  if (typeof chosen !== 'string' || chosen === 'default' || !speeds.length) return 'default'
+  if (speeds.some((s) => s.id === chosen)) return chosen
+  return speeds.some((s) => s.id === 'priority') ? 'priority' : 'default'
+}
+
 /** The level an agent uses when none is picked. */
 export function defaultThinking(
   provider: Provider | undefined,

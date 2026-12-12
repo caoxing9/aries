@@ -1701,5 +1701,10 @@
   "What is heard when an agent waits for you, finishes or fails": "代理等你处理、完成或失败时播放的声音",
   "8-bit sound": "8-bit 音效",
   "System sound": "系统提示音",
-  "No sound": "关闭"
+  "No sound": "关闭",
+  "Ultrafast": "超快",
+  "2x speed, increased usage": "2 倍速度，用量更多",
+  "1.5x speed, increased usage": "1.5 倍速度，用量更多",
+  "1.5x speed": "1.5 倍速度",
+  "The fastest available responses for latency-sensitive work.": "最快的响应，适合对延迟敏感的工作"
 }
