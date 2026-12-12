@@ -1471,6 +1471,21 @@ fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
         .unwrap();
     assert_eq!(backup_target["allowAutoRoute"], false);
     assert_eq!(backup_target["note"], "Backup account only");
+    // Each model lists the reasoning levels `effort` takes for it, by id; none where it has none.
+    let claude_target = targets["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["provider"] == "claude")
+        .unwrap();
+    let opus = claude_target["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "claude-opus-4-6")
+        .unwrap();
+    assert_eq!(opus["efforts"], json!(["medium", "high"]));
+    assert!(backup_target["models"][0].get("efforts").is_none());
 
     // 4. Meta-Router excludes allowAutoRoute=false, while direct resolve_target still works manually.
     let routed = resolve_route_with_quota(

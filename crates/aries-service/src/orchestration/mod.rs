@@ -69,7 +69,7 @@ Use the `aries_orch` MCP tool when available, or fall back to the local `aries` 
   `aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE] [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
   `<focused instructions>`
   `EOF`
-  `effort` / `--effort` sets the worker's reasoning strength (e.g. `low`, `medium`, `high`, `xhigh`, `max`, as the target model offers); left out, the worker runs at the model's default.
+  `effort` / `--effort` sets the worker's reasoning strength: one of the ids the target model's `efforts` lists in `targets`, passed as listed; left out, the worker runs at the model's default. Each id is its own level, lowest to highest typically `low`, `medium`, `high`, `xhigh` (extra high), `max`, `ultra`: never swap one for another (`high` is not `xhigh`, `xhigh` is not `max`), and when the user names a level ("high", "高"), pass that one.
 - Inspect, follow up, read diffs/artifacts, apply/cleanup worktrees, or stop workers:
   MCP: `aries_orch` with `action: "status" | "send" | "read" | "diff" | "artifacts" | "apply" | "cleanup" | "cancel"`
   CLI:

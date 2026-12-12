@@ -75,7 +75,8 @@ export function thinkingOptions(
   local = useLocal.getState().models,
 ): Opt[] {
   const own = model ? localModels(provider?.id ?? '', local)?.find((m) => m.id === model) : undefined
-  if (own?.thinking.length) return own.thinking.map(([id, label]) => ({ id, label, description: '' }))
+  if (own?.thinking.length)
+    return own.thinking.map(([id, label]) => ({ id, label, description: own.thinkingNotes?.[id] ?? '' }))
   const m =
     (model && provider?.models.find((x) => x.id === model)) ||
     provider?.models.find((x) => x.isDefault) ||
