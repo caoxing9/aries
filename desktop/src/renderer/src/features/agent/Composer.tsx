@@ -87,6 +87,24 @@ export function Composer({
       ? (suggestion ?? '')
       : placeholder
 
+  // Once the text wraps, the buttons go under it, so its lines have the
+  // card's width (in a narrow window the row's buttons left a column empty);
+  // back in one row when it is emptied, not on each wrap, or it would flicker.
+  const [stacked, setStacked] = useState(false)
+  useEffect(() => {
+    if (textEmpty) setStacked(false)
+  }, [textEmpty])
+  useEffect(() => {
+    const el = host.current
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      const line = viewRef.current?.defaultLineHeight ?? 20
+      if (el.clientHeight > line * 1.8) setStacked(true)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   const suggest = useSuggestions(state, ctx, (spec) => {
     const view = viewRef.current
     if (!view) return
@@ -239,7 +257,7 @@ export function Composer({
         }}
       >
         {inside}
-        <div className="flex w-full items-end gap-1">
+        <div className={cn('flex w-full items-end gap-1', stacked && 'flex-wrap')} data-stacked={stacked || undefined}>
           <button
             type="button"
             aria-label={t('Attach')}
@@ -261,7 +279,12 @@ export function Composer({
               attachFiles(key, files)
             }}
           />
-          <div className="relative mx-1 flex min-h-7 min-w-0 flex-1 flex-col justify-center">
+          <div
+            className={cn(
+              'relative mx-1 flex min-h-7 min-w-0 flex-1 flex-col justify-center',
+              stacked && 'order-first mb-1 basis-full',
+            )}
+          >
             <div
               ref={host}
               className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')}
@@ -277,6 +300,7 @@ export function Composer({
               </button>
             )}
           </div>
+          {stacked && <div className="flex-1" />}
           <DictationStatus />
           <button
             type="button"
@@ -319,7 +343,11 @@ export function Composer({
         </div>
       </div>
       {(left || controls) && (
-        <div className="flex items-center justify-end gap-0.5 px-2 pt-1" data-testid="composer-controls">
+        // One line; narrow, the model and the mode keep only their marks (`@max-[420px]/controls` in their buttons).
+        <div
+          className="@container/controls flex items-center justify-end gap-0.5 px-2 pt-1"
+          data-testid="composer-controls"
+        >
           {left}
           {controls}
         </div>

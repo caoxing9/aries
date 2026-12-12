@@ -276,7 +276,7 @@ export function AgentView({ agent }: { agent: Agent }) {
             </>
           }
           left={
-            <div className="flex min-w-0 flex-1 items-center gap-0.5">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
               <WhereChip workspaceId={agent.workspaceId} cwd={cwd} />
               <AdditionalDirsChip
                 provider={agent.provider}
@@ -401,7 +401,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
           busy={busy || !choice.provider}
           autoFocus
           left={
-            <div className="flex min-w-0 flex-1 items-center gap-0.5">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
               <WhereChip workspaceId={workspaceId} cwd={cwd} />
               <AdditionalDirsChip
                 provider={choice.provider}
