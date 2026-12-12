@@ -152,6 +152,8 @@ export interface Model {
   isDefault: boolean
   thinking: Opt[]
   defaultThinking?: string
+  /** The speeds it takes beyond the standard one (Codex's Fast, Ultrafast). */
+  speeds?: Opt[]
   contextWindow?: number
 }
 
@@ -225,6 +227,7 @@ export function providerOf(v: unknown): Provider | null {
         isDefault: bool(m, 'isDefault') ?? false,
         thinking: opts(m, 'thinkingOptions'),
         defaultThinking: str(m, 'defaultThinkingOptionId'),
+        speeds: opts(m, 'speedOptions'),
         contextWindow: num(m, 'contextWindowMaxTokens'),
       }
     })

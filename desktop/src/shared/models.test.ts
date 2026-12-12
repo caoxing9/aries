@@ -37,7 +37,7 @@ describe('the models agents keep on the computer', () => {
     const list = parseCodex(`{"models":[
       {"slug":"gpt-6-sol","display_name":"GPT-6-Sol","visibility":"list","priority":5,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low","description":""},{"effort":"high"},{"effort":"xhigh","description":"Extra high reasoning depth"},{"effort":"max"}]},
       {"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide","priority":1},
-      {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","priority":1}]}`)
+      {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","priority":1,"service_tiers":[{"id":"priority","name":"Fast","description":"2x speed"},{"id":"ultrafast","name":"Ultrafast"}]}]}`)
     expect(list?.map((m) => m.id)).toEqual(['gpt-6.1-sol', 'gpt-6-sol'])
     expect(list?.[1].thinking).toEqual([
       ['low', 'Low'],
@@ -47,6 +47,11 @@ describe('the models agents keep on the computer', () => {
     ])
     expect(list?.[1].thinkingNotes).toEqual({ xhigh: 'Extra high reasoning depth' })
     expect(list?.[0].thinkingNotes).toBeUndefined()
+    expect(list?.[0].speeds).toEqual([
+      ['priority', 'Fast', '2x speed'],
+      ['ultrafast', 'Ultrafast', ''],
+    ])
+    expect(list?.[1].speeds).toBeUndefined()
     expect(codexCatalogClient('{"client_version":"0.171.0","models":[]}')).toBe('0.171.0')
     expect(codexCatalogPath('', '/h/.codex', '/h')).toBe('/h/.codex/models_cache.json')
     expect(codexCatalogPath('model_catalog_json = "/a/b.json"\n', '/h/.codex', '/h')).toBe('/a/b.json')
