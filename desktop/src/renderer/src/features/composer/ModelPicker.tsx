@@ -168,9 +168,10 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
           )}
         >
           <Mark provider={c.provider} size={18} />
-          <span className="max-w-56 truncate">{name}</span>
+          {/* Under a narrow composer, the agent's mark alone. */}
+          <span className="max-w-56 truncate @max-[420px]/controls:hidden">{name}</span>
           {(thinking || fast) && (
-            <span className="flex shrink-0 items-center gap-1">
+            <span className="flex shrink-0 items-center gap-1 @max-[420px]/controls:hidden">
               {thinking && <span>{t(thinking)}</span>}
               {fast && <Zap className="size-3" />}
             </span>
@@ -728,7 +729,8 @@ export function AccessMode({ target }: { target: ControlTarget }) {
           )}
         >
           <Icon className="size-3.5" />
-          <span className="truncate">{t(current.label)}</span>
+          {/* Under a narrow composer, the mode's mark alone. */}
+          <span className="truncate @max-[420px]/controls:hidden">{t(current.label)}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="max-w-[calc(100vw-24px)] min-w-64 p-1.5">

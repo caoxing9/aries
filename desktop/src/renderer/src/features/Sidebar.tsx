@@ -216,6 +216,25 @@ export function currentSidebarEntries(): SidebarEntry[] {
   )
 }
 
+// Custom groups came behind a setting (off) after they were out: one who already has groups, or a sidebar by group,
+// has it on, once. Once on (so, or by hand), it is left as chosen.
+const GROUPS_KEPT_KEY = 'aries.custom-groups-kept'
+const keepGroups = () => {
+  try {
+    if (useSettings.getState().customGroups) localStorage.setItem(GROUPS_KEPT_KEY, '1')
+    if (localStorage.getItem(GROUPS_KEPT_KEY) === '1') return
+  } catch {
+    return
+  }
+  if (useLayout.getState().organize.mode === 'group' || useApp.getState().sidebarGroups.length > 0)
+    updateSettings({ customGroups: true })
+}
+keepGroups()
+useSettings.subscribe(keepGroups)
+useApp.subscribe((s, prev) => {
+  if (s.sidebarGroups !== prev.sidebarGroups) keepGroups()
+})
+
 // Custom groups turned off: a sidebar by group goes back to by project.
 const offGroups = () => {
   if (!useSettings.getState().customGroups && useLayout.getState().organize.mode === 'group')
