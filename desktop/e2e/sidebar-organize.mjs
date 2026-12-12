@@ -131,12 +131,28 @@ async function pass(lang) {
     await page.mouse.up()
     await page.waitForFunction(() => {
       const els = document.querySelectorAll('[data-testid="sidebar-section"][data-group] button')
-      return [...els].map((b) => b.getAttribute('aria-label')).filter((n) => n === 'Acme' || n === 'Beta').join() === 'Beta,Acme'
+      return (
+        [...els]
+          .map((b) => b.getAttribute('aria-label'))
+          .filter((n) => n === 'Acme' || n === 'Beta')
+          .join() === 'Beta,Acme'
+      )
     })
     check(true, 'Beta dragged above Acme')
     await page.reload()
     await sidebar.getByRole('button', { name: 'Beta', exact: true }).waitFor()
     check((await names()).join() === 'Beta,Acme', 'the order kept by the service after a reload')
+    // One who had groups before the setting (off, never on here): it comes on by itself, once.
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('aries.settings') ?? '{}')
+      localStorage.setItem('aries.settings', JSON.stringify({ ...s, customGroups: false }))
+      localStorage.removeItem('aries.custom-groups-kept')
+      const l = JSON.parse(localStorage.getItem('aries.layout') ?? '{}')
+      localStorage.setItem('aries.layout', JSON.stringify({ ...l, organize: { ...l.organize, mode: 'project' } }))
+    })
+    await page.reload()
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('aries.settings') ?? '{}').customGroups === true)
+    check(true, 'with groups already, Custom groups comes on by itself')
     if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
     console.log(`sidebar-organize ${lang}: ok`)
   } catch (error) {
