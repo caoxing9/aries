@@ -21,6 +21,8 @@ export interface LocalModel {
   main: boolean
   /** [id, label] of its reasoning levels. */
   thinking: [string, string][]
+  /** The catalog's line on a level, by id, where it has one. */
+  thinkingNotes?: Record<string, string>
   defaultThinking?: string
 }
 
@@ -58,7 +60,20 @@ export function parseClaude(text: string): LocalModel[] | null {
   return list.length ? list : null
 }
 
-const title = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1)
+/** Codex's own names for the reasoning levels it knows: `xhigh` is a level of its own, below `max`. */
+const LEVELS: Record<string, string> = {
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+  ultra: 'Ultra',
+}
+
+/** A reasoning level's label where the catalog gives none: its known name, else the id capitalized. */
+const title = (id: string): string => LEVELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
 
 /** A Codex catalog: the models it shows, by priority. */
 export function parseCodex(text: string): LocalModel[] | null {
@@ -73,9 +88,13 @@ export function parseCodex(text: string): LocalModel[] | null {
       const id = str(m, 'slug')
       if (!id) return []
       const levels = (m as Json).supported_reasoning_levels
+      const thinkingNotes: Record<string, string> = {}
       const thinking = (Array.isArray(levels) ? levels : []).flatMap((l): [string, string][] => {
         const effort = str(l, 'effort')
-        return effort ? [[effort, title(effort)]] : []
+        if (!effort) return []
+        const note = str(l, 'description')
+        if (note) thinkingNotes[effort] = note
+        return [[effort, title(effort)]]
       })
       const priority =
         typeof (m as Json).priority === 'number' ? ((m as Json).priority as number) : Number.MAX_SAFE_INTEGER
@@ -87,6 +106,7 @@ export function parseCodex(text: string): LocalModel[] | null {
             name: str(m, 'display_name') ?? id,
             main: true,
             thinking,
+            ...(Object.keys(thinkingNotes).length ? { thinkingNotes } : {}),
             defaultThinking: str(m, 'default_reasoning_level'),
           },
         ],

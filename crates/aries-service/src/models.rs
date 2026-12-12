@@ -34,8 +34,24 @@ pub(crate) fn kept(settings: &Value, variable: &str, usual: &str) -> PathBuf {
         .unwrap_or_else(|| home().join(usual))
 }
 
-/// `xhigh` as `Xhigh`: a level's label where the catalog gives none.
+/// A reasoning level's label where the catalog gives none: Codex's own
+/// names for the levels it knows (`xhigh` is "Extra high", a level of
+/// its own below `max`), else the id capitalized.
 fn title(id: &str) -> String {
+    let known = match id {
+        "none" => "None",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra high",
+        "max" => "Max",
+        "ultra" => "Ultra",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.to_owned();
+    }
     let mut label = id.to_owned();
     if let Some(first) = label.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -143,10 +159,14 @@ fn codex(catalog: &Value, config: &str) -> Vec<Value> {
         })
         .filter_map(|model| {
             let id = model["slug"].as_str()?;
-            let levels: Vec<&str> = model["supported_reasoning_levels"]
+            let listed: Vec<&Value> = model["supported_reasoning_levels"]
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter(|level| level["effort"].is_string())
+                .collect();
+            let levels: Vec<&str> = listed
+                .iter()
                 .filter_map(|level| level["effort"].as_str())
                 .collect();
             let starts = chosen.as_deref() == Some(id);
@@ -154,9 +174,20 @@ fn codex(catalog: &Value, config: &str) -> Vec<Value> {
                 .as_deref()
                 .filter(|effort| starts && levels.contains(effort))
                 .or(model["default_reasoning_level"].as_str());
-            let options: Vec<Value> = levels
+            // The catalog's line on each level, where it has one.
+            let options: Vec<Value> = listed
                 .iter()
-                .map(|level| json!({"id":level,"label":title(level)}))
+                .filter_map(|level| {
+                    let id = level["effort"].as_str()?;
+                    let mut option = json!({"id":id,"label":title(id)});
+                    if let Some(about) = level["description"]
+                        .as_str()
+                        .filter(|about| !about.is_empty())
+                    {
+                        option["description"] = json!(about);
+                    }
+                    Some(option)
+                })
                 .collect();
             Some((
                 model["priority"].as_i64().unwrap_or(i64::MAX),
@@ -405,7 +436,8 @@ mod tests {
     fn codex_starts_on_what_its_config_names() {
         let catalog = json!({"models":[
             {"slug":"b","display_name":"B","priority":2,"default_reasoning_level":"medium",
-                "supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"xhigh"}]},
+                "supported_reasoning_levels":[{"effort":"low","description":""},{"effort":"medium"},
+                    {"effort":"xhigh","description":"Extra high reasoning depth"}]},
             {"slug":"hidden","visibility":"hide","priority":0},
             {"slug":"a","priority":1,"default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"}]}]});
         let config = "model = \"b\" # chosen\nmodel_reasoning_effort = \"xhigh\"\n[profiles.x]\nmodel = \"other\"\n";
@@ -415,7 +447,11 @@ mod tests {
         assert_eq!(ids(&models, "defaultThinkingOptionId"), ["low", "xhigh"]);
         assert_eq!(
             models[1]["thinkingOptions"][2],
-            json!({"id":"xhigh","label":"Xhigh"})
+            json!({"id":"xhigh","label":"Extra high","description":"Extra high reasoning depth"})
+        );
+        assert_eq!(
+            models[1]["thinkingOptions"][0],
+            json!({"id":"low","label":"Low"})
         );
         // One its catalog lacks is listed first, as what it starts on.
         let elsewhere = codex(&catalog, "model = \"deepseek\"\n");

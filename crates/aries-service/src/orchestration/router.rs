@@ -82,11 +82,23 @@ pub(crate) fn list_targets(config: &Value) -> Value {
                 .into_iter()
                 .flatten()
                 .map(|m| {
-                    json!({
+                    let mut model = json!({
                         "id": m["id"],
                         "label": m["label"],
                         "isDefault": m["isDefault"] == true,
-                    })
+                    });
+                    // The reasoning levels `effort` takes for this model, by id.
+                    let efforts: Vec<&Value> = m["thinkingOptions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|o| &o["id"])
+                        .filter(|id| id.is_string())
+                        .collect();
+                    if !efforts.is_empty() {
+                        model["efforts"] = json!(efforts);
+                    }
+                    model
                 })
                 .collect();
             let mut item = json!({
