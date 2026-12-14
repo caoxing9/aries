@@ -4927,6 +4927,11 @@ impl Antigravity {
                     Ask::PromptQuestion { questions } => {
                         (self.emit)(Event::Settled(id));
                         self.pending_question_call = None;
+                        if response["autoResolved"] == true {
+                            return self
+                                .prompt(json!([{"type":"text","text":super::UNANSWERED}]))
+                                .await;
+                        }
                         if response["behavior"] != "allow" {
                             self.idle();
                             return Ok(());
@@ -5037,7 +5042,7 @@ impl Antigravity {
                         let (questions, meta) = ask_question_items(call);
                         if !meta.is_empty() {
                             let asked = crate::state::id();
-                            (self.emit)(Event::Asked(json!({
+                            let mut payload = json!({
                                 "id": asked,
                                 "provider": "antigravity",
                                 "name": "ask_question",
@@ -5046,7 +5051,13 @@ impl Antigravity {
                                 "input": {"questions": questions},
                                 "detail": Value::Null,
                                 "actions": []
-                            })));
+                            });
+                            // Its turn is over already: unanswered, it is
+                            // told to go on, outside plan mode.
+                            if self.start.mode != "plan" {
+                                payload["autoResolveAt"] = json!(super::auto_resolve_at());
+                            }
+                            (self.emit)(Event::Asked(payload));
                             self.asks.insert(asked, Ask::PromptQuestion { questions: meta });
                             return Ok(());
                         }
@@ -5070,7 +5081,7 @@ impl Antigravity {
                     self.detached_idle = None;
                     let (title, questions, fields) = elicitation_form(params);
                     let asked = crate::state::id();
-                    (self.emit)(Event::Asked(json!({
+                    let mut payload = json!({
                         "id": asked,
                         "provider": "antigravity",
                         "name": "ask_question",
@@ -5079,7 +5090,13 @@ impl Antigravity {
                         "input": {"questions": questions},
                         "detail": Value::Null,
                         "actions": []
-                    })));
+                    });
+                    // Outside plan mode it goes on unanswered after a while
+                    // (cancelled, as a dismissed form is), as Codex's do.
+                    if self.start.mode != "plan" {
+                        payload["autoResolveAt"] = json!(super::auto_resolve_at());
+                    }
+                    (self.emit)(Event::Asked(payload));
                     self.asks.insert(
                         asked,
                         Ask::Elicitation {

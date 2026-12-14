@@ -635,6 +635,73 @@ done
     assert!(told.contains(r#""result":{"answers":{}}"#), "{told}");
 }
 
+/// A `grok` that asks a question by its ACP extension each turn and
+/// keeps the answer it got, in `grok-answers`.
+const QUESTIONING_GROK: &str = r#"#!/bin/sh
+case "$1" in --version) echo "grok 1.0.112 (test) [stable]"; exit 0 ;; acp) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"id":900'*'"result"'*)
+            printf '%s\n' "$line" >> grok-answers
+            say "{\"jsonrpc\":\"2.0\",\"id\":$prompt,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+        *'"method":"initialize"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessionId\":\"grok-q\",\"modes\":{\"currentModeId\":\"default\",\"availableModes\":[{\"id\":\"default\",\"name\":\"Default\"}]}}}" ;;
+        *'"method":"session/prompt"'*)
+            prompt=$id
+            say '{"jsonrpc":"2.0","id":900,"method":"_x.ai/ask_user_question","params":{"sessionId":"grok-q","toolCallId":"c1","questions":[{"question":"Which color?","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cool"}],"multiSelect":null}],"mode":"default"}}' ;;
+        *'"method"'*)
+            [ -n "$id" ] && say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+    esac
+done
+"#;
+
+#[tokio::test]
+async fn grok_s_questions_are_shown_answered_and_go_on_unanswered() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "grok", QUESTIONING_GROK);
+    service.cli_with_env("start", &[("ARIES_QUESTION_GRACE_MS", "1500")]);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},"agent":{"config":{"provider":"grok"}}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+
+    // Shown as a question; answered under the question as asked.
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"one"}),
+    )
+    .await;
+    let asked = until(&mut socket, "permission_requested").await;
+    assert_eq!(asked["request"]["kind"], "question", "{asked}");
+    assert_eq!(asked["request"]["input"]["questions"][0]["options"][1]["label"], "Blue", "{asked}");
+    assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
+    send(&mut socket, json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
+        "requestId":asked["request"]["id"],"response":{"behavior":"allow","updatedInput":{"answers":{"Which color?":"Blue"}}}}})).await;
+    finished(&mut socket).await;
+
+    // Unanswered, Grok Build is told the user declined, and goes on by its own judgment.
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"two"}),
+    )
+    .await;
+    until(&mut socket, "permission_requested").await;
+    finished(&mut socket).await;
+
+    let answers = fs::read_to_string(service.0.path().join("grok-answers")).unwrap();
+    let answers: Vec<_> = answers.lines().collect();
+    assert!(
+        answers[0].contains(r#""outcome":"accepted""#)
+            && answers[0].contains(r#""answers":{"Which color?":"Blue"}"#),
+        "{answers:?}"
+    );
+    assert!(answers[1].contains(r#""result":{"outcome":"cancelled"}"#), "{answers:?}");
+}
+
 #[tokio::test]
 async fn an_agent_s_own_agents_commands_and_kept_rules() {
     let service = Service(tempfile::tempdir().unwrap());
@@ -5226,9 +5293,8 @@ async fn a_projects_settings_from_before_the_name_are_read_and_moved_on_save() {
     assert_eq!(again["payload"]["revision"], written["payload"]["revision"], "{again}");
 }
 
-#[tokio::test]
-async fn antigravity_renders_ask_question_via_elicitation_and_fallback() {
-    const ACP_ASK: &str = r#"#!/bin/sh
+/// An `agy` that asks by a form, then by an unfinished `ask_question` call.
+const ACP_ASK: &str = r#"#!/bin/sh
 say() { printf '%s\n' "$1"; }
 note() { printf '%s\n' "$1" >> agy-ask-calls; }
 update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agy-q\",\"update\":$1}}"; }
@@ -5265,6 +5331,46 @@ while IFS= read -r line; do
     esac
 done
 "#;
+
+#[tokio::test]
+async fn antigravity_questions_go_on_unanswered() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "agy", ACP_ASK);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli_with_env("start", &[("ARIES_QUESTION_GRACE_MS", "500")]);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"start"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+
+    // The form, unanswered, is cancelled as a dismissed one is.
+    let asked = until(&mut socket, "permission_requested").await;
+    assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
+    finished(&mut socket).await;
+
+    // The question its finished turn left is answered by telling it to go on.
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"next"})).await;
+    let asked = until(&mut socket, "permission_requested").await;
+    assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
+    finished(&mut socket).await;
+
+    let calls = fs::read_to_string(service.0.path().join("agy-ask-calls")).unwrap();
+    assert!(calls.contains(r#""action":"cancel""#), "{calls}");
+    assert!(calls.contains("fallback ") && calls.contains("did not answer"), "{calls}");
+}
+
+#[tokio::test]
+async fn antigravity_renders_ask_question_via_elicitation_and_fallback() {
     let service = Service(tempfile::tempdir().unwrap());
     install(service.0.path(), "agy", ACP_ASK);
     let folder = service.0.path().join("agy-home");
