@@ -49,7 +49,7 @@ fn store() -> Option<PathBuf> {
 
 /// A Grok Build profile (its CLI, command and environment), as a key that
 /// stays the same across runs and keeps no value of the environment.
-fn profile(settings: &Value) -> String {
+pub(crate) fn profile(settings: &Value) -> String {
     let said = format!(
         "{:?}\0{}\0{}",
         super::executable("grok", settings),
@@ -415,6 +415,11 @@ pub async fn refresh(settings: &Value, cwd: &str) -> io::Result<bool> {
             json!({"cwd":cwd,"mcpServers":[]}),
         )
         .await?;
+        if !process.as_ref().is_some_and(Process::current)
+            || !choice(&opened, "model").is_some_and(|model| values(model).any(|entry| entry["value"].is_string()))
+        {
+            return Err(io::Error::other("Grok Build did not return a current model list"));
+        }
         Ok(remember(settings, &opened, true))
     })
     .await
@@ -701,6 +706,11 @@ pub async fn logout(settings: &Value) -> Result<(), String> {
     .map_err(|_| "Grok Build did not sign out in time".to_owned())?
     .map_err(|error| error.to_string())?;
     if out.status.success() {
+        with_models(|models| {
+            if models.remove(&profile(settings)).is_some() {
+                keep(models);
+            }
+        });
         return Ok(());
     }
     let text = format!(

@@ -45,20 +45,26 @@ interface LocalState {
 }
 
 export const useLocal = create<LocalState>(() => ({ models: {}, codexCatalog: null }))
+let modelRead = 0
 
 /** Reads the agents' own model lists again (a provider switcher may have rewritten them). */
 export function loadLocalModels(): void {
+  const read = ++modelRead
   const api = window.aries?.composer
-  if (!api) return
+  if (!api || !onThisMac()) return
   for (const provider of ['claude', 'codex']) {
     api
       .localModels(provider)
-      .then((list) => useLocal.setState((s) => ({ models: { ...s.models, [provider]: list } })))
+      .then((list) => {
+        if (read === modelRead) useLocal.setState((state) => ({ models: { ...state.models, [provider]: list } }))
+      })
       .catch(() => {})
   }
   api
     .codexCatalogClient()
-    .then((v) => useLocal.setState({ codexCatalog: v }))
+    .then((version) => {
+      if (read === modelRead) useLocal.setState({ codexCatalog: version })
+    })
     .catch(() => {})
 }
 

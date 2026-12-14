@@ -19,6 +19,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod watch;
+pub(crate) use watch::Revision;
+
 fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
@@ -243,6 +246,16 @@ fn codex_catalog(config: &str, home_dir: &Path) -> PathBuf {
     }
 }
 
+fn claude_catalogs(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir.join("cache").join("model-catalog"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with("-cc.json"))
+        .map(|entry| entry.path())
+}
+
 fn read(path: PathBuf) -> Value {
     fs::read(path)
         .ok()
@@ -340,13 +353,8 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
     }
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
     // The catalog fetched last, of those kept.
-    let catalog = fs::read_dir(dir.join("cache").join("model-catalog"))
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().ends_with("-cc.json"))
-        .map(|entry| read(entry.path()))
+    let catalog = claude_catalogs(&dir)
+        .map(read)
         .max_by_key(|catalog| catalog["fetchedAt"].as_u64().unwrap_or(0))
         .unwrap_or(Value::Null);
     claude(&catalog, &read(dir.join("settings.json")))

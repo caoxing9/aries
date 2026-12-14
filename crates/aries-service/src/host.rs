@@ -146,6 +146,7 @@ pub struct Host {
     pub home: PathBuf,
     pub state: State,
     pub events: broadcast::Sender<Value>,
+    pub(crate) models: crate::models::watch::Watch,
     /// Each agent's live provider session, once it has had something to do.
     sessions: HashMap<String, LiveSession>,
     /// Monotonically increasing counter assigned to each newly spawned session.
@@ -252,6 +253,15 @@ pub fn watch_checkouts(shared: &Shared) {
 }
 
 impl Host {
+    pub(crate) fn cli_changed(&mut self, provider: &str) {
+        self.commands.retain(|(name, _), _| name != provider);
+        for id in self.sessions.keys() {
+            if self.state.agents.get(id).is_some_and(|agent| agent["provider"] == provider) {
+                self.behind.insert(id.clone());
+            }
+        }
+    }
+
     /// A session has its provider's settings and the user's variables as
     /// they were when it started; those with nothing underway start again
     /// (going on with their conversation) with these at their next turn.
@@ -468,6 +478,7 @@ impl Host {
         }
         let home_for_push = home.clone();
         let mut host = Self {
+            models: crate::models::watch::Watch::new(&home),
             home,
             state,
             events: broadcast::channel(4096).0,
@@ -1543,6 +1554,7 @@ impl Host {
                 }
                 record["currentModeId"] = json!(mode);
             }
+            Event::Model(_) | Event::Thinking(_) if self.behind.contains(agent) => return,
             Event::Model(model) => {
                 if record["model"].as_str() == Some(model.as_str()) {
                     return;
@@ -1820,6 +1832,9 @@ fn session(
     // in the background, which goes with it.
     if host.behind.contains(agent_id)
         && host.state.agents.get(agent_id).is_some_and(|agent| agent["status"] != "running")
+        && !host.state.subagents.get(agent_id).is_some_and(|agents| {
+            agents.iter().any(|agent| agent["status"] == "running")
+        })
         && host
             .background
             .get(agent_id)
@@ -1998,9 +2013,11 @@ fn session(
         &Value::Null
     };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
+    let outdated = host.models.track(provider, family, &start.settings);
     let (commands, task) = provider::start(
         start,
         references,
+        outdated,
         provider::compaction::track(
             usage,
             Box::new(move |event| handle_event(&shared, &agent, generation, event)),
@@ -2311,7 +2328,9 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     // stands, else what it could say (Codex's own commands without its
     // skills), else none.
     let before_models = (family == "antigravity").then(|| provider::antigravity::models(&settings));
-    match provider::commands(family, &settings, &place.1).await {
+    let outdated = shared.borrow_mut().models.track(&place.0, family, &settings);
+    match provider::commands(family, &settings, &place.1, &outdated).await {
+        _ if outdated.get() => Ok(reply(&kept.unwrap_or_else(|| json!([])))),
         Ok((list, true)) if list.is_array() => {
             shared
                 .borrow_mut()
@@ -2439,18 +2458,23 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 )
             });
             let shared_done = shared.clone();
+            let signed_in = name.to_owned();
             tokio::task::spawn_local(async move {
                 let ended = tokio::select! {
                     ended = signing => ended,
                     _ = canceled => Err("Canceled".to_owned()),
                     _ = tokio::time::sleep(LOGIN_WAIT) => Err("The sign-in took too long".to_owned()),
                 };
-                if ended.is_ok()
-                    && let Ok(config) = crate::config::read(&shared_done.borrow().home)
-                {
-                    shared_done
-                        .borrow()
-                        .publish("providers_snapshot_update", provider::snapshot(&config));
+                if ended.is_ok() {
+                    let mut host = shared_done.borrow_mut();
+                    if let Ok(config) = crate::config::read(&host.home) {
+                        if matches!(family, Some("antigravity" | "grok")) {
+                            crate::models::watch::signed_in(
+                                &shared_done, &mut host, &signed_in, &config["providers"][&signed_in],
+                            );
+                        }
+                        host.publish("providers_snapshot_update", provider::snapshot(&config));
+                    }
                 }
                 let _ = done.send(Some(ended));
             });
@@ -2511,6 +2535,8 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             cancel_login(name);
             {
                 let mut host = shared.borrow_mut();
+                let home = host.home.clone();
+                host.models.begin_logout(&home, name)?;
                 let owned: HashSet<String> = host
                     .state
                     .agents
@@ -2521,11 +2547,13 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 host.sessions.retain(|agent, _| !owned.contains(agent));
             }
             tokio::task::yield_now().await;
-            match family {
-                Some("antigravity") => provider::antigravity::logout(&settings).await?,
-                Some("grok") => provider::grok::logout(&settings).await?,
-                _ => return Err(format!("{name} does not sign out from here")),
-            }
+            let result = match family {
+                Some("antigravity") => provider::antigravity::logout(&settings).await,
+                Some("grok") => provider::grok::logout(&settings).await,
+                _ => Err(format!("{name} does not sign out from here")),
+            };
+            shared.borrow_mut().models.finish_logout(name);
+            result?;
             if let Ok(config) = crate::config::read(&shared.borrow().home) {
                 shared
                     .borrow()
@@ -2542,10 +2570,10 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             let family =
                 family.ok_or_else(|| format!("{name} is not a provider this host runs"))?;
             let program = provider::install::run(family).await?;
-            if let Ok(config) = crate::config::read(&shared.borrow().home) {
-                shared
-                    .borrow()
-                    .publish("providers_snapshot_update", provider::snapshot(&config));
+            let mut host = shared.borrow_mut();
+            if let Ok(config) = crate::config::read(&host.home) {
+                crate::models::watch::check(shared, &mut host, &config);
+                host.publish("providers_snapshot_update", provider::snapshot(&config));
             }
             Ok(reply(
                 json!({"provider":name,"path":program.display().to_string()}),
@@ -2565,55 +2593,28 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
             if let Some(name) = single {
                 let (settings, family) = provider_of(name)?;
-                match family {
-                    Some("antigravity") => {
-                        provider::antigravity::refresh_models(&settings).await?;
-                    }
-                    Some("grok") => {
-                        provider::grok::refresh(&settings, &cwd).await.map_err(|e| e.to_string())?;
-                    }
-                    _ => {}
+                if let Some(family @ ("antigravity" | "grok")) = family {
+                    crate::models::watch::refresh(shared, name, family, settings).await?;
                 }
             } else {
                 let config = crate::config::read(&shared.borrow().home)
                     .map_err(|error| error.to_string())?;
-                let mut names = std::collections::BTreeSet::from(["antigravity".to_owned(), "grok".to_owned()]);
-                if let Some(map) = config["providers"].as_object() {
-                    names.extend(map.keys().cloned());
-                }
                 let mut tasks = Vec::new();
-                for name in names {
-                    let settings = config["providers"][&name].clone();
-                    if settings["enabled"] == false {
+                for name in provider::names(&config) {
+                    let settings = &config["providers"][name];
+                    let Some(family @ ("antigravity" | "grok")) = provider::family(name, settings) else {
+                        continue;
+                    };
+                    if settings["enabled"] == false || provider::executable(family, settings).is_none()
+                        || (family == "antigravity" && !provider::local_signed_in(family, settings))
+                    {
                         continue;
                     }
-                    match provider::family(&name, &settings) {
-                        Some("grok") if provider::executable("grok", &settings).is_some() => {
-                            let cwd = cwd.clone();
-                            tasks.push(tokio::task::spawn_local(async move {
-                                let _ = provider::grok::refresh(&settings, &cwd).await;
-                            }));
-                            continue;
-                        }
-                        Some("antigravity") => {}
-                        _ => continue,
-                    }
-                    if provider::executable("antigravity", &settings).is_none() {
-                        continue;
-                    }
-                    if provider::antigravity::auth_status(&settings)["loggedIn"] != true {
-                        continue;
-                    }
-                    tasks.push(tokio::task::spawn_local(async move {
-                        let _ = provider::antigravity::refresh_models(&settings).await;
-                    }));
+                    tasks.push(crate::models::watch::refresh(shared, name, family, settings.clone()));
                 }
-                for task in tasks {
-                    let _ = task.await;
-                }
+                futures_util::future::join_all(tasks).await;
             }
             let config =
                 crate::config::read(&shared.borrow().home).map_err(|error| error.to_string())?;
@@ -3231,7 +3232,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             json!({"agent":enrich_agent(&host.home, &host.state, agent)})
         }
         "get_providers_snapshot_request" => {
-            provider::snapshot(&crate::config::read(&host.home).map_err(|error| error.to_string())?)
+            let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
+            crate::models::watch::check(shared, &mut host, &config);
+            provider::snapshot(&config)
         }
         "get_daemon_config_request" => {
             json!({"config":crate::config::read(&host.home).map_err(|error|error.to_string())?})
@@ -3255,6 +3258,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
             }
             host.restart_idle_sessions();
+            if request["config"].get("providers").is_some() || request["config"].get("removeProviders").is_some() {
+                crate::models::watch::check(shared, &mut host, &config);
+            }
             host.publish("providers_snapshot_update", provider::snapshot(&config));
             if request["config"].get("archivedWorktreeCleanup").is_some()
                 || request["config"]
@@ -3536,6 +3542,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             // Told to the agent's session if it has one; one started
             // later starts with what its record says.
             let tell = |command: Command| {
+                if host.behind.contains(agent_id)
+                    && matches!(command, Command::Model(_) | Command::Thinking(_))
+                {
+                    return;
+                }
                 if let Some(session) = host.sessions.get(agent_id) {
                     let _ = session.commands.send(command);
                 }
