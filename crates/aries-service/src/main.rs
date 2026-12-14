@@ -716,6 +716,8 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     // looks at what is marked.
     let mut checkouts = interval(Duration::from_secs(2));
     checkouts.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut models = interval(Duration::from_secs(10));
+    models.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Recover any worker deliveries persisted across a restart and periodically
     // retry failed inbox flushes / keep warm waiting parent sessions alive.
     orchestration::reconcile_inboxes(&host);
@@ -729,6 +731,7 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
         tokio::select! {
             _ = schedules.tick() => schedule::due(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
+            _ = models.tick() => models::watch::poll(&host),
             _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
             _ = worktree_gc_tick.tick() => worktree_gc::spawn_periodic_sweep(&host),
             _ = pushes.tick() => {

@@ -582,6 +582,7 @@ pub type Emit = Box<dyn FnMut(Event)>;
 pub fn start(
     mut start: Start,
     references: crate::vars::References,
+    outdated: crate::models::watch::Outdated,
     emit: Emit,
 ) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
     let (commands, inbox) = mpsc::unbounded_channel();
@@ -601,9 +602,9 @@ pub fn start(
         if start.family == "codex" {
             codex::run(start, inbox, emit).await
         } else if matches!(start.family, "gemini" | "grok") {
-            acp::run(start, inbox, emit).await
+            acp::run(start, inbox, emit, outdated).await
         } else if start.family == "antigravity" {
-            antigravity::run(start, inbox, emit).await
+            antigravity::run(start, inbox, emit, outdated).await
         } else {
             claude::run(start, inbox, emit).await
         }
@@ -615,11 +616,16 @@ pub fn start(
 /// when `/` is typed, and whether that is all of them: Codex's without
 /// its skills (it did not list them) are not, and are asked for again
 /// rather than kept.
-pub async fn commands(family: &str, settings: &Value, cwd: &str) -> io::Result<(Value, bool)> {
+pub async fn commands(
+    family: &str,
+    settings: &Value,
+    cwd: &str,
+    outdated: &crate::models::watch::Outdated,
+) -> io::Result<(Value, bool)> {
     match family {
         "claude" => claude::commands(settings, cwd).await.map(|list| (list, true)),
         "codex" => codex::commands(settings, cwd).await,
-        "antigravity" => antigravity::commands(settings, cwd)
+        "antigravity" => antigravity::commands(settings, cwd, outdated)
             .await
             .map(|list| (list, true)),
         _ => Ok((json!([]), true)),
@@ -1141,13 +1147,17 @@ pub(crate) fn local_signed_in(family: &str, settings: &Value) -> bool {
     }
 }
 
-pub fn snapshot(config: &Value) -> Value {
+pub(crate) fn names(config: &Value) -> std::collections::BTreeSet<&str> {
     let mut providers =
         std::collections::BTreeSet::from(["codex", "claude", "antigravity", "grok"]);
     if let Some(settings) = config["providers"].as_object() {
         providers.extend(settings.keys().map(String::as_str));
     }
-    let entries: Vec<_> = providers
+    providers
+}
+
+pub fn snapshot(config: &Value) -> Value {
+    let entries: Vec<_> = names(config)
         .into_iter()
         .map(|provider| {
             let settings = &config["providers"][provider];
@@ -1224,6 +1234,7 @@ pub fn snapshot(config: &Value) -> Value {
 /// A CLI running with its input and output held, and the last of what
 /// it wrote to its error stream (why it stopped, when it stops).
 struct Process {
+    program: crate::models::Revision,
     child: Child,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
@@ -1231,6 +1242,10 @@ struct Process {
 }
 
 impl Process {
+    fn current(&self) -> bool {
+        self.program.current()
+    }
+
     /// Starts `family`'s CLI in `cwd` as its provider's settings say:
     /// their command, then `args`, with `env` and then their own `env`
     /// over the service's.
@@ -1259,7 +1274,8 @@ impl Process {
         }
         let program = executable(family, settings)
             .ok_or_else(|| io::Error::other(format!("{family} is not installed on this host")))?;
-        let mut command = tokio::process::Command::new(program);
+        let mut command = tokio::process::Command::new(&program);
+        let program = crate::models::Revision::read(program);
         if let Some(extra) = settings["command"].as_array() {
             command.args(extra.iter().skip(1).filter_map(Value::as_str));
         }
@@ -1297,6 +1313,7 @@ impl Process {
             });
         }
         Ok(Self {
+            program,
             input: child
                 .stdin
                 .take()

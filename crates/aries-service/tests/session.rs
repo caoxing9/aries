@@ -4238,6 +4238,278 @@ while IFS= read -r line; do
 done
 "#;
 
+#[tokio::test]
+async fn antigravity_uses_the_selected_models_levels_before_prompting() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    let profile = home.join("profile");
+    let data = profile.join("antigravity-acp");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("antigravity-oauth-token"), "{}").unwrap();
+    let polluted = ["claude-opus-5-5", "gemini-4-neon"].map(|model| json!({
+        "id":model,"isDefault":model == "claude-opus-5-5",
+        "thinkingOptions":[{"id":"low"},{"id":"medium"},{"id":"high"}],
+        "defaultThinkingOptionId":"high"
+    }));
+    fs::write(data.join("aries-models.json"), serde_json::to_vec(&polluted).unwrap()).unwrap();
+    fs::write(
+        home.join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":profile}}}}).to_string(),
+    ).unwrap();
+    install(home, "agy", r#"#!/bin/sh
+model=claude-opus-5-5
+level=high
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$1"; }
+options() {
+    extra=''
+    if [ "$model" = gemini-4-neon ]; then extra=',{"value":"xhigh","name":"Extra"}'; fi
+    config='[{"id":"model","currentValue":"'"$model"'","options":[{"value":"claude-opus-5-5"},{"value":"gemini-4-neon"}]},{"id":"thought_level","currentValue":"'"$level"'","options":[{"value":"low"},{"value":"medium"},{"value":"high"}'"$extra"']}]'
+    if [ "$1" = switch ] && [ -f "$GEMINI_HOME/defer" ]; then
+        reply '{}'
+    else
+        reply '{"sessionId":"agy-1","configOptions":'"$config"'}'
+    fi
+    if [ -f "$GEMINI_HOME/notify" ] || { [ "$1" = switch ] && [ -f "$GEMINI_HOME/defer" ]; }; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-1","update":{"sessionUpdate":"config_option_update","configOptions":%s}}}\n' "$config"
+    fi
+}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) reply '{"protocolVersion":1,"agentInfo":{"version":"1.5.30"}}' ;;
+        *'"method":"authenticate"'*) reply '{}' ;;
+        *'"method":"session/new"'*) options ;;
+        *'"configId":"model"'*)
+            model=$(printf '%s' "$line" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+            if [ "$model" = gemini-4-neon ] && [ -f "$GEMINI_HOME/fail" ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"temporarily unavailable"}}\n' "$id"
+                continue
+            fi
+            level=high
+            options switch ;;
+        *'"configId":"thought_level"'*)
+            level=$(printf '%s' "$line" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+            options ;;
+        *'"method":"session/prompt"'*)
+            printf '%s %s\n' "$model" "$level" >> "$GEMINI_HOME/turns"
+            reply '{"stopReason":"end_turn"}' ;;
+        *) reply '{}' ;;
+    esac
+done
+"#);
+    service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
+    let mut socket = service.connect(true).await;
+    ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    let refreshed = loop {
+        let frame = read(&mut socket).await;
+        if frame["message"]["type"] == "providers_snapshot_update" {
+            break frame["message"]["payload"].clone();
+        }
+    };
+    let entry = refreshed["entries"].as_array().unwrap().iter()
+        .find(|entry| entry["provider"] == "antigravity").unwrap();
+    assert_eq!(entry["models"][0]["isDefault"], true);
+    assert_eq!(entry["models"][0]["thinkingOptions"].as_array().unwrap().len(), 3);
+    assert_eq!(entry["models"][1]["thinkingOptions"][3]["label"], "Extra");
+    assert!(!profile.join("turns").exists());
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":home},
+        "agent":{"config":{"provider":"antigravity","model":"gemini-4-neon","thinkingOptionId":"xhigh"},
+            "initialPrompt":"go"}})).await;
+    let agent = &created["payload"]["agent"]["id"];
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    finished(&mut socket).await;
+    assert_eq!(fs::read_to_string(profile.join("turns")).unwrap(), "gemini-4-neon xhigh\n");
+
+    ask(&mut socket, json!({"type":"set_agent_model_request","agentId":agent,"modelId":"claude-opus-5-5"})).await;
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"again"})).await;
+    finished(&mut socket).await;
+    let fetched = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "high");
+    assert_eq!(fs::read_to_string(profile.join("turns")).unwrap(),
+        "gemini-4-neon xhigh\nclaude-opus-5-5 high\n");
+    fs::write(profile.join("notify"), "").unwrap();
+    ask(&mut socket, json!({"type":"set_agent_thinking_request","agentId":agent,"thinkingOptionId":"low"})).await;
+    ask(&mut socket, json!({"type":"set_agent_model_request","agentId":agent,"modelId":"gemini-4-neon"})).await;
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"last"})).await;
+    finished(&mut socket).await;
+    let fetched = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "low");
+    assert_eq!(fs::read_to_string(profile.join("turns")).unwrap().lines().last(), Some("gemini-4-neon low"));
+    let cached: Value = serde_json::from_slice(&fs::read(data.join("aries-models.json")).unwrap()).unwrap();
+    assert_eq!(cached[0]["thinkingOptions"].as_array().unwrap().len(), 3);
+    assert_eq!(cached[1]["thinkingOptions"][3]["label"], "Extra");
+    assert_eq!(cached[1]["defaultThinkingOptionId"], "high");
+    fs::remove_file(profile.join("notify")).unwrap();
+    fs::write(profile.join("defer"), "").unwrap();
+    ask(&mut socket, json!({"type":"set_agent_model_request","agentId":agent,"modelId":"claude-opus-5-5"})).await;
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"deferred"})).await;
+    finished(&mut socket).await;
+    let turns = fs::read_to_string(profile.join("turns")).unwrap();
+    assert_eq!(turns.lines().last(), Some("claude-opus-5-5 low"));
+
+    let refresh = json!({"type":"refresh_providers_snapshot_request","provider":"antigravity"});
+    fs::write(profile.join("fail"), "").unwrap();
+    let failed = ask(&mut socket, refresh.clone()).await;
+    assert_eq!(failed["type"], "rpc_error", "{failed}");
+    let checked: Value = serde_json::from_slice(&fs::read(home.join("model-clis.json")).unwrap()).unwrap();
+    assert!(checked.get("antigravity").is_none());
+    fs::remove_file(profile.join("fail")).unwrap();
+    fs::write(data.join("aries-models.json"), serde_json::to_vec(&polluted).unwrap()).unwrap();
+    let refreshed = ask(&mut socket, refresh).await;
+    let entry = refreshed["payload"]["entries"].as_array().unwrap().iter()
+        .find(|entry| entry["provider"] == "antigravity").unwrap();
+    assert_eq!(entry["models"][1]["thinkingOptions"][3]["label"], "Extra");
+}
+
+fn agy_with_levels(effort: &str) -> String {
+    let level = if effort == "xhigh" {
+        json!({"id":"thought_level","currentValue":"high","options":[{"value":"xhigh"},{"value":"high"}]})
+    } else {
+        json!({"id":"thought_level","currentValue":effort,"options":[{"value":effort}]})
+    };
+    ACP_ANTIGRAVITY
+        .replace(">> agy-calls", ">> \"$GEMINI_HOME/calls\"")
+        .replace("cat agy-version", "cat \"$GEMINI_HOME/version\"")
+        .replace(r#",{"value":"claude-sonnet","name":"Claude Sonnet"}"#, "")
+        .replace(r#""configOptions":["#, &format!(r#""configOptions":[{level},"#))
+}
+
+#[tokio::test]
+async fn replacing_the_cli_path_during_a_turn_retires_the_old_catalog_writer() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    let profile = home.join("profile");
+    let data = profile.join("antigravity-acp");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("antigravity-oauth-token"), "{}").unwrap();
+    let old = agy_with_levels("high").replace(
+        "note \"exec ",
+        r#"update '{"sessionUpdate":"config_option_update","configOptions":[{"id":"thought_level","currentValue":"low","options":[{"value":"low"}]}]}'
+            note "exec "#,
+    );
+    install(home, "old", &old);
+    install(home, "new", &agy_with_levels("xhigh"));
+    let point_at = |program: &str| {
+        let settings = json!({"command":[home.join(program)],"env":{"GEMINI_HOME":profile}});
+        fs::write(home.join("config.json"), json!({"providers":{"antigravity":settings}}).to_string()).unwrap();
+    };
+    point_at("old");
+    service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":home},
+        "agent":{"config":{"provider":"antigravity","modeId":"acceptEdits","thinkingOptionId":"high"},
+            "initialPrompt":"before"}})).await;
+    let agent = &created["payload"]["agent"]["id"];
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    let permission = until(&mut socket, "permission_requested").await;
+    point_at("new");
+    let refreshed = ask(&mut socket, json!({"type":"refresh_providers_snapshot_request","provider":"antigravity"})).await;
+    assert_eq!(refreshed["type"], "refresh_providers_snapshot_response", "{refreshed}");
+    send(&mut socket, json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
+        "requestId":permission["request"]["id"],"response":{"behavior":"allow","selectedActionId":"allow"}}})).await;
+    finished(&mut socket).await;
+    let cached: Value = serde_json::from_slice(&fs::read(data.join("aries-models.json")).unwrap()).unwrap();
+    assert_eq!(cached[0]["thinkingOptions"][0]["id"], "xhigh");
+    let fetched = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "high");
+}
+
+#[tokio::test]
+async fn upgrading_a_cli_refreshes_the_thinking_levels_of_each_signed_in_profile() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    install(home, "agy", &agy_with_levels("high"));
+    let mut config = json!({"providers":{"grok":{"enabled":false}}});
+    for name in ["antigravity", "work", "disabled", "signed-out"] {
+        let profile = home.join(name);
+        let data = profile.join("antigravity-acp");
+        fs::create_dir_all(&data).unwrap();
+        if name != "signed-out" {
+            fs::write(data.join("antigravity-oauth-token"), "{}").unwrap();
+        }
+        config["providers"][name] = json!({
+            "extends":"antigravity","enabled":name != "disabled","env":{"GEMINI_HOME":profile}
+        });
+    }
+    fs::write(home.join("config.json"), config.to_string()).unwrap();
+    let start = || service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
+    start();
+    let mut socket = service.connect(true).await;
+    fn level(snapshot: &Value, name: &str) -> Value {
+        let provider = snapshot["entries"].as_array().unwrap().iter()
+            .find(|entry| entry["provider"] == name).unwrap();
+        provider["models"][0]["thinkingOptions"][0]["id"].clone()
+    }
+    async fn await_levels(socket: &mut Socket, effort: &str) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let frame = read(socket).await;
+                let message = &frame["message"];
+                if message["type"] == "providers_snapshot_update"
+                    && level(&message["payload"], "work") == effort
+                    && level(&message["payload"], "antigravity") == effort
+                {
+                    return;
+                }
+            }
+        }).await.expect("the upgraded CLI did not publish its new thinking levels");
+    }
+    let get = json!({"type":"get_providers_snapshot_request"});
+    let initial = ask(&mut socket, json!({"type":"refresh_providers_snapshot_request"})).await;
+    assert_eq!(level(&initial["payload"], "work"), "high");
+    ask(&mut socket, get.clone()).await;
+    fs::write(home.join("answered"), "").unwrap();
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":home},
+        "agent":{"config":{"provider":"work","model":"gemini-3-pro","thinkingOptionId":"high"},
+            "initialPrompt":"before"}})).await;
+    let agent = &created["payload"]["agent"]["id"];
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    finished(&mut socket).await;
+    install(home, "agy-next", &agy_with_levels("xhigh"));
+    fs::rename(home.join("agy-next"), home.join("agy")).unwrap();
+    await_levels(&mut socket, "xhigh").await;
+    ask(&mut socket, json!({"type":"set_agent_thinking_request","agentId":agent,"thinkingOptionId":"xhigh"})).await;
+    let selected = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    assert_eq!(selected["payload"]["agent"]["thinkingOptionId"], "xhigh");
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"after"})).await;
+    finished(&mut socket).await;
+    let calls = fs::read_to_string(home.join("work/calls")).unwrap();
+    assert!(calls.contains("resume agy-1\nset thought_level xhigh"), "{calls}");
+    service.cli("stop");
+    install(home, "agy", &agy_with_levels("medium"));
+    start();
+    let mut socket = service.connect(true).await;
+    let saved = ask(&mut socket, get.clone()).await;
+    assert_eq!(level(&saved["payload"], "work"), "xhigh");
+    await_levels(&mut socket, "medium").await;
+    fs::write(home.join("work/version"), "1.5.0").unwrap();
+    install(home, "agy-next", &agy_with_levels("low"));
+    fs::rename(home.join("agy-next"), home.join("agy")).unwrap();
+    let partial = ask(&mut socket, json!({"type":"refresh_providers_snapshot_request"})).await;
+    assert_eq!(level(&partial["payload"], "antigravity"), "low");
+    assert_eq!(level(&partial["payload"], "work"), "medium");
+    fs::remove_file(home.join("work/version")).unwrap();
+    service.cli("stop");
+    start();
+    let mut socket = service.connect(true).await;
+    ask(&mut socket, get).await;
+    await_levels(&mut socket, "low").await;
+    for name in ["antigravity", "work"] {
+        let calls = fs::read_to_string(home.join(name).join("calls")).unwrap();
+        let expected = if name == "work" { 5 } else { 4 };
+        assert_eq!(calls.lines().filter(|line| *line == "new").count(), expected, "{calls}");
+    }
+    for name in ["disabled", "signed-out"] {
+        assert!(!home.join(name).join("calls").exists());
+    }
+}
+
 /// A `codex` app server that only knows its account: signed in once a
 /// sign-in it started has ended (`signed-in` in its folder), as a Plus
 /// subscriber; a sign-in ends a moment after it starts, unless `hold` is

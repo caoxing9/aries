@@ -24,6 +24,7 @@ enum Sent {
 
 struct Acp {
     start: Start,
+    outdated: crate::models::watch::Outdated,
     emit: Emit,
     process: Option<Process>,
     session: Option<String>,
@@ -59,10 +60,16 @@ struct Acp {
     compaction: super::compaction::AcpCommands,
 }
 
-pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
+pub async fn run(
+    start: Start,
+    mut inbox: UnboundedReceiver<Command>,
+    emit: Emit,
+    outdated: crate::models::watch::Outdated,
+) {
     let mut acp = Acp {
         session: start.session.clone(),
         start,
+        outdated,
         emit,
         process: None,
         busy: false,
@@ -964,7 +971,9 @@ impl Acp {
     }
 
     fn publish_grok_models(&mut self) {
-        if grok::remember(&self.start.settings, &self.grok_options, false) {
+        if !self.outdated.get() && self.process.as_ref().is_some_and(Process::current)
+            && grok::remember(&self.start.settings, &self.grok_options, false)
+        {
             (self.emit)(Event::ProviderModels);
         }
     }

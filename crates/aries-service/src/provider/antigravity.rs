@@ -688,6 +688,15 @@ async fn acp_answer(
     id: u64,
     link: &mut Option<String>,
 ) -> io::Result<Result<Value, (i64, String)>> {
+    acp_answer_with_updates(process, id, link, |_| {}).await
+}
+
+async fn acp_answer_with_updates(
+    process: &mut Option<Process>,
+    id: u64,
+    link: &mut Option<String>,
+    mut on_update: impl FnMut(&Value),
+) -> io::Result<Result<Value, (i64, String)>> {
     loop {
         let tick = tokio::time::sleep(Duration::from_millis(250));
         tokio::select! {
@@ -705,6 +714,9 @@ async fn acp_answer(
                     }
                     continue;
                 };
+                if message["method"] == "session/update" && message["id"].is_null() {
+                    on_update(&message["params"]);
+                }
                 if message["id"].as_u64() == Some(id) && message["method"].is_null() {
                     return Ok(match message.get("error") {
                         Some(error) if !error.is_null() => Err((
@@ -759,6 +771,7 @@ async fn verify_and_cache_models(
     home: &Path,
     browser: &Path,
     method: &str,
+    discover_levels: bool,
 ) -> Result<(), String> {
     let run = home.join("runs").join(crate::state::id());
     std::fs::create_dir_all(&run).map_err(|e| e.to_string())?;
@@ -819,28 +832,33 @@ async fn verify_and_cache_models(
         .map_err(|_| "Antigravity timed out while loading models".to_owned())?
         .map_err(|e| e.to_string())?
         .map_err(|_| "Antigravity signed in, but could not open a session or list its models".to_owned())?;
-    if let Some(sid) = opened["sessionId"].as_str().filter(|s| !s.is_empty())
-        && let Some(p) = process.as_mut()
-    {
-        let _ = p
-            .send(&json!({"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":sid}}))
-            .await;
+    let mut models = offered_models(&opened);
+    let mut survey = Ok(());
+    if let Some(session) = opened["sessionId"].as_str().filter(|id| !id.is_empty()) {
+        let mut request = 3;
+        if discover_levels && let Some(choice) = Choice::of(&opened, "model") {
+            survey = probe_levels(&mut process, session, &choice, &mut models, &mut request).await;
+        }
+        if let Some(cli) = process.as_mut() {
+            let _ = cli.send(&json!({"jsonrpc":"2.0","id":request + 1,
+                "method":"session/close","params":{"sessionId":session}})).await;
+        }
     }
-    let models = offered_models(&opened);
-    save_models(home, &models, false);
+    let saved = save_models(home, models, false, process.as_ref());
+    if discover_levels {
+        saved.map_err(|error| error.to_string())?;
+    }
     save_auth_state(home, method, "authenticated");
-    drop(process);
-    Ok(())
+    survey.map_err(|error| error.to_string())
 }
 
 /// Probes a live `agy acp` session to refresh the account's cached model list
-/// (`aries-models.json`) and returns the resulting models.
-pub async fn refresh_models(settings: &Value) -> Result<Vec<Value>, String> {
+/// (`aries-models.json`).
+pub async fn refresh_models(settings: &Value) -> Result<(), String> {
     let home = home(settings).ok_or_else(|| "No folder for Antigravity".to_owned())?;
     let method = method(settings);
     let browser = prepare(&home, settings, method).map_err(|e| e.to_string())?;
-    verify_and_cache_models(settings, &home, &browser, method).await?;
-    Ok(models(settings))
+    verify_and_cache_models(settings, &home, &browser, method, true).await
 }
 
 fn mcp_config_path(settings: &Value) -> Option<PathBuf> {
@@ -1617,7 +1635,7 @@ pub async fn login(
                 });
             }
             drop(login_run);
-            verify_and_cache_models(&settings, &home, &browser, method).await
+            verify_and_cache_models(&settings, &home, &browser, method, false).await
         });
         return Ok((reply, Some(pending), Some(submit_tx), done));
     }
@@ -1754,8 +1772,7 @@ pub async fn login(
             .map_err(|_| {
                 "Antigravity signed in, but could not open a session or list its models".to_owned()
             })?;
-        let models = offered_models(&opened);
-        save_models(&models_home, &models, false);
+        let _ = save_models(&models_home, offered_models(&opened), false, process.as_ref());
         save_auth_state(&models_home, method, "authenticated");
         drop(process);
         Ok(())
@@ -1876,26 +1893,30 @@ impl Choice {
     }
 }
 
-/// Builds the service's model list from a session's model choices and optional
-/// thinking levels.
+fn set_levels(model: &mut Value, level: &Choice) {
+    model["thinkingOptions"] = level
+        .values
+        .iter()
+        .map(|(id, label)| json!({"id":id,"label":label}))
+        .collect();
+    model["defaultThinkingOptionId"] = json!(
+        level.values.iter().find(|(id, _)| id == &level.current).map(|(id, _)| id)
+    );
+}
+
 fn offered_models_from_choices(
     choices: &[(String, String)],
     current: &str,
     level: Option<&Choice>,
 ) -> Vec<Value> {
-    let thinking: Vec<Value> = level
-        .iter()
-        .flat_map(|choice| &choice.values)
-        .map(|(id, label)| json!({"id":id,"label":label}))
-        .collect();
-    let default_level = level
-        .map(|choice| choice.current.as_str())
-        .filter(|current| !current.is_empty());
     choices
         .iter()
         .map(|(id, label)| {
-            json!({"id":id,"label":label,"isDefault":id == current,"isSelectable":true,
-                "thinkingOptions":thinking,"defaultThinkingOptionId":default_level})
+            let mut model = json!({"id":id,"label":label,"isDefault":id == current,"isSelectable":true});
+            if id == current && let Some(level) = level {
+                set_levels(&mut model, level);
+            }
+            model
         })
         .collect()
 }
@@ -1904,7 +1925,7 @@ fn offered_models_from_choices(
 /// option's choices (else `models.availableModels`), the one it is on the
 /// default, with the thinking levels it offers.
 fn offered_models(opened: &Value) -> Vec<Value> {
-    let level = Choice::of(opened, "thought_level");
+    let level = Choice::of(opened, "thought_level").unwrap_or_default();
     let (choices, current) = match Choice::of(opened, "model") {
         Some(choice) => (choice.values, choice.current),
         None => (
@@ -1924,7 +1945,87 @@ fn offered_models(opened: &Value) -> Vec<Value> {
                 .to_owned(),
         ),
     };
-    offered_models_from_choices(&choices, &current, level.as_ref())
+    offered_models_from_choices(&choices, &current, Some(&level))
+}
+
+fn record_probe_options(offered: &mut [Value], options: &Value) {
+    let level = Choice::of(options, "thought_level");
+    if options["sessionUpdate"] == "config_option_update" && level.is_none() {
+        return;
+    }
+    if let Some(choice) = Choice::of(options, "model")
+        && let Some(model) = offered.iter_mut().find(|model| {
+            model["id"] == choice.current && model["isDefault"] != true
+        })
+    {
+        set_levels(model, &level.unwrap_or_default());
+    }
+}
+
+async fn probe_levels(
+    process: &mut Option<Process>,
+    session: &str,
+    choice: &Choice,
+    offered: &mut [Value],
+    request: &mut u64,
+) -> io::Result<()> {
+    if offered.len() < 2 || !offered.iter().any(|model| model["isDefault"] == true) {
+        return Ok(());
+    }
+    let select = |id: u64, model: &str| json!({
+        "jsonrpc":"2.0", "id":id, "method":"session/set_config_option",
+        "params":{"sessionId":session,"configId":choice.id,"value":model}
+    });
+    let record_update = |models: &mut [Value], params: &Value| {
+        if params["sessionId"] == session && params["update"]["sessionUpdate"] == "config_option_update" {
+            record_probe_options(models, &params["update"]);
+        }
+    };
+    let mut incomplete = false;
+    let survey = async {
+        for (model, _) in &choice.values {
+            if model == &choice.current {
+                continue;
+            }
+            *request += 1;
+            let cli = process.as_mut().ok_or_else(|| io::Error::other("Antigravity stopped"))?;
+            cli.send(&select(*request, model)).await?;
+            let mut link = None;
+            let answer = acp_answer_with_updates(process, *request, &mut link, |params| {
+                record_update(offered, params);
+            });
+            match tokio::time::timeout(Duration::from_secs(3), answer).await {
+                Ok(Ok(Ok(result))) => {
+                    if let Some(selected) = Choice::of(&result, "model") {
+                        if selected.current == *model {
+                            record_probe_options(offered, &result);
+                        } else {
+                            incomplete = true;
+                        }
+                    }
+                }
+                Ok(Ok(Err((-32601, _)))) => return Ok(()),
+                Ok(Err(error)) => return Err(error),
+                _ => incomplete = true,
+            }
+        }
+        Ok::<_, io::Error>(())
+    };
+    let result = tokio::time::timeout(Duration::from_secs(15), survey).await;
+    if let Some(cli) = process.as_mut() {
+        *request += 1;
+        cli.send(&select(*request, &choice.current)).await?;
+        let mut link = None;
+        let restored = acp_answer_with_updates(process, *request, &mut link, |params| {
+            record_update(offered, params);
+        });
+        let _ = tokio::time::timeout(Duration::from_secs(2), restored).await;
+    }
+    result??;
+    if incomplete || offered.iter().any(|model| model["thinkingOptions"].is_null()) {
+        return Err(io::Error::other("Antigravity could not confirm all model options"));
+    }
+    Ok(())
 }
 
 /// Caches `offered` in `<home>/antigravity-acp/aries-models.json` when it is
@@ -1935,53 +2036,49 @@ fn offered_models(opened: &Value) -> Vec<Value> {
 /// resumed session), the previously cached default model and each model's
 /// default thinking level are preserved if still offered, so switching model
 /// or effort in one conversation does not rewrite defaults for new ones.
-fn save_models(home: &Path, offered: &[Value], keep_default: bool) -> bool {
-    if offered.is_empty() {
-        return false;
+fn save_models(
+    home: &Path,
+    mut offered: Vec<Value>,
+    keep_default: bool,
+    process: Option<&Process>,
+) -> io::Result<bool> {
+    if offered.is_empty() || process.is_some_and(|process| !process.current()) {
+        return Err(io::Error::other("Antigravity did not return a current model list"));
     }
     let dir = home.join(APP_DATA);
-    if !dir.is_dir() {
-        return false;
-    }
-    let path = dir.join("aries-models.json");
-    let previous_bytes = std::fs::read(&path).ok();
-    let mut next = offered.to_vec();
-    if keep_default
-        && let Some(prev) = previous_bytes
-            .as_deref()
-            .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(bytes).ok())
-    {
-        let default_id = prev
-            .iter()
-            .find(|model| model["isDefault"] == true)
-            .and_then(|model| model["id"].as_str())
-            .filter(|id| next.iter().any(|model| model["id"].as_str() == Some(*id)));
-        for model in &mut next {
-            if let Some(default_id) = default_id {
-                model["isDefault"] = json!(model["id"].as_str() == Some(default_id));
-            }
-            if let Some(known) = prev.iter().find(|known| known["id"] == model["id"])
-                && let Some(prev_level) = known["defaultThinkingOptionId"].as_str()
-                && model["thinkingOptions"]
-                    .as_array()
-                    .is_some_and(|opts| opts.iter().any(|opt| opt["id"].as_str() == Some(prev_level)))
-            {
-                model["defaultThinkingOptionId"] = json!(prev_level);
-            }
+    let previous = std::fs::read(dir.join("aries-models.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+        .unwrap_or_default();
+    let default = previous
+        .iter()
+        .find(|model| keep_default && model["isDefault"] == true)
+        .filter(|known| offered.iter().any(|model| model["id"] == known["id"]));
+    for model in &mut offered {
+        if let Some(default) = default {
+            model["isDefault"] = json!(model["id"] == default["id"]);
+        }
+        let known = previous.iter().find(|known| known["id"] == model["id"]);
+        if model["thinkingOptions"].is_null() {
+            model["thinkingOptions"] = known
+                .map(|known| known["thinkingOptions"].clone())
+                .unwrap_or_else(|| json!([]));
+            model["defaultThinkingOptionId"] = known
+                .map(|known| known["defaultThinkingOptionId"].clone())
+                .unwrap_or_default();
+        } else if keep_default
+            && let Some(level) = known.and_then(|known| known["defaultThinkingOptionId"].as_str())
+            && model["thinkingOptions"].as_array()
+                .is_some_and(|options| options.iter().any(|option| option["id"] == level))
+        {
+            model["defaultThinkingOptionId"] = json!(level);
         }
     }
-    let Ok(bytes) = serde_json::to_vec(&next) else {
-        return false;
-    };
-    if previous_bytes.as_deref() == Some(bytes.as_slice()) {
-        return false;
+    if previous == offered {
+        return Ok(false);
     }
-    let tmp = dir.join(format!(".aries-models-{}.tmp", crate::state::id()));
-    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
-        return true;
-    }
-    let _ = std::fs::remove_file(&tmp);
-    std::fs::write(&path, &bytes).is_ok()
+    crate::state::write(&dir, "aries-models.json", &serde_json::to_vec(&offered)?)?;
+    Ok(true)
 }
 
 /// Aries's own UI commands offered alongside Antigravity's ACP slash commands
@@ -2095,7 +2192,11 @@ async fn acp_command_answer(
 /// `/plan`, `/swarm`, `/compact`, global/workspace skills, plus Aries's own
 /// UI shortcuts), asked of a short-lived ACP session when none has reported
 /// them yet.
-pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
+pub async fn commands(
+    settings: &Value,
+    cwd: &str,
+    outdated: &crate::models::watch::Outdated,
+) -> io::Result<Value> {
     if auth_status(settings)["authStatus"] == "unauthenticated" {
         return Err(io::Error::other(NOT_SIGNED_IN));
     }
@@ -2197,8 +2298,9 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
                 .send(&json!({"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":sid}}))
                 .await;
         }
-        let offered = offered_models(&opened);
-        save_models(&home, &offered, false);
+        if !outdated.get() {
+            let _ = save_models(&home, offered_models(&opened), false, process.as_ref());
+        }
         Ok(found.unwrap_or_else(default_commands))
     };
     let result = tokio::time::timeout(Duration::from_secs(30), asking)
@@ -3204,6 +3306,7 @@ struct TrackedSubagent {
 
 struct Antigravity {
     start: Start,
+    outdated: crate::models::watch::Outdated,
     emit: Emit,
     process: Option<Process>,
     /// The folder each run of the CLI unpacks into, removed after it.
@@ -3212,6 +3315,7 @@ struct Antigravity {
     /// Whether `open()` has finished: unsolicited updates before that are
     /// startup/resume traffic, not detached background wakeups.
     ready: bool,
+    choices_pending: bool,
     busy: bool,
     /// Current turn started from a post-settle wakeup with no open `session/prompt`.
     detached: bool,
@@ -3277,14 +3381,21 @@ struct Antigravity {
     compaction: super::compaction::AcpCommands,
 }
 
-pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
+pub async fn run(
+    start: Start,
+    mut inbox: UnboundedReceiver<Command>,
+    emit: Emit,
+    outdated: crate::models::watch::Outdated,
+) {
     let mut agent = Antigravity {
         session: start.session.clone(),
         start,
+        outdated,
         emit,
         process: None,
         run: None,
         ready: false,
+        choices_pending: false,
         busy: false,
         detached: false,
         detached_idle: None,
@@ -4099,6 +4210,9 @@ impl Antigravity {
         self.compaction.reset(&mut self.emit);
         self.process = None;
         self.ready = false;
+        self.choices_pending = false;
+        self.model = None;
+        self.thinking = None;
         self.detached = false;
         self.detached_idle = None;
         self.sent.clear();
@@ -4268,9 +4382,7 @@ impl Antigravity {
                 .await?
             {
                 return Err(io::Error::other(if needs_sign_in(code, &said) {
-                    let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
-                    save_auth_state(&home, method, "unauthenticated");
-                    (self.emit)(Event::ProviderModels);
+                    self.signed_out(&home, method);
                     NOT_SIGNED_IN.to_owned()
                 } else {
                     said
@@ -4402,9 +4514,7 @@ impl Antigravity {
             };
             opened.map_err(|(code, said)| {
                 io::Error::other(if needs_sign_in(code, &said) {
-                    let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
-                    save_auth_state(&home, method, "unauthenticated");
-                    (self.emit)(Event::ProviderModels);
+                    self.signed_out(&home, method);
                     NOT_SIGNED_IN.to_owned()
                 } else {
                     said
@@ -4448,56 +4558,118 @@ impl Antigravity {
             self.agent_mode = mode.current.clone();
         }
         // What the account offers, for a new conversation's choice.
-        let models = offered_models(&opened);
-        let models_changed = save_models(&home, &models, resumed_existing);
-        save_auth_state(&home, method, "authenticated");
-        if models_changed {
-            (self.emit)(Event::ProviderModels);
+        if !self.outdated.get() {
+            let models = offered_models(&opened);
+            let models_changed = save_models(&home, models, resumed_existing, self.process.as_ref());
+            save_auth_state(&home, method, "authenticated");
+            if matches!(models_changed, Ok(true)) {
+                (self.emit)(Event::ProviderModels);
+            }
         }
         self.choose().await?;
         self.ready = true;
         Ok(())
     }
 
-    /// Puts the session on the conversation's model, thinking level and
-    /// mode, each only when it is not on it already.
+    fn signed_out(&mut self, home: &Path, method: &str) {
+        if !self.outdated.get() && self.process.as_ref().is_some_and(Process::current) {
+            let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
+            save_auth_state(home, method, "unauthenticated");
+            (self.emit)(Event::ProviderModels);
+        }
+    }
+
+    fn apply_choices(&mut self, model: Option<Choice>, thinking: Option<Choice>) {
+        if model.is_none() && thinking.is_none() {
+            return;
+        }
+        if let Some(model) = model {
+            if self.model.as_ref().is_none_or(|old| old.current != model.current) {
+                self.thinking = None;
+            }
+            self.model = Some(model);
+        }
+        if !self.outdated.get()
+            && let Some(model) = &self.model
+            && let Some(home) = home(&self.start.settings)
+        {
+            let offered = offered_models_from_choices(&model.values, &model.current, thinking.as_ref());
+            if matches!(save_models(&home, offered, true, self.process.as_ref()), Ok(true)) {
+                (self.emit)(Event::ProviderModels);
+            }
+        }
+        if thinking.is_some() {
+            self.thinking = thinking;
+        }
+    }
+
+    fn report_choices(&mut self, model: bool, thinking: bool) {
+        for (choice, field, event) in [
+            (self.model.as_ref().filter(|_| model), &mut self.start.model, Event::Model as fn(String) -> Event),
+            (self.thinking.as_ref().filter(|_| thinking), &mut self.start.thinking, Event::Thinking),
+        ] {
+            if let Some(choice) = choice
+                && !choice.current.is_empty()
+                && field.as_deref() != Some(&choice.current)
+            {
+                *field = Some(choice.current.clone());
+                (self.emit)(event(choice.current.clone()));
+            }
+        }
+    }
+
+    async fn wait_for_levels(&mut self) -> io::Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        while self.thinking.is_none() {
+            let Ok(line) = tokio::time::timeout_at(deadline, super::line(&mut self.process)).await else {
+                break;
+            };
+            let line = line.ok_or_else(|| io::Error::other("Antigravity stopped while switching models"))?;
+            self.read(&line).await?;
+        }
+        Ok(())
+    }
+
     async fn choose(&mut self) -> io::Result<()> {
-        let session = self.session.clone();
-        let wanted = [
-            (self.model.clone(), self.start.model.clone()),
-            (self.thinking.clone(), self.start.thinking.clone()),
-        ];
-        for (choice, value) in wanted {
-            let (Some(mut choice), Some(value)) = (choice, value.filter(|value| !value.is_empty()))
-            else {
+        for (kind, wanted) in [
+            ("model", self.start.model.clone()),
+            ("thought_level", self.start.thinking.clone()),
+        ] {
+            let choice = if kind == "model" { &self.model } else { &self.thinking };
+            let (Some(choice), Some(value)) = (choice, wanted.filter(|value| !value.is_empty())) else {
                 continue;
             };
             if choice.current == value || !choice.values.iter().any(|(id, _)| *id == value) {
                 continue;
             }
+            let mut selected = choice.clone();
+            selected.current = value;
+            self.choices_pending = true;
             let set = self
                 .call(
                     "session/set_config_option",
-                    json!({"sessionId":session,"configId":choice.id,"value":value}),
+                    json!({"sessionId":self.session,"configId":selected.id,"value":selected.current}),
                 )
                 .await?;
             match set {
-                Ok(_) => {
-                    choice.current = value;
-                    if self
-                        .model
-                        .as_ref()
-                        .is_some_and(|model| model.id == choice.id)
-                    {
-                        self.model = Some(choice);
+                Ok(result) => {
+                    let model = Choice::of(&result, "model");
+                    let thinking = Choice::of(&result, "thought_level");
+                    if kind == "model" {
+                        self.apply_choices(model.or(Some(selected)), thinking);
+                        if self.start.thinking.is_some() && self.thinking.is_none() {
+                            self.wait_for_levels().await?;
+                        }
                     } else {
-                        self.thinking = Some(choice);
+                        self.apply_choices(model, thinking.or(Some(selected)));
                     }
                 }
                 Err((_, said)) => self.item(json!({"type":"notification",
                     "message":format!("Antigravity kept its choice: {said}")})),
             }
         }
+        self.choices_pending = false;
+        self.report_choices(true, true);
         self.set_mode().await
     }
 
@@ -4778,6 +4950,7 @@ impl Antigravity {
             }
             Command::Model(model) => {
                 self.start.model = model;
+                self.choices_pending = true;
                 if self.process.is_some() && !self.busy {
                     self.choose().await?;
                 }
@@ -4785,6 +4958,7 @@ impl Antigravity {
             }
             Command::Thinking(thinking) => {
                 self.start.thinking = thinking;
+                self.choices_pending = true;
                 if self.process.is_some() && !self.busy {
                     self.choose().await?;
                 }
@@ -5290,29 +5464,13 @@ impl Antigravity {
                 }
             }
             Some("config_option_update") => {
-                let mut models_updated = false;
-                if let Some(model) = Choice::of(update, "model") {
-                    let current = model.current.clone();
-                    self.model = Some(model);
-                    models_updated = true;
-                    if self.ready
-                        && !current.is_empty()
-                        && self.start.model.as_deref() != Some(current.as_str())
-                    {
-                        self.start.model = Some(current.clone());
-                        (self.emit)(Event::Model(current));
-                    }
-                }
-                if let Some(thinking) = Choice::of(update, "thought_level") {
-                    let current = thinking.current.clone();
-                    self.thinking = Some(thinking);
-                    models_updated = true;
-                    if self.ready
-                        && !current.is_empty()
-                        && self.start.thinking.as_deref() != Some(current.as_str())
-                    {
-                        self.start.thinking = Some(current.clone());
-                        (self.emit)(Event::Thinking(current));
+                let model = Choice::of(update, "model");
+                let thinking = Choice::of(update, "thought_level");
+                if model.is_some() || thinking.is_some() {
+                    let changed = (model.is_some(), thinking.is_some());
+                    self.apply_choices(model, thinking);
+                    if self.ready && !self.choices_pending {
+                        self.report_choices(changed.0, changed.1);
                     }
                 }
                 if let Some(mode) = Choice::of(update, "mode") {
@@ -5327,24 +5485,6 @@ impl Antigravity {
                     {
                         self.start.sync_mode(&next);
                         (self.emit)(Event::Mode(next));
-                    }
-                }
-                if models_updated {
-                    let offered = self
-                        .model
-                        .as_ref()
-                        .map(|model| {
-                            offered_models_from_choices(
-                                &model.values,
-                                &model.current,
-                                self.thinking.as_ref(),
-                            )
-                        })
-                        .unwrap_or_else(|| offered_models(update));
-                    if let Some(home) = home(&self.start.settings)
-                        && save_models(&home, &offered, true)
-                    {
-                        (self.emit)(Event::ProviderModels);
                     }
                 }
             }
@@ -5673,7 +5813,8 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0]["isDefault"], true);
         assert_eq!(models[1]["label"], "Claude Sonnet");
-        assert_eq!(models[1]["thinkingOptions"][1]["id"], "high");
+        assert_eq!(models[0]["thinkingOptions"][1]["id"], "high");
+        assert!(models[1]["thinkingOptions"].is_null());
         assert_eq!(models[0]["defaultThinkingOptionId"], "high");
         let listed = json!({"models":{"currentModelId":"m2","availableModels":[{"modelId":"m1","name":"One"},{"modelId":"m2"}]}});
         let models = offered_models(&listed);
@@ -5691,6 +5832,7 @@ mod tests {
             crate::state::id()
         ));
         Antigravity {
+            outdated: Default::default(),
             start: Start {
                 family: "antigravity",
                 cwd: "/w".into(),
@@ -5716,6 +5858,7 @@ mod tests {
             run: None,
             session: Some("s1".into()),
             ready: true,
+            choices_pending: false,
             busy: true,
             detached: false,
             detached_idle: None,
@@ -6468,6 +6611,88 @@ mod tests {
         assert_eq!(*titles.borrow(), vec!["Fix OAuth flow"]);
     }
 
+    #[tokio::test]
+    async fn updates_while_busy_keep_the_choices_queued_for_the_next_turn() {
+        let mut agent = test_agent(Box::new(|event| {
+            assert!(!matches!(event, Event::Thinking(_) | Event::Model(_)));
+        }));
+        let model = json!({"id":"model","currentValue":"first","options":[{"value":"first"},{"value":"next"}]});
+        let thinking = json!({"id":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"high"}]});
+        let config = json!({"configOptions":[model,thinking]});
+        agent.model = Choice::of(&config, "model");
+        agent.thinking = Choice::of(&config, "thought_level");
+        agent.start.model = Some("first".into());
+        agent.command(Command::Thinking(Some("low".into()))).await.unwrap();
+        agent.update(&json!({"sessionUpdate":"config_option_update","configOptions":[model]}));
+        assert_eq!(agent.start.thinking.as_deref(), Some("low"));
+        agent.command(Command::Model(Some("next".into()))).await.unwrap();
+        agent.update(&json!({"sessionUpdate":"config_option_update","configOptions":[model,thinking]}));
+        assert_eq!(agent.start.thinking.as_deref(), Some("low"));
+        assert_eq!(agent.start.model.as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn a_complete_catalog_clears_removed_levels_but_a_partial_update_keeps_them() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(APP_DATA)).unwrap();
+        let settings = json!({"env":{"GEMINI_HOME":dir.path()}});
+        let mut options = json!({"configOptions":[
+            {"id":"model","currentValue":"one","options":[{"value":"one"},{"value":"two"}]},
+            {"id":"thought_level","currentValue":"high","options":[{"value":"high"}]}
+        ]});
+        let mut previous = offered_models(&options);
+        options["configOptions"][0]["currentValue"] = json!("two");
+        record_probe_options(&mut previous, &options);
+        assert!(save_models(dir.path(), previous, false, None).unwrap());
+        options["configOptions"].as_array_mut().unwrap().pop();
+        let mut next = offered_models(&options);
+        options["configOptions"][0]["currentValue"] = json!("one");
+        options["sessionUpdate"] = json!("config_option_update");
+        record_probe_options(&mut next, &options);
+        assert!(save_models(dir.path(), next.clone(), false, None).unwrap());
+        let cached = models(&settings);
+        assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
+        assert_eq!(cached[1]["thinkingOptions"], json!([]));
+        options.as_object_mut().unwrap().remove("sessionUpdate");
+        record_probe_options(&mut next, &options);
+        assert!(save_models(dir.path(), next, false, None).unwrap());
+        let cached = models(&settings);
+        assert!(cached.iter().all(|model| model["thinkingOptions"] == json!([])
+            && model["defaultThinkingOptionId"].is_null()));
+    }
+
+    #[test]
+    fn changing_models_does_not_change_the_levels_available_to_other_conversations() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(APP_DATA)).unwrap();
+        let mut agent = test_agent(Box::new(|_| {}));
+        agent.start.settings = json!({"env":{"GEMINI_HOME":dir.path()}});
+        let model = |current: &str| json!({"id":"model","currentValue":current,"options":[
+            {"value":"gemini-4-neon"},{"value":"claude-opus-5-5"}
+        ]});
+        let levels = |values: &[&str]| json!({"id":"thought_level","currentValue":"high",
+            "options":values.iter().map(|value| json!({"value":value})).collect::<Vec<_>>()});
+        let gemini = json!({"sessionUpdate":"config_option_update","configOptions":[
+            model("gemini-4-neon"), levels(&["low","medium","high","xhigh"])
+        ]});
+        let opus = json!({"sessionUpdate":"config_option_update","configOptions":[
+            model("claude-opus-5-5"), levels(&["low","medium","high"])
+        ]});
+        agent.update(&gemini);
+        agent.update(&opus);
+        let cached = models(&agent.start.settings);
+        assert_eq!(cached[0]["thinkingOptions"][3]["id"], "xhigh");
+        assert_eq!(cached[1]["thinkingOptions"].as_array().unwrap().len(), 3);
+        agent.update(&json!({"sessionUpdate":"config_option_update","configOptions":[model("gemini-4-neon")]}));
+        assert!(agent.thinking.is_none());
+        assert_eq!(models(&agent.start.settings), cached);
+        agent.update(&gemini);
+        assert_eq!(models(&agent.start.settings), cached);
+        assert!(!save_models(dir.path(), offered_models(&opus), true, None).unwrap());
+        assert!(!save_models(dir.path(), offered_models(&gemini), false, None).unwrap());
+        assert_eq!(models(&agent.start.settings), cached);
+    }
+
     #[test]
     fn config_option_update_caches_models_preserves_thinking_and_defaults_and_emits_provider_models() {
         use std::cell::RefCell;
@@ -6505,11 +6730,9 @@ mod tests {
         ]});
         agent.model = Choice::of(&initial_opened, "model");
         agent.thinking = Choice::of(&initial_opened, "thought_level");
-        assert!(save_models(dir.path(), &offered_models(&initial_opened), false));
+        assert!(save_models(dir.path(), offered_models(&initial_opened), false, None).unwrap());
 
-        // Switching model and effort inside one live session preserves cached defaults
-        // and avoids redundant `Event::ProviderModels` broadcasts.
-        agent.update(&json!({
+        let switched = json!({
             "sessionUpdate": "config_option_update",
             "configOptions": [
                 {"id":"model","category":"model","currentValue":"claude-sonnet-5-5","options":[
@@ -6521,13 +6744,16 @@ mod tests {
                     {"value":"high","name":"High"}
                 ]}
             ]
-        }));
-        assert_eq!(*provider_model_events.borrow(), 0);
+        });
+        agent.update(&switched);
+        agent.update(&switched);
+        assert_eq!(*provider_model_events.borrow(), 1);
         let cached = models(&agent.start.settings);
         assert_eq!(cached[0]["id"], "gemini-4-neon");
         assert_eq!(cached[0]["isDefault"], true);
         assert_eq!(cached[1]["isDefault"], false);
         assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
+        assert_eq!(cached[1]["defaultThinkingOptionId"], "low");
 
         // A partial `config_option_update` with only `model` (omitting `thought_level`)
         // preserves `self.thinking` options instead of wiping `thinkingOptions` to `[]`,
@@ -6542,12 +6768,13 @@ mod tests {
                 ]}
             ]
         }));
-        assert_eq!(*provider_model_events.borrow(), 1);
+        assert_eq!(*provider_model_events.borrow(), 2);
         let cached = models(&agent.start.settings);
         assert_eq!(cached.len(), 3);
         assert_eq!(cached[0]["isDefault"], true);
         assert_eq!(cached[1]["id"], "gemini-4-carbon");
-        assert_eq!(cached[1]["thinkingOptions"].as_array().unwrap().len(), 2);
+        assert_eq!(cached[1]["thinkingOptions"], json!([]));
+        assert_eq!(cached[2]["thinkingOptions"].as_array().unwrap().len(), 2);
         assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
 
         // A partial `config_option_update` with only `thought_level` refreshes cached
@@ -6562,10 +6789,12 @@ mod tests {
                 ]}
             ]
         }));
-        assert_eq!(*provider_model_events.borrow(), 2);
+        assert_eq!(*provider_model_events.borrow(), 3);
         let cached = models(&agent.start.settings);
-        assert_eq!(cached[0]["thinkingOptions"].as_array().unwrap().len(), 3);
-        assert_eq!(cached[0]["thinkingOptions"][2]["id"], "xhigh");
+        assert_eq!(cached[0]["thinkingOptions"].as_array().unwrap().len(), 2);
+        assert_eq!(cached[1]["thinkingOptions"], json!([]));
+        assert_eq!(cached[2]["thinkingOptions"][2]["id"], "xhigh");
+        assert_eq!(cached[2]["defaultThinkingOptionId"], "low");
         assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
 
         // A `mode`-only update does not touch cached models or emit `Event::ProviderModels`.
@@ -6578,7 +6807,7 @@ mod tests {
                 ]}
             ]
         }));
-        assert_eq!(*provider_model_events.borrow(), 2);
+        assert_eq!(*provider_model_events.borrow(), 3);
     }
 
     #[test]

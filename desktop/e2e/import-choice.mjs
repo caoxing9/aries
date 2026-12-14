@@ -130,6 +130,14 @@ try {
   await page.getByText('Tidy the README.').first().click()
   await page.getByText('Opus 5.5').first().waitFor({ timeout: 30_000 })
   await shot('kept')
+  const model = page.getByRole('button', { name: 'Model', exact: true })
+  await model.getByText('Extra high', { exact: true }).waitFor()
+  catalog.catalog.config.models[0].thinking.effort_options[1].name = 'New effort label'
+  writeFileSync(join(t.home, '.claude/cache/model-catalog/e2e-cc.json'), JSON.stringify(catalog))
+  await model.getByText('New effort label', { exact: true }).waitFor({ timeout: 20_000 })
+  const updated = await t.request('fetch_agent_request', { agentId: kept.id })
+  assert.equal(updated.agent.thinkingOptionId, 'xhigh')
+  console.log('  ok  an open conversation picks up a changed effort label without changing the selected level')
   console.log('import-choice: ok')
 } finally {
   await t.close()
