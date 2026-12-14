@@ -174,8 +174,10 @@ async function viaBridge(
  */
 export async function lanNow(env: HostEnv, addrs: string, key: Uint8Array): Promise<string | null> {
   const list = addrs.split(',').filter(Boolean)
-  const probes = list.map((a) => env.reachable(a, 800).then((ok) => (ok ? a : null)))
-  const named = env.find ? env.find(b64(key), 900).catch(() => null) : Promise.resolve(null)
+  // A healthy LAN answers in tens of milliseconds; the short bounds let a
+  // device away from home give up on the LAN fast and move to peer to peer.
+  const probes = list.map((a) => env.reachable(a, 400).then((ok) => (ok ? a : null)))
+  const named = env.find ? env.find(b64(key), 500).catch(() => null) : Promise.resolve(null)
   return new Promise((resolve) => {
     let left = probes.length + 1
     const one = (found: string | null) => {
@@ -204,8 +206,8 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
     const lan = link.lan
     const p2p = lan && link.p2p && env.p2p && !options.skipP2p ? { id: link.p2p, relay: link.p2pRelay } : null
     // Joining the relay for peer to peer takes a moment: better spent while
-    // the LAN is looked at, when peer to peer is what comes next.
-    if (p2p && !link.relay) env.p2pWarm?.(p2p.relay)
+    // the LAN is looked at, as peer to peer is the path preferred after it.
+    if (p2p) env.p2pWarm?.(p2p.relay)
     if (lan && !options.skipLan) {
       const found = await lanNow(env, lan.addrs, lan.key)
       if (found) {
@@ -216,25 +218,8 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
         }
       }
     }
-    // Away from its LAN: its place at the relay, when one is set (the
-    // relay comes first: it is what the person set up).
-    if (link.relay) {
-      const offer: RelayOffer = link.relay
-      // Aries's own place at the relay (the LAN bridge's key): the device
-      // authenticates to it as on the LAN.
-      const token = lan && b64(lan.key) === b64(offer.daemonKey) ? lan.token : null
-      const relayed = viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
-      // Nothing after it: its error is the one to say, as it always was.
-      if (!p2p) return relayed
-      try {
-        return await relayed
-      } catch (error) {
-        errors.push((error as Error).message)
-      }
-    }
-    // The relay not set, or not reaching it: the bridge peer to peer,
-    // directly when the two punch through, else through the relay for peer
-    // to peer.
+    // Away from its LAN peer to peer is preferred: directly when the two
+    // punch through, else through the relay for peer to peer.
     if (lan && p2p && env.p2p) {
       try {
         const at = await env.p2p(p2p.id, p2p.relay, P2P_MS)
@@ -244,8 +229,17 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
         errors.push((error as Error).message)
       }
     }
+    // The relay last: a fallback for when peer to peer does not come
+    // through. Its place at the relay uses the LAN bridge's key, so the
+    // device authenticates to it as on the LAN.
+    if (link.relay) {
+      const offer: RelayOffer = link.relay
+      const token = lan && b64(lan.key) === b64(offer.daemonKey) ? lan.token : null
+      return await viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
+    }
+    // The relay, when set, returned or threw above; so here there is none.
     throw new Error(
-      link.relay || p2p
+      p2p
         ? (errors.at(-1) ?? 'The computer did not answer')
         : (errors[0] ?? 'The computer is not on this network, and its pairing has no relay'),
     )
