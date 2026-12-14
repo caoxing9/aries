@@ -53,6 +53,8 @@ struct Codex {
     spoke: bool,
     fresh: bool,
     retries: u32,
+    /// The plan's usage limit is reached: when it lifts (Unix seconds).
+    limited: Option<i64>,
     /// The images of the turn underway, kept as files while it runs.
     images: Vec<tempfile::NamedTempFile>,
     /// The skills Codex has where the agent runs, by name: their files.
@@ -94,6 +96,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         spoke: false,
         fresh: false,
         retries: 0,
+        limited: None,
         images: Vec::new(),
         skills: HashMap::new(),
         model: None,
@@ -775,6 +778,7 @@ impl Codex {
             spoke: false,
             fresh: false,
             retries: 0,
+            limited: None,
             images: Vec::new(),
             skills: HashMap::new(),
             model: None,
@@ -1549,6 +1553,16 @@ impl Codex {
         }
     }
 
+    /// Why a turn failed; by the plan's usage limit, until when.
+    fn failure(&self, error: &Value, message: &str) -> Outcome {
+        match self.limited {
+            Some(lifts) if error["codexErrorInfo"] == "usageLimitExceeded" => {
+                Outcome::failed_with(FailureKind::UsageLimit { lifts }, message)
+            }
+            _ => codex_failure(error, message),
+        }
+    }
+
     async fn notified(&mut self, method: &str, params: &Value) -> io::Result<()> {
         if let Some(thread) = params["threadId"].as_str()
             && self.thread.as_deref().is_some_and(|own| own != thread)
@@ -1596,7 +1610,7 @@ impl Codex {
                     Some("interrupted") => self.outcome = Outcome::Canceled,
                     Some("failed") => {
                         if !matches!(self.outcome, Outcome::Failed { .. }) {
-                            self.outcome = codex_failure(
+                            self.outcome = self.failure(
                                 &turn["error"],
                                 turn["error"]["message"]
                                     .as_str()
@@ -1613,7 +1627,7 @@ impl Codex {
                     .as_str()
                     .unwrap_or("Codex reported an error");
                 if params["willRetry"] != true {
-                    self.outcome = codex_failure(&params["error"], said);
+                    self.outcome = self.failure(&params["error"], said);
                 } else {
                     self.retries = self.retries.saturating_add(1);
                     let status = params["error"]["httpStatusCode"].as_u64();
@@ -1728,6 +1742,18 @@ impl Codex {
                 {
                     self.named = true;
                     (self.emit)(Event::Title(name.to_owned()));
+                }
+            }
+            // Where the plan's windows stand, said as it changes and before the
+            // error of one that is used up. A window left out stands as it did.
+            "account/rateLimits/updated" => {
+                let windows = ["primary", "secondary"].map(|id| &params["rateLimits"][id]);
+                if windows.iter().any(|window| window.is_object()) {
+                    self.limited = windows
+                        .iter()
+                        .filter(|window| window["usedPercent"].as_f64().is_some_and(|used| used >= 100.0))
+                        .filter_map(|window| window["resetsAt"].as_i64())
+                        .max();
                 }
             }
             "thread/tokenUsage/updated" => {

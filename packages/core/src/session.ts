@@ -644,6 +644,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
   }
 
+  /** A conversation that waits for its usage limit to lift stays stopped (`Agent.continueAt`). */
+  function cancelContinue(agentId: string): void {
+    client.request('agent.continue.cancel.request', { agentId }).catch(failed('Could not turn it off'))
+  }
+
   function answerPermission(
     agentId: string,
     permissionId: string,
@@ -776,6 +781,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     upsertBoard,
     sendMessage,
     stopAgent,
+    cancelContinue,
     answerPermission,
     setAgentModel,
     setAgentMode,

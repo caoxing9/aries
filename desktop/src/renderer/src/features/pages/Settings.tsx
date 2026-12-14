@@ -245,6 +245,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     keywords: 'steer interrupt queue 发送 回车 排队',
   },
   {
+    id: 'continue-after-limit',
+    tab: 'chat',
+    label: 'Continue after a usage limit',
+    keywords: 'quota rate limit reset resume auto claude codex 用量 限制 额度 重置 自动继续',
+  },
+  {
     id: 'subtasks-display',
     tab: 'chat',
     label: 'Subtasks display',
@@ -768,6 +774,7 @@ function Chat() {
               ]}
             />
           </SRow>
+          <ContinueAfterLimitRow />
           <SRow
             id="subtasks-display"
             title={t('Subtasks display')}
@@ -816,6 +823,34 @@ function Chat() {
         <TextGenerationCard />
       </SSection>
     </>
+  )
+}
+
+/** Of the computer's service, which goes on with the conversation also with no app open (`limits.rs`). */
+function ContinueAfterLimitRow() {
+  const config = usePages((s) => s.config)
+  const on = !config || configAt(config, '/continueAfterLimit') !== false
+  const title = t('Continue after a usage limit')
+  return (
+    <SRow
+      id="continue-after-limit"
+      title={title}
+      hint={t(
+        "A conversation stopped by its plan's usage limit goes on once the limit resets, when that is within a day (Claude and Codex)",
+      )}
+      reset={
+        on ? null : (
+          <SResetButton label={t('Reset to default')} onClick={() => void setConfig('/continueAfterLimit', true)} />
+        )
+      }
+    >
+      <Switch
+        checked={on}
+        disabled={!config}
+        onCheckedChange={(next) => void setConfig('/continueAfterLimit', next)}
+        aria-label={title}
+      />
+    </SRow>
   )
 }
 

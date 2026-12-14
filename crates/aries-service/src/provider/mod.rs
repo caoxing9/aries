@@ -127,6 +127,9 @@ pub enum FailureKind {
     TransientNetwork,
     /// Quota or rate limit (429, quota exhausted, plan limit).
     RateLimited,
+    /// The plan's usage limit, which lifts at `lifts` (Unix seconds): the
+    /// conversation goes on by itself then (`limits`).
+    UsageLimit { lifts: i64 },
     /// Authentication / sign-in required. Never auto-retried.
     Auth,
     /// Non-recoverable request/tool/context/runtime failure. Never auto-retried.
