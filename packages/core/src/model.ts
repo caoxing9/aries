@@ -411,6 +411,26 @@ export interface Permission {
   title: string
   description: string
   actions: PermissionAction[]
+  /**
+   * A question that need not hold the agent up: when (Unix ms) the service
+   * lets it go unanswered and the agent goes on with its own recommendation,
+   * unless someone starts on an answer first (`snoozePermission`).
+   */
+  autoResolveAt?: number
+}
+
+/** How long a question with `autoResolveAt` goes unremarked before its countdown shows (as Codex's own client). */
+export const AUTO_RESOLVE_SHOWN_MS = 60_000
+
+/**
+ * The countdown to show on a question that goes on without an answer:
+ * seconds left, once in the last minute; `undefined` before that or if it waits.
+ */
+export function autoResolveSecondsLeft(p: Permission, now: number): number | undefined {
+  if (p.autoResolveAt === undefined) return undefined
+  const left = p.autoResolveAt - now
+  if (left > AUTO_RESOLVE_SHOWN_MS) return undefined
+  return Math.max(0, Math.ceil(left / 1000))
 }
 
 function summarizeInput(input: Json): string {
@@ -457,6 +477,7 @@ export function permissionOf(v: unknown): Permission | null {
         return aid ? { id: aid, label: str(a, 'label') ?? '', allow: str(a, 'behavior') === 'allow' } : null
       })
       .filter((a): a is PermissionAction => !!a),
+    autoResolveAt: num(v, 'autoResolveAt'),
   }
 }
 

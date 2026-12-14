@@ -1462,8 +1462,15 @@ impl Codex {
         } else {
             json!([])
         };
-        let payload = json!({"id":id,"provider":"codex","name":name,"kind":kind,
+        let mut payload = json!({"id":id,"provider":"codex","name":name,"kind":kind,
             "input":input,"detail":detail,"actions":actions});
+        // Codex says whether its question holds the turn up (in plan
+        // mode it does); one that does not is let go unanswered after a
+        // while, as Codex's own client does. Older Codex leaves it out:
+        // that holds the turn up.
+        if questions.is_some() && params["isBlocking"] == false {
+            payload["autoResolveAt"] = json!(super::auto_resolve_at());
+        }
         if questions.is_none() {
             match super::policy::evaluate_asked(&self.start, &payload, false) {
                 super::policy::Decision::Allow => {

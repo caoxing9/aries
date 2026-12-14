@@ -3,14 +3,14 @@
 // agent/PermissionCard.tsx).
 
 import * as Haptics from '@/lib/haptics'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { diffEntriesOf } from '@aries/core/diff'
-import { type Permission, questionsOf } from '@aries/core/model'
+import { autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { session } from '@/lib/app'
-import { t } from '@/lib/i18n'
+import { t, tf } from '@/lib/i18n'
 
 function answer(
   agentId: string,
@@ -86,6 +86,17 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
   )
 }
 
+/** Seconds left before a question goes on without an answer, in its last minute; ticks each second. */
+function useAutoResolveLeft(permission: Permission): number | undefined {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (permission.autoResolveAt === undefined) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [permission.autoResolveAt])
+  return autoResolveSecondsLeft(permission, now)
+}
+
 function Questions({ agentId, permission }: { agentId: string; permission: Permission }) {
   const questions = questionsOf(permission.input) ?? []
   const [chosen, setChosen] = useState<string[][]>(() =>
@@ -104,8 +115,12 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
     }),
   )
   const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
+  // One the agent can go on without counts down in its last minute; starting on an answer stops that.
+  const left = useAutoResolveLeft(permission)
+  const touch = () => session()?.snoozePermission(agentId, permission.id)
   const pick = (q: number, label: string, multi: boolean) => {
     void Haptics.selectionAsync()
+    touch()
     setChosen((c) =>
       c.map((list, i) =>
         i !== q ? list : multi ? (list.includes(label) ? list.filter((l) => l !== label) : [...list, label]) : [label],
@@ -175,6 +190,7 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
             {(q.options.length === 0 || q.allowOther !== false) && (
               <TextInput
                 value={other[qi]}
+                onFocus={touch}
                 onChangeText={(v) => {
                   setOther((list) => list.map((x, i) => (i === qi ? v : x)))
                   if (!q.multi && v.trim()) setChosen((c) => c.map((list, i) => (i === qi ? [] : list)))
@@ -187,6 +203,11 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
           </View>
         ))}
       </ScrollView>
+      {left !== undefined && (
+        <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+          {tf('Continues without an answer in {}s', left)}
+        </Text>
+      )}
       <View className="flex-row gap-2">
         <Button label={t('Dismiss')} onPress={() => answer(agentId, permission, false)} />
         <Button primary label={t('Submit')} disabled={!answered} onPress={submit} />

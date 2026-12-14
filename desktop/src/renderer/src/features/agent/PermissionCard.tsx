@@ -12,13 +12,13 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
 import { diffEntriesOf } from '@aries/core/diff'
-import { type Permission, questionsOf } from '@aries/core/model'
+import { autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { answerPermission } from '@/store/app'
+import { answerPermission, snoozePermission } from '@/store/app'
 import { Mark } from '../composer/marks'
 import { Markdown } from '../timeline/Markdown'
 
@@ -164,6 +164,17 @@ function Option({
   )
 }
 
+/** Seconds left before a question goes on without an answer, in its last minute; ticks each second. */
+function useAutoResolveLeft(permission: Permission): number | undefined {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (permission.autoResolveAt === undefined) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [permission.autoResolveAt])
+  return autoResolveSecondsLeft(permission, now)
+}
+
 /** A form for an agent's questions: options as choices (one or several), an "Other" answer, and Submit / Dismiss. */
 function Questions({
   agentId,
@@ -193,8 +204,12 @@ function Questions({
   const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
   // Folded away to read the conversation behind it; still waiting, and what's picked so far stays.
   const [collapsed, setCollapsed] = useState(false)
+  // One the agent can go on without counts down in its last minute; starting on an answer stops that.
+  const left = useAutoResolveLeft(permission)
+  const touch = () => snoozePermission(agentId, permission.id)
 
   const pick = (q: number, label: string, multi: boolean) => {
+    touch()
     setChosen((c) =>
       c.map((list, i) =>
         i !== q ? list : multi ? (list.includes(label) ? list.filter((l) => l !== label) : [...list, label]) : [label],
@@ -254,6 +269,7 @@ function Questions({
             {(q.options.length === 0 || q.allowOther !== false) && (
               <input
                 value={other[qi]}
+                onFocus={touch}
                 onChange={(e) => {
                   const val = e.target.value
                   setOther((list) => list.map((v, i) => (i === qi ? val : v)))
@@ -274,6 +290,14 @@ function Questions({
         <Button variant="secondary" className={BIG} onClick={() => answerPermission(agentId, permission.id, false)}>
           {t('Dismiss')}
         </Button>
+        {left !== undefined && (
+          <span
+            className="ml-auto self-center text-[12.5px] text-muted-foreground tabular-nums"
+            data-testid="question-countdown"
+          >
+            {tf('Continues without an answer in {}s', left)}
+          </span>
+        )}
       </div>
     </Card>
   )

@@ -667,6 +667,18 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     if (agent) upsertAgent({ ...agent, pending: agent.pending.filter((p) => p.id !== permissionId) })
   }
 
+  /** Someone started on an answer to a question that would go on without one: it waits for them now. */
+  function snoozePermission(agentId: string, permissionId: string): void {
+    const agent = get().agents[agentId]
+    const pending = agent?.pending.find((p) => p.id === permissionId)
+    if (!agent || pending?.autoResolveAt === undefined) return
+    client.send('agent_permission_snooze', { agentId, requestId: permissionId })
+    upsertAgent({
+      ...agent,
+      pending: agent.pending.map((p) => (p.id === permissionId ? { ...p, autoResolveAt: undefined } : p)),
+    })
+  }
+
   const setAgentModel = (agentId: string, modelId: string) =>
     client.request('set_agent_model_request', { agentId, modelId }).catch(failed('Could not change the model'))
   const setAgentMode = (agentId: string, modeId: string) =>
@@ -783,6 +795,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     stopAgent,
     cancelContinue,
     answerPermission,
+    snoozePermission,
     setAgentModel,
     setAgentMode,
     setAgentThinking,

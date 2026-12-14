@@ -512,6 +512,129 @@ while IFS= read -r line; do
 done
 "#;
 
+/// A `claude` that asks a question each turn and keeps what it was
+/// answered, in `answer-<turn>`.
+const QUESTIONING_CLAUDE: &str = r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+n=0
+while IFS= read -r line; do
+    case "$line" in
+        *'"subtype":"initialize"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}" ;;
+        *'"type":"user"'*)
+            n=$((n + 1))
+            say '{"type":"system","subtype":"session_state_changed","state":"running"}'
+            say "{\"type\":\"control_request\",\"request_id\":\"ask$n\",\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"AskUserQuestion\",\"input\":{\"questions\":[{\"header\":\"Env\",\"question\":\"Which environment?\",\"options\":[{\"label\":\"Staging\",\"description\":\"Safe\"},{\"label\":\"Prod\",\"description\":\"Live\"}],\"multiSelect\":false}]}}}" ;;
+        *'"request_id":"ask'*)
+            printf '%s\n' "$line" > "answer-$n"
+            say '{"type":"result","is_error":false}'
+            say '{"type":"system","subtype":"session_state_changed","state":"idle"}' ;;
+    esac
+done
+"#;
+
+#[tokio::test]
+async fn a_question_no_one_answers_lets_the_agent_go_on() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "claude", QUESTIONING_CLAUDE);
+    service.cli_with_env("start", &[("ARIES_QUESTION_GRACE_MS", "1500")]);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},"agent":{"config":{"provider":"claude"}}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+
+    // Unanswered, it is let go: the agent is told to go on by itself.
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"one"}),
+    )
+    .await;
+    let asked = until(&mut socket, "permission_requested").await;
+    assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
+    finished(&mut socket).await;
+    let told = fs::read_to_string(service.0.path().join("answer-1")).unwrap();
+    assert!(
+        told.contains(r#""behavior":"deny""#) && told.contains("did not answer"),
+        "{told}"
+    );
+
+    // Once someone starts on an answer, it waits for them.
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"two"}),
+    )
+    .await;
+    let asked = until(&mut socket, "permission_requested").await;
+    let id = asked["request"]["id"].clone();
+    // As a client says it, with no answer waited for (`requestId` is the question's).
+    send(
+        &mut socket,
+        json!({"type":"session","message":{"type":"agent_permission_snooze",
+        "agentId":agent,"requestId":id}}),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    assert!(!service.0.path().join("answer-2").exists());
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let pending = &timeline["payload"]["agent"]["pendingPermissions"];
+    assert_eq!(pending[0]["id"], id, "{timeline}");
+    assert!(pending[0]["autoResolveAt"].is_null(), "{timeline}");
+    send(&mut socket, json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
+        "requestId":id,"response":{"behavior":"allow","updatedInput":{"answers":{"Env":"Staging"}}}}})).await;
+    finished(&mut socket).await;
+    let told = fs::read_to_string(service.0.path().join("answer-2")).unwrap();
+    assert!(told.contains(r#""behavior":"allow""#), "{told}");
+}
+
+#[tokio::test]
+async fn codex_s_question_that_need_not_block_goes_on_unanswered() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-123\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"turn-1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"turn-1"}}}'
+            say '{"id":900,"method":"item/tool/requestUserInput","params":{"threadId":"session-123","turnId":"turn-1","itemId":"q1","isBlocking":false,"questions":[{"id":"env","header":"Env","question":"Which environment?","options":[{"label":"Staging","description":"Safe"}]}]}}' ;;
+        *'"id":900'*)
+            printf '%s\n' "$line" > answered
+            say '{"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}' ;;
+    esac
+done
+"#,
+    );
+    service.cli_with_env("start", &[("ARIES_QUESTION_GRACE_MS", "500")]);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},"agent":{"config":{"provider":"codex"}}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"go"}),
+    )
+    .await;
+    let asked = until(&mut socket, "permission_requested").await;
+    assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
+    finished(&mut socket).await;
+    // As Codex's own client does: no answers, and Codex goes on by itself.
+    let told = fs::read_to_string(service.0.path().join("answered")).unwrap();
+    assert!(told.contains(r#""result":{"answers":{}}"#), "{told}");
+}
+
 #[tokio::test]
 async fn an_agent_s_own_agents_commands_and_kept_rules() {
     let service = Service(tempfile::tempdir().unwrap());
