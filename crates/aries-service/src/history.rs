@@ -246,7 +246,7 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
             }
             Some("system") if entry["subtype"] == "compact_boundary" => {
                 if emit {
-                    items.push(json!({"type":"compaction","status":"completed"}));
+                    items.push(crate::provider::compaction::claude_boundary(&entry));
                 } else {
                     items.note_kind("compaction");
                 }
@@ -290,6 +290,7 @@ fn codex_line_kind(line: &str) -> Option<&'static str> {
         "UserMessage" => (!codex_words(&item["content"]).trim().is_empty()).then_some("user_message"),
         "AgentMessage" => (!codex_words(&item["content"]).trim().is_empty()).then_some("assistant_message"),
         "Reasoning" => (!codex_words(&item["summary_text"]).trim().is_empty()).then_some("reasoning"),
+        "ContextCompaction" => Some("compaction"),
         "CommandExecution" | "McpToolCall" => Some("tool_call"),
         _ => None,
     }
@@ -370,6 +371,9 @@ fn codex_items(record: &str, from: usize) -> Vec<Value> {
                 &entry["timestamp"],
             ),
             Some("Reasoning") => items.text("reasoning", &codex_words(&item["summary_text"])),
+            Some("ContextCompaction") => {
+                items.push(json!({"type":"compaction","status":status,"compactionId":item["id"]}));
+            }
             Some("CommandExecution") => {
                 let command = match &item["command"] {
                     Value::Array(parts) => parts
@@ -1294,6 +1298,23 @@ mod tests {
             .map(|item| item["type"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(kinds, ["user_message", "compaction", "assistant_message"]);
+    }
+
+    #[test]
+    fn compaction_history_retains_available_metadata() {
+        let record = json!({"type":"system","subtype":"compact_boundary","compactMetadata":{
+            "trigger":"manual","preTokens":172000,"postTokens":46000
+        }});
+        let items = claude(&record.to_string());
+        assert_eq!(items[0]["trigger"], "manual");
+        assert_eq!(items[0]["beforeTokens"], 172000);
+        assert_eq!(items[0]["afterTokens"], 46000);
+        let record = json!({"type":"event_msg","payload":{"type":"item_completed",
+            "item":{"type":"ContextCompaction","id":"one"}}});
+        let items = codex(&record.to_string());
+        assert_eq!(items[0]["type"], "compaction");
+        assert_eq!(items[0]["compactionId"], "one");
+        assert!(items[0]["trigger"].is_null());
     }
 
     #[test]

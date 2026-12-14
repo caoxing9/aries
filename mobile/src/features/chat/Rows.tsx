@@ -8,7 +8,17 @@ import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ActionSheetIOS, Alert, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import {
+  ActionSheetIOS,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native'
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -51,6 +61,7 @@ import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import {
   chatTime,
+  compactionLabels,
   CONTEXT_MARK,
   elapsed,
   elapsedLive,
@@ -64,7 +75,7 @@ import {
   splitQuotes,
   workingLabel,
 } from '@aries/core/text'
-import { type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
+import { type Compaction, type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
 import { nowDoing, toolVerb } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
@@ -1292,6 +1303,60 @@ function ArtifactCard({ artifact: a, agent }: { artifact: ArtifactItem; agent: A
   )
 }
 
+function CompactionRow({ item }: { item: Compaction }) {
+  const [open, setOpen] = useState(false)
+  const { title, trigger, change, tokens } = compactionLabels(item)
+  const failed = item.status === 'failed'
+  const detail = failed ? item.error : change !== tokens ? tokens : ''
+  return (
+    <View className="my-1 items-center">
+      <View className="flex-row items-center gap-2">
+        <View className="h-px flex-1 bg-border" />
+        <Pressable
+          disabled={!detail}
+          accessibilityRole={detail ? 'button' : 'text'}
+          accessibilityState={detail ? { expanded: open } : undefined}
+          hitSlop={6}
+          onPress={() => setOpen(!open)}
+          className="shrink flex-row flex-wrap items-center justify-center gap-1.5 py-1.5"
+        >
+          {item.status === 'loading' ? (
+            <ActivityIndicator size="small" />
+          ) : failed ? (
+            <Icon sf="exclamationmark.circle" md="error-outline" size={14} color="destructive" />
+          ) : (
+            <Icon
+              sf="square.stack.3d.up"
+              md="layers"
+              size={14}
+              color={item.status === 'completed' ? 'success' : 'faint'}
+            />
+          )}
+          <Text className={failed ? 'text-xs text-destructive' : 'text-xs font-medium text-muted-foreground'}>
+            {title}
+          </Text>
+          {!!change && <Text className="font-mono text-xs text-foreground">· {change}</Text>}
+          {!!trigger && <Text className="text-xs text-faint">· {trigger}</Text>}
+          {!!detail && (
+            <Icon
+              sf={open ? 'chevron.up' : 'chevron.down'}
+              md={open ? 'expand-less' : 'expand-more'}
+              size={11}
+              color="faint"
+            />
+          )}
+        </Pressable>
+        <View className="h-px flex-1 bg-border" />
+      </View>
+      {!!detail && open && (
+        <Text selectable className="text-center text-xs text-muted-foreground">
+          {detail}
+        </Text>
+      )}
+    </View>
+  )
+}
+
 function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   const providers = useApp((s) => s.providers)
   return (
@@ -1625,6 +1690,8 @@ export const RowView = memo(function RowView({
           )
         case 'notice':
           return <Text className="py-1.5 text-center text-xs text-muted-foreground">{t(item.message)}</Text>
+        case 'compaction':
+          return <CompactionRow item={item} />
         case 'retry':
           return (
             <View className="my-1 flex-row items-center gap-2 rounded-xl bg-warning/10 px-3 py-2">

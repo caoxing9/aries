@@ -1,0 +1,346 @@
+use super::{Emit, Event, Outcome};
+use serde_json::{Value, json};
+
+pub fn manual() -> Value {
+    json!({"type":"compaction","status":"loading","trigger":"manual"})
+}
+
+pub fn claude_boundary(event: &Value) -> Value {
+    let metadata = event
+        .get("compact_metadata")
+        .unwrap_or(&event["compactMetadata"]);
+    json!({
+        "type":"compaction",
+        "status":"completed",
+        "trigger":metadata["trigger"],
+        "beforeTokens":metadata.get("pre_tokens").unwrap_or(&metadata["preTokens"]),
+        "afterTokens":metadata.get("post_tokens").unwrap_or(&metadata["postTokens"])
+    })
+}
+
+#[derive(Default)]
+pub struct AcpCommands {
+    available: Vec<String>,
+    manual: bool,
+}
+
+impl AcpCommands {
+    pub fn set(&mut self, commands: &Value) {
+        self.available = commands
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|command| command["name"].as_str())
+            .filter(|name| matches!(*name, "compact" | "compress"))
+            .map(str::to_owned)
+            .collect();
+    }
+
+    pub fn requested(&mut self, prompt: &Value) -> bool {
+        let command = prompt[0]["text"]
+            .as_str()
+            .and_then(|text| text.split_whitespace().next())
+            .and_then(|word| word.strip_prefix('/'));
+        self.manual = matches!(command, Some("compact" | "compress"));
+        self.available
+            .iter()
+            .any(|name| Some(name.as_str()) == command)
+    }
+
+    pub fn update(&self, update: &Value) -> Option<Value> {
+        let mut item = acp_update(update)?;
+        if self.manual {
+            item["trigger"] = json!("manual");
+        }
+        Some(item)
+    }
+}
+
+pub fn acp_update(update: &Value) -> Option<Value> {
+    let id = update["compactionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    let status = match update["sessionUpdate"].as_str()? {
+        "compaction_summary_chunk" => "loading",
+        "compaction_update" => match update["status"].as_str()? {
+            "in_progress" => "loading",
+            "completed" => "completed",
+            "cancelled" | "canceled" => "canceled",
+            "failed" => "failed",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut item = json!({"type":"compaction","compactionId":id,"status":status});
+    if let Some(error) = update.get("error") {
+        item["error"] = error.clone();
+    }
+    Some(item)
+}
+
+struct Entry {
+    native_id: Option<String>,
+    item: Value,
+}
+
+#[derive(Default)]
+struct Tracker {
+    used: Option<u64>,
+    window: Option<u64>,
+    entries: Vec<Entry>,
+}
+
+impl Tracker {
+    fn update(&mut self, patch: &Value) -> Option<Value> {
+        let native_id = patch["compactionId"].as_str();
+        let loading = patch["status"] == "loading";
+        let previous = self.entries.iter_mut().rev().find(|entry| {
+            if let Some(id) = entry.native_id.as_deref() {
+                return native_id == Some(id);
+            }
+            entry.item["status"] == "loading"
+                || (!loading && native_id.is_none() && entry.item["status"] == patch["status"])
+        });
+        let fresh = previous.is_none();
+        let entry = match previous {
+            Some(entry) => entry,
+            None => {
+                let mut item = json!({
+                    "type":"compaction", "compactionId":crate::state::id(),
+                    "trigger":"auto", "status":"loading"
+                });
+                if let Some(before) = self.used {
+                    item["beforeTokens"] = json!(before);
+                }
+                if let Some(window) = self.window {
+                    item["windowTokens"] = json!(window);
+                }
+                self.entries.push(Entry {
+                    native_id: None,
+                    item,
+                });
+                self.entries.last_mut().unwrap()
+            }
+        };
+        if loading && entry.item["status"] != "loading" {
+            return None;
+        }
+        if let Some(id) = native_id
+            && entry.native_id.is_none()
+        {
+            if loading
+                && entry.item["beforeTokens"].is_null()
+                && let Some(before) = self.used
+            {
+                entry.item["beforeTokens"] = json!(before);
+            }
+            entry.native_id = Some(id.to_owned());
+        }
+        let item = &mut entry.item;
+        let mut changed = fresh;
+        for key in ["trigger", "status", "beforeTokens", "afterTokens", "error"] {
+            if let Some(value) = patch.get(key)
+                && (!value.is_null() || key == "error")
+                && *value != item[key]
+            {
+                item[key] = value.clone();
+                changed = true;
+            }
+        }
+        if item["status"] == "completed"
+            && let Some(after) = item["afterTokens"].as_u64()
+        {
+            self.used = Some(after);
+        }
+        changed.then(|| item.clone())
+    }
+
+    fn usage(&mut self, usage: &Value) -> Option<Value> {
+        let used = usage["contextWindowUsedTokens"].as_u64();
+        let window = usage["contextWindowMaxTokens"]
+            .as_u64()
+            .filter(|size| *size > 0);
+        self.used = used.or(self.used);
+        self.window = window.or(self.window);
+        let item = &mut self.entries.last_mut()?.item;
+        if !matches!(item["status"].as_str(), Some("loading" | "completed")) {
+            return None;
+        }
+        let mut changed = false;
+        if let Some(size) = window {
+            if let Some(before) = item["windowTokens"].as_u64() {
+                if before != size {
+                    return None;
+                }
+            } else {
+                item["windowTokens"] = json!(size);
+                changed = true;
+            }
+        }
+        if item["afterTokens"].is_null()
+            && let Some(after) = used
+            && after > 0
+            && item["beforeTokens"]
+                .as_u64()
+                .is_some_and(|before| after < before)
+        {
+            item["afterTokens"] = json!(after);
+            changed = true;
+        }
+        (changed && item["status"] == "completed").then(|| item.clone())
+    }
+}
+
+pub fn track(initial_usage: &Value, mut emit: Emit) -> Emit {
+    let mut tracker = Tracker::default();
+    tracker.usage(initial_usage);
+    Box::new(move |event| {
+        match &event {
+            Event::Item(item) if item["type"] == "compaction" => {
+                if let Some(item) = tracker.update(item) {
+                    emit(Event::Item(item));
+                }
+                return;
+            }
+            Event::Usage(usage) => {
+                if let Some(item) = tracker.usage(usage) {
+                    emit(Event::Item(item));
+                }
+            }
+            Event::Idle(outcome) => {
+                for mut entry in tracker.entries.drain(..) {
+                    if entry.item["status"] == "loading" {
+                        entry.item["status"] = json!(match outcome {
+                            Outcome::Failed { .. } => "failed",
+                            Outcome::Canceled => "canceled",
+                            Outcome::Completed => "unconfirmed",
+                        });
+                        emit(Event::Item(entry.item));
+                    }
+                }
+            }
+            _ => {}
+        }
+        emit(event);
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn compactions(events: Vec<Event>) -> Vec<Value> {
+        let items = Rc::new(RefCell::new(Vec::new()));
+        let sink = items.clone();
+        let mut emit = track(
+            &json!({"contextWindowUsedTokens":172000,"contextWindowMaxTokens":200000}),
+            Box::new(move |event| {
+                if let Event::Item(item) = event {
+                    sink.borrow_mut().push(item);
+                }
+            }),
+        );
+        for event in events {
+            emit(event);
+        }
+        items.take()
+    }
+
+    fn status(id: &str, status: &str) -> Event {
+        Event::Item(json!({"type":"compaction","compactionId":id,"status":status}))
+    }
+
+    fn usage(used: u64, window: u64) -> Event {
+        Event::Usage(json!({"contextWindowUsedTokens":used,"contextWindowMaxTokens":window}))
+    }
+
+    #[test]
+    fn readings_need_a_compaction_and_cannot_cross_turns_or_windows() {
+        assert!(compactions(vec![usage(30000, 200000)]).is_empty());
+        let rows = compactions(vec![
+            status("a", "loading"),
+            status("a", "completed"),
+            usage(30000, 100000),
+            Event::Idle(Outcome::Completed),
+            usage(10000, 200000),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["trigger"], "auto");
+        assert!(rows[1]["afterTokens"].is_null());
+    }
+
+    #[test]
+    fn manual_request_and_native_progress_share_one_row_with_late_usage() {
+        let rows = compactions(vec![
+            Event::Item(manual()),
+            status("one", "loading"),
+            status("one", "loading"),
+            status("one", "completed"),
+            usage(46000, 200000),
+            usage(42000, 200000),
+            status("one", "loading"),
+            status("two", "loading"),
+            usage(21000, 200000),
+            status("two", "completed"),
+        ]);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0]["compactionId"], rows[2]["compactionId"]);
+        assert_eq!(rows[2]["trigger"], "manual");
+        assert_eq!(rows[2]["beforeTokens"], 172000);
+        assert_eq!(rows[2]["afterTokens"], 46000);
+        assert_ne!(rows[2]["compactionId"], rows[4]["compactionId"]);
+        assert_eq!(rows[4]["trigger"], "auto");
+        assert_eq!(rows[4]["beforeTokens"], 42000);
+        assert_eq!(rows[4]["afterTokens"], 21000);
+    }
+
+    #[test]
+    fn closing_a_turn_never_guesses_compaction_success() {
+        for (outcome, expected) in [
+            (Outcome::Completed, "unconfirmed"),
+            (Outcome::Canceled, "canceled"),
+            (Outcome::failed("failure"), "failed"),
+        ] {
+            let rows = compactions(vec![Event::Item(manual()), Event::Idle(outcome)]);
+            assert_eq!(rows[0]["compactionId"], rows[1]["compactionId"]);
+            assert_eq!(rows[1]["status"], expected);
+        }
+    }
+
+    #[test]
+    fn claude_metadata_overrides_snapshots_and_preserves_trigger() {
+        let rows = compactions(vec![
+            Event::Item(json!({"type":"compaction","status":"loading"})),
+            Event::Item(claude_boundary(&json!({
+                "compact_metadata":{"trigger":"manual","pre_tokens":165000,"post_tokens":40000}
+            }))),
+            usage(39000, 200000),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["trigger"], "manual");
+        assert_eq!(rows[1]["beforeTokens"], 165000);
+        assert_eq!(rows[1]["afterTokens"], 40000);
+    }
+
+    #[test]
+    fn acp_needs_advertised_commands_and_ignores_summary_content() {
+        let mut commands = AcpCommands::default();
+        let prompt = json!([{"type":"text","text":"/compress"}]);
+        assert!(!commands.requested(&prompt));
+        commands.set(&json!([{"name":"compress"}]));
+        assert!(commands.requested(&prompt));
+        let chunk = commands.update(&json!({
+            "sessionUpdate":"compaction_summary_chunk","compactionId":"x","content":{"type":"text","text":"summary"}
+        })).unwrap();
+        assert_eq!(chunk["trigger"], "manual");
+        assert_eq!(chunk["status"], "loading");
+        assert!(chunk.get("content").is_none());
+        let canceled = acp_update(&json!({
+            "sessionUpdate":"compaction_update","compactionId":"x","status":"cancelled"
+        }))
+        .unwrap();
+        assert_eq!(canceled["status"], "canceled");
+        assert!(!commands.requested(&json!([{"text":"/compress-other"}])));
+    }
+}

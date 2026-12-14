@@ -86,6 +86,17 @@ export interface OrchestrationDeliveryMeta {
   workers: OrchestrationDeliveryWorker[]
 }
 
+export interface Compaction {
+  kind: 'compaction'
+  id?: string
+  status: 'loading' | 'completed' | 'failed' | 'canceled' | 'unconfirmed'
+  trigger?: 'manual' | 'auto'
+  beforeTokens?: number
+  afterTokens?: number
+  windowTokens?: number
+  error?: string
+}
+
 export type Item =
   /** `images`: the names of the pictures it was sent with; their bytes are asked for (`messagePictures`). */
   | {
@@ -115,6 +126,7 @@ export type Item =
   | { kind: 'todo'; lines: TodoLine[]; live: boolean }
   | { kind: 'error'; message: string }
   | { kind: 'notice'; message: string }
+  | Compaction
   | {
       kind: 'retry'
       attempt: number
@@ -139,12 +151,28 @@ export type Item =
       at?: string
     }
 
-export const COMPACTING = 'Compacting context…'
-export const COMPACTED = 'Context compacted'
-
 const str = (v: unknown, key: string): string | undefined => {
   const x = (v as Json | null)?.[key]
   return typeof x === 'string' ? x : undefined
+}
+
+function compactionOf(value: Json): Compaction {
+  const count = (value: unknown) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  const { status, trigger } = value
+  return {
+    kind: 'compaction',
+    id: str(value, 'compactionId') || undefined,
+    status:
+      status === 'loading' || status === 'completed' || status === 'failed' || status === 'canceled'
+        ? status
+        : 'unconfirmed',
+    trigger: trigger === 'auto' || trigger === 'manual' ? trigger : undefined,
+    beforeTokens: count(value.beforeTokens),
+    afterTokens: count(value.afterTokens),
+    windowTokens: count(value.windowTokens) || undefined,
+    error: str(value, 'error')?.trim() || undefined,
+  }
 }
 
 /** `API retry 3/10 · 529 overloaded_error · 12000 ms` (status `-` when none). */
@@ -287,7 +315,7 @@ export function itemOf(v: unknown): Item | null {
       return retryOf(message) ?? { kind: 'notice', message }
     }
     case 'compaction':
-      return { kind: 'notice', message: str(v, 'status') === 'loading' ? COMPACTING : COMPACTED }
+      return compactionOf(v as Json)
     case 'handoff': {
       const toProvider = str(v, 'toProvider') ?? ''
       if (!toProvider) return null
@@ -378,12 +406,12 @@ function applyLiveInPlace(out: Item[], incoming: Item): boolean {
       if (last?.kind === 'retry') out[out.length - 1] = incoming
       else out.push(incoming)
       return true
-    case 'notice': {
-      if (incoming.message !== COMPACTING && incoming.message !== COMPACTED) break
-      for (let i = out.length - 1; i >= 0; i--) {
-        const row = out[i]
-        if (row.kind === 'notice' && row.message === COMPACTING) {
-          if (incoming.message === COMPACTED) out[i] = incoming
+    case 'compaction': {
+      for (let index = out.length - 1; index >= 0; index--) {
+        const row = out[index]
+        if (!incoming.id && row.kind === 'user') break
+        if (row.kind === 'compaction' && row.id === incoming.id && (row.id || row.status === 'loading')) {
+          if (row.status === 'loading' || incoming.status !== 'loading') out[index] = incoming
           return true
         }
       }
@@ -442,7 +470,6 @@ export function joinLive(
 export function settled(rows: Item[]): Item[] {
   const items: Item[] = []
   let turnTodoIdx = -1
-  let compactingIdx = -1
   for (const row of rows) {
     if (row.kind === 'user') {
       turnTodoIdx = -1
@@ -457,16 +484,8 @@ export function settled(rows: Item[]): Item[] {
       const last = items[items.length - 1]
       if (last?.kind === 'retry') items[items.length - 1] = row
       else items.push(row)
-    } else if (row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) {
-      if (compactingIdx >= 0) {
-        if (row.message === COMPACTED) {
-          items[compactingIdx] = row
-          compactingIdx = -1
-        }
-      } else {
-        if (row.message === COMPACTING) compactingIdx = items.length
-        items.push(row)
-      }
+    } else if (row.kind === 'compaction') {
+      applyLiveInPlace(items, row)
     } else {
       items.push(row)
     }

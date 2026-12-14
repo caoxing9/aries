@@ -586,6 +586,7 @@ impl Claude {
             return;
         }
         self.busy = false;
+        self.compacting = false;
         self.spoke = false;
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
@@ -647,6 +648,7 @@ impl Claude {
     async fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Prompt { id, text, images } => {
+                let compact = images.is_empty() && text.split_whitespace().next() == Some("/compact");
                 // Words and pictures in the order they were written; words
                 // alone as a string.
                 let content = if images.is_empty() {
@@ -669,6 +671,10 @@ impl Claude {
                 let steering = self.busy;
                 if !self.busy {
                     self.begin();
+                    if compact {
+                        self.compacting = true;
+                        self.item(super::compaction::manual());
+                    }
                 }
                 let mut message = json!({"type":"user","message":{"role":"user","content":content},
                     "parent_tool_use_id":null,"session_id":self.start.session.clone().unwrap_or_default()});
@@ -949,11 +955,19 @@ impl Claude {
             }
             Some("status") => {
                 let restore = self.mode(&event["permissionMode"]);
+                if event["parent_tool_use_id"].is_string() {
+                    return restore;
+                }
                 // Said once: Claude Code says it is at it again and again
                 // while one compaction lasts.
                 let compacting = event["status"] == "compacting";
-                if compacting && !self.compacting {
-                    self.item(json!({"type":"compaction","status":"loading"}));
+                if event["compact_result"] == "failed" {
+                    self.item(json!({"type":"compaction","status":"failed","error":event["compact_error"]}));
+                } else if event["compact_result"] == "success" && self.compacting {
+                    self.item(json!({"type":"compaction","status":"completed"}));
+                } else if compacting && !self.compacting {
+                    self.item(json!({"type":"compaction","status":"loading",
+                        "beforeTokens":(self.context > 0).then_some(self.context)}));
                 }
                 self.compacting = compacting;
                 return restore;
@@ -992,9 +1006,14 @@ impl Claude {
                 self.listed = event["tasks"].as_array().cloned().unwrap_or_default();
                 self.background_listed();
             }
-            Some("compact_boundary") => {
+            Some("compact_boundary") if !event["parent_tool_use_id"].is_string() => {
                 self.compacting = false;
-                self.item(json!({"type":"compaction","status":"completed"}))
+                let item = super::compaction::claude_boundary(event);
+                self.context = item["afterTokens"].as_u64().unwrap_or_default();
+                self.item(item);
+                if self.context > 0 {
+                    (self.emit)(Event::Usage(json!({"contextWindowUsedTokens":self.context})));
+                }
             }
             Some("session_state_changed") => {
                 self.states = true;
@@ -1363,7 +1382,7 @@ impl Claude {
                     .filter_map(|model| model["contextWindow"].as_u64())
                     .max()
             });
-        (self.emit)(Event::Usage(json!({"contextWindowUsedTokens":self.context,
+        (self.emit)(Event::Usage(json!({"contextWindowUsedTokens":(self.context > 0).then_some(self.context),
             "contextWindowMaxTokens":window,"totalCostUsd":self.start.cost + self.spent})));
         if !self.states {
             self.idle();

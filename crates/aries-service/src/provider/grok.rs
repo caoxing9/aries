@@ -105,7 +105,7 @@ fn included(id: &str) -> bool {
 
 pub(crate) fn initialize() -> Value {
     json!({"protocolVersion":1,
-        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"session":{"compaction":{}}},
         "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}})
 }
 

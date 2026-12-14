@@ -128,6 +128,7 @@ async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
 /// session immediately aborts any in-flight startup or turn.
 struct LiveSession {
     commands: UnboundedSender<Command>,
+    session_commands: Option<Value>,
     task: tokio::task::JoinHandle<()>,
     generation: u64,
 }
@@ -1430,6 +1431,12 @@ impl Host {
                     .insert((place("provider"), place("cwd")), (Instant::now(), list));
                 return;
             }
+            Event::SessionCommands(list) => {
+                if let Some(live) = self.sessions.get_mut(agent) {
+                    live.session_commands = Some(list);
+                }
+                return;
+            }
             Event::Sub { id, item } => {
                 if is_live_activity_item(&item) {
                     self.touch_timeout_base(agent);
@@ -1602,6 +1609,7 @@ impl Host {
 fn is_live_activity_item(item: &Value) -> bool {
     item["type"] == "tool_call"
         || item["type"] == "todo"
+        || item["type"] == "compaction"
         || (matches!(
             item["type"].as_str(),
             Some("assistant_message" | "reasoning")
@@ -1960,16 +1968,25 @@ fn session(
         host.next_session_gen = 1;
     }
     let generation = host.next_session_gen;
+    let usage = if agent["persistence"]["sessionId"].is_string() {
+        &agent["lastUsage"]
+    } else {
+        &Value::Null
+    };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let (commands, task) = provider::start(
         start,
         references,
-        Box::new(move |event| handle_event(&shared, &agent, generation, event)),
+        provider::compaction::track(
+            usage,
+            Box::new(move |event| handle_event(&shared, &agent, generation, event)),
+        ),
     );
     host.sessions.insert(
         agent_id.to_owned(),
         LiveSession {
             commands: commands.clone(),
+            session_commands: None,
             task,
             generation,
         },
@@ -2241,6 +2258,9 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     };
     let (family, settings, place, kept) = {
         let host = shared.borrow();
+        if let Some(list) = host.sessions.get(agent_id).and_then(|live| live.session_commands.as_ref()) {
+            return Ok(reply(list));
+        }
         // A conversation's own, or a new one's: its provider and folder.
         let place = match host.state.agents.get(agent_id) {
             Some(agent) => (text(agent, "provider")?.to_owned(), text(agent, "cwd")?.to_owned()),
@@ -4686,6 +4706,7 @@ mod tests {
                     agent_id.clone(),
                     LiveSession {
                         commands: tx1,
+                        session_commands: None,
                         task: task1,
                         generation: 1,
                     },
@@ -4722,6 +4743,7 @@ mod tests {
                     agent_id.clone(),
                     LiveSession {
                         commands: tx2,
+                        session_commands: None,
                         task: task2,
                         generation: 2,
                     },

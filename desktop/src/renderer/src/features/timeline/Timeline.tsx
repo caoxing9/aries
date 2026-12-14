@@ -11,13 +11,19 @@ import {
   File,
   ImageIcon,
   Layers,
+  LoaderCircle,
   RotateCw,
   XCircle,
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isZh, t, tf } from '@/i18n'
 import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
-import { type Item, type OrchestrationDeliveryWorker, parseOrchestrationDelivery } from '@aries/core/timeline'
+import {
+  type Compaction,
+  type Item,
+  type OrchestrationDeliveryWorker,
+  parseOrchestrationDelivery,
+} from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
   loadOlder,
@@ -72,6 +78,7 @@ import { SentQuotes } from './Quotes'
 import { findPictures, picturesKey, setFold, toggleThought, useTimelineUi } from './store'
 import {
   chatTime,
+  compactionLabels,
   CONTEXT_MARK,
   gist,
   referredNames,
@@ -668,6 +675,58 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
   )
 }
 
+function CompactionRow({ item }: { item: Compaction }) {
+  const [open, setOpen] = useState(false)
+  const { title, trigger, change, tokens } = compactionLabels(item)
+  const failed = item.status === 'failed'
+  const detail = failed ? item.error : change !== tokens ? tokens : ''
+  const content = (
+    <>
+      {item.status === 'loading' ? (
+        <LoaderCircle className="size-3.5 motion-safe:animate-spin text-primary" />
+      ) : failed ? (
+        <CircleAlert className="size-3.5 text-destructive" />
+      ) : (
+        <Layers className={cn('size-3.5', item.status === 'completed' && 'text-(--ok)')} />
+      )}
+      <span className={cn('font-medium', failed && 'text-destructive')}>{title}</span>
+      {change && <span className="text-(--fg-faint)">·</span>}
+      {change && <span className="font-mono text-foreground/85 tabular-nums">{change}</span>}
+      {trigger && <span className="text-(--fg-faint)">· {trigger}</span>}
+      {detail && <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />}
+    </>
+  )
+  const style = 'flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-md px-1.5 py-1'
+  return (
+    <div
+      data-testid="compaction"
+      data-status={item.status}
+      className="my-1 flex flex-col items-center text-[12px] text-muted-foreground"
+      aria-live="polite"
+    >
+      <div className="flex w-full items-center gap-2">
+        <span className="h-px flex-1 bg-border/70" />
+        {detail ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            className={cn(style, 'hover:bg-muted hover:text-foreground')}
+            onClick={() => setOpen(!open)}
+          >
+            {content}
+          </button>
+        ) : (
+          <div className={style}>{content}</div>
+        )}
+        <span className="h-px flex-1 bg-border/70" />
+      </div>
+      {detail && open && (
+        <p className="selectable max-w-full text-center break-words [overflow-wrap:anywhere]">{detail}</p>
+      )}
+    </div>
+  )
+}
+
 /** Centered provider-segment divider emitted when handing off in place or into a clean conversation. */
 function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   const [open, setOpen] = useState(false)
@@ -900,6 +959,8 @@ const RowView = memo(function RowView({
     }
     case 'notice':
       return <p className="text-center text-[12px] text-(--fg-faint) select-none">{t(item.message)}</p>
+    case 'compaction':
+      return <CompactionRow item={item} />
     case 'handoff':
       return <HandoffRow item={item} />
   }
