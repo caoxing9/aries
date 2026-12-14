@@ -765,8 +765,10 @@ fn mark(provider: &str) -> String {
 }
 
 /// The Live Activity's `content-state` for a device (`ContentState` of
-/// `AriesActivityAttributes`): the counts, the rows with their words in its
-/// language, and its Home Screen icon (whose colours its mark is drawn in).
+/// `AriesActivityAttributes`): the counts (`done` all that ended, `failed`
+/// how many of them failed: an app from before `failed` shows but `done`),
+/// the rows with their words in its language, and its Home Screen icon
+/// (whose colours its mark is drawn in).
 /// Hidden: no titles, no commands.
 pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
     let zh = zh(&wants.lang);
@@ -786,6 +788,7 @@ pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
         "waiting": summary.count(Stage::waiting),
         "running": summary.count(|s| s == Stage::Running),
         "done": summary.count(|s| s == Stage::Done || s == Stage::Failed),
+        "failed": summary.count(|s| s == Stage::Failed),
         "rows": rows,
         "icon": wants.icon,
     })

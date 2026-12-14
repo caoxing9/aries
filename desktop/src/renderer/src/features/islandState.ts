@@ -4,6 +4,7 @@
 
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { type Agent, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
+import { t } from '@/i18n'
 import type { IslandRow, IslandStage, IslandState } from '../../../shared/island'
 
 /** How many rows it carries at most. */
@@ -76,7 +77,7 @@ export function islandRowOf(
     if (agent.lineage?.notifyParent !== false) return null
     if (isRunning(agent)) return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
     if (agent.status === 'error' && agent.requiresAttention) {
-      return { ...base, stage: 'failed', detail: agent.attentionReason ?? '' }
+      return { ...base, stage: 'failed', detail: agent.lastError ?? '' }
     }
     if (agent.requiresAttention) return { ...base, stage: 'done', detail: '' }
     return null
@@ -84,7 +85,10 @@ export function islandRowOf(
   if (isRunning(agent)) return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
   const breakerTripped = (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
   if ((agent.status === 'error' || breakerTripped) && agent.requiresAttention) {
-    return { ...base, stage: 'failed', detail: agent.attentionReason ?? (breakerTripped ? 'circuit-breaker' : '') }
+    const detail = breakerTripped
+      ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
+      : (agent.lastError ?? '')
+    return { ...base, stage: 'failed', detail }
   }
   if (isWaitingOnWorkers(agent, agents)) {
     return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }

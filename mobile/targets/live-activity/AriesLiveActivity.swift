@@ -21,6 +21,14 @@ typealias Shown = AriesActivityAttributes.ContentState
 
 private let zh = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 
+extension Shown {
+  /// How many failed; from an older computer, which does not say, those
+  /// among its rows.
+  var failures: Int { failed ?? rows.filter { $0.stage == "failed" }.count }
+  /// How many ended well.
+  var finished: Int { max(0, done - failures) }
+}
+
 /// A stage's colour and symbol.
 private func stageColor(_ stage: String) -> Color {
   switch stage {
@@ -250,7 +258,8 @@ struct Counts: View {
     HStack(spacing: 8) {
       if shown.waiting > 0 { Count(value: shown.waiting, stage: "permission") }
       if shown.running > 0 { Count(value: shown.running, stage: "running") }
-      if shown.done > 0 { Count(value: shown.done, stage: "done") }
+      if shown.failures > 0 { Count(value: shown.failures, stage: "failed") }
+      if shown.finished > 0 { Count(value: shown.finished, stage: "done") }
     }
   }
 }
@@ -435,8 +444,10 @@ struct AriesLiveActivity: Widget {
         } else if let top, top.stage == "running" {
           Text(timerInterval: moment(top.at)...Date.distantFuture, countsDown: false)
             .monospacedDigit().frame(maxWidth: 46).foregroundStyle(stageColor("running"))
+        } else if shown.failures > 0 {
+          Text("\(shown.failures)").monospacedDigit().foregroundStyle(stageColor("failed"))
         } else {
-          Text("\(shown.done)").monospacedDigit().foregroundStyle(stageColor("done"))
+          Text("\(shown.finished)").monospacedDigit().foregroundStyle(stageColor("done"))
         }
       } minimal: {
         StageIcon(stage: top?.stage ?? "done", size: 20).environment(\.appIcon, shown.icon)
