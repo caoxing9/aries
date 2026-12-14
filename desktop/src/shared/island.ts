@@ -30,6 +30,8 @@ export interface IslandState {
   rows: IslandRow[]
   waiting: number
   running: number
+  failed: number
+  /** Ended well: those that failed are not among them. */
   done: number
   /** The page's language. */
   zh: boolean
@@ -62,6 +64,7 @@ export type MenuBarSide = 'left' | 'right'
 export interface TrayDraw {
   waiting: number
   running: number
+  failed: number
   done: number
   /** The mark (its template picture at twice its size), as a data URL. */
   mark: string

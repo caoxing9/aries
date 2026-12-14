@@ -44,6 +44,7 @@ function demoState(): IslandState {
   return {
     waiting: 1,
     running: 2,
+    failed: 0,
     done: 1,
     bump: 0,
     usage: [
@@ -359,25 +360,35 @@ let trayKey = 0
 
 /**
  * Beside the mark, each kind that has any, in the island's colours: a hand and how many wait, the spark and how many
- * run, a tick and how many just ended unread; the plain template mark while none does. The popover's page draws
- * it (`island/trayImage.ts`, `island:trayImage` back). The tooltip says it in words.
+ * run, a red warning and how many failed, a tick and how many just ended unread; the plain template mark while none
+ * does. The popover's page draws it (`island/trayImage.ts`, `island:trayImage` back). The tooltip says it in words.
  */
 function trayStatus(force = false): void {
   if (!tray) return
-  const { waiting = 0, running = 0, done = 0, zh = false } = state ?? {}
+  const { waiting = 0, running = 0, failed = 0, done = 0, zh = false } = state ?? {}
   const words = zh
-    ? [waiting && `等待 ${waiting}`, running && `运行中 ${running}`, done && `已完成 ${done}`]
-    : [waiting && `${waiting} waiting`, running && `${running} running`, done && `${done} done`]
+    ? [
+        waiting && `等待 ${waiting}`,
+        running && `运行中 ${running}`,
+        failed && `失败 ${failed}`,
+        done && `已完成 ${done}`,
+      ]
+    : [
+        waiting && `${waiting} waiting`,
+        running && `${running} running`,
+        failed && `${failed} failed`,
+        done && `${done} done`,
+      ]
   const said = words.filter(Boolean).join(' · ')
   tray.setToolTip(said ? `Aries — ${said}` : 'Aries')
 
-  const seen = said ? `${waiting},${running},${done},${traySide}` : ''
+  const seen = said ? `${waiting},${running},${failed},${done},${traySide}` : ''
   if (seen === traySeen && !force) return
   traySeen = seen
   trayKey += 1
   if (!seen) return void tray.setImage(trayImage())
   popover ??= createPopover()
-  const ask: TrayDraw = { waiting, running, done, mark: markDataUrl(), side: traySide, key: trayKey }
+  const ask: TrayDraw = { waiting, running, failed, done, mark: markDataUrl(), side: traySide, key: trayKey }
   popover.webContents.send('island:trayDraw', ask)
 }
 

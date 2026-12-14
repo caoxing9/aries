@@ -187,14 +187,19 @@ function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
   )
 }
 
-/** Beside the notch: how many wait, else how many run, else how many ended (a number, so the side stays narrow). */
+/**
+ * Beside the notch: how many wait, else how many run, else how many failed, else how many ended (a number, so the
+ * side stays narrow): of the kind its mark at the other side is, the most pressing.
+ */
 function RestRight({ state }: { state: IslandState }) {
   const [count, tone] =
     state.waiting > 0
       ? [state.waiting, 'text-amber-400']
       : state.running > 0
         ? [state.running, 'text-sky-400']
-        : [state.done, 'text-emerald-400']
+        : state.failed > 0
+          ? [state.failed, 'text-red-400']
+          : [state.done, 'text-emerald-400']
   return <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{count}</span>
 }
 
