@@ -21,7 +21,7 @@ export interface P2p {
   forward(id: string, relay: string | null, ms: number): Promise<number>
   /** The endpoint on `relay` made now, ahead of the first `forward`. */
   warm(relay: string | null): void
-  /** The phone's network changed: its endpoint looks for its paths again. */
+  /** The phone's network changed, or the app is back from the background: its endpoint is made anew. */
   networkChanged(): void
 }
 

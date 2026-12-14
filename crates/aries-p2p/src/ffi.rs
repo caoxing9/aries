@@ -49,9 +49,9 @@ fn warm(relay: Option<String>) {
 }
 
 fn network_changed() {
-    // Before anything else is asked: the next forward makes a fresh connection.
+    // Before anything else is asked: the next forward makes everything anew.
     dialer().paths_changed();
-    runtime().spawn(async { dialer().network_changed().await });
+    runtime().spawn(async { dialer().refresh().await });
 }
 
 /// # Safety
@@ -95,7 +95,8 @@ pub unsafe extern "C" fn aries_p2p_warm(relay: *const c_char) {
     warm(unsafe { text_of(relay) });
 }
 
-/// The phone's network changed: its endpoints look for their paths again.
+/// The phone's network changed, or the app is back in front after a while:
+/// its endpoints and ports are made anew, on fresh sockets.
 #[unsafe(no_mangle)]
 pub extern "C" fn aries_p2p_network_changed() {
     network_changed();
