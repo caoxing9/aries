@@ -46,6 +46,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { isZh, t, tf, useZh } from '@/i18n'
 import { playTune } from '@/lib/chiptune'
 import { registerCommands, registerPage } from '@/lib/registry'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage, useApp } from '@/store/app'
 import {
@@ -2634,7 +2635,7 @@ function Maintenance() {
           <SRow title={t('Logs')} hint={t("The service's log, service.log, in its folder")}>
             <Button size="sm" variant="outline" onClick={() => void window.aries.settings.openLogs()}>
               <FolderOpen />
-              {t('Show in Finder')}
+              {revealLabel()}
             </Button>
           </SRow>
         </SCard>

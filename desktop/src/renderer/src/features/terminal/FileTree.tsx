@@ -19,11 +19,13 @@ import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
+import { onAnotherComputer, useHosts } from '../hosts/store'
 import { usePanes } from '../tabs/store'
 import { ConfirmDialog } from './ConfirmDialog'
-import { downloadFile, fileOp, loadDir, openFile, select, toggleDir, useFiles } from './files'
+import { downloadFile, fileOp, loadDir, openFile, revealFile, select, toggleDir, useFiles } from './files'
 import { type Entry, flatten, nameProblem, parentOf, ROOT, type Row } from './paths'
 import { WorkingMark } from '@/features/shell/Mark'
 
@@ -120,6 +122,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
     const pane = s.shown[cwd]
     return pane?.kind === 'file' ? pane.path : undefined
   })
+  const remote = useHosts((s) => onAnotherComputer(s.state))
   const list = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<Entry | null>(null)
   const [asking, setAsking] = useState<Asking>(null)
@@ -273,6 +276,12 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
                 {!target.isDir && (
                   <MenuItem icon={<Download />} onSelect={() => void downloadFile(cwd, target.path)}>
                     {t('Download…')}
+                  </MenuItem>
+                )}
+                {/* Another computer's files are not on this one's disk. */}
+                {!remote && (
+                  <MenuItem icon={<FolderOpen />} onSelect={() => revealFile(cwd, target.path)}>
+                    {revealLabel()}
                   </MenuItem>
                 )}
                 <MenuSeparator />

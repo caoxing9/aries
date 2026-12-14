@@ -3,7 +3,7 @@
 // Chinese.
 //   pnpm run build && node e2e/parity-explorer.mjs
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
 
@@ -130,6 +130,47 @@ async function run(lang) {
     await page.getByRole('menuitem', { name: L('Rename…', '重命名…') }).waitFor()
     await shot('10-tree-menu')
     await page.keyboard.press('Escape')
+
+    step("a file and a folder shown in the system's file manager")
+    const REVEAL = {
+      darwin: L('Show in Finder', '在访达中显示'),
+      win32: L('Show in File Explorer', '在文件资源管理器中显示'),
+    }
+    const reveal = page.getByRole('menuitem', {
+      name: REVEAL[process.platform] ?? L('Show in file manager', '在文件管理器中显示'),
+      exact: true,
+    })
+    // What would open there, kept instead.
+    await t.app.evaluate(({ shell }) => {
+      globalThis.revealed = []
+      shell.showItemInFolder = (path) => void globalThis.revealed.push(path)
+    })
+    for (const path of ['src/app.ts', 'src']) {
+      await tree.locator(`[data-path="${path}"]`).click({ button: 'right' })
+      await reveal.click()
+      await reveal.waitFor({ state: 'detached' })
+    }
+    const revealed = await t.app.evaluate(() => globalThis.revealed)
+    const meant = ['src/app.ts', 'src'].map((path) => realpathSync(join(t.project, path)))
+    if (JSON.stringify(revealed) !== JSON.stringify(meant)) throw new Error(`revealed ${JSON.stringify(revealed)}`)
+
+    step('not offered for the files of another computer')
+    const onHost = async (current) => {
+      await t.app.evaluate(({ ipcMain, BrowserWindow }, current) => {
+        globalThis.hostsState ??= ipcMain._invokeHandlers.get('hosts:state')
+        ipcMain.removeHandler('hosts:state')
+        ipcMain.handle('hosts:state', async (event) => ({ ...(await globalThis.hostsState(event)), current }))
+        BrowserWindow.getAllWindows()[0].webContents.send('hosts:event', { type: 'hosts' })
+      }, current)
+      await page.waitForTimeout(300)
+      await tree.locator('[data-path="README.md"]').click({ button: 'right' })
+      await page.getByRole('menuitem', { name: L('Download…', '下载…') }).waitFor()
+      const offered = await reveal.count()
+      await page.keyboard.press('Escape')
+      if (offered !== (current ? 0 : 1)) throw new Error(`offered ${offered} times with the host ${current}`)
+    }
+    await onHost('another-computer')
+    await onHost(null)
 
     step('the terminal')
     await page.keyboard.press('Control+`')

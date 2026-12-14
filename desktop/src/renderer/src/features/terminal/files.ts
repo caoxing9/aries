@@ -424,6 +424,11 @@ export async function downloadFile(cwd: string, path: string): Promise<void> {
   }
 }
 
+/** Shows a workspace file or folder in the Finder (File Explorer on Windows), picked in the folder it is in. */
+export function revealFile(cwd: string, path: string): void {
+  void window.aries.revealPath(`${cwd.replace(/\/+$/, '')}/${path}`)
+}
+
 // ---------------------------------------------------------------------------
 // From the conversation
 

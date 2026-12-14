@@ -11,6 +11,7 @@ import { Badge, Confirm, Modal, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { isZh, t, tf } from '@/i18n'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, failed, notify } from '@/store/app'
 import { agoLong } from './dialogLib'
@@ -324,8 +325,8 @@ export function SkillsCleanup({
                     size="icon"
                     variant="ghost"
                     className="size-7"
-                    title={t('Show in Finder')}
-                    aria-label={t('Show in Finder')}
+                    title={revealLabel()}
+                    aria-label={revealLabel()}
                     onClick={() => void window.aries.revealPath(backups.dir)}
                   >
                     <FolderOpen className="size-3.5" />

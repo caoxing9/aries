@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
 import { isRunning } from '@aries/core/model'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { openAgentId, useApp } from '@/store/app'
 import { addFiles } from '../conversation/store'
@@ -367,7 +368,7 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
             className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.06] px-3 text-[12px] font-medium whitespace-nowrap text-foreground hover:opacity-85"
           >
             <FolderOpen className="size-3.5" />
-            {t('Show in Finder')}
+            {revealLabel()}
           </button>
         </div>
         <div className="flex items-start gap-[5px]">
@@ -588,8 +589,8 @@ export function PreviewPanel() {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label={t('Show in Finder')}
-          title={t('Show in Finder')}
+          aria-label={revealLabel()}
+          title={revealLabel()}
           onClick={() => openPath(artifact.path, true)}
         >
           <FolderOpen className="size-3.5" />
@@ -670,7 +671,7 @@ export function ArtifactsViewer() {
             <Plus className="size-3.5" />,
           )}
           {round(t('Open in its app'), true, () => openPath(artifact.path), <ExternalLink className="size-3.5" />)}
-          {round(t('Show in Finder'), true, () => openPath(artifact.path, true), <FolderOpen className="size-3.5" />)}
+          {round(revealLabel(), true, () => openPath(artifact.path, true), <FolderOpen className="size-3.5" />)}
           {round(t('Close'), true, closeArtifacts, <X className="size-3.5" />)}
         </div>
       </div>

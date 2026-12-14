@@ -45,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { isZh, t, tf } from '@/i18n'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, failed, notify } from '@/store/app'
 import { ProviderMark } from '../ProviderMark'
@@ -314,7 +315,7 @@ function SkillRow({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => void window.aries.revealPath(main.path)}>
                   <FolderOpen />
-                  {t('Show in Finder')}
+                  {revealLabel()}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void window.aries.openInEditor?.(`${main.path}/SKILL.md`, 'finder')}>
                   <Pencil />
@@ -383,7 +384,7 @@ function SkillDetail({
           {main && (
             <Button variant="ghost" onClick={() => void window.aries.revealPath(main.path)}>
               <FolderOpen />
-              {t('Show in Finder')}
+              {revealLabel()}
             </Button>
           )}
           <span className="flex-1" />
@@ -958,8 +959,8 @@ export function SkillsSection() {
                     size="icon"
                     variant="ghost"
                     className="size-7 shrink-0"
-                    aria-label={t('Show in Finder')}
-                    title={t('Show in Finder')}
+                    aria-label={revealLabel()}
+                    title={revealLabel()}
                     onClick={() => void window.aries.revealPath(c.path)}
                   >
                     <FolderOpen className="size-3.5" />

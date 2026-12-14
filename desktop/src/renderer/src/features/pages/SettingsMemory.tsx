@@ -32,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { isZh, t, tf } from '@/i18n'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, failed, notify } from '@/store/app'
 import { ProviderMark } from '../ProviderMark'
@@ -329,8 +330,8 @@ function ClaudeMemory({ projects }: { projects: ClaudeNotes[] }) {
                     size="icon"
                     variant="ghost"
                     className="size-7 opacity-0 group-hover:opacity-100"
-                    title={t('Show in Finder')}
-                    aria-label={t('Show in Finder')}
+                    title={revealLabel()}
+                    aria-label={revealLabel()}
                     onClick={() => void window.aries.revealPath(n.path)}
                   >
                     <FolderOpen className="size-3.5" />
@@ -556,7 +557,7 @@ export function MemorySection() {
               className="h-auto px-1 text-[12px]"
               onClick={() => void window.aries.revealPath(listed.folder)}
             >
-              {t('Show in Finder')}
+              {revealLabel()}
             </Button>
           </p>
         </>
