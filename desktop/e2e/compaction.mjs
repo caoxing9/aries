@@ -219,6 +219,10 @@ async function preview() {
       ['failed', 'auto'],
     ])
     await rows.nth(2).getByText('上下文压缩失败').waitFor({ timeout: 5000 })
+    const legacy = await request('fetch_agent_timeline_request', { agentId }, {})
+    const legacyItems = legacy.entries.map((entry) => entry.item)
+    assert.equal(legacyItems.filter((item) => item.type === 'compaction').length, 2)
+    assert.ok(legacyItems.some((item) => item.type === 'notification' && item.message === 'Context compaction failed'))
     await rows.first().getByRole('button').click()
     await rows.first().getByText('172,000 → 46,000 个 Token').waitFor({ timeout: 5000 })
     await rows.nth(2).getByRole('button').click()

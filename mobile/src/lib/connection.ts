@@ -93,6 +93,7 @@ const CAPABILITIES = {
   owned_subscriptions: true,
   explicit_event_subscriptions: true,
   selective_agent_timeline: true,
+  compaction_status: true,
   timeline_replacement_invalidation: true,
   all_providers: true,
   background_agents: true,
