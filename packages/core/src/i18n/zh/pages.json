@@ -490,5 +490,7 @@
   "Click a column header to sort by remaining quota": "点击表头按余量排序",
   "avg {}%": "均值 {}%",
   "Switch account": "切换账号",
-  "Other providers": "其他提供商"
+  "Other providers": "其他提供商",
+  "Continue after a usage limit": "用量限制解除后自动继续",
+  "A conversation stopped by its plan's usage limit goes on once the limit resets, when that is within a day (Claude and Codex)": "会话因用量限制中断后，等额度重置就自动接着做；超过一天才重置的不等（支持 Claude 和 Codex）"
 }

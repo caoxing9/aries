@@ -766,6 +766,11 @@ export function stopAgent(agentId: string): void {
   client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
 }
 
+/** A conversation that waits for its usage limit to lift stays stopped (`Agent.continueAt`). */
+export function cancelContinue(agentId: string): void {
+  client.request('agent.continue.cancel.request', { agentId }).catch(failed('Could not turn it off'))
+}
+
 /** Wakes a pending host-level network recovery timer immediately; returns true if one was waiting. */
 export async function retryRecovery(agentId: string): Promise<boolean> {
   try {

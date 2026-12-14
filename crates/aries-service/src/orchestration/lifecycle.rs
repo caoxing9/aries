@@ -742,12 +742,14 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
 
 /// Periodic reconciler (called at daemon startup and every 2s):
 /// - enforces per-worker turn timeouts (unblocking `wakeGroupId` barriers)
+/// - goes on with the conversations whose usage limit has lifted
 /// - keeps warm parent sessions alive while notifying workers are running
 /// - retries/flushes any ready deliveries persisted in `state.inbox` (respecting
 ///   exponential backoff for transient failures).
 pub(crate) fn reconcile_inboxes(shared: &Shared) {
     crate::schedule::enforce_run_timeouts(shared);
     enforce_worker_timeouts(shared);
+    crate::limits::tick(shared);
     let (deferred_workers, due_parents): (Vec<String>, Vec<String>) = {
         let mut host = shared.borrow_mut();
         host.keepalive_waiting_parents();

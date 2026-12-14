@@ -53,5 +53,9 @@
   "Request failed · retrying ({})": "请求失败 · 第 {} 次重试",
   "Network interrupted · retried 1 time": "网络中断 · 已重试 1 次",
   "Network interrupted · retried {} times": "网络中断 · 已重试 {} 次",
-  "Request retried {} times": "请求重试了 {} 次"
+  "Request retried {} times": "请求重试了 {} 次",
+  "Continues by itself at {}": "{} 自动继续",
+  "Don't continue": "取消",
+  "Could not turn it off": "无法关闭",
+  "Usage limit lifted · continued by itself": "用量限制已解除 · 已自动继续"
 }

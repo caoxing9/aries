@@ -11,6 +11,7 @@ mod git;
 mod history;
 mod host;
 mod import;
+mod limits;
 mod magpie;
 mod mcp_servers;
 mod memory;

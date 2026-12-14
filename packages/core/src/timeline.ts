@@ -105,6 +105,7 @@ export type Item =
       messageId?: string
       at?: string
       images?: string[]
+      /** Who said it, when not the owner: `orchestration`, or `limit` (Aries, the usage limit lifted: `continueAt`). */
       source?: string
       orchestration?: OrchestrationDeliveryMeta
     }

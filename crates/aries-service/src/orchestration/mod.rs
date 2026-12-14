@@ -527,6 +527,7 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("workerInstructions");
         obj.remove("timeoutBaseAt");
         obj.remove("subtreeStopped");
+        obj.remove("limitTries");
     }
 }
 

@@ -5915,6 +5915,135 @@ done
     service.cli("stop");
 }
 
+/// What an agent's record says now.
+async fn record(socket: &mut Socket, agent: &Value) -> Value {
+    ask(socket, json!({"type":"fetch_agent_request","agentId":agent})).await["payload"]["agent"].clone()
+}
+
+#[tokio::test]
+async fn a_turn_the_usage_limit_stopped_goes_on_once_it_lifts_also_after_a_restart() {
+    let service = Service(tempfile::tempdir().unwrap());
+    // Claude Code at the plan's limit, as its 2.1.346 says it: one that has just lifted, then (its third turn) one an
+    // hour away.
+    install(
+        service.0.path(),
+        "claude",
+        r#"#!/bin/sh
+limited() {
+    echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"resetsAt\":$1,\"rateLimitType\":\"five_hour\",\"isUsingOverage\":false}}"
+    echo '{"type":"assistant","error":"rate_limit","message":{"id":"e1","model":"<synthetic>","content":[{"type":"text","text":"You have hit your 5-hour limit"}]}}'
+    echo '{"type":"result","is_error":true,"api_error":"usage_limit_reached","api_error_status":429,"result":"You have hit your 5-hour limit"}'
+}
+while IFS= read -r line; do
+    case "$line" in *'"type":"user"'*)
+        printf '%s\n' "$line" >> claude-prompts
+        case $(wc -l < claude-prompts | tr -d ' ') in
+            1) limited $(($(date +%s) - 20)) ;;
+            2)
+                echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"done"}]}}'
+                echo '{"type":"result","is_error":false}' ;;
+            *) limited $(($(date +%s) + 3600)) ;;
+        esac ;;
+    esac
+done
+"#,
+    );
+    let soon = [("ARIES_LIMIT_WAIT_SECS", "3")];
+    service.cli_with_env("start", &soon);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"claude"},"initialPrompt":"ship it"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    assert_eq!(failed(&mut socket, &agent).await, "You have hit your 5-hour limit");
+    let stopped = record(&mut socket, &agent).await;
+    assert_eq!(stopped["status"], "error");
+    assert!(stopped["continueAt"].is_string(), "{stopped}");
+    assert!(stopped.get("limitTries").is_none(), "the service's own: {stopped}");
+
+    service.cli("stop");
+    service.cli_with_env("start", &soon);
+    let mut socket = service.connect(true).await;
+    finished(&mut socket).await;
+    let went_on = record(&mut socket, &agent).await;
+    assert_eq!((&went_on["status"], &went_on["continueAt"]), (&json!("idle"), &Value::Null), "{went_on}");
+    let prompts = fs::read_to_string(service.0.path().join("claude-prompts")).unwrap();
+    let prompts: Vec<&str> = prompts.lines().collect();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[1].contains("limit that stopped your last turn has been lifted"), "{prompts:?}");
+    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
+    let said: Vec<(&str, Option<&str>)> = timeline["payload"]["entries"].as_array().unwrap().iter().map(|entry| &entry["item"])
+        .filter(|item| item["type"] == "user_message")
+        .map(|item| (item["text"].as_str().unwrap(), item["source"].as_str()))
+        .collect();
+    assert_eq!(said, [("ship it", None), ("Continue", Some("limit"))]);
+
+    // One an hour away is waited for, until its owner says not to: here, or for all.
+    for off in [false, true] {
+        ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"more","messageId":format!("more-{off}")})).await;
+        failed(&mut socket, &agent).await;
+        let waits = record(&mut socket, &agent).await;
+        let at = chrono::DateTime::parse_from_rfc3339(waits["continueAt"].as_str().unwrap()).unwrap();
+        let away = (at.to_utc() - chrono::Utc::now()).num_seconds();
+        assert!((3500..=3620).contains(&away), "{away}");
+        if off {
+            ask(&mut socket, json!({"type":"set_daemon_config_request","config":{"continueAfterLimit":false}})).await;
+        } else {
+            let canceled = ask(&mut socket, json!({"type":"agent.continue.cancel.request","agentId":agent})).await;
+            assert_eq!(canceled["payload"]["canceled"], true, "{canceled}");
+        }
+        let stays = record(&mut socket, &agent).await;
+        assert_eq!((&stays["status"], &stays["continueAt"]), (&json!("error"), &Value::Null), "{stays}");
+    }
+    // Off: the next limit is not waited for.
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"again","messageId":"again"})).await;
+    failed(&mut socket, &agent).await;
+    assert!(record(&mut socket, &agent).await["continueAt"].is_null());
+    service.cli("stop");
+}
+
+#[tokio::test]
+async fn codex_says_when_its_usage_limit_lifts() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+now=$(date +%s)
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"t1\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"turn-1\"}}}"
+            say '{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"turn-1"}}}'
+            say "{\"method\":\"account/rateLimits/updated\",\"params\":{\"rateLimits\":{\"primary\":{\"usedPercent\":100,\"resetsAt\":$((now + 1800))},\"secondary\":{\"usedPercent\":40,\"resetsAt\":$((now + 400000))}}}}"
+            say '{"method":"error","params":{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"You have hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}'
+            say '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"turn-1","status":"failed","error":{"message":"You have hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}' ;;
+        *'"id":'*) say "{\"id\":$id,\"result\":{}}" ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"ship it"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    assert_eq!(failed(&mut socket, &agent).await, "You have hit your usage limit.");
+    let waits = record(&mut socket, &agent).await;
+    let at = chrono::DateTime::parse_from_rfc3339(waits["continueAt"].as_str().unwrap_or_else(|| panic!("{waits}"))).unwrap();
+    let away = (at.to_utc() - chrono::Utc::now()).num_seconds();
+    // The window used up, not the week's beside it.
+    assert!((1700..=1820).contains(&away), "{away}");
+    service.cli("stop");
+}
+
 #[tokio::test]
 async fn claude_zero_progress_network_failure_resends_original_prompt_and_respects_max_attempts() {
     let service = Service(tempfile::tempdir().unwrap());

@@ -678,6 +678,8 @@ export interface Agent {
   pendingInboxCount?: number
   /** Number of active (running/settling) notifying child workers this parent is waiting on. */
   waitingOnWorkers?: number
+  /** Stopped by its plan's usage limit: when it goes on by itself (ISO), the limit lifted. */
+  continueAt?: string
   /** Rolled-up orchestration tree stats when this conversation has supervised workers. */
   orchStats?: AgentOrchStats
 }
@@ -821,6 +823,7 @@ export function agentOf(v: unknown): Agent | null {
     ...(consecutiveWorkerFailures ? { consecutiveWorkerFailures } : {}),
     ...(pendingInboxCount ? { pendingInboxCount } : {}),
     ...(waitingOnWorkers ? { waitingOnWorkers } : {}),
+    ...(str(v, 'continueAt') ? { continueAt: str(v, 'continueAt') } : {}),
     ...(orchStats ? { orchStats } : {}),
   }
 }

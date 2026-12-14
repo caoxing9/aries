@@ -283,6 +283,7 @@ pub(crate) async fn handle_async(
                     record["availableModes"] = provider::modes(target_family);
                     record["persistence"] = Value::Null;
                     record["featureValues"] = json!({});
+                    crate::limits::forget(record);
                     if !features.is_empty() {
                         record["features"] = Value::Array(features);
                     } else if let Some(obj) = record.as_object_mut() {

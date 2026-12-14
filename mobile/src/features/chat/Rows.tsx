@@ -96,7 +96,7 @@ import {
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
-import { useApp, useAppActive } from '@/lib/app'
+import { session, useApp, useAppActive } from '@/lib/app'
 import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { rewind } from './store'
@@ -507,6 +507,23 @@ function SentNotesMobile({ notes }: { notes: readonly Note[] }) {
           ))}
         </View>
       )}
+    </View>
+  )
+}
+
+/** Under a turn the usage limit stopped: when it goes on by itself, and a way not to. */
+function ContinuesAt({ agentId }: { agentId: string }) {
+  const at = useApp((s) => s.agents[agentId]?.continueAt)
+  if (!at) return null
+  return (
+    <View className="mb-1 flex-row items-center gap-2 px-3 py-1">
+      <Icon sf="clock" md="schedule" size={14} color="muted-foreground" />
+      <Text className="flex-1 text-xs text-muted-foreground">
+        {tf('Continues by itself at {}', chatTime(at, undefined, isZh()))}
+      </Text>
+      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => session()?.cancelContinue(agentId)}>
+        <Text className="text-xs font-medium text-primary">{t("Don't continue")}</Text>
+      </Pressable>
     </View>
   )
 }
@@ -1655,6 +1672,10 @@ export const RowView = memo(function RowView({
         case 'user':
           return item.source === 'orchestration' ? (
             <OrchestrationDeliveryRow item={item} parentAgent={agent} />
+          ) : item.source === 'limit' ? (
+            <Text className="py-1.5 text-center text-xs text-muted-foreground">
+              {t('Usage limit lifted · continued by itself')}
+            </Text>
           ) : (
             <UserBubble item={item} agent={agent} onAttach={onAttach} />
           )
@@ -1683,10 +1704,13 @@ export const RowView = memo(function RowView({
           return <TodoCard item={item} />
         case 'error':
           return (
-            <View className="my-1 flex-row gap-2 rounded-xl bg-destructive/10 px-3 py-2.5">
-              <Icon sf="exclamationmark.triangle" md="error-outline" size={14} color="destructive" />
-              <Text className="flex-1 text-sm text-destructive">{item.message}</Text>
-            </View>
+            <>
+              <View className="my-1 flex-row gap-2 rounded-xl bg-destructive/10 px-3 py-2.5">
+                <Icon sf="exclamationmark.triangle" md="error-outline" size={14} color="destructive" />
+                <Text className="flex-1 text-sm text-destructive">{item.message}</Text>
+              </View>
+              {row.index === items.length - 1 && !subId && <ContinuesAt agentId={agent.id} />}
+            </>
           )
         case 'notice':
           return <Text className="py-1.5 text-center text-xs text-muted-foreground">{t(item.message)}</Text>

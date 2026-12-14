@@ -1138,7 +1138,7 @@ impl Host {
             return None;
         }
         self.stopping.remove(agent);
-        self.active_turns.remove(agent);
+        let progressed = self.active_turns.remove(agent).is_some_and(|turn| turn.progressed);
         let (event, ended) = match outcome {
             Outcome::Completed => ("turn_completed", "completed"),
             Outcome::Canceled => ("turn_canceled", "canceled"),
@@ -1204,6 +1204,10 @@ impl Host {
         record["status"] = json!(if ended == "failed" { "error" } else { "idle" });
         record["pendingPermissions"] = json!([]);
         record["updatedAt"] = now();
+        // Stopped by the plan's usage limit: it goes on by itself.
+        let goes_on = matches!(outcome, Outcome::Failed { kind: FailureKind::UsageLimit { .. }, .. })
+            && crate::config::read(&self.home).is_ok_and(|config| crate::limits::enabled(&config));
+        crate::limits::ended(record, outcome, progressed, goes_on, chrono::Utc::now().timestamp());
         if ended != "canceled" && !waiting_workers {
             record["requiresAttention"] = json!(true);
             record["attentionReason"] = json!(if ended == "failed" {
@@ -2160,6 +2164,7 @@ pub(crate) fn send_turn(
     }
     record["readTo"] = Value::Null;
     record["requiresAttention"] = json!(false);
+    crate::limits::began(record, source);
     record["lastUserMessageAt"] = ts.clone();
     record["updatedAt"] = ts;
     host.persist().map_err(|error| error.to_string())?;
@@ -3225,6 +3230,21 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         "set_daemon_config_request" => {
             let config = crate::config::update(&host.home, &request["config"])
                 .map_err(|error| error.to_string())?;
+            // Turned off: nor does what already waits for a limit go on.
+            if !crate::limits::enabled(&config) {
+                let waiting: Vec<String> = host
+                    .state
+                    .agents
+                    .iter_mut()
+                    .filter_map(|(id, agent)| crate::limits::forget(agent).then(|| id.clone()))
+                    .collect();
+                if !waiting.is_empty() {
+                    host.persist().map_err(|error| error.to_string())?;
+                }
+                for agent in &waiting {
+                    host.update_agent(agent);
+                }
+            }
             host.restart_idle_sessions();
             host.publish("providers_snapshot_update", provider::snapshot(&config));
             if request["config"].get("archivedWorktreeCleanup").is_some()
@@ -3279,6 +3299,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let turns = host.timeline(agent_id)?.turns_from(message);
             if turns == 0 {
                 return Err("That message is not in this conversation".into());
+            }
+            if host.state.agents.get_mut(agent_id).is_some_and(crate::limits::forget) {
+                host.update_agent(agent_id);
             }
             let commands = session(shared, &mut host, agent_id)?;
             host.rewinds.insert(
@@ -3533,6 +3556,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     agent["archivedAt"] = now();
                     agent["status"] = json!("idle");
                     agent["pendingPermissions"] = json!([]);
+                    crate::limits::forget(agent);
                     archived = true;
                 }
                 "set_agent_model_request" => {
@@ -4173,12 +4197,23 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             if host.cancel_single(&agent) {
                 force_canceled.push(agent.clone());
             }
+            host.state.agents.get_mut(&agent).map(crate::limits::forget);
             if !is_scheduled_root {
                 force_canceled.extend(crate::orchestration::on_parent_cancel(&mut host, &agent));
             }
             let _ = host.persist();
             host.update_agent(&agent);
             json!({"agentId":agent})
+        }
+        // A conversation that waits for a usage limit to lift stays stopped.
+        "agent.continue.cancel.request" => {
+            let agent = text(request, "agentId")?.to_owned();
+            let canceled = crate::limits::forget(host.state.agents.get_mut(&agent).ok_or("Unknown agent")?);
+            if canceled {
+                host.persist().map_err(|error| error.to_string())?;
+                host.update_agent(&agent);
+            }
+            json!({"agentId":agent,"canceled":canceled})
         }
         "retry_agent_request" => {
             let agent = text(request, "agentId")?.to_owned();

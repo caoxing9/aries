@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  Clock,
   Copy,
   File,
   ImageIcon,
@@ -26,6 +27,7 @@ import {
 } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
+  cancelContinue,
   loadOlder,
   notify,
   openAgent,
@@ -806,6 +808,27 @@ function RetryButton({ tone, label = t('Retry'), onClick }: { tone: string; labe
   )
 }
 
+/** Under a turn the usage limit stopped: when it goes on by itself, and a way not to. */
+function ContinuesAt({ agentId }: { agentId: string }) {
+  const at = useApp((s) => s.agents[agentId]?.continueAt)
+  if (!at) return null
+  return (
+    <div className="flex min-h-[26px] items-center gap-2" data-testid="continues-at">
+      <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="text-[12px] text-muted-foreground">
+        {tf('Continues by itself at {}', chatTime(at, undefined, isZh()))}
+      </span>
+      <button
+        type="button"
+        onClick={() => cancelContinue(agentId)}
+        className="flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+      >
+        {t("Don't continue")}
+      </button>
+    </div>
+  )
+}
+
 interface RowProps {
   row: Row
   items: Item[]
@@ -879,6 +902,10 @@ const RowView = memo(function RowView({
     case 'user':
       return item.source === 'orchestration' ? (
         <OrchestrationDeliveryRow agentId={agentId} item={item} />
+      ) : item.source === 'limit' ? (
+        <p className="text-center text-[12px] text-(--fg-faint) select-none">
+          {t('Usage limit lifted · continued by itself')}
+        </p>
       ) : (
         <UserRow item={item} cwd={cwd} agentId={agentId} />
       )
@@ -910,19 +937,22 @@ const RowView = memo(function RowView({
     case 'error':
       // A line where the reply would be: the mark says it failed, the words say why, quietly.
       return (
-        <div className="flex min-h-[26px] items-center gap-2">
-          <CircleAlert className="size-3.5 shrink-0 text-(--danger)" />
-          <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">
-            {item.message}
-          </span>
-          {last && !running && !readOnly && (
-            <RetryButton
-              tone="var(--danger)"
-              label={turnHasProgress(items) ? t('Continue') : t('Retry')}
-              onClick={() => retryOrContinue(agentId, items)}
-            />
-          )}
-        </div>
+        <>
+          <div className="flex min-h-[26px] items-center gap-2">
+            <CircleAlert className="size-3.5 shrink-0 text-(--danger)" />
+            <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">
+              {item.message}
+            </span>
+            {last && !running && !readOnly && (
+              <RetryButton
+                tone="var(--danger)"
+                label={turnHasProgress(items) ? t('Continue') : t('Retry')}
+                onClick={() => retryOrContinue(agentId, items)}
+              />
+            )}
+          </div>
+          {last && !running && !readOnly && <ContinuesAt agentId={agentId} />}
+        </>
       )
     case 'retry': {
       const hostActive = running && last && item.source === 'aries'

@@ -118,6 +118,8 @@ struct Claude {
     fresh: bool,
     /// A notice about the endpoint not answering went out this turn.
     retries: u32,
+    /// The plan's usage limit is reached: when it lifts (Unix seconds).
+    limited: Option<i64>,
     /// Claude Code is compacting, and that was said.
     compacting: bool,
     requests: u64,
@@ -163,6 +165,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         renewed: false,
         fresh: false,
         retries: 0,
+        limited: None,
         compacting: false,
         requests: 0,
         model: String::new(),
@@ -865,6 +868,8 @@ impl Claude {
                     (self.emit)(Event::Suggestion(text.to_owned()));
                 }
             }
+            // Said when where the plan's limits stand changes.
+            Some("rate_limit_event") => self.limits(&event["rate_limit_info"]),
             Some("result") if self.lost(&event) => self.renew().await?,
             Some("result") => self.result(&event),
             Some("control_request") => {
@@ -1097,6 +1102,12 @@ impl Claude {
         // What Claude Code writes in the model's place when a request
         // fails; the turn's result says the same as its error.
         let stand_in = message["model"] == "<synthetic>" || !event["error"].is_null();
+        // The limit that refused the request, also when it stands as it did
+        // the last time (no `rate_limit_event` then).
+        let limits = &event["api_error_params"]["rate_limit_info"];
+        if limits.is_object() {
+            self.limits(limits);
+        }
         let streamed = message["id"]
             .as_str()
             .is_some_and(|id| self.streamed.contains(id));
@@ -1350,6 +1361,13 @@ impl Claude {
         }
     }
 
+    /// Where the plan's limits stand: `rejected`, one is reached and nothing
+    /// is paid beyond it.
+    fn limits(&mut self, info: &Value) {
+        let reached = info["status"] == "rejected" && info["isUsingOverage"] != true;
+        self.limited = info["resetsAt"].as_i64().filter(|_| reached);
+    }
+
     fn result(&mut self, event: &Value) {
         let failed = event["is_error"] == true;
         self.outcome = match (failed, self.stopping) {
@@ -1371,6 +1389,14 @@ impl Claude {
             ),
             _ => Outcome::Completed,
         };
+        // Stopped by the plan's limit: so `api_error` says, or (a CLI from
+        // before it) the words.
+        if let Outcome::Failed { kind, message } = &mut self.outcome
+            && let Some(lifts) = self.limited
+            && event["api_error"].as_str().map_or_else(|| message.contains("limit"), |error| error == "usage_limit_reached")
+        {
+            *kind = super::FailureKind::UsageLimit { lifts };
+        }
         self.stopping = false;
         if let Some(cost) = event["total_cost_usd"].as_f64() {
             self.spent = cost;
