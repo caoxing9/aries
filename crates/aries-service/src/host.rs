@@ -1407,6 +1407,7 @@ impl Host {
                             clear_context_usage(record);
                             record["cuts"] = json!(record["cuts"].as_u64().unwrap_or(0) + 1);
                         }
+                        self.persist().map_err(|error| error.to_string())?;
                     }
                     Ok(())
                 });
@@ -4777,12 +4778,21 @@ mod tests {
     }
 
     #[test]
-    fn compaction_context_reset_preserves_accounting() {
-        let mut record = json!({"lastUsage":{
-            "contextWindowUsedTokens":172000, "contextWindowMaxTokens":200000, "totalCostUsd":1.25
-        }});
-        clear_context_usage(&mut record);
-        assert_eq!(record["lastUsage"], json!({"totalCostUsd":1.25}));
+    fn compaction_rewind_persists_context_reset_and_preserves_accounting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+        host.state.agents.insert("agent".into(), json!({
+            "id":"agent","provider":"codex","cwd":dir.path(),"status":"idle",
+            "persistence":{"sessionId":"thread"},
+            "lastUsage":{"contextWindowUsedTokens":172000,"contextWindowMaxTokens":200000,"totalCostUsd":1.25}
+        }));
+        host.append("agent", json!({"type":"user_message","messageId":"first","text":"start"})).unwrap();
+        host.persist().unwrap();
+        host.rewinds.insert("agent".into(), (json!("request"), "first".into(), true));
+        host.heard("agent", Event::Rewound(Ok(())));
+        let saved = State::load(dir.path()).unwrap();
+        assert_eq!(saved.agents["agent"]["lastUsage"], json!({"totalCostUsd":1.25}));
+        assert_eq!(saved.agents["agent"]["cuts"], 1);
     }
 
     #[test]

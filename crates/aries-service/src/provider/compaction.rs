@@ -115,24 +115,21 @@ impl Tracker {
         let native_id = patch["compactionId"].as_str().filter(|id| !id.is_empty());
         let loading = patch["status"] == "loading";
         if let Some(id) = native_id
-            && let Some(index) = self
+            && let Some(entry) = self
                 .recent
-                .iter()
-                .rposition(|entry| entry.native_id.as_deref() == Some(id))
+                .iter_mut()
+                .rev()
+                .find(|entry| entry.native_id.as_deref() == Some(id))
         {
-            if loading && self.busy {
-                self.recent.remove(index);
-            } else {
-                let item = &mut self.recent[index].item;
-                if loading || item["status"] != "unconfirmed" {
-                    return None;
-                }
-                item["status"] = patch["status"].clone();
-                if let Some(error) = patch.get("error") {
-                    item["error"] = error.clone();
-                }
-                return Some(item.clone());
+            let item = &mut entry.item;
+            if loading || item["status"] != "unconfirmed" {
+                return None;
             }
+            item["status"] = patch["status"].clone();
+            if let Some(error) = patch.get("error") {
+                item["error"] = error.clone();
+            }
+            return Some(item.clone());
         }
         if !self.busy {
             return None;
@@ -382,6 +379,31 @@ mod tests {
         assert_ne!(rows[4]["compactionId"], rows[0]["compactionId"]);
         assert_eq!(rows[4]["beforeTokens"], 90000);
         assert_eq!(rows[4]["afterTokens"], 25000);
+    }
+
+    #[test]
+    fn previous_turn_summary_cannot_claim_a_new_manual_request() {
+        let summary = acp_update(&json!({
+            "sessionUpdate":"compaction_summary_chunk","compactionId":"one"
+        }))
+        .unwrap();
+        let rows = compactions(vec![
+            status("one", "loading"),
+            Event::Idle(Outcome::Completed),
+            Event::Busy,
+            Event::Item(manual()),
+            Event::Item(summary),
+            status("one", "loading"),
+            status("one", "completed"),
+            status("two", "loading"),
+            status("two", "completed"),
+        ]);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0]["compactionId"], rows[3]["compactionId"]);
+        assert_eq!(rows[3]["trigger"], "auto");
+        assert_eq!(rows[2]["compactionId"], rows[4]["compactionId"]);
+        assert_eq!(rows[4]["trigger"], "manual");
+        assert_eq!(rows[4]["status"], "completed");
     }
 
     #[test]
