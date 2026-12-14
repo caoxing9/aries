@@ -23,6 +23,12 @@ export interface Host {
    * to when connecting. Kept apart so that learning it does not reconnect.
    */
   p2p?: { id: string; relay: string | null }
+  /**
+   * Its bridge's place at the relay, as the bridge last said
+   * (`aries_bridge_p2p`'s `offer`; `null`: it has none): newer than the
+   * pairing link's, put in its place when connecting. Kept apart as `p2p` is.
+   */
+  relayOffer?: string | null
   /** Whether its Aries writes what is said (`speech/*`), as it last answered: an older one does not. */
   dictates?: boolean
 }
@@ -144,10 +150,17 @@ export function learnHostName(id: string, hostname: string): void {
 }
 
 /** How the host's bridge is reached peer to peer, as it says. */
-export function learnHostP2p(id: string, p2pId: string, relay: string | null): void {
+export function learnHostP2p(id: string, p2pId: string, relay: string | null, offer?: string | null): void {
   const host = useHosts.getState().hosts.find((h) => h.id === id)
-  if (!host || (host.p2p?.id === p2pId && host.p2p.relay === relay)) return
-  useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, p2p: { id: p2pId, relay } } : h)) }))
+  if (!host) return
+  const sameP2p = host.p2p?.id === p2pId && host.p2p.relay === relay
+  const sameOffer = offer === undefined || host.relayOffer === offer
+  if (sameP2p && sameOffer) return
+  useHosts.setState((s) => ({
+    hosts: s.hosts.map((h) =>
+      h.id === id ? { ...h, p2p: { id: p2pId, relay }, ...(offer === undefined ? {} : { relayOffer: offer }) } : h,
+    ),
+  }))
   save()
 }
 

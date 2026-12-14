@@ -207,6 +207,29 @@ export function withP2p(url: string, id: string, relay: string | null): string |
   return formatPairingLink(link.lan, url, link.name, { id, relay })
 }
 
+/**
+ * A pairing link with the bridge's place at the relay as the bridge says
+ * it now (`offer`; `null`: it has none); `null` when `url` is not a link
+ * with a LAN part, or already says just that.
+ */
+export function withRelay(url: string, offer: string | null): string | null {
+  const link = parsePairingLink(url)
+  if (!link?.lan) return null
+  const now = offer === null ? null : parseRelayOffer(offer)
+  if (offer !== null && !now) return null
+  const same = (a: RelayOffer | null, b: RelayOffer | null) =>
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.serverId === b.serverId &&
+      a.endpoint === b.endpoint &&
+      a.useTls === b.useTls &&
+      b64(a.daemonKey) === b64(b.daemonKey))
+  if (same(link.relay, now)) return null
+  const p2p = link.p2p ? { id: link.p2p, relay: link.p2pRelay } : null
+  return formatPairingLink(link.lan, offer, link.name, p2p)
+}
+
 /** The relay half of a pairing link: Paseo's offer format, Aries's scheme. */
 export function formatRelayOffer(serverId: string, publicKey: Uint8Array, endpoint: string, useTls: boolean): string {
   const offer = JSON.stringify({ v: 2, serverId, daemonPublicKeyB64: b64(publicKey), relay: { endpoint, useTls } })

@@ -8,7 +8,7 @@ import Constants from 'expo-constants'
 import * as Device from 'expo-device'
 import * as SecureStore from 'expo-secure-store'
 import { connectHost, type HostEnv } from '@aries/bridge/host'
-import { withP2p } from '@aries/bridge/links'
+import { withP2p, withRelay } from '@aries/bridge/links'
 import type { WebSocketLike } from '@aries/bridge/socket'
 import type { Opener } from '@aries/core/client'
 import { uuid } from '@aries/core/session'
@@ -41,7 +41,7 @@ function reachable(addr: string, ms: number): Promise<boolean> {
   })
 }
 
-/** When peer to peer last failed for each computer: the relay directly for a while after. */
+/** When peer to peer last failed for each computer: the relay first for a while after. */
 const p2pFailed = new Map<string, number>()
 const P2P_REST_MS = 600_000
 const resting = (id: string): boolean => Date.now() - (p2pFailed.get(id) ?? -Infinity) < P2P_REST_MS
@@ -59,10 +59,8 @@ export const env: HostEnv = {
   find,
   ...(p2p
     ? {
-        p2p: async (id: string, relay: string | null, ms: number) => {
-          if (resting(id)) throw new Error('Peer to peer failed a moment ago')
-          return `127.0.0.1:${await p2p!.forward(id, relay, ms)}`
-        },
+        p2p: async (id: string, relay: string | null, ms: number) => `127.0.0.1:${await p2p!.forward(id, relay, ms)}`,
+        p2pResting: resting,
         p2pWarm: (relay: string | null) => p2p!.warm(relay),
         // From the first failure: one while resting does not lengthen the rest.
         p2pFailed: (id: string) => {
@@ -105,10 +103,11 @@ export function opener(host: Host): Opener {
     const net = await NetInfo.fetch().catch(() => null)
     // As saved now: what its bridge said of peer to peer since.
     const now = useHosts.getState().hosts.find((h) => h.id === host.id) ?? host
-    const url = (now.p2p && withP2p(now.url, now.p2p.id, now.p2p.relay)) || now.url
+    const paired = (now.p2p && withP2p(now.url, now.p2p.id, now.p2p.relay)) || now.url
+    const url = (now.relayOffer !== undefined && withRelay(paired, now.relayOffer)) || paired
     const upstream = await connectHost(env, url, {
       skipLan: net?.type === 'cellular',
-      onP2p: (id, relay) => learnHostP2p(host.id, id, relay),
+      onP2p: (id, relay, offer) => learnHostP2p(host.id, id, relay, offer),
     })
     const hello: Record<string, unknown> = {
       type: 'hello',
