@@ -328,8 +328,9 @@ to a loopback listener of the bridge's and served as the LAN's are (the same
 handshake and token). Pairing links name the endpoint (`p2p=`, `p2pRelay=`),
 and a device that says `"p2p": true` with its token is told it
 (`aries_bridge_p2p`) before anything of the service's. A device tries the
-LAN, then the relay when its pairing has one, and peer to peer only after
-those. Settings › Devices says which devices came peer to peer.
+LAN, then peer to peer, and the relay last — a fallback for when peer to
+peer does not come through. Settings › Devices says which devices came peer
+to peer.
 Away from the LAN, a session's long text is deflated before it is sealed and
 every record travels as binary, when both ends offer it in the handshake
 (`@aries/bridge/channel`); on the LAN, and with an app not updated yet, records
