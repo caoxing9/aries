@@ -157,6 +157,8 @@
   "No pending approvals, blocked workers, or unread reviews across your workspaces.": "所有工作区都没有待审批、阻塞的子任务或未读审查。",
   "No ready providers available": "暂无可用的提供方",
   "No reply from this worker yet": "该子任务还没有回复",
+  "Open in File Explorer": "在文件资源管理器中打开",
+  "Open in file manager": "在文件管理器中打开",
   "Open in Finder": "在访达中打开",
   "Open in {}": "在 {} 中打开",
   "Optional focus (e.g. edge cases, security)…": "可选关注点（如边界条件、安全性）…",

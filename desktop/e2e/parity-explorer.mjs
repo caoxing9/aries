@@ -3,8 +3,18 @@
 // Chinese.
 //   pnpm run build && node e2e/parity-explorer.mjs
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { launch } from './harness.mjs'
 
 const APP = `// The app's entry.
@@ -36,7 +46,13 @@ const CHANGED = APP.replace(
 async function run(lang) {
   const zh = lang === 'zh'
   const L = (en, cn) => (zh ? cn : en)
-  const t = await launch({ env: { ARIES_LANG: lang } })
+  // What opens an editor (`open` on macOS, the editor's command elsewhere): a stand-in that notes what it was given.
+  const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-bin-'))
+  for (const name of ['open', 'code']) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$@" > '${bin}/opened'\n`)
+    chmodSync(join(bin, name), 0o755)
+  }
+  const t = await launch({ env: { ARIES_LANG: lang, PATH: `${bin}${delimiter}${process.env.PATH}` } })
   const { page } = t
   const step = (name) => console.log(`parity-explorer (${lang}): ${name}`)
   const shot = async (name) => {
@@ -172,6 +188,29 @@ async function run(lang) {
     await onHost('another-computer')
     await onHost(null)
 
+    step("the conversation's folder opened from its Summary")
+    const here = realpathSync(t.project)
+    await t.app.evaluate(({ shell }) => {
+      globalThis.openedPaths = []
+      shell.openPath = async (path) => (globalThis.openedPaths.push(path), '')
+    })
+    const OPEN = { darwin: L('Open in Finder', '在访达中打开') }
+    const open = OPEN[process.platform] ?? L('Open in file manager', '在文件管理器中打开')
+    await page.getByTestId('session-inspector-trigger').click()
+    const summary = page.getByTestId('session-inspector')
+    await summary.getByRole('button', { name: open, exact: true }).click()
+    await summary.getByRole('button', { name: L('Choose editor', '选择编辑器') }).click()
+    await page.getByRole('menuitem', { name: open, exact: true }).waitFor()
+    await shot('10b-summary-open')
+    await page.getByRole('menuitem', { name: L('Open in VS Code', '在 VS Code 中打开') }).click()
+    for (let i = 0; i < 50 && !existsSync(join(bin, 'opened')); i++) await page.waitForTimeout(100)
+    const paths = await t.app.evaluate(() => globalThis.openedPaths)
+    if (JSON.stringify(paths) !== JSON.stringify([here])) throw new Error(`opened ${JSON.stringify(paths)}`)
+    const given = readFileSync(join(bin, 'opened'), 'utf8').trim().split('\n')
+    if (given.at(-1) !== here) throw new Error(`the editor was given ${JSON.stringify(given)}`)
+    await page.getByTestId('session-inspector-trigger').click()
+    await summary.waitFor({ state: 'detached' })
+
     step('the terminal')
     await page.keyboard.press('Control+`')
     await page.locator('[data-panel="terminal"] .xterm-rows').waitFor({ timeout: 15_000 })
@@ -218,6 +257,7 @@ async function run(lang) {
     if (t.errors.length) throw new Error(`page errors: ${t.errors.join('\n')}`)
   } finally {
     await t.close()
+    rmSync(bin, { recursive: true, force: true })
   }
 }
 
