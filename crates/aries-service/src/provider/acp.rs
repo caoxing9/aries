@@ -490,6 +490,9 @@ impl Acp {
         method: &str,
         params: Value,
     ) -> io::Result<Result<Value, (i64, String)>> {
+        if matches!(method, "session/load" | "session/new" | "session/fork") {
+            self.compaction.reset(&mut self.emit);
+        }
         let id = self.request(method, params, Sent::Other).await?;
         self.sent.remove(&id);
         loop {
@@ -538,7 +541,7 @@ impl Acp {
         self.calls.clear();
         self.restart = false;
         self.grok_options = Value::Null;
-        self.compaction = Default::default();
+        self.compaction.reset(&mut self.emit);
     }
 
     fn spawn_gemini(&self) -> io::Result<(Process, Option<String>)> {
@@ -1498,7 +1501,7 @@ impl Acp {
             Some("available_commands_update") => {
                 if let Some(list) = super::antigravity::acp_commands(update, self.start.family) {
                     self.compaction.set(&list);
-                    (self.emit)(Event::SessionCommands(list));
+                    (self.emit)(Event::SessionCommands(Some(list)));
                 }
             }
             Some("compaction_update" | "compaction_summary_chunk") if self.busy => {

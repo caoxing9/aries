@@ -3441,6 +3441,9 @@ impl Antigravity {
         method: &str,
         params: Value,
     ) -> io::Result<Result<Value, (i64, String)>> {
+        if matches!(method, "session/resume" | "session/new" | "session/fork") {
+            self.compaction.reset(&mut self.emit);
+        }
         let id = self.request(method, params, Sent::Other).await?;
         loop {
             let Some(line) = super::line(&mut self.process).await else {
@@ -4093,7 +4096,7 @@ impl Antigravity {
     }
 
     fn close(&mut self) {
-        self.compaction = Default::default();
+        self.compaction.reset(&mut self.emit);
         self.process = None;
         self.ready = false;
         self.detached = false;
@@ -5256,7 +5259,7 @@ impl Antigravity {
             Some("available_commands_update") => {
                 if let Some(list) = acp_commands(update, "antigravity") {
                     self.compaction.set(&list);
-                    (self.emit)(Event::Commands(list));
+                    (self.emit)(Event::SessionCommands(Some(list)));
                 }
             }
             Some("compaction_update" | "compaction_summary_chunk") if self.busy => {
@@ -6225,7 +6228,7 @@ mod tests {
         let cmds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = cmds.clone();
         let mut agent = test_agent(Box::new(move |event| {
-            if let Event::Commands(list) = event {
+            if let Event::SessionCommands(list) = event {
                 sink.borrow_mut().push(list);
             }
         }));
@@ -6239,7 +6242,7 @@ mod tests {
             ]
         }));
         assert_eq!(cmds.borrow().len(), 1);
-        let list = cmds.borrow()[0].as_array().unwrap().clone();
+        let list = cmds.borrow()[0].as_ref().unwrap().as_array().unwrap().clone();
         let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -6247,6 +6250,8 @@ mod tests {
         );
         assert_eq!(list[0]["argumentHint"], "<task>");
         assert_eq!(list[2]["description"], "Pick a model");
+        agent.close();
+        assert!(matches!(cmds.borrow().last(), Some(None)));
     }
 
     #[test]

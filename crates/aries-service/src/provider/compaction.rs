@@ -25,6 +25,11 @@ pub struct AcpCommands {
 }
 
 impl AcpCommands {
+    pub fn reset(&mut self, emit: &mut Emit) {
+        *self = Self::default();
+        emit(Event::SessionCommands(None));
+    }
+
     pub fn set(&mut self, commands: &Value) {
         self.available = commands
             .as_array()

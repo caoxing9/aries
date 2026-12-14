@@ -1433,7 +1433,7 @@ impl Host {
             }
             Event::SessionCommands(list) => {
                 if let Some(live) = self.sessions.get_mut(agent) {
-                    live.session_commands = Some(list);
+                    live.session_commands = list;
                 }
                 return;
             }

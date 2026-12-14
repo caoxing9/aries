@@ -85,7 +85,7 @@ pub enum Event {
     Title(String),
     /// The commands the CLI has where the agent runs.
     Commands(Value),
-    SessionCommands(Value),
+    SessionCommands(Option<Value>),
     /// The provider discovered its model catalog.
     ProviderModels,
     /// An agent this one started, by its id: what is known of it now
