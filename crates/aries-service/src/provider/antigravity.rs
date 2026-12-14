@@ -1162,7 +1162,7 @@ impl SessionReplay {
     fn apply(&mut self, update: &Value) {
         match update["sessionUpdate"].as_str() {
             Some("compaction_update" | "compaction_summary_chunk") => {
-                if let Some(item) = super::compaction::acp_update(update) {
+                if let Some(mut item) = super::compaction::acp_update(update) {
                     if let Some(previous) = self.items.iter_mut().rev().find(|entry| {
                         entry["type"] == "compaction" && entry["compactionId"] == item["compactionId"]
                     }) {
@@ -1170,6 +1170,9 @@ impl SessionReplay {
                             *previous = item;
                         }
                     } else {
+                        if item["status"] == "loading" {
+                            item["status"] = json!("unconfirmed");
+                        }
                         self.items.push(item);
                         self.last_text_kind = None;
                     }
@@ -6200,6 +6203,21 @@ mod tests {
         assert!(!agent.busy);
         assert!(!agent.detached);
         assert_eq!(*states.borrow(), vec!["busy", "idle"]);
+    }
+
+    #[test]
+    fn replayed_compactions_wait_for_a_result_without_showing_a_live_spinner() {
+        let mut replay = SessionReplay::default();
+        let chunk = json!({"sessionUpdate":"compaction_summary_chunk","compactionId":"one",
+            "content":{"type":"text","text":"summary"}});
+        replay.apply(&chunk);
+        replay.apply(&json!({"sessionUpdate":"compaction_update","compactionId":"two","status":"in_progress"}));
+        replay.apply(&json!({"sessionUpdate":"compaction_update","compactionId":"one","status":"completed"}));
+        replay.apply(&chunk);
+        assert_eq!(replay.items.len(), 2);
+        assert_eq!(replay.items[0]["status"], "completed");
+        assert_eq!(replay.items[1]["status"], "unconfirmed");
+        assert!(replay.items[0].get("content").is_none());
     }
 
     #[test]

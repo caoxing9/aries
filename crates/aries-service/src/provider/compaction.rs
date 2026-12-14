@@ -21,7 +21,7 @@ pub fn claude_boundary(event: &Value) -> Value {
 #[derive(Default)]
 pub struct AcpCommands {
     available: Vec<String>,
-    manual: bool,
+    pending: Option<String>,
 }
 
 impl AcpCommands {
@@ -37,19 +37,24 @@ impl AcpCommands {
     }
 
     pub fn requested(&mut self, prompt: &Value) -> bool {
-        let command = prompt[0]["text"]
+        self.pending = prompt[0]["text"]
             .as_str()
             .and_then(|text| text.split_whitespace().next())
-            .and_then(|word| word.strip_prefix('/'));
-        self.manual = matches!(command, Some("compact" | "compress"));
-        self.available
-            .iter()
-            .any(|name| Some(name.as_str()) == command)
+            .and_then(|word| word.strip_prefix('/'))
+            .filter(|name| matches!(*name, "compact" | "compress"))
+            .map(str::to_owned);
+        self.pending
+            .as_ref()
+            .is_some_and(|name| self.available.contains(name))
     }
 
-    pub fn update(&self, update: &Value) -> Option<Value> {
+    pub fn update(&mut self, update: &Value) -> Option<Value> {
         let mut item = acp_update(update)?;
-        if self.manual {
+        if self
+            .pending
+            .take()
+            .is_some_and(|name| self.available.contains(&name))
+        {
             item["trigger"] = json!("manual");
         }
         Some(item)
@@ -328,7 +333,12 @@ mod tests {
         let mut commands = AcpCommands::default();
         let prompt = json!([{"type":"text","text":"/compress"}]);
         assert!(!commands.requested(&prompt));
+        let progress =
+            json!({"sessionUpdate":"compaction_update","compactionId":"a","status":"in_progress"});
+        assert!(commands.update(&progress).unwrap().get("trigger").is_none());
+        assert!(!commands.requested(&prompt));
         commands.set(&json!([{"name":"compress"}]));
+        assert_eq!(commands.update(&progress).unwrap()["trigger"], "manual");
         assert!(commands.requested(&prompt));
         let chunk = commands.update(&json!({
             "sessionUpdate":"compaction_summary_chunk","compactionId":"x","content":{"type":"text","text":"summary"}
@@ -336,6 +346,7 @@ mod tests {
         assert_eq!(chunk["trigger"], "manual");
         assert_eq!(chunk["status"], "loading");
         assert!(chunk.get("content").is_none());
+        assert!(commands.update(&progress).unwrap().get("trigger").is_none());
         let canceled = acp_update(&json!({
             "sessionUpdate":"compaction_update","compactionId":"x","status":"cancelled"
         }))
