@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, normalize } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { Appearance, EditorId } from '../shared/bridge'
 import { setUpAppIcon } from './appIcon'
@@ -109,7 +109,8 @@ function start(): void {
     if (typeof url === 'string' && /^(https?|mailto):/.test(url)) return shell.openExternal(url)
   })
   ipcMain.handle('shell:revealPath', (_event, path: string) => {
-    if (typeof path === 'string' && path.startsWith('/')) shell.showItemInFolder(path)
+    // Windows' File Explorer takes only its own separators.
+    if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(normalize(path))
   })
   let cachedEditors: Exclude<EditorId, 'finder'>[] | null = null
   ipcMain.handle('shell:detectedEditors', async () => {

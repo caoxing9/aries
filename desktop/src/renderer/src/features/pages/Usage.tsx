@@ -38,7 +38,7 @@ import {
   windowLength,
 } from '../../../../shared/usage'
 import { ProviderMark } from '../ProviderMark'
-import { useHosts } from '../hosts/store'
+import { onAnotherComputer, useHosts } from '../hosts/store'
 import {
   compactWindowParts,
   groupUsageByFamily,
@@ -374,9 +374,8 @@ function HistorySection() {
   const [range, setRange] = useState<Range>('week')
   const report = useUsage((s) => s.report)
   const reading = useUsage((s) => s.reading)
-  const hosts = useHosts((s) => s.state)
   // Connected to another computer: the numbers are this one's.
-  const remote = !!hosts && hosts.current !== null && !hosts.spaces.some((s) => s.id === hosts.current)
+  const remote = useHosts((s) => onAnotherComputer(s.state))
   const stats = report?.[range]
   return (
     <section className="flex flex-col gap-4">
@@ -959,8 +958,7 @@ function LimitsSection() {
   const limits = useUsage((s) => s.limits)
   const error = useUsage((s) => s.limitsError)
   const agents = useApp((s) => s.providers)
-  const hosts = useHosts((s) => s.state)
-  const remote = !!hosts && hosts.current !== null && !hosts.spaces.some((s) => s.id === hosts.current)
+  const remote = useHosts((s) => onAnotherComputer(s.state))
   const [using, setUsing] = useState<{ provider: string; option: ResetOption } | null>(null)
   // Exclude explicitly disabled agents while preserving plugin-contributed quota entries.
   const list =

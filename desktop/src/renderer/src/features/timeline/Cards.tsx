@@ -45,6 +45,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { isZh, plural, t, tf } from '@/i18n'
 import type { Item, TodoLine } from '@aries/core/timeline'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { ImageViewer } from '../conversation/Attachments'
 import { notify } from '@/store/app'
@@ -355,7 +356,7 @@ function FileMenuItems({
       </MenuItem>
       <MenuItem onSelect={() => openPath(path, true)}>
         <FolderOpen />
-        {t('Show in Finder')}
+        {revealLabel()}
       </MenuItem>
       <Separator />
       <MenuItem

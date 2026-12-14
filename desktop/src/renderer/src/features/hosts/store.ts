@@ -21,6 +21,10 @@ export const useHosts = create<Hosts>(() => ({ state: null, devices: null, reque
 
 const api = () => window.aries.hosts
 
+/** Connected to another computer (a space is this one's): its files are not here. */
+export const onAnotherComputer = (state: HostsState | null): boolean =>
+  !!state && state.current !== null && !state.spaces.some((s) => s.id === state.current)
+
 /** The same empty list each time: a selector's new `[]` would render forever. */
 export const NO_SPACES: HostsState['spaces'] = []
 

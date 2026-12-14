@@ -1092,6 +1092,8 @@
   "Show all": "全部显示",
   "Show changes": "显示更改",
   "Show files": "显示文件",
+  "Show in File Explorer": "在文件资源管理器中显示",
+  "Show in file manager": "在文件管理器中显示",
   "Show in Finder": "在访达中显示",
   "Show more": "显示更多",
   "Show sub-agents · {}": "显示子 Agent · {}",

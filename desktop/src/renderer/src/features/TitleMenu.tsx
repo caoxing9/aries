@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
 import type { Agent, Workspace } from '@aries/core/model'
+import { revealLabel } from '@/lib/reveal'
 import { tildify } from '@/lib/utils'
 import { openInNewWindow } from '@/lib/window'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
@@ -241,7 +242,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => void window.aries.revealPath(dir)}>
                     <FolderOpen />
-                    {t('Show in Finder')}
+                    {revealLabel()}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => copy(dir)}>
                     <Copy />
