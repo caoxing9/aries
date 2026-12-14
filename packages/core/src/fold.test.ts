@@ -51,6 +51,18 @@ const edit = (id: string, path: string, diff: string) =>
 const wrote = (id: string, path: string) => tool(id, 'write', 'completed', path, { filePath: path, content: 'x' })
 
 describe('fold', () => {
+  it('keeps compaction visible outside settled tool groups', () => {
+    const items: Item[] = [
+      asked('review'),
+      tool('a', 'read', 'completed', 'src/a.rs'),
+      { kind: 'compaction', status: 'completed' },
+      said('done'),
+    ]
+    for (const mode of ['quiet', 'stream'] as const) {
+      expect(keys(items, false, {}, mode)).toContain('2')
+    }
+  })
+
   it('folds three calls in a row into one line, not two', () => {
     const three = [
       tool('a', 'shell', 'completed', 'ls'),

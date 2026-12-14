@@ -1161,6 +1161,23 @@ impl SessionReplay {
 
     fn apply(&mut self, update: &Value) {
         match update["sessionUpdate"].as_str() {
+            Some("compaction_update" | "compaction_summary_chunk") => {
+                if let Some(mut item) = super::compaction::acp_update(update) {
+                    if let Some(previous) = self.items.iter_mut().rev().find(|entry| {
+                        entry["type"] == "compaction" && entry["compactionId"] == item["compactionId"]
+                    }) {
+                        if item["status"] != "loading" {
+                            *previous = item;
+                        }
+                    } else {
+                        if item["status"] == "loading" {
+                            item["status"] = json!("unconfirmed");
+                        }
+                        self.items.push(item);
+                        self.last_text_kind = None;
+                    }
+                }
+            }
             Some("user_message_chunk") => {
                 if let Some(text) = update["content"]["text"].as_str() {
                     self.push_text("user_message", text);
@@ -1405,7 +1422,7 @@ pub async fn load_session(
     let loading = async {
         if let Some(p) = process.as_mut() {
             p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
-                "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+                "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"session":{"compaction":{}}},
                 "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1981,7 +1998,7 @@ const COMMANDS: [(&str, &str); 7] = [
 
 /// Normalizes an ACP `available_commands_update` payload into Aries's slash
 /// command list, appending Aries's own UI shortcuts that are not already listed.
-pub(super) fn available_commands(update: &Value) -> Option<Value> {
+pub(super) fn acp_commands(update: &Value, family: &str) -> Option<Value> {
     let entries = update["availableCommands"].as_array()?;
     let mut list = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -2007,6 +2024,9 @@ pub(super) fn available_commands(update: &Value) -> Option<Value> {
             item["argumentHint"] = json!(hint);
         }
         list.push(item);
+    }
+    if family == "gemini" {
+        return Some(Value::Array(list));
     }
     for (name, description) in COMMANDS {
         if seen.insert(name.to_ascii_lowercase()) {
@@ -2047,7 +2067,7 @@ async fn acp_command_answer(
         if message["method"] == "session/update" {
             let update = &message["params"]["update"];
             if update["sessionUpdate"] == "available_commands_update"
-                && let Some(list) = available_commands(update)
+                && let Some(list) = acp_commands(update, "antigravity")
             {
                 *found = Some(list);
             }
@@ -2160,7 +2180,7 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
                     if message["method"] == "session/update" {
                         let update = &message["params"]["update"];
                         if update["sessionUpdate"] == "available_commands_update"
-                            && let Some(list) = available_commands(update)
+                            && let Some(list) = acp_commands(update, "antigravity")
                         {
                             found = Some(list);
                             break;
@@ -3254,6 +3274,7 @@ struct Antigravity {
     /// Portable parent context prepended once on the first prompt when native
     /// `session/fork` and `_meta.antigravity.systemPrompt.append` are both unavailable.
     pending_context_prefix: Option<String>,
+    compaction: super::compaction::AcpCommands,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
@@ -3296,6 +3317,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         mode: None,
         agent_mode: String::new(),
         pending_context_prefix: None,
+        compaction: Default::default(),
     };
     loop {
         let stop_by = agent.stop_by;
@@ -3419,6 +3441,9 @@ impl Antigravity {
         method: &str,
         params: Value,
     ) -> io::Result<Result<Value, (i64, String)>> {
+        if matches!(method, "session/resume" | "session/new" | "session/fork") {
+            self.compaction.reset(&mut self.emit);
+        }
         let id = self.request(method, params, Sent::Other).await?;
         loop {
             let Some(line) = super::line(&mut self.process).await else {
@@ -4071,6 +4096,7 @@ impl Antigravity {
     }
 
     fn close(&mut self) {
+        self.compaction.reset(&mut self.emit);
         self.process = None;
         self.ready = false;
         self.detached = false;
@@ -4182,7 +4208,7 @@ impl Antigravity {
                 .call(
                     "initialize",
                     json!({"protocolVersion":1,
-                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{},"url":{}}},
+                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{},"url":{}},"session":{"compaction":{}}},
                         "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}),
                 )
                 .await?
@@ -4583,6 +4609,9 @@ impl Antigravity {
             self.begin();
         }
         self.prompts += 1;
+        if self.compaction.requested(&prompt) {
+            self.item(super::compaction::manual());
+        }
         let params = json!({"sessionId":self.session,"prompt":prompt});
         self.request("session/prompt", params, Sent::Prompt)
             .await
@@ -5228,8 +5257,14 @@ impl Antigravity {
                 self.item(shown);
             }
             Some("available_commands_update") => {
-                if let Some(list) = available_commands(update) {
-                    (self.emit)(Event::Commands(list));
+                if let Some(list) = acp_commands(update, "antigravity") {
+                    self.compaction.set(&list);
+                    (self.emit)(Event::SessionCommands(Some(list)));
+                }
+            }
+            Some("compaction_update" | "compaction_summary_chunk") if self.ready => {
+                if let Some(item) = self.compaction.update(update) {
+                    self.item(item);
                 }
             }
             Some("plan") => {
@@ -5713,6 +5748,7 @@ mod tests {
             mode: None,
             agent_mode: String::new(),
             pending_context_prefix: None,
+            compaction: Default::default(),
         }
     }
 
@@ -6173,11 +6209,26 @@ mod tests {
     }
 
     #[test]
+    fn replayed_compactions_wait_for_a_result_without_showing_a_live_spinner() {
+        let mut replay = SessionReplay::default();
+        let chunk = json!({"sessionUpdate":"compaction_summary_chunk","compactionId":"one",
+            "content":{"type":"text","text":"summary"}});
+        replay.apply(&chunk);
+        replay.apply(&json!({"sessionUpdate":"compaction_update","compactionId":"two","status":"in_progress"}));
+        replay.apply(&json!({"sessionUpdate":"compaction_update","compactionId":"one","status":"completed"}));
+        replay.apply(&chunk);
+        assert_eq!(replay.items.len(), 2);
+        assert_eq!(replay.items[0]["status"], "completed");
+        assert_eq!(replay.items[1]["status"], "unconfirmed");
+        assert!(replay.items[0].get("content").is_none());
+    }
+
+    #[test]
     fn available_commands_update_normalizes_and_merges_native_shortcuts() {
         let cmds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = cmds.clone();
         let mut agent = test_agent(Box::new(move |event| {
-            if let Event::Commands(list) = event {
+            if let Event::SessionCommands(list) = event {
                 sink.borrow_mut().push(list);
             }
         }));
@@ -6191,7 +6242,7 @@ mod tests {
             ]
         }));
         assert_eq!(cmds.borrow().len(), 1);
-        let list = cmds.borrow()[0].as_array().unwrap().clone();
+        let list = cmds.borrow()[0].as_ref().unwrap().as_array().unwrap().clone();
         let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -6199,6 +6250,8 @@ mod tests {
         );
         assert_eq!(list[0]["argumentHint"], "<task>");
         assert_eq!(list[2]["description"], "Pick a model");
+        agent.close();
+        assert!(matches!(cmds.borrow().last(), Some(None)));
     }
 
     #[test]

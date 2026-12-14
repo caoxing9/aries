@@ -548,7 +548,7 @@ function turn(
     } else {
       for (let i = body; i < orchEnd; i++) {
         const k = items[i].kind
-        if (k === 'error' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i))) {
+        if (k === 'error' || k === 'compaction' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i))) {
           rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
         }
       }
@@ -620,7 +620,14 @@ function turn(
     } else {
       for (let i = body; i < workEnd; i++) {
         const k = items[i].kind
-        if (k === 'error' || k === 'notice' || k === 'retry' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i)))
+        if (
+          k === 'error' ||
+          k === 'notice' ||
+          k === 'compaction' ||
+          k === 'retry' ||
+          k === 'handoff' ||
+          (k === 'todo' && !hiddenTodo(i))
+        )
           rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
       }
     }

@@ -26,7 +26,12 @@ export function loopback(endpoint: () => Promise<EndpointResult>): Opener {
     return {
       url,
       via: 'local',
-      hello: { type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token } },
+      hello: {
+        type: 'hello',
+        protocolVersion: 1,
+        capabilities: { compaction_status: true },
+        auth: { kind: 'localCredential', token },
+      },
       link: {
         send: (frame) => {
           if (socket.readyState === WebSocket.OPEN) socket.send(frame as string | Uint8Array<ArrayBuffer>)

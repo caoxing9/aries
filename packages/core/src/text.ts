@@ -4,7 +4,7 @@
 // own.
 
 import { isZh, t, tf } from './i18n'
-import type { Item } from './timeline'
+import type { Compaction, Item } from './timeline'
 
 // ---------------------------------------------------------------------------
 // Quotes in a reply
@@ -493,6 +493,29 @@ export function workingLabel(secs: number, zh = isZh()): string {
 /** How long a running turn or background job has run, unified with compact elapsed format ("0s", "41s", "2m 41s"). */
 export function runTime(secs: number): string {
   return elapsedLive(secs)
+}
+
+export function compactionLabels(item: Compaction) {
+  const title = {
+    loading: t('Compacting context…'),
+    completed: t('Context compacted'),
+    failed: t('Context compaction failed'),
+    canceled: t('Context compaction canceled'),
+    unconfirmed: t('Context compaction unconfirmed'),
+  }[item.status]
+  const trigger =
+    item.trigger === 'manual' ? t('Manual compaction') : item.trigger === 'auto' ? t('Auto compaction') : ''
+  const { beforeTokens: before, afterTokens: after, windowTokens: size } = item
+  if (item.status !== 'completed' || before === undefined || after === undefined) {
+    return { title, trigger, change: '', tokens: '' }
+  }
+  const tokens = tf('{} → {} tokens', before.toLocaleString('en-US'), after.toLocaleString('en-US'))
+  const pct = (used: number, max: number) => Math.round((used / max) * 100)
+  const change =
+    size && before <= size && after <= size && pct(before, size) !== pct(after, size)
+      ? `${pct(before, size)}% → ${pct(after, size)}%`
+      : tokens
+  return { title, trigger, change, tokens }
 }
 
 /** What a retry row says while waiting (host network recovery or provider retry) and once settled. */

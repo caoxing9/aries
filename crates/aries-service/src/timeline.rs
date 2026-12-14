@@ -204,6 +204,17 @@ impl Timeline {
             self.unsaved.insert(row.start);
             return seq;
         }
+        if kind == Some("compaction")
+            && let Some(id) = item["compactionId"].as_str()
+            && let Some(row) = self.rows.iter_mut().rev().find(|row| {
+                row.item["type"] == "compaction" && row.item["compactionId"] == id
+            })
+        {
+            row.item = item.clone();
+            row.end = seq;
+            self.unsaved.insert(row.start);
+            return seq;
+        }
         if kind == Some("retry")
             && let Some(last) = self.rows.last_mut()
             && last.item["type"] == "retry"
@@ -379,7 +390,12 @@ impl Timeline {
     pub fn unfinished(&self, status: &str) -> Vec<Value> {
         self.rows
             .iter()
-            .filter(|row| row.item["type"] == "tool_call" && row.item["status"] == "running")
+            .filter(|row| {
+                (row.item["type"] == "tool_call" && row.item["status"] == "running")
+                    || (row.item["type"] == "compaction"
+                        && row.item["compactionId"].is_string()
+                        && row.item["status"] == "loading")
+            })
             .map(|row| {
                 let mut item = row.item.clone();
                 item["status"] = json!(status);
@@ -466,6 +482,27 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn compaction_keeps_its_place_across_reloads_and_interruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = timeline(&dir);
+        log.push(&json!({"type":"compaction","status":"loading","compactionId":"one"}));
+        log.push(&json!({"type":"assistant_message","text":"continued"}));
+        log.save().unwrap();
+        let mut log = timeline(&dir);
+        log.push(&json!({"type":"compaction","status":"completed","compactionId":"one"}));
+        log.push(&json!({"type":"compaction","status":"loading","compactionId":"two"}));
+        for item in log.unfinished("canceled") {
+            log.push(&item);
+        }
+        log.save().unwrap();
+        let log = timeline(&dir);
+        let page = log.page("e", &json!({}));
+        assert_eq!(starts(&page), [(1, 3), (2, 2), (4, 5)]);
+        assert_eq!(page["entries"][0]["item"]["status"], "completed");
+        assert_eq!(page["entries"][2]["item"]["status"], "canceled");
     }
 
     #[test]

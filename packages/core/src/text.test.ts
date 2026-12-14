@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   chatTime,
+  compactionLabels,
   CONTEXT_MARK,
   referredNames,
   splitConversationMentions,
@@ -22,6 +23,36 @@ import {
   withNotes,
   withQuotes,
 } from './text'
+
+describe('compaction labels', () => {
+  const item = {
+    kind: 'compaction',
+    status: 'completed',
+    trigger: 'auto',
+    beforeTokens: 172000,
+    afterTokens: 46000,
+  } as const
+
+  it('shows changes only from real readings and keeps exact counts available', () => {
+    const labels = compactionLabels({ ...item, windowTokens: 200000 })
+    expect(labels.change).toBe('86% → 23%')
+    expect(labels.tokens).toBe('172,000 → 46,000 tokens')
+    expect(labels.trigger).toBe('Auto compaction')
+    expect(compactionLabels(item).change).toBe(labels.tokens)
+    expect(compactionLabels({ ...item, windowTokens: 200000, afterTokens: 171999 }).change).toContain('171,999')
+    expect(compactionLabels({ ...item, afterTokens: undefined }).change).toBe('')
+    expect(compactionLabels({ ...item, trigger: undefined }).trigger).toBe('')
+  })
+
+  it('does not present savings for an unsuccessful or pending attempt', () => {
+    for (const status of ['failed', 'canceled', 'loading', 'unconfirmed'] as const) {
+      const labels = compactionLabels({ ...item, status, trigger: 'manual' })
+      expect(labels.title).not.toBe('Context compacted')
+      expect(labels.trigger).toBe('Manual compaction')
+      expect(labels.tokens).toBe('')
+    }
+  })
+})
 
 describe("a reply's quotes", () => {
   it('cuts a reply where its quotes are', () => {

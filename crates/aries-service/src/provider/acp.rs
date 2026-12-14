@@ -56,6 +56,7 @@ struct Acp {
     /// Portable parent context prepended once on the first prompt when the ACP
     /// server lacks both `session/fork` and system-prompt append support (e.g. Gemini CLI).
     pending_context_prefix: Option<String>,
+    compaction: super::compaction::AcpCommands,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
@@ -82,6 +83,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         grok_client: format!("aries:{}", crate::state::id()),
         grok_mode: String::new(),
         pending_context_prefix: None,
+        compaction: Default::default(),
     };
     loop {
         tokio::select! {
@@ -488,6 +490,9 @@ impl Acp {
         method: &str,
         params: Value,
     ) -> io::Result<Result<Value, (i64, String)>> {
+        if matches!(method, "session/load" | "session/new" | "session/fork") {
+            self.compaction.reset(&mut self.emit);
+        }
         let id = self.request(method, params, Sent::Other).await?;
         self.sent.remove(&id);
         loop {
@@ -509,7 +514,7 @@ impl Acp {
                         "error":{"code":-32601,"message":"Not supported by this host"}}))
                         .await?;
                 }
-                if self.start.family == "grok" && message["method"] == "session/update" {
+                if message["method"] == "session/update" {
                     let update = &message["params"]["update"];
                     if update["sessionUpdate"] == "available_commands_update" {
                         self.update(update);
@@ -536,6 +541,7 @@ impl Acp {
         self.calls.clear();
         self.restart = false;
         self.grok_options = Value::Null;
+        self.compaction.reset(&mut self.emit);
     }
 
     fn spawn_gemini(&self) -> io::Result<(Process, Option<String>)> {
@@ -587,7 +593,7 @@ impl Acp {
                 .call(
                     "initialize",
                     json!({"protocolVersion":1,
-                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"session":{"compaction":{}}},
                         "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}),
                 )
                 .await?
@@ -1096,6 +1102,9 @@ impl Acp {
                 })??;
         }
         self.begin();
+        if self.compaction.requested(&prompt) {
+            self.item(super::compaction::manual());
+        }
         let params = json!({"sessionId":self.session,"prompt":prompt});
         self.request("session/prompt", params, Sent::Prompt)
             .await
@@ -1489,9 +1498,15 @@ impl Acp {
                     .collect();
                 self.item(json!({"type":"todo","items":items,"tasks":true}));
             }
-            Some("available_commands_update") if self.start.family == "grok" => {
-                if let Some(list) = super::antigravity::available_commands(update) {
-                    (self.emit)(Event::Commands(list));
+            Some("available_commands_update") => {
+                if let Some(list) = super::antigravity::acp_commands(update, self.start.family) {
+                    self.compaction.set(&list);
+                    (self.emit)(Event::SessionCommands(Some(list)));
+                }
+            }
+            Some("compaction_update" | "compaction_summary_chunk") => {
+                if let Some(item) = self.compaction.update(update) {
+                    self.item(item);
                 }
             }
             Some("config_option_update") if self.start.family == "grok" => {

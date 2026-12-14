@@ -1157,6 +1157,7 @@ impl Codex {
                 match slash(&text) {
                     Some(("compact", "")) if !self.busy => {
                         self.begin();
+                        self.item(super::compaction::manual());
                         let params = json!({"threadId":self.thread});
                         return self
                             .request("thread/compact/start", params, Sent::Turn)
@@ -1678,8 +1679,9 @@ impl Codex {
                         self.reply(item["review"].as_str().unwrap_or_default());
                     }
                     Some("enteredReviewMode") => {}
-                    Some("contextCompaction") if method == "item/completed" => {
-                        self.item(json!({"type":"compaction","status":"completed"}));
+                    Some("contextCompaction") => {
+                        let status = if method == "item/started" { "loading" } else { "completed" };
+                        self.item(json!({"type":"compaction","status":status,"compactionId":item["id"]}));
                     }
                     Some("plan") => {
                         if method == "item/completed" {

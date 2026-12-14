@@ -93,7 +93,7 @@ export async function launch({
   await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 
   /** A request straight to the service, as another client would make it. */
-  async function request(type, body = {}) {
+  async function request(type, body = {}, capabilities = { compaction_status: true }) {
     const pid = JSON.parse(readFileSync(join(serviceHome, 'aries.pid'), 'utf8'))
     const token = readFileSync(join(serviceHome, 'local-credential'), 'utf8').trim()
     const ws = new WebSocket(`ws://${pid.listen}/ws`)
@@ -101,7 +101,9 @@ export async function launch({
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`${type} timed out`)), 60_000)
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token } }))
+        ws.send(
+          JSON.stringify({ type: 'hello', protocolVersion: 1, capabilities, auth: { kind: 'localCredential', token } }),
+        )
         ws.send(JSON.stringify({ type: 'session', message: { ...body, type, requestId } }))
       }
       ws.onmessage = (e) => {

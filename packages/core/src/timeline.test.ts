@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   activeTodos,
   applyLive,
-  COMPACTED,
-  COMPACTING,
   type Cursor,
   cutBefore,
   isTodoComplete,
@@ -161,7 +159,52 @@ describe('applyLive', () => {
     ])
     expect(items).toEqual([
       { kind: 'todo', live: true, lines: [{ done: true, text: 'a', doing: undefined }] },
-      { kind: 'notice', message: COMPACTED },
+      { kind: 'compaction', status: 'completed' },
+    ])
+  })
+
+  it('updates each compaction in place through late usage and duplicate events', () => {
+    const first = { type: 'compaction', compactionId: 'first', trigger: 'auto', beforeTokens: 172000 }
+    const second = { type: 'compaction', compactionId: 'second', trigger: 'manual' }
+    const events = [
+      { ...first, status: 'loading' },
+      { type: 'assistant_message', text: 'Progress' },
+      { ...second, status: 'loading' },
+      { ...first, status: 'completed' },
+      { ...second, status: 'failed', error: 'Timeout' },
+      { ...first, status: 'completed', afterTokens: 46000, windowTokens: 200000 },
+      { ...second, status: 'loading' },
+    ]
+    const items = live(events)
+    expect(items).toEqual([
+      {
+        kind: 'compaction',
+        id: 'first',
+        trigger: 'auto',
+        status: 'completed',
+        beforeTokens: 172000,
+        afterTokens: 46000,
+        windowTokens: 200000,
+      },
+      { kind: 'assistant', text: 'Progress' },
+      { kind: 'compaction', id: 'second', trigger: 'manual', status: 'failed', error: 'Timeout' },
+    ])
+    expect(settled(events.map((event) => itemOf(event)!))).toEqual(items)
+  })
+
+  it('keeps older unkeyed compactions local to their turn and never treats an unknown result as success', () => {
+    const events = [
+      { type: 'compaction', status: 'loading' },
+      { type: 'user_message', text: 'Continue' },
+      { type: 'compaction', status: 'loading' },
+      { type: 'compaction', status: 'canceled' },
+      { type: 'compaction', status: 'unknown', beforeTokens: -1, afterTokens: Infinity, windowTokens: 0 },
+    ]
+    expect(live(events)).toEqual([
+      { kind: 'compaction', status: 'loading' },
+      { kind: 'user', text: 'Continue' },
+      { kind: 'compaction', status: 'canceled' },
+      { kind: 'compaction', status: 'unconfirmed' },
     ])
   })
 
@@ -204,8 +247,8 @@ describe('settled', () => {
       { kind: 'user', text: 'second' },
       { kind: 'todo', live: false, lines: [{ done: false, text: 'step 2' }] },
       { kind: 'assistant', text: 'b' },
-      { kind: 'notice', message: COMPACTING },
-      { kind: 'notice', message: COMPACTING },
+      { kind: 'compaction', status: 'loading' },
+      { kind: 'compaction', status: 'loading' },
     ]
     expect(settled(rows)).toEqual([
       rows[0],
@@ -214,7 +257,7 @@ describe('settled', () => {
       rows[5],
       rows[6],
       rows[7],
-      { kind: 'notice', message: COMPACTING },
+      { kind: 'compaction', status: 'loading' },
     ])
   })
 })

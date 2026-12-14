@@ -128,6 +128,7 @@ async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
 /// session immediately aborts any in-flight startup or turn.
 struct LiveSession {
     commands: UnboundedSender<Command>,
+    session_commands: Option<Value>,
     task: tokio::task::JoinHandle<()>,
     generation: u64,
 }
@@ -1403,8 +1404,10 @@ impl Host {
                             .map_err(|error| error.to_string())?;
                         // The places kept of its stream are no longer its.
                         if let Some(record) = self.state.agents.get_mut(agent) {
+                            clear_context_usage(record);
                             record["cuts"] = json!(record["cuts"].as_u64().unwrap_or(0) + 1);
                         }
+                        self.persist().map_err(|error| error.to_string())?;
                     }
                     Ok(())
                 });
@@ -1428,6 +1431,12 @@ impl Host {
                 let place = |key: &str| record[key].as_str().unwrap_or_default().to_owned();
                 self.commands
                     .insert((place("provider"), place("cwd")), (Instant::now(), list));
+                return;
+            }
+            Event::SessionCommands(list) => {
+                if let Some(live) = self.sessions.get_mut(agent) {
+                    live.session_commands = list;
+                }
                 return;
             }
             Event::Sub { id, item } => {
@@ -1490,12 +1499,14 @@ impl Host {
             }
             // None: its next message begins a session of its own.
             Event::Session(session) if session.is_empty() => {
+                clear_context_usage(record);
                 record["persistence"] = Value::Null;
                 record["readTo"] = Value::Null;
             }
             Event::Session(session) => {
                 // Another session's record is another file.
                 if record.pointer("/persistence/sessionId") != Some(&json!(session)) {
+                    clear_context_usage(record);
                     record["readTo"] = Value::Null;
                 }
                 record["persistence"] = json!({"sessionId":session});
@@ -1599,9 +1610,17 @@ impl Host {
     }
 }
 
+fn clear_context_usage(record: &mut Value) {
+    if let Some(usage) = record["lastUsage"].as_object_mut() {
+        usage.remove("contextWindowUsedTokens");
+        usage.remove("contextWindowMaxTokens");
+    }
+}
+
 fn is_live_activity_item(item: &Value) -> bool {
     item["type"] == "tool_call"
         || item["type"] == "todo"
+        || item["type"] == "compaction"
         || (matches!(
             item["type"].as_str(),
             Some("assistant_message" | "reasoning")
@@ -1960,16 +1979,25 @@ fn session(
         host.next_session_gen = 1;
     }
     let generation = host.next_session_gen;
+    let usage = if start.session.is_some() {
+        &agent["lastUsage"]
+    } else {
+        &Value::Null
+    };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let (commands, task) = provider::start(
         start,
         references,
-        Box::new(move |event| handle_event(&shared, &agent, generation, event)),
+        provider::compaction::track(
+            usage,
+            Box::new(move |event| handle_event(&shared, &agent, generation, event)),
+        ),
     );
     host.sessions.insert(
         agent_id.to_owned(),
         LiveSession {
             commands: commands.clone(),
+            session_commands: None,
             task,
             generation,
         },
@@ -2241,6 +2269,9 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     };
     let (family, settings, place, kept) = {
         let host = shared.borrow();
+        if let Some(list) = host.sessions.get(agent_id).and_then(|live| live.session_commands.as_ref()) {
+            return Ok(reply(list));
+        }
         // A conversation's own, or a new one's: its provider and folder.
         let place = match host.state.agents.get(agent_id) {
             Some(agent) => (text(agent, "provider")?.to_owned(), text(agent, "cwd")?.to_owned()),
@@ -4686,6 +4717,7 @@ mod tests {
                     agent_id.clone(),
                     LiveSession {
                         commands: tx1,
+                        session_commands: None,
                         task: task1,
                         generation: 1,
                     },
@@ -4722,6 +4754,7 @@ mod tests {
                     agent_id.clone(),
                     LiveSession {
                         commands: tx2,
+                        session_commands: None,
                         task: task2,
                         generation: 2,
                     },
@@ -4742,6 +4775,24 @@ mod tests {
                 );
             })
             .await;
+    }
+
+    #[test]
+    fn compaction_rewind_persists_context_reset_and_preserves_accounting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+        host.state.agents.insert("agent".into(), json!({
+            "id":"agent","provider":"codex","cwd":dir.path(),"status":"idle",
+            "persistence":{"sessionId":"thread"},
+            "lastUsage":{"contextWindowUsedTokens":172000,"contextWindowMaxTokens":200000,"totalCostUsd":1.25}
+        }));
+        host.append("agent", json!({"type":"user_message","messageId":"first","text":"start"})).unwrap();
+        host.persist().unwrap();
+        host.rewinds.insert("agent".into(), (json!("request"), "first".into(), true));
+        host.heard("agent", Event::Rewound(Ok(())));
+        let saved = State::load(dir.path()).unwrap();
+        assert_eq!(saved.agents["agent"]["lastUsage"], json!({"totalCostUsd":1.25}));
+        assert_eq!(saved.agents["agent"]["cuts"], 1);
     }
 
     #[test]

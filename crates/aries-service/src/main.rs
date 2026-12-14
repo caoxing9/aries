@@ -143,6 +143,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
             .await?;
         return Ok(());
     }
+    let compaction_status = hello["capabilities"]["compaction_status"] == true;
     let mut events = shared.borrow().events.subscribe();
     let mut terminal_output = shared.borrow().terminals.output.subscribe();
     let mut slots = HashMap::<String, (u8, u64)>::new();
@@ -163,7 +164,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     );
     socket.send(Message::text(info.to_string())).await?;
     loop {
-        let reply = tokio::select! {
+        let mut reply = tokio::select! {
             event = events.recv() => match event {
                 Ok(event) => {
                     if event.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
@@ -553,10 +554,64 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             }
         };
+        if !compaction_status {
+            legacy_compactions(&mut reply);
+        }
         socket.send(Message::text(reply.to_string())).await?;
     }
     let _ = socket.close(None).await;
     Ok(())
+}
+
+fn legacy_compactions(frame: &mut Value) {
+    fn adapt(item: &mut Value) {
+        if item["type"] != "compaction" {
+            return;
+        }
+        let message = match item["status"].as_str() {
+            Some("completed") => return,
+            Some("loading") => "Context compaction started",
+            Some("failed") => "Context compaction failed",
+            Some("canceled") => "Context compaction canceled",
+            _ => "Context compaction unconfirmed",
+        };
+        *item = json!({"type":"notification","message":message});
+    }
+
+    let rows = match frame["message"]["type"].as_str() {
+        Some("agent_stream") => {
+            if let Some(item) = frame.pointer_mut("/message/payload/event/item") {
+                adapt(item);
+            }
+            return;
+        }
+        Some("fetch_agent_timeline_response") => "entries",
+        Some("agent.provider_subagents.timeline.get.response") => "rows",
+        _ => return,
+    };
+    if let Some(entries) = frame["message"]["payload"][rows].as_array_mut() {
+        for entry in entries {
+            if let Some(item) = entry.get_mut("item") {
+                adapt(item);
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_live_compaction_never_announces_an_unsuccessful_result_as_success() {
+    for (status, message) in [
+        ("loading", "Context compaction started"),
+        ("failed", "Context compaction failed"),
+        ("canceled", "Context compaction canceled"),
+        ("unconfirmed", "Context compaction unconfirmed"),
+    ] {
+        let mut frame = envelope("agent_stream", json!({"event":{"type":"timeline",
+            "item":{"type":"compaction","status":status}}}));
+        legacy_compactions(&mut frame);
+        assert_eq!(frame["message"]["payload"]["event"]["item"],
+            json!({"type":"notification","message":message}));
+    }
 }
 
 /// What a request answered off a session's loop came back with.
