@@ -143,7 +143,7 @@ export interface AriesBridge {
   openExternal(url: string): Promise<void>
   /** Shows a file or folder in the Finder (File Explorer on Windows), picked in the folder it is in. */
   revealPath(path: string): Promise<void>
-  /** Opens a workspace folder in a local editor (Cursor, VS Code, Zed) or Finder. */
+  /** Opens a workspace folder in a local editor (Cursor, VS Code, Zed) or, as `finder`, the system's file manager; false when it could not. */
   openInEditor?(path: string, editor: EditorId): Promise<boolean>
   /** Local code editors detected on this computer (in preference order). */
   detectedEditors?(): Promise<Exclude<EditorId, 'finder'>[]>

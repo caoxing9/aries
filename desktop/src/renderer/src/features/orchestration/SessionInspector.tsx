@@ -64,6 +64,7 @@ import {
 } from '@aries/core/model'
 import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { conversationTitle } from '@aries/core/sidebar'
+import { openFolderLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, openAgent, stopAgent, useApp } from '@/store/app'
 import { showExplorerTab } from '@/store/layout'
@@ -559,8 +560,8 @@ function SessionInspectorBody({
           {cwd && (
             <button
               type="button"
-              title={t('Open in Finder')}
-              aria-label={t('Open in Finder')}
+              title={openFolderLabel()}
+              aria-label={openFolderLabel()}
               onClick={() => void openEditor('finder')}
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -599,7 +600,7 @@ function SessionInspectorBody({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => void openEditor('finder')}>
                   <Folder className="size-3.5" />
-                  {t('Open in Finder')}
+                  {openFolderLabel()}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={copyPath}>
                   <Copy className="size-3.5" />

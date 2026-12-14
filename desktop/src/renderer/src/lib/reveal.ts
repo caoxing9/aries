@@ -6,3 +6,10 @@ export function revealLabel(platform: string | undefined = window.aries?.platfor
   if (platform === 'win32') return t('Show in File Explorer')
   return t('Show in file manager')
 }
+
+/** What opening a folder in that file manager is called. */
+export function openFolderLabel(platform: string | undefined = window.aries?.platform): string {
+  if (platform === 'darwin') return t('Open in Finder')
+  if (platform === 'win32') return t('Open in File Explorer')
+  return t('Open in file manager')
+}
