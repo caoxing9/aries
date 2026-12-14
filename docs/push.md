@@ -116,12 +116,14 @@ The type is `AriesActivityAttributes` (attributes `{ host }`: the
 computer's id at the gateway), its `ContentState`:
 
 ```json
-{ "waiting": 1, "running": 2, "done": 0,
+{ "waiting": 1, "running": 2, "done": 0, "failed": 0,
   "rows": [{ "id": "<agent>", "stage": "permission", "label": "需要授权", "title": "修登录页",
              "mark": "CC", "detail": "npm test", "permission": "<its id>", "at": 1796283600 }],
   "icon": "synthwave" }
 ```
 
+`done` counts all that ended, `failed` how many of them failed (an app
+from before it shows but `done`); the phone shows the two apart.
 `permission` is the approval a `permission` row waits for (empty
 otherwise); `stage` is `question`, `permission`, `running`, `failed` or `done`; `label`
 is it in the phone's language; `at` (Unix seconds) the turn's start, or

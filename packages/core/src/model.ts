@@ -649,6 +649,8 @@ export interface Agent {
   status: string
   requiresAttention: boolean
   attentionReason?: string
+  /** What its last turn failed of, in a line (its timeline has the whole); gone once a turn ends otherwise. */
+  lastError?: string
   archived: boolean
   pinned: boolean
   /** Its title was given by someone (Rename; the label `aries.named`), not taken from its first message. */
@@ -802,6 +804,7 @@ export function agentOf(v: unknown): Agent | null {
     status: str(v, 'status') ?? 'idle',
     requiresAttention: bool(v, 'requiresAttention') ?? false,
     attentionReason: str(v, 'attentionReason'),
+    ...(str(v, 'lastError') ? { lastError: str(v, 'lastError') } : {}),
     archived: isSet(v, 'archivedAt'),
     pinned: str(labels, 'aries.pinned') === '1',
     named: str(labels, 'aries.named') === '1',

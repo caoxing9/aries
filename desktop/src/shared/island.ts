@@ -16,7 +16,7 @@ export interface IslandRow {
   stage: IslandStage
   /** The agent's provider family (`claude`, `codex`…), for its mark. */
   provider: string
-  /** What it waits on (the command, the question); else empty. */
+  /** What it waits on (the command, the question), or failed of; else empty. */
   detail: string
   /** The approval it waits for, answered from the island. */
   permissionId?: string

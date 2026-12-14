@@ -121,6 +121,7 @@ fn the_live_activity_shows_what_waits_first_then_what_runs() {
     assert!(!Summary::new(vec![row("d", Stage::Done, 1), row("f", Stage::Failed, 2)]).active());
     let state = activity_state(&s, &wants("zh"));
     assert_eq!((state["waiting"].as_u64(), state["running"].as_u64(), state["done"].as_u64()), (Some(2), Some(2), Some(1)));
+    assert_eq!(state["failed"], 0);
     assert_eq!(state["rows"][0], json!({ "id": "q", "stage": "question", "label": "需要回答", "title": "对话 q", "mark": "CC", "detail": "npm test", "permission": "", "at": 2 }));
     let asking = Summary::new(vec![Row { permission: Some("p1".into()), ..row("p", Stage::Permission, 1) }]);
     assert_eq!(activity_state(&asking, &wants("en"))["rows"][0]["permission"], "p1", "an approval is answered from it");
@@ -131,6 +132,15 @@ fn the_live_activity_shows_what_waits_first_then_what_runs() {
     // Drawn in the colours of the phone's icon; an older app's says none.
     assert_eq!(activity_state(&s, &Wants { icon: "slime".into(), ..wants("en") })["icon"], "slime");
     assert_eq!(state["icon"], "");
+}
+
+#[test]
+fn the_live_activity_says_how_many_of_those_that_ended_failed() {
+    let s = Summary::new(vec![row("ok", Stage::Done, 3), row("boom", Stage::Failed, 2), row("run", Stage::Running, 1)]);
+    let state = activity_state(&s, &wants("zh"));
+    // Both ended: an app from before `failed` counts them as it did.
+    assert_eq!((state["done"].as_u64(), state["failed"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(state["rows"].as_array().unwrap().iter().map(|r| r["stage"].as_str().unwrap()).collect::<Vec<_>>(), ["running", "failed", "done"]);
 }
 
 #[test]

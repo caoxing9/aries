@@ -56,6 +56,25 @@ describe('the island', () => {
     expect([beside.failed, beside.done]).toEqual([1, 1])
   })
 
+  it('says what a conversation failed of, never the mark the service keeps for it', () => {
+    const failed = (over: Partial<Agent>) =>
+      islandStateOf(
+        { a: agent('a', { status: 'error', requiresAttention: true, attentionReason: 'error', ...over }) },
+        [],
+        false,
+      ).rows[0]
+    expect(failed({ lastError: "You've hit your session limit · resets 3pm" })).toMatchObject({
+      stage: 'failed',
+      detail: "You've hit your session limit · resets 3pm",
+    })
+    // An older service does not say: no line, not `error`.
+    expect(failed({}).detail).toBe('')
+    // Paused by its subtasks' failures: in the app's words.
+    expect(failed({ status: 'idle', consecutiveWorkerFailures: 3 }).detail).toBe(
+      'Worker circuit breaker paused automatic wakeups after repeated failures',
+    )
+  })
+
   it('leaves a question to be answered in the conversation', () => {
     const state = islandStateOf(
       { q: agent('q', { pending: [{ id: 'p', kind: 'question', title: 'Which?', description: '', actions: [] }] }) },

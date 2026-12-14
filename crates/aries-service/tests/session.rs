@@ -813,6 +813,36 @@ async fn a_cli_that_cannot_run_ends_the_turn_with_why() {
         "{why}"
     );
     assert_eq!(timeline["payload"]["agent"]["status"], "error");
+    // On its record too, in a line.
+    assert_eq!(
+        timeline["payload"]["agent"]["lastError"],
+        why.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+}
+
+/// The desktop's menu bar says why a conversation failed without its
+/// timeline: the agent's record has it, until a turn ends otherwise.
+#[tokio::test]
+async fn a_failed_turn_leaves_why_on_its_agent_until_one_ends_well() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "codex", "#!/bin/sh\nexit 7\n");
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"go"}})).await;
+    let agent = &created["payload"]["agent"]["id"];
+    let said = failed(&mut socket, agent).await;
+    let record = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await["payload"]["agent"].clone();
+    assert_eq!((&record["status"], &record["attentionReason"]), (&json!("error"), &json!("error")));
+    assert_eq!(record["lastError"], said.as_str());
+
+    install_provider(service.0.path());
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"again","messageId":"m2"})).await;
+    finished(&mut socket).await;
+    let record = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await["payload"]["agent"].clone();
+    assert_eq!((&record["status"], &record["attentionReason"]), (&json!("idle"), &json!("finished")));
+    assert!(record.get("lastError").is_none(), "{record}");
 }
 
 #[tokio::test]

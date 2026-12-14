@@ -20,6 +20,9 @@ pub type Shared = Rc<RefCell<Host>>;
 /// what it writes then is of that turn.
 const SETTLES: Duration = Duration::from_secs(5);
 
+/// How much of why a turn failed is kept on the agent's record.
+const LAST_ERROR: usize = 300;
+
 /// Continuation instruction sent on the same native provider session when a
 /// turn fails mid-flight (after tool calls or output) due to a transient
 /// network error. Never appended as a user message in the timeline.
@@ -1200,6 +1203,12 @@ impl Host {
         if let Some(obj) = record.as_object_mut() {
             obj.remove("turnStartedAt");
             obj.remove("timeoutBaseAt");
+            obj.remove("lastError");
+        }
+        // What it failed of, for where its timeline is not at hand (the
+        // desktop's menu bar): the timeline has the whole of it.
+        if let Some(message) = outcome.failure_message() {
+            record["lastError"] = json!(aries_push::clip(message, LAST_ERROR));
         }
         record["status"] = json!(if ended == "failed" { "error" } else { "idle" });
         record["pendingPermissions"] = json!([]);

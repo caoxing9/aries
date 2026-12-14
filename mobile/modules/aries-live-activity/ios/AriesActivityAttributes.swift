@@ -28,7 +28,10 @@ public struct AriesActivityAttributes: ActivityAttributes {
   public struct ContentState: Codable, Hashable {
     public var waiting: Int
     public var running: Int
+    /// All that ended, those that failed among them.
     public var done: Int
+    /// How many of them failed (absent from an older computer's).
+    public var failed: Int?
     public var rows: [Row]
     /// The phone's Home Screen icon (`@aries/core/appIcons`' id), whose
     /// colours its mark is drawn in; absent from an older computer's.
