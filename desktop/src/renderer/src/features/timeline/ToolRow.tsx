@@ -12,6 +12,7 @@ import {
   ListTodo,
   LoaderCircle,
   MessageSquare,
+  Monitor,
   Pencil,
   Search,
   Sparkles,
@@ -48,6 +49,7 @@ const ICONS: Record<string, typeof Wrench> = {
   plan: ListTodo,
   thinking: Brain,
   said: MessageSquare,
+  computer: Monitor,
 }
 
 /** A call's glyph: the desktop's plain line icons, as Claude's. */

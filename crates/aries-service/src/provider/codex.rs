@@ -31,6 +31,8 @@ struct Ask {
     /// The questions asked (each with the id its answer goes under), or
     /// none for an approval.
     questions: Option<Value>,
+    /// An MCP server's elicitation, answered as [`super::elicitation`] says.
+    elicitation: Option<Value>,
 }
 
 struct Codex {
@@ -635,6 +637,7 @@ fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
         ("aries_orch", super::orch_mcp_spec(start)),
         ("aries_memory", super::memory_mcp_spec(start)),
         (crate::browser::SERVER, super::browser_mcp_spec(start)),
+        (crate::computer::SERVER, super::computer_mcp_spec(start)),
     ];
     if servers.iter().any(|(_, spec)| spec.is_some()) {
         let app_server = args.pop().unwrap_or_else(|| "app-server".to_owned());
@@ -1271,6 +1274,14 @@ impl Codex {
                     return Ok(());
                 };
                 let allowed = response["behavior"] == "allow";
+                if let Some(params) = &ask.elicitation {
+                    let result = super::elicitation::response(
+                        params,
+                        super::elicitation::grant_of(&response),
+                    );
+                    (self.emit)(Event::Settled(id));
+                    return self.send(json!({"id":ask.request,"result":result})).await;
+                }
                 let result = match &ask.questions {
                     // Allowed always is allowed for as long as this
                     // thread's process lasts, which is as far as Codex
@@ -1415,6 +1426,9 @@ impl Codex {
     /// A request of Codex's: something to approve or answer, shown as a
     /// permission; anything else is refused, so Codex does not wait.
     async fn asked(&mut self, method: &str, request: &Value, params: &Value) -> io::Result<()> {
+        if method == "mcpServer/elicitation/request" {
+            return self.elicited(request, params).await;
+        }
         let (name, kind, input, detail, questions) = match method {
             "item/commandExecution/requestApproval" => (
                 "shell",
@@ -1485,6 +1499,43 @@ impl Codex {
             Ask {
                 request: request.clone(),
                 questions,
+                elicitation: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// An MCP server's elicitation (an app's approval, computer use…):
+    /// a permission card offering the answers the request has.
+    async fn elicited(&mut self, request: &Value, params: &Value) -> io::Result<()> {
+        use super::elicitation;
+        let server = params["serverName"].as_str().unwrap_or("mcp");
+        let message = params["message"].as_str().unwrap_or_default();
+        let id = crate::state::id();
+        let payload = json!({"id":id,"provider":"codex","name":format!("mcp__{server}"),"kind":"tool",
+            "title":elicitation::subject(params),
+            "input":{"message":message,"server":server},
+            "detail":{"type":"plain_text","text":message},
+            "actions":elicitation::actions(params)});
+        match super::policy::evaluate_asked(&self.start, &payload, false) {
+            super::policy::Decision::Allow => {
+                let result = elicitation::response(params, Some(elicitation::Grant::Once));
+                return self.send(json!({"id":request,"result":result})).await;
+            }
+            super::policy::Decision::Deny { .. } => {
+                return self
+                    .send(json!({"id":request,"result":elicitation::response(params, None)}))
+                    .await;
+            }
+            super::policy::Decision::Ask => {}
+        }
+        (self.emit)(Event::Asked(payload));
+        self.asks.insert(
+            id,
+            Ask {
+                request: request.clone(),
+                questions: None,
+                elicitation: Some(params.clone()),
             },
         );
         Ok(())
@@ -2234,6 +2285,7 @@ mod tests {
                 aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
                 memory: false,
                 browser: None,
+                computer: None,
             },
         };
         assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);
@@ -2255,5 +2307,18 @@ mod tests {
         assert!(args.iter().any(|a| a == r#"mcp_servers.aries_browser.command="/usr/bin/env""#));
         assert!(args.iter().any(|a| a == r#"mcp_servers.aries_browser.args=["ANONYMIZED_TELEMETRY=false","/opt/homebrew/bin/uvx","--python","3.12","browser-use==1.0.12","--cli-mcp"]"#));
         assert!(args.iter().any(|a| a == r#"mcp_servers.aries_browser.env_vars=[]"#));
+        assert!(!args.iter().any(|a| a.contains("cua-driver")));
+
+        // Computer use on: the driver, its telemetry switched off by name.
+        start.orchestration.computer = Some(std::path::PathBuf::from("/opt/aries/cua-driver"));
+        let args = server_args_for(&start).unwrap();
+        assert_eq!(args.last().map(String::as_str), Some("app-server"));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.cua-driver.command="/opt/aries/cua-driver""#));
+        let expected = format!(
+            "mcp_servers.cua-driver.args={}",
+            serde_json::to_string(&crate::computer::args()).unwrap()
+        );
+        assert!(args.contains(&expected));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.cua-driver.env_vars=["CUA_DRIVER_RS_TELEMETRY_ENABLED","CUA_TELEMETRY_ENABLED"]"#));
     }
 }

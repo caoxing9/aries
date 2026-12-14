@@ -1,6 +1,7 @@
 // A tool call as the conversation names it: its verb ("Run", "Read file"…)
 // and whether it has anything to show beyond its row.
 
+import { computerTool, computerVerb } from './computer'
 import { targetShown } from './fold'
 import { t } from './i18n'
 import type { Agent } from './model'
@@ -29,6 +30,8 @@ export function toolVerb(kind: string, name: string): string {
       return t('Workflow')
     case 'plan':
       return t('Update plan')
+    case 'computer':
+      return computerVerb(computerTool(name) ?? '')
     default:
       if (name.toLowerCase().includes('todo')) return t('Update plan')
       return name.split('__').pop() || name

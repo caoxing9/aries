@@ -114,6 +114,7 @@ const GLYPHS: Record<string, Pick<IconProps, 'sf' | 'md'>> = {
   workflow: { sf: 'arrow.triangle.branch', md: 'account-tree' },
   plan: { sf: 'checklist', md: 'checklist' },
   thinking: { sf: 'brain', md: 'psychology' },
+  computer: { sf: 'desktopcomputer', md: 'computer' },
 }
 
 export function ToolGlyph({ kind, name = '', size = 14 }: { kind: string; name?: string; size?: number }) {

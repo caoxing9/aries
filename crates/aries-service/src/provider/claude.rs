@@ -28,6 +28,9 @@ struct Ask {
     input: Value,
     /// The rules Claude Code offers to keep, so as not to ask again.
     suggestions: Value,
+    /// An MCP server's elicitation, in Codex's shape
+    /// ([`super::elicitation`]).
+    elicitation: Option<Value>,
 }
 
 /// A task of Claude Code's list: its number once known, the call that
@@ -108,6 +111,10 @@ struct Claude {
     /// Messages whose text came as it was written.
     streamed: HashSet<String>,
     asks: HashMap<String, Ask>,
+    /// MCP elicitations allowed for this session, by server and subject:
+    /// Claude Code does not keep a reply's `_meta.persist`, so they are
+    /// answered here when asked again.
+    granted: HashSet<(String, String)>,
     /// The last item sent was reply text, and a block of it has begun
     /// with nothing sent yet: the next text starts a new paragraph.
     spoke: bool,
@@ -160,6 +167,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         rewinding: None,
         streamed: HashSet::new(),
         asks: HashMap::new(),
+        granted: HashSet::new(),
         spoke: false,
         sent: None,
         renewed: false,
@@ -721,6 +729,23 @@ impl Claude {
                 let Some(ask) = self.asks.remove(&id) else {
                     return Ok(());
                 };
+                if let Some(params) = &ask.elicitation {
+                    let grant = super::elicitation::grant_of(&response);
+                    if matches!(
+                        grant,
+                        Some(
+                            super::elicitation::Grant::Session | super::elicitation::Grant::Always
+                        )
+                    ) {
+                        self.granted.insert(granted_key(params));
+                    }
+                    let reply = super::elicitation::response(params, grant);
+                    (self.emit)(Event::Settled(id));
+                    return self
+                        .send(json!({"type":"control_response",
+                            "response":{"subtype":"success","request_id":ask.request,"response":reply}}))
+                        .await;
+                }
                 let reply = if response["behavior"] == "allow" {
                     let input = response
                         .get("updatedInput")
@@ -876,6 +901,8 @@ impl Claude {
                 let id = event["request_id"].as_str().unwrap_or_default().to_owned();
                 if event["request"]["subtype"] == "can_use_tool" {
                     self.ask(id, &event["request"]).await?;
+                } else if event["request"]["subtype"] == "elicitation" {
+                    self.elicited(id, &event["request"]).await?;
                 } else {
                     self.send(json!({"type":"control_response",
                         "response":{"subtype":"error","request_id":id,"error":"Not supported by this host"}}))
@@ -1474,10 +1501,79 @@ impl Claude {
                 tool,
                 input,
                 suggestions,
+                elicitation: None,
             },
         );
         Ok(())
     }
+
+    /// An MCP server's elicitation, passed on by Claude Code: a permission
+    /// card offering the answers the request has, unless it was allowed
+    /// for this session already.
+    async fn elicited(&mut self, request: String, asked: &Value) -> io::Result<()> {
+        use super::elicitation;
+        let params = elicitation_params(asked);
+        let reply = |response: Value| {
+            json!({"type":"control_response",
+                "response":{"subtype":"success","request_id":request,"response":response}})
+        };
+        if self.granted.contains(&granted_key(&params)) {
+            let response = elicitation::response(&params, Some(elicitation::Grant::Session));
+            return self.send(reply(response)).await;
+        }
+        let server = params["serverName"].as_str().unwrap_or("mcp").to_owned();
+        let message = params["message"].as_str().unwrap_or_default().to_owned();
+        let id = crate::state::id();
+        let payload = json!({"id":id,"provider":"claude","name":format!("mcp__{server}"),"kind":"tool",
+            "title":elicitation::subject(&params),
+            "input":{"message":message,"server":server},
+            "detail":{"type":"plain_text","text":message},
+            "actions":elicitation::actions(&params)});
+        match super::policy::evaluate_asked(&self.start, &payload, false) {
+            super::policy::Decision::Allow => {
+                let response = elicitation::response(&params, Some(elicitation::Grant::Once));
+                return self.send(reply(response)).await;
+            }
+            super::policy::Decision::Deny { .. } => {
+                return self.send(reply(elicitation::response(&params, None))).await;
+            }
+            super::policy::Decision::Ask => {}
+        }
+        (self.emit)(Event::Asked(payload));
+        self.asks.insert(
+            id,
+            Ask {
+                request,
+                tool: format!("mcp__{server}"),
+                input: Value::Null,
+                suggestions: Value::Null,
+                elicitation: Some(params),
+            },
+        );
+        Ok(())
+    }
+}
+
+/// Claude Code's `elicitation` control request in Codex's shape, which
+/// [`super::elicitation`] reads.
+fn elicitation_params(asked: &Value) -> Value {
+    json!({
+        "serverName": asked["mcp_server_name"],
+        "message": asked["message"],
+        "mode": asked["mode"].as_str().unwrap_or("form"),
+        "url": asked["url"],
+        "elicitationId": asked["elicitation_id"],
+        "requestedSchema": asked["requested_schema"],
+        "_meta": asked["_meta"],
+    })
+}
+
+/// What a session grant covers: the server and what it asked about.
+fn granted_key(params: &Value) -> (String, String) {
+    (
+        params["serverName"].as_str().unwrap_or_default().to_owned(),
+        super::elicitation::subject(params),
+    )
 }
 
 /// The commands Claude Code has in `cwd` (its own, the project's, its
@@ -1861,6 +1957,26 @@ mod tests {
         assert_eq!(
             (noop_overwrite["addedLines"].clone(), noop_overwrite["removedLines"].clone()),
             (json!(0), json!(0))
+        );
+    }
+
+    #[test]
+    fn an_elicitation_is_read_in_codexs_shape() {
+        let asked = json!({"subtype":"elicitation","mcp_server_name":"computer-use",
+            "message":"Allow ChatGPT to use Safari?","requested_schema":{"type":"object",
+            "properties":{"approval":{"type":"string","enum":["once","session"]}},"required":["approval"]}});
+        let params = elicitation_params(&asked);
+        assert_eq!(params["mode"], "form");
+        assert_eq!(
+            granted_key(&params),
+            ("computer-use".to_owned(), "computer-use".to_owned())
+        );
+        assert_eq!(
+            super::super::elicitation::response(
+                &params,
+                Some(super::super::elicitation::Grant::Once)
+            ),
+            json!({"action":"accept","content":{"approval":"once"}})
         );
     }
 

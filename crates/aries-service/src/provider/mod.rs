@@ -15,6 +15,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod compaction;
 pub(crate) mod diff;
+pub(crate) mod elicitation;
 pub(crate) mod acp;
 pub(crate) mod install;
 pub(crate) mod grok;
@@ -470,6 +471,38 @@ pub(crate) fn browser_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
     })
 }
 
+/// The computer-use stdio MCP server (Cua Driver, [`crate::computer`]),
+/// given every session while computer use is on and the driver is here.
+/// Its variables (telemetry off) are in the session's own environment too,
+/// for the CLIs that pass on only what is named (Codex `env_vars`).
+pub(crate) fn computer_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
+    let driver = start.orchestration.computer.as_deref()?;
+    Some(OrchMcpSpec {
+        command: driver.display().to_string(),
+        args: crate::computer::args(),
+        env: crate::computer::QUIET
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+    })
+}
+
+/// `computer_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
+pub(crate) fn acp_computer_mcp_server(start: &Start) -> Option<Value> {
+    let spec = computer_mcp_spec(start)?;
+    let env: Vec<Value> = spec
+        .env
+        .into_iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    Some(json!({
+        "name": crate::computer::SERVER,
+        "command": spec.command,
+        "args": spec.args,
+        "env": env,
+    }))
+}
+
 /// `browser_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
 pub(crate) fn acp_browser_mcp_server(start: &Start) -> Option<Value> {
     let spec = browser_mcp_spec(start)?;
@@ -514,12 +547,14 @@ pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
 }
 
 /// ACP `mcpServers` list: `aries_orch` if eligible, `aries_memory` while
-/// memory is on, and `aries_browser` where this host has `uvx`.
+/// memory is on, `aries_browser` where this host has `uvx`, and
+/// `cua-driver` while computer use is on.
 pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
     acp_orch_mcp_server(start)
         .into_iter()
         .chain(acp_memory_mcp_server(start))
         .chain(acp_browser_mcp_server(start))
+        .chain(acp_computer_mcp_server(start))
         .collect()
 }
 

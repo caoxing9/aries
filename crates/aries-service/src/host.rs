@@ -1925,6 +1925,23 @@ fn session(
     {
         plugins.push(dir.display().to_string());
     }
+    // The apps on this computer (`crate::computer`), while the user has
+    // computer use on: for an agent that may act, as the browser is.
+    let computer = may_browse
+        .then(|| crate::computer::for_session(&host.home, &config))
+        .flatten();
+    if family == "claude"
+        && let Some(driver) = computer.as_deref()
+        && let Some(dir) = crate::computer::ensure_claude_plugin(&host.home, driver)
+    {
+        plugins.push(dir.display().to_string());
+    }
+    if computer.is_some() {
+        for (name, value) in crate::computer::QUIET {
+            env.retain(|(had, _)| had != name);
+            env.push((name.to_owned(), value.to_owned()));
+        }
+    }
     let user_prompt = config["appendSystemPrompt"]
         .as_str()
         .map(str::trim)
@@ -1941,6 +1958,10 @@ fn session(
     let worker_instructions = field("workerInstructions");
     let base_prompt =
         provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
+    let base_prompt = provider::join_instructions(
+        base_prompt.as_deref(),
+        computer.is_some().then(crate::computer::hint),
+    );
     let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
     let vars_hint = crate::vars::hint(&names);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
@@ -1966,6 +1987,7 @@ fn session(
         memory: memory_on,
         // Claude has it from its plugin folder instead.
         browser: browser_uvx.filter(|_| family != "claude"),
+        computer: computer.filter(|_| family != "claude"),
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
     if let Some(board_shared) =

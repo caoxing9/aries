@@ -133,6 +133,10 @@ const bridge: AriesBridge = {
   github: (op) => ipcRenderer.invoke('github:run', op),
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
+  computer: {
+    permissions: () => ipcRenderer.invoke('computer:permissions'),
+    ask: (which) => ipcRenderer.invoke('computer:ask', which),
+  },
   usage: {
     local: () => ipcRenderer.invoke('usage:local'),
     spaceLimits: () => ipcRenderer.invoke('usage:spaceLimits'),

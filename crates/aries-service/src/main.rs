@@ -4,6 +4,7 @@ mod agent_usage;
 mod artifacts;
 mod browser;
 mod claude_usage;
+mod computer;
 mod config;
 mod env;
 mod files;
@@ -281,6 +282,11 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                             }
                             kind if kind.starts_with("schedule/") => schedule::handle(&shared,request),
+                            // Computer use (`computer`): its switch, and its driver downloaded.
+                            kind if kind.starts_with("computer/") => {
+                                let home = shared.borrow().home.clone();
+                                computer::handle(&home,request)
+                            }
                             // A dictation's audio as it is recorded: taken in the order it comes.
                             "speech/start" | "speech/audio" | "speech/abort" => {
                                 let (home, done) = (shared.borrow().home.clone(), done.clone());
