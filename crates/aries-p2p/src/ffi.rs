@@ -49,6 +49,8 @@ fn warm(relay: Option<String>) {
 }
 
 fn network_changed() {
+    // Before anything else is asked: the next forward makes a fresh connection.
+    dialer().paths_changed();
     runtime().spawn(async { dialer().network_changed().await });
 }
 

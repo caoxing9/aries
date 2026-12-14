@@ -7,7 +7,7 @@
 // computer, the phone app to reach every one.
 
 import { b64, type Channel, type ChannelOptions, type Frame, Handshake } from './channel'
-import { offerUrl, parsePairingLink, type RelayOffer } from './links'
+import { offerUrl, parsePairingLink, parseRelayOffer, type RelayOffer } from './links'
 import { Socket, type WebSocketFactory } from './socket'
 
 export type Via = 'lan' | 'p2p' | 'relay' | 'direct'
@@ -41,6 +41,11 @@ export interface HostEnv {
   p2pWarm?(relay: string | null): void
   /** Peer to peer to `id` came to nothing (not reached, or no handshake over it). */
   p2pFailed?(id: string): void
+  /**
+   * Whether peer to peer to `id` failed a moment ago: the relay is tried
+   * before it then, and it after the relay, never left out.
+   */
+  p2pResting?(id: string): boolean
 }
 
 /** How long the computer is given to answer peer to peer. */
@@ -119,12 +124,16 @@ function sealed(socket: Socket, channel: Channel, via: Via, onP2p?: OnP2p): Upst
   }
 }
 
-/** Told how the bridge is reached peer to peer: its endpoint's id and relay. */
-export type OnP2p = (id: string, relay: string | null) => void
+/**
+ * Told how the bridge is reached peer to peer (its endpoint's id and
+ * relay) and, by a bridge new enough to say, its place at the relay now
+ * (`offer`: a relay offer, `null` for none; `undefined`: not said).
+ */
+export type OnP2p = (id: string, relay: string | null, offer?: string | null) => void
 
 /** Whether `text` was the bridge's word on peer to peer (taken here, not the app's). */
 function told(text: string, onP2p?: OnP2p): boolean {
-  let v: { type?: unknown; id?: unknown; relay?: unknown }
+  let v: { type?: unknown; id?: unknown; relay?: unknown; offer?: unknown }
   try {
     v = JSON.parse(text) as typeof v
   } catch {
@@ -132,8 +141,12 @@ function told(text: string, onP2p?: OnP2p): boolean {
   }
   if (v.type === 'sophon_bridge_p2p') return true
   if (v.type !== 'aries_bridge_p2p') return false
-  if (typeof v.id === 'string' && /^[A-Za-z0-9]+$/.test(v.id))
-    onP2p?.(v.id, typeof v.relay === 'string' && v.relay.startsWith('https://') ? v.relay : null)
+  if (typeof v.id === 'string' && /^[A-Za-z0-9]+$/.test(v.id)) {
+    const relay = typeof v.relay === 'string' && v.relay.startsWith('https://') ? v.relay : null
+    const offer =
+      v.offer === null ? null : typeof v.offer === 'string' && parseRelayOffer(v.offer) ? v.offer : undefined
+    onP2p?.(v.id, relay, offer)
+  }
   return true
 }
 
@@ -220,26 +233,41 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
     }
     // Away from its LAN peer to peer is preferred: directly when the two
     // punch through, else through the relay for peer to peer.
-    if (lan && p2p && env.p2p) {
+    const viaP2p = async (): Promise<Upstream | null> => {
+      if (!lan || !p2p || !env.p2p) return null
       try {
         const at = await env.p2p(p2p.id, p2p.relay, P2P_MS)
         return await viaBridge(env, `ws://${at}/ws`, lan.key, lan.token, 'p2p', 3000, options.onP2p)
       } catch (error) {
         env.p2pFailed?.(p2p.id)
         errors.push((error as Error).message)
+        return null
       }
     }
-    // The relay last: a fallback for when peer to peer does not come
-    // through. Its place at the relay uses the LAN bridge's key, so the
-    // device authenticates to it as on the LAN.
-    if (link.relay) {
+    // The relay: a fallback for when peer to peer does not come through.
+    // Its place at the relay uses the LAN bridge's key, so the device
+    // authenticates to it as on the LAN.
+    const viaRelay = async (): Promise<Upstream | null> => {
+      if (!link.relay) return null
       const offer: RelayOffer = link.relay
       const token = lan && b64(lan.key) === b64(offer.daemonKey) ? lan.token : null
-      return await viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
+      try {
+        return await viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
+      } catch (error) {
+        errors.push((error as Error).message)
+        return null
+      }
     }
-    // The relay, when set, returned or threw above; so here there is none.
+    // Peer to peer failed a moment ago: the relay first, then peer to peer
+    // all the same (the relay may be down, or gone from this Mac).
+    const resting = p2p !== null && env.p2pResting?.(p2p.id) === true
+    const order = resting ? [viaRelay, viaP2p] : [viaP2p, viaRelay]
+    for (const attempt of order) {
+      const upstream = await attempt()
+      if (upstream) return upstream
+    }
     throw new Error(
-      p2p
+      link.relay || p2p
         ? (errors.at(-1) ?? 'The computer did not answer')
         : (errors[0] ?? 'The computer is not on this network, and its pairing has no relay'),
     )

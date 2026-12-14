@@ -11,7 +11,15 @@
 //! ([`serve`]), a device takes one from a loopback port of its own
 //! ([`Dialer::forward`]).
 
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey,
@@ -104,6 +112,9 @@ type Peer = (String, Option<String>);
 pub struct Dialer {
     endpoints: Mutex<HashMap<Option<String>, Endpoint>>,
     forwards: Mutex<HashMap<Peer, Arc<Forward>>>,
+    /// Counts the device's network changes and returns to the foreground:
+    /// a connection made before the last one is not trusted for new sessions.
+    paths: Arc<AtomicU64>,
 }
 
 /// A computer reached through a loopback port.
@@ -111,14 +122,24 @@ struct Forward {
     port: u16,
     endpoint: Endpoint,
     to: EndpointAddr,
-    /// The connection now, made again when it closed.
-    connection: Mutex<Option<Connection>>,
+    /// The connection now, and the [`Dialer::paths`] count it was made at:
+    /// made again when it closed, or when the paths changed since.
+    connection: Mutex<Option<(Connection, u64)>>,
+    paths: Arc<AtomicU64>,
+    /// Whether the loopback port still takes sessions. A phone's app
+    /// suspended in the background has its listening sockets taken back
+    /// (iOS does): the port is then dead, and a new one is made.
+    listening: AtomicBool,
 }
 
 impl Forward {
     async fn connection(&self, ms: u64) -> Result<Connection, String> {
         let mut held = self.connection.lock().await;
-        if let Some(c) = held.as_ref().filter(|c| c.close_reason().is_none()) {
+        let now = self.paths.load(Ordering::SeqCst);
+        if let Some((c, _)) = held
+            .as_ref()
+            .filter(|(c, at)| *at == now && c.close_reason().is_none())
+        {
             return Ok(c.clone());
         }
         let connecting = self.endpoint.connect(self.to.clone(), ALPN);
@@ -126,7 +147,8 @@ impl Forward {
             .await
             .map_err(|_| "The computer did not answer peer to peer".to_owned())?
             .map_err(|e| e.to_string())?;
-        *held = Some(c.clone());
+        // Sessions open on the one replaced go on: each holds it still.
+        *held = Some((c.clone(), now));
         Ok(c)
     }
 }
@@ -153,8 +175,18 @@ impl Dialer {
         let key = (id.to_owned(), relay.map(str::to_owned));
         let existing = self.forwards.lock().await.get(&key).cloned();
         if let Some(f) = existing {
-            f.connection(ms).await?;
-            return Ok(f.port);
+            if f.listening.load(Ordering::SeqCst) {
+                f.connection(ms).await?;
+                return Ok(f.port);
+            }
+            // Its port is dead: forgotten, and a new one made for the same
+            // computer (its addresses as they were).
+            let mut forwards = self.forwards.lock().await;
+            if forwards.get(&key).is_some_and(|g| Arc::ptr_eq(g, &f)) {
+                forwards.remove(&key);
+            }
+            drop(forwards);
+            return self.forward_to(key, f.to.clone(), relay, ms).await;
         }
         let peer: EndpointId = id.parse().map_err(|_| "Not a peer to peer id".to_owned())?;
         let mut to = EndpointAddr::new(peer);
@@ -181,17 +213,30 @@ impl Dialer {
             endpoint,
             to,
             connection: Mutex::new(None),
+            paths: self.paths.clone(),
+            listening: AtomicBool::new(true),
         });
         forward.connection(ms).await?;
         let mut forwards = self.forwards.lock().await;
-        // Asked twice at once: the first one made stays.
-        if let Some(f) = forwards.get(&key) {
+        // Asked twice at once: the first one made, while it listens, stays.
+        if let Some(f) = forwards
+            .get(&key)
+            .filter(|f| f.listening.load(Ordering::SeqCst))
+        {
             return Ok(f.port);
         }
         forwards.insert(key, forward.clone());
         drop(forwards);
         tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
+            loop {
+                let tcp = match listener.accept().await {
+                    Ok((tcp, _)) => tcp,
+                    Err(e) => {
+                        log::info!("peer to peer: the loopback port {port} closed: {e}");
+                        forward.listening.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                };
                 let forward = forward.clone();
                 tokio::spawn(async move {
                     let stream = match forward.connection(10_000).await {
@@ -216,6 +261,14 @@ impl Dialer {
             .lock()
             .await
             .insert(relay.map(str::to_owned), endpoint);
+    }
+
+    /// The device's network changed, or its app is back in front: the
+    /// connections made before are not used for new sessions (one may have
+    /// died silently while the app was suspended), at once, without waiting.
+    /// [`Self::network_changed`] then has the endpoints look again.
+    pub fn paths_changed(&self) {
+        self.paths.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The device's network changed (another Wi-Fi, cellular): its

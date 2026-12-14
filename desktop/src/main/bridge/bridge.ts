@@ -697,9 +697,13 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     if (!who) return this.refuse(phone, sender, `"${said}" (${str(first.type) ?? 'no type'})`, via)
     // A device asking how it reaches the bridge peer to peer is told (one
     // paired before the bridge had an endpoint, or whose link names another
-    // relay now): before anything of the service's.
+    // relay now), and where the bridge is at the relay now (its link may
+    // name a relay this Mac has left): before anything of the service's.
     const p2p = first.p2p === true ? this.p2pInfo() : null
-    if (p2p) phone.send(sender.seal(JSON.stringify({ type: 'aries_bridge_p2p', id: p2p.id, relay: p2p.relay })))
+    if (p2p) {
+      const word = { type: 'aries_bridge_p2p', id: p2p.id, relay: p2p.relay, offer: this.relayOffer() }
+      phone.send(sender.seal(JSON.stringify(word)))
+    }
 
     // A device kept to a folder: as it is now (a change cuts it off).
     const folder = who.deviceId ? (this.state.devices.find((d) => d.id === who.deviceId)?.folder ?? null) : null
