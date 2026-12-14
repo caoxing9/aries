@@ -76,6 +76,7 @@ const now = Date.now()
 const state = {
   waiting: 1,
   running: 2,
+  failed: 0,
   done: 1,
   bump: 0,
   zh: false,

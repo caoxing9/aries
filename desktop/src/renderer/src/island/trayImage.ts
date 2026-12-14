@@ -1,6 +1,6 @@
-// Aries's mark in the menu bar with what waits, runs and just ended to its left (or right, as chosen),
+// Aries's mark in the menu bar with what waits, runs, failed and just ended to its left (or right, as chosen),
 // drawn as one picture (`src/main/island.ts` asks, the popover's page draws):
-// a hand, the working spark and a tick in the island's colours, each with its
+// a hand, the working spark, a warning and a tick in the island's colours, each with its
 // count, on a black pill as the island is black: it stands out on any menu
 // bar, light or dark, and the mark and the counts are white on it.
 
@@ -16,7 +16,7 @@ const MARK = 18
 const ICON = 15
 const FONT_SIZE = 15
 
-/** Lucide's hand and check (as the island draws them), and the spark for running, on a 24-point grid. */
+/** Lucide's hand, check and warning triangle (as the island draws them), and the spark for running, on a 24-point grid. */
 const HAND = [
   'M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2',
   'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2',
@@ -24,16 +24,18 @@ const HAND = [
   'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
 ]
 const CHECK = ['M20 6 9 17l-5-5']
+const WARNING = ['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3', 'M12 9v4', 'M12 17h.01']
 /**
  * ✳, the sidebar's running mark (`Spark`), held: eight spokes through the middle. A still arc reads as a stuck
  * spinner, and turning one means a new picture in the menu bar many times a second.
  */
 const SPARK = ['M12 3v18', 'M3 12h18', 'M5.64 5.64l12.72 12.72', 'M18.36 5.64 5.64 18.36']
 
-/** Tailwind's 300s, as the island's colours read on its black. */
+/** Tailwind's 300s, as the island's colours read on its black; red's 400, its 300 being pink. */
 const TONES = {
   waiting: '#fcd34d',
   running: '#7dd3fc',
+  failed: '#f87171',
   done: '#6ee7b7',
 } as const
 /** The pill's black and what is drawn on it. */
@@ -81,6 +83,7 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
     [
       ['waiting', ask.waiting],
       ['running', ask.running],
+      ['failed', ask.failed],
       ['done', ask.done],
     ] as const
   ).filter(([, n]) => n > 0)
@@ -119,6 +122,7 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
     ctx.scale(ICON / 24, ICON / 24)
     if (kind === 'waiting') stroke(ctx, HAND, color, 2.6)
     else if (kind === 'running') stroke(ctx, SPARK, color, 2.8)
+    else if (kind === 'failed') stroke(ctx, WARNING, color, 2.6)
     else stroke(ctx, CHECK, color, 3)
     ctx.restore()
     x += ICON + 3

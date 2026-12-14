@@ -42,7 +42,18 @@ describe('the island', () => {
       ['done', 'done'],
     ])
     expect(state.rows[0]).toMatchObject({ permissionId: 'p1', detail: 'npm test' })
-    expect([state.waiting, state.running, state.done]).toEqual([1, 1, 1])
+    expect([state.waiting, state.running, state.failed, state.done]).toEqual([1, 1, 0, 1])
+  })
+
+  it('counts a conversation that failed as failed, not as done', () => {
+    const failed = agent('failed', { status: 'error', requiresAttention: true, attentionReason: 'error' })
+    const alone = islandStateOf({ failed }, [], true)
+    expect(alone.rows.map((r) => r.stage)).toEqual(['failed'])
+    expect([alone.failed, alone.done]).toEqual([1, 0])
+
+    const beside = islandStateOf({ failed, done: agent('done', { requiresAttention: true }) }, [], true)
+    expect(beside.rows.map((r) => r.stage)).toEqual(['failed', 'done'])
+    expect([beside.failed, beside.done]).toEqual([1, 1])
   })
 
   it('leaves a question to be answered in the conversation', () => {
