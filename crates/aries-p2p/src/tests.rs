@@ -96,20 +96,13 @@ async fn sessions_go_peer_to_peer() {
         .lock()
         .await
         .clone()
-        .unwrap()
-        .0;
+        .unwrap();
     held.close(0u32.into(), b"gone");
     assert_eq!(say(port, "three").await, "echo three");
 }
 
-/// The connection to the computer now, as the forward for `id` holds it.
-async fn held(dialer: &Dialer, id: &str) -> Connection {
-    let forwards = dialer.forwards.lock().await;
-    let f = forwards.get(&(id.to_owned(), None)).unwrap();
-    f.connection.lock().await.clone().unwrap().0
-}
-
-/// A computer serving the echo bridge on loopback, and a dialer reaching it.
+/// A computer serving the echo bridge on loopback, and a dialer reaching it
+/// (whose endpoints, made again, bind loopback too).
 async fn reached() -> (Endpoint, Dialer, String, u16) {
     let secret = new_secret();
     let computer = local(Some(secret)).await;
@@ -121,7 +114,10 @@ async fn reached() -> (Endpoint, Dialer, String, u16) {
     let bridge = echo_bridge().await;
     let serving = computer.clone();
     tokio::spawn(async move { serve(&serving, bridge).await });
-    let dialer = Dialer::default();
+    let dialer = Dialer {
+        loopback: true,
+        ..Dialer::default()
+    };
     dialer.use_endpoint(None, local(None).await).await;
     let id = id_of(&secret);
     let to = EndpointAddr::new(id.parse().unwrap()).with_ip_addr(at);
@@ -132,29 +128,73 @@ async fn reached() -> (Endpoint, Dialer, String, u16) {
     (computer, dialer, id, port)
 }
 
-/// Back in front (or on another network), new sessions go over a new
-/// connection: the one before may have died while the app was suspended,
-/// with nothing to say so yet. A session open on it goes on.
+/// The device's endpoint for `relay` now.
+async fn endpoint_now(dialer: &Dialer) -> Endpoint {
+    dialer.endpoints.lock().await.get(&None).unwrap().0.clone()
+}
+
+/// Back in front after being suspended (or on another network): the
+/// endpoint is made again on fresh sockets (iOS may have taken the old
+/// ones, leaving it the relay alone), the old one closed so its sessions
+/// end and are made again, and the computer is reached on a new port.
 #[tokio::test(flavor = "multi_thread")]
-async fn new_sessions_use_a_new_connection_once_paths_changed() {
+async fn everything_is_made_anew_once_paths_changed() {
     let (_computer, dialer, id, port) = reached().await;
     let mut open = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     open.write_all(b"before").await.unwrap();
     let mut buf = vec![0u8; 64];
     let n = open.read(&mut buf).await.unwrap();
     assert_eq!(&buf[..n], b"echo before");
-    let before = held(&dialer, &id).await;
+    let before = endpoint_now(&dialer).await;
 
     dialer.paths_changed();
-    assert_eq!(dialer.forward(&id, None, 5000).await.unwrap(), port);
-    let after = held(&dialer, &id).await;
-    assert_ne!(before.stable_id(), after.stable_id());
-    assert_eq!(say(port, "after").await, "echo after");
+    dialer.refresh().await;
+    let after = endpoint_now(&dialer).await;
+    assert_ne!(before.bound_sockets(), after.bound_sockets());
+    // The old endpoint closes: the session over it ends.
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match open.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the session over the old endpoint ended");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !before.is_closed() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the old endpoint closed");
 
-    // The session opened before still answers.
-    open.write_all(b"still").await.unwrap();
-    let n = open.read(&mut buf).await.unwrap();
-    assert_eq!(&buf[..n], b"echo still");
+    let again = dialer.forward(&id, None, 5000).await.unwrap();
+    assert_ne!(again, port);
+    assert_eq!(say(again, "after").await, "echo after");
+    // The old port takes no more sessions.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut tcp = TcpStream::connect(("127.0.0.1", port)).await?;
+            tcp.write_all(b"x").await?;
+            let n = tcp.read(&mut buf).await?;
+            Ok::<_, std::io::Error>(n)
+        })
+        .await
+        .map_or(true, |r| matches!(r, Ok(0) | Err(_)))
+    );
+}
+
+/// Asked again with the paths as they were, the same port: nothing is
+/// made anew for nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_made_anew_while_paths_stay() {
+    let (_computer, dialer, id, port) = reached().await;
+    let before = endpoint_now(&dialer).await;
+    dialer.refresh().await;
+    assert_eq!(dialer.forward(&id, None, 5000).await.unwrap(), port);
+    assert!(!before.is_closed());
 }
 
 /// The loopback port stopped taking sessions (iOS takes a suspended app's

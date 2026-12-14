@@ -28,7 +28,7 @@ use iroh::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, copy_bidirectional, join},
     net::{TcpListener, TcpStream},
-    sync::Mutex,
+    sync::{Mutex, Notify},
 };
 
 /// The protocol a bridge's endpoint accepts. Sophon's phones, which the
@@ -108,13 +108,21 @@ type Peer = (String, Option<String>);
 /// A device's side: its endpoint (one per relay: binding one joins the
 /// relay, which takes a while), and for each computer it reaches a
 /// loopback port whose every connection is a session with that computer.
+///
+/// Each is made for the device's paths as they are ([`Self::paths`]): once
+/// they change (another network, or the app back in front after iOS
+/// suspended it, which may take its sockets back), endpoints and ports are
+/// made anew. An endpoint whose UDP socket died otherwise stays reachable
+/// through the relay alone, never punching through again.
 #[derive(Default)]
 pub struct Dialer {
-    endpoints: Mutex<HashMap<Option<String>, Endpoint>>,
+    endpoints: Mutex<HashMap<Option<String>, (Endpoint, u64)>>,
     forwards: Mutex<HashMap<Peer, Arc<Forward>>>,
-    /// Counts the device's network changes and returns to the foreground:
-    /// a connection made before the last one is not trusted for new sessions.
-    paths: Arc<AtomicU64>,
+    /// Counts [`Self::paths_changed`]: what each endpoint and port was made at.
+    paths: AtomicU64,
+    /// Tests: endpoints made again bind loopback alone, with no relay.
+    #[cfg(test)]
+    loopback: bool,
 }
 
 /// A computer reached through a loopback port.
@@ -122,24 +130,22 @@ struct Forward {
     port: u16,
     endpoint: Endpoint,
     to: EndpointAddr,
-    /// The connection now, and the [`Dialer::paths`] count it was made at:
-    /// made again when it closed, or when the paths changed since.
-    connection: Mutex<Option<(Connection, u64)>>,
-    paths: Arc<AtomicU64>,
+    /// The [`Dialer::paths`] count it was made at.
+    paths: u64,
+    /// The connection now, made again when it closed.
+    connection: Mutex<Option<Connection>>,
     /// Whether the loopback port still takes sessions. A phone's app
     /// suspended in the background has its listening sockets taken back
     /// (iOS does): the port is then dead, and a new one is made.
     listening: AtomicBool,
+    /// Tells its port to stop taking sessions: a new one replaced it.
+    retired: Notify,
 }
 
 impl Forward {
     async fn connection(&self, ms: u64) -> Result<Connection, String> {
         let mut held = self.connection.lock().await;
-        let now = self.paths.load(Ordering::SeqCst);
-        if let Some((c, _)) = held
-            .as_ref()
-            .filter(|(c, at)| *at == now && c.close_reason().is_none())
-        {
+        if let Some(c) = held.as_ref().filter(|c| c.close_reason().is_none()) {
             return Ok(c.clone());
         }
         let connecting = self.endpoint.connect(self.to.clone(), ALPN);
@@ -147,23 +153,52 @@ impl Forward {
             .await
             .map_err(|_| "The computer did not answer peer to peer".to_owned())?
             .map_err(|e| e.to_string())?;
-        // Sessions open on the one replaced go on: each holds it still.
-        *held = Some((c.clone(), now));
+        *held = Some(c.clone());
         Ok(c)
+    }
+
+    fn retire(&self) {
+        self.listening.store(false, Ordering::SeqCst);
+        self.retired.notify_one();
     }
 }
 
 impl Dialer {
+    fn now(&self) -> u64 {
+        self.paths.load(Ordering::SeqCst)
+    }
+
+    async fn bind(&self, relay: Option<&str>) -> Result<Endpoint, String> {
+        #[cfg(test)]
+        if self.loopback {
+            return Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .bind_addr("127.0.0.1:0")
+                .map_err(|e| e.to_string())?
+                .bind()
+                .await
+                .map_err(|e| e.to_string());
+        }
+        builder(relay)?.bind().await.map_err(|e| e.to_string())
+    }
+
     /// The endpoint on `relay`, made now (in the background is how a
-    /// device should call it, as soon as it knows it may need it).
+    /// device should call it, as soon as it knows it may need it). One made
+    /// before the paths changed is replaced, and closed: the sessions over
+    /// it end, and are made again over the new one.
     pub async fn warm(&self, relay: Option<&str>) -> Result<Endpoint, String> {
         let key = relay.map(str::to_owned);
+        let now = self.now();
         let mut endpoints = self.endpoints.lock().await;
-        if let Some(e) = endpoints.get(&key) {
+        if let Some((e, at)) = endpoints.get(&key)
+            && *at == now
+        {
             return Ok(e.clone());
         }
-        let e = builder(relay)?.bind().await.map_err(|e| e.to_string())?;
-        endpoints.insert(key, e.clone());
+        let e = self.bind(relay).await?;
+        if let Some((old, _)) = endpoints.insert(key, (e.clone(), now)) {
+            tokio::spawn(async move { old.close().await });
+        }
         Ok(e)
     }
 
@@ -175,12 +210,13 @@ impl Dialer {
         let key = (id.to_owned(), relay.map(str::to_owned));
         let existing = self.forwards.lock().await.get(&key).cloned();
         if let Some(f) = existing {
-            if f.listening.load(Ordering::SeqCst) {
+            if f.listening.load(Ordering::SeqCst) && f.paths == self.now() {
                 f.connection(ms).await?;
                 return Ok(f.port);
             }
-            // Its port is dead: forgotten, and a new one made for the same
-            // computer (its addresses as they were).
+            // Its port is dead, or made before the paths changed: a new one
+            // for the same computer (its addresses as they were).
+            f.retire();
             let mut forwards = self.forwards.lock().await;
             if forwards.get(&key).is_some_and(|g| Arc::ptr_eq(g, &f)) {
                 forwards.remove(&key);
@@ -203,6 +239,7 @@ impl Dialer {
         relay: Option<&str>,
         ms: u64,
     ) -> Result<u16, String> {
+        let paths = self.now();
         let endpoint = self.warm(relay).await?;
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -212,30 +249,36 @@ impl Dialer {
             port,
             endpoint,
             to,
+            paths,
             connection: Mutex::new(None),
-            paths: self.paths.clone(),
             listening: AtomicBool::new(true),
+            retired: Notify::new(),
         });
         forward.connection(ms).await?;
         let mut forwards = self.forwards.lock().await;
-        // Asked twice at once: the first one made, while it listens, stays.
+        // Asked twice at once: the first one made, while it is good, stays.
         if let Some(f) = forwards
             .get(&key)
-            .filter(|f| f.listening.load(Ordering::SeqCst))
+            .filter(|f| f.listening.load(Ordering::SeqCst) && f.paths == paths)
         {
             return Ok(f.port);
         }
-        forwards.insert(key, forward.clone());
+        if let Some(old) = forwards.insert(key, forward.clone()) {
+            old.retire();
+        }
         drop(forwards);
         tokio::spawn(async move {
             loop {
-                let tcp = match listener.accept().await {
-                    Ok((tcp, _)) => tcp,
-                    Err(e) => {
-                        log::info!("peer to peer: the loopback port {port} closed: {e}");
-                        forward.listening.store(false, Ordering::SeqCst);
-                        return;
-                    }
+                let tcp = tokio::select! {
+                    accepted = listener.accept() => match accepted {
+                        Ok((tcp, _)) => tcp,
+                        Err(e) => {
+                            log::info!("peer to peer: the loopback port {port} closed: {e}");
+                            forward.listening.store(false, Ordering::SeqCst);
+                            return;
+                        }
+                    },
+                    () = forward.retired.notified() => return,
                 };
                 let forward = forward.clone();
                 tokio::spawn(async move {
@@ -257,26 +300,46 @@ impl Dialer {
     /// loopback, or trusting a test relay's certificate).
     #[cfg(test)]
     async fn use_endpoint(&self, relay: Option<&str>, endpoint: Endpoint) {
+        let now = self.now();
         self.endpoints
             .lock()
             .await
-            .insert(relay.map(str::to_owned), endpoint);
+            .insert(relay.map(str::to_owned), (endpoint, now));
     }
 
-    /// The device's network changed, or its app is back in front: the
-    /// connections made before are not used for new sessions (one may have
-    /// died silently while the app was suspended), at once, without waiting.
-    /// [`Self::network_changed`] then has the endpoints look again.
+    /// The device's network changed, or its app is back in front after
+    /// being suspended: what is made from now on is made anew (at once,
+    /// without waiting: the next [`Self::forward`] does not take a port or
+    /// endpoint made before). [`Self::refresh`] then replaces them.
     pub fn paths_changed(&self) {
         self.paths.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// The device's network changed (another Wi-Fi, cellular): its
-    /// endpoints look for their paths again, rather than waiting to notice.
-    pub async fn network_changed(&self) {
-        let endpoints: Vec<Endpoint> = self.endpoints.lock().await.values().cloned().collect();
-        for e in endpoints {
-            e.network_change().await;
+    /// Replaces what was made before the paths changed: the ports stop
+    /// and each endpoint is made again on fresh sockets (the old one closed,
+    /// so the sessions over it end and are made again, punching through
+    /// anew rather than staying on the relay).
+    pub async fn refresh(&self) {
+        let now = self.now();
+        // Kept, retired: the next forward makes each again from the
+        // computer's addresses as they were.
+        for f in self.forwards.lock().await.values() {
+            if f.paths != now {
+                f.retire();
+            }
+        }
+        let stale: Vec<Option<String>> = self
+            .endpoints
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, (_, at))| *at != now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for relay in stale {
+            if let Err(e) = self.warm(relay.as_deref()).await {
+                log::info!("peer to peer: {e}");
+            }
         }
     }
 }

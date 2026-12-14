@@ -46,7 +46,11 @@ const p2pFailed = new Map<string, number>()
 const P2P_REST_MS = 600_000
 const resting = (id: string): boolean => Date.now() - (p2pFailed.get(id) ?? -Infinity) < P2P_REST_MS
 
-/** Another network, or the app back in front: peer to peer is worth trying again, on fresh paths. */
+/**
+ * Another network, or the app back from the background: peer to peer is
+ * worth trying again, its endpoint made anew on fresh sockets (sessions over
+ * the old one end, and are made again).
+ */
 export function p2pAgain(): void {
   p2pFailed.clear()
   p2p?.networkChanged()

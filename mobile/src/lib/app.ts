@@ -157,14 +157,20 @@ export function startApp(): void {
       use(s.current)
   })
   // Back in front, or on another network: the connection checks itself; going to background flushes cache.
+  // Only when it really went to the background (not the Control Center or
+  // a notification pulled down): iOS may then have suspended it and taken
+  // its sockets back, so peer to peer starts afresh, on new ones.
+  let wentBackground = false
   AppState.addEventListener('change', (state) => {
     const was = foreground
     foreground = state === 'active'
+    if (state === 'background') wentBackground = true
     if (foreground !== was) useActive.setState({ foreground })
     if (!foreground && was) {
       flushCurrentCache?.()
     } else if (foreground && !was) {
-      p2pAgain()
+      if (wentBackground) p2pAgain()
+      wentBackground = false
       useActive.getState().session?.client.check()
     }
   })
