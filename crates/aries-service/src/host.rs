@@ -1404,6 +1404,7 @@ impl Host {
                             .map_err(|error| error.to_string())?;
                         // The places kept of its stream are no longer its.
                         if let Some(record) = self.state.agents.get_mut(agent) {
+                            clear_context_usage(record);
                             record["cuts"] = json!(record["cuts"].as_u64().unwrap_or(0) + 1);
                         }
                     }
@@ -1497,12 +1498,14 @@ impl Host {
             }
             // None: its next message begins a session of its own.
             Event::Session(session) if session.is_empty() => {
+                clear_context_usage(record);
                 record["persistence"] = Value::Null;
                 record["readTo"] = Value::Null;
             }
             Event::Session(session) => {
                 // Another session's record is another file.
                 if record.pointer("/persistence/sessionId") != Some(&json!(session)) {
+                    clear_context_usage(record);
                     record["readTo"] = Value::Null;
                 }
                 record["persistence"] = json!({"sessionId":session});
@@ -1603,6 +1606,13 @@ impl Host {
             eprintln!("Saving an agent: {error}");
         }
         self.update_agent(agent);
+    }
+}
+
+fn clear_context_usage(record: &mut Value) {
+    if let Some(usage) = record["lastUsage"].as_object_mut() {
+        usage.remove("contextWindowUsedTokens");
+        usage.remove("contextWindowMaxTokens");
     }
 }
 
@@ -1968,7 +1978,7 @@ fn session(
         host.next_session_gen = 1;
     }
     let generation = host.next_session_gen;
-    let usage = if agent["persistence"]["sessionId"].is_string() {
+    let usage = if start.session.is_some() {
         &agent["lastUsage"]
     } else {
         &Value::Null
@@ -4764,6 +4774,15 @@ mod tests {
                 );
             })
             .await;
+    }
+
+    #[test]
+    fn compaction_context_reset_preserves_accounting() {
+        let mut record = json!({"lastUsage":{
+            "contextWindowUsedTokens":172000, "contextWindowMaxTokens":200000, "totalCostUsd":1.25
+        }});
+        clear_context_usage(&mut record);
+        assert_eq!(record["lastUsage"], json!({"totalCostUsd":1.25}));
     }
 
     #[test]

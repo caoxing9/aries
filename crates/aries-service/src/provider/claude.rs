@@ -438,6 +438,7 @@ impl Claude {
             .ok_or("This conversation has not started")?;
         self.close();
         let fresh = crate::history::cut(&self.start.settings, &session, message)?;
+        self.context = 0;
         // Back to before the first message: the next one begins a session.
         self.start.session = fresh.clone();
         (self.emit)(Event::Session(fresh.unwrap_or_default()));
@@ -462,6 +463,7 @@ impl Claude {
         let was_fork = self.start.fork_from.take().is_some();
         self.renewed = true;
         self.close();
+        self.context = 0;
         self.start.session = None;
         (self.emit)(Event::Session(String::new()));
         let Some(mut message) = self.sent.clone() else {
@@ -938,6 +940,7 @@ impl Claude {
                     } else if used_brief {
                         (self.emit)(Event::ContextMode("brief".to_owned()));
                     }
+                    self.context = 0;
                     self.start.session = Some(session.to_owned());
                     (self.emit)(Event::Session(session.to_owned()));
                 }

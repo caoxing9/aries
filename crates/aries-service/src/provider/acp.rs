@@ -1504,7 +1504,7 @@ impl Acp {
                     (self.emit)(Event::SessionCommands(Some(list)));
                 }
             }
-            Some("compaction_update" | "compaction_summary_chunk") if self.busy => {
+            Some("compaction_update" | "compaction_summary_chunk") => {
                 if let Some(item) = self.compaction.update(update) {
                     self.item(item);
                 }

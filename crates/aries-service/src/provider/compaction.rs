@@ -1,5 +1,6 @@
 use super::{Emit, Event, Outcome};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 
 pub fn manual() -> Value {
     json!({"type":"compaction","status":"loading","trigger":"manual"})
@@ -9,8 +10,14 @@ pub fn claude_boundary(event: &Value) -> Value {
     let metadata = event
         .get("compact_metadata")
         .unwrap_or(&event["compactMetadata"]);
+    let id = event["uuid"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(crate::state::id);
     json!({
         "type":"compaction",
+        "compactionId":id,
         "status":"completed",
         "trigger":metadata["trigger"],
         "beforeTokens":metadata.get("pre_tokens").unwrap_or(&metadata["preTokens"]),
@@ -90,30 +97,64 @@ pub fn acp_update(update: &Value) -> Option<Value> {
 
 struct Entry {
     native_id: Option<String>,
+    pending: bool,
     item: Value,
 }
 
 #[derive(Default)]
 struct Tracker {
+    busy: bool,
     used: Option<u64>,
     window: Option<u64>,
     entries: Vec<Entry>,
+    recent: VecDeque<Entry>,
 }
 
 impl Tracker {
     fn update(&mut self, patch: &Value) -> Option<Value> {
-        let native_id = patch["compactionId"].as_str();
+        let native_id = patch["compactionId"].as_str().filter(|id| !id.is_empty());
         let loading = patch["status"] == "loading";
-        let previous = self.entries.iter_mut().rev().find(|entry| {
-            if let Some(id) = entry.native_id.as_deref() {
-                return native_id == Some(id);
+        if let Some(id) = native_id
+            && let Some(index) = self
+                .recent
+                .iter()
+                .rposition(|entry| entry.native_id.as_deref() == Some(id))
+        {
+            if loading && self.busy {
+                self.recent.remove(index);
+            } else {
+                let item = &mut self.recent[index].item;
+                if loading || item["status"] != "unconfirmed" {
+                    return None;
+                }
+                item["status"] = patch["status"].clone();
+                if let Some(error) = patch.get("error") {
+                    item["error"] = error.clone();
+                }
+                return Some(item.clone());
             }
-            entry.item["status"] == "loading"
-                || (!loading && native_id.is_none() && entry.item["status"] == patch["status"])
-        });
+        }
+        if !self.busy {
+            return None;
+        }
+        let previous = native_id
+            .and_then(|id| {
+                self.entries
+                    .iter()
+                    .rposition(|entry| entry.native_id.as_deref() == Some(id))
+            })
+            .or_else(|| {
+                let last = self.entries.last()?;
+                (last.native_id.is_none()
+                    && (last.item["status"] == "loading"
+                        || (native_id.is_some()
+                            && patch["status"] == "completed"
+                            && last.item["status"] == "completed")))
+                    .then(|| self.entries.len() - 1)
+            });
         let fresh = previous.is_none();
         let entry = match previous {
-            Some(entry) => entry,
+            Some(index) => &mut self.entries[index],
             None => {
                 let mut item = json!({
                     "type":"compaction", "compactionId":crate::state::id(),
@@ -127,6 +168,7 @@ impl Tracker {
                 }
                 self.entries.push(Entry {
                     native_id: None,
+                    pending: loading && native_id.is_none() && patch["trigger"] == "manual",
                     item,
                 });
                 self.entries.last_mut().unwrap()
@@ -135,16 +177,15 @@ impl Tracker {
         if loading && entry.item["status"] != "loading" {
             return None;
         }
-        if let Some(id) = native_id
-            && entry.native_id.is_none()
-        {
-            if loading
-                && entry.item["beforeTokens"].is_null()
-                && let Some(before) = self.used
-            {
-                entry.item["beforeTokens"] = json!(before);
+        if !fresh && entry.pending {
+            entry.pending = false;
+            if loading {
+                entry.item["beforeTokens"] = json!(self.used);
+                entry.item["windowTokens"] = json!(self.window);
             }
-            entry.native_id = Some(id.to_owned());
+        }
+        if entry.native_id.is_none() {
+            entry.native_id = native_id.map(str::to_owned);
         }
         let item = &mut entry.item;
         let mut changed = fresh;
@@ -170,9 +211,16 @@ impl Tracker {
         let window = usage["contextWindowMaxTokens"]
             .as_u64()
             .filter(|size| *size > 0);
+        if window.is_some() && self.window.is_some() && window != self.window {
+            self.used = None;
+        }
         self.used = used.or(self.used);
         self.window = window.or(self.window);
-        let item = &mut self.entries.last_mut()?.item;
+        let entry = self.entries.last_mut()?;
+        if entry.pending {
+            return None;
+        }
+        let item = &mut entry.item;
         if !matches!(item["status"].as_str(), Some("loading" | "completed")) {
             return None;
         }
@@ -199,6 +247,24 @@ impl Tracker {
         }
         (changed && item["status"] == "completed").then(|| item.clone())
     }
+
+    fn reset_context(&mut self, emit: &mut Emit) {
+        self.used = None;
+        self.window = None;
+        self.recent.clear();
+        self.entries.retain_mut(|entry| {
+            if entry.pending {
+                entry.item["beforeTokens"] = Value::Null;
+                entry.item["windowTokens"] = Value::Null;
+                return true;
+            }
+            if entry.item["status"] == "loading" {
+                entry.item["status"] = json!("unconfirmed");
+                emit(Event::Item(entry.item.clone()));
+            }
+            false
+        });
+    }
 }
 
 pub fn track(initial_usage: &Value, mut emit: Emit) -> Emit {
@@ -206,9 +272,13 @@ pub fn track(initial_usage: &Value, mut emit: Emit) -> Emit {
     tracker.usage(initial_usage);
     Box::new(move |event| {
         match &event {
+            Event::Busy => tracker.busy = true,
+            Event::Session(_) | Event::Rewound(Ok(())) => tracker.reset_context(&mut emit),
             Event::Item(item) if item["type"] == "compaction" => {
                 if let Some(item) = tracker.update(item) {
                     emit(Event::Item(item));
+                } else if tracker.busy && item["status"] == "loading" {
+                    emit(Event::Activity);
                 }
                 return;
             }
@@ -218,6 +288,7 @@ pub fn track(initial_usage: &Value, mut emit: Emit) -> Emit {
                 }
             }
             Event::Idle(outcome) => {
+                tracker.busy = false;
                 for mut entry in tracker.entries.drain(..) {
                     if entry.item["status"] == "loading" {
                         entry.item["status"] = json!(match outcome {
@@ -225,7 +296,13 @@ pub fn track(initial_usage: &Value, mut emit: Emit) -> Emit {
                             Outcome::Canceled => "canceled",
                             Outcome::Completed => "unconfirmed",
                         });
-                        emit(Event::Item(entry.item));
+                        emit(Event::Item(entry.item.clone()));
+                    }
+                    if entry.native_id.is_some() {
+                        tracker.recent.push_back(entry);
+                        if tracker.recent.len() > 16 {
+                            tracker.recent.pop_front();
+                        }
                     }
                 }
             }
@@ -251,6 +328,7 @@ mod tests {
                 }
             }),
         );
+        emit(Event::Busy);
         for event in events {
             emit(event);
         }
@@ -263,6 +341,89 @@ mod tests {
 
     fn usage(used: u64, window: u64) -> Event {
         Event::Usage(json!({"contextWindowUsedTokens":used,"contextWindowMaxTokens":window}))
+    }
+
+    #[test]
+    fn manual_uses_the_reading_at_native_start() {
+        let rows = compactions(vec![
+            Event::Item(manual()),
+            usage(160000, 200000),
+            status("one", "loading"),
+            usage(40000, 200000),
+            status("one", "completed"),
+        ]);
+        let done = rows.last().unwrap();
+        assert_eq!(done["compactionId"], rows[0]["compactionId"]);
+        assert_eq!(done["beforeTokens"], 160000);
+        assert_eq!(done["afterTokens"], 40000);
+    }
+
+    #[test]
+    fn late_result_replaces_only_the_matching_unconfirmed_row() {
+        let rows = compactions(vec![
+            Event::Item(manual()),
+            status("one", "loading"),
+            Event::Idle(Outcome::Completed),
+            usage(90000, 200000),
+            status("one", "completed"),
+            status("one", "completed"),
+            status("unknown", "loading"),
+            Event::Busy,
+            status("two", "loading"),
+            usage(25000, 200000),
+            status("two", "completed"),
+        ]);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1]["status"], "unconfirmed");
+        assert_eq!(rows[2]["compactionId"], rows[0]["compactionId"]);
+        assert_eq!(rows[2]["status"], "completed");
+        assert_eq!(rows[2]["trigger"], "manual");
+        assert!(rows[2]["afterTokens"].is_null());
+        assert_ne!(rows[4]["compactionId"], rows[0]["compactionId"]);
+        assert_eq!(rows[4]["beforeTokens"], 90000);
+        assert_eq!(rows[4]["afterTokens"], 25000);
+    }
+
+    #[test]
+    fn replacement_and_rewind_clear_usage_without_losing_a_pending_request() {
+        for reset in [Event::Session("new".into()), Event::Rewound(Ok(()))] {
+            let rows = compactions(vec![
+                Event::Item(manual()),
+                reset,
+                status("one", "loading"),
+                usage(35000, 100000),
+                status("one", "completed"),
+            ]);
+            let done = rows.last().unwrap();
+            assert_eq!(done["compactionId"], rows[0]["compactionId"]);
+            assert_eq!(done["trigger"], "manual");
+            assert!(done["beforeTokens"].is_null());
+            assert!(done["afterTokens"].is_null());
+            assert_eq!(done["windowTokens"], 100000);
+        }
+    }
+
+    #[test]
+    fn claude_success_and_boundary_join_but_distinct_boundaries_do_not() {
+        let first = claude_boundary(&json!({
+            "uuid":"first","compact_metadata":{"pre_tokens":160000,"post_tokens":40000}
+        }));
+        let rows = compactions(vec![
+            Event::Item(manual()),
+            Event::Item(json!({"type":"compaction","status":"completed"})),
+            Event::Item(first.clone()),
+            Event::Item(first),
+            Event::Item(claude_boundary(&json!({
+                "compact_metadata":{"pre_tokens":180000}
+            }))),
+        ]);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0]["compactionId"], rows[2]["compactionId"]);
+        assert_eq!(rows[2]["afterTokens"], 40000);
+        assert_ne!(rows[2]["compactionId"], rows[3]["compactionId"]);
+        assert_eq!(rows[3]["trigger"], "auto");
+        assert_eq!(rows[3]["beforeTokens"], 180000);
+        assert!(rows[3]["afterTokens"].is_null());
     }
 
     #[test]
