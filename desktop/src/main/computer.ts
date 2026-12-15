@@ -5,6 +5,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -78,12 +79,59 @@ function carriedSkydive(): string | null {
 }
 
 /**
+ * Where the carried OpenSkydive runs from, as ChatGPT runs its Skydive from
+ * `~/.codex/skydive`: out of Aries.app, so an update of Aries never pulls it
+ * from under a session, and in a dot folder, so it is not one more app in
+ * /Applications or Spotlight. Copied again when Aries's version changes
+ * (`receipt`). macOS still lists it on its own under Accessibility and
+ * Screen Recording, by its bundle id, and in the Dock while it runs.
+ */
+const SKYDIVE_HOME = join(homedir(), '.aries', 'openskydive')
+const SKYDIVE_COPY = join(SKYDIVE_HOME, 'OpenSkydive.app')
+const SKYDIVE_RECEIPT = join(SKYDIVE_HOME, 'receipt')
+
+const run = (file: string, args: string[]): Promise<boolean> =>
+  new Promise((resolve) => execFile(file, args, (error) => resolve(!error)))
+
+/** The copy to run, made or brought up to date first; else the carried one where copying failed; null without one. */
+async function skydiveApp(): Promise<string | null> {
+  const carried = carriedSkydive()
+  if (!carried) return null
+  const version = app.getVersion()
+  const receipt = await readFile(SKYDIVE_RECEIPT, 'utf8').catch(() => '')
+  if (existsSync(SKYDIVE_COPY)) {
+    if (receipt.trim() === version) return SKYDIVE_COPY
+    // A session on the old copy goes on; the new one comes next time.
+    if (await run('/usr/bin/pgrep', ['-f', join(SKYDIVE_COPY, 'Contents/MacOS/openskydive')])) return SKYDIVE_COPY
+  }
+  try {
+    await mkdir(SKYDIVE_HOME, { recursive: true })
+    const next = `${SKYDIVE_COPY}.new`
+    await rm(next, { recursive: true, force: true })
+    // ditto keeps the signature and its extended attributes whole.
+    if (!(await run('/usr/bin/ditto', [carried, next]))) throw new Error('ditto failed')
+    await rm(SKYDIVE_COPY, { recursive: true, force: true })
+    await rename(next, SKYDIVE_COPY)
+    await writeFile(SKYDIVE_RECEIPT, version)
+    return SKYDIVE_COPY
+  } catch (error) {
+    console.warn('[openskydive] could not copy it out of Aries:', error)
+    return carried
+  }
+}
+
+/**
  * The OpenSkydive binary whose settings Aries shows: the carried copy's,
  * else one installed on its own (a build run from source).
  */
 function skydiveBinary(): string | null {
   if (process.platform !== 'darwin') return null
-  const apps = [carriedSkydive(), '/Applications/OpenSkydive.app', join(homedir(), 'Applications/OpenSkydive.app')]
+  const apps = [
+    existsSync(SKYDIVE_COPY) ? SKYDIVE_COPY : null,
+    carriedSkydive(),
+    '/Applications/OpenSkydive.app',
+    join(homedir(), 'Applications/OpenSkydive.app'),
+  ]
   for (const path of apps) {
     const binary = path && join(path, 'Contents/MacOS/openskydive')
     if (binary && existsSync(binary)) return binary
@@ -126,18 +174,13 @@ ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) 
 })
 
 // The sidebar's capsule button: brings up or puts away OpenSkydive's capsule
-// with its `openskydive://toggle` link, given to the copy inside Aries (so
-// it needs no install of its own), else to one installed on its own; where
+// with its `openskydive://toggle` link, given to Aries's own copy (so it
+// needs no install of its own: `skydiveApp`), else to one installed on its own; where
 // there is none, its page. Whether it was there to answer.
 ipcMain.handle('computer:skydive', async () => {
   if (process.platform !== 'darwin') return false
-  const carried = carriedSkydive()
-  if (carried) {
-    const opened = await new Promise<boolean>((resolve) =>
-      execFile('/usr/bin/open', ['-a', carried, 'openskydive://toggle'], (error) => resolve(!error)),
-    )
-    if (opened) return true
-  }
+  const own = await skydiveApp()
+  if (own && (await run('/usr/bin/open', ['-a', own, 'openskydive://toggle']))) return true
   if (app.getApplicationNameForProtocol('openskydive://')) {
     await shell.openExternal('openskydive://toggle')
     return true
