@@ -1,0 +1,75 @@
+# OpenSkydive lives here, in openskydive/, and is published on its own at
+# github.com/caoxing9/openskydive (its site, releases and issues). Each push
+# to main that changes openskydive/ is copied there as one commit, with the
+# change's own subject and author and a line naming the Aries commit.
+#
+# One way only: a change made in the public repository is brought here by
+# hand (a pull request on this repository), or the next copy overwrites it.
+# A push that the public repository refuses (it moved on meanwhile) fails
+# this run instead of overwriting.
+#
+# Needs OPENSKYDIVE_PUSH_TOKEN: a fine-grained token with Contents: read and
+# write on caoxing9/openskydive. Without it the run says so and stops.
+name: OpenSkydive sync
+
+on:
+  push:
+    branches: [main]
+    paths: ['openskydive/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openskydive-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Token
+        id: token
+        env:
+          TOKEN: ${{ secrets.OPENSKYDIVE_PUSH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::OPENSKYDIVE_PUSH_TOKEN is not set; openskydive/ was not copied to caoxing9/openskydive."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+        with:
+          path: aries
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+        with:
+          repository: caoxing9/openskydive
+          token: ${{ secrets.OPENSKYDIVE_PUSH_TOKEN }}
+          path: public
+      - name: Copy and push
+        if: steps.token.outputs.ok == 'true'
+        run: |
+          rsync -a --delete --exclude .git --exclude .build aries/openskydive/ public/
+          cd public
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Nothing to copy."
+            exit 0
+          fi
+          cd ../aries
+          # "(#123)" is this repository's pull request: named in the body, as
+          # it would point at the public repository's own there.
+          SUBJECT="$(git log -1 --format=%s | sed -E 's/ \(#[0-9]+\)$//')"
+          PR="$(git log -1 --format=%s | sed -nE 's/.* \(#([0-9]+)\)$/\1/p')"
+          NAME="$(git log -1 --format=%an)"
+          EMAIL="$(git log -1 --format=%ae)"
+          SHA="$(git rev-parse --short HEAD)"
+          cd ../public
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit --author="$NAME <$EMAIL>" -m "$SUBJECT" -m "From caoxing9/aries@$SHA${PR:+ (caoxing9/aries#$PR)}."
+          git push origin HEAD:main

@@ -323,6 +323,12 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
+      # OpenSkydive needs Xcode 26's SDK, as in release.yml.
+      - name: The newest Xcode (the newest SDKs)
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -346,6 +352,7 @@ jobs:
           save-cache: false
           require-lockfile: true
       - run: scripts/stage-service.sh --universal
+      - run: scripts/stage-openskydive.sh --universal
       - name: Package (ad hoc signed)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
