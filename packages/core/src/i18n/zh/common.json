@@ -294,6 +294,7 @@
   "Continue with Google": "使用 Google 继续",
   "Continues from “{}” · runs in {}": "接续「{}」· 运行于 {}",
   "Continues in {}: a new agent, with this conversation": "将在 {} 中继续：新建 Agent，带上这段对话",
+  "Continues without an answer in {}s": "{} 秒后无人回答将自动继续",
   "Conversation": "对话",
   "Conversation and files": "对话和文件",
   "Conversation only": "仅对话",

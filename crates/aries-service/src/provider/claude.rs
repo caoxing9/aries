@@ -1474,8 +1474,13 @@ impl Claude {
             _ => ("tool", Value::Null, json!([])),
         };
         let id = crate::state::id();
-        let payload = json!({"id":id,"provider":"claude","name":tool,"kind":kind,"title":title,
+        let mut payload = json!({"id":id,"provider":"claude","name":tool,"kind":kind,"title":title,
             "input":input,"detail":detail(&tool, &input),"actions":actions});
+        // As Codex does: a question holds the turn up only while a plan
+        // is being made; otherwise it is let go unanswered after a while.
+        if tool == "AskUserQuestion" && self.start.mode != "plan" {
+            payload["autoResolveAt"] = json!(super::auto_resolve_at());
+        }
         match super::policy::evaluate_asked(&self.start, &payload, false) {
             super::policy::Decision::Allow => {
                 return self

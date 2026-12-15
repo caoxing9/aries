@@ -37,6 +37,27 @@ use tokio::{
 /// How long an agent's process stays with nothing running in it.
 const IDLE: Duration = Duration::from_secs(15 * 60);
 
+/// How long a question that need not hold the agent up waits for an
+/// answer before the agent goes on without one: as Codex's own client
+/// does, a minute unremarked and then a minute counted down.
+pub const QUESTION_GRACE: Duration = Duration::from_secs(120);
+
+/// What the agent is told when no one answered its question in time.
+pub const UNANSWERED: &str = "The user did not answer within 2 minutes and may be away. \
+Do not ask again or wait: go on with the option you recommended (or your best judgment), \
+and say in your reply which assumption you made so the user can correct it.";
+
+/// When a question asked now goes unanswered (Unix milliseconds): the
+/// `autoResolveAt` of a question that need not hold the agent up.
+/// `ARIES_QUESTION_GRACE_MS` sets another grace (tests).
+pub fn auto_resolve_at() -> i64 {
+    let grace = env::var("ARIES_QUESTION_GRACE_MS")
+        .ok()
+        .and_then(|ms| ms.trim().parse::<i64>().ok())
+        .unwrap_or(QUESTION_GRACE.as_millis() as i64);
+    chrono::Utc::now().timestamp_millis() + grace
+}
+
 pub enum Command {
     /// Into the turn underway if there is one, else a new turn. `id`:
     /// the message's own, which a later rewind names it by.

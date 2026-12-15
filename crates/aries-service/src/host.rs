@@ -1800,7 +1800,12 @@ fn handle_event(shared: &Shared, agent: &str, generation: u64, event: Event) {
                     return;
                 }
             }
+            let due = request["autoResolveAt"].as_i64();
+            let id = request["id"].as_str().unwrap_or_default().to_owned();
             shared.borrow_mut().heard(agent, Event::Asked(request));
+            if let Some(due) = due {
+                let_go_unanswered(shared, agent, generation, id, due);
+            }
         }
         Event::Idle(outcome) => {
             if schedule_recovery(shared, agent, &outcome) {
@@ -1819,6 +1824,36 @@ fn handle_event(shared: &Shared, agent: &str, generation: u64, event: Event) {
             shared.borrow_mut().heard(agent, other);
         }
     }
+}
+
+/// A question that need not hold the agent up, answered for no one at
+/// `due` (Unix ms) if it still waits then and no one has started on an
+/// answer (which takes its `autoResolveAt` away): the agent is told to
+/// go on with its own recommendation.
+fn let_go_unanswered(shared: &Shared, agent: &str, generation: u64, id: String, due: i64) {
+    let shared = shared.clone();
+    let agent = agent.to_owned();
+    tokio::task::spawn_local(async move {
+        let wait = due - chrono::Utc::now().timestamp_millis();
+        tokio::time::sleep(Duration::from_millis(wait.max(0) as u64)).await;
+        let host = shared.borrow();
+        let still = host.state.agents.get(&agent).is_some_and(|record| {
+            record["pendingPermissions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|asked| asked["id"] == id.as_str() && asked["autoResolveAt"].is_i64())
+        });
+        let Some(live) = host
+            .sessions
+            .get(&agent)
+            .filter(|live| still && live.generation == generation)
+        else {
+            return;
+        };
+        let response = json!({"behavior":"deny","message":provider::UNANSWERED,"autoResolved":true});
+        let _ = live.commands.send(Command::Answer { id, response });
+    });
 }
 
 /// The agent's session, started if it has none (or its last one ended).
@@ -3792,6 +3827,27 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // The client's answer to what an agent asked. The session says
         // when it is settled; with no session left to tell (the service
         // started again since), it is settled here.
+        // Someone started on an answer to a question that would have been
+        // let go unanswered: it waits for them now.
+        "agent_permission_snooze" => {
+            let agent_id = text(request, "agentId")?.to_owned();
+            let permission = text(request, "requestId")?.to_owned();
+            let snoozed = host
+                .state
+                .agents
+                .get_mut(&agent_id)
+                .and_then(|record| record["pendingPermissions"].as_array_mut())
+                .and_then(|asked| asked.iter_mut().find(|asked| asked["id"] == permission.as_str()))
+                .and_then(|asked| asked.as_object_mut()?.remove("autoResolveAt"))
+                .is_some();
+            if snoozed {
+                host.update_agent(&agent_id);
+            }
+            return Ok(envelope(
+                "agent_permission_snoozed",
+                json!({"agentId":agent_id,"requestId":permission}),
+            ));
+        }
         "agent_permission_response" => {
             let agent_id = text(request, "agentId")?.to_owned();
             let permission = text(request, "requestId")?.to_owned();

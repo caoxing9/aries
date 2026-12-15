@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentOf,
+  autoResolveSecondsLeft,
   boardOf,
   bubbledPendingOf,
   isSupervisedWorker,
@@ -364,5 +365,23 @@ describe('providerAliasBadge and providerHasFamilySiblings', () => {
     const world = providerAliasBadge('claude-world', list)
     expect(world).toBeTruthy()
     expect(new Set(['CL', 'CW', 'C2', world]).size).toBe(4)
+  })
+})
+
+describe('autoResolveSecondsLeft', () => {
+  const asked = permissionOf({ id: 'q', kind: 'question', autoResolveAt: 120_000 })!
+  it('reads when a question goes on without an answer', () => {
+    expect(asked.autoResolveAt).toBe(120_000)
+    expect(permissionOf({ id: 'q', kind: 'question' })!.autoResolveAt).toBeUndefined()
+  })
+  it('counts down only in the last minute, as Codex does', () => {
+    expect(autoResolveSecondsLeft(asked, 0)).toBeUndefined()
+    expect(autoResolveSecondsLeft(asked, 59_999)).toBeUndefined()
+    expect(autoResolveSecondsLeft(asked, 60_000)).toBe(60)
+    expect(autoResolveSecondsLeft(asked, 119_001)).toBe(1)
+    expect(autoResolveSecondsLeft(asked, 130_000)).toBe(0)
+  })
+  it('does not count down a question that waits', () => {
+    expect(autoResolveSecondsLeft({ ...asked, autoResolveAt: undefined }, 119_000)).toBeUndefined()
   })
 })

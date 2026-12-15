@@ -15,6 +15,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 /// What stands for a plan to approve among the permissions asked.
 const PLAN: &str = "plan";
+/// What a question of Grok Build's (`_x.ai/ask_user_question`) is kept as.
+const QUESTION: &str = "question";
 
 /// What a request of ours was, for when its answer comes.
 enum Sent {
@@ -1154,7 +1156,7 @@ impl Acp {
                 // protocol asks of a client that cancels.
                 for (id, (request, options)) in std::mem::take(&mut self.asks) {
                     (self.emit)(Event::Settled(id));
-                    let result = if options == PLAN {
+                    let result = if options == PLAN || options["kind"] == QUESTION {
                         json!({"outcome":"cancelled"})
                     } else {
                         json!({"outcome":{"outcome":"cancelled"}})
@@ -1171,6 +1173,33 @@ impl Acp {
                     return Ok(());
                 };
                 let allowed = response["behavior"] == "allow";
+                // A question: its answers, under each question as asked;
+                // unanswered, Grok Build goes on by its own judgment.
+                if options["kind"] == QUESTION {
+                    let given = &response["updatedInput"]["answers"];
+                    let mut answers = serde_json::Map::new();
+                    for question in options["questions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter(|_| allowed)
+                    {
+                        if let Some(answer) = given[question].as_str().filter(|a| !a.trim().is_empty())
+                        {
+                            answers.insert(question.to_owned(), json!(answer));
+                        }
+                    }
+                    let result = if answers.is_empty() {
+                        json!({"outcome":"cancelled"})
+                    } else {
+                        json!({"outcome":"accepted","answers":answers})
+                    };
+                    (self.emit)(Event::Settled(id));
+                    return self
+                        .send(json!({"jsonrpc":"2.0","id":request,"result":result}))
+                        .await;
+                }
                 // A plan: carried out, or planned on (with what was said
                 // of it, if anything).
                 if options == PLAN {
@@ -1305,6 +1334,36 @@ impl Acp {
         }
     }
 
+    /// A question of Grok Build's, shown as a question card. Answered
+    /// by the question as asked; outside plan mode it goes on unanswered
+    /// after a while (`autoResolveAt`), as Codex's questions do.
+    fn ask_question(&mut self, request: &Value, params: &Value) -> io::Result<()> {
+        let asked: Vec<&Value> = params["questions"].as_array().into_iter().flatten().collect();
+        let questions: Vec<Value> = asked
+            .iter()
+            .map(|question| {
+                let text = question["question"].as_str().unwrap_or_default();
+                json!({"id":text,"header":text,"question":text,
+                    "options":question["options"].as_array().cloned().unwrap_or_default(),
+                    "multiSelect":question["multiSelect"] == true})
+            })
+            .collect();
+        let texts: Vec<Value> = asked.iter().map(|question| question["question"].clone()).collect();
+        let id = crate::state::id();
+        let mut payload = json!({"id":id,"provider":"grok","name":"AskUserQuestion","kind":"question",
+            "title":"Question","input":{"questions":questions},"detail":Value::Null,"actions":[]});
+        let planning = params["mode"] == PLAN || self.start.mode == PLAN;
+        if !planning {
+            payload["autoResolveAt"] = json!(super::auto_resolve_at());
+        }
+        (self.emit)(Event::Asked(payload));
+        self.asks.insert(
+            id,
+            (request.clone(), json!({"kind":QUESTION,"questions":texts})),
+        );
+        Ok(())
+    }
+
     /// A request of Gemini's: a permission, shown as one; anything else is
     /// refused (this host offers it no files or terminals of its own:
     /// it uses its own), so Gemini does not wait.
@@ -1331,6 +1390,11 @@ impl Acp {
             ));
             self.asks.insert(asked, (request.clone(), json!(PLAN)));
             return Ok(());
+        }
+        if self.start.family == "grok"
+            && matches!(method, "_x.ai/ask_user_question" | "x.ai/ask_user_question")
+        {
+            return self.ask_question(request, params);
         }
         if method != "session/request_permission" {
             return self
