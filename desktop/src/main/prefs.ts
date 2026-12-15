@@ -25,6 +25,8 @@ interface Prefs {
   appIcon?: AppIconId
   /** This Mac runs agents of its own (Settings › Connections); unset: it does. */
   localService?: boolean
+  /** Reaching another computer away from its LAN: peer to peer first, or its relay (Settings › Connections); unset: peer to peer. */
+  connectPrefer?: 'p2p' | 'relay'
 }
 
 let prefs: Prefs | undefined

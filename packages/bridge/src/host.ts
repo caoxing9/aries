@@ -202,6 +202,15 @@ export async function lanNow(env: HostEnv, addrs: string, key: Uint8Array): Prom
   })
 }
 
+/**
+ * Which way away from the LAN is tried first: peer to peer (directly when
+ * the two punch through, else through its relay), or the computer's place
+ * at the relay. The other is tried after it, never left out.
+ */
+export type PathPreference = 'p2p' | 'relay'
+
+export const PATH_PREFERENCES: readonly PathPreference[] = ['p2p', 'relay']
+
 export interface ConnectOptions {
   /** Skip the LAN (on cellular, nothing there answers). */
   skipLan?: boolean
@@ -209,6 +218,8 @@ export interface ConnectOptions {
   skipP2p?: boolean
   /** The bridge says how it is reached peer to peer: worth keeping with the pairing link. */
   onP2p?: OnP2p
+  /** Which way is tried first away from the LAN (`p2p` unless said). */
+  prefer?: PathPreference
 }
 
 /** Opens a session with the host at `url` (a pairing link, or an address). */
@@ -258,10 +269,11 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
         return null
       }
     }
-    // Peer to peer failed a moment ago: the relay first, then peer to peer
-    // all the same (the relay may be down, or gone from this Mac).
+    // The relay first when that is preferred, or when peer to peer failed a
+    // moment ago; then the other all the same (the relay may be down, or
+    // gone from this Mac).
     const resting = p2p !== null && env.p2pResting?.(p2p.id) === true
-    const order = resting ? [viaRelay, viaP2p] : [viaP2p, viaRelay]
+    const order = options.prefer === 'relay' || resting ? [viaRelay, viaP2p] : [viaP2p, viaRelay]
     for (const attempt of order) {
       const upstream = await attempt()
       if (upstream) return upstream

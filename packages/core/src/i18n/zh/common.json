@@ -1708,5 +1708,12 @@
   "2x speed, increased usage": "2 倍速度，用量更多",
   "1.5x speed, increased usage": "1.5 倍速度，用量更多",
   "1.5x speed": "1.5 倍速度",
-  "The fastest available responses for latency-sensitive work.": "最快的响应，适合对延迟敏感的工作"
+  "The fastest available responses for latency-sensitive work.": "最快的响应，适合对延迟敏感的工作",
+  "Away from its network, try first": "不在同一网络时优先",
+  "Peer to peer": "点对点",
+  "Relay": "中转",
+  "Reaching another computer: peer to peer goes directly when the two can punch through; the relay goes through its relay server. The other is tried after": "连接其他电脑时：点对点在能打洞时直接相连，中转经过对方的中转服务器。另一种会作为后备再试",
+  "Peer to peer goes directly when the two can punch through; the relay goes through its relay server": "点对点在能打洞时直接相连，中转经过电脑的中转服务器",
+  "Directly when it can punch through, else its relay": "能打洞时直连，否则经中继",
+  "Through the computer's relay server": "经过电脑的中转服务器"
 }

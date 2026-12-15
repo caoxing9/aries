@@ -6,6 +6,7 @@
 import * as SecureStore from 'expo-secure-store'
 import { Uniwind } from 'uniwind'
 import { create } from 'zustand'
+import { PATH_PREFERENCES, type PathPreference } from '@aries/bridge/host'
 import type { SpeechEngine } from '@aries/core/dictation'
 import { TURN_DURATION_PLACEMENTS, type TurnDurationPlacement } from '@aries/core/fold'
 import { setDefaultBehavior } from '@/features/chat/store'
@@ -55,6 +56,8 @@ export interface Settings {
   dictationEngine: SpeechEngine
   /** A short sound as a message is sent, and as dictation begins and ends. */
   sounds: boolean
+  /** Away from the computer's network: peer to peer tried first, or its relay. */
+  connectPrefer: PathPreference
   push: PushPrefs
   /** Moved to quiet as it reads now (once). */
   quietAsClaude: boolean
@@ -73,6 +76,7 @@ const DEFAULTS: Settings = {
   sendBehavior: 'queue',
   dictationEngine: 'sense-voice',
   sounds: true,
+  connectPrefer: 'p2p',
   quietAsClaude: true,
   push: {
     on: true,
@@ -116,6 +120,7 @@ function parse(v: unknown): Settings {
     sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
     dictationEngine: oneOf(o.dictationEngine, ['sense-voice', 'qwen3-asr', 'cloud'] as const, d.dictationEngine),
     sounds: bool(o.sounds, d.sounds),
+    connectPrefer: oneOf(o.connectPrefer, PATH_PREFERENCES, d.connectPrefer),
     push: {
       on: bool(push.on, d.push.on),
       hide: bool(push.hide, d.push.hide),
@@ -180,6 +185,7 @@ export const setTurnDuration = (turnDuration: TurnDurationPlacement): void => up
 export const setSendBehavior = (sendBehavior: SendBehavior): void => updateSettings({ sendBehavior })
 export const setDictationEngine = (dictationEngine: SpeechEngine): void => updateSettings({ dictationEngine })
 export const setSounds = (sounds: boolean): void => updateSettings({ sounds })
+export const setConnectPrefer = (connectPrefer: PathPreference): void => updateSettings({ connectPrefer })
 
 export function setPush(patch: Partial<Omit<PushPrefs, 'events'>>): void {
   updateSettings({ push: { ...settings().push, ...patch } })
