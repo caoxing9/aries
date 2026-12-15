@@ -1730,5 +1730,6 @@
   "Talk to your Mac  ⌃⌥Space": "对 Mac 说话来操作  ⌃⌥Space",
   "Drag {} to the list above to allow {}": "把 {} 拖到上面的列表，以允许{}",
   "{} can now use {}": "{} 已获得{}权限",
-  "Allowed": "已允许"
+  "Allowed": "已允许",
+  "New browser tab": "新建浏览器标签页"
 }

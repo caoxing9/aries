@@ -38,11 +38,13 @@ import {
   addressUrl,
   type Artifact,
   artifactsKey,
+  BROWSER_PANEL,
   browserNavigated,
   chooseLinkOpen,
   closeArtifacts,
   closeLinkDialog,
   loadArtifacts,
+  NO_PAGE,
   openInBrowser,
   openPath,
   pickArtifact,
@@ -108,9 +110,20 @@ type WebView = HTMLElement & {
   getTitle(): string
 }
 
-/** A web page beside the conversation: an address bar over it (back, forward, reload, the default browser), the page under it. */
-export function BrowserPanel() {
-  const browser = useTimelineUi((s) => s.browser)
+/** A browser tab's name: its page's title, else its host, else "Browser". */
+export function BrowserTabLabel({ tab = BROWSER_PANEL }: { tab?: string }) {
+  const browser = useTimelineUi((s) => s.browsers[tab])
+  let host = ''
+  try {
+    host = browser?.url ? new URL(browser.url).host : ''
+  } catch {}
+  const name = browser?.title || host || t('Browser')
+  return <span title={browser?.url || undefined}>{name}</span>
+}
+
+/** A web page beside the conversation, one browser tab's: an address bar over it (back, forward, reload, the default browser), the page under it. */
+export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
+  const browser = useTimelineUi((s) => s.browsers[tab]) ?? NO_PAGE
   const page = useRef<WebView | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
   useEffect(() => {
@@ -118,7 +131,7 @@ export function BrowserPanel() {
     if (!view) return
     const update = (loading: boolean) => () => {
       try {
-        browserNavigated({
+        browserNavigated(tab, {
           url: view.getURL(),
           title: view.getTitle(),
           loading,
@@ -141,10 +154,10 @@ export function BrowserPanel() {
       view.removeEventListener('did-navigate-in-page', done)
       view.removeEventListener('page-title-updated', done)
     }
-  }, [browser.source])
+  }, [browser.source, tab])
   const go = () => {
     const url = typed !== null ? addressUrl(typed) : null
-    if (url) openInBrowser(url)
+    if (url) openInBrowser(url, { tab })
     setTyped(null)
   }
   return (
@@ -168,6 +181,7 @@ export function BrowserPanel() {
               else if (e.key === 'Escape') setTyped(null)
             }}
             onBlur={() => setTyped(null)}
+            autoFocus={!browser.source}
             placeholder={t('Search or type a URL')}
             aria-label={t('Search or type a URL')}
             className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground"
@@ -189,6 +203,10 @@ export function BrowserPanel() {
             src={browser.source}
             className="absolute inset-0 flex"
             partition="persist:browser"
+            // Without it a page's new windows (`target=_blank`, `window.open`) are dropped before main sees them; main turns each into a new tab.
+            // A string: React's types say boolean, but React drops a boolean `true` on an attribute it does not know.
+            allowpopups={'true' as unknown as boolean}
+            data-browser-tab={tab}
           />
         ) : (
           <EmptyState

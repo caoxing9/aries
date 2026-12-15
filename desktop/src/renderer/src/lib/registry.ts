@@ -22,11 +22,14 @@ export interface PanelDef {
   /** `right`: the side panel beside the conversation; `bottom`: under it. */
   placement: 'right' | 'bottom'
   order: number
-  component: ComponentType<{ workspace: Workspace }>
+  /** `tab`: the explorer tab it is shown in (its id); one of several when `multiple`. */
+  component: ComponentType<{ workspace: Workspace; tab?: string }>
   /** A count or note beside its name (Changes' `+12`). */
   badge?: ComponentType<{ workspace: Workspace }>
   /** Dynamic tab label shown in the explorer's tab strip instead of `t(label)`. */
-  tabLabel?: ComponentType<{ workspace: Workspace }>
+  tabLabel?: ComponentType<{ workspace: Workspace; tab?: string }>
+  /** Opened as many times as asked, each a tab of its own (`id:…`); "+" opens another. */
+  multiple?: boolean
   /** Shown only once opened (omitted from the launcher and "+" menu while closed). */
   ephemeral?: boolean
   shortcut?: string

@@ -186,6 +186,8 @@ export interface AriesBridge {
   onWindowClosed(listener: (windowId: string) => void): () => void
   windowState(): Promise<WindowState>
   onWindowState(listener: (state: WindowState) => void): () => void
+  /** A page in the browser beside the conversation opened a link in a new window: it opens as a new browser tab (`background`: not shown). */
+  onBrowserNewTab(listener: (tab: { url: string; background: boolean }) => void): () => void
   /**
    * A menu item was chosen, or its shortcut pressed: `id` is the id of a
    * registry command (`lib/registry.ts`). The ids are listed in

@@ -104,6 +104,7 @@ const bridge: AriesBridge = {
   onWindowClosed: (listener) => on<string>('window:closed', listener),
   windowState: () => ipcRenderer.invoke('window:state'),
   onWindowState: (listener) => on<WindowState>('window:state', listener),
+  onBrowserNewTab: (listener) => on<{ url: string; background: boolean }>('browser:new-tab', listener),
   onMenu: (listener) => on<string>('menu', listener),
   onOpenUrl: (listener) => {
     linkListeners.add(listener)

@@ -118,6 +118,13 @@ useLayout.subscribe((layout) => {
     localStorage.setItem(KEY, JSON.stringify(stripEphemeral(layout)))
 })
 
+/** The panel an explorer tab shows: a panel opened several times has tabs `id:…`, each `id`'s. */
+export const panelOfTab = (tab: string): string => tab.split(':')[0] ?? tab
+
+/** A new tab's id for panel `id`, one more of a panel opened several times. */
+export const newPanelTab = (id: string): string =>
+  `${id}:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
 /** Shows `id` in the explorer: opened as a tab if it was not, and the explorer opened if put away. */
 export function showExplorerTab(id: string): void {
   useLayout.setState((l) => ({
