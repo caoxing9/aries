@@ -1183,7 +1183,14 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             "reply": truncate_chars(reply.unwrap_or_default().trim(), 6000),
             "at": now(),
         });
-        if interruption.is_some() || persisted_defer {
+        let reviewing = agent["reviewScope"].is_array();
+        if reviewing {
+            remove_review_diff_artifact(&host.home, agent_id);
+            if status != "completed" {
+                host.review_patches.retain(|(worker, ..)| worker != agent_id);
+            }
+        }
+        if reviewing || interruption.is_some() || persisted_defer {
             let _ = host.persist();
             host.update_agent(agent_id);
         }

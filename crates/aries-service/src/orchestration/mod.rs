@@ -127,6 +127,7 @@ fn is_safe_id(s: &str) -> bool {
 
 mod board;
 mod context;
+mod followup;
 mod handlers_async;
 pub(crate) mod handlers_sync;
 pub(crate) mod lifecycle;
@@ -522,6 +523,7 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("pendingHandoff");
         obj.remove("forkFrom");
         obj.remove("forkFallbackContext");
+        obj.remove("reviewScope");
         obj.remove("workerInstructions");
         obj.remove("timeoutBaseAt");
         obj.remove("subtreeStopped");

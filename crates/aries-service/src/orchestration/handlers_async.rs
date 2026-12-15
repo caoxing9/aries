@@ -277,6 +277,9 @@ pub(crate) async fn handle_async(
                         None => record["segments"] = json!([segment]),
                     }
                     record["provider"] = json!(target_provider);
+                    if let Some(fields) = record.as_object_mut() {
+                        fields.remove("reviewScope");
+                    }
                     record["model"] = json!(target_model);
                     record["thinkingOptionId"] = json!(requested_thinking);
                     record["currentModeId"] = json!(target_mode);
@@ -1210,6 +1213,9 @@ pub(crate) async fn handle_async(
                 if let Some(ref fallback) = fork_fallback_context {
                     child["forkFallbackContext"] = json!(fallback);
                 }
+                if role == "reviewer" && wants_review_diff {
+                    child["reviewScope"] = json!(review_diff.as_ref().map_or(&[][..], |diff| diff.scope.as_slice()));
+                }
                 if let Some(ref instructions) = worker_instructions {
                     child["workerInstructions"] = json!(instructions);
                 }
@@ -1279,6 +1285,12 @@ pub(crate) async fn handle_async(
                     );
                     return Err(err);
                 }
+                if role == "reviewer"
+                    && let Some(diff) = review_diff
+                    && let Some(message) = turn_result.as_ref().ok().and_then(|receipt| receipt["messageId"].as_str())
+                {
+                    followup::remember(&mut host, &worker_id, message.to_owned(), diff.patch);
+                }
                 host.update_agent(&parent_id);
                 if root_id != parent_id {
                     host.update_agent(&root_id);
@@ -1321,6 +1333,8 @@ pub(crate) async fn handle_async(
             }
         }
         .await,
+
+        "agent.worker.send.request" => followup::send(shared, request).await.map(reply),
 
         "agent.worker.read.request" => async {
             let worker_id = text(request, "workerId")?.to_owned();
