@@ -6,12 +6,16 @@
 
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
-import { app, BrowserWindow, ipcMain, type NativeImage, nativeImage, nativeTheme } from 'electron'
+import { app, BrowserWindow, ipcMain, type NativeImage, nativeImage, nativeTheme, screen } from 'electron'
 
 import { tf, t } from './i18n'
 
 const HEIGHT = 124
 const INSET = 10
+/** Beside the window: narrower, the line on two rows. */
+const SIDE_WIDTH = 340
+const SIDE_HEIGHT = 150
+const GAP = 8
 
 /** System Settings' front window, in screen points from the top left (as Electron's), or null. */
 const FRAME_SCRIPT = `
@@ -49,6 +53,34 @@ function settingsFrame(): Promise<Frame | null> {
   })
 }
 
+type Side = 'below' | 'right' | 'left' | 'inside'
+
+/**
+ * Where the bar goes: under System Settings' window, where it hides none
+ * of the list; beside it where there is no room below; inside the
+ * window's bottom only when the window fills the screen.
+ */
+export function placeDock(frame: Frame, area: Frame): { side: Side; bounds: Frame } {
+  const below = frame.y + frame.height + GAP
+  if (below + HEIGHT <= area.y + area.height)
+    return { side: 'below', bounds: { x: frame.x + INSET, y: below, width: frame.width - INSET * 2, height: HEIGHT } }
+  const y = Math.max(area.y, Math.min(frame.y + frame.height - SIDE_HEIGHT - INSET, area.y + area.height - SIDE_HEIGHT))
+  const right = frame.x + frame.width + GAP
+  if (right + SIDE_WIDTH <= area.x + area.width)
+    return { side: 'right', bounds: { x: right, y, width: SIDE_WIDTH, height: SIDE_HEIGHT } }
+  const left = frame.x - GAP - SIDE_WIDTH
+  if (left >= area.x) return { side: 'left', bounds: { x: left, y, width: SIDE_WIDTH, height: SIDE_HEIGHT } }
+  return {
+    side: 'inside',
+    bounds: {
+      x: frame.x + INSET,
+      y: frame.y + frame.height - HEIGHT - INSET,
+      width: frame.width - INSET * 2,
+      height: HEIGHT,
+    },
+  }
+}
+
 /** Aries.app, which the privacy lists take; in development, the Electron app running it. */
 function bundlePath(): string {
   return join(dirname(app.getPath('exe')), '..', '..')
@@ -78,7 +110,8 @@ b { font-weight: 600; color: ${dark ? '#fff' : '#000'}; }
   background: ${dark ? 'rgba(40,40,44,.55)' : 'rgba(255,255,255,.55)'};
   animation: rise .42s cubic-bezier(.2,.9,.3,1.25) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.97); } }
-.top { display: flex; align-items: center; gap: 10px; height: 28px; }
+.top { display: flex; align-items: center; gap: 10px; min-height: 28px; line-height: 1.35; }
+.point { display: flex; flex: none; } .right .point { transform: rotate(-90deg); } .left .point { transform: rotate(90deg); }
 .arrow { width: 22px; height: 22px; color: #0a84ff; animation: nudge 1.4s ease-in-out infinite; }
 @keyframes nudge { 50% { transform: translateY(-4px); } }
 .row { position: relative; height: 52px; border-radius: 12px; display: flex; align-items: center; gap: 10px; padding: 0 12px;
@@ -110,7 +143,7 @@ b { font-weight: 600; color: ${dark ? '#fff' : '#000'}; }
 @keyframes pop { from { opacity: 0; transform: scale(.6); } }
 .leave { animation: fall .3s ease-in both; } @keyframes fall { to { opacity: 0; transform: translateY(14px) scale(.98); } }
 </style></head><body><div class="card" id="card">
-<div class="top"><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+<div class="top"><span class="point"><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
 <span id="text">${line}</span></div>
 <div class="row" id="row" draggable="true"><img src="${iconUrl}" draggable="false"><span>${name}</span>
 <span class="grip">${t('Drag')}<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="4" cy="3" r="1.1"/><circle cx="8" cy="3" r="1.1"/><circle cx="4" cy="6" r="1.1"/><circle cx="8" cy="6" r="1.1"/><circle cx="4" cy="9" r="1.1"/><circle cx="8" cy="9" r="1.1"/></svg></span>
@@ -121,6 +154,7 @@ b { font-weight: 600; color: ${dark ? '#fff' : '#000'}; }
 <script>
 const { ipcRenderer } = require('electron')
 document.getElementById('row').addEventListener('dragstart', (e) => { e.preventDefault(); ipcRenderer.send('grant-dock:drag') })
+ipcRenderer.on('grant-dock:side', (_e, side) => { document.getElementById('card').className = 'card ' + side })
 ipcRenderer.on('grant-dock:done', (_e, text) => {
   document.getElementById('card').classList.add('done'); document.getElementById('text').innerHTML = text
   setTimeout(() => document.getElementById('card').classList.add('leave'), 1100)
@@ -177,6 +211,11 @@ export async function showGrantDock(what: string, granted: () => boolean, onGran
 
   let seen = false
   let missing = 0
+  let placed: Side | null = null
+  // The page hears where it is once it has loaded.
+  window.webContents.on('did-finish-load', () => {
+    placed = null
+  })
   let finished = false
   const started = Date.now()
   const tick = async (): Promise<void> => {
@@ -199,14 +238,21 @@ export async function showGrantDock(what: string, granted: () => boolean, onGran
     }
     seen = true
     missing = 0
+    const area = screen.getDisplayMatching(frame).workArea
+    const { side, bounds: at } = placeDock(frame, area)
     const bounds = {
-      x: Math.round(frame.x + INSET),
-      y: Math.round(frame.y + frame.height - HEIGHT - INSET),
-      width: Math.round(frame.width - INSET * 2),
-      height: HEIGHT,
+      x: Math.round(at.x),
+      y: Math.round(at.y),
+      width: Math.round(at.width),
+      height: Math.round(at.height),
+    }
+    if (side !== placed) {
+      placed = side
+      window.webContents.send('grant-dock:side', side)
     }
     const now = window.getBounds()
-    if (now.x !== bounds.x || now.y !== bounds.y || now.width !== bounds.width) window.setBounds(bounds)
+    if (now.x !== bounds.x || now.y !== bounds.y || now.width !== bounds.width || now.height !== bounds.height)
+      window.setBounds(bounds)
     if (!window.isVisible()) window.showInactive()
   }
   timer = setInterval(() => void tick(), 400)
