@@ -3,14 +3,15 @@
 // the driver's state, and, on this Mac, Aries's own Accessibility and
 // Screen Recording grants, which the driver acts with.
 
-import { Check } from 'lucide-react'
+import { Check, Cpu, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ErrorLine, Spinner, Switch } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, failed } from '@/store/app'
-import type { ComputerPermissions } from '../../../../shared/bridge'
-import { SCard, SRow } from './settingsKit'
+import type { ComputerPermissions, SkydiveConfig } from '../../../../shared/bridge'
+import { SCard, SRow, SSectionAbout, Select } from './settingsKit'
 import { isThisMac, loadConfig } from './store'
 
 interface ComputerStatus {
@@ -152,6 +153,135 @@ export function ComputerSection() {
           {t('Sessions started from now on have it; a running one gets it when it starts again.')}
         </p>
       )}
+      {mine && <SkydiveSection />}
     </>
+  )
+}
+
+const SKYDIVE_MODELS: { id: SkydiveConfig['provider']; label: string }[] = [
+  { id: 'gemini', label: 'Gemini Live' },
+  { id: 'openai', label: 'OpenAI Realtime' },
+  { id: 'local', label: 'Local model' },
+]
+
+const KEY_PAGES = {
+  gemini: 'https://aistudio.google.com/apikey',
+  openai: 'https://platform.openai.com/api-keys',
+} as const
+
+/**
+ * OpenSkydive, the voice capsule Aries carries (⌃⌥Space, or the sidebar's
+ * star): the live model it talks to, its key and whether it answers aloud.
+ * OpenSkydive keeps them itself (its defaults, the login keychain); here
+ * they are read and set through `openskydive config`.
+ */
+function SkydiveSection() {
+  const computer = window.aries.computer
+  const [config, setConfig] = useState<SkydiveConfig | null>()
+  const [key, setKey] = useState('')
+  const [error, setError] = useState<string>()
+  const apply = (next: Promise<SkydiveConfig | null> | undefined): void => {
+    void next
+      ?.then((c) => {
+        setError(undefined)
+        setConfig(c)
+      })
+      .catch((e: Error) => setError(e.message))
+  }
+  useEffect(() => apply(computer?.skydiveConfig?.()), [computer])
+  if (!config) return null
+  const provider = config.provider
+  const keyed = provider === 'local' ? null : provider
+  const saveKey = (value: string): void => {
+    if (!keyed) return
+    apply(computer?.skydiveKey?.(keyed, value))
+    setKey('')
+  }
+  return (
+    <SSectionAbout
+      title="OpenSkydive"
+      about={t('Talk to your Mac: ⌃⌥Space or the star in the sidebar brings up the capsule. Click its mic to speak.')}
+    >
+      <SCard>
+        <SRow
+          id="skydive-model"
+          title={t('Live model')}
+          hint={t('The model you talk to. It sees the screen and works the apps.')}
+        >
+          <Select
+            icon={<Cpu />}
+            label={SKYDIVE_MODELS.find((m) => m.id === provider)?.label ?? provider}
+            ariaLabel={t('Live model')}
+            groups={[
+              {
+                items: SKYDIVE_MODELS.map((m) => ({
+                  id: m.id,
+                  label: t(m.label),
+                  checked: m.id === provider,
+                  onSelect: () => apply(computer?.skydiveSet?.('provider', m.id)),
+                })),
+              },
+            ]}
+          />
+        </SRow>
+        {keyed && (
+          <SRow
+            id="skydive-key"
+            title={t('API key')}
+            hint={
+              <>
+                {config.keys[keyed] ? t('Saved in the login keychain.') : t('Needed before the capsule can start.')}{' '}
+                <a className="underline underline-offset-2" href={KEY_PAGES[keyed]} target="_blank" rel="noreferrer">
+                  {t('Get a key')}
+                </a>
+              </>
+            }
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                className="h-8 w-56 font-mono text-[12px]"
+                aria-label={t('API key')}
+                type="password"
+                autoComplete="off"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && key.trim()) saveKey(key.trim())
+                }}
+                placeholder={
+                  config.keys[keyed] ? t('Saved. Type another to replace it') : keyed === 'gemini' ? 'AIza…' : 'sk-…'
+                }
+                spellCheck={false}
+              />
+              {key.trim() ? (
+                <Button size="sm" onClick={() => saveKey(key.trim())}>
+                  {t('Save')}
+                </Button>
+              ) : (
+                config.keys[keyed] && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={t('Remove the key')}
+                    title={t('Remove the key')}
+                    onClick={() => saveKey('')}
+                  >
+                    <Trash2 />
+                  </Button>
+                )
+              )}
+            </div>
+          </SRow>
+        )}
+        <SRow id="skydive-voice" title={t('Spoken replies')} hint={t('Answers aloud as well as in the bubbles.')}>
+          <Switch
+            checked={config.voice}
+            onCheckedChange={(on) => apply(computer?.skydiveSet?.('voice', on ? 'true' : 'false'))}
+            aria-label={t('Spoken replies')}
+          />
+        </SRow>
+      </SCard>
+      {error && <ErrorLine message={error} onRetry={() => apply(computer?.skydiveConfig?.())} />}
+    </SSectionAbout>
   )
 }

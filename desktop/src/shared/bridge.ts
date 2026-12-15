@@ -237,6 +237,12 @@ export interface AriesBridge {
     ask(which: 'accessibility' | 'screenRecording'): Promise<ComputerPermissions>
     /** Brings up or puts away OpenSkydive's voice capsule (the copy inside Aries, else one installed on its own), or opens its page where there is none; whether it was there. */
     skydive?(): Promise<boolean>
+    /** OpenSkydive's settings (`openskydive config`); null where there is no OpenSkydive. */
+    skydiveConfig?(): Promise<SkydiveConfig | null>
+    /** Sets one: provider, voice, model.<provider>, endpoint.local. */
+    skydiveSet?(name: string, value: string): Promise<SkydiveConfig | null>
+    /** Stores a model's key in the login keychain; an empty one removes it. */
+    skydiveKey?(provider: 'gemini' | 'openai', key: string): Promise<SkydiveConfig | null>
     /** Called with the grants when one comes while Aries is behind System Settings; returns an unsubscribe. */
     onChanged?(listener: (grants: ComputerPermissions) => void): () => void
   }
@@ -289,6 +295,17 @@ export interface UsageBridge {
   spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
   /** Caps space `home` at `cap` USD a month; `null` lifts it. Measured again at once. */
   setSpaceCap(home: string, cap: number | null): Promise<void>
+}
+
+/** OpenSkydive's settings, as `openskydive config` prints them. */
+export interface SkydiveConfig {
+  provider: 'gemini' | 'openai' | 'local'
+  voice: boolean
+  /** Whether each model has a key (never the key itself). */
+  keys: { gemini: boolean; openai: boolean }
+  models: Partial<Record<'gemini' | 'openai' | 'local', string>>
+  endpoint: string
+  version: string
 }
 
 /** Whether computer use may act on this computer: a Mac asks for both grants. */
