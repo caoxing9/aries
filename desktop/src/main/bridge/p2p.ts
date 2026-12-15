@@ -163,3 +163,97 @@ export class P2pHost {
     this.child?.kill()
   }
 }
+
+/**
+ * This Mac reaching other computers peer to peer, as a phone does: the
+ * `aries-p2p dial` program, started on first use and again after it stops,
+ * asked for a loopback port per computer.
+ */
+export class P2pDialer {
+  private child: ChildProcess | null = null
+  private next = 1
+  private waiting = new Map<number, { resolve: (port: number) => void; reject: (error: Error) => void }>()
+  /** When peer to peer last failed for each computer: the relay first for a while after. */
+  private failed = new Map<string, number>()
+
+  constructor(
+    private readonly program: string,
+    private readonly restMs = 600_000,
+  ) {}
+
+  private run(): ChildProcess {
+    if (this.child) return this.child
+    const child = spawn(this.program, ['dial'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    this.child = child
+    createInterface({ input: child.stdout! }).on('line', (line) => {
+      try {
+        const v = JSON.parse(line) as { n?: unknown; port?: unknown; error?: unknown }
+        const w = typeof v.n === 'number' ? this.waiting.get(v.n) : undefined
+        if (!w) return
+        this.waiting.delete(v.n as number)
+        if (typeof v.port === 'number') w.resolve(v.port)
+        else w.reject(new Error(typeof v.error === 'string' ? v.error : 'Peer to peer did not answer'))
+      } catch {}
+    })
+    createInterface({ input: child.stderr! }).on('line', (line) => console.warn(`peer to peer: ${line}`))
+    const gone = (why: string) => {
+      if (this.child !== child) return
+      this.child = null
+      for (const w of this.waiting.values()) w.reject(new Error(why))
+      this.waiting.clear()
+    }
+    child.on('error', (error) => gone(`Peer to peer could not start: ${error.message}`))
+    child.on('exit', () => gone('Peer to peer stopped'))
+    return child
+  }
+
+  private tell(v: Record<string, unknown>): void {
+    this.run().stdin?.write(`${JSON.stringify(v)}\n`)
+  }
+
+  /** A loopback `host:port` whose connections reach the computer `id` peer to peer; throws when it is not reached within `ms`. */
+  forward(id: string, relay: string | null, ms: number): Promise<string> {
+    const n = this.next++
+    return new Promise<number>((resolve, reject) => {
+      // A little longer than the program's own bound: its answer comes first.
+      const timer = setTimeout(() => {
+        if (this.waiting.delete(n)) reject(new Error('The computer did not answer peer to peer'))
+      }, ms + 2000)
+      this.waiting.set(n, {
+        resolve: (port) => {
+          clearTimeout(timer)
+          resolve(port)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
+      this.tell({ op: 'forward', n, id, relay, ms })
+    }).then((port) => `127.0.0.1:${port}`)
+  }
+
+  warm(relay: string | null): void {
+    this.tell({ op: 'warm', relay })
+  }
+
+  /** The network changed, or the Mac woke: made anew on fresh sockets, and tried again at once. */
+  networkChanged(): void {
+    this.failed.clear()
+    if (this.child) this.tell({ op: 'network_changed' })
+  }
+
+  failedFor(id: string): void {
+    if (!this.resting(id)) this.failed.set(id, Date.now())
+  }
+
+  resting(id: string): boolean {
+    return Date.now() - (this.failed.get(id) ?? -Infinity) < this.restMs
+  }
+
+  stop(): void {
+    this.child?.stdin?.end()
+    this.child?.kill()
+    this.child = null
+  }
+}

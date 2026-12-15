@@ -13,6 +13,7 @@ import type { WebSocketLike } from '@aries/bridge/socket'
 import type { Opener } from '@aries/core/client'
 import { uuid } from '@aries/core/session'
 import { p2p } from '../../modules/aries-p2p'
+import { settings } from '@/features/settings/store'
 import { type Host, learnHostP2p, useHosts } from './hosts'
 import { find } from './nearby'
 import { movedEarlier } from './earlier'
@@ -111,6 +112,7 @@ export function opener(host: Host): Opener {
     const url = (now.relayOffer !== undefined && withRelay(paired, now.relayOffer)) || paired
     const upstream = await connectHost(env, url, {
       skipLan: net?.type === 'cellular',
+      prefer: settings().connectPrefer,
       onP2p: (id, relay, offer) => learnHostP2p(host.id, id, relay, offer),
     })
     const hello: Record<string, unknown> = {

@@ -25,7 +25,7 @@ function failing(): WebSocketLike {
 }
 
 /** The paths connectHost tries, in order, away from the LAN with nothing answering. */
-async function tried(resting: boolean, link: string): Promise<string[]> {
+async function tried(resting: boolean, link: string, prefer?: 'p2p' | 'relay'): Promise<string[]> {
   const order: string[] = []
   const env: HostEnv = {
     webSocket: (url) => {
@@ -40,7 +40,7 @@ async function tried(resting: boolean, link: string): Promise<string[]> {
     },
     p2pResting: () => resting,
   }
-  await expect(connectHost(env, link, { skipLan: true })).rejects.toThrow()
+  await expect(connectHost(env, link, { skipLan: true, prefer })).rejects.toThrow()
   return order
 }
 
@@ -57,5 +57,14 @@ describe('connectHost away from the LAN', () => {
 
   it('still tries peer to peer while resting when the link has no relay', async () => {
     expect(await tried(true, formatPairingLink(lan, null, null, { id, relay: null }))).toEqual(['p2p'])
+  })
+
+  it('tries the relay first when that is preferred, and peer to peer after it', async () => {
+    expect(await tried(false, link, 'relay')).toEqual(['relay', 'p2p'])
+    expect(await tried(false, link, 'p2p')).toEqual(['p2p', 'relay'])
+  })
+
+  it('tries peer to peer when the relay is preferred but the link has none', async () => {
+    expect(await tried(false, formatPairingLink(lan, null, null, { id, relay: null }), 'relay')).toEqual(['p2p'])
   })
 })

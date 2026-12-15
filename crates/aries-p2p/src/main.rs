@@ -1,7 +1,9 @@
 //! `aries-p2p`: the Mac's endpoint for peer to peer, run by the desktop
-//! app beside its bridge (`desktop/src/main/bridge/p2p.ts`).
+//! app beside its bridge (`desktop/src/main/bridge/p2p.ts`); and, as
+//! `dial`, its way to other computers peer to peer, as a phone's.
 //!
 //!   aries-p2p host <bridge port> [relay url]
+//!   aries-p2p dial
 //!
 //! The bridge's key comes on standard input, its first line (base64, as
 //! `bridge.json` keeps it): not in the arguments, where any process could
@@ -12,6 +14,15 @@
 //! On standard output, a line of JSON for each thing worth knowing:
 //! `{"id": …}` once bound, `{"online": true}` once at home on its relay.
 //! Standard input ending (the app quit, or crashed) ends it.
+//!
+//! `dial` reads a line of JSON for each thing asked, and answers each
+//! `forward` with a line of the same `n`:
+//!   {"op": "forward", "n": 1, "id": …, "relay": … | null, "ms": 8000}
+//!     → {"n": 1, "port": 54321} (a loopback port whose connections are
+//!       sessions with that computer) or {"n": 1, "error": "…"}
+//!   {"op": "warm", "relay": … | null}   the endpoint made now
+//!   {"op": "network_changed"}           made anew, on fresh sockets
+//! It ends when standard input does.
 
 use std::net::SocketAddr;
 
@@ -28,6 +39,15 @@ fn main() {
             Ok(p) => (p, rest.first().cloned()),
             Err(_) => usage(),
         },
+        [mode] if mode == "dial" => {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            runtime.block_on(dial());
+            return;
+        }
         [flag] if flag == "--version" => {
             println!("aries-p2p {}", env!("CARGO_PKG_VERSION"));
             return;
@@ -47,6 +67,9 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!("usage: aries-p2p host <bridge port> [relay url]   (the key on standard input)");
+    eprintln!(
+        "       aries-p2p dial                                (what to reach on standard input)"
+    );
     std::process::exit(2);
 }
 
@@ -73,4 +96,44 @@ async fn host(port: u16, relay: Option<String>) -> Result<(), String> {
     while let Ok(Some(_)) = lines.next_line().await {}
     endpoint.close().await;
     Ok(())
+}
+
+/// Other computers, reached peer to peer as asked on standard input.
+async fn dial() {
+    let dialer = std::sync::Arc::new(aries_p2p::Dialer::default());
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let relay = v["relay"].as_str().map(str::to_owned);
+        match v["op"].as_str() {
+            Some("forward") => {
+                let n = v["n"].clone();
+                let id = v["id"].as_str().unwrap_or_default().to_owned();
+                let ms = v["ms"].as_u64().unwrap_or(8000);
+                let dialer = dialer.clone();
+                tokio::spawn(async move {
+                    say(match dialer.forward(&id, relay.as_deref(), ms).await {
+                        Ok(port) => serde_json::json!({ "n": n, "port": port }),
+                        Err(e) => serde_json::json!({ "n": n, "error": e }),
+                    });
+                });
+            }
+            Some("warm") => {
+                let dialer = dialer.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = dialer.warm(relay.as_deref()).await {
+                        eprintln!("aries-p2p: {e}");
+                    }
+                });
+            }
+            Some("network_changed") => {
+                dialer.paths_changed();
+                let dialer = dialer.clone();
+                tokio::spawn(async move { dialer.refresh().await });
+            }
+            _ => {}
+        }
+    }
 }

@@ -129,6 +129,10 @@ export interface HostsBridge {
   /** The relay phones away from home come through (`host:port`; empty: none). */
   relay(): Promise<string>
   setRelay(endpoint: string): Promise<void>
+  /** Reaching another computer away from its LAN: peer to peer first, or its relay. */
+  connectPrefer(): Promise<'p2p' | 'relay'>
+  /** Sets it; a session with another computer starts again at once, that way first. */
+  setConnectPrefer(value: 'p2p' | 'relay'): Promise<void>
 
   nearby(): Promise<NearbyComputer[]>
   pairNearby(computer: NearbyComputer): Promise<void>

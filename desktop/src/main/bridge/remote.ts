@@ -1,6 +1,7 @@
 // Reaching another computer's service (`@aries/bridge/host`, as the phone
 // app does): a pairing link's LAN bridge when it answers here (found by
-// Bonjour or at an address pairing gave), else its place at the relay, both
+// Bonjour or at an address pairing gave), else peer to peer (`aries-p2p
+// dial`) and its place at the relay, in the order preferred, all
 // end to end encrypted with the pairing token as the first frame; or an
 // address reached directly (LAN, Tailscale, a tunnel) with the service's
 // password.
@@ -19,6 +20,7 @@ import { find } from './bonjour'
 import { isObject } from './files'
 import { parsePairingLink } from '@aries/bridge/links'
 import { deviceName, reachable } from './net'
+import type { P2pDialer } from './p2p'
 import { Socket } from './socket'
 
 export { handshake, PairError, type PairFailure, type Upstream, type Via, wsUrl } from '@aries/bridge/host'
@@ -28,15 +30,28 @@ type Via = host.Via
 export interface ConnectOptions {
   /** Look for a bridge with Bonjour (off in tests). */
   bonjour?: boolean
+  /** Reaches computers peer to peer; none: not tried. */
+  dialer?: P2pDialer | null
+  /** Which way is tried first away from the LAN, as set now. */
+  prefer?: () => host.PathPreference
 }
 
-/** This Mac as a client of another computer: `ws`'s sockets, its name, its probes and Bonjour. */
+/** This Mac as a client of another computer: `ws`'s sockets, its name, its probes, Bonjour and peer to peer. */
 function env(options: ConnectOptions = {}): host.HostEnv {
+  const dialer = options.dialer
   return {
     webSocket: (url) => new WebSocket(url, { perMessageDeflate: false }) as unknown as WebSocketLike,
     deviceName,
     reachable,
     find: options.bonjour === false ? undefined : find,
+    ...(dialer
+      ? {
+          p2p: (id: string, relay: string | null, ms: number) => dialer.forward(id, relay, ms),
+          p2pWarm: (relay: string | null) => dialer.warm(relay),
+          p2pFailed: (id: string) => dialer.failedFor(id),
+          p2pResting: (id: string) => dialer.resting(id),
+        }
+      : {}),
   }
 }
 
@@ -46,7 +61,7 @@ export const lanNow = (addrs: string, key: Uint8Array, bonjour = true): Promise<
 
 /** Opens a session with the host at `url` (a pairing link, or an address). */
 export const connectHost = (url: string, options: ConnectOptions = {}): Promise<Upstream> =>
-  host.connectHost(env(options), url)
+  host.connectHost(env(options), url, { prefer: options.prefer?.() })
 
 /** Asks the bridge at `addr` to pair this computer, as a phone does. */
 export const requestPair = (

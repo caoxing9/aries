@@ -17,7 +17,7 @@ import { Spinner, Switch } from '@/components/blocks'
 import { capWords, SpaceCapDialog, useSpaceLimitsLive } from '../hosts/spaceLimits'
 import { NO_SPACES, refreshDevices, refreshHosts, useHosts } from '../hosts/store'
 import { Actions, HostFolders, RenameSheet, Sheet } from './dialogs'
-import { SBlock, SCard, SRow, SSection } from './settingsKit'
+import { SBlock, SCard, Seg, SRow, SSection } from './settingsKit'
 
 const api = () => window.aries.hosts
 
@@ -43,6 +43,7 @@ const portWords = (detail: string): string => detail.replace(/\bport (\d+)/, (_m
 export function ConnectionsSections({ pair }: { pair?: string }) {
   const state = useHosts((s) => s.state)
   const [local, setLocal] = useState<boolean | null>(null)
+  const [prefer, setPrefer] = useState<'p2p' | 'relay' | null>(null)
   const [dialog, setDialog] = useState<Dialog | null>(pair ? { kind: 'pair' } : null)
   useEffect(() => {
     if (pair) setDialog({ kind: 'pair' })
@@ -54,6 +55,10 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
       .localService()
       .then(setLocal)
       .catch(() => setLocal(true))
+    void api()
+      .connectPrefer()
+      .then(setPrefer)
+      .catch(() => setPrefer('p2p'))
   }, [])
   const close = () => setDialog(null)
   return (
@@ -75,6 +80,27 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
                 setLocal(on)
                 void api().setLocalService(on)
               }}
+            />
+          </SRow>
+          <SRow
+            title={t('Away from its network, try first')}
+            hint={t(
+              'Reaching another computer: peer to peer goes directly when the two can punch through; the relay goes through its relay server. The other is tried after',
+            )}
+          >
+            <Seg<'p2p' | 'relay'>
+              label={t('Away from its network, try first')}
+              value={prefer ?? 'p2p'}
+              onChange={(value) => {
+                setPrefer(value)
+                void api()
+                  .setConnectPrefer(value)
+                  .catch(failed(t('Could not save the setting')))
+              }}
+              options={[
+                { id: 'p2p', label: t('Peer to peer') },
+                { id: 'relay', label: t('Relay') },
+              ]}
             />
           </SRow>
         </SCard>

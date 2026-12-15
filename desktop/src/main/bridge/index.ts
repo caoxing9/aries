@@ -4,7 +4,7 @@
 // (`window.aries.hosts`).
 
 import { homedir } from 'node:os'
-import { app, BrowserWindow, ipcMain, Notification } from 'electron'
+import { app, BrowserWindow, ipcMain, Notification, powerMonitor } from 'electron'
 import QRCode from 'qrcode'
 import type { EndpointResult } from '../../shared/bridge'
 import type {
@@ -21,6 +21,7 @@ import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
 import { b64, unb64 } from '@aries/bridge/channel'
 import { relayEndpoint, setRelayEndpoint } from './config'
+import type { PathPreference } from '@aries/bridge/host'
 import { parsePairingLink } from '@aries/bridge/links'
 import { firstSpaceHome } from './files'
 import {
@@ -44,6 +45,7 @@ import {
 import { deviceName } from './net'
 import { readPrefs, writePrefs } from '../prefs'
 import { showMainWindow } from '../window'
+import { P2pDialer } from './p2p'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
 /** Tests and screenshots: the bridge kept to this machine, nothing said to the LAN or the system. */
@@ -51,6 +53,29 @@ const isolated = !!process.env.ARIES_E2E
 
 let bridge: Bridge | null = null
 let proxy: RemoteProxy | null = null
+/** This Mac reaching other computers peer to peer: made on first use. */
+let dialer: P2pDialer | null | undefined
+
+function p2pDialer(): P2pDialer | null {
+  if (dialer === undefined) {
+    const program = isolated ? null : p2pProgram()
+    dialer = program ? new P2pDialer(program) : null
+  }
+  return dialer
+}
+
+/** Reaching another computer away from its LAN: peer to peer first (unset), or its relay. */
+export const connectPrefer = (): PathPreference => (readPrefs().connectPrefer === 'relay' ? 'relay' : 'p2p')
+
+/** Set now: a session with another computer starts again at once, the way preferred first. */
+function setConnectPrefer(value: PathPreference): void {
+  writePrefs({ connectPrefer: value })
+  if (!proxy) return
+  // The page's client reconnects; the endpoint asked then is a new proxy.
+  proxy.stop()
+  proxy = null
+  send({ type: 'hosts' })
+}
 let pending: PairRequest | null = null
 let pairingNearby: AbortController | null = null
 /** When each device last left, so a phone back from sleep is not announced again. */
@@ -86,9 +111,11 @@ function detailOf(h: HostProfile): string {
       ? 'over the LAN now'
       : now === 'relay'
         ? 'through the relay now'
-        : now === 'direct'
-          ? 'connected now'
-          : null
+        : now === 'p2p'
+          ? 'peer to peer now'
+          : now === 'direct'
+            ? 'connected now'
+            : null
   const link = parsePairingLink(h.url)
   if (link) {
     const ways = link.lan && link.relay ? 'its LAN or the relay' : link.lan ? 'its LAN only' : 'the relay'
@@ -115,6 +142,8 @@ export async function hostEndpoint(): Promise<EndpointResult> {
     proxy?.stop()
     proxy = new RemoteProxy(h.url, h.password, (_status: ProxyStatus) => send({ type: 'hosts' }), {
       bonjour: !isolated,
+      dialer: p2pDialer(),
+      prefer: connectPrefer,
     })
   }
   try {
@@ -392,6 +421,8 @@ export function startHosts(): void {
     setRelayEndpoint(String(value ?? ''))
     bridge?.relayChanged()
   })
+  handle('hosts:connectPrefer', () => connectPrefer())
+  handle('hosts:setConnectPrefer', (value: string) => setConnectPrefer(value === 'relay' ? 'relay' : 'p2p'))
   handle('hosts:localService', () => localService())
   handle('hosts:setLocalService', (on: boolean) => setLocalService(on === true))
   handle('hosts:nearby', nearby)
@@ -401,7 +432,10 @@ export function startHosts(): void {
   app.on('before-quit', () => {
     void bridge?.stop()
     proxy?.stop()
+    dialer?.stop()
   })
+  // Awake again (maybe on another network): peer to peer made anew, on fresh sockets.
+  powerMonitor.on('resume', () => dialer?.networkChanged())
   if (localService()) startBridge()
 }
 

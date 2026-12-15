@@ -20,6 +20,7 @@ import {
   MAX_TEXT_SIZE,
   MIN_TEXT_SIZE,
   setAppearance,
+  setConnectPrefer,
   setLanguage,
   setPush,
   setPushEvent,
@@ -40,6 +41,7 @@ import {
   changeAppIcon,
   currentAppIcon,
 } from '@/lib/appIcon'
+import { useActive } from '@/lib/app'
 import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -341,6 +343,7 @@ function ComputerSection() {
   const conn = link.conn
   useHosts((s) => s.hosts)
   useHosts((s) => s.current)
+  const prefer = useSettings((s) => s.connectPrefer)
   const host = currentHost()
   if (!host) return null
   const how = link.detail ? `${link.label} · ${link.detail}` : link.label
@@ -356,6 +359,21 @@ function ComputerSection() {
         <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
           {link.latencyMs !== undefined ? <Latency ms={link.latencyMs} /> : <LinkDot link={link} />}
         </Row>
+        <ChoiceRow
+          title={t('Away from its network, try first')}
+          hint={t('Peer to peer goes directly when the two can punch through; the relay goes through its relay server')}
+          value={prefer}
+          onChange={(value) => {
+            if (value === prefer) return
+            setConnectPrefer(value)
+            // At once: a session away from the computer's network starts again, that way first.
+            if (conn.status !== 'open' || conn.via !== 'lan') useActive.getState().session?.client.reconnect()
+          }}
+          choices={[
+            { id: 'p2p', label: t('Peer to peer'), subtitle: t('Directly when it can punch through, else its relay') },
+            { id: 'relay', label: t('Relay'), subtitle: t("Through the computer's relay server") },
+          ]}
+        />
         <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
           <Text selectable className="font-mono text-sm text-muted-foreground">
             {conn.status === 'open' && conn.version ? conn.version : '—'}
