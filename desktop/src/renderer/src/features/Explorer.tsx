@@ -19,7 +19,15 @@ import { t } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { closeExplorerTab, showExplorerTab, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
+import {
+  closeExplorerTab,
+  newPanelTab,
+  panelOfTab,
+  showExplorerTab,
+  toggleExplorer,
+  togglePanel,
+  useLayout,
+} from '@/store/layout'
 
 /** The order: Subtask, Artifacts, Changes, Browser, Pull request, Files; others after them by their own order. */
 const ORDER = ['workers', 'artifacts', 'changes', 'browser', 'pull-request', 'files']
@@ -33,11 +41,14 @@ export function useRightPanels(): PanelDef[] {
   return panels.filter((p) => p.placement === 'right').sort((a, b) => rank(a) - rank(b))
 }
 
+/** Opens panel `p`: shown where it is opened, or a new tab of its own when it opens several times. */
+const openPanelTab = (p: PanelDef) => showExplorerTab(p.multiple ? newPanelTab(p.id) : p.id)
+
 function useTerminalPanel(): PanelDef | undefined {
   return useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
 }
 
-function PanelTab({ panel, workspace, on }: { panel: PanelDef; workspace: Workspace; on: boolean }) {
+function PanelTab({ panel, tab, workspace, on }: { panel: PanelDef; tab: string; workspace: Workspace; on: boolean }) {
   const TabLabel = panel.tabLabel
   return (
     <div
@@ -49,17 +60,17 @@ function PanelTab({ panel, workspace, on }: { panel: PanelDef; workspace: Worksp
       <button
         type="button"
         aria-label={t(panel.label)}
-        onClick={() => showExplorerTab(panel.id)}
+        onClick={() => showExplorerTab(tab)}
         className="min-w-0 truncate text-left"
       >
         <span className={cn('text-[12px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>
-          {TabLabel ? <TabLabel workspace={workspace} /> : t(panel.label)}
+          {TabLabel ? <TabLabel workspace={workspace} tab={tab} /> : t(panel.label)}
         </span>
       </button>
       <button
         type="button"
         aria-label={t('Close')}
-        onClick={() => closeExplorerTab(panel.id)}
+        onClick={() => closeExplorerTab(tab)}
         className={cn(
           'flex size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/10',
           on ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
@@ -74,7 +85,8 @@ function PanelTab({ panel, workspace, on }: { panel: PanelDef; workspace: Worksp
 function AddMenu({ panels }: { panels: PanelDef[] }) {
   const tabs = useLayout((l) => l.explorerTabs)
   const terminal = useTerminalPanel()
-  const shown = panels.filter((p) => !p.ephemeral || tabs.includes(p.id))
+  const opened = new Set(tabs.map(panelOfTab))
+  const shown = panels.filter((p) => !p.ephemeral || opened.has(p.id))
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -89,10 +101,10 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-52">
         {shown.map((p) => (
-          <DropdownMenuItem key={p.id} onSelect={() => showExplorerTab(p.id)}>
+          <DropdownMenuItem key={p.id} onSelect={() => openPanelTab(p)}>
             <span className="flex [&>svg]:size-4">{p.icon}</span>
             <span className="flex-1">{t(p.label)}</span>
-            {tabs.includes(p.id) && <Check className="size-4" />}
+            {!p.multiple && opened.has(p.id) && <Check className="size-4" />}
             {p.shortcut && <DropdownMenuShortcut>{p.shortcut}</DropdownMenuShortcut>}
           </DropdownMenuItem>
         ))}
@@ -153,7 +165,7 @@ function Launcher({ panels, workspace }: { panels: PanelDef[]; workspace: Worksp
               label={t(p.label)}
               keys={p.shortcut}
               extra={Badge && <Badge workspace={workspace} />}
-              onClick={() => showExplorerTab(p.id)}
+              onClick={() => openPanelTab(p)}
             />
           )
         })}
@@ -174,15 +186,18 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
   const panels = useRightPanels()
   const tabs = useLayout((l) => l.explorerTabs)
   const tab = useLayout((l) => l.explorerTab)
-  const opened = tabs.map((id) => panels.find((p) => p.id === id)).filter((p): p is PanelDef => !!p)
-  const shown = opened.find((p) => p.id === tab)
+  const opened = tabs.flatMap((id) => {
+    const panel = panels.find((p) => p.id === panelOfTab(id))
+    return panel ? [{ tab: id, panel }] : []
+  })
+  const shown = opened.find((o) => o.tab === tab)
   return (
     <div className="relative flex h-full flex-col bg-background" data-testid="explorer">
       {/* In the title bar's height, dragging the window: the panels opened, "+" for another, its own toggle. */}
       <div className="drag flex h-10 shrink-0 items-center gap-0.5 px-2">
         <div className="flex min-w-0 shrink items-center gap-0.5">
-          {opened.map((p) => (
-            <PanelTab key={p.id} panel={p} workspace={workspace} on={p.id === shown?.id} />
+          {opened.map((o) => (
+            <PanelTab key={o.tab} panel={o.panel} tab={o.tab} workspace={workspace} on={o.tab === shown?.tab} />
           ))}
         </div>
         <AddMenu panels={panels} />
@@ -199,15 +214,15 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {!shown && <Launcher panels={panels} workspace={workspace} />}
-        {opened.map((p) => {
-          const Panel = p.component
+        {opened.map((o) => {
+          const Panel = o.panel.component
           return (
             <div
-              key={p.id}
-              className={cn('absolute inset-0 flex flex-col', p.id !== shown?.id && 'invisible')}
-              data-panel={p.id}
+              key={o.tab}
+              className={cn('absolute inset-0 flex flex-col', o.tab !== shown?.tab && 'invisible')}
+              data-panel={o.panel.id}
             >
-              <Panel workspace={workspace} />
+              <Panel workspace={workspace} tab={o.tab} />
             </div>
           )
         })}

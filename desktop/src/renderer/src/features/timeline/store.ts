@@ -7,7 +7,15 @@
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
-import { closeExplorerTab, EXPLORER_FITS, openPanel, useLayout } from '@/store/layout'
+import {
+  closeExplorerTab,
+  EXPLORER_FITS,
+  newPanelTab,
+  openPanel,
+  panelOfTab,
+  showExplorerTab,
+  useLayout,
+} from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
@@ -69,7 +77,10 @@ interface TimelineUi {
   stats: Record<string, FileStat>
   /** A web link waiting for where links open to be chosen. */
   askLink: string | null
-  browser: Browser
+  /** The browser's pages, by their explorer tab (`browser`, `browser:…`). */
+  browsers: Record<string, Browser>
+  /** The browser tab shown last: where a reply's link opens. */
+  lastBrowser: string | null
   /** Artifacts by `agent|scope`; the scope and kind shown; the one picked; the one shown large. */
   artifacts: Record<string, Artifact[]>
   artifactsProject: boolean
@@ -84,6 +95,26 @@ interface TimelineUi {
   goTo: { agentId: string; index: number; at: number } | null
 }
 
+export const NO_PAGE: Browser = { source: '', url: '', title: '', loading: false, canBack: false, canForward: false }
+
+const BROWSERS_KEY = 'aries.browsers'
+
+/** The browser tabs' pages kept from the last run (the main window's), loaded again where they were. */
+function loadBrowsers(): Record<string, Browser> {
+  if (!isMainWindow || typeof localStorage === 'undefined') return {}
+  try {
+    const saved = JSON.parse(localStorage.getItem(BROWSERS_KEY) ?? '{}') as Record<string, unknown>
+    return Object.fromEntries(
+      Object.entries(saved)
+        .filter((e): e is [string, string] => typeof e[1] === 'string' && /^https?:/.test(e[1]))
+        .filter(([tab]) => useLayout.getState().explorerTabs.includes(tab))
+        .map(([tab, url]) => [tab, { ...NO_PAGE, source: url, url }]),
+    )
+  } catch {
+    return {}
+  }
+}
+
 export const useTimelineUi = create<TimelineUi>(() => ({
   folds: {},
   openTools: {},
@@ -92,7 +123,8 @@ export const useTimelineUi = create<TimelineUi>(() => ({
   quotes: {},
   stats: {},
   askLink: null,
-  browser: { source: '', url: '', title: '', loading: false, canBack: false, canForward: false },
+  browsers: loadBrowsers(),
+  lastBrowser: null,
   artifacts: {},
   artifactsProject: false,
   artifactsKind: null,
@@ -384,14 +416,72 @@ export function closeLinkDialog(): void {
   set({ askLink: null })
 }
 
-/** Opens `url` in the browser at the right. */
-export function openInBrowser(url: string): void {
-  set((s) => ({ browser: { ...s.browser, source: url, url, title: '' } }))
-  openPanel(BROWSER_PANEL, 'right')
+const isBrowserTab = (tab: string | null): tab is string => !!tab && panelOfTab(tab) === BROWSER_PANEL
+
+/** The browser tab a link opens in: the one shown, else the one shown last, else any; none, null. */
+function browserTab(): string | null {
+  const l = useLayout.getState()
+  if (l.explorerOpen && isBrowserTab(l.explorerTab)) return l.explorerTab
+  const last = get().lastBrowser
+  if (last && l.explorerTabs.includes(last)) return last
+  return l.explorerTabs.findLast(isBrowserTab) ?? null
 }
 
-export function browserNavigated(patch: Partial<Browser>): void {
-  set((s) => ({ browser: { ...s.browser, ...patch } }))
+/**
+ * Opens `url` in the browser at the right: in `tab`, else in the browser tab
+ * a link opens in; `newTab`: in a tab of its own, shown unless `background`.
+ */
+export function openInBrowser(
+  url: string,
+  options: { tab?: string; newTab?: boolean; background?: boolean } = {},
+): void {
+  const tab = options.tab ?? (options.newTab ? null : browserTab()) ?? newPanelTab(BROWSER_PANEL)
+  set((s) => ({ browsers: { ...s.browsers, [tab]: { ...(s.browsers[tab] ?? NO_PAGE), source: url, url, title: '' } } }))
+  if (!options.background) showExplorerTab(tab)
+  else useLayout.setState((l) => ({ explorerTabs: [...l.explorerTabs, tab] }))
+}
+
+/** A new browser tab with no page yet (its address waiting to be typed). */
+export function newBrowserTab(): void {
+  showExplorerTab(newPanelTab(BROWSER_PANEL))
+}
+
+/** ⇧⌘B: the browser tab shown is closed; else the last one shown, or a new one, is shown. */
+export function toggleBrowser(): void {
+  const l = useLayout.getState()
+  if (l.explorerOpen && isBrowserTab(l.explorerTab)) closeExplorerTab(l.explorerTab)
+  else showExplorerTab(browserTab() ?? newPanelTab(BROWSER_PANEL))
+}
+
+export function browserNavigated(tab: string, patch: Partial<Browser>): void {
+  set((s) => ({ browsers: { ...s.browsers, [tab]: { ...(s.browsers[tab] ?? NO_PAGE), ...patch } } }))
+}
+
+// The browser tab shown is the one links open in next; a tab closed lets its page go.
+useLayout.subscribe((l, prev) => {
+  if (l.explorerTab !== prev.explorerTab && isBrowserTab(l.explorerTab) && get().lastBrowser !== l.explorerTab)
+    set({ lastBrowser: l.explorerTab })
+  if (l.explorerTabs === prev.explorerTabs) return
+  const gone = Object.keys(get().browsers).filter((tab) => !l.explorerTabs.includes(tab))
+  if (!gone.length) return
+  set((s) => {
+    const browsers = { ...s.browsers }
+    for (const tab of gone) delete browsers[tab]
+    return { browsers, lastBrowser: s.lastBrowser && gone.includes(s.lastBrowser) ? null : s.lastBrowser }
+  })
+})
+
+// Each browser tab's address, kept for the next run (the main window's).
+if (isMainWindow && typeof localStorage !== 'undefined') {
+  useTimelineUi.subscribe((s, prev) => {
+    if (s.browsers === prev.browsers) return
+    const urls = Object.fromEntries(
+      Object.entries(s.browsers)
+        .map(([tab, b]) => [tab, b.url || b.source] as const)
+        .filter(([, url]) => /^https?:/.test(url)),
+    )
+    localStorage.setItem(BROWSERS_KEY, JSON.stringify(urls))
+  })
 }
 
 /** What an address typed means: a URL as it is, a host made one, words a search. */

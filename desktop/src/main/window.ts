@@ -142,19 +142,13 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
     return { action: 'deny' }
   })
   // The browser beside the conversation (`<webview>`): a page of the web, no
-  // preload, no Node; a link it opens in a new window loads in its place.
+  // preload, no Node.
   window.webContents.on('will-attach-webview', (_event, prefs, params) => {
     delete prefs.preload
     prefs.nodeIntegration = false
     prefs.contextIsolation = true
     prefs.sandbox = true
     if (!/^(https?|aries-file|about|data):/.test(params.src)) params.src = 'about:blank'
-  })
-  window.webContents.on('did-attach-webview', (_event, contents) => {
-    contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/.test(url)) void contents.loadURL(url)
-      return { action: 'deny' }
-    })
   })
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== window.webContents.getURL()) {
@@ -164,7 +158,7 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
   })
 
   // The Browser page's guest: sandboxed, no preload, no Node, web pages
-  // only; a page's new windows open in the default browser.
+  // only; a page's new windows open as browser tabs of their own.
   window.webContents.on('will-attach-webview', (event, prefs, params) => {
     delete prefs.preload
     prefs.nodeIntegration = false
@@ -175,8 +169,9 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
     if (!/^(https?:|about:blank)/i.test(params.src ?? '')) event.preventDefault()
   })
   window.webContents.on('did-attach-webview', (_event, guest) => {
-    guest.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/.test(url)) void shell.openExternal(url)
+    guest.setWindowOpenHandler(({ url, disposition }) => {
+      if (/^https?:/.test(url) && !window.isDestroyed())
+        window.webContents.send('browser:new-tab', { url, background: disposition === 'background-tab' })
       return { action: 'deny' }
     })
     guest.on('will-navigate', (event, url) => {

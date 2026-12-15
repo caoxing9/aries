@@ -8,8 +8,16 @@ import { registerCommands, registerHeaderItem, registerPanel } from '@/lib/regis
 import { openAgentId, useApp } from '@/store/app'
 import { togglePanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
-import { ArtifactsPanel, ArtifactsViewer, BrowserPanel, LinkDialog, PreviewPanel } from './Panels'
-import { ARTIFACTS_PANEL, BROWSER_PANEL, PREVIEW_PANEL, startFollowing } from './store'
+import { ArtifactsPanel, ArtifactsViewer, BrowserPanel, BrowserTabLabel, LinkDialog, PreviewPanel } from './Panels'
+import {
+  ARTIFACTS_PANEL,
+  BROWSER_PANEL,
+  newBrowserTab,
+  openInBrowser,
+  PREVIEW_PANEL,
+  startFollowing,
+  toggleBrowser,
+} from './store'
 import './timeline.css'
 
 registerPanel({
@@ -39,6 +47,8 @@ registerPanel({
   placement: 'right',
   order: 20,
   component: BrowserPanel,
+  tabLabel: BrowserTabLabel,
+  multiple: true,
   shortcut: '⇧⌘B',
 })
 
@@ -64,7 +74,15 @@ registerCommands([
     group: 'View',
     shortcut: '⇧⌘B',
     keywords: ['web', 'page', 'link'],
-    run: () => togglePanel(BROWSER_PANEL, 'right'),
+    run: toggleBrowser,
+    when: inWorkspace,
+  },
+  {
+    id: 'browser.newTab',
+    label: 'New browser tab',
+    group: 'View',
+    keywords: ['web', 'page', 'tab'],
+    run: newBrowserTab,
     when: inWorkspace,
   },
   {
@@ -99,10 +117,13 @@ window.addEventListener(
   (e) => {
     if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyB' && inWorkspace()) {
       e.preventDefault()
-      togglePanel(BROWSER_PANEL, 'right')
+      toggleBrowser()
     }
   },
   true,
 )
+
+// A page in a browser tab opened a link in a new window (`target=_blank`, ⌘-click): a new browser tab.
+window.aries?.onBrowserNewTab?.(({ url, background }) => openInBrowser(url, { newTab: true, background }))
 
 startFollowing()
