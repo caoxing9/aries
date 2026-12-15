@@ -233,6 +233,8 @@ export interface AriesBridge {
     permissions(): Promise<ComputerPermissions>
     /** Asks for one (macOS's prompt, or its pane in System Settings); how they stand after. */
     ask(which: 'accessibility' | 'screenRecording'): Promise<ComputerPermissions>
+    /** Brings up or puts away OpenSkydive's voice capsule, or opens its page where it isn't installed; whether it was there. */
+    skydive?(): Promise<boolean>
   }
   /** The composer's asks of the system (`src/main/composer.ts`). */
   composer?: ComposerBridge

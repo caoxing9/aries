@@ -1879,8 +1879,30 @@ function Footer() {
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="flex-1" />
+      {window.aries?.platform === 'darwin' && window.aries.computer?.skydive && (
+        <FootButton
+          icon={<SkydiveMark />}
+          label="OpenSkydive"
+          tip={t('Talk to your Mac  ⌃⌥Space')}
+          onClick={() => void window.aries?.computer?.skydive?.()}
+        />
+      )}
       <UpdateButton />
     </div>
+  )
+}
+
+/** OpenSkydive's mark, Aries's eight-pointed star in one line ({8/3}). */
+const SKYDIVE_STAR = Array.from({ length: 8 }, (_, i) => {
+  const a = (((i * 3) % 8) * Math.PI) / 4 - Math.PI / 2
+  return `${(12 + 10.5 * Math.cos(a)).toFixed(2)},${(12 + 10.5 * Math.sin(a)).toFixed(2)}`
+}).join(' ')
+
+function SkydiveMark() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.15} strokeLinejoin="miter">
+      <polygon points={SKYDIVE_STAR} />
+    </svg>
   )
 }
 
