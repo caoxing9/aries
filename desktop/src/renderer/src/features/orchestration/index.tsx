@@ -9,9 +9,8 @@ import { ReviewPromptDialog, SideChatDialog } from './ReviewWithMenu'
 import { BoardItemPreviewDialog, WorkerDiffDialog } from './WorkerDiffDialog'
 import { WorkersCompareDialog } from './WorkersCompareDialog'
 
-export { MultiProviderReadyCard } from './OnboardingCards'
 export { ProviderStack } from './ProviderStack'
-export { ReviewWithButton } from './ReviewWithMenu'
+export { ReviewChangesButton } from './ReviewWithMenu'
 export { SessionInspectorCard, SessionInspectorTrigger } from './SessionInspector'
 export {
   dismissSummaryOutside,
@@ -40,11 +39,8 @@ export {
   dismissProblem,
   dispatchMentionedModels,
   globalAttentionSummary,
-  openAskAnotherModelDialog,
-  openAskFromBoardItem,
   openBoardItemPreview,
   openDelegateDialog,
-  openForwardWorkerDialog,
   openHandoffDialog,
   openReviewDialog,
   openSideChatDialog,

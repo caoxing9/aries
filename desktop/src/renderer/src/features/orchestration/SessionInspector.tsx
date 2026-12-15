@@ -11,7 +11,6 @@
 
 import {
   AlertTriangle,
-  ArrowRightLeft,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -25,7 +24,6 @@ import {
   Folder,
   FolderOutput,
   GitBranch,
-  GitFork,
   GitPullRequest,
   Globe,
   Laptop,
@@ -80,7 +78,7 @@ import { Spark } from '../shell/StatusMark'
 import { openInBrowser } from '../timeline/store'
 import { formatElapsed, useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
-import { ReviewWithButton } from './ReviewWithMenu'
+import { ReviewChangesButton } from './ReviewWithMenu'
 import {
   applyWorkerChanges,
   cleanupSettledWorkers,
@@ -88,8 +86,6 @@ import {
   deleteBoardItem,
   dismissProblem,
   openBoardItemPreview,
-  openDelegateDialog,
-  openHandoffDialog,
   openSideChatDialog,
   openWorkerDiffDialog,
   openWorkersCompare,
@@ -731,9 +727,7 @@ function SessionInspectorBody({
                 <span className="shrink-0 text-[12px] text-muted-foreground">0</span>
               )}
             </button>
-            {hasDiff && (
-              <ReviewWithButton workspace={workspace} agent={agent} compact inSummary onStarted={onOverlayNavigate} />
-            )}
+            {hasDiff && <ReviewChangesButton workspace={workspace} compact onStarted={onOverlayNavigate} />}
           </div>
         </div>
       )}
@@ -760,30 +754,6 @@ function SessionInspectorBody({
                   <span>{t('Compare')}</span>
                 </button>
               )}
-              <button
-                type="button"
-                title={t('Handoff to another model…')}
-                aria-label={t('Handoff to another model…')}
-                onClick={() => {
-                  openHandoffDialog(agent)
-                  onOverlayNavigate?.()
-                }}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <ArrowRightLeft className="size-4" />
-              </button>
-              <button
-                type="button"
-                title={t('Delegate subtask (/delegate)')}
-                aria-label={t('Delegate subtask (/delegate)')}
-                onClick={() => {
-                  openDelegateDialog(agent)
-                  onOverlayNavigate?.()
-                }}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <GitFork className="size-4" />
-              </button>
               <button
                 type="button"
                 title={t('Side chat (/btw)')}

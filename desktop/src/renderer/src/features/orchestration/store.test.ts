@@ -3,7 +3,10 @@ import type { Agent, Provider } from '@aries/core/model'
 import { client, useApp } from '@/store/app'
 import { useNotice } from '@/store/notice'
 import {
-  buildForwardAttachments,
+  type ContextAttachment,
+  configuredOrchestrationTarget,
+  currentReviewAgent,
+  currentReviewProvider,
   defaultHandoffMode,
   defaultWorktreeMode,
   dismissAllProblems,
@@ -15,6 +18,7 @@ import {
   planDelegateSpawns,
   resumeCollaboration,
   setTreeExpanded,
+  spawnReviewWorker,
   toggleCompareWorker,
   useOrchestration,
 } from './store'
@@ -136,6 +140,77 @@ const makeProvider = (id: string, family: string, defaultMode: string, modeIds: 
   modes: modeIds.map((m) => ({ id: m, label: m, description: '' })),
 })
 
+describe('Review changes', () => {
+  const agent = makeAgent({ provider: 'work', model: 'sonnet' })
+  const current = {
+    ...makeProvider('work', 'claude', 'default', ['plan']),
+    signedIn: true,
+    capabilities: { enforcesReadOnly: true },
+  }
+  const other = { ...current, id: 'personal' }
+
+  it('only uses the visible main conversation and never falls back to a recent one', () => {
+    const view = { kind: 'workspace' as const, workspaceId: 'w1', agentId: agent.id }
+    const state = { ...useApp.getState(), view, agents: { [agent.id]: agent, recent: makeAgent({ id: 'recent' }) } }
+    expect(currentReviewAgent('w1', state)).toBe(agent)
+    expect(currentReviewAgent('w2', state)).toBeUndefined()
+    expect(currentReviewAgent('w1', { ...state, drafting: 'w1' })).toBeUndefined()
+    expect(currentReviewAgent('w1', { ...state, view: { ...view, agentId: undefined } })).toBeUndefined()
+    for (const change of [{ archived: true }, { parentId: 'other' }, { workspaceId: 'w2' }]) {
+      const agents = { ...state.agents, [agent.id]: { ...agent, ...change } }
+      expect(currentReviewAgent('w1', { ...state, agents })).toBeUndefined()
+    }
+  })
+
+  it('requires an available read-only provider without changing accounts', () => {
+    for (const change of [
+      { status: 'unavailable' },
+      { enabled: false },
+      { capabilities: undefined },
+      { capabilities: { enforcesReadOnly: false } },
+    ]) {
+      expect(currentReviewProvider(agent, [other, { ...current, ...change }], {})).toBeUndefined()
+    }
+    expect(currentReviewProvider(agent, [other], {})).toBeUndefined()
+  })
+
+  it('prefers live login diagnostics and accepts proven usage when the snapshot misses it', () => {
+    const signedOut = { ...current, signedIn: false }
+    const failed = { ...agent, status: 'error' }
+    expect(currentReviewProvider(agent, [current], { work: { text: '', login: { signedIn: false } } })).toBeUndefined()
+    expect(currentReviewProvider(failed, [signedOut], { work: { text: '', login: { signedIn: true } } })).toBe(
+      signedOut,
+    )
+    expect(currentReviewProvider(failed, [signedOut], {})).toBeUndefined()
+    expect(currentReviewProvider(agent, [signedOut], {})).toBe(signedOut)
+  })
+
+  it('keeps the manual reviewer preference out of one-click reviews, without automatic delivery', async () => {
+    const config = { orchestration: { reviewDefault: { provider: other.id } } }
+    const providers = [other, current]
+    expect(configuredOrchestrationTarget('reviewDefault', config, providers)?.provider).toBe(other.id)
+    expect(currentReviewProvider(agent, providers, {})).toBe(current)
+    const request = vi.spyOn(client, 'request').mockResolvedValue({})
+    try {
+      await spawnReviewWorker(agent, agent.provider, agent.model, undefined, ['app.ts'])
+      expect(request).toHaveBeenCalledWith(
+        'agent.worker.spawn.request',
+        expect.objectContaining({
+          parentAgentId: agent.id,
+          to: 'work:sonnet',
+          role: 'reviewer',
+          isolation: 'shared-readonly',
+          notifyParent: false,
+          prompt: expect.stringContaining('app.ts'),
+        }),
+        60_000,
+      )
+    } finally {
+      request.mockRestore()
+    }
+  })
+})
+
 describe('cross-provider permission inheritance helpers', () => {
   const providers: Provider[] = [
     makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']),
@@ -185,7 +260,7 @@ describe('cross-provider permission inheritance helpers', () => {
   })
 })
 
-describe('M3 Meta-Router, multi-target fan-out, forward & compare helpers', () => {
+describe('M3 Meta-Router, multi-target fan-out & compare helpers', () => {
   const providers: Provider[] = [
     makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'auto']),
     makeProvider('codex', 'codex', 'auto', ['auto', 'read-only']),
@@ -292,29 +367,21 @@ describe('M3 Meta-Router, multi-target fan-out, forward & compare helpers', () =
     expect(autoRouted[0].context).toEqual({ mode: 'brief' })
   })
 
-  it('builds forward attachments from reply and isolated-dir artifacts (capped at 4)', () => {
-    const worker = makeAgent({
-      id: 'w-iso',
-      provider: 'codex',
-      title: 'Market research',
-      lineage: {
-        isolation: 'isolated-dir',
-        runDir: '/home/boards/root/runs/w-iso/',
-        label: 'Research',
-        artifacts: [
-          { relativePath: 'summary.md', sizeBytes: 100, modifiedAt: '' },
-          { relativePath: 'table.csv', sizeBytes: 200, modifiedAt: '' },
-          { relativePath: 'a.md', sizeBytes: 10, modifiedAt: '' },
-          { relativePath: 'b.md', sizeBytes: 10, modifiedAt: '' },
-          { relativePath: 'c.md', sizeBytes: 10, modifiedAt: '' },
-        ],
-      },
+  it('preserves explicitly selected messages, files and notes for manual delegation', () => {
+    const attachments: ContextAttachment[] = [
+      { kind: 'message', label: 'Codex · Research', text: 'Key conclusion here.' },
+      { kind: 'file', path: '/home/boards/root/runs/w-iso/summary.md' },
+      { kind: 'board', itemId: 'research' },
+    ]
+    const [spawn] = planDelegateSpawns({
+      parent: makeAgent(),
+      prompt: 'Check the research',
+      isolation: 'readonly',
+      notifyParent: false,
+      context: { mode: 'attach', attachments },
+      targets: [{ provider: 'codex' }],
     })
-    const atts = buildForwardAttachments(worker, 'Key conclusion here.', 'Codex')
-    expect(atts).toHaveLength(5)
-    expect(atts[0]).toEqual({ kind: 'message', label: 'Codex · Research', text: 'Key conclusion here.' })
-    expect(atts[1]).toEqual({ kind: 'file', path: '/home/boards/root/runs/w-iso/summary.md' })
-    expect(atts[4]).toEqual({ kind: 'file', path: '/home/boards/root/runs/w-iso/b.md' })
+    expect(spawn.context).toEqual({ mode: 'attach', attachments })
   })
 
   it('selects default compare workers preferring latest parallel cohort and toggles within 1..3 columns', () => {

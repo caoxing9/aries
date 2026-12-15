@@ -24,7 +24,6 @@ import {
   Minus,
   Plus,
   RotateCw,
-  ScanEye,
   Search,
   Server,
   Settings2,
@@ -83,7 +82,6 @@ import {
   widePercentOf,
 } from './look'
 import { Markdown } from '../timeline/Markdown'
-import { MultiProviderReadyCard } from '../orchestration'
 import { useHasNotch } from '../island'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
@@ -162,8 +160,8 @@ const TABS: TabDef[] = [
   },
   {
     id: 'orchestration',
-    label: 'Orchestration',
-    about: 'Cross-provider delegation, default reviewer, and side chats.',
+    label: 'Collaboration',
+    about: 'Control when agents can work together.',
     icon: <Workflow />,
   },
   {
@@ -282,14 +280,8 @@ const SEARCH_ITEMS: SearchItem[] = [
   {
     id: 'orchestration-enabled',
     tab: 'orchestration',
-    label: 'Cross-provider orchestration',
+    label: 'Cross-provider collaboration',
     keywords: 'delegate multi-agent 跨提供商 编排 委派',
-  },
-  {
-    id: 'default-reviewer',
-    tab: 'orchestration',
-    label: 'Default reviewer',
-    keywords: 'review with code review 默认审查',
   },
   { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
   { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
@@ -517,18 +509,11 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                 {tab === 'appearance' && <Appearance />}
                 {tab === 'chat' && <Chat />}
                 {tab === 'providers' && (
-                  <>
-                    <MultiProviderReadyCard />
-                    <SSection title={t('Coding agents')}>
-                      <AgentsSection />
-                    </SSection>
-                  </>
-                )}
-                {tab === 'orchestration' && (
-                  <SSection title={t('Collaboration')}>
-                    <OrchestrationSettingsCard />
+                  <SSection title={t('Coding agents')}>
+                    <AgentsSection />
                   </SSection>
                 )}
+                {tab === 'orchestration' && <OrchestrationSettingsCard />}
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}
                 {tab === 'memory' && <MemorySection />}
@@ -610,24 +595,13 @@ function LidRow() {
   )
 }
 
-function OrchestrationTargetSelect({
-  configKey,
-  icon,
-  autoLabel,
-  autoHint,
-  ariaLabel,
-}: {
-  configKey: 'reviewDefault' | 'sideChatDefault'
-  icon: ReactNode
-  autoLabel: string
-  autoHint: string
-  ariaLabel: string
-}) {
+function SideChatTargetSelect() {
+  const autoLabel = t('Current conversation')
   const providers = useApp((s) => s.providers)
   const config = usePages((s) => s.config)
   const s = useSettings()
   const local = useLocal((st) => st.models)
-  const current = orchestrationTargetOf(config, configKey)
+  const current = orchestrationTargetOf(config, 'sideChatDefault')
   const available = providers.filter(providerAvailable)
   const p = current ? providers.find((x) => x.id === current.provider) : undefined
   const m =
@@ -640,14 +614,14 @@ function OrchestrationTargetSelect({
         ? p.label
         : current.model || current.provider
   const pick = (choice: OrchestrationTarget | null) =>
-    void patchConfig(orchestrationTargetPatch(configKey, choice), t('Could not save the setting'))
+    void patchConfig(orchestrationTargetPatch('sideChatDefault', choice), t('Could not save the setting'))
   const groups = [
     {
       items: [
         {
           id: 'auto',
           label: autoLabel,
-          hint: autoHint,
+          hint: t("Use the current conversation's provider and model"),
           checked: !current,
           onSelect: () => pick(null),
         },
@@ -675,7 +649,7 @@ function OrchestrationTargetSelect({
       })
       .filter((g) => g.items.length > 0),
   ]
-  return <Select icon={icon} label={label} groups={groups} ariaLabel={ariaLabel} />
+  return <Select icon={<MessageSquareDashed />} label={label} groups={groups} ariaLabel={t('Default side chat')} />
 }
 
 function SystemPromptCard() {
@@ -878,7 +852,6 @@ function OrchestrationSettingsCard() {
   const config = usePages((s) => s.config)
   const rawEnabled = config ? configAt(config, '/orchestration/enabled') : undefined
   const enabled = typeof rawEnabled === 'boolean' ? rawEnabled : true
-  const reviewer = orchestrationTargetOf(config, 'reviewDefault')
   const sideChat = orchestrationTargetOf(config, 'sideChatDefault')
   const rawTimeout = config ? configAt(config, '/orchestration/workerTimeoutSecs') : undefined
   const timeoutSecs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : 1800
@@ -887,8 +860,8 @@ function OrchestrationSettingsCard() {
     <SCard>
       <SRow
         id="orchestration-enabled"
-        title={t('Cross-provider orchestration')}
-        hint={t('Let lead agents discover and delegate tasks across ready providers')}
+        title={t('Cross-provider collaboration')}
+        hint={t('Allow agents to share tasks with other available providers')}
         reset={
           !enabled ? (
             <SResetButton
@@ -901,64 +874,27 @@ function OrchestrationSettingsCard() {
         <Switch
           checked={enabled}
           onCheckedChange={(on) => void setConfig('/orchestration/enabled', on)}
-          aria-label={t('Cross-provider orchestration')}
+          aria-label={t('Cross-provider collaboration')}
         />
       </SRow>
-      <SRow
-        id="default-reviewer"
-        title={t('Default reviewer')}
-        hint={t('Model highlighted first in Review with…')}
-        reset={
-          reviewer ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() =>
-                void patchConfig(orchestrationTargetPatch('reviewDefault', null), t('Could not save the setting'))
-              }
-            />
-          ) : null
-        }
-      >
-        {config ? (
-          <OrchestrationTargetSelect
-            configKey="reviewDefault"
-            icon={<ScanEye />}
-            autoLabel={t('Auto')}
-            autoHint={t('Pick another signed-in provider automatically')}
-            ariaLabel={t('Default reviewer')}
-          />
-        ) : (
-          <Spinner />
-        )}
-      </SRow>
-      <SRow
-        id="default-side-chat"
-        title={t('Default side chat')}
-        hint={t('Model used by default for /btw quick questions')}
-        reset={
-          sideChat ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() =>
-                void patchConfig(orchestrationTargetPatch('sideChatDefault', null), t('Could not save the setting'))
-              }
-            />
-          ) : null
-        }
-      >
-        {config ? (
-          <OrchestrationTargetSelect
-            configKey="sideChatDefault"
-            icon={<MessageSquareDashed />}
-            autoLabel={t('Current conversation')}
-            autoHint={t("Use the current conversation's provider and model")}
-            ariaLabel={t('Default side chat')}
-          />
-        ) : (
-          <Spinner />
-        )}
-      </SRow>
-      <SAdvanced label={t('Advanced')} targetIds={['worker-timeout']}>
+      <SAdvanced label={t('Advanced')} targetIds={['default-side-chat', 'worker-timeout']}>
+        <SRow
+          id="default-side-chat"
+          title={t('Default side chat')}
+          hint={t('Model used by default for /btw quick questions')}
+          reset={
+            sideChat ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() =>
+                  void patchConfig(orchestrationTargetPatch('sideChatDefault', null), t('Could not save the setting'))
+                }
+              />
+            ) : null
+          }
+        >
+          {config ? <SideChatTargetSelect /> : <Spinner />}
+        </SRow>
         <SRow
           id="worker-timeout"
           title={t('Worker timeout')}
@@ -2698,9 +2634,9 @@ registerCommands([
   },
   {
     id: 'settings.orchestration',
-    label: 'Orchestration',
+    label: 'Collaboration',
     group: 'Settings',
-    keywords: ['multi-agent', 'delegate', 'reviewer', 'btw', 'side chat', 'timeout'],
+    keywords: ['multi-agent', 'orchestration', 'btw', 'side chat', 'timeout'],
     run: () => openSettings('orchestration'),
   },
   {

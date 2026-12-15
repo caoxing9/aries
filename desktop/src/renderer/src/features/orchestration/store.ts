@@ -1,5 +1,5 @@
 // Orchestration UI state and actions: structured handoff dialog, interactive
-// supervised worker view, one-click cross-model review, read-only `/btw` side
+// supervised worker view, one-click review, read-only `/btw` side
 // chats, worktree apply/cleanup, and collaboration resume.
 
 import { create } from 'zustand'
@@ -12,6 +12,7 @@ import {
   type BoardItem,
   boardItemOf,
   boardOf,
+  isSupervisedWorker,
   type Provider,
   providerAvailable,
   providerDefaultModel,
@@ -130,7 +131,6 @@ export interface DelegateDialogOptions {
   defaultTargets?: DirectModelTarget[]
   autoRoute?: boolean
   autoRouteStrategy?: 'different_provider' | 'different_family'
-  sourceWorkerId?: string
 }
 
 export interface DelegateDialogState extends DelegateDialogOptions {
@@ -539,63 +539,6 @@ export async function previewRoute(agent: Agent, route: RouteSpec): Promise<Rout
   return parsed
 }
 
-/** Builds clean forward attachments from a worker's reply and any isolated-dir produced artifacts. */
-export function buildForwardAttachments(worker: Agent, reply: string, providerLabel?: string): ContextAttachment[] {
-  const out: ContextAttachment[] = []
-  const clean = reply.trim()
-  if (clean) {
-    const who = providerLabel || worker.model || worker.provider
-    const name = worker.lineage?.label || worker.title
-    out.push({
-      kind: 'message',
-      label: name ? `${who} · ${name}` : who,
-      text: clean,
-    })
-  }
-  const runDir = worker.lineage?.runDir?.replace(/\/+$/, '')
-  const artifacts = worker.lineage?.artifacts ?? []
-  if (worker.lineage?.isolation === 'isolated-dir' && runDir && artifacts.length > 0) {
-    for (const art of artifacts.slice(0, 4)) {
-      if (art.relativePath) {
-        out.push({ kind: 'file', path: `${runDir}/${art.relativePath}` })
-      }
-    }
-  }
-  return out
-}
-
-/** Opens the cross-model dialog pre-attached with a message excerpt (Research / Writing / Analysis / Coding). */
-export function openAskAnotherModelDialog(agent: Agent, text: string, label?: string): void {
-  const clean = text.trim()
-  if (!clean) return
-  const other = defaultOtherProvider(agent.provider)
-  openDelegateDialog(agent, {
-    title: t('Ask another model'),
-    isolation: 'readonly',
-    contextMode: 'attach',
-    attachments: [{ kind: 'message', text: clean, label }],
-    notifyParent: false,
-    defaultProviders: other ? [other.provider] : undefined,
-  })
-}
-
-/** Opens the cross-model dialog pre-attached with a worker's latest reply + artifacts for 1-click A -> B -> C relay. */
-export function openForwardWorkerDialog(parent: Agent, worker: Agent, reply: string): void {
-  const providers = useApp.getState().providers
-  const pLabel = providers.find((p) => p.id === worker.provider)?.label ?? worker.provider
-  const attachments = buildForwardAttachments(worker, reply, pLabel)
-  const other = defaultOtherProvider(worker.provider)
-  openDelegateDialog(parent, {
-    title: t('Forward to another model'),
-    isolation: 'readonly',
-    contextMode: attachments.length > 0 ? 'attach' : 'clean',
-    attachments,
-    notifyParent: false,
-    defaultProviders: other ? [other.provider] : undefined,
-    sourceWorkerId: worker.id,
-  })
-}
-
 /** Builds 1 or N `agent.worker.spawn.request` payloads (assigning a shared `wakeGroupId` for multi-target fan-out). */
 export function planDelegateSpawns(opts: {
   parent: Agent
@@ -904,23 +847,30 @@ export function quoteBoardItemToParent(boardId: string, item: BoardItem, content
   notify(t('Added to main composer'))
 }
 
-/** Opens the cross-model dialog pre-attached with a Shared Note so another model can verify or challenge it. */
-export function openAskFromBoardItem(boardId: string, item: BoardItem): void {
-  const parent = useApp.getState().agents[boardId]
-  if (!parent) return
-  const other = defaultOtherProvider(item.provider || parent.provider)
-  closeBoardItemPreview()
-  openDelegateDialog(parent, {
-    title: t('Ask another model'),
-    isolation: 'readonly',
-    contextMode: 'attach',
-    attachments: [{ kind: 'board', itemId: item.id }],
-    notifyParent: false,
-    defaultProviders: other ? [other.provider] : undefined,
-  })
+export function currentReviewAgent(
+  workspaceId: string,
+  { view, drafting, agents }: ReturnType<typeof useApp.getState>,
+): Agent | undefined {
+  if (view.kind !== 'workspace' || view.workspaceId !== workspaceId || drafting === workspaceId) return
+  const agent = view.agentId ? agents[view.agentId] : undefined
+  if (!agent || agent.workspaceId !== workspaceId || agent.archived || isSupervisedWorker(agent)) return
+  return agent
 }
 
-/** Spawns a read-only cross-model reviewer on the same workspace (sees uncommitted diffs). */
+export function currentReviewProvider(
+  agent: Agent,
+  providers: Provider[],
+  diagnostics: ReturnType<typeof usePages.getState>['diagnostics'],
+): Provider | undefined {
+  const provider = providers.find((item) => item.id === agent.provider)
+  if (!provider || !providerAvailable(provider) || !provider.capabilities?.enforcesReadOnly) return
+  const diagnostic = diagnostics[provider.id]
+  if (diagnostic && diagnostic !== 'loading' && diagnostic.login) {
+    return diagnostic.login.signedIn ? provider : undefined
+  }
+  return provider.signedIn || agent.status !== 'error' ? provider : undefined
+}
+
 export async function spawnReviewWorker(
   parent: Agent,
   provider: string,

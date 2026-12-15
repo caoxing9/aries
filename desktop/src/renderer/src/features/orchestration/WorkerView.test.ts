@@ -152,11 +152,21 @@ describe('WorkerView hook ordering regression', () => {
     })
     const active = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: true })
     expect(active.html).toContain('Independent check')
-    expect(active.html).toContain('Forward')
+    expect(active.html).toContain('Quote to main')
+    expect(active.html).not.toContain('Forward')
     expect(active.html).not.toContain('Publish to board')
     expect(active.html).toContain('different_family')
     // Must match missing & archived renders exactly — zero hooks after `if (!worker || worker.archived)`.
     expect(active.hooks).toEqual(missing.hooks)
     expect(active.hooks.filter((h) => h === 'useMemo')).toHaveLength(2)
+
+    useApp.setState({ agents: { p1: parent, w1: { ...activeWorker, status: 'running' } } })
+    const running = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: true })
+    expect(running.html).toContain('Stop')
+
+    useApp.setState({ agents: { p1: parent, w1: { ...activeWorker, status: 'error' } } })
+    const failed = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: true })
+    expect(failed.html).toContain('worker-retry-btn')
+    expect(failed.html).not.toContain('Retry with another model')
   })
 })

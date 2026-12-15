@@ -52,9 +52,10 @@ describe('slashRows', () => {
     expect(rows[0].argHint).toBe('<goal>')
   })
 
-  it('surfaces built-in orchestration slash commands in live conversations', () => {
-    const rows = slashRows([command('compact')], '', 'claude', true)
-    expect(rows.slice(0, 4).map((r) => r.label)).toEqual(['/handoff', '/delegate', '/review-with', '/btw'])
-    expect(slashRows([], 'del', 'codex', true).map((r) => r.label)).toEqual(['/delegate'])
+  it('suggests /btw without advertising manual delegation, even for provider-supplied commands', () => {
+    const commands = ['compact', 'handoff', 'delegate', 'review-with', 'btw', 'review'].map((name) => command(name))
+    expect(slashRows(commands, '', 'claude', true).map((row) => row.label)).toEqual(['/btw', '/compact', '/review'])
+    expect(slashRows(commands, 'del', 'codex', true)).toEqual([])
+    expect(slashRows(commands, 'review', 'codex', true).map((row) => row.label)).toEqual(['/review'])
   })
 })
