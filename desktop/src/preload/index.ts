@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
-import type { SettingsBridge, AriesBridge, UpdateState, WindowState } from '../shared/bridge'
+import type { AriesBridge, ComputerPermissions, SettingsBridge, UpdateState, WindowState } from '../shared/bridge'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 import type { IslandAsk } from '../shared/island'
 
@@ -139,6 +139,7 @@ const bridge: AriesBridge = {
     permissions: () => ipcRenderer.invoke('computer:permissions'),
     ask: (which) => ipcRenderer.invoke('computer:ask', which),
     skydive: () => ipcRenderer.invoke('computer:skydive'),
+    onChanged: (listener) => on<ComputerPermissions>('computer:permissionsChanged', listener),
   },
   usage: {
     local: () => ipcRenderer.invoke('usage:local'),

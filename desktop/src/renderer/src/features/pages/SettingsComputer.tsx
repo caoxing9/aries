@@ -46,7 +46,12 @@ export function ComputerSection() {
     // Grants given in System Settings show when the window is back in front.
     const again = (): void => checkGrants()
     window.addEventListener('focus', again)
-    return () => window.removeEventListener('focus', again)
+    // And as soon as one comes while System Settings is in front (the drag-to-allow bar).
+    const off = mine ? window.aries.computer?.onChanged?.(setGrants) : undefined
+    return () => {
+      window.removeEventListener('focus', again)
+      off?.()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // While the driver downloads, how it goes.
