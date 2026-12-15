@@ -55,6 +55,12 @@ mac:
     - target: dmg
     - target: zip
   artifactName: Aries-${version}-mac-${arch}.${ext}
+  # OpenSkydive, the voice capsule (`scripts/stage-openskydive.sh`): its own
+  # app inside Aries, Contents/Resources/OpenSkydive.app, signed with the
+  # rest. A Mac's only, added to the resources above.
+  extraResources:
+    - from: build/openskydive
+      to: .
   icon: ../assets/app-icon/AppIcon.icns
   category: public.app-category.developer-tools
   minimumSystemVersion: '14.0'

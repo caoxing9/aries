@@ -233,7 +233,7 @@ export interface AriesBridge {
     permissions(): Promise<ComputerPermissions>
     /** Asks for one (macOS's prompt, or its pane in System Settings); how they stand after. */
     ask(which: 'accessibility' | 'screenRecording'): Promise<ComputerPermissions>
-    /** Brings up or puts away OpenSkydive's voice capsule, or opens its page where it isn't installed; whether it was there. */
+    /** Brings up or puts away OpenSkydive's voice capsule (the copy inside Aries, else one installed on its own), or opens its page where there is none; whether it was there. */
     skydive?(): Promise<boolean>
     /** Called with the grants when one comes while Aries is behind System Settings; returns an unsubscribe. */
     onChanged?(listener: (grants: ComputerPermissions) => void): () => void

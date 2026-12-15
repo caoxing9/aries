@@ -3,6 +3,10 @@
 // Accessibility and Screen Recording grants. These are asked for and
 // checked here, as only the app can.
 
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
 import { showGrantDock } from './grantDock'
@@ -57,14 +61,33 @@ ipcMain.handle('computer:ask', async (_event, which: unknown) => {
   return permissions()
 })
 
-/** OpenSkydive (github.com/caoxing9/openskydive), the voice capsule that works the Mac's apps. */
+/** OpenSkydive (`openskydive/`), the voice capsule that works the Mac's apps. */
 const SKYDIVE_SITE = 'https://caoxing9.github.io/openskydive/'
 
+/**
+ * The OpenSkydive Aries carries, `Contents/Resources/OpenSkydive.app`
+ * (`scripts/stage-openskydive.sh`); null in a build without it, or run
+ * from source.
+ */
+function carriedSkydive(): string | null {
+  if (!app.isPackaged) return null
+  const path = join(process.resourcesPath, 'OpenSkydive.app')
+  return existsSync(path) ? path : null
+}
+
 // The sidebar's capsule button: brings up or puts away OpenSkydive's capsule
-// through its `openskydive://` link; where it isn't installed, its page.
-// Whether it was there to answer.
+// with its `openskydive://toggle` link, given to the copy inside Aries (so
+// it needs no install of its own), else to one installed on its own; where
+// there is none, its page. Whether it was there to answer.
 ipcMain.handle('computer:skydive', async () => {
   if (process.platform !== 'darwin') return false
+  const carried = carriedSkydive()
+  if (carried) {
+    const opened = await new Promise<boolean>((resolve) =>
+      execFile('/usr/bin/open', ['-a', carried, 'openskydive://toggle'], (error) => resolve(!error)),
+    )
+    if (opened) return true
+  }
   if (app.getApplicationNameForProtocol('openskydive://')) {
     await shell.openExternal('openskydive://toggle')
     return true
