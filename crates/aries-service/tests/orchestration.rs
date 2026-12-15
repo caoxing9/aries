@@ -7114,3 +7114,135 @@ async fn resume_clears_intermediate_ancestor_subtree_stopped_and_error_attention
     assert_eq!(mid_after["payload"]["agent"]["status"], "idle");
     assert_eq!(mid_after["payload"]["agent"]["requiresAttention"], false);
 }
+
+#[tokio::test]
+async fn manual_only_accounts_refuse_agent_tokens_but_serve_user_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+    install_mock_claude(dir.path(), &dir.path().join("claude.log"));
+    install_mock_codex(dir.path(), &dir.path().join("codex.log"));
+    let codex_cmd = dir.path().join("codex").display().to_string();
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string_pretty(&json!({
+            "providers": {
+                "work-claude": {
+                    "extends": "claude",
+                    "enabled": true,
+                    "command": [dir.path().join("claude").display().to_string()],
+                    "env": {"ANTHROPIC_API_KEY": "test-key"},
+                    "models": [{"id": "claude-work-v1", "label": "Claude Work", "isDefault": true}]
+                },
+                "codex": {
+                    "enabled": true,
+                    "command": [codex_cmd],
+                    "env": {"OPENAI_API_KEY": "test-key"},
+                    "models": [{"id": "codex-v1", "label": "Codex V1", "isDefault": true}]
+                },
+                "backup-codex": {
+                    "extends": "codex",
+                    "enabled": true,
+                    "allowAutoRoute": false,
+                    "command": [codex_cmd],
+                    "env": {"OPENAI_API_KEY": "test-key-2"},
+                    "models": [{"id": "backup-v1", "label": "Backup V1", "isDefault": true}]
+                },
+                "antigravity": {"enabled": false},
+                "grok": {"enabled": false}
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "work-claude", "modeId": "auto"},
+                "initialPrompt": "Initial analysis"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Agent token: preview and spawn both refuse every way of naming the manual-only account.
+    for to in ["backup-codex", "backup-codex:backup-v1", "backup-v1"] {
+        let preview = ask(
+            &mut sock,
+            json!({"type": "agent.orchestration.route.request", "token": token, "to": to}),
+        )
+        .await;
+        assert_eq!(preview["type"], "rpc_error", "preview {to}: {preview}");
+        assert!(preview["payload"]["error"].as_str().unwrap().contains("@backup-codex"));
+        let spawn = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "token": token,
+                "to": to,
+                "role": "reviewer",
+                "prompt": "Should be refused"
+            }),
+        )
+        .await;
+        assert_eq!(spawn["type"], "rpc_error", "spawn {to}: {spawn}");
+    }
+
+    // Agent token: a fallback list skips it and lands on the auto-routable account.
+    let fb = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "missing-provider",
+            "route": {"fallback": ["backup-codex", "codex"]},
+            "role": "reviewer",
+            "context": {"mode": "clean"},
+            "notifyParent": false,
+            "prompt": "Fallback check"
+        }),
+    )
+    .await;
+    assert_eq!(fb["type"], "agent.worker.spawn.response", "{fb}");
+    assert_eq!(fb["payload"]["agent"]["provider"], "codex");
+    wait_turn_done(&mut sock, fb["payload"]["workerId"].as_str().unwrap()).await;
+
+    // The user's own request (desktop/mobile RPC, no agent token) still reaches it.
+    let preview = ask(
+        &mut sock,
+        json!({"type": "agent.orchestration.route.request", "agentId": parent_id, "to": "backup-codex"}),
+    )
+    .await;
+    assert_eq!(preview["payload"]["provider"], "backup-codex", "{preview}");
+    let manual = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "backup-codex",
+            "role": "reviewer",
+            "notifyParent": false,
+            "prompt": "User picked this account"
+        }),
+    )
+    .await;
+    assert_eq!(manual["type"], "agent.worker.spawn.response", "{manual}");
+    assert_eq!(manual["payload"]["agent"]["provider"], "backup-codex");
+    wait_turn_done(&mut sock, manual["payload"]["workerId"].as_str().unwrap()).await;
+}

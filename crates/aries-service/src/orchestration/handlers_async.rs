@@ -580,6 +580,7 @@ pub(crate) async fn handle_async(
                         Some(parent_prov),
                         raw_to,
                         raw_route,
+                        from_token.is_some(),
                         crate::account::cached_quota,
                     )?;
                 let explicit_model = if used_fallback {

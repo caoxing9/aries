@@ -291,6 +291,9 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
 
         "agent.orchestration.route.request" => (|| {
             let host = shared.borrow();
+            let agent_initiated = request["token"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty());
             let caller_provider: Option<String> = if let Some(tok) = request["token"]
                 .as_str()
                 .map(str::trim)
@@ -347,6 +350,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                         caller_provider.as_deref(),
                         raw_to,
                         raw_route,
+                        agent_initiated,
                         crate::account::cached_quota,
                     )?;
                 RouteResolution {

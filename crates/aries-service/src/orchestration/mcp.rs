@@ -5,11 +5,11 @@ use super::*;
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider collab (native for same-provider).",
+        "description": "Cross-provider only; else native tools",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "diff", "artifacts", "apply", "cleanup", "cancel", "board"]},
+                "action": {"type": "string", "enum": ["targets", "route", "delegate", "status", "send", "read", "diff", "artifacts", "apply", "cleanup", "cancel", "board"]},
                 "to": {"type": "string"},
                 "route": {"type": "object"},
                 "prompt": {"type": "string"},
@@ -17,6 +17,8 @@ pub(crate) fn mcp_tool_schema() -> Value {
                 "workerId": {"type": "string"},
                 "role": {"type": "string", "enum": ["worker", "reviewer"]},
                 "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
+                "context": {"type": "string"},
+                "notifyParent": {"type": "boolean"},
                 "group": {"type": "string"},
                 "label": {"type": "string"},
                 "full": {"type": "boolean"},
@@ -30,6 +32,200 @@ pub(crate) fn mcp_tool_schema() -> Value {
             "required": ["action"]
         }
     })
+}
+
+/// Maps one `aries_orch` `tools/call` argument object onto the Aries service
+/// request it stands for (pure, so the forwarding is testable).
+pub(crate) fn mcp_call_request(token: &str, args: &Value) -> Result<Value, String> {
+    let action = args["action"].as_str().unwrap_or_default();
+    match action {
+        "targets" => Ok(json!({
+            "type": "agent.orchestration.targets.request",
+            "token": token,
+        })),
+        "route" => Ok(json!({
+            "type": "agent.orchestration.route.request",
+            "token": token,
+            "to": args["to"],
+            "route": args["route"],
+        })),
+        "delegate" | "spawn" => Ok(json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": args["to"],
+            "route": args["route"],
+            "context": mcp_delegate_context(args),
+            "prompt": args["prompt"],
+            "role": args["role"],
+            "isolation": args["isolation"],
+            "wakeGroupId": args["group"],
+            "label": args["label"],
+            "thinkingOptionId": args["effort"],
+            "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
+        })),
+        "status" => Ok(json!({
+            "type": "agent.worker.list.request",
+            "token": token,
+            "workerIds": args["workerId"].as_str().map(|id| json!([id])).unwrap_or(Value::Null),
+        })),
+        "send" => Ok(json!({
+            "type": "agent.worker.send.request",
+            "token": token,
+            "workerId": args["workerId"],
+            "text": if args["prompt"].is_string() { args["prompt"].clone() } else { args["text"].clone() },
+        })),
+        "read" => Ok(json!({
+            "type": "agent.worker.read.request",
+            "token": token,
+            "workerId": args["workerId"],
+            "full": args["full"],
+        })),
+        "diff" => Ok(json!({
+            "type": "agent.worker.diff.request",
+            "token": token,
+            "workerId": args["workerId"],
+        })),
+        "artifacts" => Ok(json!({
+            "type": "agent.worker.artifacts.request",
+            "token": token,
+            "workerId": args["workerId"],
+            "path": args["path"],
+        })),
+        "apply" => {
+            let paths = if args["paths"].is_array() {
+                args["paths"].clone()
+            } else if let Some(p) = args["path"].as_str().filter(|s| !s.is_empty()) {
+                json!([p])
+            } else {
+                Value::Null
+            };
+            Ok(json!({
+                "type": "agent.worker.apply.request",
+                "token": token,
+                "workerId": args["workerId"],
+                "removeWorktree": args["removeWorktree"].as_bool().unwrap_or(true),
+                "overwrite": args["overwrite"].as_bool().unwrap_or(false),
+                "paths": paths,
+            }))
+        }
+        "cleanup" => Ok(json!({
+            "type": "agent.worker.cleanup.request",
+            "token": token,
+            "workerId": args["workerId"],
+            "force": args["force"].as_bool().unwrap_or(false),
+        })),
+        "cancel" => Ok(json!({
+            "type": "agent.worker.cancel.request",
+            "token": token,
+            "workerId": args["workerId"],
+        })),
+        "board" => {
+            let op = args["op"].as_str().unwrap_or("list");
+            match op {
+                "list" => Ok(json!({
+                    "type": "agent.board.list.request",
+                    "token": token,
+                })),
+                "read" => Ok(json!({
+                    "type": "agent.board.read.request",
+                    "token": token,
+                    "itemId": args["itemId"],
+                })),
+                "publish" => Ok(json!({
+                    "type": "agent.board.publish.request",
+                    "token": token,
+                    "title": args["title"],
+                    "kind": args["kind"],
+                    "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+                    "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+                    "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
+                })),
+                "update" => Ok(json!({
+                    "type": "agent.board.update.request",
+                    "token": token,
+                    "itemId": args["itemId"],
+                    "title": args["title"],
+                    "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+                    "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+                })),
+                "delete" => {
+                    let wildcard = args["itemId"].as_str() == Some("*");
+                    let clear_all = args["clearAll"] == true || wildcard;
+                    Ok(json!({
+                        "type": "agent.board.delete.request",
+                        "token": token,
+                        "itemId": if wildcard { Value::Null } else { args["itemId"].clone() },
+                        "clearAll": clear_all,
+                    }))
+                }
+                other => Err(format!("Unsupported board op: {other}")),
+            }
+        }
+        "board_list" => Ok(json!({
+            "type": "agent.board.list.request",
+            "token": token,
+        })),
+        "board_read" => Ok(json!({
+            "type": "agent.board.read.request",
+            "token": token,
+            "itemId": args["itemId"],
+        })),
+        "board_publish" => Ok(json!({
+            "type": "agent.board.publish.request",
+            "token": token,
+            "title": args["title"],
+            "kind": args["kind"],
+            "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+            "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+            "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
+        })),
+        "board_update" => Ok(json!({
+            "type": "agent.board.update.request",
+            "token": token,
+            "itemId": args["itemId"],
+            "title": args["title"],
+            "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+            "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+        })),
+        "board_delete" => {
+            let wildcard = args["itemId"].as_str() == Some("*");
+            let clear_all = args["clearAll"] == true || wildcard;
+            Ok(json!({
+                "type": "agent.board.delete.request",
+                "token": token,
+                "itemId": if wildcard { Value::Null } else { args["itemId"].clone() },
+                "clearAll": clear_all,
+            }))
+        }
+        _ => Err(format!("Unsupported action: {action}")),
+    }
+}
+
+/// Spawn `context` for an MCP `delegate`: `context` names the mode and `path`
+/// attaches one file (`board:<itemId>` for a board item), like `aries delegate
+/// --context/--attach`. A full context object passes through unchanged.
+fn mcp_delegate_context(args: &Value) -> Value {
+    let raw = &args["context"];
+    if !raw.is_null() && !raw.is_string() {
+        return raw.clone();
+    }
+    let mode = raw.as_str().map(str::trim).filter(|s| !s.is_empty());
+    let attachment = args["path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|p| match p.strip_prefix("board:") {
+            Some(item) => json!({"kind": "board", "itemId": item.trim()}),
+            None => json!({"kind": "file", "path": p}),
+        });
+    if mode.is_none() && attachment.is_none() {
+        return Value::Null;
+    }
+    let mut context = json!({"mode": mode.unwrap_or("attach")});
+    if let Some(att) = attachment {
+        context["attachments"] = json!([att]);
+    }
+    context
 }
 
 /// Ultra-compact stdio MCP server (`aries mcp-orch`) exposing ONE single tool
@@ -79,169 +275,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                 "result": {"tools": [schema]}
             }),
             "tools/call" => {
-                let args = &msg["params"]["arguments"];
-                let action = args["action"].as_str().unwrap_or_default();
-                let rpc = match action {
-                    "targets" => Ok(json!({
-                        "type": "agent.orchestration.targets.request",
-                        "token": token,
-                    })),
-                    "route" => Ok(json!({
-                        "type": "agent.orchestration.route.request",
-                        "token": token,
-                        "to": args["to"],
-                        "route": args["route"],
-                    })),
-                    "delegate" | "spawn" => Ok(json!({
-                        "type": "agent.worker.spawn.request",
-                        "token": token,
-                        "to": args["to"],
-                        "route": args["route"],
-                        "context": args["context"],
-                        "prompt": args["prompt"],
-                        "role": args["role"],
-                        "isolation": args["isolation"],
-                        "wakeGroupId": args["group"],
-                        "label": args["label"],
-                        "thinkingOptionId": args["effort"],
-                        "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
-                    })),
-                    "status" => Ok(json!({
-                        "type": "agent.worker.list.request",
-                        "token": token,
-                        "workerIds": args["workerId"].as_str().map(|id| json!([id])).unwrap_or(Value::Null),
-                    })),
-                    "send" => Ok(json!({
-                        "type": "agent.worker.send.request",
-                        "token": token,
-                        "workerId": args["workerId"],
-                        "text": if args["prompt"].is_string() { args["prompt"].clone() } else { args["text"].clone() },
-                    })),
-                    "read" => Ok(json!({
-                        "type": "agent.worker.read.request",
-                        "token": token,
-                        "workerId": args["workerId"],
-                        "full": args["full"],
-                    })),
-                    "diff" => Ok(json!({
-                        "type": "agent.worker.diff.request",
-                        "token": token,
-                        "workerId": args["workerId"],
-                    })),
-                    "artifacts" => Ok(json!({
-                        "type": "agent.worker.artifacts.request",
-                        "token": token,
-                        "workerId": args["workerId"],
-                        "path": args["path"],
-                    })),
-                    "apply" => {
-                        let paths = if args["paths"].is_array() {
-                            args["paths"].clone()
-                        } else if let Some(p) = args["path"].as_str().filter(|s| !s.is_empty()) {
-                            json!([p])
-                        } else {
-                            Value::Null
-                        };
-                        Ok(json!({
-                            "type": "agent.worker.apply.request",
-                            "token": token,
-                            "workerId": args["workerId"],
-                            "removeWorktree": args["removeWorktree"].as_bool().unwrap_or(true),
-                            "overwrite": args["overwrite"].as_bool().unwrap_or(false),
-                            "paths": paths,
-                        }))
-                    }
-                    "cleanup" => Ok(json!({
-                        "type": "agent.worker.cleanup.request",
-                        "token": token,
-                        "workerId": args["workerId"],
-                        "force": args["force"].as_bool().unwrap_or(false),
-                    })),
-                    "cancel" => Ok(json!({
-                        "type": "agent.worker.cancel.request",
-                        "token": token,
-                        "workerId": args["workerId"],
-                    })),
-                    "board" => {
-                        let op = args["op"].as_str().unwrap_or("list");
-                        match op {
-                            "list" => Ok(json!({
-                                "type": "agent.board.list.request",
-                                "token": token,
-                            })),
-                            "read" => Ok(json!({
-                                "type": "agent.board.read.request",
-                                "token": token,
-                                "itemId": args["itemId"],
-                            })),
-                            "publish" => Ok(json!({
-                                "type": "agent.board.publish.request",
-                                "token": token,
-                                "title": args["title"],
-                                "kind": args["kind"],
-                                "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
-                                "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
-                                "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
-                            })),
-                            "update" => Ok(json!({
-                                "type": "agent.board.update.request",
-                                "token": token,
-                                "itemId": args["itemId"],
-                                "title": args["title"],
-                                "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
-                                "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
-                            })),
-                            "delete" => {
-                                let wildcard = args["itemId"].as_str() == Some("*");
-                                let clear_all = args["clearAll"] == true || wildcard;
-                                Ok(json!({
-                                    "type": "agent.board.delete.request",
-                                    "token": token,
-                                    "itemId": if wildcard { Value::Null } else { args["itemId"].clone() },
-                                    "clearAll": clear_all,
-                                }))
-                            }
-                            other => Err(format!("Unsupported board op: {other}")),
-                        }
-                    }
-                    "board_list" => Ok(json!({
-                        "type": "agent.board.list.request",
-                        "token": token,
-                    })),
-                    "board_read" => Ok(json!({
-                        "type": "agent.board.read.request",
-                        "token": token,
-                        "itemId": args["itemId"],
-                    })),
-                    "board_publish" => Ok(json!({
-                        "type": "agent.board.publish.request",
-                        "token": token,
-                        "title": args["title"],
-                        "kind": args["kind"],
-                        "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
-                        "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
-                        "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
-                    })),
-                    "board_update" => Ok(json!({
-                        "type": "agent.board.update.request",
-                        "token": token,
-                        "itemId": args["itemId"],
-                        "title": args["title"],
-                        "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
-                        "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
-                    })),
-                    "board_delete" => {
-                        let wildcard = args["itemId"].as_str() == Some("*");
-                        let clear_all = args["clearAll"] == true || wildcard;
-                        Ok(json!({
-                            "type": "agent.board.delete.request",
-                            "token": token,
-                            "itemId": if wildcard { Value::Null } else { args["itemId"].clone() },
-                            "clearAll": clear_all,
-                        }))
-                    }
-                    _ => Err(format!("Unsupported action: {action}")),
-                };
+                let rpc = mcp_call_request(&token, &msg["params"]["arguments"]);
                 match rpc {
                     Ok(req) => match crate::request_service(home, req).await {
                         Ok(answer) => json!({

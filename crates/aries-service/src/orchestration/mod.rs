@@ -53,45 +53,42 @@ const MAX_CONTEXT_TOTAL_CHARS: usize = 36_000;
 
 const SKILL_CONTENT: &str = r#"---
 name: aries-orchestration
-description: Cross-provider multi-model collaboration via Aries (`aries_orch` MCP tool or local `aries` CLI). Prefer your provider's own native subagent, swarm, or workflow tools for same-provider parallel work; use Aries ONLY when collaborating across different providers, models, or accounts.
+description: Cross-provider collaboration via Aries (`aries_orch` MCP tool or local `aries` CLI). Use only when the user asks for another provider, model, or account, or when an independent cross-provider review or clearly separable parallel track is worth it; same-provider parallel work uses your provider's native subagent, swarm, or workflow tools.
 ---
 
-Prefer this provider's own native subagent, swarm, or workflow tools for intra-provider parallel work. Use Aries orchestration when a task benefits from collaborating with another provider, model, or account (second opinions, independent cross-checks, complementary capabilities, or cross-provider parallel tracks).
+When to delegate:
+- The user asks for another collaborator (`@codex`, "ask Gemini to review", "use gpt-x at high"): do it with the provider, model, effort, and role/isolation they asked for. If the user says not to delegate, don't.
+- Ordinary chat, merely mentioning or discussing a model, and small or simple changes: handle them yourself.
+- Delegate on your own only when the gain is clear: an independent review or cross-check, or well-separated work that can run in parallel. One focused delegation beats many.
+- Same-provider parallel work: use your provider's native tools, not Aries.
 
-Use the `aries_orch` MCP tool when available, or fall back to the local `aries` CLI (`ARIES_AGENT_TOKEN` is already set in your environment):
+How to delegate well:
+- Write a self-contained prompt and share no more than the task needs. What a worker is given besides your prompt:
+  - `worker` with no `context`: nothing.
+  - `reviewer` with no `context`: also your current uncommitted diff. Right for reviewing your code changes; for a read-only independent opinion or consultation, pass `context: "clean"` so your changes are not shared.
+  - `context`: `clean` (prompt only), `brief` (summary of this conversation), `diff` (current changes), `attach` (with `path`). The worker can still read the workspace it runs in.
+- Respect intent: review or read-only requests use `role: "reviewer"` (read-only); writers default to an isolated worktree. Never widen permissions beyond what the user allowed.
+- Accounts marked `allowAutoRoute: false` in `targets` are reserved for the user: you cannot pick them (by id, label, `provider:model`, model name, or fallback). If the user asks for one, do not hand the task to another provider or account instead; tell them to start their message with `@<account>` to address it directly.
+- You own the outcome: check worker results, summarize them, and apply changes only within what the user authorized. Don't re-delegate the same task, delegate back up, or poll — finish your turn; results of notifying workers arrive automatically.
 
-- Discover ready providers, models, capabilities, and cached quota dynamically:
-  MCP: `aries_orch` with `{"action": "targets"}`
+`aries_orch` MCP tool (or the `aries` CLI; `ARIES_AGENT_TOKEN` is already set):
+
+- Targets: `{"action": "targets"}` — providers, models (`efforts`), capabilities, quota, `allowAutoRoute`.
   CLI: `aries delegate --list [--json]`
-- Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles). Specify an explicit target (`provider` or `provider:model`) OR declarative routing (`route:different_provider`, `route:different_family`, `route:prefer_quota`, or a `route` object with `strategy`, `preferQuota`, `requireCapabilities`, `excludeProviders`, and opt-in `fallback`):
-  MCP: `aries_orch` with `{"action": "delegate", "to": "<target|route:different_family+prefer_quota>", "route": {"strategy": "different_family", "preferQuota": true}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "group": "<id>", "label": "<name>", "effort": "<level>"}`
-  CLI:
-  `aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE] [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
+- Preview a target without starting anything: `{"action": "route", "to": "...", "route": {...}}` (same fields as delegate; same answer delegate would get).
+- Delegate (async): `{"action": "delegate", "to": "<provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
+  `notifyParent` defaults to `true` (results come back to you). With `false` nothing is delivered back: use it only for work whose result you will not report, and don't promise the user its result. Fallbacks are opt-in and never reach manual-only accounts.
+  CLI: `aries delegate (--to <target> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
   `<focused instructions>`
   `EOF`
   `effort` / `--effort` sets the worker's reasoning strength: one of the ids the target model's `efforts` lists in `targets`, passed as listed; left out, the worker runs at the model's default. Each id is its own level, lowest to highest typically `low`, `medium`, `high`, `xhigh` (extra high), `max`, `ultra`: never swap one for another (`high` is not `xhigh`, `xhigh` is not `max`), and when the user names a level ("high", "高"), pass that one.
-- Inspect, follow up, read diffs/artifacts, apply/cleanup worktrees, or stop workers:
-  MCP: `aries_orch` with `action: "status" | "send" | "read" | "diff" | "artifacts" | "apply" | "cleanup" | "cancel"`
-  CLI:
-  `aries worker status [id...]`
-  `aries worker send <id> <<'EOF' ... EOF`
-  `aries worker read <id> [--tail 20] [--full]`
-  `aries worker diff <id> [--json]`
-  `aries worker artifacts <id> [--path <rel>] [--json]`
-  `aries worker apply <id> [--keep-worktree] [--path <rel>...] [--overwrite] [--json]`
-  `aries worker cleanup <id> [--force] [--json]`
-  `aries worker cancel <id>`
-  Prefer `aries_orch` `action: "apply"` (or `aries worker apply <id>`) over manual `git diff | git apply` so Aries tracks applied state and removes temporary worktrees cleanly.
-- Share, update, or remove durable notes, reports, verdicts, or files on the conversation's Shared Notes board (zero truncation):
-  MCP: `aries_orch` with `{"action": "board", "op": "list"|"read"|"publish"|"update"|"delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
-  CLI:
-  `aries board list [--json]`
-  `aries board read <itemId> [--json]`
-  `aries board publish --title "<title>" [--kind note|file|diff|verdict] [--summary "..."] [--file <path>] [content...]`
-  `aries board update <itemId> [--title "<title>"] [--summary "..."] [content...]`
-  `aries board delete <itemId> | --all`
+- Workers: `action: "status" | "send" | "read" | "diff" | "artifacts" | "apply" | "cleanup" | "cancel"` with `workerId`.
+  CLI: `aries worker status [id...]`, `aries worker send <id> <<'EOF' ... EOF`, `aries worker read <id> [--tail 20] [--full]`, `aries worker diff <id> [--json]`, `aries worker artifacts <id> [--path <rel>] [--json]`, `aries worker apply <id> [--keep-worktree] [--path <rel>...] [--overwrite] [--json]`, `aries worker cleanup <id> [--force] [--json]`, `aries worker cancel <id>`
+  Use `apply` rather than `git diff | git apply` so Aries tracks applied state and removes worktrees.
+- Shared Notes board: `{"action": "board", "op": "list|read|publish|update|delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
+  CLI: `aries board list|read <itemId>|publish --title "<t>" [--kind K] [--summary S] [--file P] [content...]|update <itemId> [...]|delete <itemId>|--all`
 
-Defaults: `reviewer` runs `shared-readonly` (inspects the workspace safely without modifying files); `worker` defaults to `isolated` — an isolated git `worktree` inside git repositories (starting from a dirty-tree snapshot when uncommitted changes exist), or an isolated per-worker output directory (`isolated-dir`) in non-git folders so multiple workers can write concurrently without conflict. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
+Defaults: `reviewer` runs `shared-readonly`; `worker` runs in an isolated git `worktree` (from a dirty-tree snapshot when needed), or an isolated output dir (`isolated-dir`) outside git.
 "#;
 
 const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
@@ -501,7 +498,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries cross-provider orchestration (`{}`): Prefer this provider's native subagent/swarm/workflow tools for same-provider parallel work. When the user mentions or asks for another provider/model (e.g. `@codex`, natural language), OR when a task benefits from collaborating with another provider, model, or account (second opinion, cross-check, or cross-provider parallel work), read that file and delegate directly via the `aries_orch` MCP tool (or `aries delegate` / `aries worker` CLI). Discover targets dynamically via `targets` / `aries delegate --list`.{}",
+        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tool (or `aries delegate` / `aries worker`). Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
         skill_path.display(),
         targets
     ))
