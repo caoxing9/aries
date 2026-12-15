@@ -8,12 +8,12 @@
     {
       "name": "approve",
       "type": "switch",
-      "label": "没有 🔴 阻塞和 🟠 重要问题时直接 approve",
-      "hint": "关闭时只评论，评级写在总评里",
+      "label": "没有问题、CI 通过且风险低时直接 approve",
+      "hint": "风险中、高的 PR 只评论，并在飞书提醒你本人看过再 approve；关闭时一律只评论，评级写在总评里",
       "value": false,
       "var": "rule",
       "prompt": {
-        "yes": "没有 🔴 阻塞、🟠 重要、❓ 疑问，并且 CI 没有失败或未完成时，review 的 event 用 APPROVE；否则用 COMMENT。不要用 REQUEST_CHANGES。",
+        "yes": "同时满足这三条时，review 的 event 用 APPROVE：没有 🔴 阻塞、🟠 重要、❓ 疑问；CI 全部通过（没有失败也没有未完成）；风险为低。风险为中或高、其他两条都满足时，event 用 COMMENT，总评最后写一句「AI 没发现需要改的问题；风险为中/高，等我本人看过再 approve」，再运行 `aries use feishu send --me --text \"<一句话：哪个 PR、为什么需要我看、建议重点看哪里>，第二行放 PR 链接\"` 在飞书提醒我（失败就写进最后的总结），给作者的 aries reply 写成「没发现问题，等我本人看过再 approve」。其余情况一律用 COMMENT。不要用 REQUEST_CHANGES。",
         "no": "review 的 event 一律用 COMMENT，不要 approve，也不要 request changes。"
       }
     },
