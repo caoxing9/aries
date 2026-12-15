@@ -3,7 +3,7 @@
 // Accessibility and Screen Recording grants. These are asked for and
 // checked here, as only the app can.
 
-import { desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
+import { app, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
 const PANE = 'x-apple.systempreferences:com.apple.preference.security'
 
@@ -37,4 +37,20 @@ ipcMain.handle('computer:ask', async (_event, which: unknown) => {
       await shell.openExternal(`${PANE}?Privacy_ScreenCapture`)
   }
   return permissions()
+})
+
+/** OpenSkydive (github.com/caoxing9/openskydive), the voice capsule that works the Mac's apps. */
+const SKYDIVE_SITE = 'https://caoxing9.github.io/openskydive/'
+
+// The sidebar's capsule button: brings up or puts away OpenSkydive's capsule
+// through its `openskydive://` link; where it isn't installed, its page.
+// Whether it was there to answer.
+ipcMain.handle('computer:skydive', async () => {
+  if (process.platform !== 'darwin') return false
+  if (app.getApplicationNameForProtocol('openskydive://')) {
+    await shell.openExternal('openskydive://toggle')
+    return true
+  }
+  await shell.openExternal(SKYDIVE_SITE)
+  return false
 })

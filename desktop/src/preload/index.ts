@@ -138,6 +138,7 @@ const bridge: AriesBridge = {
   computer: {
     permissions: () => ipcRenderer.invoke('computer:permissions'),
     ask: (which) => ipcRenderer.invoke('computer:ask', which),
+    skydive: () => ipcRenderer.invoke('computer:skydive'),
   },
   usage: {
     local: () => ipcRenderer.invoke('usage:local'),
