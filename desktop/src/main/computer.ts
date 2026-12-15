@@ -3,7 +3,10 @@
 // Accessibility and Screen Recording grants. These are asked for and
 // checked here, as only the app can.
 
-import { app, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
+
+import { showGrantDock } from './grantDock'
+import { t } from './i18n'
 
 const PANE = 'x-apple.systempreferences:com.apple.preference.security'
 
@@ -25,16 +28,31 @@ function permissions(): ComputerPermissions {
 
 ipcMain.handle('computer:permissions', () => permissions())
 
+/** Tells the pages a grant came, so Settings shows it without waiting to be in front again. */
+function changed(): void {
+  for (const window of BrowserWindow.getAllWindows())
+    if (!window.isDestroyed()) window.webContents.send('computer:permissionsChanged', permissions())
+}
+
 ipcMain.handle('computer:ask', async (_event, which: unknown) => {
   if (process.platform !== 'darwin') return permissions()
   if (which === 'accessibility') {
-    // Shows macOS's own prompt the first time, which opens the pane.
-    if (!systemPreferences.isTrustedAccessibilityClient(true)) await shell.openExternal(`${PANE}?Privacy_Accessibility`)
+    // Not macOS's own prompt: the pane, with Aries to drag into its list.
+    if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+      await shell.openExternal(`${PANE}?Privacy_Accessibility`)
+      void showGrantDock(t('Accessibility'), () => systemPreferences.isTrustedAccessibilityClient(false), changed)
+    }
   } else if (which === 'screenRecording') {
     // Asking for the screen's sources is what puts Aries in the list.
     await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => [])
-    if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
+    if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
       await shell.openExternal(`${PANE}?Privacy_ScreenCapture`)
+      void showGrantDock(
+        t('Screen Recording'),
+        () => systemPreferences.getMediaAccessStatus('screen') === 'granted',
+        changed,
+      )
+    }
   }
   return permissions()
 })
