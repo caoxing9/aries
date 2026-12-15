@@ -266,7 +266,9 @@ jobs:
         run: |
           V=$(scripts/version.sh)
           LAST=""
-          for T in $(gh release list --limit 50 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
+          # The last release with the old id (v0.2.186) only falls further
+          # back with each release: look far enough that it is always found.
+          for T in $(gh release list --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
             [ "$T" = "v$V" ] && continue
             NAMES=$(gh release view "$T" --json assets -q '.assets[].name')
             echo "$NAMES" | grep -qx aries-mac.yml && continue
