@@ -211,6 +211,8 @@ final class HUD: NSObject, NSTextFieldDelegate {
     }
 
     private var thinkingShown = false
+    /// Ends thinking when what was heard brings nothing (see `add`).
+    private var unheard: DispatchWorkItem?
     /// Whether the model has said anything since the last turn ended.
     private var spokeThisTurn = false
     private var statusPanel: NSPanel?
@@ -471,6 +473,15 @@ final class HUD: NSObject, NSTextFieldDelegate {
             // What you said isn't echoed back: captions are the model talking to you.
             if lastWho != "you" { think(true) }
             lastWho = "you"
+            // The model keeps quiet to what wasn't for it, and then ends no
+            // turn: thinking that brings no reply and no step goes away.
+            unheard?.cancel()
+            let check = DispatchWorkItem { [weak self] in
+                guard let self, self.lastWho == "you", !self.busy else { return }
+                self.think(false)
+            }
+            unheard = check
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: check)
         case "tool":
             lastWho = "tool"
             working(true)
