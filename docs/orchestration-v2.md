@@ -13,10 +13,13 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 ### 1.1 Ownership (`lineage.managedBy`)
 Every supervised worker records who owns its output:
 - `managedBy: "agent"` — spawned programmatically via `aries_orch` MCP or `aries delegate` with an `ARIES_AGENT_TOKEN`. Its isolated worktree is scaffolding owned by the lead agent. It does **not** surface human "Apply" badges or global "Ready to apply" attention alerts while the lead agent manages it (unless explicitly handed off or stranded after an error/stop with unmerged changes).
-- `managedBy: "user"` — spawned explicitly by the human from Desktop/Mobile UI (`Delegate`, `Review with…`, `Compare`, `Side chat`). Its worktree/artifact deliverables surface directly to the user for diff review and one-click Apply.
+- `managedBy: "user"` — manual actions such as `/delegate`, `/review-with`, **Review changes**, and `/btw` stay user-owned. Any worktree or artifact deliverables surface directly to the user for review and Apply.
+- In an existing chat a leading `@provider[:model]` uses `agent.worker.mention.request` (human request, **no agent token**). It pins the named account without switching the lead or falling back to another account. The service marks `lineage.userMention`, enforces read-only for review and requires a compatible isolated mode within the lead’s permission ceiling for edits. It returns the task and result to the lead as an automated delivery, not a new human instruction.
+- For edits, only a lead with orchestration enabled, usable credentials, permission and a working notification path can own verification and integration (`managedBy: "agent"`). Otherwise the user owns the result. No automatic Apply. Unconsumed changes are available to the user when the lead finishes, stops, fails, trips its circuit breaker or is no longer available.
+- An older service rejecting the mention RPC leaves the draft and attachments intact for retry after an update. A queued mention must be sent directly or after the current turn. In a new chat the first mention selects the model. Start the chat before naming multiple models with attachments or on mobile.
 
 ### 1.2 Agent-Side Closure (`apply` & `cleanup`)
-Lead agents get first-class closure actions via both `aries_orch` MCP (schema strictly < 800 bytes) and `aries worker` CLI:
+Lead agents get closure actions via both `aries_orch` MCP and `aries worker` CLI. The MCP schema budget of **< 850 bytes** is a repository constraint, not a provider limit. Use `route` to preview a route. Delegation accepts a `context` string (`clean`, `brief`, `diff`), `path` (a file or `board:<id>`) and `notifyParent`. Manual-only accounts require explicit user selection and are excluded from automatic routing and fallbacks.
 - `aries_orch` `action: "apply"` / `aries worker apply <id> [--remove-worktree] [--path <rel>...] [--overwrite] [--json]`
 - `aries_orch` `action: "cleanup"` / `aries worker cleanup <id> [--force] [--json]`
 - Token authorization verifies the caller is in the same orchestration tree and is not an ancestor-violating child (children cannot apply/cleanup ancestors or unrelated workers).
@@ -53,7 +56,7 @@ UI never trusts a static `appliedAt` flag alone.
 - `isWorkerActionableForApply(worker)`: `true` only when:
   - `!isRunning(worker)`
   - `!worker.lineage?.appliedAt && !worker.lineage?.settledAt && !worker.lineage?.worktreeRemoved`
-  - `worker.lineage?.managedBy !== 'agent'` (or parent is stopped/errored with stranded unmerged diff)
+  - `worker.lineage?.managedBy !== 'agent'` (or the parent stopped/errored, or a user mention has unconsumed output as in §1.1)
   - has non-empty diff (worktree) or artifacts (isolated-dir)
 - `groupWorkersByPhase(workers)`: groups workers into chronological phases/waves by `wakeGroupId` (with ungrouped workers clustered cleanly into coherent waves), returning phase label, active/done/interrupted/failed counts, and duration.
 - `formatModelDisplay`: strips internal routing prefixes (e.g. `teable-ai-gateway/`).

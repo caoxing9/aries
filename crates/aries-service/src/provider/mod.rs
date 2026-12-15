@@ -1428,7 +1428,7 @@ async fn line(process: &mut Option<Process>) -> Option<String> {
 }
 
 /// An image a client attached: its type and its bytes in base64.
-fn image(image: &Value) -> io::Result<(&str, &str, &str)> {
+pub(crate) fn image(image: &Value) -> io::Result<(&str, &str, &str)> {
     let data = image["data"]
         .as_str()
         .ok_or_else(|| io::Error::other("Missing image data"))?;

@@ -608,6 +608,7 @@ export interface AgentLineage {
   isolation?: string
   /** Who owns consuming this worker's deliverables: `'agent'` (orchestrated scaffolding) | `'user'` (explicit UI launch). */
   managedBy?: string
+  userMention?: boolean
   depth?: number
   label?: string
   wakeGroupId?: string
@@ -737,6 +738,7 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     visibility: str(l, 'visibility'),
     isolation: str(l, 'isolation'),
     managedBy: str(l, 'managedBy'),
+    userMention: bool(l, 'userMention'),
     depth: num(l, 'depth'),
     label: str(l, 'label'),
     wakeGroupId: str(l, 'wakeGroupId'),
@@ -883,7 +885,7 @@ export function hasWorkerWorktreeDiff(a: Agent): boolean {
  * affordance or "Ready to apply" attention indicator:
  * - Never while running, archived, or already settled (`appliedAt` / `settledAt` / `worktreeRemoved`).
  * - Agent-managed worktrees (`managedBy === 'agent'`) belong to the orchestrating lead agent and
- *   only escalate to human Apply if the parent conversation stopped/errored with stranded changes.
+ *   escalate if the parent stops/errors or finishes a user mention with unconsumed changes.
  */
 export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
   if (a.archived || isRunning(a) || isWorkerSettled(a)) return false
@@ -895,7 +897,14 @@ export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
   if (!hasOutput) return false
   if (l.managedBy === 'agent') {
     const parentStranded = !!parent?.collaborationStopped || parent?.status === 'error'
-    return parentStranded
+    if (!l.userMention || parentStranded) return parentStranded
+    return (
+      !parent ||
+      parent.archived ||
+      !l.notifyParent ||
+      (parent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES ||
+      (!isRunning(parent) && !parent.pendingInboxCount && !parent.waitingOnWorkers)
+    )
   }
   return true
 }
@@ -907,6 +916,8 @@ export function hasCleanableWorkerWorktree(a: Agent): boolean {
   const hasDir = !!(l.worktreeDir || l.runDir)
   return hasDir && !!(l.appliedAt || l.settledAt)
 }
+
+export const MAX_CONSECUTIVE_WORKER_FAILURES = 3
 
 export interface WorkerPhaseGroup {
   id: string

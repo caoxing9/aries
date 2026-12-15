@@ -17,7 +17,7 @@ import type { SendBehavior } from '@/store/settings'
 import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
 import { draftChangeSpec, isEmpty, MODEL, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
-import { bindView, configure, conversationLabel, modelMentionLabel, session, setHandlers } from '../composer/editor'
+import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
 import { DictationStatus } from '../composer/DictationStatus'
@@ -121,7 +121,7 @@ export function Composer({
     const view = viewRef.current
     if (!view) return null
     syncFromDoc(key)
-    return outgoing(view.state, conversationLabel, modelMentionLabel)
+    return outgoing(view.state, conversationLabel)
   }
 
   // What the editor's keys call, read fresh each time.
@@ -325,7 +325,10 @@ export function Composer({
             <SendAs
               onSend={(b) => {
                 const o = message()
-                if (o && onSubmitAs(o, b)) clear()
+                if (!o || busy) return
+                void Promise.resolve(onSubmitAs(o, b)).then((went) => {
+                  if (went) clear()
+                })
               }}
             />
           )}

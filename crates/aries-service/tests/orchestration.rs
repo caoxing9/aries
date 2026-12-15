@@ -373,6 +373,124 @@ async fn in_place_handoff_switches_provider_with_segment_and_clean_timeline() {
 }
 
 #[tokio::test]
+async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lead() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let home = service.0.path();
+    let claude_log = home.join("claude.log");
+    let codex_log = home.join("codex.log");
+    install_mock_claude(home, &claude_log);
+    install_mock_codex(home, &codex_log);
+    fs::create_dir_all(home.join("uploads")).unwrap();
+    let upload = home.join("uploads").join("report.txt");
+    fs::write(&upload, "findings").unwrap();
+    let config = json!({
+        "providers": {
+            "manual-codex": {
+                "extends": "codex",
+                "command": [home.join("codex")],
+                "allowAutoRoute": false
+            }
+        }
+    });
+    fs::write(home.join("config.json"), config.to_string()).unwrap();
+    service.start();
+    let mut sock = service.connect().await;
+    let created = ask(&mut sock, json!({
+        "type": "workspace.create.request",
+        "source": {"kind": "directory", "path": repo.path()},
+        "agent": {"config": {"provider": "claude", "modeId": "acceptEdits"}, "initialPrompt": "Start"}
+    })).await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent_id).await;
+    let mention = json!({
+        "type": "agent.worker.mention.request", "parentAgentId": parent_id,
+        "to": "manual-codex", "model": "exact-model-id", "isolation": "shared-readonly",
+        "task": "Check it", "prompt": "Referenced context: do not edit\nCheck it [example.png]",
+        "images": [{"name":"example.png","mimeType":"image/png","data":"aW1hZ2U="}],
+        "attachments": [{"path": upload, "fileName":"report.txt"}]
+    });
+    for (key, value) in [
+        ("token", json!("not-a-human")),
+        ("isolation", json!("shared-rw")),
+        ("notifyParent", json!(false)),
+        ("route", json!({"strategy":"any"})),
+        ("images", json!(vec![json!({}); 17])),
+        ("attachments", json!([{"path": claude_log, "fileName": "report.txt"}])),
+    ] {
+        let mut invalid = mention.clone();
+        invalid[key] = value;
+        let rejected = ask(&mut sock, invalid).await;
+        assert_eq!(rejected["type"], "rpc_error", "{rejected}");
+    }
+    let read = ask(&mut sock, mention.clone()).await;
+    let worker = &read["payload"]["agent"];
+    assert_eq!(worker["provider"], "manual-codex", "{read}");
+    assert_eq!(worker["model"], "exact-model-id");
+    assert_eq!(worker["currentModeId"], "read-only");
+    assert_eq!(worker["lineage"]["userMention"], true);
+    assert_eq!(worker["lineage"]["notifyParent"], true);
+    assert_eq!(worker["lineage"]["managedBy"], "user");
+    wait_turn_done(&mut sock, parent_id).await;
+    let received = fs::read_to_string(&codex_log).unwrap();
+    assert!(received.contains("localImage") && received.contains("Attached file report.txt"), "{received}");
+    assert!(received.contains("Referenced context: do not edit"));
+    let rpc = fs::read_to_string(home.join("codex.log.rpc")).unwrap();
+    assert!(rpc.contains("\"sandbox\":\"read-only\""), "{rpc}");
+    let mut write = mention.clone();
+    write["task"] = json!("Check and fix the regression");
+    write["prompt"] = json!("Edit worker1");
+    write["isolation"] = json!("isolated");
+    write["modeId"] = json!("full-access");
+    let managed = ask(&mut sock, write.clone()).await;
+    let writer = &managed["payload"]["agent"];
+    assert_eq!(writer["currentModeId"], "auto", "{managed}");
+    assert_eq!(writer["lineage"]["managedBy"], "agent");
+    assert_eq!(writer["lineage"]["isolation"], "worktree");
+    wait_turn_done(&mut sock, parent_id).await;
+    let receipt = fs::read_to_string(&claude_log).unwrap();
+    assert!(receipt.contains("The user named this worker directly") && receipt.contains("Check and fix the regression"));
+    assert!(receipt.contains("Created worker1.txt") && receipt.contains("existing permissions and approvals"));
+    assert!(!receipt.contains("localImage") && !receipt.contains("Referenced context: do not edit"));
+    assert!(!repo.path().join("worker1.txt").exists());
+    let mut slow = mention.clone();
+    slow["prompt"] = json!("SLOW_WORKER");
+    slow["wakeGroupId"] = json!("mention-group");
+    let delayed = ask(&mut sock, slow).await;
+    let mut grouped = write.clone();
+    grouped["wakeGroupId"] = json!("mention-group");
+    let started = ask(&mut sock, grouped).await;
+    assert_eq!(started["payload"]["agent"]["lineage"]["managedBy"], "agent");
+    let started_id = started["payload"]["workerId"].as_str().unwrap();
+    wait_turn_done(&mut sock, started_id).await;
+    let mut disabled = config.clone();
+    disabled["orchestration"] = json!({"enabled": false});
+    fs::write(home.join("config.json"), disabled.to_string()).unwrap();
+    ask(&mut sock, json!({
+        "type": "cancel_agent_request", "agentId": delayed["payload"]["workerId"]
+    })).await;
+    wait_turn_done(&mut sock, parent_id).await;
+    let returned = ask(&mut sock, json!({"type":"fetch_agent_request", "agentId":started_id})).await;
+    assert_eq!(returned["payload"]["agent"]["lineage"]["managedBy"], "user");
+    assert!(!repo.path().join("worker1.txt").exists());
+    let manual = ask(&mut sock, write.clone()).await;
+    assert_eq!(manual["payload"]["agent"]["lineage"]["managedBy"], "user", "{manual}");
+    wait_turn_done(&mut sock, parent_id).await;
+    for mode in ["default", "plan"] {
+        let changed = ask(&mut sock, json!({
+            "type": "set_agent_mode_request", "agentId": parent_id, "modeId": mode
+        })).await;
+        assert_ne!(changed["type"], "rpc_error", "{changed}");
+        let denied = ask(&mut sock, write.clone()).await;
+        assert_eq!(denied["type"], "rpc_error", "{denied}");
+        assert!(denied["payload"]["error"].as_str().unwrap().contains("read-only"));
+    }
+    let parent = ask(&mut sock, json!({"type":"fetch_agent_request", "agentId":parent_id})).await;
+    assert_eq!(parent["payload"]["agent"]["provider"], "claude");
+}
+
+#[tokio::test]
 async fn cross_provider_delegation_coalesces_cohort_applies_worktree_and_blocks_reverse_chat() {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();

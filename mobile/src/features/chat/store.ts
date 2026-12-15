@@ -372,14 +372,14 @@ export const uploading = (key: string): boolean =>
 /** What a draft has to send: words, or something attached. */
 export const hasContent = (key: string): boolean => !!messageOf(key).trim() || attachmentsOf(key).length > 0
 
-function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Json[] } {
+export function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Json[] } {
   return {
     images: list.flatMap((a) => (a.kind === 'image' ? [{ name: a.name, mime: a.mime, data: a.data }] : [])),
     attachments: list.flatMap((a) => (a.kind === 'file' && a.status === 'ready' && a.file ? [a.file] : [])),
   }
 }
 
-const imagesJson = (images: ImageInput[]): Json[] =>
+export const imagesJson = (images: ImageInput[]): Json[] =>
   images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
 
 // ---------------------------------------------------------------------------
@@ -406,6 +406,8 @@ export function deliver(
   )
 }
 
+export const nextSendBehavior = () => get().sendNextAs ?? defaultBehavior()
+
 /**
  * The composer's message to an agent, the way the setting (or the choice
  * for this one message) says while it works: into the turn, stopping it
@@ -421,7 +423,7 @@ export function sendFromComposer(agent: Agent): boolean {
     return false
   }
   const { images, attachments } = payloadOf(list)
-  const behavior = get().sendNextAs ?? defaultBehavior()
+  const behavior = nextSendBehavior()
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
   setDraft(key, '', 0)
   clearAttachments(key)
@@ -451,8 +453,8 @@ export function sendFromComposer(agent: Agent): boolean {
 export function firstMessage(
   key: string,
   contextKey?: string,
+  text = messageOf(key),
 ): { prompt: string; images: Json[]; attachments: Json[] } | null {
-  const text = messageOf(key)
   const list = [...(contextKey ? attachmentsOf(contextKey).filter((a) => !chipped(a)) : []), ...attachmentsOf(key)]
   if (!text.trim() && list.length === 0) return null
   if (uploading(key)) {

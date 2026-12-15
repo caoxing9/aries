@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
-import { type DirectModelTarget, parseLeadingModelMentions } from '@aries/core/mentions'
+import { type DirectModelTarget, mentionChoice, mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import { groups } from '@aries/core/sidebar'
@@ -45,6 +45,7 @@ import {
   client,
   createWorkspace,
   failed,
+  notify,
   type NewAgentChoice,
   rememberChoice,
   setDraft,
@@ -62,7 +63,7 @@ import { ChipPreview } from './composer/bars'
 import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
-import { clearAttachments, firstMessage } from './conversation/store'
+import { attachmentsOf, clearAttachments, firstMessage } from './conversation/store'
 import { useHosts } from './hosts/store'
 import { refreshStatus, searchBranches, useReview } from './review/store'
 
@@ -165,26 +166,19 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (!choice.provider || busy) return false
     const allProviders = useApp.getState().providers
     const direct = parseLeadingModelMentions(out.message, allProviders)
+    const attached = attachmentsOf('new')
+    const issue = mentionIssue(direct, out.text, allProviders, attached, {
+      singleTargetOnly: !!(attached.length || out.conversations.length),
+    })
+    if (issue) {
+      notify(issue, 'error')
+      return false
+    }
     let activeChoice = choice
     let text = out.message
     let extraTargets: DirectModelTarget[] = []
     if (direct) {
-      const firstTarget = direct.targets[0]
-      const targetProvider = allProviders.find((p) => p.id === firstTarget.provider)
-      const pickedModel =
-        (firstTarget.model ? targetProvider?.models.find((m) => m.id === firstTarget.model) : undefined) ??
-        targetProvider?.models.find((m) => m.isDefault) ??
-        targetProvider?.models[0]
-      activeChoice = {
-        ...choice,
-        provider: firstTarget.provider,
-        model: firstTarget.model || pickedModel?.id,
-        thinkingId: pickedModel?.defaultThinking,
-        modeId:
-          firstTarget.provider === choice.provider
-            ? choice.modeId
-            : (targetProvider?.defaultMode ?? targetProvider?.modes[0]?.id),
-      }
+      activeChoice = mentionChoice(choice, direct.targets[0], allProviders)
       if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
         setChoice(activeChoice)
         return true

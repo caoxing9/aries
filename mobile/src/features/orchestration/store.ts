@@ -9,7 +9,7 @@ import {
   globalAttentionSummary,
   type GlobalAttentionSummary,
 } from '@aries/core/attention'
-import { type DirectModelTarget, inferMentionIsolation } from '@aries/core/mentions'
+import { type DirectModelTarget, type MentionInput, sendDirectMentions } from '@aries/core/mentions'
 import { type Agent, agentOf, type BoardItem, boardItemOf, boardOf, type WorkerArtifact } from '@aries/core/model'
 import { type DiffFile, diffFileOf } from '@/features/changes/diff'
 import { setDraft, useChat } from '@/features/chat/store'
@@ -135,58 +135,28 @@ export async function dispatchMentionedModels(
   parent: Agent,
   targets: readonly DirectModelTarget[],
   prompt: string,
+  input?: MentionInput,
 ): Promise<MentionDispatchResult> {
-  const s = session()
-  const trimmed = prompt.trim()
-  if (!s || !trimmed || targets.length === 0) return { created: [], failedTargets: [...targets] }
-  const providers = s.store.getState().providers
-  const isolation = inferMentionIsolation(trimmed)
-  const resolvedTargets: DelegateTargetChoice[] = targets.map((target) => {
-    const p = providers.find((x) => x.id === target.provider)
-    const defModel = p?.models.find((m) => m.isDefault)?.id ?? p?.models[0]?.id
-    return { provider: target.provider, model: target.model || defModel }
-  })
-
-  const requests = planWorkerSpawns({
-    parent,
-    prompt: trimmed,
-    isolation,
-    notifyParent: true,
-    context: { mode: 'brief' },
-    targets: resolvedTargets,
+  const active = session()
+  if (!active || !prompt.trim() || !targets.length) return { created: [], failedTargets: [...targets] }
+  const providers = active.store.getState().providers
+  const { created, failedTargets, firstError } = await sendDirectMentions(
+    active.client,
     providers,
-  })
-  if (requests.length === 0) return { created: [], failedTargets: [...targets] }
-
-  const results = await Promise.allSettled(
-    requests.map((body) => s.client.request('agent.worker.spawn.request', body, 60_000)),
+    parent.id,
+    targets,
+    prompt,
+    input,
   )
-  const created: Agent[] = []
-  const failedTargets: DirectModelTarget[] = []
-  let firstError: unknown = null
-  for (let i = 0; i < results.length; i++) {
-    const res = results[i]
-    if (res.status === 'fulfilled') {
-      const worker = agentOf(res.value.agent)
-      if (worker) {
-        s.upsertAgent(worker)
-        created.push(worker)
-      } else {
-        failedTargets.push(targets[i])
-      }
-    } else {
-      failedTargets.push(targets[i])
-      if (!firstError) firstError = res.reason
-    }
-  }
+  for (const worker of created) active.upsertAgent(worker)
   if (created.length === 1) {
     const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
-    notify(tf('Delegated to {}', pLabel))
+    notify(tf('Sent to {}', pLabel))
   } else if (created.length > 1) {
-    notify(tf('Delegated to {} models', created.length))
+    notify(tf('Sent to {} models', created.length))
   }
   if (firstError) {
-    failed(t('Could not delegate subtask'))(firstError)
+    failed(t('Send failed'))(firstError)
   }
   return { created, failedTargets }
 }

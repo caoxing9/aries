@@ -13,7 +13,7 @@ import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
-import { filterMentionableProviders, parseLeadingModelMentions } from '@aries/core/mentions'
+import { filterMentionableProviders, mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Agent, isRunning, type Model, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { hidden, hint, native, type Native } from '@aries/core/slash'
@@ -30,10 +30,14 @@ import {
   addFile,
   addImage,
   bracketName,
+  clearAttachments,
   editQueued,
+  imagesJson,
   loadCommands,
   messageOf,
+  nextSendBehavior,
   OBJECT,
+  payloadOf,
   pickMention,
   removeAttachment,
   removeFromQueue,
@@ -481,6 +485,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const fam = providerFamily(agent.provider, providers)
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const [caret, setCaret] = useState(0)
+  const [dispatching, setDispatching] = useState(false)
   const running = isRunning(agent)
   const trigger = triggerAt(text, caret)
 
@@ -548,6 +553,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam, providers, agent.provider])
 
   const send = () => {
+    if (dispatching) return
     const attached = useChat.getState().attachments[key] ?? NO_LIST
     const rawMsg = messageOf(key)
     const cmd = attached.length ? null : native(rawMsg, fam)
@@ -558,7 +564,15 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
       void runNativeOnPhone(cmd, agent, cwd, providers)
       return
     }
-    const direct = attached.length ? null : parseLeadingModelMentions(rawMsg, providers)
+    const direct = parseLeadingModelMentions(rawMsg, providers)
+    const issue = mentionIssue(direct, text.replaceAll(OBJECT, ''), providers, attached, {
+      queued: running && nextSendBehavior() === 'queue',
+    })
+    if (issue) {
+      setSendNextAs(null)
+      notify(issue, 'error')
+      return
+    }
     if (direct) {
       setSendNextAs(null)
       if (!direct.prompt.trim()) {
@@ -566,17 +580,25 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
         return
       }
       const submittedDraft = useChat.getState().drafts[key] ?? ''
-      void dispatchMentionedModels(agent, direct.targets, direct.prompt).then(({ created, failedTargets }) => {
-        if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
-        if (failedTargets.length === 0 && created.length > 0) {
-          setDraft(key, '', 0)
-          sent()
-        } else if (created.length > 0 && failedTargets.length > 0) {
-          const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
-          const next = `${retryTokens} ${direct.prompt}`.trim()
-          setDraft(key, next, next.length)
-        }
-      })
+      const submittedChips = useChat.getState().chips[key]
+      const { images, attachments } = payloadOf(attached)
+      setDispatching(true)
+      void dispatchMentionedModels(agent, direct.targets, direct.prompt, { images: imagesJson(images), attachments })
+        .then(({ created, failedTargets }) => {
+          if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
+          if (useChat.getState().chips[key] !== submittedChips) return
+          if (failedTargets.length === 0 && created.length > 0) {
+            setDraft(key, '', 0)
+            if (attached.length) clearAttachments(key)
+            sent()
+          } else if (created.length > 0 && failedTargets.length > 0) {
+            const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
+            const suffix = parseLeadingModelMentions(submittedDraft, providers)?.prompt ?? direct.prompt
+            const next = `${retryTokens} ${suffix}`.trim()
+            setDraft(key, next, next.length)
+          }
+        })
+        .finally(() => setDispatching(false))
       return
     }
     if (sendFromComposer(agent)) sent()
@@ -696,7 +718,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
                   <View className="size-3 rounded-sm bg-background" />
                 </Pressable>
               ) : (
-                <SendButton onPress={send} enabled={canSend} />
+                <SendButton onPress={send} enabled={canSend && !dispatching} />
               )}
             </>
           }

@@ -8,7 +8,18 @@
 //   dispatches directly with zero modal; mid-sentence mentions & plain spoken
 //   instructions go to the main AI so it delegates autonomously.
 
-import { type Model, type Provider, providerAvailable, providerHasFamilySiblings } from './model'
+import type { ServiceClient } from './client'
+import type { NewAgentChoice } from './session'
+import { t } from './i18n'
+import {
+  type Agent,
+  agentOf,
+  type Model,
+  type Provider,
+  providerAvailable,
+  providerDefaultModel,
+  providerHasFamilySiblings,
+} from './model'
 
 /** Mention chip path prefix for a provider/model mention (`model:codex` or `model:codex:gpt-5.4`). */
 export const MODEL_MENTION_PREFIX = 'model:'
@@ -381,8 +392,7 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
  * mentions (`你先重构，顺便让 @Codex 审查`) so those flow naturally to the main AI.
  */
 export function parseLeadingModelMentions(raw: string, providers: readonly Provider[]): DirectModelDispatch | null {
-  const { byId, aliases } = getProviderAliases(providers, true)
-  if (byId.size < 2) return null
+  const { byId, aliases } = getProviderAliases(providers, false)
 
   let pos = 0
   const len = raw.length
@@ -444,19 +454,140 @@ export function parseLeadingModelMentions(raw: string, providers: readonly Provi
 const WRITE_INTENT_RE =
   /(实现|修改|改动|改一下|改下|改掉|重写|重构|新增|添加|创建|编写|写一个|写一份|写个|生成|修复|修一下|修下|补上|补充|删除|移除|落地|产出|\b(?:implement|refactor|rewrite|edit|modify|fix|write|create|add|generate|update|remove|delete|patch|build)\b)/i
 
-const READ_INTENT_RE =
-  /(审查|审阅|检查|核查|挑刺|看看|看下|看一下|分析|对比|比较|解释|说明|评估|建议|思路|看法|意见|为什么|怎么|是否|有没有|\b(?:review|audit|check|verify|inspect|explain|analyze|analyse|compare|why|how|what|opinion|question)\b|[?？])/i
+const READ_ONLY_RE =
+  /只读|仅(?:限)?(?:检查|审阅|审查|分析)|(?:不要|不用|无需|禁止|请勿|别|不得|不允许|不需要|不)\s*(?:对.{0,16}?|做任何|进行|直接|再)?(?:写|改|修|动|删|新增|添加|生成|编辑|实现|操作)|\b(?:read[- ]only|review[- ]only|(?:do not|don't|never|without|no)\s+(?:\w+\s+){0,2}(?:edit|modif|chang|updat|fix|writ|touch|delet|patch|creat|remov)\w*)\b/i
 
 /**
  * Infers safe, zero-config isolation for a direct `@model` mention:
  * - Explicit write/edit/implement verbs -> `'isolated'` (git worktree or isolated output folder).
  * - Pure review/analysis/Q&A prompts -> `'readonly'` (instant startup, reads uncommitted changes).
- * - Fallback -> `'isolated'` (can both read and safely isolate any edits).
+ * - Ambiguous prompts and explicit no-edit instructions stay read-only.
  */
 export function inferMentionIsolation(prompt: string): 'readonly' | 'isolated' {
-  const clean = prompt.trim()
-  if (!clean) return 'readonly'
-  if (WRITE_INTENT_RE.test(clean)) return 'isolated'
-  if (READ_INTENT_RE.test(clean)) return 'readonly'
+  const clean = prompt
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/@\S+|《[^》]*》|\[[^\]\n]*\]/g, ' ')
+    .replace(/(?:这次|本次|上次|这些|当前|之前|刚才|已有|提交的|这份|这个)(?:的)?(?:修改|改动|修复|实现|重构)/g, '')
+    .replace(/\b(?:the|this|that|my|your|our|latest)\s+(?:fix|patch|update|edit|build)\b/gi, '')
+  if (READ_ONLY_RE.test(clean)) return 'readonly'
+  const read =
+    /审查|审阅|检查|核查|挑刺|看看|看下|看一下|分析|对比|比较|解释|说明|评估|建议|思路|为什么|怎么|是否|有没有|\b(?:review|audit|check|verify|inspect|explain|analyze|analyse|compare|why|how|what)\b/i.exec(
+      clean,
+    )
+  const write = WRITE_INTENT_RE.exec(clean)
+  if (!write) return 'readonly'
+  if (
+    read &&
+    read.index < write.index &&
+    !/(?:并且|并|然后|顺便|再|同时|以及|和|[，,。；;]|\b(?:and|then|also)\b)\s*$/i.test(clean.slice(0, write.index))
+  )
+    return 'readonly'
   return 'isolated'
+}
+
+export interface MentionInput {
+  task?: string
+  images?: Record<string, unknown>[]
+  attachments?: Record<string, unknown>[]
+}
+
+export function mentionChoice(
+  current: NewAgentChoice,
+  target: DirectModelTarget,
+  providers: readonly Provider[],
+): NewAgentChoice {
+  const provider = providers.find((entry) => entry.id === target.provider)
+  const model = target.model
+    ? provider?.models.find((entry) => entry.id === target.model)
+    : providerDefaultModel(provider)
+  const sameProvider = current.provider === target.provider
+  return {
+    ...(sameProvider ? current : {}),
+    provider: target.provider,
+    model: target.model ?? model?.id,
+    thinkingId: model?.defaultThinking,
+    modeId: sameProvider ? current.modeId : (provider?.defaultMode ?? provider?.modes[0]?.id),
+  }
+}
+
+export function mentionIssue(
+  direct: DirectModelDispatch | null,
+  raw: string,
+  providers: readonly Provider[],
+  attachments: readonly { kind: string; status?: string; file?: unknown }[],
+  options: { queued?: boolean; singleTargetOnly?: boolean } = {},
+): string | undefined {
+  if ((!direct && /^\s*@model:/i.test(raw)) || direct?.prompt.startsWith('@model:'))
+    return t('The mentioned provider is not available')
+  if (!direct) {
+    if (attachments.length && parseLeadingModelMentions(raw, providers)) return t('Put @model before the attachments')
+    return
+  }
+  if (
+    direct.targets.some(
+      (target) => !providers.some((entry) => entry.id === target.provider && providerAvailable(entry)),
+    )
+  )
+    return t('The mentioned provider is not available')
+  if (options.queued) return t('Send @model requests directly, not as a queued message')
+  if (options.singleTargetOnly && direct.targets.length > 1)
+    return t('Start the conversation before asking multiple models')
+  if (attachments.some((entry) => entry.kind === 'file' && entry.status === 'uploading'))
+    return t('Wait for the files to finish uploading')
+  if (attachments.some((entry) => entry.kind === 'file' && (entry.status !== 'ready' || !entry.file)))
+    return t('Remove failed uploads or try uploading again')
+}
+
+export async function sendDirectMentions(
+  client: Pick<ServiceClient, 'request'>,
+  providers: readonly Provider[],
+  parentAgentId: string,
+  targets: readonly DirectModelTarget[],
+  prompt: string,
+  input: MentionInput = {},
+) {
+  const task = input.task ?? prompt
+  const isolation = inferMentionIsolation(task) === 'readonly' ? 'shared-readonly' : 'isolated'
+  const wakeGroupId = targets.length > 1 ? 'grp-' + Date.now().toString(36) : undefined
+  const results = await Promise.allSettled(
+    targets.map(async (target) => {
+      const provider = providers.find((entry) => entry.id === target.provider)
+      if (!provider || !providerAvailable(provider)) throw new Error(t('The mentioned provider is not available'))
+      const result = await client.request(
+        'agent.worker.mention.request',
+        {
+          parentAgentId,
+          to: target.provider,
+          model: target.model || providerDefaultModel(provider)?.id,
+          isolation,
+          notifyParent: true,
+          context: { mode: 'brief' },
+          task,
+          prompt,
+          label: task.slice(0, 42),
+          images: input.images,
+          attachments: input.attachments,
+          wakeGroupId,
+        },
+        180_000,
+      )
+      const worker = agentOf(result.agent)
+      if (!worker) throw new Error(t('The service did not return the requested model'))
+      return worker
+    }),
+  )
+  const created: Agent[] = []
+  const failedTargets: DirectModelTarget[] = []
+  let firstError: unknown
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') created.push(result.value)
+    else {
+      failedTargets.push(targets[index])
+      const message = result.reason instanceof Error ? result.reason.message : String(result.reason)
+      firstError ??= message.includes('Unsupported service request: agent.worker.mention.request')
+        ? new Error(t('Update Aries on the computer to send @model requests'))
+        : new Error(t(message))
+    }
+  })
+  return { created, failedTargets, firstError }
 }

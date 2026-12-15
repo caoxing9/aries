@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
-import { type DirectModelTarget, MODEL_MENTION_PREFIX, parseLeadingModelMentions } from '@aries/core/mentions'
+import {
+  type DirectModelTarget,
+  mentionChoice,
+  mentionIssue,
+  MODEL_MENTION_PREFIX,
+  parseLeadingModelMentions,
+} from '@aries/core/mentions'
 import { type Agent, bubbledPendingOf, isRunning, providerFamily, supervisedWorkersOf } from '@aries/core/model'
 import {
   createAgent,
   type NewAgentChoice,
+  notify,
   onConnected,
   rememberChoice,
   setAgentAdditionalDirectories,
@@ -21,14 +28,17 @@ import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
 import { ComposerQuotes } from '../timeline/Quotes'
-import { consumeQuotes, quotesOf } from '../timeline/store'
-import { withQuotes } from '@aries/core/text'
+import { consumeQuotes, notesOf, quotesOf, takeNotes } from '../timeline/store'
+import { withNotes, withQuotes } from '@aries/core/text'
 import {
+  attachmentsOf,
   clearAttachments,
   closeSubagent,
   firstMessage,
   holdQueue,
+  imagesJson,
   loadAgentWork,
+  payloadOf,
   sendFromComposer,
   setSendNextAs,
   useConversation,
@@ -38,7 +48,6 @@ import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conv
 import {
   closeWorkerView,
   dispatchMentionedModels,
-  openDelegateDialog,
   useOrchestration,
   WORKERS_PANEL_ID,
   WorkerView,
@@ -129,9 +138,23 @@ export function AgentView({ agent }: { agent: Agent }) {
       void runNative(command, agent, cwd)
       return true
     }
-    const direct = out.attachments.length ? null : parseLeadingModelMentions(out.message, allProviders)
+    const direct = parseLeadingModelMentions(out.message, allProviders)
+    const attached = attachmentsOf(agent.id)
+    const behavior = useConversation.getState().sendNextAs ?? useSettings.getState().sendBehavior
+    const issue = mentionIssue(direct, out.text, allProviders, attached, { queued: running && behavior === 'queue' })
+    if (issue) {
+      setSendNextAs(null)
+      notify(issue, 'error')
+      return false
+    }
     if (direct) {
       setSendNextAs(null)
+      if (!direct.prompt.trim()) {
+        notify(t('Add a prompt after @model'))
+        return false
+      }
+      const submittedDoc = viewOf(agent.id)?.state.doc
+      const submittedNotes = notesOf(agent.id)
       const submittedQuotes = pendingQuotes.map((q) => ({ id: q.id, text: q.text }))
       let prompt = direct.prompt
       for (const id of out.conversations) {
@@ -141,19 +164,24 @@ export function AgentView({ agent }: { agent: Agent }) {
       if (pendingQuotes.length) {
         prompt = withQuotes(pendingQuotes, prompt)
       }
-      if (!prompt.trim()) {
-        openDelegateDialog(agent, {
-          title: t('Ask another model'),
-          defaultProviders: direct.targets.map((x) => x.provider),
-          defaultTargets: direct.targets,
-        })
-        return true
-      }
+      const { images, attachments } = payloadOf(attached)
       setDispatching(true)
       try {
-        const { created, failedTargets } = await dispatchMentionedModels(agent, direct.targets, prompt)
+        const { created, failedTargets } = await dispatchMentionedModels(
+          agent,
+          direct.targets,
+          withNotes(submittedNotes, prompt),
+          {
+            task: direct.prompt,
+            images: imagesJson(images),
+            attachments,
+          },
+        )
+        if (viewOf(agent.id)?.state.doc !== submittedDoc) return false
         if (failedTargets.length === 0 && created.length > 0) {
+          if (submittedNotes === notesOf(agent.id)) takeNotes(agent.id)
           if (submittedQuotes.length) consumeQuotes(agent.id, submittedQuotes)
+          if (attached.length && attached === attachmentsOf(agent.id)) clearAttachments(agent.id)
           return true
         }
         if (created.length > 0 && failedTargets.length > 0) {
@@ -161,7 +189,8 @@ export function AgentView({ agent }: { agent: Agent }) {
           const retryTokens = failedTargets
             .map((x) => `@${MODEL_MENTION_PREFIX}${x.provider}${x.model ? `:${x.model}` : ''}`)
             .join(' ')
-          setDraft(agent.id, `${retryTokens} ${direct.prompt}`.trim())
+          const suffix = parseLeadingModelMentions(out.text, allProviders)?.prompt ?? direct.prompt
+          setDraft(agent.id, `${retryTokens} ${suffix}`.trim())
         }
         return false
       } finally {
@@ -336,26 +365,19 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
       return true
     }
     const direct = parseLeadingModelMentions(out.message, allProviders)
+    const attached = attachmentsOf(key)
+    const issue = mentionIssue(direct, out.text, allProviders, attached, {
+      singleTargetOnly: !!(attached.length || out.conversations.length),
+    })
+    if (issue) {
+      notify(issue, 'error')
+      return false
+    }
     let activeChoice = choice
     let text = out.message
     let extraTargets: DirectModelTarget[] = []
     if (direct) {
-      const firstTarget = direct.targets[0]
-      const targetProvider = allProviders.find((p) => p.id === firstTarget.provider)
-      const pickedModel =
-        (firstTarget.model ? targetProvider?.models.find((m) => m.id === firstTarget.model) : undefined) ??
-        targetProvider?.models.find((m) => m.isDefault) ??
-        targetProvider?.models[0]
-      activeChoice = {
-        ...choice,
-        provider: firstTarget.provider,
-        model: firstTarget.model || pickedModel?.id,
-        thinkingId: pickedModel?.defaultThinking,
-        modeId:
-          firstTarget.provider === choice.provider
-            ? choice.modeId
-            : (targetProvider?.defaultMode ?? targetProvider?.modes[0]?.id),
-      }
+      activeChoice = mentionChoice(choice, direct.targets[0], allProviders)
       if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
         setChoice(activeChoice)
         return true

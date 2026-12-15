@@ -2278,7 +2278,7 @@ pub(crate) fn send_turn(
     Ok(receipt(seq))
 }
 
-fn check_input(input: &Value) -> Result<(), String> {
+pub(crate) fn check_input(input: &Value) -> Result<(), String> {
     if input["images"]
         .as_array()
         .is_some_and(|images| images.len() > 16)

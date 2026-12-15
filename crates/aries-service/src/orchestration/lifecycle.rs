@@ -1,5 +1,40 @@
 use super::*;
 
+pub(super) fn can_manage_mention(host: &Host, parent_id: &str) -> bool {
+    let Some(parent) = host.state.agents.get(parent_id) else {
+        return false;
+    };
+    let Ok(config) = crate::config::read(&host.home) else {
+        return false;
+    };
+    let provider_id = parent["provider"].as_str().unwrap_or_default();
+    let settings = &config["providers"][provider_id];
+    let Some(family) = provider::family(provider_id, settings) else {
+        return false;
+    };
+    let mode = parent["currentModeId"].as_str().unwrap_or("default");
+    settings["enabled"] != false
+        && provider::mode_rank(family, mode) >= 2
+        && parent["agentToken"].as_str().is_some_and(|token| !token.is_empty())
+        && can_orchestrate_in(Some(&host.home), &host.state, parent_id)
+        && can_auto_wake_from_workers(&host.state, parent_id)
+}
+
+fn return_mentions_to_user(host: &mut Host, batch: &mut [Value]) {
+    for delivery in batch {
+        if !delivery["mentionTask"].is_string() || delivery["managedBy"] != "agent" {
+            continue;
+        }
+        delivery["managedBy"] = json!("user");
+        if let Some(worker_id) = delivery["workerId"].as_str()
+            && let Some(worker) = host.state.agents.get_mut(worker_id)
+        {
+            worker["lineage"]["managedBy"] = json!("user");
+            host.update_agent(worker_id);
+        }
+    }
+}
+
 /// Returns `true` when `agent` is a delegated worker whose completion should
 /// be coalesced into its parent's Inbox instead of spamming push notifications.
 pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
@@ -1138,6 +1173,7 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             "label": agent.pointer("/lineage/label").cloned().unwrap_or_else(|| agent["title"].clone()),
             "isolation": agent.pointer("/lineage/isolation").cloned().unwrap_or_else(|| json!("shared-readonly")),
             "managedBy": agent.pointer("/lineage/managedBy").cloned().unwrap_or_else(|| json!("user")),
+            "mentionTask": agent["lineage"]["mentionTask"],
             "wakeGroupId": agent.pointer("/lineage/wakeGroupId").cloned().unwrap_or(Value::Null),
             "worktreeDir": agent.pointer("/lineage/worktreeDir").cloned().unwrap_or(Value::Null),
             "worktreeBranch": agent.pointer("/lineage/worktreeBranch").cloned().unwrap_or(Value::Null),
@@ -1551,7 +1587,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         summary: String,
         abs_path: String,
     }
-    let (batch, board_index): (Vec<Value>, Option<(String, Vec<BoardIndexItem>)>) = {
+    let (mut batch, board_index): (Vec<Value>, Option<(String, Vec<BoardIndexItem>)>) = {
         let mut host = shared.borrow_mut();
         let Some(parent) = host.state.agents.get(parent_id) else {
             return;
@@ -1671,6 +1707,12 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         (ready, board_index)
     };
 
+    if batch.iter().any(|item| item["mentionTask"].is_string() && item["managedBy"] == "agent") {
+        let mut host = shared.borrow_mut();
+        if !can_manage_mention(&host, parent_id) {
+            return_mentions_to_user(&mut host, &mut batch);
+        }
+    }
     // Build visible compact summary + unforgeable host envelope for the provider.
     let mut visible = if batch.len() == 1 {
         let item = &batch[0];
@@ -1739,6 +1781,17 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             isolation,
             status
         ));
+        if let Some(task) = item["mentionTask"].as_str() {
+            envelope_prompt.push_str(&format!(
+                "- The user named this worker directly. Original task (quoted): {}\n",
+                json!(task)
+            ));
+            envelope_prompt.push_str(if item["managedBy"] == "agent" {
+                "- Check the result against that task and own the final response. Integrate only verified, requested changes within existing permissions and approvals. Report any remaining work.\n"
+            } else {
+                "- Verify and summarize the answer. Leave any changes for the user to handle.\n"
+            });
+        }
         if let Some(wt_dir) = item["worktreeDir"].as_str().filter(|d| !d.is_empty()) {
             envelope_prompt.push_str(&format!("- Worktree dir: `{wt_dir}`\n"));
         }
@@ -1841,6 +1894,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             eprintln!("Could not deliver coalesced worker results to {parent_id}: {err}");
             // Put the batch back and schedule exponential backoff retry via `reconcile_inboxes`.
             let mut back = batch;
+            return_mentions_to_user(&mut host, &mut back);
             if let Some(existing) = host.state.inbox.remove(parent_id) {
                 back.extend(existing);
             }

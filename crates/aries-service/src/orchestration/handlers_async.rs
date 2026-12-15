@@ -327,7 +327,8 @@ pub(crate) async fn handle_async(
         }
         .await,
 
-        "agent.worker.spawn.request" => async {
+        "agent.worker.spawn.request" | "agent.worker.mention.request" => async {
+            let mention = kind == "agent.worker.mention.request";
             let from_token = request["token"]
                 .as_str()
                 .map(str::trim)
@@ -359,6 +360,33 @@ pub(crate) async fn handle_async(
             let notify_parent = request["notifyParent"]
                 .as_bool()
                 .unwrap_or(from_token.is_some() || role == "worker");
+            let mention_task = if mention {
+                if !request["token"].is_null()
+                    || role != "worker"
+                    || !notify_parent
+                    || !request["route"].is_null()
+                    || !matches!(raw_isolation.as_deref(), Some("shared-readonly" | "isolated"))
+                {
+                    return Err("Invalid user mention request".into());
+                }
+                host::check_input(request)?;
+                for key in ["images", "attachments"] {
+                    if !request[key].is_null() && !request[key].is_array() {
+                        return Err(format!("Invalid {key}"));
+                    }
+                }
+                for image in request["images"].as_array().into_iter().flatten() {
+                    let (_, _, data) = provider::image(image).map_err(|error| error.to_string())?;
+                    if data.is_empty()
+                        || base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).is_err()
+                    {
+                        return Err("Invalid image data".into());
+                    }
+                }
+                Some(truncate_chars(text(request, "task")?, 2000))
+            } else {
+                None
+            };
 
             // Step 1: validate parent, guardrails, target provider/model (or Meta-Router),
             // and validate any context attachments under short Host borrow (fail-fast before worktree creation).
@@ -583,6 +611,9 @@ pub(crate) async fn handle_async(
                         from_token.is_some(),
                         crate::account::cached_quota,
                     )?;
+                if mention && (used_fallback || raw_to != Some(prov.as_str())) {
+                    return Err("The mentioned provider is not available".into());
+                }
                 let explicit_model = if used_fallback {
                     // Never leak a failed primary target's explicit `model` onto a fallback provider.
                     resolved_model
@@ -599,6 +630,17 @@ pub(crate) async fn handle_async(
                         .unwrap_or("claude");
                 let parent_mode = parent["currentModeId"].as_str().unwrap_or("default");
                 let parent_rank = provider::mode_rank(parent_family, parent_mode);
+                if mention {
+                    if raw_isolation.as_deref() == Some("shared-readonly") {
+                        if provider::capabilities(family)["enforcesReadOnly"] != true {
+                            return Err("This model cannot enforce read-only access".into());
+                        }
+                    } else if parent["lineage"]["isolation"] == "shared-readonly"
+                        || provider::mode_rank(family, &provider::mode_for_rank(family, parent_rank)) == 0
+                    {
+                        return Err("This model is read-only with the current permissions. Request a review or choose a compatible model".into());
+                    }
+                }
                 let parent_session_id = parent
                     .pointer("/persistence/sessionId")
                     .and_then(Value::as_str)
@@ -732,6 +774,17 @@ pub(crate) async fn handle_async(
                 if !parent_now["archivedAt"].is_null() {
                     return Err("Parent conversation is archived".into());
                 }
+                if mention {
+                    let config = crate::config::read(&host.home).map_err(|err| err.to_string())?;
+                    let family = provider::family(&parent_provider, &config["providers"][&parent_provider])
+                        .ok_or("Unknown parent provider")?;
+                    let mode = parent_now["currentModeId"].as_str().unwrap_or("default");
+                    if parent_now["provider"] != parent_provider
+                        || provider::mode_rank(family, mode) < parent_rank
+                    {
+                        return Err("Parent provider or permissions changed, please retry".into());
+                    }
+                }
                 if (from_token.is_some() || !stopped_at_step1)
                     && is_collaboration_stopped(&host.state, &parent_id)
                 {
@@ -862,6 +915,8 @@ pub(crate) async fn handle_async(
                 let is_isolated_writer = matches!(isolation, "worktree" | "isolated-dir");
                 let child_mode = if isolation == "shared-readonly" {
                     provider::read_only_mode(target_family).to_owned()
+                } else if mention {
+                    provider::mode_for_rank(target_family, parent_rank)
                 } else if is_isolated_writer {
                     if from_token.is_some() {
                         let ceiling = if parent_rank >= 1 {
@@ -925,7 +980,11 @@ pub(crate) async fn handle_async(
                     Some(&child_cwd),
                     &inherited_feature_values,
                 );
-                let managed_by = if from_token.is_some() { "agent" } else { "user" };
+                let managed_mention = mention
+                    && notify_parent
+                    && is_isolated_writer
+                    && can_manage_mention(&host, &parent_id);
+                let managed_by = if from_token.is_some() || managed_mention { "agent" } else { "user" };
                 let mut lineage = json!({
                     "parentAgentId": parent_id,
                     "rootAgentId": root_id,
@@ -938,6 +997,10 @@ pub(crate) async fn handle_async(
                     "wakeGroupId": wake_group,
                     "notifyParent": notify_parent,
                 });
+                if let Some(task) = mention_task {
+                    lineage["userMention"] = json!(true);
+                    lineage["mentionTask"] = json!(task);
+                }
                 if let Some(ref run_id) = automation_run_id {
                     lineage["automationRunId"] = json!(run_id);
                 }
@@ -1186,6 +1249,11 @@ pub(crate) async fn handle_async(
                     prompt.clone()
                 };
 
+                let input = if mention {
+                    json!({"images": request["images"], "attachments": request["attachments"]})
+                } else {
+                    json!({})
+                };
                 let turn_result = host::send_turn(
                     shared,
                     &mut host,
@@ -1194,7 +1262,7 @@ pub(crate) async fn handle_async(
                     Some(provider_prompt),
                     None,
                     &json!(id()),
-                    &json!({}),
+                    &input,
                 );
                 if let Err(err) = turn_result {
                     // Roll back orphan child record if starting the turn failed.
@@ -1557,6 +1625,14 @@ pub(crate) async fn handle_async(
                     let caller = agent_by_token(&host.state, tok)?;
                     if caller == worker_id || !is_ancestor(&host.state, &worker_id, &caller) {
                         return Err("Cannot apply a worker outside your subordinate subtree".into());
+                    }
+                    if let Some(worker) = host.state.agents.get(&worker_id)
+                        && worker["lineage"]["userMention"] == true
+                        && (worker["lineage"]["managedBy"] != "agent"
+                            || worker["lineage"]["parentAgentId"] != caller
+                            || !can_manage_mention(&host, &caller))
+                    {
+                        return Err("This mention requires the user to apply changes".into());
                     }
                 }
                 let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
