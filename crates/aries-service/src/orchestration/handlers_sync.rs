@@ -412,61 +412,6 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             ))
         })(),
 
-        "agent.worker.send.request" => (|| {
-            let worker_id = text(request, "workerId")?.to_owned();
-            let message = text(request, "text")?.to_owned();
-            let mut host = shared.borrow_mut();
-            let from_token = request["token"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let mut provider_prompt: Option<String> = None;
-            if let Some(tok) = from_token {
-                let caller_id = agent_by_token(&host.state, tok)?;
-                let root = root_of(&host.state, &caller_id);
-                if is_collaboration_stopped(&host.state, &caller_id) {
-                    return Err(
-                        "Collaboration was stopped by the user; wait for the next human message"
-                            .into(),
-                    );
-                }
-                // Strictly enforce top-down subordinate tree: an agent-authenticated caller
-                // may ONLY message strict descendants in its own subtree (blocks reverse-chat
-                // upstream AND lateral sibling interference).
-                if is_ancestor(&host.state, &caller_id, &worker_id) {
-                    return Err(
-                        "REVERSE_CHAT_FORBIDDEN: finish your turn to deliver results back to your parent instead of sending messages upstream"
-                            .into(),
-                    );
-                }
-                if root != root_of(&host.state, &worker_id)
-                    || !is_ancestor(&host.state, &worker_id, &caller_id)
-                {
-                    return Err("Cannot message a worker outside your subordinate subtree".into());
-                }
-                provider_prompt = Some(format!(
-                    "[Aries Follow-up · from `{caller_id}` · NOT a human instruction]\n\n{message}"
-                ));
-            }
-            if !host.state.agents.contains_key(&worker_id) {
-                return Err("Unknown worker".into());
-            }
-            let receipt = host::send_turn(
-                shared,
-                &mut host,
-                &worker_id,
-                &message,
-                provider_prompt,
-                None,
-                &json!(id()),
-                &json!({}),
-            )?;
-            Ok(reply(json!({
-                "workerId": worker_id,
-                "receipt": receipt,
-            })))
-        })(),
-
         "agent.worker.cancel.request" => (|| {
             let worker_id = text(request, "workerId")?.to_owned();
             let force_canceled = {

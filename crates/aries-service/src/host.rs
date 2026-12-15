@@ -192,6 +192,7 @@ pub struct Host {
     /// Serializes `maxWorkers` across async Step 2 `.await` boundaries and lets cancellation
     /// detect in-flight worker spawns before the child record is inserted.
     pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
+    pub(crate) review_patches: std::collections::VecDeque<(String, String, crate::git::ReviewPatch)>,
     /// Last time waiting parent sessions were sent `Command::KeepAlive`.
     last_keepalive: Instant,
     /// Prevents overlapping background worktree GC sweeps.
@@ -501,6 +502,7 @@ impl Host {
             push: crate::push::Pusher::new(home_for_push),
             inbox_retry: HashMap::new(),
             pending_worker_spawns: HashMap::new(),
+            review_patches: Default::default(),
             last_keepalive: Instant::now(),
             worktree_sweep_running: false,
         };
@@ -605,6 +607,7 @@ impl Host {
     }
 
     pub(crate) fn drop_session(&mut self, agent: &str) {
+        self.review_patches.retain(|(worker, ..)| worker != agent);
         if let Some(session) = self.sessions.remove(agent) {
             session.task.abort();
         }
@@ -2202,6 +2205,9 @@ pub(crate) fn send_turn(
         lineage.remove("settledReason");
         lineage.remove("deferredParentNotification");
         lineage.remove("deferredReply");
+        if lineage.get("role").and_then(Value::as_str) == Some("reviewer") {
+            lineage.remove("outcome");
+        }
     }
     host.stopping.remove(agent_id);
     // Track this turn for transient network recovery; any prior waiting recovery

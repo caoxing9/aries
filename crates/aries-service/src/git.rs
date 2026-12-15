@@ -65,10 +65,21 @@ async fn capped(
     args: &[&str],
     limit: usize,
 ) -> Result<Option<String>, String> {
+    capped_env(cwd, program, args, limit, &[]).await
+}
+
+async fn capped_env(
+    cwd: &str,
+    program: &str,
+    args: &[&str],
+    limit: usize,
+    extra_env: &[(&str, &str)],
+) -> Result<Option<String>, String> {
     use tokio::io::AsyncReadExt;
     let mut child = Command::new(program)
         .args(args)
         .current_dir(cwd)
+        .envs(extra_env.iter().copied())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
@@ -1213,6 +1224,180 @@ pub struct ReviewDiff {
     pub inline: String,
     pub full_patch: Option<String>,
     pub total_bytes: usize,
+    pub scope: Vec<String>,
+    pub patch: Option<ReviewPatch>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ReviewPatch {
+    pub head: String,
+    pub patch: String,
+}
+
+const REVIEW_CAP: usize = 2 * 1024 * 1024;
+const REVIEW_DIFF_ARGS: &[&str] = &[
+    "-c",
+    "diff.autoRefreshIndex=false",
+    "-c",
+    "core.fsmonitor=false",
+    "--literal-pathspecs",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--full-index",
+    "--ignore-submodules=all",
+];
+
+pub(crate) async fn review_patch(cwd: &str, paths: &[String]) -> Option<ReviewPatch> {
+    if paths.is_empty()
+        || paths.len() > 128
+        || paths.iter().map(String::len).sum::<usize>() > 12_000
+    {
+        return None;
+    }
+    let mut bytes = 0;
+    for path in paths {
+        validate_relative_git_path(path).ok()?;
+        match std::fs::symlink_metadata(Path::new(cwd).join(path)) {
+            Ok(info) if info.is_file() => bytes += info.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return None,
+        }
+        if bytes > 32 * 1024 * 1024 {
+            return None;
+        }
+    }
+    let head = head_sha(cwd).await?;
+    let mut attrs = vec!["--literal-pathspecs", "check-attr", "-z", "filter", "--"];
+    attrs.extend(paths.iter().map(String::as_str));
+    let filters = capped(cwd, "git", &attrs, 24_000).await.ok()??;
+    if filters
+        .split_terminator('\0')
+        .skip(2)
+        .step_by(3)
+        .any(|value| !matches!(value, "unspecified" | "unset"))
+    {
+        return None;
+    }
+    let mut args = REVIEW_DIFF_ARGS.to_vec();
+    args.extend(["--raw", "-z", "-p", head.as_str(), "--"]);
+    args.extend(paths.iter().map(String::as_str));
+    let raw = capped(cwd, "git", &args, REVIEW_CAP).await.ok()??;
+    let patch = if raw.is_empty() {
+        raw
+    } else {
+        let (files, body) = raw.split_once("\0\0")?;
+        let mut rows = files.split('\0');
+        while let Some(meta) = rows.next() {
+            let name = rows.next()?;
+            let mut modes = meta.strip_prefix(':')?.split(' ').take(2);
+            if !paths.iter().any(|path| path == name)
+                || modes.any(|mode| !matches!(mode, "100644" | "100755" | "000000"))
+            {
+                return None;
+            }
+        }
+        body.to_owned()
+    };
+    Some(ReviewPatch { head, patch })
+}
+
+impl ReviewPatch {
+    pub fn version(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let hash: String = Sha256::digest(self.patch.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("HEAD {} · scoped patch SHA-256 {hash}", self.head)
+    }
+
+    pub async fn since(&self, cwd: &str, old: &Self) -> Option<String> {
+        if self.head != old.head
+            || [self, old].iter().any(|state| {
+                state.patch.contains('\u{fffd}') || state.patch.contains("\nBinary files ")
+            })
+        {
+            return None;
+        }
+        if self.patch == old.patch {
+            return Some(String::new());
+        }
+        let objects = command(
+            cwd,
+            "git",
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "objects",
+            ],
+        )
+        .await
+        .ok()?;
+        if objects.contains(if cfg!(windows) { ';' } else { ':' }) {
+            return None;
+        }
+        let base = command(cwd, "git", &["rev-parse", &format!("{}:./", old.head)])
+            .await
+            .ok()?;
+        let scratch = tempfile::tempdir().ok()?;
+        let work = scratch.path();
+        let index = work.join("index");
+        let patch = work.join("patch");
+        let env = [
+            ("GIT_INDEX_FILE", index.to_str()?),
+            ("GIT_OBJECT_DIRECTORY", work.to_str()?),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects.as_str()),
+            ("GIT_OPTIONAL_LOCKS", "0"),
+            ("GIT_CONFIG_COUNT", "3"),
+            ("GIT_CONFIG_KEY_0", "core.hooksPath"),
+            ("GIT_CONFIG_VALUE_0", work.to_str()?),
+            ("GIT_CONFIG_KEY_1", "core.splitIndex"),
+            ("GIT_CONFIG_VALUE_1", "false"),
+            ("GIT_CONFIG_KEY_2", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_2", "false"),
+        ];
+        let root = repo_root(cwd).await?;
+        let mut trees = Vec::with_capacity(2);
+        for source in [old, self] {
+            command_env(&root, "git", &["read-tree", &base], &env)
+                .await
+                .ok()?;
+            if !source.patch.is_empty() {
+                tokio::fs::write(&patch, &source.patch).await.ok()?;
+                command_env(
+                    &root,
+                    "git",
+                    &[
+                        "apply",
+                        "--cached",
+                        "--whitespace=nowarn",
+                        "--",
+                        patch.to_str()?,
+                    ],
+                    &env,
+                )
+                .await
+                .ok()?;
+            }
+            trees.push(
+                command_env(&root, "git", &["write-tree"], &env)
+                    .await
+                    .ok()?,
+            );
+        }
+        let mut args = REVIEW_DIFF_ARGS.to_vec();
+        args.extend([trees[0].as_str(), trees[1].as_str(), "--"]);
+        capped_env(&root, "git", &args, REVIEW_CAP, &env)
+            .await
+            .ok()?
+    }
 }
 
 /// Bounded snapshot of uncommitted changes (status, diff stat, and unified diff)
@@ -1226,16 +1411,27 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
     {
         return None;
     }
-    let status = command(cwd, "git", &["status", "--short"])
+    let status = capped(cwd, "git", &["-c", "core.fsmonitor=false", "status", "--short", "--", "."], 24_000)
         .await
-        .unwrap_or_default();
-    let stat = command(cwd, "git", &["diff", "--stat", "HEAD", "--"])
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "Status unavailable or over the review limit.".into());
+    let mut args = REVIEW_DIFF_ARGS.to_vec();
+    args.extend(["--name-only", "-z", "HEAD", "--", "."]);
+    let names = capped(cwd, "git", &args, 12_000)
         .await
+        .ok()
+        .flatten()
         .unwrap_or_default();
-    let diff = command(cwd, "git", &["diff", "HEAD", "--"])
-        .await
-        .unwrap_or_default();
-    if status.trim().is_empty() && stat.trim().is_empty() && diff.trim().is_empty() {
+    let mut scope: Vec<String> = names.split_terminator('\0').map(str::to_owned).collect();
+    if names.contains('\u{fffd}') || scope.len() > 128 {
+        scope.clear();
+    }
+    let patch = review_patch(cwd, &scope).await;
+    if patch.is_none() {
+        scope.clear();
+    }
+    if status.trim().is_empty() && patch.is_none() {
         return None;
     }
     let mut out = String::new();
@@ -1244,15 +1440,10 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
         out.push_str(status.trim());
         out.push('\n');
     }
-    if !stat.trim().is_empty() {
-        out.push_str("\nDiff stat:\n");
-        out.push_str(stat.trim());
-        out.push('\n');
-    }
-    if !diff.trim().is_empty() {
-        out.push_str("\nDiff:\n");
-        out.push_str(diff.trim());
-        out.push('\n');
+    if let Some(current) = &patch {
+        out.push_str(&format!("\n{}\nDiff:\n{}", current.version(), current.patch));
+    } else {
+        out.push_str("\nNo scoped tracked patch (unavailable, filtered, non-regular or over 128 files / 32 MiB of source / 2 MiB of diff). Check files directly.");
     }
     let total_bytes = out.len();
     if total_bytes > max_bytes {
@@ -1271,12 +1462,16 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
             inline: out,
             full_patch: Some(full),
             total_bytes,
+            scope,
+            patch,
         })
     } else {
         Some(ReviewDiff {
             inline: out,
             full_patch: None,
             total_bytes,
+            scope,
+            patch,
         })
     }
 }
@@ -2154,6 +2349,70 @@ mod tests {
         let full = truncated.full_patch.expect("full patch preserved");
         assert!(full.contains("+world"));
         assert!(truncated.total_bytes > 40);
+    }
+
+    #[tokio::test]
+    async fn review_patch_tracks_reverts_and_never_expands_the_original_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let source = repo.join("src");
+        std::fs::create_dir(&source).unwrap();
+        let file = source.join("code [1].rs");
+        let outside = repo.join("private.txt");
+        run(repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(&file, "base\n").unwrap();
+        std::fs::write(&outside, "base\n").unwrap();
+        run(repo, &["add", "."]);
+        run(repo, &["commit", "-qm", "base"]);
+        let cwd = source.to_str().unwrap();
+        std::fs::write(&outside, "OUTSIDE\n").unwrap();
+        std::fs::write(&file, "bug\n").unwrap();
+        let diff = review_diff_context(cwd, 4000).await.unwrap();
+        assert_eq!(diff.scope, ["code [1].rs"]);
+        assert!(!diff.inline.contains("OUTSIDE"));
+        let first = diff.patch.unwrap();
+        std::fs::write(&file, "fix\n").unwrap();
+        let second = review_patch(cwd, &diff.scope).await.unwrap();
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
+        let objects = run(repo, &["count-objects", "-v"]);
+        let change = second.since(cwd, &first).await.unwrap();
+        assert!(change.contains("-bug") && change.contains("+fix"), "{change}");
+        assert!(!change.contains("OUTSIDE"));
+        std::fs::write(&file, "base\n").unwrap();
+        let third = review_patch(cwd, &diff.scope).await.unwrap();
+        let change = third.since(cwd, &second).await.unwrap();
+        assert!(change.contains("-fix") && change.contains("+base"), "{change}");
+        assert_eq!(third.since(cwd, &third).await.unwrap(), "");
+        assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), index);
+        assert_eq!(run(repo, &["count-objects", "-v"]), objects);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("private.txt"), "PRIVATE").unwrap();
+        run(repo, &["add", "."]);
+        assert!(review_patch(cwd, &diff.scope).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn review_patch_bounds_large_changes_without_omitting_a_small_lockfile_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let file = repo.join("lock");
+        run(repo, &["init", "-q", "-b", "main"]);
+        let content = "entry = version\n".repeat(REVIEW_CAP / 16 + 1);
+        std::fs::write(&file, &content).unwrap();
+        run(repo, &["add", "."]);
+        run(repo, &["commit", "-qm", "base"]);
+        let cwd = repo.to_str().unwrap();
+        std::fs::write(&file, format!("{content}extra\n")).unwrap();
+        let diff = review_diff_context(cwd, 4000).await.unwrap();
+        assert!(diff.inline.contains("+extra"));
+        std::fs::write(&file, "removed\n").unwrap();
+        let diff = review_diff_context(cwd, 4000).await.unwrap();
+        assert!(diff.scope.is_empty() && diff.patch.is_none());
+        assert!(diff.inline.contains("2 MiB of diff"));
+        assert!(review_patch(cwd, &["../lock".to_owned()]).await.is_none());
+        std::fs::write(repo.join(".gitattributes"), "lock filter=custom\n").unwrap();
+        assert!(review_patch(cwd, &["lock".to_owned()]).await.is_none());
     }
 
     #[tokio::test]

@@ -4004,6 +4004,99 @@ async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
 }
 
 #[tokio::test]
+async fn reviewer_followup_keeps_the_original_scope_and_carries_provider_only_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    init_git_repo(&repo);
+    let log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &dir.path().join("claude.log"));
+    install_mock_codex(dir.path(), &log);
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo},
+            "agent": {"config": {"provider": "claude"}, "initialPrompt": "prepare review"}
+        }),
+    )
+    .await;
+    let parent_id = parent["payload"]["agent"]["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent_id).await;
+    let file = repo.join("hello.txt");
+    fs::write(&file, "first review\n").unwrap();
+    let spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request", "parentAgentId": parent_id, "role": "reviewer",
+            "to": "codex", "notifyParent": false, "prompt": "Review the changes"
+        }),
+    )
+    .await;
+    let worker = spawned["payload"]["workerId"].as_str().unwrap();
+    assert!(spawned["payload"]["agent"].get("reviewScope").is_none());
+    wait_turn_done(&mut sock, worker).await;
+    let send =
+        |words: &str| json!({"type":"agent.worker.send.request","workerId":worker,"text":words});
+    fs::write(&file, "fix\n").unwrap();
+    fs::write(repo.join("private.txt"), "SENSITIVE\n").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["add", "private.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let sent = ask(&mut sock, send("Check the fix")).await;
+    assert_eq!(sent["type"], "agent.worker.send.response", "{sent}");
+    wait_turn_done(&mut sock, worker).await;
+    let prompts = fs::read_to_string(&log).unwrap();
+    let turn = prompts.lines().last().unwrap();
+    assert!(
+        turn.contains("Changes since the last review") && turn.contains("Codex completed."),
+        "{turn}"
+    );
+    assert!(turn.contains("-first review") && turn.contains("+fix") && turn.contains("SHA-256"));
+    assert!(!turn.contains("SENSITIVE") && !turn.contains("private.txt"));
+    let read = ask(
+        &mut sock,
+        json!({"type":"agent.worker.read.request","workerId":worker}),
+    )
+    .await;
+    assert_eq!(read["payload"]["messages"][2]["text"], "Check the fix");
+    fs::write(&file, "initial\n").unwrap();
+    ask(&mut sock, send("Check the revert")).await;
+    wait_turn_done(&mut sock, worker).await;
+    let prompts = fs::read_to_string(&log).unwrap();
+    let turn = prompts.lines().last().unwrap();
+    assert!(turn.contains("-fix") && turn.contains("+initial"), "{turn}");
+    drop(sock);
+    let stop = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .args(["daemon", "stop", "--home"])
+        .arg(svc.0.path())
+        .output()
+        .unwrap();
+    assert!(stop.status.success());
+    svc.start();
+    let mut sock = svc.connect().await;
+    fs::write(&file, "after restart\n").unwrap();
+    ask(&mut sock, send("Recheck")).await;
+    wait_turn_done(&mut sock, worker).await;
+    let prompts = fs::read_to_string(&log).unwrap();
+    let turn = prompts.lines().last().unwrap();
+    assert!(
+        turn.contains("Baseline unavailable") && turn.contains("+after restart"),
+        "{turn}"
+    );
+    assert!(turn.contains("Codex completed."), "{turn}");
+    assert!(!turn.contains("SENSITIVE") && !turn.contains("private.txt"));
+}
+
+#[tokio::test]
 async fn composable_context_modes_and_path_traversal_rejection() {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("repo");
@@ -4087,6 +4180,13 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     let clean_rpc = rpc_since(off);
     assert!(!clean_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{clean_rpc}");
     assert!(!clean_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{clean_rpc}");
+    let clean_id = &clean_w["payload"]["workerId"];
+    ask(&mut sock, json!({"type":"agent.worker.send.request","workerId":clean_id,"text":"Still clean"})).await;
+    wait_turn_done(&mut sock, clean_id.as_str().unwrap()).await;
+    let prompts = fs::read_to_string(&codex_log).unwrap();
+    let turn = prompts.lines().last().unwrap();
+    assert!(turn.contains("Still clean"));
+    assert!(!turn.contains("UNCOMMITTED_DIFF_MARKER_99") && !turn.contains("Aries review context"));
 
     // 2. `context.mode == "brief"` (includeDiff omitted/false): injects parent brief, NO git diff!
     let off = rpc_len();

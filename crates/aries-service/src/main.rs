@@ -467,6 +467,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             | "agent.worker.read.request"
                             | "agent.worker.diff.request"
                             | "agent.worker.artifacts.request"
+                            | "agent.worker.send.request"
                             | "agent.worker.apply.request"
                             | "agent.worker.cleanup.request"
                             | "agent.worker.reconcile.request"
