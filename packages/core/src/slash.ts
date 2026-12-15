@@ -30,24 +30,6 @@ export const ORCHESTRATION_SLASH_COMMANDS: ReadonlyArray<{
   skill: false
 }> = [
   {
-    name: 'handoff',
-    description: 'Switch model in place or in a clean chat',
-    hint: '',
-    skill: false,
-  },
-  {
-    name: 'delegate',
-    description: 'Delegate a parallel subtask (isolated worktree)',
-    hint: '<task>',
-    skill: false,
-  },
-  {
-    name: 'review-with',
-    description: 'Review uncommitted changes with another model',
-    hint: '[focus]',
-    skill: false,
-  },
-  {
     name: 'btw',
     description: 'Read-only side question without polluting thread',
     hint: '<question>',
@@ -72,7 +54,20 @@ const IN_TERMINAL = [
 ]
 
 /** The commands with no place in Aries (its own terminal, editor and window take care of them). */
-const HIDDEN = ['vim', 'terminal-setup', 'ide', 'exit', 'quit', 'theme', 'statusline', 'output-style', 'upgrade']
+const HIDDEN = [
+  'vim',
+  'terminal-setup',
+  'ide',
+  'exit',
+  'quit',
+  'theme',
+  'statusline',
+  'output-style',
+  'upgrade',
+  'handoff',
+  'delegate',
+  'review-with',
+]
 
 /** The command a message is, alone: `/name` and nothing else but spaces. */
 function commandOf(text: string): string | null {

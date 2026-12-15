@@ -2,7 +2,7 @@
 //   1. /btw read-only side chat + Quote to main
 //   2. Cross-provider cohort delegation (claude -> 2x codex worktree workers)
 //   3. WorkTracks Managed Workers board + WorkerView + Apply changes
-//   4. Review with… button in Changes panel + read-only reviewer + Send to fix
+//   4. Review changes in Changes panel + /review-with + Send to fix
 //   5. Structured in-place Handoff (claude -> codex) + handoff timeline divider
 //   6. Global Needs you (Decisions) inbox page
 //   pnpm run build && node e2e/orchestration.mjs
@@ -180,14 +180,28 @@ try {
     await page.getByText('Claude analyzed the repository').first().waitFor({ timeout: 30_000 })
   })
 
-  await step('slash autocomplete surfaces /handoff, /delegate, /review-with, /btw + /delegate dialog', async () => {
+  await step('conversation actions omit manual orchestration', async () => {
+    await page.getByTestId('title-menu').click()
+    const menu = page.getByTestId('where-menu')
+    await menu.waitFor({ timeout: 10_000 })
+    if (await menu.getByText(/Handoff to another model|Delegate subtask/).count()) {
+      throw new Error('Unexpected manual orchestration actions')
+    }
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+    if (await page.getByRole('button', { name: /Ask another model|Implement in clean conversation/ }).count()) {
+      throw new Error('Unexpected manual message actions')
+    }
+  })
+
+  await step('slash menu offers /btw while typed /delegate still opens the dialog', async () => {
     const box = composer()
     await box.click()
     await box.fill('/')
-    await page.getByText('/handoff').first().waitFor({ timeout: 10_000 })
-    await page.getByText('/delegate').first().waitFor({ timeout: 10_000 })
-    await page.getByText('/review-with').first().waitFor({ timeout: 10_000 })
-    await page.getByText('/btw').first().waitFor({ timeout: 10_000 })
+    await page.getByText('/btw', { exact: true }).first().waitFor({ timeout: 10_000 })
+    for (const label of ['/handoff', '/delegate', '/review-with']) {
+      if (await page.getByText(label, { exact: true }).count()) throw new Error('Unexpected suggestion: ' + label)
+    }
     await shot('slash-orchestration-menu')
     await box.fill('/delegate Write auth tests')
     await box.press('Enter')
@@ -305,17 +319,27 @@ try {
     await page.getByText('Noted user-delegated worker 2 completion.').first().waitFor({ timeout: 30_000 })
   })
 
-  await step('Review with… cross-model reviewer', async () => {
+  await step('Review changes starts a read-only review on the current account', async () => {
     await page.getByRole('button', { name: 'Open a panel' }).click()
     await page.getByRole('menuitem', { name: /Changes/i }).click()
-    await page.getByRole('button', { name: 'Review with…' }).first().waitFor({ timeout: 15_000 })
-    await page.getByRole('button', { name: 'Review with…' }).first().click()
+    const changes = page.locator('[data-panel-page="changes"]')
+    await changes.getByRole('button', { name: 'Review changes', exact: true }).click()
+    const panel = page.getByTestId('workers-panel')
+    await panel.getByText('Review finding: worker1.txt looks clean').first().waitFor({ timeout: 30_000 })
+    await panel.getByRole('button', { name: 'Send to fix' }).waitFor()
+    if (await panel.getByRole('button', { name: /Forward|Retry with another model/ }).count()) {
+      throw new Error('Unexpected worker forwarding action')
+    }
+  })
+
+  await step('explicit /review-with still supports cross-model review', async () => {
+    const box = composer()
+    await box.fill('/review-with Check edge cases')
+    await box.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Review changes with…' })
+    if ((await dialog.getByRole('textbox').inputValue()) !== 'Check edge cases') throw new Error('Lost review focus')
     await shot('review-with-menu')
-    // Click Codex inside the Review with… popover (avoid matching clickable delivery rows in the timeline).
-    await page
-      .getByRole('button', { name: /^Codex$/i })
-      .last()
-      .click()
+    await dialog.getByRole('button', { name: /Codex/i }).click()
     const panel = page.getByTestId('workers-panel')
     await panel.getByText('Codex Review: worker1.txt looks good').first().waitFor({ timeout: 30_000 })
     await shot('reviewer-worker-view')
@@ -355,6 +379,9 @@ try {
         throw new Error('expected overlay mode while right Explorer makes conversation pane narrow')
       }
       await inspector.getByTestId('inspector-workers').waitFor({ timeout: 10_000 })
+      if (await inspector.getByRole('button', { name: /Handoff to another model|Delegate subtask/ }).count()) {
+        throw new Error('Unexpected manual summary actions')
+      }
       // Escape never closes the floating Summary card.
       await page.keyboard.press('Escape')
       await inspector.waitFor({ state: 'visible', timeout: 3_000 })

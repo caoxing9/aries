@@ -6,10 +6,9 @@ import { FileDiff, Maximize2, RefreshCw } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { plural, t } from '@/i18n'
-import { providerAvailable, type Workspace } from '@aries/core/model'
-import { useApp } from '@/store/app'
+import type { Workspace } from '@aries/core/model'
 import { showPane } from '../tabs/store'
-import { ReviewWithButton } from '../orchestration'
+import { ReviewChangesButton } from '../orchestration'
 import { totals } from './diff'
 import { DiffFiles } from './DiffFiles'
 import { EmptyState, Spinner, Stat } from './parts'
@@ -26,7 +25,6 @@ export function ChangesPanel({ workspace }: { workspace: Workspace }) {
 function Changes({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
   const changes = useReview((s) => s.changes[cwd])
-  const multiProvider = useApp((s) => s.providers.filter(providerAvailable).length >= 2)
   useEffect(() => watchChanges(cwd), [cwd])
 
   const files = changes?.files ?? []
@@ -64,7 +62,7 @@ function Changes({ workspace }: { workspace: Workspace }) {
         <span className="text-[12px] text-muted-foreground">{plural(files.length, '1 file', '{} files')}</span>
         <Stat {...totals(files)} />
         <span className="flex-1" />
-        <ReviewWithButton workspace={workspace} paths={files.map((f) => f.path)} compact={!multiProvider} />
+        <ReviewChangesButton workspace={workspace} paths={files.map((file) => file.path)} />
         <Button
           variant="ghost"
           size="icon-sm"

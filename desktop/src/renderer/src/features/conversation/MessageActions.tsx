@@ -1,15 +1,4 @@
-import {
-  ArrowRightLeft,
-  Copy,
-  FileText,
-  GitBranch,
-  MessageSquareShare,
-  MoreHorizontal,
-  Pencil,
-  RotateCw,
-  TextQuote,
-  Undo2,
-} from 'lucide-react'
+import { Copy, FileText, GitBranch, MoreHorizontal, Pencil, RotateCw, TextQuote, Undo2 } from 'lucide-react'
 import { createContext, type RefObject, useContext, useEffect, useState } from 'react'
 import {
   DropdownMenu,
@@ -28,7 +17,6 @@ import { chosenIn } from '../timeline/Notes'
 import { messageWords, sentAt } from '@aries/core/text'
 import { type RewindMode, rewindModes } from '@aries/core/conversation'
 import { putMessageBack } from '../composer/actions'
-import { openAskAnotherModelDialog, openHandoffDialog } from '../orchestration'
 import { editFrom, fork, rewind } from './store'
 
 /** What the rows of a conversation may do: none in a sub-agent's, read-only one. */
@@ -148,14 +136,6 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
       <Action label={t('Copy message')} onClick={() => copy(words)}>
         <Copy />
       </Action>
-      {ctx && !ctx.readOnly && agent && words.trim() && (
-        <Action
-          label={t('Ask another model…')}
-          onClick={() => openAskAnotherModelDialog(agent, words, t('Attached message'))}
-        >
-          <MessageSquareShare />
-        </Action>
-      )}
       {canRewind && (
         <DropdownMenu onOpenChange={setMenu}>
           <DropdownMenuTrigger asChild>
@@ -249,19 +229,6 @@ export function ReplyActions({
         <>
           <Action label={t('Fork conversation')} onClick={() => void fork(agent)}>
             <GitBranch />
-          </Action>
-          <Action
-            label={t('Ask another model…')}
-            lit={!!chosen}
-            onClick={() => openAskAnotherModelDialog(agent, chosen ?? text, agent.model || agent.provider)}
-          >
-            <MessageSquareShare />
-          </Action>
-          <Action
-            label={t('Implement in clean conversation…')}
-            onClick={() => openHandoffDialog(agent, undefined, undefined, 'new_conversation', chosen ?? text)}
-          >
-            <ArrowRightLeft />
           </Action>
           <Action
             label={t('Quote in a message')}

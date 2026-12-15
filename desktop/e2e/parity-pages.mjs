@@ -166,10 +166,14 @@ async function run(lang) {
     await closeDialog()
 
     // Orchestration
-    await tab('Orchestration')
-    await see(tr('Cross-provider orchestration'))
-    await see(tr('Default reviewer'))
+    await tab('Collaboration')
+    await see(tr('Cross-provider collaboration'))
+    if (await main.getByText(tr('Default side chat'), { exact: true }).count()) {
+      throw new Error('Advanced collaboration settings should be collapsed')
+    }
+    await main.getByRole('button', { name: tr('Advanced'), exact: true }).click()
     await see(tr('Default side chat'))
+    await see(tr('Worker timeout'))
     await shot('orchestration')
 
     // Worktrees

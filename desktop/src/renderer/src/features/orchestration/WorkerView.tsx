@@ -11,7 +11,6 @@ import {
   FileDiff,
   FileText,
   FolderOutput,
-  Forward,
   GitBranch,
   Loader2,
   MessageSquareReply,
@@ -54,8 +53,6 @@ import {
   cleanupWorker,
   closeWorkerView,
   lastAssistantReply,
-  openDelegateDialog,
-  openForwardWorkerDialog,
   openWorkerDiffDialog,
   sendToWorker,
   sendWorkerFeedbackToParent,
@@ -425,7 +422,6 @@ export function WorkerView({
     outcome !== 'interrupted' &&
     outcome !== 'failed' &&
     (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
-  const canForward = !running && !canRetry && !!parent && (!!latestReply || (isIsolatedDir && artifacts.length > 0))
   const hasMetaOrActions =
     isReadOnly ||
     isWorktree ||
@@ -435,7 +431,6 @@ export function WorkerView({
     !!lineage?.appliedAt ||
     canRetry ||
     canSendBack ||
-    canForward ||
     canPreviewDiff ||
     canApply
 
@@ -563,45 +558,26 @@ export function WorkerView({
               </span>
             )}
 
-            {(canRetry || canSendBack || canForward || canPreviewDiff || canApply) && (
+            {(canRetry || canSendBack || canPreviewDiff || canApply) && (
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 {canRetry && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="h-6.5 px-2 text-[11.5px]"
-                      disabled={sending}
-                      onClick={() => {
-                        setSending(true)
-                        void sendToWorker(
-                          worker.id,
-                          initialPrompt || t('Retry the interrupted subtask cleanly.'),
-                        ).finally(() => setSending(false))
-                      }}
-                      data-testid="worker-retry-btn"
-                    >
-                      <RotateCw className="size-3" />
-                      {t('Retry')}
-                    </Button>
-                    {parent && (
-                      <Button
-                        size="sm"
-                        className="h-6.5 px-2.5 text-[11.5px]"
-                        onClick={() =>
-                          openDelegateDialog(parent, {
-                            prompt: initialPrompt || lineage?.label || worker.title,
-                            isolation: isReadOnly ? 'readonly' : 'isolated',
-                            label: lineage?.label || worker.title,
-                          })
-                        }
-                        data-testid="worker-retry-other-model-btn"
-                      >
-                        <Forward className="size-3" />
-                        {t('Retry with another model')}
-                      </Button>
-                    )}
-                  </>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-6.5 px-2 text-[11.5px]"
+                    disabled={sending}
+                    onClick={() => {
+                      setSending(true)
+                      void sendToWorker(
+                        worker.id,
+                        initialPrompt || t('Retry the interrupted subtask cleanly.'),
+                      ).finally(() => setSending(false))
+                    }}
+                    data-testid="worker-retry-btn"
+                  >
+                    <RotateCw className="size-3" />
+                    {t('Retry')}
+                  </Button>
                 )}
                 {canSendBack && (
                   <Button
@@ -615,21 +591,6 @@ export function WorkerView({
                   >
                     <MessageSquareReply className="size-3" />
                     {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
-                  </Button>
-                )}
-                {canForward && parent && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-6.5 px-2 text-[11.5px]"
-                    title={t('Forward to another model')}
-                    onClick={() =>
-                      openForwardWorkerDialog(parent, worker, latestReply || lastAssistantReply(worker.id))
-                    }
-                    data-testid="worker-forward-btn"
-                  >
-                    <Forward className="size-3" />
-                    {t('Forward…')}
                   </Button>
                 )}
                 {canPreviewDiff && (

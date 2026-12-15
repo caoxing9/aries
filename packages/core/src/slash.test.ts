@@ -63,6 +63,8 @@ describe("Claude Code's interactive commands", () => {
       prompt: 'check error handling',
     })
     expect(native('/review', 'claude')).toBeNull()
-    expect(ORCHESTRATION_SLASH_COMMANDS.map((c) => c.name)).toEqual(['handoff', 'delegate', 'review-with', 'btw'])
+    expect(ORCHESTRATION_SLASH_COMMANDS.map((c) => c.name)).toEqual(['btw'])
+    for (const name of ['handoff', 'delegate', 'review-with']) expect(hidden(name)).toBe(true)
+    expect(hidden('btw')).toBe(false)
   })
 })

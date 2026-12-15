@@ -671,14 +671,12 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   )
 }
 
-/** Dialog triggered by composer button, `/delegate`, MessageActions ("Ask another model…"), WorkerView ("Forward…"), Shared notes, or Summary panel. */
 export function DelegateDialog() {
   useZh()
   const state = useOrchestration((s) => s.delegateDialog)
   if (!state) return null
   const key = [
     state.agent.id,
-    state.sourceWorkerId ?? '',
     state.title ?? '',
     state.contextMode ?? '',
     state.attachments?.length ?? 0,

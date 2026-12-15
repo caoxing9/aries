@@ -12,7 +12,6 @@ import {
   Loader2,
   MessageSquareReply,
   Pencil,
-  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -35,7 +34,6 @@ import {
   closeBoardItemPreview,
   closeWorkerDiffDialog,
   deleteBoardItem,
-  openAskFromBoardItem,
   quoteBoardItemToParent,
   updateBoardItem,
   useOrchestration,
@@ -578,18 +576,6 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
                 >
                   <MessageSquareReply className="size-3.5" />
                   {t('Quote to main')}
-                </Button>
-              )}
-              {!isBinary && hasParentAgent && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-8 px-3 text-[12.5px]"
-                  onClick={() => openAskFromBoardItem(boardId, liveItem)}
-                  data-testid="board-preview-ask-btn"
-                >
-                  <Sparkles className="size-3.5 text-primary" />
-                  {t('Verify with another model')}
                 </Button>
               )}
               {canEdit && (

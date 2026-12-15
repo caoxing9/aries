@@ -328,8 +328,7 @@ function List({
       const p = providers.find((x) => x.id === tab.id)
       if (p && !providerAvailable(p))
         note = [tf('{} is not available', p.label), p.error || t("Not installed on this computer, or it can't start")]
-      else if (p && c.live && p.id !== c.provider)
-        intro = tf('Switch to {}: hand off here or in a clean conversation', p.label)
+      else if (p && c.live && p.id !== c.provider) intro = tf('Switch to {}', p.label)
     }
     let hadModels = false
     let rows: Row[] = []

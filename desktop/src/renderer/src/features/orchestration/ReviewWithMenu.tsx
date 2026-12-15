@@ -1,42 +1,26 @@
-// One-click cross-model diff review popover ("Review with…") and `/btw` quick prompt dialog.
-
 import { ChevronDown, MessageSquareDashed, ScanEye, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { t, tf, useZh } from '@/i18n'
 import { modelShortLabel } from '@aries/core/mentions'
-import { type Agent, providerAvailable, providerDefaultModel, type Workspace } from '@aries/core/model'
+import { providerAvailable, providerDefaultModel, type Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { useApp } from '@/store/app'
+import { notify, useApp } from '@/store/app'
 import { usePages } from '../pages/store'
 import { Mark } from '../composer/marks'
 import {
   closeReviewDialog,
   closeSideChatDialog,
   configuredOrchestrationTarget,
+  currentReviewAgent,
+  currentReviewProvider,
   type ReviewDialogState,
   type SideChatDialogState,
   spawnReviewWorker,
   spawnSideChat,
   useOrchestration,
 } from './store'
-
-/** Reactive selector resolving the active conversation for `workspace` (falling back to newest). */
-function useActiveAgentFor(workspaceId: string, explicit?: Agent): Agent | undefined {
-  return useApp((s) => {
-    if (explicit && !explicit.archived) return explicit
-    const open = s.view.kind === 'workspace' ? s.view.agentId : undefined
-    if (open && s.agents[open]?.workspaceId === workspaceId && !s.agents[open].archived) return s.agents[open]
-    let best: Agent | undefined
-    for (const a of Object.values(s.agents)) {
-      if (a.archived || a.parentId || a.workspaceId !== workspaceId) continue
-      if (!best || a.updatedAt.localeCompare(best.updatedAt) > 0) best = a
-    }
-    return best
-  })
-}
 
 function ProviderChoiceList({
   currentProvider,
@@ -92,117 +76,48 @@ function ProviderChoiceList({
   )
 }
 
-/** Compact "Review with…" popover button placed in ChangesPanel, DiffPane, and Summary headers. */
-export function ReviewWithButton({
+export function ReviewChangesButton({
   workspace,
-  agent: explicitAgent,
   paths,
   compact = false,
-  inSummary = false,
   onStarted,
 }: {
   workspace: Workspace
-  agent?: Agent
   paths?: string[]
   compact?: boolean
-  inSummary?: boolean
   onStarted?: () => void
 }) {
   useZh()
-  const [open, setOpen] = useState(false)
-  const [focus, setFocus] = useState('')
-  const [notifyParent, setNotifyParent] = useState(false)
-  const [showOptions, setShowOptions] = useState(false)
-  const agent = useActiveAgentFor(workspace.id, explicitAgent)
+  const [starting, setStarting] = useState(false)
+  const agent = useApp((state) => currentReviewAgent(workspace.id, state))
+  const providers = useApp((state) => state.providers)
+  const diagnostics = usePages((state) => state.diagnostics)
   if (!agent) return null
 
+  const provider = currentReviewProvider(agent, providers, diagnostics)
+  const title = provider
+    ? tf('Read-only review · {}', provider.label)
+    : t('Read-only review is unavailable for this conversation.')
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) setShowOptions(false)
+    <button
+      type="button"
+      title={title}
+      aria-label={t('Review changes')}
+      disabled={starting}
+      onClick={async () => {
+        if (!provider) return notify(title, 'error')
+        setStarting(true)
+        try {
+          if (await spawnReviewWorker(agent, agent.provider, agent.model, undefined, paths)) onStarted?.()
+        } finally {
+          setStarting(false)
+        }
       }}
+      className="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground disabled:opacity-50"
     >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          title={t('Review changes with another model (read-only)')}
-          aria-label={t('Review with…')}
-          className={cn(
-            'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground',
-            open && 'bg-(--hl) text-foreground',
-          )}
-          data-testid="review-with-button"
-        >
-          <ScanEye className="size-3.5" />
-          {!compact && <span>{t('Review with…')}</span>}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        sideOffset={6}
-        className="w-[320px] max-w-[calc(100vw-24px)] p-2"
-        data-summary-portal={inSummary ? 'true' : undefined}
-      >
-        <ProviderChoiceList
-          currentProvider={agent.provider}
-          onPick={(provider, model) => {
-            setOpen(false)
-            setShowOptions(false)
-            onStarted?.()
-            void spawnReviewWorker(agent, provider, model, focus, paths, notifyParent)
-            setFocus('')
-          }}
-        />
-        <div className="mt-1.5 border-t border-border/60 pt-1.5">
-          <button
-            type="button"
-            onClick={() => setShowOptions((v) => !v)}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[11.5px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
-          >
-            <ShieldCheck className="size-3 shrink-0 text-primary/80" />
-            <span className="min-w-0 flex-1 truncate">
-              {t('Read-only')} · {notifyParent ? t('Return result to main') : t('Pause for my review')}
-            </span>
-            <span className="shrink-0 text-[11px]">{t('Adjust')}</span>
-            <ChevronDown className={cn('size-3 shrink-0 transition-transform', showOptions && 'rotate-180')} />
-          </button>
-          {showOptions && (
-            <div className="mt-1.5 flex flex-col gap-1.5 px-1 pb-0.5">
-              <input
-                value={focus}
-                onChange={(e) => setFocus(e.target.value)}
-                placeholder={t('Optional focus (e.g. edge cases, security)…')}
-                className="h-8 w-full rounded-lg border bg-background px-2.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
-              />
-              <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setNotifyParent(false)}
-                  className={cn(
-                    'flex-1 rounded-md px-2 py-1 transition-colors',
-                    !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-                  )}
-                >
-                  {t('Pause for my review')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNotifyParent(true)}
-                  className={cn(
-                    'flex-1 rounded-md px-2 py-1 transition-colors',
-                    notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-                  )}
-                >
-                  {t('Return result to main')}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+      <ScanEye className="size-3.5" />
+      {!compact && <span>{t('Review changes')}</span>}
+    </button>
   )
 }
 

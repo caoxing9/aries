@@ -1,7 +1,7 @@
 // Universal side-by-side comparison modal for 2–3 supervised workers under a
 // parent conversation: renders provider/model/routeReason metadata, rendered
 // Markdown replies, produced artifacts or git diff stats (+ clickable diff
-// preview), and 1-click Send to main / Forward / Publish / Apply / Copy actions.
+// preview), and 1-click Send to main / Publish / Apply / Copy actions.
 
 import {
   AlertTriangle,
@@ -12,7 +12,6 @@ import {
   FileDiff,
   FileText,
   FolderOutput,
-  Forward,
   GitBranch,
   Loader2,
   MessageSquareReply,
@@ -48,7 +47,6 @@ import { useElapsed, workerActivitySummary } from './activity'
 import {
   applyWorkerChanges,
   closeWorkersCompare,
-  openForwardWorkerDialog,
   openWorkerDiffDialog,
   openWorkerView,
   pickDefaultCompareWorkers,
@@ -265,19 +263,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
         >
           <MessageSquareReply className="size-3.5" />
           {t('Send to main')}
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          className="h-7 px-2.5 text-[12px]"
-          disabled={running || (!latestReply && artifacts.length === 0)}
-          onClick={() => {
-            closeWorkersCompare()
-            openForwardWorkerDialog(parent, worker, latestReply)
-          }}
-        >
-          <Forward className="size-3.5" />
-          {t('Forward…')}
         </Button>
         <span className="flex-1" />
         {canApplyDiff ? (
