@@ -31,6 +31,7 @@ import {
   windowState,
 } from './window'
 import './claude'
+import './computer'
 import './usage'
 import { registerSettings } from './settings'
 

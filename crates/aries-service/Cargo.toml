@@ -16,6 +16,8 @@ futures-util = { version = "0.3", features = ["sink"] }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# Checks the Cua Driver release it downloads (`computer`).
+sha2 = "0.11"
 toml_edit = "0.25"
 # Dictation recognized on this computer (`speech`): sherpa-onnx with
 # onnxruntime, linked in; the models are downloaded when asked for.

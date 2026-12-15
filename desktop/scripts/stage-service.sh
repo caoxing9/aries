@@ -54,6 +54,34 @@ done
 find "$DEST/plugins" -name '__pycache__' -prune -exec rm -rf {} +
 find "$DEST/plugins" -name 'test_*' -delete
 
+# Computer use's driver (Cua Driver, `crates/aries-service/src/computer.rs`)
+# on the Mac, beside the service, where it looks first: the release that
+# file pins, checked against the SHA-256 it gives. Elsewhere the service
+# downloads it when computer use is turned on. ARIES_SKIP_CUA_DRIVER=1 leaves
+# it out.
+if [ "$(uname -s)" = Darwin ] && [ -z "${ARIES_SKIP_CUA_DRIVER:-}" ]; then
+    COMPUTER="$ROOT/crates/aries-service/src/computer.rs"
+    CUA_VERSION="$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' "$COMPUTER")"
+    CUA_ASSET="cua-driver-rs-$CUA_VERSION-darwin-universal-binary.tar.gz"
+    CUA_SHA="$(grep -A1 "asset: \"$CUA_ASSET\"" "$COMPUTER" | sed -n 's/.*sha256: "\([0-9a-f]\{64\}\)".*/\1/p' | head -n 1)"
+    [ -n "$CUA_VERSION" ] && [ -n "$CUA_SHA" ] || { echo "no Cua Driver release in $COMPUTER" >&2; exit 1; }
+    CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/aries-build"
+    mkdir -p "$CACHE"
+    if ! echo "$CUA_SHA  $CACHE/$CUA_ASSET" | shasum -a 256 -c - >/dev/null 2>&1; then
+        curl --location --fail --silent --show-error --retry 3 --output "$CACHE/$CUA_ASSET.part" \
+            "https://github.com/trycua/cua/releases/download/cua-driver-rs-v$CUA_VERSION/$CUA_ASSET"
+        mv "$CACHE/$CUA_ASSET.part" "$CACHE/$CUA_ASSET"
+        echo "$CUA_SHA  $CACHE/$CUA_ASSET" | shasum -a 256 -c - >/dev/null || {
+            echo "$CUA_ASSET does not match its checksum" >&2
+            rm -f "$CACHE/$CUA_ASSET"
+            exit 1
+        }
+    fi
+    tar -xzf "$CACHE/$CUA_ASSET" -C "$DEST" cua-driver
+    chmod 755 "$DEST/cua-driver"
+    "$DEST/cua-driver" --version >/dev/null
+fi
+
 "$DEST/aries-service$EXE" --version >/dev/null
 if [ -x "$DEST/aries-p2p$EXE" ]; then "$DEST/aries-p2p$EXE" --version >/dev/null; fi
 echo "staged $("$DEST/aries-service$EXE" --version) ($(lipo -archs "$DEST/aries-service$EXE" 2>/dev/null || uname -m)) and $(ls "$DEST/plugins" | wc -l | tr -d ' ') plugins in $DEST"

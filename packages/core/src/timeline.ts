@@ -1,5 +1,7 @@
 // An agent's conversation, row by row, and how live events join it.
 
+import { computerApp, computerTool } from './computer'
+
 type Json = Record<string, unknown>
 
 export interface TodoLine {
@@ -258,13 +260,16 @@ export function itemOf(v: unknown): Item | null {
       const detail = ((v as Json).detail as Json | undefined) ?? {}
       const error = (v as Json).error
       const at = str(v, 'at')
+      const name = str(v, 'name') ?? ''
+      // Computer use: shown by what it did, in which app.
+      const computer = computerTool(name) !== null
       return {
         kind: 'tool',
         callId: str(v, 'callId') ?? '',
-        name: str(v, 'name') ?? '',
-        detailType: str(detail, 'type') ?? '',
+        name,
+        detailType: computer ? 'computer' : (str(detail, 'type') ?? ''),
         status: str(v, 'status') ?? '',
-        summary: summarizeTool(detail),
+        summary: computer ? computerApp(detail.input) : summarizeTool(detail),
         detail,
         error:
           error === undefined || error === null

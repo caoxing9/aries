@@ -1,0 +1,152 @@
+// Settings › Computer use: whether the agents may use the apps of the
+// computer the service runs on (the service's `computer.rs`, Cua Driver),
+// the driver's state, and, on this Mac, Aries's own Accessibility and
+// Screen Recording grants, which the driver acts with.
+
+import { Check } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ErrorLine, Spinner, Switch } from '@/components/blocks'
+import { Button } from '@/components/ui/button'
+import { t, tf } from '@/i18n'
+import { client, failed } from '@/store/app'
+import type { ComputerPermissions } from '../../../../shared/bridge'
+import { SCard, SRow } from './settingsKit'
+import { isThisMac, loadConfig } from './store'
+
+interface ComputerStatus {
+  enabled: boolean
+  supported: boolean
+  version: string
+  installed: boolean
+  bundled: boolean
+  downloading: boolean
+  error: string | null
+  embedded: boolean
+}
+
+export function ComputerSection() {
+  const [status, setStatus] = useState<ComputerStatus | null>(null)
+  const [grants, setGrants] = useState<ComputerPermissions | null>(null)
+  const [error, setError] = useState<string>()
+  const mine = isThisMac() && !!window.aries.computer
+  const ask = (type: string, body: Record<string, unknown> = {}): Promise<void> =>
+    client
+      .request(type, body, 15_000)
+      .then((p) => {
+        setError(undefined)
+        setStatus(p as unknown as ComputerStatus)
+      })
+      .catch((e: Error) => setError(e.message))
+  const checkGrants = (): void => {
+    if (mine) void window.aries.computer?.permissions().then(setGrants)
+  }
+  useEffect(() => {
+    void ask('computer/status')
+    checkGrants()
+    // Grants given in System Settings show when the window is back in front.
+    const again = (): void => checkGrants()
+    window.addEventListener('focus', again)
+    return () => window.removeEventListener('focus', again)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // While the driver downloads, how it goes.
+  useEffect(() => {
+    if (!status?.downloading) return
+    const timer = window.setInterval(() => void ask('computer/status'), 1500)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status?.downloading])
+  const setEnabled = (on: boolean): void => {
+    void ask('computer/set', { enabled: on }).then(() => loadConfig())
+  }
+  const grant = (which: 'accessibility' | 'screenRecording'): void => {
+    void window.aries.computer
+      ?.ask(which)
+      .then(setGrants)
+      .catch(failed(t('Could not open System Settings')))
+  }
+  const enabled = status?.enabled ?? false
+  const showGrants = enabled && mine && grants?.mac && status?.embedded
+  return (
+    <>
+      <SCard>
+        <SRow
+          id="computer-enabled"
+          title={t('Computer use')}
+          hint={t(
+            'Every agent, Claude Code, Codex, Gemini, Antigravity or Grok, can use the apps on this computer: it sees their windows and clicks and types in them in the background. Each action is approved like any other tool.',
+          )}
+        >
+          <Switch
+            checked={enabled}
+            disabled={!status || (!status.supported && !enabled)}
+            onCheckedChange={setEnabled}
+            aria-label={t('Computer use')}
+          />
+        </SRow>
+        {status && enabled && (
+          <SRow
+            id="computer-driver"
+            title={t('Cua Driver')}
+            hint={
+              status.installed
+                ? tf(status.bundled ? 'Version {}, carried by Aries.' : 'Version {}, downloaded.', status.version)
+                : status.downloading
+                  ? t('Downloading…')
+                  : status.supported
+                    ? t('Not downloaded yet.')
+                    : t('Not available on this computer.')
+            }
+          >
+            {status.installed ? (
+              <Check className="size-4 text-(--ok)" />
+            ) : status.downloading ? (
+              <Spinner />
+            ) : status.supported ? (
+              <Button size="sm" variant="outline" onClick={() => void ask('computer/install')}>
+                {t('Download')}
+              </Button>
+            ) : null}
+          </SRow>
+        )}
+        {showGrants && grants && (
+          <>
+            <SRow
+              id="computer-accessibility"
+              title={t('Accessibility')}
+              hint={t('Lets Aries click, type and read the apps’ windows.')}
+            >
+              {grants.accessibility ? (
+                <Check className="size-4 text-(--ok)" />
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => grant('accessibility')}>
+                  {t('Allow')}
+                </Button>
+              )}
+            </SRow>
+            <SRow
+              id="computer-screen"
+              title={t('Screen Recording')}
+              hint={t('Lets Aries see the apps’ windows, for screenshots of them.')}
+            >
+              {grants.screenRecording ? (
+                <Check className="size-4 text-(--ok)" />
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => grant('screenRecording')}>
+                  {t('Allow')}
+                </Button>
+              )}
+            </SRow>
+          </>
+        )}
+      </SCard>
+      {status?.error && <ErrorLine message={status.error} onRetry={() => void ask('computer/install')} />}
+      {error && <ErrorLine message={error} onRetry={() => void ask('computer/status')} />}
+      {enabled && (
+        <p className="px-1 text-[12px] text-muted-foreground">
+          {t('Sessions started from now on have it; a running one gets it when it starts again.')}
+        </p>
+      )}
+    </>
+  )
+}

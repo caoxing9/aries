@@ -20,6 +20,7 @@ import {
   KeyRound,
   MessageSquareDashed,
   MessageSquareText,
+  Monitor,
   Minus,
   Plus,
   RotateCw,
@@ -89,6 +90,7 @@ import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
 import { McpSection } from './SettingsMcp'
+import { ComputerSection } from './SettingsComputer'
 import { MemorySection } from './SettingsMemory'
 import { SkillsSection } from './SettingsSkills'
 import {
@@ -125,6 +127,7 @@ type Tab =
   | 'environment'
   | 'skills'
   | 'memory'
+  | 'computer'
   | 'mcp'
   | 'worktrees'
   | 'connections'
@@ -182,6 +185,12 @@ const TABS: TabDef[] = [
     icon: <Brain />,
   },
   {
+    id: 'computer',
+    label: 'Computer use',
+    about: 'The apps on this computer, for every agent to see and use in the background.',
+    icon: <Monitor />,
+  },
+  {
     id: 'mcp',
     label: 'MCP',
     about: 'MCP servers every agent has, each written into its own file.',
@@ -211,7 +220,10 @@ const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id,
 
 const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
-  { heading: 'AI & Agents', tabs: ['providers', 'orchestration', 'environment', 'skills', 'memory', 'mcp'] },
+  {
+    heading: 'AI & Agents',
+    tabs: ['providers', 'orchestration', 'environment', 'skills', 'memory', 'computer', 'mcp'],
+  },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
 ]
@@ -311,6 +323,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'memory',
     label: "Share Claude Code's own memory",
     keywords: 'claude auto memory 自动记忆',
+  },
+  {
+    id: 'computer-enabled',
+    tab: 'computer',
+    label: 'Computer use',
+    keywords: 'computer use apps desktop click type screen accessibility cua 操作电脑 电脑 应用 屏幕 辅助功能',
   },
   {
     id: 'mcp-servers',
@@ -514,6 +532,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}
                 {tab === 'memory' && <MemorySection />}
+                {tab === 'computer' && <ComputerSection />}
                 {tab === 'mcp' && <McpSection />}
                 {tab === 'worktrees' && (
                   <WorktreesSection onOpenMaintenance={() => jumpTo('maintenance', 'managed-worktrees')} />
@@ -2704,6 +2723,13 @@ registerCommands([
     group: 'Settings',
     keywords: ['memory', 'remember', 'forget', 'agents'],
     run: () => openSettings('memory'),
+  },
+  {
+    id: 'settings.computer',
+    label: 'Computer use',
+    group: 'Settings',
+    keywords: ['computer', 'apps', 'desktop', 'accessibility', 'screen'],
+    run: () => openSettings('computer'),
   },
   {
     id: 'settings.mcp',

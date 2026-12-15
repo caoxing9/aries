@@ -492,5 +492,19 @@
   "Switch account": "切换账号",
   "Other providers": "其他提供商",
   "Continue after a usage limit": "用量限制解除后自动继续",
-  "A conversation stopped by its plan's usage limit goes on once the limit resets, when that is within a day (Claude and Codex)": "会话因用量限制中断后，等额度重置就自动接着做；超过一天才重置的不等（支持 Claude 和 Codex）"
+  "A conversation stopped by its plan's usage limit goes on once the limit resets, when that is within a day (Claude and Codex)": "会话因用量限制中断后，等额度重置就自动接着做；超过一天才重置的不等（支持 Claude 和 Codex）",
+  "The apps on this computer, for every agent to see and use in the background.": "这台电脑上的应用，供每个代理在后台查看和操作。",
+  "Every agent, Claude Code, Codex, Gemini, Antigravity or Grok, can use the apps on this computer: it sees their windows and clicks and types in them in the background. Each action is approved like any other tool.": "每个代理（Claude Code、Codex、Gemini、Antigravity 或 Grok）都能使用这台电脑上的应用：在后台查看窗口、点击和输入。每个操作都像其他工具一样需要批准。",
+  "Cua Driver": "Cua Driver",
+  "Version {}, carried by Aries.": "版本 {}，随 Aries 附带。",
+  "Version {}, downloaded.": "版本 {}，已下载。",
+  "Downloading…": "正在下载…",
+  "Not downloaded yet.": "尚未下载。",
+  "Not available on this computer.": "这台电脑不支持。",
+  "Accessibility": "辅助功能",
+  "Lets Aries click, type and read the apps’ windows.": "让 Aries 能点击、输入和读取应用窗口。",
+  "Screen Recording": "屏幕录制",
+  "Lets Aries see the apps’ windows, for screenshots of them.": "让 Aries 能看到应用窗口，用于截图。",
+  "Could not open System Settings": "无法打开系统设置",
+  "Sessions started from now on have it; a running one gets it when it starts again.": "之后启动的会话会获得此能力；正在运行的会话重新启动后生效。"
 }

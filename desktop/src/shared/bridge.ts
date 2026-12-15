@@ -228,6 +228,12 @@ export interface AriesBridge {
   claudeBackgroundSessions(): Promise<string[]>
   /** Stops one there (`claude stop`); its conversation is kept. */
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Aries's own Accessibility and Screen Recording grants, which computer use acts with (`src/main/computer.ts`). */
+  computer?: {
+    permissions(): Promise<ComputerPermissions>
+    /** Asks for one (macOS's prompt, or its pane in System Settings); how they stand after. */
+    ask(which: 'accessibility' | 'screenRecording'): Promise<ComputerPermissions>
+  }
   /** The composer's asks of the system (`src/main/composer.ts`). */
   composer?: ComposerBridge
   /** A dropped or pasted file's path on this Mac (`webUtils.getPathForFile`). */
@@ -277,4 +283,11 @@ export interface UsageBridge {
   spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
   /** Caps space `home` at `cap` USD a month; `null` lifts it. Measured again at once. */
   setSpaceCap(home: string, cap: number | null): Promise<void>
+}
+
+/** Whether computer use may act on this computer: a Mac asks for both grants. */
+export interface ComputerPermissions {
+  mac: boolean
+  accessibility: boolean
+  screenRecording: boolean
 }

@@ -187,6 +187,7 @@ dependencies = [
  "security-framework 2.11.1",
  "serde",
  "serde_json",
+ "sha2",
  "sherpa-onnx",
  "tar",
  "tempfile",

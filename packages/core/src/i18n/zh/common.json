@@ -1708,5 +1708,15 @@
   "2x speed, increased usage": "2 倍速度，用量更多",
   "1.5x speed, increased usage": "1.5 倍速度，用量更多",
   "1.5x speed": "1.5 倍速度",
-  "The fastest available responses for latency-sensitive work.": "最快的响应，适合对延迟敏感的工作"
+  "The fastest available responses for latency-sensitive work.": "最快的响应，适合对延迟敏感的工作",
+  "Click": "点击",
+  "Type text": "输入文字",
+  "Press keys": "按键",
+  "Scroll": "滚动",
+  "Drag": "拖动",
+  "Open app": "打开应用",
+  "List apps": "列出应用",
+  "List windows": "列出窗口",
+  "Look at screen": "查看屏幕",
+  "Computer use": "操作电脑"
 }

@@ -1146,6 +1146,11 @@ fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: boo
     {
         out.push(browser);
     }
+    if let Some(computer) = super::acp_computer_mcp_server(start)
+        && !out.iter().any(|s| s["name"] == crate::computer::SERVER)
+    {
+        out.push(computer);
+    }
     out
 }
 
@@ -6900,6 +6905,7 @@ mod tests {
                 aries_home: Some(PathBuf::from("/tmp/aries-svc")),
                 memory: false,
                 browser: None,
+                computer: None,
             },
         };
         let without_orch = session_mcp_servers_for(&start, false, false);
@@ -6916,6 +6922,21 @@ mod tests {
         assert_eq!(browser["args"][1], "/opt/homebrew/bin/uvx");
         assert_eq!(browser["env"], json!([]));
         start.orchestration.browser = None;
+
+        assert!(!with_browser.iter().any(|s| s["name"] == "cua-driver"));
+        start.orchestration.computer = Some(PathBuf::from("/opt/aries/cua-driver"));
+        let with_computer = session_mcp_servers_for(&start, false, false);
+        let computer = with_computer
+            .iter()
+            .find(|s| s["name"] == "cua-driver")
+            .expect("injected cua-driver");
+        assert_eq!(computer["command"], "/opt/aries/cua-driver");
+        assert_eq!(computer["args"], json!(crate::computer::args()));
+        assert_eq!(
+            computer["env"][0],
+            json!({"name": "CUA_DRIVER_RS_TELEMETRY_ENABLED", "value": "false"})
+        );
+        start.orchestration.computer = None;
 
         start.orchestration.can_orchestrate = true;
         let with_orch = session_mcp_servers_for(&start, false, false);

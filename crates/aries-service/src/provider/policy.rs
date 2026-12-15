@@ -84,6 +84,10 @@ pub struct OrchestrationContext {
     /// The `uvx` that runs the browser's MCP server (`aries_browser`, see
     /// [`crate::browser`]); `None` when this host has none yet.
     pub browser: Option<PathBuf>,
+    /// The Cua Driver that runs the computer-use MCP server (`cua-driver`,
+    /// see [`crate::computer`]); `None` while computer use is off or the
+    /// driver is not here yet.
+    pub computer: Option<PathBuf>,
 }
 
 /// Deterministic outcome of evaluating a tool or plan permission request.
@@ -2745,6 +2749,7 @@ mod tests {
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             browser: None,
+            computer: None,
         };
 
         assert_eq!(
@@ -2804,6 +2809,7 @@ mod tests {
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             browser: None,
+            computer: None,
         };
         assert!(matches!(
             evaluate_asked(
@@ -2820,6 +2826,7 @@ mod tests {
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             browser: None,
+            computer: None,
         };
         assert_eq!(
             evaluate_asked(
