@@ -1718,5 +1718,12 @@
   "List apps": "列出应用",
   "List windows": "列出窗口",
   "Look at screen": "查看屏幕",
-  "Computer use": "操作电脑"
+  "Computer use": "操作电脑",
+  "Away from its network, try first": "不在同一网络时优先",
+  "Peer to peer": "点对点",
+  "Relay": "中转",
+  "Reaching another computer: peer to peer goes directly when the two can punch through; the relay goes through its relay server. The other is tried after": "连接其他电脑时：点对点在能打洞时直接相连，中转经过对方的中转服务器。另一种会作为后备再试",
+  "Peer to peer goes directly when the two can punch through; the relay goes through its relay server": "点对点在能打洞时直接相连，中转经过电脑的中转服务器",
+  "Directly when it can punch through, else its relay": "能打洞时直连，否则经中继",
+  "Through the computer's relay server": "经过电脑的中转服务器"
 }

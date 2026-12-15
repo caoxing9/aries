@@ -53,6 +53,8 @@ const hosts = {
   nearby: call('hosts:nearby'),
   pairNearby: call('hosts:pairNearby'),
   cancelPairNearby: call('hosts:cancelPairNearby'),
+  connectPrefer: call('hosts:connectPrefer'),
+  setConnectPrefer: call('hosts:setConnectPrefer'),
   localService: call('hosts:localService'),
   setLocalService: call('hosts:setLocalService'),
   onEvent: (listener: (event: HostsEvent) => void) => on<HostsEvent>('hosts:event', listener),
