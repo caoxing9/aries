@@ -16,6 +16,7 @@ fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
         actions,
         vec![
             "targets",
+            "route",
             "delegate",
             "status",
             "send",
@@ -1019,6 +1020,7 @@ fn meta_router_strategies_quota_capabilities_and_opt_in_fallback() {
         Some("claude"),
         Some("disabled-codex"),
         None,
+        false,
         |_| None,
     );
     assert!(disabled_no_fb.is_err());
@@ -1028,6 +1030,7 @@ fn meta_router_strategies_quota_capabilities_and_opt_in_fallback() {
         Some("claude"),
         Some("disabled-codex"),
         Some(&json!({"fallback": ["codex"]})),
+        false,
         |_| None,
     )
     .unwrap();
@@ -1517,4 +1520,175 @@ fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
     assert!(system_prompt_hint(dir.path(), &off_cfg, &state, "root").is_none());
     crate::config::update(dir.path(), &json!({"orchestration": {"enabled": false}})).unwrap();
     assert!(!can_orchestrate_in(Some(dir.path()), &state, "root"));
+}
+
+#[test]
+fn mcp_schema_declares_context_notify_and_route_preview() {
+    let schema = mcp_tool_schema();
+    let props = &schema["inputSchema"]["properties"];
+    assert_eq!(props["context"]["type"], "string");
+    assert_eq!(props["notifyParent"]["type"], "boolean");
+    assert!(
+        props["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("route"))
+    );
+    assert!(serde_json::to_string(&schema).unwrap().len() < 850);
+}
+
+#[test]
+fn mcp_call_request_forwards_context_notify_and_route_preview() {
+    let req = mcp_call_request(
+        "tok",
+        &json!({
+            "action": "delegate",
+            "to": "codex",
+            "prompt": "Review",
+            "role": "reviewer",
+            "context": "clean",
+            "notifyParent": false,
+            "effort": "high",
+            "group": "g1",
+        }),
+    )
+    .unwrap();
+    assert_eq!(req["type"], "agent.worker.spawn.request");
+    assert_eq!(req["token"], "tok");
+    assert_eq!(req["context"], json!({"mode": "clean"}));
+    assert_eq!(req["notifyParent"], false);
+    assert_eq!(req["thinkingOptionId"], "high");
+    assert_eq!(req["wakeGroupId"], "g1");
+
+    // Defaults: no context at all, and results come back to the parent.
+    let plain = mcp_call_request("tok", &json!({"action": "delegate", "prompt": "x"})).unwrap();
+    assert!(plain["context"].is_null());
+    assert_eq!(plain["notifyParent"], true);
+
+    // `path` attaches a file (mode `attach` unless given) or a board item.
+    let file = mcp_call_request(
+        "tok",
+        &json!({"action": "delegate", "prompt": "x", "path": "notes.md"}),
+    )
+    .unwrap();
+    assert_eq!(
+        file["context"],
+        json!({"mode": "attach", "attachments": [{"kind": "file", "path": "notes.md"}]})
+    );
+    let board = mcp_call_request(
+        "tok",
+        &json!({"action": "delegate", "prompt": "x", "context": "brief", "path": "board:item-1"}),
+    )
+    .unwrap();
+    assert_eq!(
+        board["context"],
+        json!({"mode": "brief", "attachments": [{"kind": "board", "itemId": "item-1"}]})
+    );
+    // The earlier object form still passes through unchanged.
+    let obj = json!({"mode": "diff", "includeDiff": true});
+    let legacy = mcp_call_request(
+        "tok",
+        &json!({"action": "delegate", "prompt": "x", "context": obj}),
+    )
+    .unwrap();
+    assert_eq!(legacy["context"], obj);
+    // Parsed by the same rules the service applies.
+    assert_eq!(
+        parse_spawn_context(&board["context"])
+            .unwrap()
+            .unwrap()
+            .mode,
+        "brief"
+    );
+    assert!(parse_spawn_context(&json!({"mode": "everything"})).is_err());
+
+    let preview = mcp_call_request(
+        "tok",
+        &json!({"action": "route", "to": "route:different_family", "route": {"preferQuota": true}}),
+    )
+    .unwrap();
+    assert_eq!(preview["type"], "agent.orchestration.route.request");
+    assert_eq!(preview["token"], "tok");
+    assert_eq!(preview["to"], "route:different_family");
+    assert_eq!(preview["route"]["preferQuota"], true);
+
+    let targets = mcp_call_request("tok", &json!({"action": "targets"})).unwrap();
+    assert_eq!(targets["type"], "agent.orchestration.targets.request");
+    assert!(mcp_call_request("tok", &json!({"action": "nope"})).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_requests_never_reach_manual_only_accounts() {
+    let cfg = json!({
+        "providers": {
+            "claude": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"ANTHROPIC_API_KEY": "k1"},
+                "models": [{"id": "claude-main", "label": "Claude Main", "isDefault": true}]
+            },
+            "codex": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k2"},
+                "models": [{"id": "gpt-shared", "label": "GPT Shared", "isDefault": true}]
+            },
+            "backup-codex": {
+                "extends": "codex",
+                "enabled": true,
+                "label": "Backup Codex",
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k3"},
+                "allowAutoRoute": false,
+                "models": [{"id": "gpt-backup-only", "label": "GPT Backup Only", "isDefault": true}]
+            },
+            "antigravity": {"enabled": false},
+            "grok": {"enabled": false}
+        }
+    });
+    let resolve = |to: Option<&str>, route: Option<&Value>, agent: bool| {
+        resolve_target_or_route_with_quota(&cfg, Some("claude"), to, route, agent, |_| None)
+            .map(|r| r.0)
+    };
+
+    // An agent cannot name a manual-only account in any form.
+    for to in [
+        "backup-codex",
+        "Backup Codex",
+        "backup-codex:gpt-backup-only",
+        "gpt-backup-only",
+    ] {
+        let err = resolve(Some(to), None, true).expect_err(to);
+        assert!(err.contains("@backup-codex"), "{to}: {err}");
+        // The same names keep working for a user's own manual request.
+        assert_eq!(
+            resolve(Some(to), None, false).unwrap(),
+            "backup-codex",
+            "{to}"
+        );
+    }
+
+    // Fallbacks skip manual-only accounts for everyone; an auto-routable one is used.
+    let fb = json!({"fallback": ["backup-codex", "codex"]});
+    for agent in [true, false] {
+        assert_eq!(
+            resolve(Some("off-missing"), Some(&fb), agent).unwrap(),
+            "codex"
+        );
+    }
+    let only_manual = json!({"fallback": ["backup-codex"]});
+    assert!(resolve(Some("off-missing"), Some(&only_manual), true).is_err());
+    let routed_fb = json!({
+        "strategy": "different_family",
+        "excludeProviders": ["codex"],
+        "fallback": ["backup-codex"]
+    });
+    assert!(resolve(None, Some(&routed_fb), true).is_err());
+    assert!(resolve(None, Some(&routed_fb), false).is_err());
+
+    // Routes never pick it; auto-routable explicit targets still work for agents.
+    let routed = json!({"strategy": "different_family"});
+    assert_eq!(resolve(None, Some(&routed), true).unwrap(), "codex");
+    assert_eq!(resolve(Some("gpt-shared"), None, true).unwrap(), "codex");
 }

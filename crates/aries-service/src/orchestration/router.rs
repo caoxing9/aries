@@ -560,7 +560,10 @@ pub(super) fn resolve_explicit_fallbacks(
         else {
             continue;
         };
-        if entry["enabled"] == false || entry["status"] != "ready" {
+        if entry["enabled"] == false
+            || entry["status"] != "ready"
+            || entry["allowAutoRoute"] == false
+        {
             continue;
         }
         let label = provider_display_label(entry, &prov);
@@ -780,9 +783,42 @@ pub(crate) fn resolve_route(
 }
 
 /// Resolves an explicit `to`, a `route:...` shorthand, a `route` object, or
-/// `to` + opt-in `route.fallback`.
+/// `to` + opt-in `route.fallback`. When `agent_initiated` (an agent's own token),
+/// a manual-only account (`allowAutoRoute: false`) is refused however it was named.
 /// Returns `(provider, family, label, model, route_reason, used_fallback, candidates)`.
 pub(super) fn resolve_target_or_route_with_quota<F>(
+    config: &Value,
+    caller_provider: Option<&str>,
+    to: Option<&str>,
+    route_val: Option<&Value>,
+    agent_initiated: bool,
+    quota_of: F,
+) -> Result<
+    (
+        String,
+        &'static str,
+        String,
+        Option<String>,
+        Option<String>,
+        bool,
+        Vec<RouteCandidate>,
+    ),
+    String,
+>
+where
+    F: Fn(&str) -> Option<Value>,
+{
+    let resolved = resolve_target_or_route_any(config, caller_provider, to, route_val, quota_of)?;
+    if agent_initiated && config["providers"][&resolved.0]["allowAutoRoute"] == false {
+        return Err(format!(
+            "'{}' is reserved for the user's manual use (allowAutoRoute=false) and cannot be chosen by an agent. If the user asked for it, do not substitute another target: ask them to start their message with @{} to address it directly. Otherwise pick an auto-routable target.",
+            resolved.0, resolved.0
+        ));
+    }
+    Ok(resolved)
+}
+
+fn resolve_target_or_route_any<F>(
     config: &Value,
     caller_provider: Option<&str>,
     to: Option<&str>,
