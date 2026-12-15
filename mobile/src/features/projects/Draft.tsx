@@ -22,6 +22,7 @@ import {
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerFamily, type Workspace } from '@aries/core/model'
+import { mentionChoice, mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
 import { modelLabel, thinkingOptions } from '@aries/core/models'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
@@ -40,7 +41,16 @@ import {
   useCanSend,
 } from '@/features/chat/Composer'
 import { MicButton } from '@/features/chat/DictationBar'
-import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
+import {
+  attachmentsOf,
+  clearAttachments,
+  firstMessage,
+  messageOf,
+  NEW_DRAFT,
+  OBJECT,
+  setDraft,
+  useChat,
+} from '@/features/chat/store'
 import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
@@ -48,6 +58,7 @@ import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import {
   branchesOf,
+  chooseForDraft,
   createInProject,
   initialChoice,
   loadLastChoice,
@@ -150,9 +161,23 @@ export function Draft({
 
   const send = async () => {
     if (!canSend) return
+    const raw = useChat.getState().drafts[NEW_DRAFT] ?? ''
+    const direct = parseLeadingModelMentions(messageOf(NEW_DRAFT), providers)
+    const attached = [...attachmentsOf(NEW_DRAFT), ...attachmentsOf(contextKey)]
+    const issue = mentionIssue(direct, raw.replaceAll(OBJECT, ''), providers, attached, { singleTargetOnly: true })
+    if (issue) {
+      notify(issue, 'error')
+      return
+    }
+    const selected = direct ? mentionChoice(choice, direct.targets[0], providers) : choice
+    if (direct && !direct.prompt && !attachmentsOf(NEW_DRAFT).length) {
+      chooseForDraft(selected)
+      setDraft(NEW_DRAFT, '', 0)
+      return
+    }
     setBusy(true)
-    rememberChoice(choice)
-    const first = firstMessage(NEW_DRAFT, contextKey)
+    rememberChoice(selected)
+    const first = firstMessage(NEW_DRAFT, contextKey, direct?.prompt)
     if (!first) {
       setBusy(false)
       return
@@ -160,7 +185,7 @@ export function Draft({
     setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
     sent()
     void KeyboardController.dismiss()
-    const input = { ...choice, ...first }
+    const input = { ...selected, ...first }
     const id = asWorktree
       ? await createInProject(repo, input, { base: from })
       : workspace

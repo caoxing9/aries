@@ -8,6 +8,7 @@ import {
   folderName,
   isSupervisedWorker,
   isWorkerActionableForApply,
+  MAX_CONSECUTIVE_WORKER_FAILURES,
   type Permission,
   type Project,
   type Workspace,
@@ -87,7 +88,7 @@ export interface GlobalAttentionSummary {
 }
 
 /** Consecutive failed delegated workers before the service trips the parent circuit breaker. */
-export const MAX_CONSECUTIVE_WORKER_FAILURES = 3
+export { MAX_CONSECUTIVE_WORKER_FAILURES }
 
 /**
  * True when `a` has an active collaboration pause or tripped circuit breaker

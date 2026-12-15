@@ -462,6 +462,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             "agent.handoff.prepare.request"
                             | "agent.handoff.request"
+                            | "agent.worker.mention.request"
                             | "agent.worker.spawn.request"
                             | "agent.worker.read.request"
                             | "agent.worker.diff.request"

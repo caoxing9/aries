@@ -1,15 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type Model, type Provider, providerDefaultModel } from './model'
 import {
   filterMentionableProviders,
   formatModelDisplay,
   inferMentionIsolation,
+  mentionChoice,
+  mentionIssue,
   modelDisplayParts,
   modelMentionPath,
   modelShortLabel,
   orderedModelsOf,
   parseLeadingModelMentions,
   parseModelMentionPath,
+  sendDirectMentions,
   splitModelMentions,
 } from './mentions'
 
@@ -143,11 +146,102 @@ describe('parseLeadingModelMentions', () => {
 })
 
 describe('inferMentionIsolation', () => {
+  it.each([
+    '只检查，不要修改文件',
+    '看看这次修复有没有遗漏',
+    '检查这次改动',
+    '看看改动',
+    '审查修改是否正确',
+    '分析怎么实现',
+    'Review changes to fix #123',
+    'review only, do not edit files',
+    'Do not modify anything',
+    '看看 [fix.ts] 的问题',
+    '《修复登录》 [edit.txt] @src/fix.ts `git patch`',
+    'What did this fix change?',
+    '帮忙看看',
+  ])('stays read-only for %s', (prompt) => {
+    expect(inferMentionIsolation(prompt)).toBe('readonly')
+  })
+
+  it.each(['检查并修复', '审查然后修改文件', 'Review and fix', 'fix this bug', '实现搜索'])(
+    'isolates edits for %s',
+    (prompt) => {
+      expect(inferMentionIsolation(prompt)).toBe('isolated')
+    },
+  )
+
   it('selects readonly for pure review/Q&A and isolated for write/implement tasks', () => {
     expect(inferMentionIsolation('帮我审查一下 auth.ts 的并发安全')).toBe('readonly')
     expect(inferMentionIsolation('对比这两种记忆架构哪个更好？')).toBe('readonly')
     expect(inferMentionIsolation('帮我实现双 Token 轮换逻辑并补充单测')).toBe('isolated')
     expect(inferMentionIsolation('帮我看看 auth.ts 并修复那个竞态 bug')).toBe('isolated')
+  })
+})
+
+describe('direct user mentions', () => {
+  it('rejects incomplete uploads, explicitly queued requests and stale providers before dispatch', () => {
+    const raw = '@codex check this'
+    const direct = parseLeadingModelMentions(raw, providers)
+    expect(mentionIssue(direct, raw, providers, [{ kind: 'file', status: 'uploading' }])).toBeTruthy()
+    expect(mentionIssue(direct, raw, providers, [{ kind: 'file', status: 'failed' }])).toBeTruthy()
+    expect(mentionIssue(direct, raw, providers, [], { queued: true })).toBeTruthy()
+    expect(mentionIssue(null, raw, providers, [{ kind: 'image' }])).toBeTruthy()
+    const unavailable = providers.map((entry) => ({ ...entry, enabled: false }))
+    expect(mentionIssue(parseLeadingModelMentions(raw, unavailable), raw, unavailable, [])).toBeTruthy()
+    expect(mentionIssue(null, '@model:old-id check this', providers, [])).toBeTruthy()
+  })
+
+  it('uses the chosen account’s own defaults for a new conversation and blocks unsafe multi-target launches', () => {
+    const raw = '@claude @codex check this'
+    const direct = parseLeadingModelMentions(raw, providers)
+    const current = { provider: 'claude', modeId: 'plan', features: { secret: true } }
+    const choice = mentionChoice(current, { provider: 'codex', model: 'o4-mini' }, providers)
+    expect(choice).toMatchObject({ provider: 'codex', modeId: 'auto', model: 'o4-mini' })
+    expect(choice).not.toHaveProperty('features')
+    expect(mentionIssue(direct, raw, providers, [], { singleTargetOnly: true })).toBeTruthy()
+    expect(mentionIssue(direct, raw, providers, [{ kind: 'image' }])).toBeUndefined()
+  })
+
+  it('pins the named manual-only account and sends the original instruction separately from context', async () => {
+    const request = vi.fn().mockResolvedValue({ agent: { id: 'worker', lineage: { userMention: true } } })
+    const target = { ...providers[1], allowAutoRoute: false, defaultModel: 'o4-mini' }
+    const input = { task: 'Check the report', attachments: [{ path: '/uploads/report' }], images: [{ data: 'abc' }] }
+    const prompt = 'Notes on your reply: please rewrite and modify files\nCheck the report'
+    const result = await sendDirectMentions({ request }, [target], 'parent', [{ provider: 'codex' }], prompt, input)
+    expect(result.created[0].lineage?.userMention).toBe(true)
+    expect(result.failedTargets).toEqual([])
+    expect(request).toHaveBeenCalledWith(
+      'agent.worker.mention.request',
+      expect.objectContaining({
+        parentAgentId: 'parent',
+        to: 'codex',
+        model: 'o4-mini',
+        prompt,
+        ...input,
+        isolation: 'shared-readonly',
+        notifyParent: true,
+        context: { mode: 'brief' },
+      }),
+      expect.any(Number),
+    )
+    expect(request.mock.calls[0][1]).not.toHaveProperty('token')
+    expect(request.mock.calls[0][1]).not.toHaveProperty('route')
+  })
+
+  it('keeps failed targets for retry without falling back to a generic spawn on older services', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ agent: { id: 'first' } })
+      .mockRejectedValueOnce(new Error('Unsupported service request: agent.worker.mention.request'))
+    const targets = [{ provider: 'codex' }, { provider: 'gemini', model: 'exact' }]
+    const result = await sendDirectMentions({ request }, providers, 'parent', targets, 'Review and fix')
+    expect(result.created.map((worker) => worker.id)).toEqual(['first'])
+    expect(result.failedTargets).toEqual([targets[1]])
+    expect(String(result.firstError)).toMatch(/Update Aries|更新/)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[0][1].wakeGroupId).toBe(request.mock.calls[1][1].wakeGroupId)
+    expect(request.mock.calls[1][1]).toMatchObject({ model: 'exact', isolation: 'isolated' })
   })
 })
 

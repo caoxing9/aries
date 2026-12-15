@@ -56,6 +56,8 @@ while IFS= read -r line; do
       elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
         if printf '%s' "$line" | grep -q "Live review complete"; then
           say '{"type":"assistant","message":{"content":[{"type":"text","text":"Received reviewer callback automatically and verified all findings."}]}}'
+        elif printf '%s' "$line" | grep -q "Cache expiry check passed"; then
+          say '{"type":"assistant","message":{"content":[{"type":"text","text":"I verified the Codex cache expiry finding."}]}}'
         elif printf '%s' "$line" | grep -q "user-worker1.txt"; then
           say '{"type":"assistant","message":{"content":[{"type":"text","text":"Noted user-delegated worker 1 completion."}]}}'
         elif printf '%s' "$line" | grep -q "user-worker2.txt"; then
@@ -133,6 +135,8 @@ while IFS= read -r line; do
           continue
         elif printf '%s' "$line" | grep -qiE "Cross-Model Review|uncommitted changes"; then
           reply="Codex Review: worker1.txt looks good; no blocking issues found."
+        elif printf '%s' "$line" | grep -q "Review this fix for stale cache entries"; then
+          reply="Cache expiry check passed."
         fi
       fi
       say "{\\"id\\":$id,\\"result\\":{\\"turn\\":{\\"id\\":\\"turn-1\\"}}}"
@@ -214,6 +218,32 @@ try {
     await dlg.waitFor({ state: 'hidden', timeout: 5_000 })
   })
 
+  await step('a bare @codex keeps the draft without opening a delegation dialog', async () => {
+    const box = composer()
+    await box.fill('@codex ')
+    await box.press('Enter')
+    await page.getByText('Add a prompt after @model', { exact: true }).first().waitFor({ timeout: 5_000 })
+    if ((await box.textContent()).trim() !== '@codex') throw new Error('Lost the mention draft')
+    if (await page.getByTestId('delegate-dialog').count()) throw new Error('Unexpected delegation dialog')
+  })
+
+  await step('@codex reviews a fix read-only and reports back to the main conversation', async () => {
+    const box = composer()
+    const task = 'Review this fix for stale cache entries'
+    await box.fill(`@codex ${task}`)
+    await box.press('Enter')
+    await page.getByText('I verified the Codex cache expiry finding.').first().waitFor({ timeout: 30_000 })
+    const { entries } = await t.request('fetch_agents_request', { page: { limit: 50 } })
+    const mentions = entries.filter((agent) => agent.lineage?.userMention)
+    const [worker] = mentions
+    if (mentions.length !== 1 || worker.provider !== 'codex' || worker.lineage.mentionTask !== task) {
+      throw new Error('Expected one Codex worker with the original task')
+    }
+    if (worker.lineage.isolation !== 'shared-readonly' || !worker.lineage.notifyParent) {
+      throw new Error('Expected a read-only mention with automatic delivery')
+    }
+  })
+
   await step('/btw side chat in right workspace + quote to main', async () => {
     const box = composer()
     await box.fill('/btw What is in README.md?')
@@ -222,7 +252,7 @@ try {
     await panel.waitFor({ timeout: 20_000 })
     await panel.getByText('README.md contains the heading # A.').first().waitFor({ timeout: 30_000 })
     // Main conversation stays visible side-by-side beside the right workspace!
-    await page.getByText('Claude analyzed the repository').first().waitFor({ timeout: 10_000 })
+    await page.getByText('I verified the Codex cache expiry finding.').first().waitFor({ timeout: 10_000 })
     await shot('side-chat-worker-view')
     await panel.getByRole('button', { name: 'Quote to main' }).click()
     await page.getByTestId('composer-quote-row').first().waitFor({ timeout: 5_000 })

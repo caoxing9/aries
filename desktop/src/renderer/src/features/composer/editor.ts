@@ -108,15 +108,6 @@ export function conversationLabel(agentId: string): string {
   return a?.title || t('Conversation')
 }
 
-/** Formats an `@model:` chip path for outgoing message text (`Codex:gpt-5.4` or `Codex`). */
-export function modelMentionLabel(path: string): string {
-  const parsed = parseModelMentionPath(path)
-  if (!parsed) return path
-  const p = useApp.getState().providers.find((x) => x.id === parsed.provider)
-  const pLabel = p?.label || parsed.provider
-  return parsed.model ? `${pLabel}:${parsed.model}` : pLabel
-}
-
 /** Formats an `@model:` chip into crisp non-redundant primary/secondary text for the inline pill. */
 function modelChipParts(path: string): {
   providerId: string

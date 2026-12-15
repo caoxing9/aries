@@ -316,6 +316,17 @@ describe('globalAttentionSummary', () => {
     expect(isWorkerActionableForApply(settledMergedWt, parent)).toBe(false)
     expect(isWorkerActionableForApply(userUnmergedWt, parent)).toBe(true)
 
+    const mention = { ...agentManagedWt, lineage: { ...agentManagedWt.lineage, userMention: true, notifyParent: true } }
+    expect(isWorkerActionableForApply(mention, { ...parent, status: 'running' })).toBe(false)
+    expect(isWorkerActionableForApply(mention, { ...parent, pendingInboxCount: 1 })).toBe(false)
+    expect(isWorkerActionableForApply(mention, { ...parent, pendingInboxCount: 1, consecutiveWorkerFailures: 3 })).toBe(
+      true,
+    )
+    expect(isWorkerActionableForApply(mention, { ...parent, status: 'error' })).toBe(true)
+    expect(isWorkerActionableForApply(mention, { ...parent, collaborationStopped: true })).toBe(true)
+    expect(isWorkerActionableForApply(mention, parent)).toBe(true)
+    expect(isWorkerActionableForApply(mention)).toBe(true)
+
     const summary = globalAttentionSummary({
       'p-main': parent,
       'w-agent-wt': agentManagedWt,
