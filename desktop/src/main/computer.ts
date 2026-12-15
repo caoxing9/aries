@@ -5,10 +5,12 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
+import type { SkydiveConfig } from '../shared/bridge'
 import { showGrantDock } from './grantDock'
 import { t } from './i18n'
 
@@ -74,6 +76,54 @@ function carriedSkydive(): string | null {
   const path = join(process.resourcesPath, 'OpenSkydive.app')
   return existsSync(path) ? path : null
 }
+
+/**
+ * The OpenSkydive binary whose settings Aries shows: the carried copy's,
+ * else one installed on its own (a build run from source).
+ */
+function skydiveBinary(): string | null {
+  if (process.platform !== 'darwin') return null
+  const apps = [carriedSkydive(), '/Applications/OpenSkydive.app', join(homedir(), 'Applications/OpenSkydive.app')]
+  for (const path of apps) {
+    const binary = path && join(path, 'Contents/MacOS/openskydive')
+    if (binary && existsSync(binary)) return binary
+  }
+  return null
+}
+
+/** Runs `openskydive config …` and reads the settings it prints; null when there is none. */
+function skydiveConfig(args: string[], stdin?: string): Promise<SkydiveConfig | null> {
+  const binary = skydiveBinary()
+  if (!binary) return Promise.resolve(null)
+  return new Promise((resolve, reject) => {
+    const child = execFile(binary, ['config', ...args], { timeout: 10_000 }, (error, stdout, stderr) => {
+      if (error) return reject(new Error(stderr.trim() || error.message))
+      try {
+        resolve(JSON.parse(stdout) as SkydiveConfig)
+      } catch {
+        reject(new Error('OpenSkydive gave no settings'))
+      }
+    })
+    // The key goes in on stdin, never on the command line.
+    child.stdin?.end(stdin ?? '')
+  })
+}
+
+const PROVIDERS = new Set(['gemini', 'openai', 'local'])
+const SETTINGS = new Set(['provider', 'voice', 'model.gemini', 'model.openai', 'model.local', 'endpoint.local'])
+
+// Settings › Computer use › OpenSkydive: its model, key and voice, kept by
+// OpenSkydive itself (its defaults and the login keychain).
+ipcMain.handle('computer:skydiveConfig', () => skydiveConfig([]))
+ipcMain.handle('computer:skydiveSet', (_event, name: unknown, value: unknown) => {
+  if (typeof name !== 'string' || !SETTINGS.has(name) || typeof value !== 'string') throw new Error('Unknown setting')
+  return skydiveConfig(['set', name, value])
+})
+ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) => {
+  if (typeof provider !== 'string' || !PROVIDERS.has(provider) || typeof key !== 'string')
+    throw new Error('Unknown model')
+  return skydiveConfig(['key', provider], key)
+})
 
 // The sidebar's capsule button: brings up or puts away OpenSkydive's capsule
 // with its `openskydive://toggle` link, given to the copy inside Aries (so

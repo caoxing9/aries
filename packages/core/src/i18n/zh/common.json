@@ -1731,5 +1731,14 @@
   "Drag {} to the list above to allow {}": "把 {} 拖到上面的列表，以允许{}",
   "{} can now use {}": "{} 已获得{}权限",
   "Allowed": "已允许",
-  "New browser tab": "新建浏览器标签页"
+  "New browser tab": "新建浏览器标签页",
+  "Talk to your Mac: ⌃⌥Space or the star in the sidebar brings up the capsule. Click its mic to speak.": "跟你的 Mac 对话：按 ⌃⌥Space 或点侧边栏的星形按钮唤出胶囊，点麦克风说话。",
+  "Live model": "实时模型",
+  "The model you talk to. It sees the screen and works the apps.": "和你对话的模型，它能看到屏幕并操作应用。",
+  "Local model": "本地模型",
+  "Saved in the login keychain.": "已保存在钥匙串中。",
+  "Needed before the capsule can start.": "填好后才能启动胶囊。",
+  "Get a key": "获取密钥",
+  "Spoken replies": "语音回复",
+  "Answers aloud as well as in the bubbles.": "除了气泡文字，也会念出回答。"
 }

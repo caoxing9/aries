@@ -16,7 +16,7 @@ import { t } from '@/i18n'
 import { isRunning } from '@aries/core/model'
 import { registerCommands } from '@/lib/registry'
 import { isMainWindow, ownConversation } from '@/lib/window'
-import { draftAgent, notify, openAgent, openWorkspace, setDraft, showNewWorkspace, useApp } from '@/store/app'
+import { draftAgent, notify, openAgent, openWorkspace, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import { openReportIssue } from './Feedback'
 
@@ -313,6 +313,12 @@ function start(): void {
 
   // Prompt links, also the one that opened the app; one waiting for the lists opens once they come.
   bridge?.onOpenUrl?.((url) => {
+    // aries://settings/<tab>: OpenSkydive asks for its key there.
+    const settings = /^aries:\/\/settings\/?([a-z-]*)/i.exec(url.trim())
+    if (settings) {
+      showPage('settings', settings[1] ? { tab: settings[1].toLowerCase() } : undefined)
+      return
+    }
     const link = parsePromptLink(url)
     if (link) openPromptLink(link)
   })

@@ -1884,12 +1884,23 @@ function Footer() {
           icon={<SkydiveMark />}
           label="OpenSkydive"
           tip={t('Talk to your Mac  ⌃⌥Space')}
-          onClick={() => void window.aries?.computer?.skydive?.()}
+          onClick={() => void openSkydive()}
         />
       )}
       <UpdateButton />
     </div>
   )
+}
+
+/** Brings up OpenSkydive's capsule; before it has a key, its settings instead. */
+async function openSkydive(): Promise<void> {
+  const computer = window.aries?.computer
+  const config = await computer?.skydiveConfig?.().catch(() => null)
+  if (config && config.provider !== 'local' && !config.keys[config.provider]) {
+    showPage('settings', { tab: 'computer' })
+    return
+  }
+  await computer?.skydive?.()
 }
 
 /** OpenSkydive's mark, Aries's eight-pointed star in one line ({8/3}). */
