@@ -368,8 +368,9 @@ pub(super) fn build_context_brief_inner(
     let status = record["status"].as_str().unwrap_or("idle").to_owned();
     let timeline = host.timeline(agent_id)?;
 
-    let mut first_user: Option<String> = None;
-    let mut turns: Vec<(String, String)> = Vec::new();
+    let mut first_user = None;
+    let mut latest_user = None;
+    let mut turns = std::collections::VecDeque::with_capacity(9);
     let mut touched: Vec<String> = Vec::new();
     let mut latest_todos: Vec<(String, String)> = Vec::new();
     let mut turn_count: usize = 0;
@@ -377,22 +378,28 @@ pub(super) fn build_context_brief_inner(
     for item in timeline.items() {
         match item["type"].as_str() {
             Some("user_message") => {
+                if matches!(
+                    item["source"].as_str(),
+                    Some("orchestration" | crate::limits::SOURCE)
+                ) || item["orchestration"].is_object()
+                {
+                    continue;
+                }
                 let t = item["text"].as_str().unwrap_or_default().trim();
                 if t.is_empty() {
                     continue;
                 }
                 turn_count += 1;
-                if first_user.is_none() {
-                    first_user = Some(truncate_chars(t, 600));
-                }
-                turns.push(("User".to_owned(), truncate_chars(t, 1200)));
+                first_user.get_or_insert(t);
+                latest_user = Some(t);
+                turns.push_back(("User", t));
             }
             Some("assistant_message") => {
                 let t = item["text"].as_str().unwrap_or_default().trim();
                 if t.is_empty() {
                     continue;
                 }
-                turns.push(("Assistant".to_owned(), truncate_chars(t, 1800)));
+                turns.push_back(("Assistant", t));
             }
             Some("tool_call") => {
                 let dt = item["detail"]["type"].as_str().unwrap_or_default();
@@ -432,13 +439,54 @@ pub(super) fn build_context_brief_inner(
             }
             _ => {}
         }
+        if turns.len() > 8 {
+            turns.pop_front();
+        }
     }
 
     let mut brief = String::new();
     if !handoff_footer {
         brief.push_str(&format!("## Parent Conversation Status\n{status}\n\n"));
     }
-    brief.push_str(&format!("## Goal\n{}\n", first_user.unwrap_or(title)));
+    let goal = truncate_chars(latest_user.unwrap_or(&title), 1200);
+    brief.push_str(&format!("## Goal\n{goal}\n"));
+
+    const ORIGINAL_BUDGET: usize = 500;
+    let mut remaining = limit.saturating_sub(brief.chars().count()) / 2;
+    let mut kept = Vec::new();
+    let mut includes_first = false;
+    for (who, body) in turns.iter().rev() {
+        if *who == "User" && Some(*body) == latest_user {
+            continue;
+        }
+        if remaining <= 24 {
+            break;
+        }
+        if *who == "User" && Some(*body) == first_user {
+            if body.chars().take(ORIGINAL_BUDGET).count() > remaining - 24 {
+                continue;
+            }
+            includes_first = true;
+        }
+        let max = if *who == "User" { 1200 } else { 1800 };
+        let body = truncate_chars(body, max.min(remaining - 24));
+        let block = format!("**{who}**: {body}\n\n");
+        remaining = remaining.saturating_sub(block.chars().count());
+        kept.push(block);
+    }
+    if !kept.is_empty() {
+        brief.push_str("\n## Recent Context\n");
+        for block in kept.iter().rev() {
+            brief.push_str(block);
+        }
+    }
+
+    if !includes_first && let Some(original) = first_user.filter(|text| Some(*text) != latest_user)
+    {
+        brief.push_str("\n## Original request (background only)\n");
+        brief.push_str(&truncate_chars(original, ORIGINAL_BUDGET));
+        brief.push('\n');
+    }
 
     if !handoff_footer && !latest_todos.is_empty() {
         brief.push_str("\n## Current Checklist\n");
@@ -465,26 +513,6 @@ pub(super) fn build_context_brief_inner(
         brief.push_str("\n```\n");
     }
 
-    if !turns.is_empty() {
-        brief.push_str("\n## Recent Context\n");
-        let recent_budget = limit.saturating_sub(brief.len()).max(2000);
-        let mut kept: Vec<String> = Vec::new();
-        let mut used = 0usize;
-        for (who, body) in turns.iter().rev().take(8) {
-            let block = format!("**{who}**: {body}\n");
-            if used + block.len() > recent_budget && !kept.is_empty() {
-                break;
-            }
-            used += block.len();
-            kept.push(block);
-        }
-        kept.reverse();
-        for block in kept {
-            brief.push_str(&block);
-            brief.push('\n');
-        }
-    }
-
     if handoff_footer {
         let from_label = if model_name.is_empty() {
             provider_name.clone()
@@ -501,6 +529,79 @@ pub(super) fn build_context_brief_inner(
         "provider": provider_name,
         "model": record["model"],
         "turnCount": turn_count,
-        "brief": truncate_chars(brief.trim(), limit),
+        "brief": brief.trim().chars().take(limit).collect::<String>(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brief_prioritizes_the_latest_human_goal_and_recent_unicode_context() {
+        let home = tempfile::tempdir().unwrap();
+        let mut host = Host::new(home.path().to_owned(), State::default()).unwrap();
+        host.state
+            .agents
+            .insert("parent".into(), json!({"id": "parent"}));
+        for item in [
+            json!({"type":"user_message","text":"Original request"}),
+            json!({"type":"assistant_message","text":"前".repeat(160)}),
+            json!({"type":"user_message","text":"改为只读审查"}),
+            json!({"type":"user_message","source":"orchestration","text":"Worker result: callback"}),
+            json!({"type":"user_message","source":"limit","text":"Continue"}),
+            json!({"type":"assistant_message","text":"新".repeat(120)}),
+        ] {
+            host.append("parent", item).unwrap();
+        }
+        for footer in [true, false] {
+            let prepared = build_context_brief_inner(
+                &mut host,
+                "parent",
+                Some(&"large diff".repeat(500)),
+                900,
+                footer,
+            )
+            .unwrap();
+            let brief = prepared["brief"].as_str().unwrap();
+            assert_eq!(prepared["turnCount"], 2);
+            assert!(brief.contains("## Goal\n改为只读审查"));
+            assert_eq!(brief.matches("改为只读审查").count(), 1);
+            assert_eq!(brief.matches("Original request").count(), 1);
+            assert!(brief.contains(&"前".repeat(160)));
+            assert!(brief.contains(&"新".repeat(120)));
+            assert!(!brief.contains("callback") && !brief.contains("Continue"));
+            assert!(brief.chars().count() <= 900);
+        }
+        let compact = build_handoff_brief(&mut host, "parent", None, 700).unwrap();
+        let brief = compact["brief"].as_str().unwrap();
+        assert!(brief.contains("Original request (background only)\nOriginal request\n"));
+        assert!(!brief.contains("**User**:"));
+        assert!(brief.chars().count() <= 700);
+    }
+
+    #[test]
+    fn brief_retains_the_original_request_as_background_after_many_turns() {
+        let home = tempfile::tempdir().unwrap();
+        let mut host = Host::new(home.path().to_owned(), State::default()).unwrap();
+        host.state
+            .agents
+            .insert("parent".into(), json!({"id":"parent"}));
+        let mut say = |words: &str| {
+            host.append("parent", json!({"type":"user_message","text":words}))
+                .unwrap();
+        };
+        say("Investigate cache behavior");
+        for count in 1..20 {
+            say(&format!("Step {count}"));
+        }
+        say("继续，按之前方案");
+        let prepared = build_handoff_brief(&mut host, "parent", None, 8000).unwrap();
+        let brief = prepared["brief"].as_str().unwrap();
+        assert!(brief.starts_with("## Goal\n继续，按之前方案"));
+        assert!(brief.contains("Step 19"));
+        assert!(brief.contains("Original request (background only)\nInvestigate cache behavior"));
+        assert_eq!(brief.matches("Investigate cache behavior").count(), 1);
+        assert_eq!(brief.matches("继续，按之前方案").count(), 1);
+    }
 }
