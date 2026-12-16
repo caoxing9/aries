@@ -5,6 +5,9 @@
 // goes to the conversation that made it.
 
 import {
+  AppWindow,
+  Check,
+  ChevronDown,
   ExternalLink,
   FileText,
   Film,
@@ -12,7 +15,6 @@ import {
   Globe,
   Image,
   Layers,
-  LayoutGrid,
   MessageSquare,
   MoreHorizontal,
   RotateCw,
@@ -21,6 +23,7 @@ import { useEffect, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Segmented } from '@/components/blocks'
 import { WorkingMark } from '@/features/shell/Mark'
 import { t, tf } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
@@ -28,6 +31,7 @@ import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, onConnected, openAgent, showPage, useApp } from '@/store/app'
 import { fileUrl } from '@aries/core/text'
+import { ProviderMark } from '../ProviderMark'
 import { ArtifactsViewer, EmptyState } from '../timeline/Panels'
 import { type Artifact, artifactOf, openPath, viewArtifacts } from '../timeline/store'
 import { matches, whenLabel } from './artifactsLib'
@@ -91,36 +95,6 @@ function providerName(id: string, providers: { id: string; label?: string }[]): 
   return known ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : '')
 }
 
-/** A row of choices, one pressed (`null`: all). */
-function Chips({
-  value,
-  onPick,
-  options,
-}: {
-  value: string | null
-  onPick: (value: string | null) => void
-  options: readonly (readonly [string | null, string])[]
-}) {
-  return (
-    <div className="flex flex-wrap gap-1">
-      {options.map(([k, label]) => (
-        <button
-          key={k ?? 'all'}
-          type="button"
-          aria-pressed={value === k}
-          onClick={() => onPick(k)}
-          className={cn(
-            'h-7 rounded-md px-2 text-[12px] hover:bg-accent',
-            value === k ? 'bg-accent text-foreground' : 'text-muted-foreground',
-          )}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 function ArtifactsPage() {
   const { list, failed, kind, provider, query } = useArtifacts()
   const agents = useApp((s) => s.agents)
@@ -169,44 +143,56 @@ function ArtifactsPage() {
         </Button>
       }
       toolbar={
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              value={query}
-              onChange={(e) => useArtifacts.setState({ query: e.target.value })}
-              placeholder={t('Find an artifact')}
-              aria-label={t('Find an artifact')}
-              className="max-w-[320px]"
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={query}
+            onChange={(e) => useArtifacts.setState({ query: e.target.value })}
+            placeholder={t('Find an artifact')}
+            aria-label={t('Find an artifact')}
+            className="w-[220px]"
+          />
+          {kinds.length > 1 && (
+            <Segmented
+              value={kind}
+              onChange={(k) => useArtifacts.setState({ kind: k })}
+              options={[
+                { id: null, label: tf('All {}', rows.length) },
+                ...kinds.map(([k, w]) => ({
+                  id: k,
+                  label: `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`,
+                })),
+              ]}
             />
-          </div>
-          {(kinds.length > 1 || agentsMade.length > 0) && (
-            <div className="flex flex-col gap-1.5">
-              {kinds.length > 1 && (
-                <Chips
-                  value={kind}
-                  onPick={(k) => useArtifacts.setState({ kind: k })}
-                  options={[
-                    [null, tf('All {}', rows.length)],
-                    ...kinds.map(
-                      ([k, w]) => [k, `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`] as const,
-                    ),
-                  ]}
-                />
-              )}
-              {agentsMade.length > 0 && (
-                <Chips
-                  value={provider}
-                  onPick={(p) => useArtifacts.setState({ provider: p })}
-                  options={[
-                    [null, t('All agents')],
-                    ...agentsMade.map(
-                      (id) =>
-                        [id, `${providerName(id, providers)} ${rows.filter((r) => r.provider === id).length}`] as const,
-                    ),
-                  ]}
-                />
-              )}
-            </div>
+          )}
+          <span className="flex-1" />
+          {agentsMade.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t('Agent')}
+                  className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {provider && <ProviderMark family={provider} size={14} />}
+                  {provider ? providerName(provider, providers) : t('All agents')}
+                  <ChevronDown className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                {[null, ...agentsMade].map((id) => (
+                  <DropdownMenuItem key={id ?? 'all'} onSelect={() => useArtifacts.setState({ provider: id })}>
+                    <span className="flex size-4 items-center justify-center">
+                      {id && <ProviderMark family={id} size={14} />}
+                    </span>
+                    <span className="flex-1">{id ? providerName(id, providers) : t('All agents')}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {id ? rows.filter((r) => r.provider === id).length : rows.length}
+                    </span>
+                    {provider === id && <Check className="size-3.5" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       }
@@ -292,7 +278,7 @@ function ArtifactsPage() {
 registerPage({
   id: 'artifacts',
   label: 'Artifacts',
-  icon: <LayoutGrid />,
+  icon: <AppWindow />,
   component: ArtifactsPage,
   sidebarOrder: 40,
 })
