@@ -11,27 +11,48 @@ export function TitledPage({
   title,
   actions,
   about,
+  toolbar,
   children,
   className,
 }: {
   title: ReactNode
   actions?: ReactNode
   about?: ReactNode
+  /** Under the title, kept in place while `children` scroll (a search, filters). */
+  toolbar?: ReactNode
   children: ReactNode
   className?: string
 }) {
+  const header = (
+    <header className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <h1 className="min-w-0 flex-1 text-[22px] leading-tight font-semibold">{title}</h1>
+        {actions}
+      </div>
+      {about && <p className="text-[14px] leading-[1.45] text-muted-foreground">{about}</p>}
+    </header>
+  )
+  if (toolbar)
+    return (
+      <div className="flex h-full flex-col">
+        <div className="drag h-10 shrink-0" />
+        <div className="mx-auto flex w-full max-w-[820px] shrink-0 flex-col gap-4 px-6 pt-4 pb-3">
+          {header}
+          {toolbar}
+        </div>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          <div className={cn('mx-auto flex w-full max-w-[820px] flex-col gap-6 px-6 pt-1 pb-8', className)}>
+            {children}
+          </div>
+        </div>
+      </div>
+    )
   return (
     <div className="flex h-full flex-col">
       <div className="drag h-10 shrink-0" />
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className={cn('mx-auto flex w-full max-w-[820px] flex-col gap-6 px-6 pt-4 pb-8', className)}>
-          <header className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <h1 className="min-w-0 flex-1 text-[22px] leading-tight font-semibold">{title}</h1>
-              {actions}
-            </div>
-            {about && <p className="text-[14px] leading-[1.45] text-muted-foreground">{about}</p>}
-          </header>
+          {header}
           {children}
         </div>
       </div>

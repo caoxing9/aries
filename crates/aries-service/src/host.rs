@@ -699,7 +699,7 @@ impl Host {
             .and_then(|ws| self.state.workspaces.get(ws))
             .and_then(|ws| ws["projectId"].as_str())
             .map(str::to_owned);
-        let mut agents: Vec<(String, Value)> =
+        let agents: Vec<(String, Value)> =
             if project_scope && project.is_some() {
                 let workspaces: Vec<String> = self
                     .state
@@ -722,10 +722,29 @@ impl Host {
             } else {
                 vec![(agent.to_owned(), record)]
             };
+        Ok(self.artifacts_of(agents, 60))
+    }
+
+    /// What every conversation made, on every project: the library
+    /// the sidebar opens. The latest conversations' records are read.
+    pub fn artifacts_all(&mut self) -> Vec<Value> {
+        let agents = self
+            .state
+            .agents
+            .iter()
+            .filter(|(_, a)| a["archivedAt"].is_null())
+            .map(|(id, a)| (id.clone(), a.clone()))
+            .collect();
+        self.artifacts_of(agents, 150)
+    }
+
+    /// The files of `agents` (the `limit` latest by update), once each,
+    /// newest first.
+    fn artifacts_of(&mut self, mut agents: Vec<(String, Value)>, limit: usize) -> Vec<Value> {
         // The latest conversations of a large project: their records
         // are read to find them.
         agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
-        agents.truncate(60);
+        agents.truncate(limit);
         let mut artifacts: Vec<Value> = Vec::new();
         for (id, record) in agents {
             let Ok(timeline) = self.timeline(&id) else {
@@ -748,7 +767,7 @@ impl Host {
         }
         artifacts.sort_by_key(|a| std::cmp::Reverse(a["modifiedAt"].as_i64().unwrap_or(0)));
         artifacts.truncate(300);
-        Ok(artifacts)
+        artifacts
     }
 
     /// Whether `path` (absolute) is among what conversation `agent`, or its
@@ -3333,6 +3352,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 trigger_worktree_sweep = true;
             }
             json!({"config":config})
+        }
+        // `scope` "all": what every conversation made, on every project,
+        // with no conversation named (the Artifacts page the sidebar opens).
+        "agent.artifacts.request" if request["scope"] == "all" => {
+            json!({"scope":"all","artifacts":host.artifacts_all()})
         }
         // What a conversation made (`scope` "agent"), or every conversation
         // of its project ("project"): the files their records say they

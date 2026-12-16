@@ -60,6 +60,8 @@ export interface Artifact {
   modified: number
   width?: number
   height?: number
+  /** The conversation that made it (`agentId`), when the service says. */
+  agentId?: string
 }
 
 interface TimelineUi {
@@ -513,6 +515,7 @@ export function artifactOf(v: Json): Artifact | null {
     modified: num(v.modifiedAt) ?? 0,
     width: num(v.width),
     height: num(v.height),
+    agentId: typeof v.agentId === 'string' ? v.agentId : undefined,
   }
 }
 
