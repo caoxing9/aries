@@ -147,6 +147,10 @@ async function downloadSkydive(): Promise<void> {
 const quitSkydive = (): Promise<boolean> =>
   run('/usr/bin/pkill', ['-f', join(SKYDIVE_COPY, 'Contents/MacOS/openskydive')])
 
+// A capsule left running by an older Aries (which started it whether or not it
+// was on), or by an Aries that quit, must not outlive the switch being off.
+if (process.platform === 'darwin' && !existsSync(SKYDIVE_ON)) void quitSkydive()
+
 ipcMain.handle('computer:skydiveStatus', () => skydiveStatus())
 ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
   if (process.platform !== 'darwin') return skydiveStatus()
