@@ -9,6 +9,7 @@ import {
   cachedAttentionCount,
   cachedBubbledPending,
   cachedDeliveryCandidates,
+  cachedLatestAgentIdByTitle,
   cachedSupervisedWorkers,
   cachedWorkspaceAgents,
   conciseReplyExcerpt,
@@ -632,6 +633,23 @@ describe('mobile cached worker lookups for streaming-hot selectors', () => {
         '2026-12-04T02:00:00Z',
       )?.id,
     ).toBe('w-newer')
+  })
+
+  it('cachedLatestAgentIdByTitle returns the newest updated agent for a title and caches per agents snapshot', () => {
+    const older = makeAgent({ id: 'a-old', title: 'Refactor auth', updatedAt: '2026-12-04T01:00:00Z' })
+    const newer = makeAgent({ id: 'a-new', title: 'Refactor auth', updatedAt: '2026-12-04T03:00:00Z' })
+    const other = makeAgent({ id: 'a-other', title: 'Fix tests', updatedAt: '2026-12-04T02:00:00Z' })
+    const snapshot = { [older.id]: older, [newer.id]: newer, [other.id]: other }
+
+    expect(cachedLatestAgentIdByTitle(snapshot, 'Refactor auth')).toBe('a-new')
+    expect(cachedLatestAgentIdByTitle(snapshot, 'Fix tests')).toBe('a-other')
+    expect(cachedLatestAgentIdByTitle(snapshot, 'Missing')).toBeUndefined()
+
+    const updatedSnapshot = {
+      ...snapshot,
+      'a-newest': makeAgent({ id: 'a-newest', title: 'Refactor auth', updatedAt: '2026-12-04T05:00:00Z' }),
+    }
+    expect(cachedLatestAgentIdByTitle(updatedSnapshot, 'Refactor auth')).toBe('a-newest')
   })
 })
 

@@ -56,13 +56,13 @@ export function BoardNoteReader({
   useZh()
   const insets = useSafeAreaInsets()
   const providers = useApp((s) => s.providers)
-  const boards = useApp((s) => s.boards)
+  const board = useApp((s) => s.boards[boardId])
   const [data, setData] = useState<BoardItemReadPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const liveItem = boards[boardId]?.items.find((it) => it.id === item.id) ?? item
+  const liveItem = board?.items.find((it) => it.id === item.id) ?? item
   const liveRev = liveItem.updatedAt || liveItem.createdAt || ''
   const liveSize = liveItem.sizeBytes ?? 0
 

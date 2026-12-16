@@ -362,6 +362,7 @@ const lastSupervisedWorkers = new Map<string, Agent[]>()
 const deliveryChildrenIndexCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
 const deliveryChildrenCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
 const lastDeliveryChildren = new Map<string, Agent[]>()
+const latestAgentByTitleCache = new WeakMap<AgentsSnapshot, Map<string, string>>()
 
 /** Releases strong cross-snapshot reference caches when switching hosts so prior-host agents are never retained. */
 export function clearOrchestrationSelectorCaches(): void {
@@ -461,6 +462,26 @@ export function cachedDeliveryCandidates(agents: AgentsSnapshot, parentId: strin
     parentId,
     () => deliveryChildrenIndex(agents).get(parentId) ?? EMPTY_AGENTS,
   )
+}
+
+/**
+ * WeakMap-cached `title -> latestAgentId` lookup per `agents` snapshot so
+ * `SentConversationChip` selectors pay O(1) with zero allocations on every 32 ms
+ * timeline stream commit.
+ */
+export function cachedLatestAgentIdByTitle(agents: AgentsSnapshot, title: string): string | undefined {
+  let index = latestAgentByTitleCache.get(agents)
+  if (!index) {
+    const best = new Map<string, Agent>()
+    for (const a of Object.values(agents)) {
+      const prev = best.get(a.title)
+      if (!prev || a.updatedAt > prev.updatedAt) best.set(a.title, a)
+    }
+    index = new Map()
+    for (const [k, a] of best) index.set(k, a.id)
+    latestAgentByTitleCache.set(agents, index)
+  }
+  return index.get(title)
 }
 
 /** Rolls up a parent conversation's pre-grouped workers into a glanceable squad summary in O(W). */

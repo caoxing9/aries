@@ -5,7 +5,7 @@
 // conversation open beside the sidebar covers.
 
 import { router, usePathname } from 'expo-router'
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Platform, Pressable, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { SFSymbol } from 'expo-symbols'
@@ -25,6 +25,9 @@ export function Sidebar() {
   const c = useColors()
   const { mode, atFold } = useLayout()
   const pathname = usePathname()
+  const pathnameRef = useRef(pathname)
+  pathnameRef.current = pathname
+  const handleOpen = useCallback((id: string) => openBeside(id, pathnameRef.current), [])
   const attentionCount = useApp((s) => cachedAttentionCount(s.agents))
   const [query, setQuery] = useState('')
   const selected = pathname.startsWith('/chat/') ? decodeURIComponent(pathname.slice('/chat/'.length)) : undefined
@@ -82,12 +85,7 @@ export function Sidebar() {
           </Pressable>
         )}
       </View>
-      <ChatList
-        query={query}
-        selected={selected}
-        onOpen={(id) => openBeside(id, pathname)}
-        keyboardShouldPersistTaps="handled"
-      />
+      <ChatList query={query} selected={selected} onOpen={handleOpen} keyboardShouldPersistTaps="handled" />
       <View
         className="flex-row items-center gap-1 border-t border-border px-3 pt-2"
         style={{ paddingBottom: Math.max(insets.bottom, 8) }}

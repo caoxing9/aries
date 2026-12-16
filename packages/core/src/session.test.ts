@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { type Link, type Opened, ServiceClient } from './client'
-import { createSession, type Timeline } from './session'
+import { createSession, MAX_CACHED_TIMELINES, type Timeline } from './session'
 
-type Message = { type: string; requestId: string }
+type Message = { type: string; requestId: string; agentIds?: unknown }
 
 /** A link the test drives: the hello answered, each request answered `ok`, the timeline's when the test says. */
 function fakeLink() {
@@ -12,12 +12,17 @@ function fakeLink() {
   const say = (message: unknown) =>
     void Promise.resolve().then(() => listener(JSON.stringify({ type: 'session', message })))
   const timelineAsks: Message[] = []
+  const subscriptionUpdates: string[][] = []
   const link: Link = {
     send(frame) {
       const parsed = JSON.parse(frame as string) as { type: string; message?: Message }
       if (parsed.type === 'hello') say({ type: 'status', payload: { status: 'server_info', hostname: 'mac' } })
       else if (parsed.message?.type === 'fetch_agent_timeline_request') timelineAsks.push(parsed.message)
-      else if (parsed.message?.requestId)
+      else if (parsed.message?.type === 'agent.timeline.set_subscription.request') {
+        const ids = Array.isArray(parsed.message.agentIds) ? (parsed.message.agentIds as string[]) : []
+        subscriptionUpdates.push([...ids].sort())
+        say({ type: `${parsed.message.type}_response`, payload: { requestId: parsed.message.requestId, ok: true } })
+      } else if (parsed.message?.requestId)
         say({ type: `${parsed.message.type}_response`, payload: { requestId: parsed.message.requestId, ok: true } })
     },
     onFrame: (l) => (listener = l),
@@ -27,6 +32,7 @@ function fakeLink() {
   return {
     link,
     timelineAsks,
+    subscriptionUpdates,
     /** The service's answer to every timeline request so far. */
     answerTimelines() {
       for (const ask of timelineAsks.splice(0))
@@ -85,6 +91,162 @@ describe('a conversation opened', () => {
     fake.answerTimelines()
     await settle()
     expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: false })
+    client.stop()
+  })
+})
+
+describe('timeline watch ref-counting and LRU eviction', () => {
+  it('ref-counts stacked watchers, ignores duplicate releases, and unsubscribes on unmount', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+    fake.subscriptionUpdates.length = 0
+
+    // Parent chat screen mounts and watches `parent`.
+    const unwatchParent1 = session.watchTimeline('parent')
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent'])
+
+    // A second watch on `parent` increments the ref-count without redundant RPC.
+    const unwatchParent2 = session.watchTimeline('parent')
+    await settle()
+    expect(fake.subscriptionUpdates).toHaveLength(1)
+
+    // Worker screen mounts over parent chat.
+    const unwatchWorker = session.watchTimeline('worker')
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent', 'worker'])
+
+    // Worker unmounts: parent stays subscribed, worker is unsubscribed.
+    unwatchWorker()
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent'])
+
+    // Calling the same release callback twice is idempotent and does not underflow.
+    unwatchParent1()
+    unwatchParent1()
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent'])
+
+    // Final watcher releases: subscription clears cleanly.
+    unwatchParent2()
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual([])
+    client.stop()
+  })
+
+  it('keeps an overlapping peek and watch subscribed until both release', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+    fake.subscriptionUpdates.length = 0
+
+    const unpeek = session.peekTimeline('w1')
+    await settle()
+    fake.answerTimelines()
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['w1'])
+
+    const unwatch = session.watchTimeline('w1')
+    unpeek()
+    await settle()
+    // Still watched, so never unsubscribed yet.
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['w1'])
+
+    unwatch()
+    await settle()
+    expect(fake.subscriptionUpdates.at(-1)).toEqual([])
+    client.stop()
+  })
+
+  it('evicts least-recently-used unwatched timelines past MAX_CACHED_TIMELINES while protecting watched ones', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+
+    // Watch `a0` so it must never be evicted while mounted.
+    const unwatch0 = session.watchTimeline('a0')
+    for (let i = 0; i < MAX_CACHED_TIMELINES + 5; i++) {
+      const p = session.loadTimeline(`a${i}`)
+      await settle()
+      fake.answerTimelines()
+      await p
+    }
+
+    const keys = Object.keys(session.store.getState().timelines)
+    expect(keys).toHaveLength(MAX_CACHED_TIMELINES)
+    expect(keys).toContain('a0')
+    // Oldest unwatched entries (a1..a5) were evicted, newest entries kept.
+    for (let i = 1; i <= 5; i++) expect(keys).not.toContain(`a${i}`)
+    expect(keys).toContain(`a${MAX_CACHED_TIMELINES + 4}`)
+
+    // Touch `a6` so it becomes most recently used, then load one more unwatched timeline: `a7` should evict instead.
+    const refresh6 = session.loadTimeline('a6', { quiet: true })
+    await settle()
+    fake.answerTimelines()
+    await refresh6
+
+    const loadExtra = session.loadTimeline('extra')
+    await settle()
+    fake.answerTimelines()
+    await loadExtra
+
+    const afterTouch = Object.keys(session.store.getState().timelines)
+    expect(afterTouch).toHaveLength(MAX_CACHED_TIMELINES)
+    expect(afterTouch).toContain('a0')
+    expect(afterTouch).toContain('a6')
+    expect(afterTouch).not.toContain('a7')
+    expect(afterTouch).toContain('extra')
+
+    unwatch0()
+    client.stop()
+  })
+
+  it('evicts previously protected timelines when watchers release past the cache cap', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+
+    const releases: (() => void)[] = []
+    for (let i = 0; i < MAX_CACHED_TIMELINES + 3; i++) {
+      releases.push(session.watchTimeline(`w${i}`))
+      const p = session.loadTimeline(`w${i}`)
+      await settle()
+      fake.answerTimelines()
+      await p
+    }
+    // All are actively watched so none evicted yet.
+    expect(Object.keys(session.store.getState().timelines)).toHaveLength(MAX_CACHED_TIMELINES + 3)
+
+    // Releasing watchers immediately evicts back down to MAX_CACHED_TIMELINES.
+    for (const release of releases) release()
+    expect(Object.keys(session.store.getState().timelines)).toHaveLength(MAX_CACHED_TIMELINES)
+    expect(session.store.getState().timelines.w0).toBeUndefined()
+    expect(session.store.getState().timelines[`w${MAX_CACHED_TIMELINES + 2}`]).toBeDefined()
     client.stop()
   })
 })

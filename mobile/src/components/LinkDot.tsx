@@ -14,6 +14,7 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated'
+import { useAppActive } from '@/lib/app'
 import { type Link, latencyTone } from '@/lib/link'
 
 const FILL = { success: 'bg-success', warning: 'bg-warning', destructive: 'bg-destructive' } as const
@@ -21,7 +22,8 @@ const INK = { success: 'text-success', warning: 'text-warning', destructive: 'te
 
 export function LinkDot({ link }: { link: Pick<Link, 'tone' | 'breathing'> }) {
   const still = useReducedMotion()
-  const breathe = link.breathing && !still
+  const active = useAppActive()
+  const breathe = link.breathing && !still && active
   const phase = useSharedValue(0)
   useEffect(() => {
     if (breathe) phase.value = withRepeat(withTiming(1, { duration: 700, easing: Easing.inOut(Easing.ease) }), -1, true)
@@ -29,6 +31,7 @@ export function LinkDot({ link }: { link: Pick<Link, 'tone' | 'breathing'> }) {
       cancelAnimation(phase)
       phase.value = 0
     }
+    return () => cancelAnimation(phase)
   }, [breathe, phase])
   const style = useAnimatedStyle(() => ({
     opacity: 1 - phase.value * 0.7,

@@ -25,14 +25,82 @@ function hash(s: string): string {
   return (h >>> 0).toString(16)
 }
 
+/** Maximum preview files kept in `aries-files` cache before oldest entries are evicted. */
+export const MAX_FILE_CACHE_COUNT = 50
+/** Maximum total bytes kept in `aries-files` cache (150 MB) before oldest entries are evicted. */
+export const MAX_FILE_CACHE_BYTES = 150 * 1024 * 1024
+
+export const filesCacheDir = () => new Directory(Paths.cache, 'aries-files')
+
+/** Deletes the cached preview files directory (Settings › Storage › Clear). */
+export function clearFileCache(): void {
+  try {
+    const d = filesCacheDir()
+    if (d.exists) d.delete()
+  } catch {}
+}
+
+/** Evicts oldest cached preview files when `aries-files` exceeds file-count or byte caps. */
+export function pruneFileCache(keepUri?: string): void {
+  try {
+    const root = filesCacheDir()
+    if (!root.exists) return
+    const entries: { file: File; parent?: Directory; size: number; mtime: number }[] = []
+    let totalBytes = 0
+    for (const item of root.list()) {
+      if (item instanceof File) {
+        const size = item.size ?? 0
+        totalBytes += size
+        entries.push({ file: item, size, mtime: item.lastModified ?? item.modificationTime ?? 0 })
+      } else if (item instanceof Directory) {
+        const children = item.list()
+        if (children.length === 0) {
+          try {
+            item.delete()
+          } catch {}
+          continue
+        }
+        for (const child of children) {
+          if (child instanceof File) {
+            const size = child.size ?? 0
+            totalBytes += size
+            entries.push({
+              file: child,
+              parent: item,
+              size,
+              mtime: child.lastModified ?? child.modificationTime ?? 0,
+            })
+          }
+        }
+      }
+    }
+    if (entries.length <= MAX_FILE_CACHE_COUNT && totalBytes <= MAX_FILE_CACHE_BYTES) return
+    entries.sort((a, b) => a.mtime - b.mtime)
+    let remaining = entries.length
+    for (const entry of entries) {
+      if (remaining <= MAX_FILE_CACHE_COUNT && totalBytes <= MAX_FILE_CACHE_BYTES) break
+      if (keepUri && entry.file.uri === keepUri) continue
+      try {
+        entry.file.delete()
+        remaining -= 1
+        totalBytes -= entry.size
+        if (entry.parent && entry.parent.exists && entry.parent.list().length === 0) {
+          entry.parent.delete()
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
 /** `bytes` as a file named as `path` in the cache (a folder per workspace and path, so two files of one name do not meet). */
-export function cacheCopy(cwd: string, path: string, bytes: Uint8Array): File {
-  const dir = new Directory(Paths.cache, 'aries-files', hash(`${cwd}\0${path}`))
+export async function cacheCopy(cwd: string, path: string, bytes: Uint8Array): Promise<File> {
+  const dir = new Directory(filesCacheDir(), hash(`${cwd}\0${path}`))
   if (!dir.exists) dir.create({ intermediates: true })
   const file = new File(dir, nameOf(path))
   if (file.exists) file.delete()
   file.create()
-  file.writeSync(bytes)
+  await file.write(bytes)
+  pruneFileCache(file.uri)
   return file
 }
 
@@ -87,7 +155,7 @@ async function downloadToPicked(cwd: string, path: string, by?: string): Promise
 export async function share(cwd: string, path: string, kept?: File, by?: string): Promise<void> {
   const name = nameOf(path)
   try {
-    const file = kept ?? cacheCopy(cwd, path, await fetchBytes(cwd, path, undefined, by))
+    const file = kept ?? (await cacheCopy(cwd, path, await fetchBytes(cwd, path, undefined, by)))
     if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available')
     await Sharing.shareAsync(file.uri, { mimeType: mimeOf(path), dialogTitle: name })
   } catch (error) {

@@ -4,9 +4,14 @@ vi.mock('@/lib/i18n', () => ({ t: (s: string) => s, tf: (s: string) => s }))
 vi.mock('@/lib/notice', () => ({ notify: () => {} }))
 vi.mock('@/lib/pictures', () => ({ keepPictures: () => {} }))
 
+import type { Agent } from '@aries/core/model'
+import type { Session } from '@aries/core/session'
+
 const store = await import('./store')
 const {
   OBJECT,
+  MAX_KEPT_ATTACHMENTS,
+  MAX_SUB_TIMELINES,
   useChat,
   setDraft,
   draftTyped,
@@ -20,6 +25,10 @@ const {
   noteCaret,
   attachmentsOf,
   mentionPath,
+  sendFromComposer,
+  bindSession,
+  watchSubTimeline,
+  loadSubTimeline,
 } = store
 
 const K = 'agent-1'
@@ -131,5 +140,130 @@ describe('an @ chip opened', () => {
     expect(mentionPath('/w/aries', '/w/aries/')).toBe('.')
     // another workspace's path, by its start, is left as it is
     expect(mentionPath('/w/aries', '/w/aries-2/x.ts')).toBe('/w/aries-2/x.ts')
+  })
+})
+
+describe('attachment undo cache bounds and session reset', () => {
+  it('caps kept undo attachments to MAX_KEPT_ATTACHMENTS using LRU eviction', () => {
+    const chips: string[] = []
+    for (let i = 0; i < MAX_KEPT_ATTACHMENTS + 5; i++) {
+      addImage(K, image(`img-${i}.png`))
+      const chip = useChat.getState().chips[K].at(-1)!
+      chips.push(chip)
+      // Deleting the chip moves the attachment out of the draft into `kept`.
+      draftTyped(K, '', [])
+    }
+
+    // Oldest 5 attachments were evicted from `kept`, so undo does not restore them.
+    for (let i = 0; i < 5; i++) {
+      draftTyped(K, OBJECT, [chips[i]])
+      expect(attachmentsOf(K)).toHaveLength(0)
+    }
+
+    // Newest MAX_KEPT_ATTACHMENTS remain restorable on undo.
+    draftTyped(K, OBJECT, [chips[5]])
+    expect(attachmentsOf(K).map((a) => a.name)).toEqual(['img-5.png'])
+    draftTyped(K, OBJECT, [chips[MAX_KEPT_ATTACHMENTS + 4]])
+    expect(attachmentsOf(K).map((a) => a.name)).toEqual([`img-${MAX_KEPT_ATTACHMENTS + 4}.png`])
+  })
+
+  it('does not stash sent base64 image payloads into kept when sending from composer', () => {
+    const sendMessage = vi.fn(async () => true)
+    bindSession({
+      client: { request: vi.fn(async () => ({})) },
+      onServiceEvent: () => () => {},
+      store: { subscribe: () => () => {}, getState: () => ({ agents: {} }) },
+      sendMessage,
+    } as unknown as Session)
+
+    addImage(K, image('secret.png'))
+    const [chip] = useChat.getState().chips[K]
+    const agent = {
+      id: K,
+      workspaceId: 'w1',
+      title: 'Test',
+      provider: 'claude',
+      cwd: '/tmp',
+      modes: [],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      lastUserMessageAt: '2026-01-01T00:00:00Z',
+      status: 'idle',
+      requiresAttention: false,
+      archived: false,
+      pinned: false,
+      pending: [],
+    } as Agent
+
+    expect(sendFromComposer(agent)).toBe(true)
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(attachmentsOf(K)).toHaveLength(0)
+
+    // Undoing the chip after sending must NOT resurrect the sent image payload from `kept`.
+    draftTyped(K, OBJECT, [chip])
+    expect(attachmentsOf(K)).toHaveLength(0)
+    bindSession(null)
+  })
+
+  it('clears kept undo attachments on host switch via bindSession', () => {
+    addImage(K, image('host-a.png'))
+    const [chip] = useChat.getState().chips[K]
+    draftTyped(K, '', [])
+    bindSession(null)
+    draftTyped(K, OBJECT, [chip])
+    expect(attachmentsOf(K)).toHaveLength(0)
+  })
+})
+
+describe('sub-agent timeline watching and LRU eviction', () => {
+  it('only refreshes actively watched sub-agents on update events and evicts closed ones past MAX_SUB_TIMELINES', async () => {
+    const handlers = new Map<string, (p: Record<string, unknown>) => void>()
+    const request = vi.fn(async () => ({ rows: [] }))
+    bindSession({
+      client: { request },
+      onServiceEvent: (type: string, fn: (p: Record<string, unknown>) => void) => {
+        handlers.set(type, fn)
+        return () => handlers.delete(type)
+      },
+      store: { subscribe: () => () => {}, getState: () => ({ agents: {} }) },
+    } as unknown as Session)
+
+    const unwatch1 = watchSubTimeline('sub-1')
+    await loadSubTimeline('parent-1', 'sub-1')
+    request.mockClear()
+
+    // While watched, an upsert event refreshes the sub-agent timeline.
+    handlers.get('agent.provider_subagents.update')?.({
+      kind: 'upsert',
+      subagent: { id: 'sub-1', parentAgentId: 'parent-1', status: 'running', title: 'S1' },
+    })
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // Once closed, update events do NOT keep polling the closed sub-agent.
+    unwatch1()
+    request.mockClear()
+    handlers.get('agent.provider_subagents.update')?.({
+      kind: 'upsert',
+      subagent: { id: 'sub-1', parentAgentId: 'parent-1', status: 'running', title: 'S1' },
+    })
+    await Promise.resolve()
+    expect(request).not.toHaveBeenCalled()
+
+    // Loading more than MAX_SUB_TIMELINES evicts oldest closed timelines while protecting watched ones.
+    const unwatchProtected = watchSubTimeline('sub-protected')
+    await loadSubTimeline('parent-1', 'sub-protected')
+    for (let i = 0; i < MAX_SUB_TIMELINES + 4; i++) {
+      await loadSubTimeline('parent-1', `closed-${i}`)
+    }
+    const keys = Object.keys(useChat.getState().subTimelines)
+    expect(keys).toHaveLength(MAX_SUB_TIMELINES)
+    expect(keys).toContain('sub-protected')
+    expect(keys).not.toContain('sub-1')
+    expect(keys).not.toContain('closed-0')
+    expect(keys).toContain(`closed-${MAX_SUB_TIMELINES + 3}`)
+
+    unwatchProtected()
+    bindSession(null)
   })
 })

@@ -26,23 +26,30 @@ export function loadPictures(): void {
   } catch {}
 }
 
-/** Keeps the pictures (base64) sent with message `messageId`. */
-export function keepPictures(messageId: string, images: { mime: string; data: string }[]): void {
+let clearSeq = 0
+
+/** Keeps the pictures (base64) sent with message `messageId`, publishing URIs only after disk writes succeed. */
+export async function keepPictures(messageId: string, images: { mime: string; data: string }[]): Promise<void> {
   if (!images.length) return
+  const seq = clearSeq
   try {
     const dir = picturesDir()
     if (!dir.exists) dir.create({ intermediates: true })
-    const uris = images.map((img, i) => {
-      const ext = img.mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
-      const file = new File(dir, `${messageId}-${i}.${ext}`)
-      file.write(img.data, { encoding: 'base64' })
-      return file.uri
-    })
+    const uris = await Promise.all(
+      images.map(async (img, i) => {
+        const ext = img.mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
+        const file = new File(dir, `${messageId}-${i}.${ext}`)
+        await file.write(img.data, { encoding: 'base64' })
+        return file.uri
+      }),
+    )
+    if (seq !== clearSeq) return
     usePictures.setState((s) => ({ byMessage: { ...s.byMessage, [messageId]: uris } }))
   } catch {}
 }
 
 export function clearPictures(): void {
+  clearSeq += 1
   try {
     const dir = picturesDir()
     if (dir.exists) dir.delete()

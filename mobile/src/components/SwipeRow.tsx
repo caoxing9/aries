@@ -8,7 +8,7 @@
 // Mail's, not Android's), a long press opens them, and `more`, as a popup menu.
 
 import * as Haptics from '@/lib/haptics'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Dimensions, Pressable, Text, View } from 'react-native'
 import Swipeable, { type SwipeableMethods, SwipeDirection } from 'react-native-gesture-handler/ReanimatedSwipeable'
 import Animated, {
@@ -186,11 +186,18 @@ export function SwipeRow({
   children: ReactNode
 }) {
   const ref = useRef<SwipeableMethods>(null)
+  const openedRef = useRef<SwipeableMethods | null>(null)
   const armed = useSharedValue(0)
   const rowWidth = useSharedValue(Math.max(Math.ceil(Dimensions.get('window').width), WIDTH))
   const [backdropWidth, setBackdropWidth] = useState(() =>
     Math.max(Math.ceil(Dimensions.get('window').width) + OVERSCROLL_PAD, WIDTH),
   )
+  useEffect(() => {
+    return () => {
+      if (openedRef.current && openRow === openedRef.current) openRow = null
+      openedRef.current = null
+    }
+  }, [])
   return (
     <View
       style={{ overflow: 'hidden' }}
@@ -227,9 +234,11 @@ export function SwipeRow({
           }
           void Haptics.selectionAsync()
           openRow = ref.current
+          openedRef.current = ref.current
         }}
         onSwipeableClose={() => {
-          if (openRow === ref.current) openRow = null
+          if (openRow === ref.current || (openedRef.current && openRow === openedRef.current)) openRow = null
+          openedRef.current = null
         }}
         renderLeftActions={
           leading.length

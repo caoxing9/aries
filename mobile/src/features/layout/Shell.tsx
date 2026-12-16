@@ -12,6 +12,7 @@ import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } f
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnRN } from 'react-native-worklets'
+import { MarkVisibility } from '@/components/WorkingMark'
 import { t } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
 import { setSidebarWidth, useLayout, useSidebar } from '@/lib/useLayout'
@@ -64,7 +65,9 @@ export function Shell({ children }: { children: ReactNode }) {
             <Animated.View style={sidebarStyle}>
               {/* Its own safe area: the sidebar's insets, not the window's. */}
               <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-                <Sidebar />
+                <MarkVisibility visible={shown}>
+                  <Sidebar />
+                </MarkVisibility>
               </SafeAreaProvider>
             </Animated.View>
             <View style={{ width: sep, backgroundColor: gap > 0 ? undefined : c.border }} />
@@ -224,7 +227,9 @@ function Floating({ width }: { width: number }) {
         importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
       >
         <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-          <Sidebar />
+          <MarkVisibility visible={open}>
+            <Sidebar />
+          </MarkVisibility>
         </SafeAreaProvider>
       </Animated.View>
     </View>

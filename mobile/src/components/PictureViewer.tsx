@@ -8,10 +8,15 @@ import { t } from '@/lib/i18n'
 import { Icon } from './Icon'
 
 export function PictureViewer({ uri, onClose }: { uri: string | null; onClose: () => void }) {
+  if (!uri) return null
+  return <PictureViewerModal uri={uri} onClose={onClose} />
+}
+
+function PictureViewerModal({ uri, onClose }: { uri: string; onClose: () => void }) {
   const { width, height } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   return (
-    <Modal visible={!!uri} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <View className="flex-1 bg-black">
         <ScrollView
           maximumZoomScale={6}
@@ -27,7 +32,7 @@ export function PictureViewer({ uri, onClose }: { uri: string | null; onClose: (
             accessibilityRole="button"
             accessibilityLabel={t('Close')}
           >
-            {uri && <Image source={{ uri }} style={{ width, height }} contentFit="contain" />}
+            <Image source={{ uri }} style={{ width, height }} contentFit="contain" />
           </Pressable>
         </ScrollView>
         <Pressable

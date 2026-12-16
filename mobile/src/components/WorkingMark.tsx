@@ -10,8 +10,19 @@
 // dark one. Its lines thicker the smaller it is. Still when
 // the system asks for less motion. Paths and timings: @aries/core/mark.
 
-import { Fragment, memo, useEffect, useId, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  Fragment,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Platform, Text, View } from 'react-native'
+import { NavigationContext } from 'expo-router/react-navigation'
 import Animated, {
   cancelAnimation,
   Easing,
@@ -56,6 +67,35 @@ interface Paint {
   runes: string
 }
 
+/** Visibility gate for containers kept mounted offscreen outside React Navigation (e.g. collapsed/closed Sidebar). */
+const VisibilityContext = createContext(true)
+
+export function MarkVisibility({ visible, children }: { visible: boolean; children: ReactNode }) {
+  return <VisibilityContext.Provider value={visible}>{children}</VisibilityContext.Provider>
+}
+
+/** Safe screen-focus check via NavigationContext: returns `true` when rendered outside a navigation screen. */
+function useScreenFocused(): boolean {
+  const navigation = useContext(NavigationContext)
+  const [focused, setFocused] = useState(() =>
+    navigation && typeof navigation.isFocused === 'function' ? navigation.isFocused() : true,
+  )
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function' || typeof navigation.isFocused !== 'function') {
+      setFocused(true)
+      return
+    }
+    setFocused(navigation.isFocused())
+    const offFocus = navigation.addListener('focus', () => setFocused(true))
+    const offBlur = navigation.addListener('blur', () => setFocused(false))
+    return () => {
+      offFocus()
+      offBlur()
+    }
+  }, [navigation])
+  return focused
+}
+
 export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: number }) {
   const icon = useAppIcon((s) => s.id)
   const look = mark.markLook(icon)
@@ -68,7 +108,9 @@ export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: num
     : { lines: null, solid: accent, runes: accent }
   const reducedMotion = useReducedMotion()
   const active = useAppActive()
-  const still = reducedMotion || !active
+  const focused = useScreenFocused()
+  const visible = useContext(VisibilityContext)
+  const still = reducedMotion || !active || !focused || !visible
   const box = { width: size, height: size }
   return (
     <View style={box} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
