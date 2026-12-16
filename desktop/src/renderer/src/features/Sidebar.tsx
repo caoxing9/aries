@@ -1834,6 +1834,8 @@ function FootButton({
 }
 
 function Footer() {
+  // OpenSkydive's star shows only while it is on and downloaded (Settings › Computer use).
+  const skydiveOn = useSkydiveOn()
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
   // Primitive selectors backed by WeakMap-cached `globalAttentionSummary` so Footer matches DecisionsPage 1:1.
   const decisionsBadgeCount = useApp((s) => globalAttentionSummary(s.agents).total)
@@ -1921,7 +1923,7 @@ function Footer() {
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="flex-1" />
-      {window.aries?.platform === 'darwin' && window.aries.computer?.skydive && (
+      {skydiveOn && (
         <FootButton
           icon={<SkydiveMark />}
           label="OpenSkydive"
@@ -1932,6 +1934,19 @@ function Footer() {
       <UpdateButton />
     </div>
   )
+}
+
+/** Whether OpenSkydive is on and on this Mac; follows Settings turning it on or off. */
+function useSkydiveOn(): boolean {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    const computer = window.aries?.computer
+    if (window.aries?.platform !== 'darwin' || !computer?.skydiveStatus) return
+    const set = (s: { enabled: boolean; installed: boolean }): void => setOn(s.enabled && s.installed)
+    void computer.skydiveStatus().then(set)
+    return computer.onSkydiveChanged?.(set)
+  }, [])
+  return on
 }
 
 /** Brings up OpenSkydive's capsule; before it has a key, its settings instead. */

@@ -5,11 +5,11 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
+import { BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
 import type { SkydiveConfig } from '../shared/bridge'
 import { showGrantDock } from './grantDock'
@@ -64,80 +64,112 @@ ipcMain.handle('computer:ask', async (_event, which: unknown) => {
   return permissions()
 })
 
-/** OpenSkydive (`openskydive/`), the voice capsule that works the Mac's apps. */
+/**
+ * OpenSkydive (`openskydive/`), the voice capsule that works the Mac's apps.
+ * Aries does not carry it: it is off until the person turns it on in Settings
+ * › Computer use, which downloads its notarized app from its own releases
+ * into `~/.aries/openskydive`, in a dot folder so it is not one more app in
+ * /Applications or Spotlight. macOS lists it on its own under Accessibility
+ * and Screen Recording, by its bundle id, and in the Dock while it runs.
+ */
 const SKYDIVE_SITE = 'https://caoxing9.github.io/openskydive/'
-
-/**
- * The OpenSkydive Aries carries, `Contents/Resources/OpenSkydive.app`
- * (`scripts/stage-openskydive.sh`); null in a build without it, or run
- * from source.
- */
-function carriedSkydive(): string | null {
-  if (!app.isPackaged) return null
-  const path = join(process.resourcesPath, 'OpenSkydive.app')
-  return existsSync(path) ? path : null
-}
-
-/**
- * Where the carried OpenSkydive runs from, as ChatGPT runs its Skydive from
- * `~/.codex/skydive`: out of Aries.app, so an update of Aries never pulls it
- * from under a session, and in a dot folder, so it is not one more app in
- * /Applications or Spotlight. Copied again when Aries's version changes
- * (`receipt`). macOS still lists it on its own under Accessibility and
- * Screen Recording, by its bundle id, and in the Dock while it runs.
- */
+const SKYDIVE_RELEASES = 'https://github.com/caoxing9/openskydive/releases/latest'
+const SKYDIVE_LATEST = 'https://api.github.com/repos/caoxing9/openskydive/releases/latest'
 const SKYDIVE_HOME = join(homedir(), '.aries', 'openskydive')
 const SKYDIVE_COPY = join(SKYDIVE_HOME, 'OpenSkydive.app')
-const SKYDIVE_RECEIPT = join(SKYDIVE_HOME, 'receipt')
+/** Present while OpenSkydive is on: its star in the sidebar, its capsule, its settings. */
+const SKYDIVE_ON = join(SKYDIVE_HOME, 'enabled')
 
 const run = (file: string, args: string[]): Promise<boolean> =>
   new Promise((resolve) => execFile(file, args, (error) => resolve(!error)))
 
-/** The copy to run, made or brought up to date first; else the carried one where copying failed; null without one. */
-async function skydiveApp(): Promise<string | null> {
-  const carried = carriedSkydive()
-  if (!carried) return null
-  const version = app.getVersion()
-  const receipt = await readFile(SKYDIVE_RECEIPT, 'utf8').catch(() => '')
-  if (existsSync(SKYDIVE_COPY)) {
-    if (receipt.trim() === version) return SKYDIVE_COPY
-    // A session on the old copy goes on; the new one comes next time.
-    if (await run('/usr/bin/pgrep', ['-f', join(SKYDIVE_COPY, 'Contents/MacOS/openskydive')])) return SKYDIVE_COPY
-  }
+/** The OpenSkydive app to run: the downloaded one, else one installed on its own; null without one. */
+function skydiveApp(): string | null {
+  if (process.platform !== 'darwin') return null
+  const apps = [SKYDIVE_COPY, '/Applications/OpenSkydive.app', join(homedir(), 'Applications/OpenSkydive.app')]
+  return apps.find((path) => existsSync(join(path, 'Contents/MacOS/openskydive'))) ?? null
+}
+
+/** The OpenSkydive binary whose settings Aries shows, while it is on. */
+function skydiveBinary(): string | null {
+  const app = skydiveApp()
+  return app && existsSync(SKYDIVE_ON) ? join(app, 'Contents/MacOS/openskydive') : null
+}
+
+export interface SkydiveStatus {
+  /** Whether it is on: the star shows and the capsule may come up. */
+  enabled: boolean
+  /** Whether its app is on this Mac. */
+  installed: boolean
+  downloading: boolean
+}
+
+let downloading = false
+
+function skydiveStatus(): SkydiveStatus {
+  return { enabled: existsSync(SKYDIVE_ON), installed: !!skydiveApp(), downloading }
+}
+
+/** Tells the pages it came, went or was turned on or off. */
+function skydiveChanged(): void {
+  for (const window of BrowserWindow.getAllWindows())
+    if (!window.isDestroyed()) window.webContents.send('computer:skydiveChanged', skydiveStatus())
+}
+
+/** The newest release's app (`OpenSkydive-<version>.zip`), downloaded and unpacked into `SKYDIVE_HOME`. */
+async function downloadSkydive(): Promise<void> {
+  const release = (await (
+    await fetch(SKYDIVE_LATEST, { headers: { Accept: 'application/vnd.github+json' } })
+  ).json()) as { assets?: { name: string; browser_download_url: string }[] }
+  const asset = release.assets?.find((a) => /^OpenSkydive.*\.zip$/i.test(a.name))
+  if (!asset) throw new Error(t('OpenSkydive has no download yet. Its page has the latest.'))
+  const response = await fetch(asset.browser_download_url)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  await mkdir(SKYDIVE_HOME, { recursive: true })
+  const zip = join(SKYDIVE_HOME, 'download.zip')
+  const next = join(SKYDIVE_HOME, 'unpacked')
   try {
-    await mkdir(SKYDIVE_HOME, { recursive: true })
-    const next = `${SKYDIVE_COPY}.new`
+    await writeFile(zip, Buffer.from(await response.arrayBuffer()))
     await rm(next, { recursive: true, force: true })
     // ditto keeps the signature and its extended attributes whole.
-    if (!(await run('/usr/bin/ditto', [carried, next]))) throw new Error('ditto failed')
+    if (!(await run('/usr/bin/ditto', ['-x', '-k', zip, next]))) throw new Error('Could not unpack OpenSkydive')
+    const unpacked = join(next, 'OpenSkydive.app')
+    if (!existsSync(join(unpacked, 'Contents/MacOS/openskydive'))) throw new Error('Not an OpenSkydive download')
     await rm(SKYDIVE_COPY, { recursive: true, force: true })
-    await rename(next, SKYDIVE_COPY)
-    await writeFile(SKYDIVE_RECEIPT, version)
-    return SKYDIVE_COPY
-  } catch (error) {
-    console.warn('[openskydive] could not copy it out of Aries:', error)
-    return carried
+    await rename(unpacked, SKYDIVE_COPY)
+  } finally {
+    await rm(zip, { force: true })
+    await rm(next, { recursive: true, force: true })
   }
 }
 
-/**
- * The OpenSkydive binary whose settings Aries shows: the carried copy's,
- * else one installed on its own (a build run from source).
- */
-function skydiveBinary(): string | null {
-  if (process.platform !== 'darwin') return null
-  const apps = [
-    existsSync(SKYDIVE_COPY) ? SKYDIVE_COPY : null,
-    carriedSkydive(),
-    '/Applications/OpenSkydive.app',
-    join(homedir(), 'Applications/OpenSkydive.app'),
-  ]
-  for (const path of apps) {
-    const binary = path && join(path, 'Contents/MacOS/openskydive')
-    if (binary && existsSync(binary)) return binary
+/** Ends a running capsule (the app keeps its place on disk). */
+const quitSkydive = (): Promise<boolean> =>
+  run('/usr/bin/pkill', ['-f', join(SKYDIVE_COPY, 'Contents/MacOS/openskydive')])
+
+ipcMain.handle('computer:skydiveStatus', () => skydiveStatus())
+ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
+  if (process.platform !== 'darwin') return skydiveStatus()
+  if (on) {
+    if (!skydiveApp()) {
+      if (downloading) return skydiveStatus()
+      downloading = true
+      skydiveChanged()
+      try {
+        await downloadSkydive()
+      } finally {
+        downloading = false
+      }
+    }
+    await mkdir(SKYDIVE_HOME, { recursive: true })
+    await writeFile(SKYDIVE_ON, '')
+  } else {
+    await rm(SKYDIVE_ON, { force: true })
+    await quitSkydive()
   }
-  return null
-}
+  skydiveChanged()
+  return skydiveStatus()
+})
 
 /** Runs `openskydive config …` and reads the settings it prints; null when there is none. */
 function skydiveConfig(args: string[], stdin?: string): Promise<SkydiveConfig | null> {
@@ -174,17 +206,13 @@ ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) 
 })
 
 // The sidebar's capsule button: brings up or puts away OpenSkydive's capsule
-// with its `openskydive://toggle` link, given to Aries's own copy (so it
-// needs no install of its own: `skydiveApp`), else to one installed on its own; where
-// there is none, its page. Whether it was there to answer.
+// with its `openskydive://toggle` link, given to the downloaded app, else to
+// one installed on its own; where it is not on, its page. Whether it was
+// there to answer.
 ipcMain.handle('computer:skydive', async () => {
   if (process.platform !== 'darwin') return false
-  const own = await skydiveApp()
-  if (own && (await run('/usr/bin/open', ['-a', own, 'openskydive://toggle']))) return true
-  if (app.getApplicationNameForProtocol('openskydive://')) {
-    await shell.openExternal('openskydive://toggle')
-    return true
-  }
-  await shell.openExternal(SKYDIVE_SITE)
+  const own = skydiveApp()
+  if (own && existsSync(SKYDIVE_ON) && (await run('/usr/bin/open', ['-a', own, 'openskydive://toggle']))) return true
+  await shell.openExternal(own ? SKYDIVE_SITE : SKYDIVE_RELEASES)
   return false
 })

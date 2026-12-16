@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, failed } from '@/store/app'
-import type { ComputerPermissions, SkydiveConfig } from '../../../../shared/bridge'
+import type { ComputerPermissions, SkydiveConfig, SkydiveStatus } from '../../../../shared/bridge'
 import { SCard, SRow, SSectionAbout, Select } from './settingsKit'
 import { isThisMac, loadConfig } from './store'
 
@@ -170,16 +170,32 @@ const KEY_PAGES = {
 } as const
 
 /**
- * OpenSkydive, the voice capsule Aries carries (⌃⌥Space, or the sidebar's
- * star): the live model it talks to, its key and whether it answers aloud.
- * OpenSkydive keeps them itself (its defaults, the login keychain); here
- * they are read and set through `openskydive config`.
+ * OpenSkydive, the voice capsule (⌃⌥Space, or the sidebar's star). Aries
+ * does not carry it: turning it on downloads it. Then the live model it
+ * talks to, its key and whether it answers aloud. OpenSkydive keeps them
+ * itself (its defaults, the login keychain); here they are read and set
+ * through `openskydive config`.
  */
 function SkydiveSection() {
   const computer = window.aries.computer
+  const [status, setStatus] = useState<SkydiveStatus | null>(null)
   const [config, setConfig] = useState<SkydiveConfig | null>()
   const [key, setKey] = useState('')
   const [error, setError] = useState<string>()
+  const enable = (on: boolean): void => {
+    setError(undefined)
+    void computer
+      ?.skydiveEnable?.(on)
+      .then(setStatus)
+      .catch((e: Error) => {
+        setError(e.message)
+        void computer?.skydiveStatus?.().then(setStatus)
+      })
+  }
+  useEffect(() => {
+    void computer?.skydiveStatus?.().then(setStatus)
+    return computer?.onSkydiveChanged?.(setStatus)
+  }, [computer])
   const apply = (next: Promise<SkydiveConfig | null> | undefined): void => {
     void next
       ?.then((c) => {
@@ -188,8 +204,42 @@ function SkydiveSection() {
       })
       .catch((e: Error) => setError(e.message))
   }
-  useEffect(() => apply(computer?.skydiveConfig?.()), [computer])
-  if (!config) return null
+  const on = status?.enabled && status.installed
+  useEffect(() => {
+    if (on) apply(computer?.skydiveConfig?.())
+    else setConfig(null)
+  }, [computer, on])
+  if (!status) return null
+  const switchCard = (
+    <SCard>
+      <SRow
+        id="skydive-enabled"
+        title="OpenSkydive"
+        hint={
+          status.downloading
+            ? t('Downloading…')
+            : status.installed
+              ? t('On: the star in the sidebar and ⌃⌥Space bring up the capsule. Off: it does not run.')
+              : t('Not part of Aries. Turning it on downloads it from its own page.')
+        }
+      >
+        {status.downloading ? (
+          <Spinner />
+        ) : (
+          <Switch checked={!!status.enabled} onCheckedChange={enable} aria-label="OpenSkydive" />
+        )}
+      </SRow>
+    </SCard>
+  )
+  const about = t('Talk to your Mac: ⌃⌥Space or the star in the sidebar brings up the capsule. Click its mic to speak.')
+  if (!config) {
+    return (
+      <SSectionAbout title="OpenSkydive" about={about}>
+        {switchCard}
+        {error && <ErrorLine message={error} onRetry={() => enable(true)} />}
+      </SSectionAbout>
+    )
+  }
   const provider = config.provider
   const keyed = provider === 'local' ? null : provider
   const saveKey = (value: string): void => {
@@ -198,10 +248,8 @@ function SkydiveSection() {
     setKey('')
   }
   return (
-    <SSectionAbout
-      title="OpenSkydive"
-      about={t('Talk to your Mac: ⌃⌥Space or the star in the sidebar brings up the capsule. Click its mic to speak.')}
-    >
+    <SSectionAbout title="OpenSkydive" about={about}>
+      {switchCard}
       <SCard>
         <SRow
           id="skydive-model"
