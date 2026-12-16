@@ -179,7 +179,7 @@ function ArtifactsPage() {
               className="max-w-[320px]"
             />
           </div>
-          {(kinds.length > 1 || agentsMade.length > 1) && (
+          {(kinds.length > 1 || agentsMade.length > 0) && (
             <div className="flex flex-col gap-1.5">
               {kinds.length > 1 && (
                 <Chips
@@ -193,7 +193,7 @@ function ArtifactsPage() {
                   ]}
                 />
               )}
-              {agentsMade.length > 1 && (
+              {agentsMade.length > 0 && (
                 <Chips
                   value={provider}
                   onPick={(p) => useArtifacts.setState({ provider: p })}
