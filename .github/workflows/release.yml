@@ -93,11 +93,6 @@ jobs:
       - name: The service
         working-directory: desktop
         run: scripts/stage-service.sh --universal
-      # OpenSkydive, the voice capsule (openskydive/, Swift), into
-      # desktop/build/openskydive/ (Resources/OpenSkydive.app in the app).
-      - name: OpenSkydive
-        working-directory: desktop
-        run: scripts/stage-openskydive.sh --universal
       - name: Notarization key
         if: env.HAS_MAC_SIGNING == 'true'
         env:

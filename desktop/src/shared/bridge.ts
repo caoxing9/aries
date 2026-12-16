@@ -235,8 +235,14 @@ export interface AriesBridge {
     permissions(): Promise<ComputerPermissions>
     /** Asks for one (macOS's prompt, or its pane in System Settings); how they stand after. */
     ask(which: 'accessibility' | 'screenRecording'): Promise<ComputerPermissions>
-    /** Brings up or puts away OpenSkydive's voice capsule (the copy inside Aries, else one installed on its own), or opens its page where there is none; whether it was there. */
+    /** Brings up or puts away OpenSkydive's voice capsule (the downloaded app, else one installed on its own), or opens its page while it is off; whether it was there. */
     skydive?(): Promise<boolean>
+    /** Whether OpenSkydive is on and downloaded (Aries does not carry it). */
+    skydiveStatus?(): Promise<SkydiveStatus>
+    /** Turns it on, downloading its app first when it is not here, or off (its capsule quits); rejects when the download fails. */
+    skydiveEnable?(on: boolean): Promise<SkydiveStatus>
+    /** Called when it is turned on or off, or its download starts or ends; returns an unsubscribe. */
+    onSkydiveChanged?(listener: (status: SkydiveStatus) => void): () => void
     /** OpenSkydive's settings (`openskydive config`); null where there is no OpenSkydive. */
     skydiveConfig?(): Promise<SkydiveConfig | null>
     /** Sets one: provider, voice, model.<provider>, endpoint.local. */
@@ -295,6 +301,13 @@ export interface UsageBridge {
   spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
   /** Caps space `home` at `cap` USD a month; `null` lifts it. Measured again at once. */
   setSpaceCap(home: string, cap: number | null): Promise<void>
+}
+
+/** Whether OpenSkydive, the voice capsule, is on and on this Mac. */
+export interface SkydiveStatus {
+  enabled: boolean
+  installed: boolean
+  downloading: boolean
 }
 
 /** OpenSkydive's settings, as `openskydive config` prints them. */
