@@ -384,9 +384,9 @@ def login(args):
 def send(args):
     """给一个人或一个群发一条文字消息，以你的身份。"""
     rest = list(args)
-    to, text = None, None
+    to, text, msg_uuid = None, None, None
     kinds = {"--email": "email", "--open-id": "open_id", "--chat": "chat_id"}
-    usage = "用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字"
+    usage = "用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字 [--uuid 幂等键]"
     while rest:
         flag = rest.pop(0)
         if flag == "--me":
@@ -395,10 +395,14 @@ def send(args):
             to = (kinds[flag], rest.pop(0).strip())
         elif flag == "--text" and rest:
             text = rest.pop(0)
+        elif flag == "--uuid" and rest:
+            msg_uuid = rest.pop(0).strip()
         else:
             raise Fail(usage)
     if not to or to[1] == "" or not (text or "").strip():
         raise Fail(usage)
+    if msg_uuid is not None and (not msg_uuid or len(msg_uuid) > 50):
+        raise Fail("幂等键 uuid 须为 1–50 位字符")
     if to[1] is None:
         # 你自己：lark-cli 里授权的那个人。
         user = me()
@@ -407,6 +411,8 @@ def send(args):
         to = ("open_id", user["open_id"])
     # 直接调消息接口：按邮箱发也行，飞书不认的人回 230001，和以前一样。
     body = {"receive_id": to[1], "msg_type": "text", "content": json.dumps({"text": text}, ensure_ascii=False)}
+    if msg_uuid:
+        body["uuid"] = msg_uuid
     done = run(["api", "POST", "/open-apis/im/v1/messages", "--as", "user",
                 "--params", json.dumps({"receive_id_type": to[0]}), "--data", "-"], json.dumps(body, ensure_ascii=False))
     if done.returncode != 0:

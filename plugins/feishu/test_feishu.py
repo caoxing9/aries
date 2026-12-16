@@ -312,6 +312,15 @@ class Plugin(unittest.TestCase):
         self.assertEqual(self.run_plugin("send", "--me", "--text", "hi")[0], 0)
         self.assertEqual(sent(), ("open_id", "ou_me"))
 
+    def test_send_passes_optional_uuid_for_idempotency(self):
+        self.with_cli()
+        self.sign_in()
+        code, out, err = self.run_plugin("send", "--open-id", "ou_2", "--text", "hi", "--uuid", "atd_1234567890abcdef")
+        self.assertEqual((code, out), (0, "已发送\n"), err)
+        body = json.loads(self.calls()[-1]["stdin"])
+        self.assertEqual(body.get("uuid"), "atd_1234567890abcdef")
+        self.assertEqual(self.run_plugin("send", "--open-id", "ou_2", "--text", "hi", "--uuid", "x" * 51)[0], 1)
+
     def test_send_says_why_it_failed(self):
         self.with_cli()
         self.sign_in()

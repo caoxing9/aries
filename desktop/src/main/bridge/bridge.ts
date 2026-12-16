@@ -868,6 +868,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
             const v = JSON.parse(plain) as unknown
             if (isObject(v) && v.type === 'hello') {
               v.auth = { kind: 'localCredential', token: endpoint.credential }
+              if (isObject(v.capabilities)) delete v.capabilities.todo_interactive
               plain = JSON.stringify(v)
             }
           } catch {}

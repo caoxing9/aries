@@ -22,7 +22,11 @@
 6. 告诉作者：运行 `aries reply "<一句话结论>"`，带上评级和数量，比如「可以合并，已 approve」或「修改后合并：2 处重要问题，已在代码上标出」。这条会发到对方的飞书上，所以写给人看，不要带命令和代码。
    - 报错说「不知道 @{{author}} 在飞书里是谁」时，用 `pair-feishu-account` 技能替我配对一次（配好会记住，以后不用再找），然后重新运行一次 `aries reply`。找不到人，或有几个人都像：不要猜，不发通知，在总结里写明用过哪些关键词、有哪些候选人。
    - 其他报错不要重试，把报错原样写进你最后的总结里。
-7. 最后用一两句话说明你提交的评级、风险、各级问题各几条、读了改动之外的哪些代码、通知有没有发出去；需要我本人确认的（见上面 approve 的规则），写明为什么。
+7. 顺手捕获真正的“后续收尾”（可选，宁缺毋滥）：**仅当环境变量 `ARIES_TODO_TOKEN` 存在（即用户开启了「待办」功能）时才执行本步；未设置时直接跳过。** 如果这次 PR 里有**合理暂时保留、但不该被遗忘**的兼容代码、降级开关、临时兜底，或作者明确约定了后续清理的事项，用 `aries todo propose` 提一条待办给用户确认（不要为普通 nit 或当场能改的小问题建待办）：
+   - 必填：`--title`（10-20 字说清后续要干嘛）、`--who "{{author}}"`、`--who-handle "{{author}}"`、`--repo "{{repo}}"`、`--number "{{number}}"`、`--url "{{url}}"`、`--file "<文件路径>"`、`--line "<行号>"`、`--snippet "<关键一两行>"`、`--badge "PR #{{number}}"`、`--origin-label "Review PR #{{number}}"`、`--remind-days 7`、`--dedupe-key "pr-compat:{{repo}}#{{number}}:<文件路径>"`
+   - 自动核实：`--check-plugin github-pr-watch --check-id pr-compat --check-params '{"repo":"{{repo}}","number":{{number}},"file":"<文件路径>","needle":"<唯一标志片段>"}'`
+   - 一键提醒：`--action-plugin github-pr-watch --action-id remind-pr-author --action-label "提醒 @{{author}}" --action-params '{"author":"{{author}}","repo":"{{repo}}","number":{{number}},"url":"{{url}}"}' --draft "<简短礼貌的飞书提醒草稿>"`
+8. 最后用一两句话说明你提交的评级、风险、各级问题各几条、读了改动之外的哪些代码、通知有没有发出去；需要我本人确认的（见上面 approve 的规则），写明为什么。
 
 ## 约束
 

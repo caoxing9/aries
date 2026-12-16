@@ -317,6 +317,7 @@ fn auto_answer_permission_in(
             can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
             aries_home: Some(home.to_path_buf()),
             memory: crate::memory::enabled(&config),
+            todo: crate::todo::enabled(&config),
             // Asking about a tool: no server is started from here.
             browser: None,
             computer: None,
@@ -520,6 +521,7 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
     if let Some(obj) = agent.as_object_mut() {
         obj.remove("agentToken");
         obj.remove("memoryToken");
+        obj.remove("todoToken");
         obj.remove("pendingHandoff");
         obj.remove("forkFrom");
         obj.remove("forkFallbackContext");

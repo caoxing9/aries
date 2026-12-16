@@ -319,6 +319,7 @@ async function sync(): Promise<void> {
         'providers_snapshot_update',
         'board_update',
         'sidebar_groups_update',
+        'todo_update',
       ],
     })
     .catch(() => {})

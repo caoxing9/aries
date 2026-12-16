@@ -1141,6 +1141,15 @@ fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: boo
     {
         out.push(memory);
     }
+    // Reserve the host-managed `aries_todo` server name so project `.mcp.json`
+    // files cannot shadow it and inherit automatic tool approval.
+    out.retain(|s| {
+        let name = s["name"].as_str().unwrap_or_default();
+        name != "aries_todo" && name != "aries-todo"
+    });
+    if let Some(todo) = super::acp_todo_mcp_server(start) {
+        out.push(todo);
+    }
     if let Some(browser) = super::acp_browser_mcp_server(start)
         && !out.iter().any(|s| s["name"] == crate::browser::SERVER)
     {
@@ -6921,6 +6930,7 @@ mod tests {
                 can_orchestrate: false,
                 aries_home: Some(PathBuf::from("/tmp/aries-svc")),
                 memory: false,
+                todo: false,
                 browser: None,
                 computer: None,
             },

@@ -32,6 +32,7 @@ import {
   History,
   Layers,
   Link2,
+  ListTodo,
   MessageSquare,
   Pencil,
   Pin,
@@ -157,6 +158,7 @@ import {
 import { updateSettings, useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
 import { useHosts } from './hosts/store'
+import { ensureTodoSubscription, useTodos } from './todos/store'
 import { removeProject } from './pages/Projects'
 import { openPalette, openProjectSettings } from './pages/store'
 import { labelTone, openFrameDialog } from './shell/dialogs'
@@ -280,6 +282,10 @@ function useCommandHeld(): boolean {
 
 export function Sidebar() {
   const view = useApp((s) => s.view)
+  const todoEnabled = useTodos((s) => s.enabled)
+  useEffect(() => {
+    ensureTodoSubscription()
+  }, [])
   return (
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
       {/* Where the title bar was: it drags the window; the traffic lights and the toggle sit on it. */}
@@ -305,6 +311,14 @@ export function Sidebar() {
           active={view.kind === 'page' && view.page === 'artifacts'}
           onClick={() => showPage('artifacts')}
         />
+        {todoEnabled && (
+          <NavItem
+            icon={<ListTodo />}
+            label={t('Todos')}
+            active={view.kind === 'page' && view.page === 'todos'}
+            onClick={() => showPage('todos')}
+          />
+        )}
       </div>
       <ProjectList />
       <Footer />

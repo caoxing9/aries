@@ -132,4 +132,161 @@ ARIES_VAR_KIND=mention ARIES_VAR_WHO=Bob ARIES_PARAM_PEOPLE="bob=ou_bob,uno-fn=a
 case "$(tail -1 "$FAKE_LOG")" in *"--open-id ou_bob"*"关于你在 PR #12 里 @我的"*) ok=yes ;; *) ok=$(tail -1 "$FAKE_LOG") ;; esac
 check "被 @ 时结论告诉 @我的人" yes "$ok"
 
+# 只读预览子命令（notify preview-remind）：仅解析飞书目标与完整文案，绝不发消息。
+before=$(wc -l <"$FAKE_LOG" | tr -d ' ')
+prev_out=$(ARIES_PARAM_PEOPLE="uno-fn=ou_uno:吴诺" "$here/notify" preview-remind <<'JSON'
+{"params":{"author":"Uno-FN","repo":"acme/app","number":412,"url":"https://github.com/acme/app/pull/412"},"draftText":"吴诺，请看下兼容代码"}
+JSON
+)
+check "notify preview-remind 不发消息" "$before" "$(wc -l <"$FAKE_LOG" | tr -d ' ')"
+case "$prev_out" in *'"destination": "吴诺 (ou_uno)"'*'"targetKind": "--open-id"'*'"targetValue": "ou_uno"'*'https://github.com/acme/app/pull/412'*) ok=yes ;; *) ok=$prev_out ;; esac
+check "notify preview-remind 返回规范收件人与完整内容" yes "$ok"
+
+# 配对过的情况下，即使没有 gh 也能完成 preview-remind。
+no_gh_bin="$work/no-gh-bin"
+mkdir -p "$no_gh_bin"
+cp "$work/bin/aries" "$no_gh_bin/aries"
+prev_no_gh=$(PATH="$no_gh_bin:/usr/bin:/bin" ARIES_PARAM_PEOPLE="uno-fn=ou_uno:吴诺" "$here/notify" preview-remind <<'JSON'
+{"params":{"author":"Uno-FN"},"draftText":"第一行\n第二行"}
+JSON
+)
+case "$prev_no_gh" in *'"ok": true'*'"targetValue": "ou_uno"'*) ok=yes ;; *) ok=$prev_no_gh ;; esac
+check "notify preview-remind 已配对时缺少 gh 且空字段仍成功" yes "$ok"
+
+# 待办一键提醒（notify remind）：按 confirmedPreview 精准发送并透传 --uuid 幂等键。
+remind_out=$(ARIES_PARAM_PEOPLE="uno-fn=ou_uno:吴诺" "$here/notify" remind <<'JSON'
+{"idempotencyKey":"atd_0123456789abcdef0123456789abcdef0123","params":{"author":"Uno-FN","repo":"acme/app","number":412},"confirmedPreview":{"targetKind":"--open-id","targetValue":"ou_uno","destination":"吴诺 (ou_uno)","text":"吴诺，PR #412 里的兼容代码\n这周可以删掉了吗？*$(echo safe)*"}}
+JSON
+)
+check "notify remind 按 open_id 发飞书" "use feishu send --open-id ou_uno" "$(last)"
+case "$(tail -1 "$FAKE_LOG")" in *"--uuid atd_0123456789abcdef0123456789abcdef0123"*) ok=yes ;; *) ok=$(tail -1 "$FAKE_LOG") ;; esac
+check "notify remind 透传幂等键 uuid" yes "$ok"
+case "$remind_out" in *'"ok": true'*) ok=yes ;; *) ok=$remind_out ;; esac
+check "notify remind 返回成功 JSON" yes "$ok"
+
+# notify remind 缺少 confirmedPreview 时严格拒绝发送（不允许回退直发）。
+before=$(wc -l <"$FAKE_LOG" | tr -d ' ')
+if reject_out=$(ARIES_PARAM_PEOPLE="uno-fn=ou_uno:吴诺" "$here/notify" remind <<'JSON'
+{"params":{"author":"Uno-FN"},"draftText":"未确认直发"}
+JSON
+); then
+  reject_code=0
+else
+  reject_code=$?
+fi
+check "notify remind 缺 confirmedPreview 退出非零" 1 "$reject_code"
+check "notify remind 缺 confirmedPreview 不发消息" "$before" "$(wc -l <"$FAKE_LOG" | tr -d ' ')"
+case "$reject_out" in *'"ok": false'*) ok=yes ;; *) ok=$reject_out ;; esac
+check "notify remind 缺 confirmedPreview 返回拒绝 JSON" yes "$ok"
+
+# notify remind 明确飞书拒收（230001 invalid receive_id）返回 definite（不含 uncertain: true）。
+if def_out=$(ARIES_PARAM_PEOPLE="uno-fn=bad@x.com" "$here/notify" remind <<'JSON'
+{"idempotencyKey":"atd_definite","confirmedPreview":{"targetKind":"--email","targetValue":"bad@x.com","destination":"bad@x.com","text":"请看下兼容代码"}}
+JSON
+); then
+  def_code=0
+else
+  def_code=$?
+fi
+check "notify remind 飞书明确拒收退出非零" 1 "$def_code"
+case "$def_out" in *'"uncertain": true'*) ok=no ;; *'"ok": false'*) ok=yes ;; *) ok=$def_out ;; esac
+check "notify remind 飞书明确拒收归类为 definite 非 uncertain" yes "$ok"
+
+# notify remind 遇到内层 RPC 超时（exit 124 / deadline has elapsed）必须归类为 uncertain: true。
+timeout_bin="$work/timeout-bin"
+mkdir -p "$timeout_bin"
+cat >"$timeout_bin/aries" <<'SH'
+#!/bin/sh
+echo "deadline has elapsed" >&2
+exit 124
+SH
+chmod +x "$timeout_bin/aries"
+if to_out=$(PATH="$timeout_bin:/usr/bin:/bin" "$here/notify" remind <<'JSON'
+{"idempotencyKey":"atd_timeout","confirmedPreview":{"targetKind":"--open-id","targetValue":"ou_uno","destination":"吴诺 (ou_uno)","text":"请看下兼容代码"}}
+JSON
+); then
+  to_code=0
+else
+  to_code=$?
+fi
+check "notify remind 内层 RPC 超时退出非零" 1 "$to_code"
+case "$to_out" in *'"ok": false'*'"uncertain": true'*) ok=yes ;; *) ok=$to_out ;; esac
+check "notify remind 内层 RPC 超时归类为 uncertain 避免重复发送" yes "$ok"
+
+# todo-check：测试 waiting / still_open / resolved / 不可达分支 / 截断内容 / 非法 base64 不误判。
+cat >"$work/bin/gh" <<'SH'
+#!/bin/sh
+case "$*" in
+"api repos/acme/app/pulls/1") echo '{"state":"open","merged_at":null,"base":{"ref":"main"}}' ;;
+"api repos/acme/app/pulls/2") echo '{"state":"closed","merged_at":"2026-12-01T00:00:00Z","base":{"ref":"main"}}' ;;
+"api repos/acme/app/pulls/3") echo '{"state":"closed","merged_at":"2026-12-01T00:00:00Z","base":{"ref":"deleted-branch"}}' ;;
+"api repos/acme/app/branches/main") echo '{"name":"main"}' ;;
+"api repos/acme/app/branches/deleted-branch") echo "HTTP 404 Not Found" >&2; exit 1 ;;
+"api repos/acme/app/contents/a.ts?ref=main") echo '{"type":"file","encoding":"base64","size":18,"content":"bGVnYWN5X2ZhbGxiYWNrKCkK"}' ;;
+"api repos/acme/app/contents/b.ts?ref=main") echo '{"type":"file","encoding":"base64","size":13,"content":"Y2xlYW5fY29kZSgpCg=="}' ;;
+"api repos/acme/app/contents/large.ts?ref=main") echo '{"type":"file","encoding":"base64","size":2000000,"content":""}' ;;
+"api repos/acme/app/contents/trunc.ts?ref=main") echo '{"type":"file","encoding":"base64","size":500,"content":"Y2xlYW5fY29kZSgpCg=="}' ;;
+"api repos/acme/app/contents/badb64.ts?ref=main") echo '{"type":"file","encoding":"base64","size":13,"content":"!!!not-base64!!!"}' ;;
+"api repos/acme/app/contents/dir%20with%20space/gone.ts?ref=main") echo "HTTP 404 Not Found" >&2; exit 1 ;;
+"api repos/acme/app/contents/a.ts?ref=deleted-branch") echo "HTTP 404 Not Found" >&2; exit 1 ;;
+*) echo "HTTP 404 Not Found" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$work/bin/gh"
+tc1=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":1,"file":"a.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc1" in *'"outcome": "waiting"'*) ok=yes ;; *) ok=$tc1 ;; esac
+check "todo-check 未合并 PR 返回 waiting" yes "$ok"
+
+tc2=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":2,"file":"a.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc2" in *'"outcome": "still_open"'*) ok=yes ;; *) ok=$tc2 ;; esac
+check "todo-check 兼容代码还在返回 still_open" yes "$ok"
+
+tc3=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":2,"file":"b.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc3" in *'"outcome": "resolved"'*) ok=yes ;; *) ok=$tc3 ;; esac
+check "todo-check 兼容代码已删返回 resolved" yes "$ok"
+
+tc4=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":2,"file":"dir with space/gone.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc4" in *'"outcome": "resolved"'*) ok=yes ;; *) ok=$tc4 ;; esac
+check "todo-check 含空格路径文件在可达分支删除返回 resolved" yes "$ok"
+
+tc5=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":3,"file":"a.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc5" in *'"outcome": "unknown"'*) ok=yes ;; *) ok=$tc5 ;; esac
+check "todo-check 分支不可达的 404 返回 unknown 不误判" yes "$ok"
+
+tc6=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":2,"file":"large.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc6" in *'"outcome": "unknown"'*) ok=yes ;; *) ok=$tc6 ;; esac
+check "todo-check 大文件空内容返回 unknown 不误判" yes "$ok"
+
+tc7=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":2,"file":"trunc.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc7" in *'"outcome": "unknown"'*) ok=yes ;; *) ok=$tc7 ;; esac
+check "todo-check 截断文件（size 不匹配）返回 unknown 不误判" yes "$ok"
+
+tc8=$("$here/todo-check" <<'JSON'
+{"params":{"repo":"acme/app","number":2,"file":"badb64.ts","needle":"legacy_fallback"}}
+JSON
+)
+case "$tc8" in *'"outcome": "unknown"'*) ok=yes ;; *) ok=$tc8 ;; esac
+check "todo-check 非法 base64 返回 unknown 不误判" yes "$ok"
+
 exit "$failed"

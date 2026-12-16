@@ -113,6 +113,7 @@ import {
   SettingsHighlightProvider,
 } from './settingsKit'
 import { configAt, isThisMac, loadConfig, patchConfig, setConfig, usePages } from './store'
+import { setTodoEnabled } from '../todos/store'
 import { chordLabel } from './keys'
 import { setRecordingKey } from './shortcuts'
 
@@ -266,6 +267,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'chat',
     label: 'Subtasks display',
     keywords: 'inline sidebar tree workers 子任务 侧边栏',
+  },
+  {
+    id: 'follow-ups',
+    tab: 'chat',
+    label: 'Todos',
+    keywords: 'todo follow-up reminder compat 待办 跟进 提醒 兼容代码',
   },
   { id: 'default-model', tab: 'chat', label: 'Default model', keywords: 'new conversation reasoning 默认模型 新对话' },
   { id: 'default-permission', tab: 'chat', label: 'Permissions', keywords: 'approval plan auto full 权限 审批' },
@@ -805,6 +812,7 @@ function Chat() {
               aria-label={t('Custom groups')}
             />
           </SRow>
+          <FollowUpsRow />
         </SCard>
       </SSection>
       <SSection title={t('New conversations')}>
@@ -817,6 +825,37 @@ function Chat() {
         <TextGenerationCard />
       </SSection>
     </>
+  )
+}
+
+/** Follow-ups ("待办"): off by default; stored on the service (`/todo/enabled`) so MCP & prompt stay zero-overhead when off. */
+function FollowUpsRow() {
+  const config = usePages((s) => s.config)
+  const on = configAt(config, '/todo/enabled') === true
+  const title = t('Todos')
+  return (
+    <SRow
+      id="follow-ups"
+      title={title}
+      hint={t(
+        'Let agents capture deferred follow-ups during chats and code reviews, verify them before reminding you, and show Todos in the sidebar',
+      )}
+      reset={on ? <SResetButton label={t('Reset to default')} onClick={() => void setTodoEnabled(false)} /> : null}
+    >
+      <div className="flex items-center gap-2">
+        {on && (
+          <Button size="xs" variant="ghost" onClick={() => showPage('todos')}>
+            {t('Open')}
+          </Button>
+        )}
+        <Switch
+          checked={on}
+          disabled={!config}
+          onCheckedChange={(next) => void setTodoEnabled(next)}
+          aria-label={title}
+        />
+      </div>
+    </SRow>
   )
 }
 

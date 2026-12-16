@@ -7,13 +7,19 @@
 #   notify use pair 记下一个 GitHub 账号在飞书里是谁（aries use github-pr-watch pair …）
 set -eu
 
-# Aries 的服务不一定带着你终端里的 PATH。
-gh=$(command -v gh 2>/dev/null || true)
-for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; do
-    [ -n "$gh" ] && break
-    [ -x "$candidate" ] && gh=$candidate
-done
-[ -n "$gh" ] || { echo "这台电脑上没有 gh：先安装 GitHub CLI 并运行 gh auth login" >&2; exit 1; }
+# Aries 的服务不一定带着你终端里的 PATH；只在需要调用 GitHub API 时检查 gh。
+find_gh() {
+    gh=$(command -v gh 2>/dev/null || true)
+    for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; do
+        [ -n "$gh" ] && break
+        [ -x "$candidate" ] && gh=$candidate
+    done
+    [ -n "$gh" ]
+}
+
+require_gh() {
+    find_gh || { echo "这台电脑上没有 gh：先安装 GitHub CLI 并运行 gh auth login" >&2; exit 1; }
+}
 
 lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 
@@ -52,6 +58,9 @@ feishu_of() {
     ou_*) echo "--open-id $to"; return ;;
     *@*) echo "--email $to"; return ;;
     esac
+    if ! find_gh; then
+        return 0
+    fi
     email=$("$gh" api "repos/${ARIES_VAR_REPO}/pulls/${ARIES_VAR_NUMBER}/commits" \
         --jq '[.[] | select(.author.login == "'"$login"'") | .commit.author.email | select(test("noreply") | not)] | last // empty' 2>/dev/null || true)
     name=$("$gh" api "users/$login" --jq '.name // empty' 2>/dev/null || true)
@@ -74,6 +83,7 @@ feishu_of() {
 # 在 PR 里 @我时只告诉我自己。也告诉我自己 AI 开始替我看哪个 PR 了。找不到对方是谁
 # 不打扰对方（AI 说结论前会先配对）。
 started() {
+    require_gh
     kind=${ARIES_VAR_KIND:-review}
     title=$("$gh" pr view "${ARIES_VAR_URL}" --json title --jq .title 2>/dev/null || true)
     if on "${ARIES_PARAM_NOTIFY_ME:-yes}"; then
@@ -124,6 +134,7 @@ reply)
     to=${to%%:*}
     guessed=""
     if [ -z "$to" ]; then
+        require_gh
         to=$("$gh" api "repos/${ARIES_VAR_REPO}/pulls/${ARIES_VAR_NUMBER}/commits" \
             --jq '[.[] | select(.author.login == "'"$author"'") | .commit.author.email | select(test("noreply") | not)] | last // empty' 2>/dev/null || true)
         guessed=$to
@@ -175,8 +186,202 @@ use)
     aries plugin set "$plugin" "people=${kept}${login}=${id}${name:+:$name}" >/dev/null
     echo "记下了：@$login 是飞书上的 ${name:-$id}"
     ;;
+preview-remind)
+    # 待办确认前只读预览：仅解析飞书收件人与完整待发文案，绝不调用飞书发送。
+    python3 -c '
+import json, os, re, shutil, subprocess, sys
+
+def emit(obj, ok=True):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.exit(0 if ok else 1)
+
+def fail(msg):
+    emit({"ok": False, "message": msg}, ok=False)
+
+try:
+    data = json.load(sys.stdin)
+except Exception as exc:
+    fail(f"无法解析提醒参数：{exc}")
+
+params = data.get("params") or {}
+ref = data.get("ref") or {}
+who = data.get("who") or {}
+author = str(params.get("author") or who.get("handle") or "").strip().lstrip("@")
+repo = str(params.get("repo") or ref.get("repo") or "").strip()
+number = str(params.get("number") or ref.get("number") or "").strip()
+url = str(params.get("url") or ref.get("url") or "").strip()
+draft = str(data.get("draftText") or "").strip()
+
+if not author or not re.match(r"^[A-Za-z0-9-]+$", author):
+    fail("缺少有效的 PR 作者账号")
+if repo and not re.match(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", repo):
+    fail("仓库名格式无效")
+if number and not number.isdigit():
+    fail("PR 编号格式无效")
+
+def find_gh():
+    found = shutil.which("gh")
+    if found:
+        return found
+    for c in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", os.path.expanduser("~/.local/bin/gh")):
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+def lookup_mapped(login):
+    raw = os.environ.get("ARIES_PARAM_PEOPLE", "")
+    matched_id, matched_name = "", ""
+    for part in raw.split(","):
+        part = part.strip()
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        if k.strip().lower() == login.lower():
+            if ":" in v:
+                id_part, name_part = v.split(":", 1)
+                matched_id, matched_name = id_part.strip(), name_part.strip()
+            else:
+                matched_id, matched_name = v.strip(), ""
+    return matched_id, matched_name
+
+mapped, mapped_name = lookup_mapped(author)
+target_kind, target_val, destination = "", "", ""
+if mapped.startswith("ou_") and re.match(r"^ou_[A-Za-z0-9_]+$", mapped):
+    target_kind, target_val = "--open-id", mapped
+    destination = f"{mapped_name} ({mapped})" if mapped_name else mapped
+elif "@" in mapped and "\n" not in mapped and " " not in mapped:
+    target_kind, target_val, destination = "--email", mapped, mapped
+else:
+    gh = find_gh()
+    if gh and repo and number:
+        p = subprocess.run(
+            [gh, "api", f"repos/{repo}/pulls/{number}/commits",
+             "--jq", f"[.[] | select(.author.login == \"{author}\") | .commit.author.email | select(test(\"noreply\") | not)] | last // empty"],
+            capture_output=True, text=True, timeout=20,
+        )
+        email = p.stdout.strip()
+        if "@" in email and "\n" not in email and " " not in email:
+            target_kind, target_val, destination = "--email", email, email
+
+if not target_kind:
+    fail(f"不知道 @{author} 在飞书里是谁，请先配对")
+
+if not draft:
+    draft = f"方便看下之前 PR #{number} 里留的兼容代码吗？" if number else "方便看下之前约定的后续清理吗？"
+text = draft
+if url and url not in text:
+    text = f"{text}\n{url}"
+
+emit({
+    "ok": True,
+    "preview": True,
+    "channel": "飞书",
+    "destination": destination,
+    "targetKind": target_kind,
+    "targetValue": target_val,
+    "text": text,
+})
+'
+    ;;
+remind)
+    # 待办确认后执行：严格要求 confirmedPreview（拒绝无确认预览的调用），
+    # 携带稳定 idempotencyKey 作为飞书 uuid，并将发送超时显式标为 uncertain。
+    python3 -c '
+import json, re, subprocess, sys
+
+def emit(obj, ok=True):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.exit(0 if ok else 1)
+
+def fail(msg, uncertain=False):
+    payload = {"ok": False, "message": msg}
+    if uncertain:
+        payload["uncertain"] = True
+    emit(payload, ok=False)
+
+try:
+    data = json.load(sys.stdin)
+except Exception as exc:
+    fail(f"无法解析提醒参数：{exc}")
+
+confirmed = data.get("confirmedPreview")
+if not isinstance(confirmed, dict):
+    fail("缺少用户确认的预览内容（confirmedPreview），拒绝直接发送")
+
+target_kind = str(confirmed.get("targetKind") or "")
+target_val = str(confirmed.get("targetValue") or "")
+destination = str(confirmed.get("destination") or target_val)
+text = str(confirmed.get("text") or "").strip()
+
+if target_kind == "--open-id":
+    if not re.match(r"^ou_[A-Za-z0-9_]+$", target_val):
+        fail("确认目标 open_id 格式无效")
+elif target_kind == "--email":
+    if "@" not in target_val or "\n" in target_val or " " in target_val:
+        fail("确认目标邮箱格式无效")
+else:
+    fail("确认目标类型无效")
+
+if not text:
+    fail("待发送内容为空")
+
+cmd = ["aries", "use", "feishu", "send", target_kind, target_val]
+idem = str(data.get("idempotencyKey") or "").strip()
+if idem and len(idem) <= 50 and re.match(r"^[A-Za-z0-9_-]+$", idem):
+    cmd.extend(["--uuid", idem])
+cmd.extend(["--text", text])
+
+def is_definite_rejection(returncode, msg):
+    # Only explicit pre-delivery or Feishu API rejection errors are classified
+    # as definite failures. Timeouts, exit 124, closed connections, 5xx, and
+    # any unverified post-dispatch failures remain conservative (`uncertain: True`).
+    if returncode == 124 or returncode < 0:
+        return False
+    lower = msg.lower()
+    for uncertain_hint in (
+        "deadline has elapsed",
+        "took longer than",
+        "timed out",
+        "timeout",
+        "closed the connection",
+        "connection reset",
+        "broken pipe",
+    ):
+        if uncertain_hint in lower:
+            return False
+    definite_markers = (
+        "230001",
+        "invalid receive_id",
+        "用法：",
+        "幂等键",
+        "还没有登录",
+        "授权",
+        "未登录",
+        "is not installed",
+        "is turned off",
+        "offers nothing to use",
+        "not running",
+        "99991663",
+        "99991668",
+        "99991672",
+    )
+    return any(marker in msg or marker in lower for marker in definite_markers)
+
+try:
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=70)
+except subprocess.TimeoutExpired:
+    fail("飞书发送超时，消息可能已送达", uncertain=True)
+
+if proc.returncode != 0:
+    msg = (proc.stderr or proc.stdout or "飞书发送失败").strip()
+    if is_definite_rejection(proc.returncode, msg):
+        fail(msg, uncertain=False)
+    fail(msg, uncertain=True)
+emit({"ok": True, "message": f"已通过飞书提醒 {destination}"})
+'
+    ;;
 *)
-    echo "用法：notify reply | use pair" >&2
+    echo "用法：notify reply | use pair | preview-remind | remind" >&2
     exit 2
     ;;
 esac

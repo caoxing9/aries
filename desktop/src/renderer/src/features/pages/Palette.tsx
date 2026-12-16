@@ -52,6 +52,7 @@ export const PALETTE_ORDER: {
   { ids: ['page.history'], label: 'History', group: 'Actions' },
   { ids: ['page.schedules'], label: 'Automations', group: 'Actions' },
   { ids: ['page.artifacts'], label: 'Artifacts', group: 'Actions' },
+  { ids: ['page.todos'], label: 'Todos', group: 'Actions' },
   { ids: ['page.usage'], label: 'Usage', group: 'Actions' },
   { ids: ['page.import-projects'], label: 'Import projects', group: 'Actions' },
   { ids: ['sidebar.toggle'], label: 'Toggle sidebar', group: 'Actions' },
