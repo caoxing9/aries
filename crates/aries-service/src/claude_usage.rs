@@ -221,6 +221,8 @@ struct Kept {
 }
 
 static KEPT: Mutex<Vec<(String, Kept)>> = Mutex::new(Vec::new());
+static IN_FLIGHT: crate::account::InFlight<(String, u64), Option<Value>> =
+    crate::account::InFlight::new();
 
 fn kept<T>(key: &str, with: impl FnOnce(&mut Kept) -> T) -> T {
     let mut all = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -282,6 +284,13 @@ pub async fn read(name: &str, settings: &Value) -> Option<Value> {
     if settings["enabled"] == false || !on_a_plan(settings) {
         return None;
     }
+    let fp = crate::account::settings_fingerprint(settings);
+    IN_FLIGHT
+        .run((name.to_owned(), fp), || read_uncached(name, settings))
+        .await
+}
+
+async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
     let login = signed_in(settings).await?;
     let label = settings["label"]
         .as_str()

@@ -129,23 +129,32 @@ pub fn powershell(script: &str) -> tokio::process::Command {
 /// process group (started with `process_group(0)`), on Windows its tree.
 pub fn kill_tree(pid: u32) {
     #[cfg(unix)]
-    let mut command = {
-        let mut command = std::process::Command::new("kill");
-        command.args(["-KILL", &format!("-{pid}")]);
-        command
-    };
+    {
+        // Guard against pid == 0 (which would signal our own process group)
+        // and values that overflow pid_t (c_int).
+        if pid == 0 || pid > i32::MAX as u32 {
+            return;
+        }
+        unsafe extern "C" {
+            fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const SIGKILL: std::ffi::c_int = 9;
+        // SAFETY: `pid` is in `1..=i32::MAX`, so `-(pid as c_int)` is a valid
+        // negative process-group id for POSIX `kill(2)` without spawning a child.
+        unsafe {
+            let _ = kill(-(pid as std::ffi::c_int), SIGKILL);
+        }
+    }
     #[cfg(windows)]
-    let mut command = {
+    {
         let mut command = std::process::Command::new("taskkill");
         command.args(["/T", "/F", "/PID", &pid.to_string()]);
-        command
-    };
-    #[cfg(any(unix, windows))]
-    let _ = command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        let _ = command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
     #[cfg(not(any(unix, windows)))]
     let _ = pid;
 }

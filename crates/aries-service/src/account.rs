@@ -16,6 +16,150 @@ use tokio::{
 };
 
 const QUOTA_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const CODEX_USAGE_FRESH: Duration = Duration::from_secs(60);
+
+/// Deterministic 64-bit FNV-1a fingerprint so usage caches track setting changes
+/// without retaining raw env values.
+pub(crate) fn settings_fingerprint(settings: &Value) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in settings.to_string().as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Coalesces concurrent async probes sharing the same key so parallel requests
+/// await one in-flight execution instead of spawning duplicate subprocesses.
+/// Cancellation-safe: if the leader future is dropped before completing, the
+/// entry is removed and waiters retry cleanly.
+pub(crate) struct InFlight<K, V> {
+    slots: Mutex<Option<HashMap<K, (u64, tokio::sync::watch::Receiver<Option<V>>)>>>,
+    next_id: std::sync::atomic::AtomicU64,
+}
+
+impl<K, V> InFlight<K, V>
+where
+    K: Eq + std::hash::Hash + Clone,
+    V: Clone,
+{
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: Mutex::new(None),
+            next_id: std::sync::atomic::AtomicU64::new(1),
+        }
+    }
+
+    pub(crate) async fn run<F, Fut>(&self, key: K, mut probe: F) -> V
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = V>,
+    {
+        struct SlotGuard<'a, K: Eq + std::hash::Hash, V> {
+            slots: &'a Mutex<Option<HashMap<K, (u64, tokio::sync::watch::Receiver<Option<V>>)>>>,
+            key: K,
+            id: u64,
+        }
+        impl<K: Eq + std::hash::Hash, V> Drop for SlotGuard<'_, K, V> {
+            fn drop(&mut self) {
+                let mut guard = self
+                    .slots
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(map) = guard.as_mut()
+                    && map.get(&self.key).is_some_and(|(cur, _)| *cur == self.id)
+                {
+                    map.remove(&self.key);
+                }
+            }
+        }
+
+        loop {
+            enum Role<V> {
+                Wait(tokio::sync::watch::Receiver<Option<V>>),
+                Lead(u64, tokio::sync::watch::Sender<Option<V>>),
+            }
+            let role = {
+                let mut guard = self
+                    .slots
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let map = guard.get_or_insert_with(HashMap::new);
+                if let Some((_, rx)) = map.get(&key) {
+                    Role::Wait(rx.clone())
+                } else {
+                    let (tx, rx) = tokio::sync::watch::channel(None);
+                    let id = self
+                        .next_id
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    map.insert(key.clone(), (id, rx));
+                    Role::Lead(id, tx)
+                }
+            };
+            match role {
+                Role::Wait(mut rx) => {
+                    if let Ok(value) = rx.wait_for(|v| v.is_some()).await
+                        && let Some(result) = value.as_ref()
+                    {
+                        return result.clone();
+                    }
+                }
+                Role::Lead(id, tx) => {
+                    let _guard = SlotGuard {
+                        slots: &self.slots,
+                        key: key.clone(),
+                        id,
+                    };
+                    let value = probe().await;
+                    let _ = tx.send(Some(value.clone()));
+                    return value;
+                }
+            }
+        }
+    }
+}
+
+/// 60s TTL cache of successful Codex usage entries keyed by provider name + settings fingerprint.
+static CODEX_USAGE_CACHE: Mutex<Option<HashMap<String, (Instant, u64, Value)>>> = Mutex::new(None);
+static CODEX_USAGE_IN_FLIGHT: InFlight<(String, u64), Option<Value>> = InFlight::new();
+
+fn fresh_codex_usage(name: &str, fingerprint: u64) -> Option<Value> {
+    let guard = CODEX_USAGE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (at, known, entry) = guard.as_ref()?.get(name)?;
+    (at.elapsed() < CODEX_USAGE_FRESH && *known == fingerprint).then(|| entry.clone())
+}
+
+fn keep_codex_usage(name: &str, fingerprint: u64, entry: &Value) {
+    if entry["error"].is_string() {
+        return;
+    }
+    let mut guard = CODEX_USAGE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(name.to_owned(), (Instant::now(), fingerprint, entry.clone()));
+}
+
+fn forget_codex_usage(name: &str) {
+    let mut guard = CODEX_USAGE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.remove(name);
+    }
+}
+
+fn prune_codex_usage(active_names: &[String]) {
+    let mut guard = CODEX_USAGE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.retain(|k, _| active_names.iter().any(|name| name == k));
+    }
+}
 
 /// Last successfully fetched usage entries keyed by `providerId` so orchestration
 /// target discovery can surface cached quota snapshots without spawning any CLIs.
@@ -241,8 +385,33 @@ fn codex_providers(config: &Value) -> Vec<(String, Value)> {
 }
 
 /// One Codex account's plan windows, as an entry of `provider.usage.list.response`;
-/// none where Codex is not installed.
-async fn codex_usage(name: &str, settings: &Value) -> Option<Value> {
+/// none where Codex is not installed. Cached for 60s per `(name, settings)` and
+/// coalesced across concurrent requests.
+async fn codex_usage(name: &str, settings: &Value, force: bool) -> Option<Value> {
+    let fp = settings_fingerprint(settings);
+    if !force
+        && let Some(hit) = fresh_codex_usage(name, fp)
+    {
+        return Some(hit);
+    }
+    CODEX_USAGE_IN_FLIGHT
+        .run((name.to_owned(), fp), || async {
+            if !force
+                && let Some(hit) = fresh_codex_usage(name, fp)
+            {
+                return Some(hit);
+            }
+            let Some(entry) = codex_usage_uncached(name, settings).await else {
+                forget_codex_usage(name);
+                return None;
+            };
+            keep_codex_usage(name, fp, &entry);
+            Some(entry)
+        })
+        .await
+}
+
+async fn codex_usage_uncached(name: &str, settings: &Value) -> Option<Value> {
     provider::executable("codex", settings)?;
     let label = settings["label"]
         .as_str()
@@ -293,11 +462,14 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                     .map(|name| crate::claude_usage::read(name, &config["providers"][name]));
                 join_all(tasks).await.into_iter().flatten().collect::<Vec<_>>()
             };
+            let force = request["force"] == true || request["refresh"] == true;
             let codex_list = codex_providers(&config);
+            let codex_names: Vec<String> = codex_list.iter().map(|(n, _)| n.clone()).collect();
+            prune_codex_usage(&codex_names);
             let codex_all = async {
                 let tasks = codex_list
                     .iter()
-                    .map(|(name, settings)| codex_usage(name, settings));
+                    .map(|(name, settings)| codex_usage(name, settings, force));
                 join_all(tasks).await.into_iter().flatten().collect::<Vec<_>>()
             };
             // Antigravity's and Grok's, where they are there; and what the
@@ -363,7 +535,10 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
             }
             let result = codex(&settings, "account/rateLimitResetCredit/consume", &params).await?;
             let outcome = match result["outcome"].as_str() {
-                Some("reset") => "reset",
+                Some("reset") => {
+                    forget_codex_usage(provider_id);
+                    "reset"
+                }
                 Some("nothingToReset") => "nothing_to_reset",
                 Some("noCredit") => "no_credit",
                 Some("alreadyRedeemed") => "already_redeemed",
@@ -560,5 +735,128 @@ mod tests {
             println!("{} ({}): {:?} error={}", provider["providerId"], provider["planLabel"], windows, provider["error"]);
         }
         assert!(reply["providers"].as_array().unwrap().iter().any(|provider| provider["providerId"] == "claude"));
+    }
+
+    #[tokio::test]
+    async fn in_flight_coalesces_concurrent_probes_and_recovers_on_leader_cancel() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let gate: Arc<InFlight<String, usize>> = Arc::new(InFlight::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let gate = Arc::clone(&gate);
+            let calls = Arc::clone(&calls);
+            tasks.push(tokio::spawn(async move {
+                gate.run("k1".to_owned(), || {
+                    let calls = Arc::clone(&calls);
+                    async move {
+                        let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        n * 10
+                    }
+                })
+                .await
+            }));
+        }
+        let results: Vec<usize> = join_all(tasks)
+            .await
+            .into_iter()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(results, vec![10, 10, 10, 10]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // If the leader is aborted mid-flight, a waiter must take over cleanly instead of hanging.
+        let started = Arc::new(tokio::sync::Notify::new());
+        let leader = {
+            let gate = Arc::clone(&gate);
+            let started = Arc::clone(&started);
+            tokio::spawn(async move {
+                gate.run("k2".to_owned(), || {
+                    let started = Arc::clone(&started);
+                    async move {
+                        started.notify_one();
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        1usize
+                    }
+                })
+                .await
+            })
+        };
+        started.notified().await;
+        let waiter = {
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                gate.run("k2".to_owned(), || async { 42usize }).await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        leader.abort();
+        let val = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("waiter must not deadlock after leader abort")
+            .unwrap();
+        assert_eq!(val, 42);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_usage_caches_for_60s_and_coalesces_concurrent_requests() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let count_file = dir.path().join("calls.log");
+        let wrapper = dir.path().join("mock-codex-usage.sh");
+        let script = format!(
+            "#!/bin/sh\n\
+             printf '1\\n' >> '{}'\n\
+             sleep 0.05\n\
+             while IFS= read -r line; do\n\
+               case \"$line\" in\n\
+                 *'\"method\":\"initialize\"'*) printf '{{\"id\":1,\"result\":{{}}}}\\n' ;;\n\
+                 *'\"method\":\"account/rateLimits/read\"'*)\n\
+                   printf '{{\"id\":2,\"result\":{{\"rateLimits\":{{\"planType\":\"Pro\",\"primary\":{{\"usedPercent\":25,\"resetsAt\":1800000000}}}}}}}}\\n' ;;\n\
+               esac\n\
+             done\n",
+            count_file.display()
+        );
+        std::fs::write(&wrapper, script).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let settings = json!({
+            "command": [wrapper.display().to_string()],
+            "env": {"CODEX_HOME": dir.path().display().to_string()}
+        });
+        let name = format!("codex-cache-test-{}", crate::state::id());
+
+        // 3 concurrent calls must coalesce into 1 subprocess spawn.
+        let (a, b, c) = tokio::join!(
+            codex_usage(&name, &settings, false),
+            codex_usage(&name, &settings, false),
+            codex_usage(&name, &settings, false),
+        );
+        assert_eq!(a.as_ref().unwrap()["planLabel"], "Pro");
+        assert_eq!(b, a);
+        assert_eq!(c, a);
+        let calls = std::fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(calls, 1, "concurrent calls must coalesce into 1 subprocess");
+
+        // Subsequent call within 60s hits cache without spawning.
+        let d = codex_usage(&name, &settings, false).await;
+        assert_eq!(d, a);
+        assert_eq!(
+            std::fs::read_to_string(&count_file).unwrap().lines().count(),
+            1
+        );
+
+        // `force = true` bypasses cache and spawns a fresh probe.
+        let _ = codex_usage(&name, &settings, true).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&count_file).unwrap().lines().count(),
+            2
+        );
+        forget_codex_usage(&name);
     }
 }

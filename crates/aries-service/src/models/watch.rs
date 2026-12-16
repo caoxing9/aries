@@ -1,4 +1,4 @@
-use super::{claude_catalogs, codex_catalog, kept};
+use super::{claude_catalogs, codex_watch_paths, kept};
 use crate::{
     host::{Host, Shared},
     provider,
@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -20,6 +21,7 @@ use std::{
 
 const CHECKED: &str = "model-clis.json";
 const RETRY: Duration = Duration::from_secs(5 * 60);
+const BINARY_SCAN_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Revision {
@@ -55,8 +57,8 @@ struct Source {
 }
 
 impl Source {
-    fn resolve(family: &str, settings: &Value) -> Option<Self> {
-        let program = Revision::read(provider::executable(family, settings)?);
+    fn from_executable(family: &str, settings: &Value, executable: PathBuf) -> Self {
+        let program = Revision::read(executable);
         let profile = match family {
             "antigravity" => format!(
                 "{}:{}",
@@ -68,7 +70,15 @@ impl Source {
             "grok" => provider::grok::profile(settings),
             _ => String::new(),
         };
-        Some(Self { program, profile })
+        Self { program, profile }
+    }
+
+    fn resolve(family: &str, settings: &Value) -> Option<Self> {
+        Some(Self::from_executable(
+            family,
+            settings,
+            provider::executable(family, settings)?,
+        ))
     }
 }
 
@@ -105,6 +115,12 @@ pub(crate) struct Watch {
     files: Vec<Revision>,
     checked: HashMap<String, Source>,
     signing_out: HashSet<String>,
+    /// Cached implicit `$PATH`/`~/.nvm` binary lookups per CLI family with 60s TTL,
+    /// avoiding repeated directory scans on the 10s watch ticker.
+    resolved_bins: HashMap<String, (Instant, Option<OsString>, Option<PathBuf>)>,
+    /// Cached `config.json` keyed by file revision so `poll()` avoids re-reading
+    /// and re-parsing unchanged config every 10s.
+    cached_config: Option<(Revision, Value)>,
 }
 
 impl Watch {
@@ -159,6 +175,48 @@ impl Watch {
         self.signing_out.remove(name);
     }
 
+    fn resolve_source(
+        &mut self,
+        family: &str,
+        settings: &Value,
+        use_bin_cache: bool,
+    ) -> Option<Source> {
+        let explicit = settings.pointer("/command/0").and_then(Value::as_str);
+        if explicit.is_some() && explicit != Some(family) {
+            return Source::resolve(family, settings);
+        }
+        let path_env = std::env::var_os("PATH");
+        if use_bin_cache
+            && let Some((checked_at, cached_path_env, cached_bin)) = self.resolved_bins.get(family)
+            && checked_at.elapsed() < BINARY_SCAN_TTL
+            && *cached_path_env == path_env
+        {
+            match cached_bin {
+                Some(bin) if bin.is_file() => {
+                    return Some(Source::from_executable(family, settings, bin.clone()));
+                }
+                None => return None,
+                Some(_) => {}
+            }
+        }
+        let found = provider::executable(family, settings);
+        self.resolved_bins
+            .insert(family.to_owned(), (Instant::now(), path_env, found.clone()));
+        found.map(|exe| Source::from_executable(family, settings, exe))
+    }
+
+    fn read_config_cached(&mut self, home: &Path) -> Option<Value> {
+        let rev = Revision::read(home.join("config.json"));
+        if let Some((cached_rev, cached_cfg)) = &self.cached_config
+            && *cached_rev == rev
+        {
+            return Some(cached_cfg.clone());
+        }
+        let cfg = crate::config::read(home).ok()?;
+        self.cached_config = Some((rev, cfg.clone()));
+        Some(cfg)
+    }
+
     fn needs_probe(&self, name: &str) -> bool {
         let program = &self.programs[name];
         !self.signing_out.contains(name)
@@ -170,12 +228,7 @@ impl Watch {
 
 fn catalog_files(family: &str, settings: &Value) -> Vec<PathBuf> {
     match family {
-        "codex" => {
-            let dir = kept(settings, "CODEX_HOME", ".codex");
-            let path = dir.join("config.toml");
-            let config = fs::read_to_string(&path).unwrap_or_default();
-            vec![path, codex_catalog(&config, &dir)]
-        }
+        "codex" => codex_watch_paths(settings).into(),
         "claude" => {
             let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
             let mut files = vec![dir.join("settings.json"), dir.join("cache/model-catalog")];
@@ -266,11 +319,12 @@ fn probe(
 
 pub(crate) fn poll(shared: &Shared) {
     let mut host = shared.borrow_mut();
+    let home = host.home.clone();
     if host.events.receiver_count() > 0
         && !host.models.files.is_empty()
-        && let Ok(config) = crate::config::read(&host.home)
+        && let Some(config) = host.models.read_config_cached(&home)
     {
-        check(shared, &mut host, &config);
+        check_inner(shared, &mut host, &config, true);
     }
 }
 
@@ -327,6 +381,12 @@ fn observe(host: &mut Host, name: &str, source: Source) -> bool {
 }
 
 pub(crate) fn check(shared: &Shared, host: &mut Host, config: &Value) {
+    let rev = Revision::read(host.home.join("config.json"));
+    host.models.cached_config = Some((rev, config.clone()));
+    check_inner(shared, host, config, false);
+}
+
+fn check_inner(shared: &Shared, host: &mut Host, config: &Value, use_bin_cache: bool) {
     let mut removed: HashSet<_> = host.models.programs.keys().cloned().collect();
     let mut changed = false;
     let mut files = vec![Revision::read(host.home.join("config.json"))];
@@ -340,7 +400,7 @@ pub(crate) fn check(shared: &Shared, host: &mut Host, config: &Value) {
         };
         let paths = catalog_files(family, settings);
         files.extend(paths.into_iter().map(Revision::read));
-        let Some(source) = Source::resolve(family, settings) else {
+        let Some(source) = host.models.resolve_source(family, settings, use_bin_cache) else {
             continue;
         };
         removed.remove(name);

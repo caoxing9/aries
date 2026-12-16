@@ -195,8 +195,9 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         SessionAuth::TodoAgent { .. } => None,
     });
     let compaction_status = hello["capabilities"]["compaction_status"] == true;
-    let mut events = shared.borrow().events.subscribe();
-    let mut terminal_output = shared.borrow().terminals.output.subscribe();
+    let mut events = (!is_todo_agent).then(|| shared.borrow().events.subscribe());
+    let mut terminal_output =
+        (!is_todo_agent).then(|| shared.borrow().terminals.output.subscribe());
     let mut slots = HashMap::<String, (u8, u64)>::new();
     let mut uploads = HashMap::new();
     let mut watched_agents: Option<Vec<String>> = None;
@@ -216,7 +217,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     socket.send(Message::text(info.to_string())).await?;
     loop {
         let mut reply = tokio::select! {
-            event = events.recv(), if !is_todo_agent => match event {
+            event = async { events.as_mut().unwrap().recv().await }, if events.is_some() => match event {
                 Ok(event) => {
                     if event.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
                         && event.pointer("/message/payload/event/type").and_then(Value::as_str) == Some("timeline")
@@ -263,7 +264,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                 });
                 continue;
             }
-            output = terminal_output.recv(), if !is_todo_agent => {
+            output = async { terminal_output.as_mut().unwrap().recv().await }, if terminal_output.is_some() => {
                 match output {
                     Ok((id, end, bytes)) => {
                         if let Some((slot, previous)) = slots.get_mut(&id) && end > *previous {

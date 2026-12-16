@@ -50,6 +50,9 @@ const FRESH: Duration = Duration::from_secs(60);
 
 /// The last successful reading per provider, with a fingerprint of the settings it was read with.
 static KEPT: Mutex<Option<HashMap<String, (Instant, u64, Value)>>> = Mutex::new(None);
+/// Coalesces concurrent Antigravity/Grok usage probes sharing `(provider, cache_key)`.
+static IN_FLIGHT: crate::account::InFlight<(String, u64), Option<Value>> =
+    crate::account::InFlight::new();
 
 /// Deterministic 64-bit FNV-1a fingerprint so `KEPT` tracks setting changes without retaining raw env values.
 fn settings_fingerprint(settings: &Value) -> u64 {
@@ -157,21 +160,35 @@ pub async fn read(config: &Value, home: &Path) -> Vec<Value> {
         if let Some(hit) = fresh_cached(&name, key) {
             return Some(hit);
         }
-        let Some(entry) = antigravity_usage(&name, &settings, home).await else {
-            forget_cached(&name);
-            return None;
-        };
-        keep_cached(&name, key, &entry);
-        Some(entry)
+        IN_FLIGHT
+            .run((name.clone(), key), || async {
+                if let Some(hit) = fresh_cached(&name, key) {
+                    return Some(hit);
+                }
+                let Some(entry) = antigravity_usage(&name, &settings, home).await else {
+                    forget_cached(&name);
+                    return None;
+                };
+                keep_cached(&name, key, &entry);
+                Some(entry)
+            })
+            .await
     });
     let grok_tasks = grok_list.into_iter().map(|(name, settings)| async move {
         let key = settings_fingerprint(&settings);
         if let Some(hit) = fresh_cached(&name, key) {
             return Some(hit);
         }
-        let entry = grok_usage(&name, &settings).await?;
-        keep_cached(&name, key, &entry);
-        Some(entry)
+        IN_FLIGHT
+            .run((name.clone(), key), || async {
+                if let Some(hit) = fresh_cached(&name, key) {
+                    return Some(hit);
+                }
+                let entry = grok_usage(&name, &settings).await?;
+                keep_cached(&name, key, &entry);
+                Some(entry)
+            })
+            .await
     });
     let (agy, grok) = tokio::join!(join_all(agy_tasks), join_all(grok_tasks));
     agy.into_iter().chain(grok).flatten().collect()
@@ -355,18 +372,36 @@ fn legacy_copied(home: &Path, name: &str) -> PathBuf {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        crate::plugin::secluded(parent).map_err(std::io::Error::other)?;
-    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing parent directory"))?;
+    crate::plugin::secluded(parent).map_err(std::io::Error::other)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("token");
+    let tmp = parent.join(format!(
+        ".{file_name}.{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     use std::io::Write;
-    options.open(path)?.write_all(bytes)
+    let write_res = options.open(&tmp).and_then(|mut file| file.write_all(bytes));
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<Value> {
@@ -1125,5 +1160,28 @@ mod tests {
         let signed_out = signed(dir.path(), Some("unauthenticated"), true);
         let k3 = antigravity_cache_key("parker", &signed_out);
         assert_ne!(k2, k3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_private_replaces_atomically_with_0600_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("sub/token");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        write_private(&target, b"secret-token-v2").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"secret-token-v2");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "token file must be mode 0600");
+        let leftover_tmps: Vec<_> = std::fs::read_dir(target.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "temp file must be renamed away");
     }
 }

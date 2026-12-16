@@ -359,13 +359,44 @@ fn link_user_config(profile: &Path, user_gemini: &Path) {
 #[cfg(not(unix))]
 fn link_user_config(_profile: &Path, _user_gemini: &Path) {}
 
-/// Removes a per-run unpack directory when dropped (even on cancellation).
+/// Offloads recursive deletion of ~1 GB Antigravity run directories off
+/// the single-threaded Tokio event loop.
+fn remove_dirs_bg(dirs: Vec<PathBuf>) {
+    if dirs.is_empty() {
+        return;
+    }
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(move || {
+            for dir in dirs {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        });
+        return;
+    }
+    let bg = dirs.clone();
+    if std::thread::Builder::new()
+        .name("agy-cleanup".into())
+        .spawn(move || {
+            for dir in bg {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        })
+        .is_err()
+    {
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Removes a per-run unpack directory when dropped (even on cancellation),
+/// offloading the ~1 GB recursive delete off the event loop.
 struct RunDir(Option<PathBuf>);
 
 impl Drop for RunDir {
     fn drop(&mut self) {
         if let Some(dir) = self.0.take() {
-            let _ = std::fs::remove_dir_all(dir);
+            remove_dirs_bg(vec![dir]);
         }
     }
 }
@@ -387,7 +418,8 @@ fn prepare(home: &Path, settings: &Value, method: &str) -> io::Result<PathBuf> {
         link_user_config(home, &user_home.join(".gemini"));
     }
     // Runs left by a host that ended first, a day old: each unpacks about
-    // a gigabyte.
+    // a gigabyte, so delete them off the event loop.
+    let mut stale_runs = Vec::new();
     for entry in std::fs::read_dir(home.join("runs"))?.flatten() {
         let old = entry
             .metadata()
@@ -397,9 +429,10 @@ fn prepare(home: &Path, settings: &Value, method: &str) -> io::Result<PathBuf> {
                     .is_ok_and(|age| age > Duration::from_secs(86_400))
             });
         if old {
-            let _ = std::fs::remove_dir_all(entry.path());
+            stale_runs.push(entry.path());
         }
     }
+    remove_dirs_bg(stale_runs);
     let browser = home.join("browser");
     std::fs::write(
         &browser,
@@ -1181,10 +1214,9 @@ impl SessionReplay {
         if self.last_text_kind == Some(kind)
             && let Some(last) = self.items.last_mut()
             && last["type"] == kind
-            && let Some(prev) = last["text"].as_str()
+            && let Some(Value::String(prev)) = last.get_mut("text")
         {
-            let merged = format!("{prev}{text}");
-            last["text"] = json!(merged);
+            prev.push_str(text);
             return;
         }
         self.items.push(json!({"type": kind, "text": text}));
@@ -2333,8 +2365,14 @@ pub(crate) fn models(settings: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+static DISCOVERED_AGENTS_CACHE: std::sync::Mutex<
+    Option<HashMap<Vec<PathBuf>, (Vec<crate::models::Revision>, Vec<String>)>>,
+> = std::sync::Mutex::new(None);
+const MAX_DISCOVERED_AGENTS_CACHE: usize = 64;
+
 /// Discovers custom Antigravity agent profile names from project and profile/global
-/// `agents/` folders (`.md`, `.json`, `.yaml`, `.yml`).
+/// `agents/` folders (`.md`, `.json`, `.yaml`, `.yml`), cached by directory revisions
+/// so repeated agent enrichments avoid re-scanning unchanged folders.
 pub(crate) fn discover_agents(settings: &Value, cwd: Option<&str>) -> Vec<String> {
     let mut dirs = Vec::new();
     if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
@@ -2351,10 +2389,24 @@ pub(crate) fn discover_agents(settings: &Value, cwd: Option<&str>) -> Vec<String
         dirs.push(user_gemini.join("config").join("agents"));
         dirs.push(user_gemini.join("agents"));
     }
+    let revs: Vec<crate::models::Revision> = dirs
+        .iter()
+        .map(|d| crate::models::Revision::read(d.clone()))
+        .collect();
+    {
+        let guard = DISCOVERED_AGENTS_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_revs, cached_names)) = guard.as_ref().and_then(|m| m.get(&dirs))
+            && *cached_revs == revs
+        {
+            return cached_names.clone();
+        }
+    }
     let mut names = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -2388,12 +2440,22 @@ pub(crate) fn discover_agents(settings: &Value, cwd: Option<&str>) -> Vec<String
         }
     }
     names.sort_by_key(|a| a.to_ascii_lowercase());
+    {
+        let mut guard = DISCOVERED_AGENTS_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= MAX_DISCOVERED_AGENTS_CACHE && !map.contains_key(&dirs) {
+            map.clear();
+        }
+        map.insert(dirs, (revs, names.clone()));
+    }
     names
 }
 
 /// Provider-specific switches and choices offered for Antigravity in the model picker:
 /// `sandbox` (`--sandbox`) and, when custom agent profiles exist, `agent` (`--agent`).
-pub(crate) fn features(settings: &Value, cwd: Option<&str>, values: &Value) -> Vec<Value> {
+pub(crate) fn features_with_agents(mut agents: Vec<String>, values: &Value) -> Vec<Value> {
     let mut out = vec![json!({
         "id": "sandbox",
         "label": "Sandbox",
@@ -2402,7 +2464,6 @@ pub(crate) fn features(settings: &Value, cwd: Option<&str>, values: &Value) -> V
         "value": values["sandbox"] == true,
         "options": [],
     })];
-    let mut agents = discover_agents(settings, cwd);
     let current_agent = values["agent"]
         .as_str()
         .map(str::trim)
@@ -2428,6 +2489,10 @@ pub(crate) fn features(settings: &Value, cwd: Option<&str>, values: &Value) -> V
         }));
     }
     out
+}
+
+pub(crate) fn features(settings: &Value, cwd: Option<&str>, values: &Value) -> Vec<Value> {
+    features_with_agents(discover_agents(settings, cwd), values)
 }
 
 /// The mode Antigravity is put in for this host's `mode`: plan and auto
@@ -3315,6 +3380,8 @@ struct TrackedSubagent {
     swarm_name: Option<String>,
     swarm_title: Option<String>,
     last_log_len: u64,
+    last_seen_file_len: u64,
+    log_lines: usize,
     woke_at_lines: usize,
 }
 
@@ -3323,8 +3390,8 @@ struct Antigravity {
     outdated: crate::models::watch::Outdated,
     emit: Emit,
     process: Option<Process>,
-    /// The folder each run of the CLI unpacks into, removed after it.
-    run: Option<PathBuf>,
+    /// The folder each run of the CLI unpacks into, removed on close or abort/drop.
+    run: Option<RunDir>,
     session: Option<String>,
     /// Whether `open()` has finished: unsolicited updates before that are
     /// startup/resume traffic, not detached background wakeups.
@@ -3677,6 +3744,8 @@ impl Antigravity {
                 swarm_name: None,
                 swarm_title: None,
                 last_log_len: 0,
+                last_seen_file_len: 0,
+                log_lines: 0,
                 woke_at_lines: 0,
             });
         if is_new {
@@ -3757,18 +3826,35 @@ impl Antigravity {
                 continue;
             };
             let len = meta.len();
-            if len == sub.last_log_len {
+            if len == sub.last_seen_file_len {
                 continue;
             }
-            let Ok(record) = std::fs::read_to_string(&path) else {
+            let (start_offset, base_lines) = if len < sub.last_log_len {
+                (0u64, 0usize)
+            } else {
+                (sub.last_log_len, sub.log_lines)
+            };
+            let Ok(mut file) = std::fs::File::open(&path) else {
                 continue;
             };
+            if start_offset > 0
+                && std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(start_offset)).is_err()
+            {
+                continue;
+            }
+            let mut chunk = Vec::new();
+            if std::io::Read::read_to_end(&mut file, &mut chunk).is_err() {
+                continue;
+            }
+            let actual_end = start_offset + chunk.len() as u64;
             let woke_at = sub.woke_at_lines;
-            let (_lines, next_state) =
-                crate::history::antigravity_transcript_state(&record, woke_at);
+            let (consumed, total_lines, next_state) =
+                crate::history::antigravity_transcript_step(&chunk, base_lines, woke_at);
             let mut updated = None;
             if let Some(entry) = self.subagents.get_mut(&id) {
-                entry.last_log_len = len;
+                entry.last_log_len = start_offset + consumed as u64;
+                entry.last_seen_file_len = actual_end;
+                entry.log_lines = total_lines;
                 if let Some(next) = next_state
                     && entry.status != next
                 {
@@ -4150,14 +4236,41 @@ impl Antigravity {
             .get(&sub_id)
             .is_some_and(|entry| entry.status != "running")
         {
-            let line_count =
+            let (prev_offset, prev_lines) = self
+                .subagents
+                .get(&sub_id)
+                .map(|entry| (entry.last_log_len, entry.log_lines))
+                .unwrap_or((0, 0));
+            let (new_offset, new_seen_len, line_count) =
                 crate::history::antigravity_transcript_path(&self.start.settings, recipient)
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-                    .map(|r| r.lines().filter(|l| !l.trim().is_empty()).count())
-                    .unwrap_or(0);
+                    .and_then(|p| {
+                        let meta_len = std::fs::metadata(&p).ok()?.len();
+                        let (start_offset, base_lines) = if meta_len < prev_offset {
+                            (0u64, 0usize)
+                        } else {
+                            (prev_offset, prev_lines)
+                        };
+                        let mut file = std::fs::File::open(&p).ok()?;
+                        if start_offset > 0 {
+                            std::io::Seek::seek(
+                                &mut file,
+                                std::io::SeekFrom::Start(start_offset),
+                            )
+                            .ok()?;
+                        }
+                        let mut chunk = Vec::new();
+                        std::io::Read::read_to_end(&mut file, &mut chunk).ok()?;
+                        let actual_end = start_offset + chunk.len() as u64;
+                        let (consumed, total_lines, _) =
+                            crate::history::antigravity_transcript_step(&chunk, base_lines, 0);
+                        Some((start_offset + consumed as u64, actual_end, total_lines))
+                    })
+                    .unwrap_or((0, 0, 0));
             if let Some(entry) = self.subagents.get_mut(&sub_id) {
                 entry.woke_at_lines = line_count;
-                entry.last_log_len = 0;
+                entry.log_lines = line_count;
+                entry.last_log_len = new_offset;
+                entry.last_seen_file_len = new_seen_len;
             }
             self.upsert_subagent(&sub_id, None, None, Some("running"), None, None);
         }
@@ -4245,9 +4358,7 @@ impl Antigravity {
         self.prompts = 0;
         self.restart = false;
         self.stop_by = None;
-        if let Some(run) = self.run.take() {
-            let _ = std::fs::remove_dir_all(run);
-        }
+        self.run = None;
     }
 
     /// Starts the CLI in the provider's folder and opens the conversation's
@@ -4263,6 +4374,7 @@ impl Antigravity {
         let run = home.join("runs").join(crate::state::id());
         std::fs::create_dir_all(&run)?;
         private(&run, 0o700)?;
+        let run_guard = RunDir(Some(run.clone()));
         let given = environment(&home, &run, &browser, method);
         let env: Vec<(&str, &str)> = given
             .iter()
@@ -4328,7 +4440,7 @@ impl Antigravity {
             &env,
             REMOVED,
         )?);
-        self.run = Some(run);
+        self.run = Some(run_guard);
         let cwd = self.start.cwd.clone();
         let wanted = self.session.clone();
         let opening = async {
@@ -7131,5 +7243,37 @@ mod tests {
         assert!(!option_ids.contains(&"README"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_replay_push_text_merges_consecutive_chunks_in_place() {
+        let mut replay = SessionReplay::default();
+        replay.push_text("assistant_message", "Hello");
+        replay.push_text("assistant_message", ", ");
+        replay.push_text("assistant_message", "world!");
+        replay.push_text("reasoning", "thinking...");
+        assert_eq!(replay.items.len(), 2);
+        assert_eq!(replay.items[0]["text"], "Hello, world!");
+        assert_eq!(replay.items[1]["text"], "thinking...");
+    }
+
+    #[tokio::test]
+    async fn run_dir_drop_removes_directory_asynchronously() {
+        let parent = tempfile::tempdir().unwrap();
+        let run = parent.path().join("run-drop-test");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("blob.bin"), b"data").unwrap();
+        {
+            let _guard = RunDir(Some(run.clone()));
+            assert!(run.exists());
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while run.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "RunDir drop should remove directory in background"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 }
