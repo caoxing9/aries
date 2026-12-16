@@ -8,6 +8,7 @@ import { MessageSquare, Pencil, X } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { viewOf } from '../composer/editor'
 import { addNote, removeNote, setNote, useTimelineUi } from './store'
 import type { Note } from '@aries/core/text'
 
@@ -314,9 +315,12 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 addNote(agentId, { quote: card.words, comment: typed.trim(), draft: false })
                 close()
+                // Back to the message box: Return there sends the note.
+                viewOf(agentId)?.focus()
               } else if (e.key === 'Escape') {
                 e.stopPropagation()
                 close()
+                viewOf(agentId)?.focus()
               }
             }}
             onBlur={() => {
