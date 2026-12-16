@@ -4090,13 +4090,179 @@ done
     assert!(!told.contains("second"), "{last}");
 }
 
+async fn suggested(socket: &mut Socket, agent: &Value) -> String {
+    for _ in 0..50 {
+        if let Some(text) = record(socket, agent).await["promptSuggestion"].as_str() {
+            return text.to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no suggestion came");
+}
+
+async fn experiment(socket: &mut Socket, name: &str, family: &str, value: Value) {
+    let response = ask(
+        socket,
+        json!({"type":"experiments.set.request",
+        "experiment":name,"family":family,"value":value}),
+    )
+    .await;
+    assert_eq!(response["type"], "experiments.set.response", "{response}");
+    assert_eq!(response["payload"]["experiments"][name][family], value);
+    assert!(response["payload"].get("config").is_none());
+}
+
 #[tokio::test]
-async fn claude_code_s_guess_at_the_next_message_is_offered_until_one_is_sent() {
+async fn codex_experiments_use_the_live_thread_and_drop_late_samples() {
     let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+n=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"experimentalFeature/list"'*)
+            say "{\"id\":$id,\"result\":{\"data\":[{\"name\":\"async_compaction\"}]}}" ;;
+        *'"method":"thread/start"'*|*'"method":"thread/resume"'*)
+            printf '%s\n' "$line" >> opened
+            say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-1\",\"name\":\"test\"}}}" ;;
+        *'"method":"turn/start"'*)
+            n=$((n+1))
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t$n\"}}}"
+            say "{\"method\":\"turn/started\",\"params\":{\"turn\":{\"id\":\"t$n\"}}}"
+            say '{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"reply"}}}'
+            say "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"t$n\",\"status\":\"completed\"}}}"
+            if [ -n "$late" ]; then
+                say "{\"id\":$late,\"result\":{\"sourceTurnId\":\"t3\",\"text\":\"stale\"}}"
+            fi ;;
+        *'"method":"thread/sample"'*)
+            printf '%s\n' "$line" >> samples
+            case "$n" in
+                2) say "{\"id\":$id,\"result\":{\"sourceTurnId\":\"t2\",\"text\":\"run tests\"}}" ;;
+                3) late=$id ;;
+                *) say "{\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"unavailable\"}}" ;;
+            esac ;;
+        *) [ -n "$id" ] && say "{\"id\":$id,\"result\":{}}" ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    experiment(&mut socket, "backgroundCompaction", "codex", json!(true)).await;
+    let made = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"one"}}),
+    )
+    .await;
+    let agent = &made["payload"]["agent"]["id"];
+    finished(&mut socket).await;
+    let read_log = |path| fs::read_to_string(service.0.path().join(path)).unwrap();
+    assert!(read_log("opened").contains(r#""features.async_compaction.enabled":true"#));
+    experiment(&mut socket, "promptSuggestions", "codex", json!(true)).await;
+    for text in ["two", "three", "four"] {
+        ask(
+            &mut socket,
+            json!({"type":"send_agent_message_request","agentId":agent,"text":text}),
+        )
+        .await;
+        finished(&mut socket).await;
+        if text == "two" {
+            assert_eq!(suggested(&mut socket, agent).await, "run tests");
+            let sample: Value = serde_json::from_str(&read_log("samples")).unwrap();
+            assert_eq!(sample["params"]["expectedTurnId"], "t2");
+            assert_eq!(sample["params"]["threadId"], "session-1");
+        }
+    }
+    for _ in 0..50 {
+        if read_log("samples").lines().count() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let state = record(&mut socket, agent).await;
+    assert_eq!(state["status"], "idle");
+    assert!(state["promptSuggestion"].is_null(), "{state}");
+    assert_eq!(read_log("samples").lines().count(), 3);
+    experiment(&mut socket, "backgroundCompaction", "codex", Value::Null).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"five"}),
+    )
+    .await;
+    finished(&mut socket).await;
+    let reopened = read_log("opened");
+    let last = reopened.lines().last().unwrap();
+    assert!(
+        last.contains("thread/resume") && !last.contains("async_compaction"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn grok_experiments_set_compaction_and_use_its_acp_suggestion() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let config = service.0.path().join("config.json");
+    fs::write(
+        &config,
+        json!({"providers":{"grok":{"env":{"GROK_TWO_PASS_COMPACTION":"true"}}}}).to_string(),
+    )
+    .unwrap();
+    install(
+        service.0.path(),
+        "grok",
+        r#"#!/bin/sh
+case "$1" in --version) echo "grok 2.1.0"; exit 0 ;; acp) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"session/new"'*) say "{\"id\":$id,\"result\":{\"sessionId\":\"s\"}}" ;;
+        *'"method":"session/prompt"'*)
+            generation=$id
+            say '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+            say "{\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+        *'"method":"_x.ai/suggestPrompt"'*)
+            say "{\"id\":$id,\"result\":{\"generation\":$generation,\"suggestion\":\"compact $GROK_TWO_PASS_COMPACTION\"}}" ;;
+        *) [ -n "$id" ] && say "{\"id\":$id,\"result\":{}}" ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    experiment(&mut socket, "backgroundCompaction", "grok", json!(false)).await;
+    experiment(&mut socket, "promptSuggestions", "grok", json!(true)).await;
+    let made = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"grok"},"initialPrompt":"one"}}),
+    )
+    .await;
+    let agent = &made["payload"]["agent"]["id"];
+    finished(&mut socket).await;
+    assert_eq!(suggested(&mut socket, agent).await, "compact false");
+    let saved: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(
+        saved["providers"]["grok"]["env"]["GROK_TWO_PASS_COMPACTION"],
+        "true"
+    );
+    experiment(&mut socket, "promptSuggestions", "grok", json!(false)).await;
+    assert!(record(&mut socket, agent).await["promptSuggestion"].is_null());
+}
+
+fn install_predicting_claude(dir: &Path) {
     // A `claude` that, once a turn is over, guesses the next message as
     // Claude Code's prompt suggestions do (when asked to at initialize).
     install(
-        service.0.path(),
+        dir,
         "claude",
         r#"#!/bin/sh
 say() { printf '%s\n' "$1"; }
@@ -4114,29 +4280,70 @@ while IFS= read -r line; do
 done
 "#,
     );
+}
+
+#[tokio::test]
+async fn switching_providers_in_place_removes_the_previous_prediction() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install_predicting_claude(service.0.path());
+    install_provider(service.0.path());
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+            "source":{"kind":"directory","path":service.0.path()},
+            "agent":{"config":{"provider":"claude"},"initialPrompt":"first"}}),
+    )
+    .await;
+    let agent = &created["payload"]["agent"]["id"];
+    finished(&mut socket).await;
+    assert_eq!(suggested(&mut socket, agent).await, "go on with step 1");
+    let handed = ask(
+        &mut socket,
+        json!({"type":"agent.handoff.request","agentId":agent,
+            "mode":"in_place","provider":"codex","brief":"Continue here"}),
+    )
+    .await;
+    assert_eq!(handed["payload"]["agent"]["provider"], "codex", "{handed}");
+    assert!(handed["payload"]["agent"]["promptSuggestion"].is_null());
+    assert!(record(&mut socket, agent).await["promptSuggestion"].is_null());
+}
+
+#[tokio::test]
+async fn claude_code_s_guess_at_the_next_message_is_offered_until_one_is_sent() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install_predicting_claude(service.0.path());
     service.cli("start");
     let mut socket = service.connect(true).await;
     let created = ask(&mut socket, json!({"type":"workspace.create.request","source":{"kind":"directory","path":service.0.path()},
         "agent":{"config":{"provider":"claude"},"initialPrompt":"first"}})).await;
     let agent = created["payload"]["agent"]["id"].clone();
     finished(&mut socket).await;
-    let suggested = async |socket: &mut Socket| {
-        for _ in 0..50 {
-            let timeline = ask(socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
-            if let Some(text) = timeline["payload"]["agent"]["promptSuggestion"].as_str() {
-                return text.to_owned();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        panic!("no suggestion came");
-    };
-    assert_eq!(suggested(&mut socket).await, "go on with step 1");
+    assert_eq!(suggested(&mut socket, &agent).await, "go on with step 1");
     let asked = fs::read_to_string(service.0.path().join("initialized")).unwrap();
     assert!(asked.contains(r#""promptSuggestions":true"#), "{asked}");
     // A message sent: the guess is gone, and the next turn's comes.
     ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"go on with step 1"})).await;
     finished(&mut socket).await;
-    assert_eq!(suggested(&mut socket).await, "go on with step 2");
+    assert_eq!(suggested(&mut socket, &agent).await, "go on with step 2");
+    experiment(&mut socket, "promptSuggestions", "claude", json!(false)).await;
+    assert!(record(&mut socket, &agent).await["promptSuggestion"].is_null());
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"next"}),
+    )
+    .await;
+    finished(&mut socket).await;
+    let asked = fs::read_to_string(service.0.path().join("initialized")).unwrap();
+    assert!(
+        asked
+            .lines()
+            .last()
+            .unwrap()
+            .contains(r#""promptSuggestions":false"#)
+    );
+    assert!(record(&mut socket, &agent).await["promptSuggestion"].is_null());
 }
 
 #[tokio::test]

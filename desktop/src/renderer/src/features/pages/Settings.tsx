@@ -15,6 +15,7 @@ import {
   CircleArrowUp,
   Copy,
   Eye,
+  FlaskConical,
   FolderOpen,
   FolderTree,
   KeyRound,
@@ -37,6 +38,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
+import { experimentsAbout } from '@aries/core/experiments'
 import { isBottomTurnDuration, isTopTurnDuration, type TurnDurationPlacement } from '@aries/core/fold'
 import { providerAvailable } from '@aries/core/model'
 import { tookLabel } from '@aries/core/text'
@@ -87,6 +89,7 @@ import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsA
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
+import { ExperimentsSection } from './SettingsExperiments'
 import { McpSection } from './SettingsMcp'
 import { ComputerSection } from './SettingsComputer'
 import { MemorySection } from './SettingsMemory'
@@ -131,6 +134,7 @@ type Tab =
   | 'worktrees'
   | 'connections'
   | 'maintenance'
+  | 'experiments'
 
 interface TabDef {
   id: Tab
@@ -213,6 +217,7 @@ const TABS: TabDef[] = [
     about: 'Storage cleanup, host service config, restart, and diagnostics.',
     icon: <Wrench />,
   },
+  { id: 'experiments', label: 'Experimental features', about: experimentsAbout, icon: <FlaskConical /> },
 ]
 
 const TAB_BY_ID: Record<Tab, TabDef> = Object.fromEntries(TABS.map((x) => [x.id, x])) as Record<Tab, TabDef>
@@ -225,6 +230,7 @@ const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
+  { tabs: ['experiments'] },
 ]
 
 interface SearchItem {
@@ -364,6 +370,19 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'service-config', tab: 'maintenance', label: 'config.json', keywords: 'service advanced file 配置' },
   { id: 'restart-service', tab: 'maintenance', label: 'Restart service', keywords: 'daemon reload 重启 服务' },
   { id: 'copy-diagnostics', tab: 'maintenance', label: 'Copy diagnostics', keywords: 'logs report bug 诊断 日志' },
+  {
+    id: 'prompt-suggestions',
+    tab: 'experiments',
+    label: 'Input Predictions',
+    keywords:
+      'labs prompt suggestions composer predictions next message suggestions gpt codex grok claude tab 输入框预测 下一步推荐 建议 实验室',
+  },
+  {
+    id: 'background-compaction',
+    tab: 'experiments',
+    label: 'Background compaction',
+    keywords: 'labs async context compression codex gpt grok 后台压缩 上下文 异步 实验室',
+  },
 ]
 
 function resolveTab(raw?: string): Tab | null {
@@ -476,7 +495,10 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
           ) : (
             <nav className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto" aria-label={t('Settings')}>
               {NAV_GROUPS.map((group, gi) => (
-                <div key={group.heading ?? gi} className="flex flex-col gap-0.5">
+                <div
+                  key={group.heading ?? gi}
+                  className={cn('flex flex-col gap-0.5', !group.heading && gi > 0 && 'border-t pt-3')}
+                >
                   {group.heading && (
                     <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/80">{t(group.heading)}</div>
                   )}
@@ -531,6 +553,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                 )}
                 {tab === 'connections' && <ConnectionsSections pair={params?.pair} />}
                 {tab === 'maintenance' && <Maintenance />}
+                {tab === 'experiments' && <ExperimentsSection />}
               </div>
             </div>
           </SettingsHighlightProvider>

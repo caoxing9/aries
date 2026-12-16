@@ -249,7 +249,7 @@ jobs:
               desktop/e2e/interop
               relay
           - shard: pages
-            tests: "panes parity-timeline parity-pages parity-pages-automations"
+            tests: "panes parity-timeline parity-pages experiments parity-pages-automations"
             interop: false
             cache_key: desktop-e2e
             rust_workspaces: "."

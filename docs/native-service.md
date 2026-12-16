@@ -12,6 +12,13 @@ target/debug/aries-service daemon stop
 
 `daemon run` 可以在前台运行。默认服务目录为 `~/.aries/service`，其中 `state.json` 保存项目、工作区和 Agent，`timelines/<agentId>.jsonl` 按 Agent 保存时间线。`--home DIR` 或 `ARIES_SERVICE_HOME` 可以指定独立目录。开发版应用会查找同目录的服务程序，也可以通过 `ARIES_SERVICE_DIR` 指定程序所在目录。
 
+## 实验性功能
+
+Mac 和手机上的「设置 › 实验性功能」是独立入口，集中管理 Aries 和智能体的实验。设置保存在宿主的 `config.json` 顶层 `experiments`，连接同一宿主的设备共享。与服务商相关的选项适用于该类 CLI 的所有账号，不改写 CLI 的全局配置。
+
+- **输入预测**（`promptSuggestions`）。根据当前对话预测用户的下一条消息。Aries 为 Claude Code 保留默认开启的设置。Codex 和 Grok Build 默认关闭，开启后分别用 `thread/sample` 和 Grok 的 ACP 扩展 `_x.ai/suggestPrompt` 请求建议，可能消耗额外额度。Mac 按 Tab、手机点建议即可填入草稿，确认后再发送。CLI 不支持或没有返回建议时，可以照常输入。
+- **后台上下文压缩**（`backgroundCompaction`）。默认跟随服务商。明确开启或关闭后，Codex 在支持时使用会话级 `features.async_compaction.enabled`，Grok Build 使用进程级 `GROK_TWO_PASS_COMPACTION`。修改在下次启动或恢复会话时生效。关闭后台压缩后，服务商仍可在上下文接近上限时自动压缩。
+
 ## Agent 会话
 
 每个 Agent 是一个比进程活得久的会话。服务按需启动宿主机自己的 CLI，用 CLI 保存的会话 ID 续聊；进程空闲 15 分钟后退出，下一条消息到来时再拉起。

@@ -130,10 +130,20 @@ async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
 /// so stale events after `drop_session` / respawn are ignored and dropping the
 /// session immediately aborts any in-flight startup or turn.
 struct LiveSession {
+    experiments: crate::experiments::LiveExperiments,
     commands: UnboundedSender<Command>,
     session_commands: Option<Value>,
     task: tokio::task::JoinHandle<()>,
     generation: u64,
+}
+
+// The displayed prediction and any request still in flight refer to the
+// same turn. Invalidate both when the conversation changes.
+fn clear_prediction(record: &mut Value, live: Option<&LiveSession>) {
+    record["promptSuggestion"] = Value::Null;
+    if let Some(live) = live {
+        live.experiments.awaiting_user.set(false);
+    }
 }
 
 impl Drop for LiveSession {
@@ -270,6 +280,48 @@ pub fn watch_checkouts(shared: &Shared) {
 }
 
 impl Host {
+    fn experiments_changed(&mut self, config: &Value) -> Result<(), String> {
+        let mut cleared = Vec::new();
+        for (id, agent) in &mut self.state.agents {
+            let live = self.sessions.get(id);
+            if live.is_none() && !agent["promptSuggestion"].is_string() {
+                continue;
+            }
+            let Some(name) = agent["provider"].as_str() else {
+                continue;
+            };
+            let Some(family) = provider::family(name, &config["providers"][name]) else {
+                continue;
+            };
+            let next = crate::experiments::Experiments::for_agent(config, agent, family);
+            if let Some(live) = live {
+                let previous = live.experiments.settings.replace(next);
+                // Only settings read at CLI startup need a fresh process.
+                // Resume on the next safe turn, leaving work in flight alone.
+                if previous.background_compaction != next.background_compaction
+                    || (family == "claude" && previous.suggestions != next.suggestions)
+                {
+                    self.behind.insert(id.clone());
+                }
+            }
+            if !next.suggestions {
+                if agent["promptSuggestion"].is_string() {
+                    cleared.push(id.clone());
+                }
+                clear_prediction(agent, live);
+            }
+        }
+        if !cleared.is_empty() {
+            self.persist().map_err(|error| error.to_string())?;
+            self.update_agents(&cleared);
+        }
+        self.publish(
+            "experiments_update",
+            json!({"experiments":config["experiments"]}),
+        );
+        Ok(())
+    }
+
     pub(crate) fn cli_changed(&mut self, provider: &str) {
         self.commands.retain(|(name, _), _| name != provider);
         for id in self.sessions.keys() {
@@ -939,7 +991,7 @@ impl Host {
         let record = self.state.agents.get_mut(agent).ok_or("Unknown agent")?;
         record["readTo"] = json!(end);
         record["updatedAt"] = now();
-        record["promptSuggestion"] = Value::Null;
+        clear_prediction(record, self.sessions.get(agent));
         self.persist().map_err(|error| error.to_string())?;
         self.publish("agent.timeline.replacement", json!({"agentId":agent}));
         Ok(())
@@ -1382,6 +1434,11 @@ impl Host {
         });
         let waiting_workers = ended == "completed"
             && crate::orchestration::has_active_notifying_subtree(&self.state, agent);
+        if let Some(live) = self.sessions.get(agent) {
+            live.experiments
+                .awaiting_user
+                .set(ended == "completed" && !waiting_workers);
+        }
         let record = self.state.agents.get_mut(agent).unwrap();
         let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
         if let Some(started) = record["turnStartedAt"]
@@ -1612,6 +1669,7 @@ impl Host {
                         // The places kept of its stream are no longer its.
                         if let Some(record) = self.state.agents.get_mut(agent) {
                             clear_context_usage(record);
+                            clear_prediction(record, self.sessions.get(agent));
                             record["cuts"] = json!(record["cuts"].as_u64().unwrap_or(0) + 1);
                         }
                         self.persist().map_err(|error| error.to_string())?;
@@ -1675,14 +1733,18 @@ impl Host {
             }
             Event::Suggestion(text) => {
                 // Only while nothing runs: a turn begun since has its own.
-                if record["status"] == "running" {
+                if record["status"] != "idle"
+                    || record["pendingPermissions"]
+                        .as_array()
+                        .is_some_and(|p| !p.is_empty())
+                {
                     return;
                 }
                 record["promptSuggestion"] = json!(text);
                 return self.update_agent(agent);
             }
             Event::Busy => {
-                record["promptSuggestion"] = Value::Null;
+                clear_prediction(record, self.sessions.get(agent));
                 if record["status"] == "running" {
                     self.touch_timeout_base(agent);
                     return;
@@ -2339,6 +2401,10 @@ fn session(
     {
         additional_directories.push(board_shared);
     }
+    let experiments = Rc::new(crate::experiments::SessionExperiments {
+        settings: crate::experiments::Experiments::for_agent(&config, agent, family).into(),
+        ..Default::default()
+    });
     let start = provider::Start {
         family,
         cwd: cwd.clone(),
@@ -2380,6 +2446,7 @@ fn session(
     let outdated = host.models.track(provider, family, &start.settings);
     let (commands, task) = provider::start(
         start,
+        experiments.clone(),
         references,
         outdated,
         provider::compaction::track(
@@ -2390,6 +2457,7 @@ fn session(
     host.sessions.insert(
         agent_id.to_owned(),
         LiveSession {
+            experiments,
             commands: commands.clone(),
             session_commands: None,
             task,
@@ -2551,6 +2619,7 @@ pub(crate) fn send_turn(
     }
     let ts = now();
     record["status"] = json!("running");
+    clear_prediction(record, host.sessions.get(agent_id));
     if !running || record["turnStartedAt"].is_null() {
         record["turnStartedAt"] = ts.clone();
         record["timeoutBaseAt"] = ts.clone();
@@ -3603,6 +3672,18 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             crate::models::watch::check(shared, &mut host, &config);
             provider::snapshot(&config)
         }
+        "experiments.get.request" | "experiments.set.request" => {
+            let config = if kind == "experiments.set.request" {
+                let patch = crate::experiments::patch(request)?;
+                let config =
+                    crate::config::update(&host.home, &patch).map_err(|error| error.to_string())?;
+                host.experiments_changed(&config)?;
+                config
+            } else {
+                crate::config::read(&host.home).map_err(|error| error.to_string())?
+            };
+            json!({"experiments":config["experiments"]})
+        }
         "get_daemon_config_request" => {
             json!({"config":crate::config::read(&host.home).map_err(|error|error.to_string())?})
         }
@@ -3621,6 +3702,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     host.persist().map_err(|error| error.to_string())?;
                 }
                 host.update_agents(&waiting);
+            }
+            if request["config"].get("experiments").is_some() {
+                host.experiments_changed(&config)?;
             }
             host.restart_idle_sessions();
             if request["config"].get("providers").is_some() || request["config"].get("removeProviders").is_some() {
@@ -5159,6 +5243,7 @@ mod tests {
                 shared.borrow_mut().sessions.insert(
                     agent_id.clone(),
                     LiveSession {
+                        experiments: Default::default(),
                         commands: tx1,
                         session_commands: None,
                         task: task1,
@@ -5196,6 +5281,7 @@ mod tests {
                 shared.borrow_mut().sessions.insert(
                     agent_id.clone(),
                     LiveSession {
+                        experiments: Default::default(),
                         commands: tx2,
                         session_commands: None,
                         task: task2,
@@ -5220,13 +5306,48 @@ mod tests {
             .await;
     }
 
+    #[tokio::test]
+    async fn predictions_wait_for_the_turn_that_finishes_the_workers_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+        host.state.agents.insert(
+            "parent".into(),
+            json!({"id":"parent","provider":"codex","status":"running","cwd":dir.path()}),
+        );
+        let experiments = Rc::new(crate::experiments::SessionExperiments::default());
+        experiments.settings.set(crate::experiments::Experiments {
+            suggestions: true,
+            ..Default::default()
+        });
+        host.sessions.insert(
+            "parent".into(),
+            LiveSession {
+                experiments: experiments.clone(),
+                commands: tokio::sync::mpsc::unbounded_channel().0,
+                session_commands: None,
+                task: tokio::spawn(std::future::pending()),
+                generation: 1,
+            },
+        );
+        host.state.inbox.insert("parent".into(), vec![json!({"workerId":"child"})]);
+        host.heard("parent", Event::Idle(Outcome::Completed));
+        assert!(!experiments.should_predict());
+
+        host.state.inbox.remove("parent");
+        host.heard("parent", Event::Busy);
+        host.heard("parent", Event::Idle(Outcome::Completed));
+        assert!(experiments.should_predict());
+        host.heard("parent", Event::Busy);
+        assert!(!experiments.should_predict());
+    }
+
     #[test]
     fn compaction_rewind_persists_context_reset_and_preserves_accounting() {
         let dir = tempfile::tempdir().unwrap();
         let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
         host.state.agents.insert("agent".into(), json!({
             "id":"agent","provider":"codex","cwd":dir.path(),"status":"idle",
-            "persistence":{"sessionId":"thread"},
+            "persistence":{"sessionId":"thread"},"promptSuggestion":"Continue the old conversation",
             "lastUsage":{"contextWindowUsedTokens":172000,"contextWindowMaxTokens":200000,"totalCostUsd":1.25}
         }));
         host.append("agent", json!({"type":"user_message","messageId":"first","text":"start"})).unwrap();
@@ -5235,6 +5356,7 @@ mod tests {
         host.heard("agent", Event::Rewound(Ok(())));
         let saved = State::load(dir.path()).unwrap();
         assert_eq!(saved.agents["agent"]["lastUsage"], json!({"totalCostUsd":1.25}));
+        assert!(saved.agents["agent"]["promptSuggestion"].is_null());
         assert_eq!(saved.agents["agent"]["cuts"], 1);
     }
 
