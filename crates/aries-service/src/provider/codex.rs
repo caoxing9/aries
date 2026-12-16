@@ -18,6 +18,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 /// What a request of ours was, for when its answer comes.
 enum Sent {
     Turn,
+    /// Background sample for the just-finished turn. A new turn invalidates it.
+    Suggestion(String),
     /// Into the turn underway; if that turn was over, this starts one.
     Steer(Value),
     Other,
@@ -36,6 +38,7 @@ struct Ask {
 }
 
 struct Codex {
+    experiments: crate::experiments::LiveExperiments,
     start: Start,
     emit: Emit,
     process: Option<Process>,
@@ -79,8 +82,14 @@ struct Codex {
     titles: Option<UnboundedSender<String>>,
 }
 
-pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
+pub async fn run(
+    start: Start,
+    experiments: crate::experiments::LiveExperiments,
+    mut inbox: UnboundedReceiver<Command>,
+    emit: Emit,
+) {
     let mut codex = Codex {
+        experiments,
         thread: None,
         start,
         emit,
@@ -765,6 +774,7 @@ impl Codex {
         };
         let process = spawn(settings, cwd, args, env)?;
         Ok(Codex {
+            experiments: Default::default(),
             thread: None,
             start,
             emit: Box::new(|_| {}),
@@ -925,6 +935,21 @@ impl Codex {
             .await?;
             self.send(json!({"method":"initialized"})).await?;
             let mut params = thread_base_params(&self.start);
+            // Older app servers can reject an unknown config key and fail to
+            // open the conversation. Leave their own defaults alone.
+            let compaction = self.experiments.settings.get().background_compaction;
+            if let Some(enabled) = compaction
+                && let Ok(Ok(features)) = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    self.call("experimentalFeature/list", json!({"limit":500})),
+                )
+                .await
+                && features["data"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|f| f["name"] == "async_compaction"))
+            {
+                params["config"]["features.async_compaction.enabled"] = json!(enabled);
+            }
             let mut effective_instructions = self.start.append_system_prompt.clone();
             let (opened, context_mode) =
                 match (self.start.session.clone(), self.start.fork_from.clone()) {
@@ -1051,6 +1076,8 @@ impl Codex {
     }
 
     fn begin(&mut self) {
+        self.sent
+            .retain(|_, sent| !matches!(sent, Sent::Suggestion(_)));
         self.busy = true;
         self.stopping = false;
         self.outcome = Outcome::Completed;
@@ -1154,6 +1181,10 @@ impl Codex {
     }
 
     async fn command(&mut self, command: Command) -> io::Result<()> {
+        if !matches!(command, Command::KeepAlive | Command::Prompt { .. }) {
+            self.sent
+                .retain(|_, sent| !matches!(sent, Sent::Suggestion(_)));
+        }
         match command {
             Command::Prompt { text, images, .. } => {
                 // Said instead of carrying the plan out: planned on.
@@ -1402,6 +1433,17 @@ impl Codex {
                 };
                 let error = message["error"]["message"].as_str();
                 match (sent, error) {
+                    (Sent::Suggestion(turn), None) => {
+                        let result = &message["result"];
+                        if !self.busy
+                            && self.experiments.should_predict()
+                            && result["sourceTurnId"] == turn
+                            && let Some(text) = crate::experiments::draft(&result["text"])
+                        {
+                            (self.emit)(Event::Suggestion(text));
+                        }
+                        Ok(())
+                    }
                     (Sent::Turn, Some(error)) => {
                         self.outcome = Outcome::failed(error.to_owned());
                         self.idle();
@@ -1679,7 +1721,32 @@ impl Codex {
                     }
                     _ => self.outcome = Outcome::Completed,
                 }
+                let suggest = self.busy
+                    && self.spoke
+                    && !self.stopping
+                    && !self.restart
+                    && self.plan.is_none()
+                    && turn["status"] == "completed"
+                    && turn["id"].as_str() == self.turn.as_deref();
                 self.idle();
+                if suggest
+                    && self.experiments.should_predict()
+                    && let Some(id) = turn["id"].as_str()
+                {
+                    // Sampling uses a snapshot. No extra turn, transcript row,
+                    // or tool execution. An unsupported or empty sample is fine.
+                    let params = json!({
+                        "threadId":self.thread, "expectedTurnId":id, "disableMcp":true,
+                        "prompt": concat!(
+                            "Predict the user's most likely next message in their language and voice. ",
+                            "Return one short plain-text line only, with no quotes, commands or explanations. ",
+                            "If the task is complete or there is no clear next step, return NONE."
+                        )
+                    });
+                    let _ = self
+                        .request("thread/sample", params, Sent::Suggestion(id.to_owned()))
+                        .await;
+                }
             }
             "error" => {
                 let said = params["error"]["message"]

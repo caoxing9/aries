@@ -607,10 +607,30 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
   const canSend = useCanSend(key)
+  const dictating = useDictating(key)
+  const suggestion = !running && !text && !canSend && !dispatching && !dictating && agent.promptSuggestion
 
   return (
     <View style={{ paddingBottom: bottom }}>
       <Queue agent={agent} />
+      {suggestion ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={tf('Use suggestion “{}”', suggestion)}
+          onPress={() => {
+            const state = useChat.getState()
+            if (state.drafts[key] || state.attachments[key]?.length || state.chips[key]?.length) return
+            setDraft(key, suggestion)
+            setCaret(suggestion.length)
+          }}
+          className="mx-4 mb-2 min-h-11 flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3 py-2 active:bg-accent"
+        >
+          <Text className="flex-1 text-sm text-foreground" numberOfLines={2}>
+            {suggestion}
+          </Text>
+          <Icon sf="arrow.down.left" md="south-west" size={14} color="muted-foreground" />
+        </Pressable>
+      ) : null}
       {picks.length > 0 && (
         <View className="mx-4 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
           {picks.map((p, i) => (

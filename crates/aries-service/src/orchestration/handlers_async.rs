@@ -285,6 +285,7 @@ pub(crate) async fn handle_async(
                     record["currentModeId"] = json!(target_mode);
                     record["availableModes"] = provider::modes(target_family);
                     record["persistence"] = Value::Null;
+                    record["promptSuggestion"] = Value::Null;
                     record["featureValues"] = json!({});
                     crate::limits::forget(record);
                     if !features.is_empty() {

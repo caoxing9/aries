@@ -53,6 +53,7 @@ struct Call {
 }
 
 struct Claude {
+    experiments: crate::experiments::LiveExperiments,
     start: Start,
     emit: Emit,
     process: Option<Process>,
@@ -141,8 +142,14 @@ struct Claude {
 /// for it before it is sent again.
 const UNHEARD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
+pub async fn run(
+    start: Start,
+    experiments: crate::experiments::LiveExperiments,
+    mut inbox: UnboundedReceiver<Command>,
+    emit: Emit,
+) {
     let mut claude = Claude {
+        experiments,
         start,
         emit,
         process: None,
@@ -561,7 +568,8 @@ impl Claude {
         self.introduced = Some(format!("aries-{}", self.requests + 1));
         // Its guess at the next message, once a turn is over (an option a
         // CLI without it ignores).
-        self.control(json!({"subtype":"initialize","promptSuggestions":true}))
+        let suggestions = self.experiments.settings.get().suggestions;
+        self.control(json!({"subtype":"initialize","promptSuggestions":suggestions}))
             .await
     }
 
@@ -884,13 +892,9 @@ impl Claude {
                 }
             }
             Some("user") => self.returned(&event),
-            Some("prompt_suggestion") if own => {
-                if let Some(text) = event["suggestion"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                {
-                    (self.emit)(Event::Suggestion(text.to_owned()));
+            Some("prompt_suggestion") if own && self.experiments.should_predict() => {
+                if let Some(text) = crate::experiments::draft(&event["suggestion"]) {
+                    (self.emit)(Event::Suggestion(text));
                 }
             }
             // Said when where the plan's limits stand changes.

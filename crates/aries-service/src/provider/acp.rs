@@ -21,10 +21,12 @@ const QUESTION: &str = "question";
 /// What a request of ours was, for when its answer comes.
 enum Sent {
     Prompt,
+    Suggestion(u64),
     Other,
 }
 
 struct Acp {
+    experiments: crate::experiments::LiveExperiments,
     start: Start,
     outdated: crate::models::watch::Outdated,
     emit: Emit,
@@ -64,11 +66,13 @@ struct Acp {
 
 pub async fn run(
     start: Start,
+    experiments: crate::experiments::LiveExperiments,
     mut inbox: UnboundedReceiver<Command>,
     emit: Emit,
     outdated: crate::models::watch::Outdated,
 ) {
     let mut acp = Acp {
+        experiments,
         session: start.session.clone(),
         start,
         outdated,
@@ -853,7 +857,13 @@ impl Acp {
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
-        self.process = Some(grok::spawn(&self.start.settings, &self.start.cwd, &env).await?);
+        // Provider env takes precedence over session env. Apply the explicit
+        // choice on a copy so "follow provider" restores the account's value.
+        let mut settings = self.start.settings.clone();
+        if let Some(enabled) = self.experiments.settings.get().background_compaction {
+            settings["env"]["GROK_TWO_PASS_COMPACTION"] = json!(enabled.to_string());
+        }
+        self.process = Some(grok::spawn(&settings, &self.start.cwd, &env).await?);
         let cwd = self.start.cwd.clone();
         let opening = async {
             let initialized = self.grok_call("initialize", grok::initialize()).await?;
@@ -1046,6 +1056,8 @@ impl Acp {
     }
 
     fn begin(&mut self) {
+        self.sent
+            .retain(|_, sent| !matches!(sent, Sent::Suggestion(_)));
         self.busy = true;
         self.stopping = false;
         self.outcome = Outcome::Completed;
@@ -1292,6 +1304,17 @@ impl Acp {
                 let Some(sent) = message["id"].as_u64().and_then(|id| self.sent.remove(&id)) else {
                     return Ok(());
                 };
+                if let Sent::Suggestion(generation) = sent {
+                    let result = &message["result"];
+                    if !self.busy
+                        && self.experiments.should_predict()
+                        && result["generation"] == generation
+                        && let Some(text) = crate::experiments::draft(&result["suggestion"])
+                    {
+                        (self.emit)(Event::Suggestion(text));
+                    }
+                    return Ok(());
+                }
                 let Sent::Prompt = sent else { return Ok(()) };
                 if self.start.family == "grok"
                     && let Some(used) = message["result"]["_meta"]["totalTokens"].as_u64()
@@ -1322,7 +1345,24 @@ impl Acp {
                     _ if self.stopping => Outcome::Canceled,
                     _ => std::mem::replace(&mut self.outcome, Outcome::Completed),
                 };
+                let suggest = self.start.family == "grok"
+                    && self.busy
+                    && self.spoke
+                    && !self.restart
+                    && !self.stopping
+                    && self.held.is_empty()
+                    && matches!(self.outcome, Outcome::Completed)
+                    && message["result"]["stopReason"] == "end_turn";
                 self.idle();
+                if suggest && self.experiments.should_predict() {
+                    // The completed prompt's request id is unique within this
+                    // session. Grok echoes it even if another turn has begun.
+                    let generation = message["id"].as_u64().unwrap_or_default();
+                    let params = json!({"sessionId":self.session,"generation":generation});
+                    let _ = self
+                        .request("_x.ai/suggestPrompt", params, Sent::Suggestion(generation))
+                        .await;
+                }
                 // The next of those sent meanwhile, as a turn of its own.
                 if !self.held.is_empty() && (self.process.is_some() || self.start.family == "grok")
                 {

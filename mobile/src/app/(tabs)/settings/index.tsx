@@ -62,6 +62,14 @@ export default function Settings() {
           <DictationSection />
           <NotificationsSection />
           <StorageSection />
+          <Section>
+            <Row
+              title={t('Experimental features')}
+              icon={{ sf: 'flask', md: 'science' }}
+              onPress={() => router.push('/settings/experiments')}
+              chevron
+            />
+          </Section>
           <ComputerSection />
           <Text className="px-8 pb-1.5 text-xs font-medium text-muted-foreground uppercase">{t('Coding agents')}</Text>
           <AgentsCard />

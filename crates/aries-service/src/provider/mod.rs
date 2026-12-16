@@ -124,7 +124,7 @@ pub enum Event {
     /// A rewind is done, or why it could not be.
     Rewound(Result<(), String>),
     /// What the user will likely say next, as the CLI guesses it once a
-    /// turn is over (Claude Code's prompt suggestions).
+    /// turn is over.
     Suggestion(String),
     /// Resolved parent-context inheritance mode for a supervised child session
     /// (`"fork"` when native session/thread forking succeeded, `"brief"` when
@@ -671,6 +671,7 @@ pub type Emit = Box<dyn FnMut(Event)>;
 /// cannot be read is left out.
 pub fn start(
     mut start: Start,
+    experiments: crate::experiments::LiveExperiments,
     references: crate::vars::References,
     outdated: crate::models::watch::Outdated,
     emit: Emit,
@@ -690,13 +691,13 @@ pub fn start(
             }
         }
         if start.family == "codex" {
-            codex::run(start, inbox, emit).await
+            codex::run(start, experiments, inbox, emit).await
         } else if matches!(start.family, "gemini" | "grok") {
-            acp::run(start, inbox, emit, outdated).await
+            acp::run(start, experiments, inbox, emit, outdated).await
         } else if start.family == "antigravity" {
             antigravity::run(start, inbox, emit, outdated).await
         } else {
-            claude::run(start, inbox, emit).await
+            claude::run(start, experiments, inbox, emit).await
         }
     });
     (commands, task)

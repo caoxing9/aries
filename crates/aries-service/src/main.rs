@@ -7,6 +7,7 @@ mod claude_usage;
 mod computer;
 mod config;
 mod env;
+mod experiments;
 mod files;
 mod git;
 mod history;
