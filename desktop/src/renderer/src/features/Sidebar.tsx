@@ -1604,11 +1604,7 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
         onOpen={(e) => {
           // ⌘-click: in a window of its own.
           if (e.metaKey) return openInNewWindow(agent.id)
-          if (showTree && selected) {
-            toggleTree()
-            return
-          }
-          if (showTree) setUserExpanded(null)
+          // The title only opens the row: its subtask tree is folded by the chevron and the count alone.
           closeWorkerView()
           openAgent(agent.id)
         }}
@@ -1716,11 +1712,7 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
         activeChild={isCurrentWorkspace && hasOpenChild}
         onOpen={(e) => {
           if (e.metaKey && shown) return openInNewWindow(shown.id)
-          if (showTree && selected) {
-            toggleTree()
-            return
-          }
-          if (showTree) setUserExpanded(null)
+          // The title only opens the row: its subtask tree is folded by the chevron and the count alone.
           closeWorkerView()
           openWorkspace(w.id)
         }}
