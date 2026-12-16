@@ -886,4 +886,20 @@ describe('fold', () => {
       },
     ])
   })
+
+  it('surfaces sub_agent and workflow calls in quiet mode without losing preceding reasoning', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'audit repo', messageId: 'm-sub-1' },
+      { kind: 'reasoning', text: 'Plan the parallel audit' },
+      tool('c-sub', 'sub_agent', 'completed', 'Explore auth'),
+      tool('c-wf', 'workflow', 'completed', 'Run audit script'),
+      tool('c-sh', 'shell', 'completed', 'pnpm test'),
+      { kind: 'assistant', text: 'All done.' },
+    ]
+    const folded = foldAs(items, false, {}, 'quiet')
+    // user, thought (preserving reasoning before sub_agent), sub_agent, workflow, shell group, assistant
+    expect(folded.map((r) => r.kind)).toEqual(['item', 'thought', 'item', 'item', 'group', 'item'])
+    expect(folded[2]).toMatchObject({ kind: 'item', index: 2, grouped: false })
+    expect(folded[3]).toMatchObject({ kind: 'item', index: 3, grouped: false })
+  })
 })

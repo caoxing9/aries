@@ -304,7 +304,7 @@ describe('sub-agents and background work', () => {
     ])
     expect(many.pieces[2]).toMatchObject({ detail: 'general-purpose', stopToken: 'a' })
     setZh(true)
-    expect(backgroundWork([], [sub('a', 'running'), sub('c', 'running')])?.title).toBe('正在运行 2 个子 Agent')
+    expect(backgroundWork([], [sub('a', 'running'), sub('c', 'running')])?.title).toBe('正在运行 2 个子智能体')
     expect(
       backgroundWork(
         [
@@ -313,7 +313,7 @@ describe('sub-agents and background work', () => {
         ],
         [sub('a', 'running')],
       )?.title,
-    ).toBe('正在运行 2 条命令和 1 个子 Agent')
+    ).toBe('正在运行 2 条命令和 1 个子智能体')
     setZh(false)
   })
 })

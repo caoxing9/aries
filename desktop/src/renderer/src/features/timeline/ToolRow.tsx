@@ -4,6 +4,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   CircleAlert,
   CircleX,
   Copy,
@@ -20,15 +21,19 @@ import {
   Workflow,
   Wrench,
   X,
+  XCircle,
 } from 'lucide-react'
 import { memo, useContext, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
+import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
-import { openSubagent, useConversation } from '../conversation/store'
+import { useConversation } from '../conversation/store'
+import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { openSubagentView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { linesOf, targetShown } from '@aries/core/fold'
 import { hasBody, toolVerb } from '@aries/core/tools'
@@ -182,7 +187,7 @@ function SubAgentLink({ tool }: { tool: Tool }) {
     return (
       <button
         type="button"
-        onClick={() => openSubagent(ctx.agentId, matches[0].id)}
+        onClick={() => openSubagentView(ctx.agentId, matches[0].id)}
         className="flex h-6 items-center gap-1 self-start rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
       >
         {t('Open conversation')}
@@ -196,7 +201,7 @@ function SubAgentLink({ tool }: { tool: Tool }) {
         <button
           key={m.id}
           type="button"
-          onClick={() => openSubagent(ctx.agentId, m.id)}
+          onClick={() => openSubagentView(ctx.agentId, m.id)}
           className="flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
         >
           {m.title}
@@ -397,10 +402,161 @@ export function Lines({ added, removed, className }: { added: number; removed: n
 }
 
 /**
+ * Quiet, Grok-minimal single-line row for provider-native sub-agent / Swarm tool calls,
+ * visually identical to `OrchestrationDeliveryRow` so every sub-agent speaks one calm
+ * language and opens directly in the right-hand Explorer panel.
+ */
+function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
+  const ctx = useContext(TimelineActionsContext)
+  const subs = useConversation((s) => (ctx ? s.subagents[ctx.agentId] : undefined))
+  if (!ctx || ctx.readOnly || !subs?.length) return null
+  const prefix = `${tool.callId}:`
+  const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
+  if (!matches.length) return null
+
+  return (
+    <div className="my-0.5 flex flex-col" data-find-skip="" data-testid="native-subagent-card">
+      {matches.map((sub) => {
+        const running = sub.status === 'running'
+        const failed = sub.status === 'failed' || tool.status === 'failed'
+        const stopped = sub.status === 'canceled'
+        const detail = (failed && tool.error ? tool.error : nativeSubagentSubtitle(sub)) || tool.error || ''
+        const origin = nativeOrigin(sub)
+        return (
+          <button
+            key={sub.id}
+            type="button"
+            onClick={() => openSubagentView(ctx.agentId, sub.id)}
+            className="group/sub -mx-2 flex h-[30px] w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-(--hl)"
+          >
+            <span className="flex size-4 shrink-0 items-center justify-center">
+              {running ? (
+                <LoaderCircle className="size-3.5 animate-spin text-primary" />
+              ) : failed ? (
+                <XCircle className="size-3.5 text-(--danger)" />
+              ) : stopped ? (
+                <CircleX className="size-3.5 text-muted-foreground/70" />
+              ) : (
+                <Check className="size-3.5 text-muted-foreground/70" />
+              )}
+            </span>
+            <ChildOriginMark origin={origin} size={13} />
+            <span
+              className={cn(
+                'min-w-0 truncate text-[12.5px] font-medium',
+                running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/80',
+              )}
+              title={sub.title}
+            >
+              {sub.title}
+            </span>
+            <ChildOriginBadge badge={origin.badge} />
+            {detail && (
+              <span
+                className={cn(
+                  'hidden min-w-0 flex-1 truncate text-[12px] sm:inline',
+                  failed ? 'text-(--danger)/85' : 'text-(--fg-faint)',
+                )}
+                title={detail}
+              >
+                {detail}
+              </span>
+            )}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+              {failed && <span className="text-(--danger)">{t('Failed')}</span>}
+              {stopped && <span>{t('Stopped')}</span>}
+              <ChevronRight className="size-3.5 opacity-60 transition-opacity group-hover/sub:opacity-100" />
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+const WORKFLOW_ORIGIN = { nativeKind: 'workflow' as const, badge: 'Workflow' }
+
+/** Quiet single-line row for provider-native `run_workflow` scripts, aligned with sub-agent rows. */
+function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; expandable: boolean }) {
+  const running = tool.status === 'running'
+  const failed = tool.status === 'failed'
+  const stopped = tool.status === 'canceled'
+  const title = str(tool.detail, 'description') || tool.summary || t('Workflow')
+  const scriptPath = str(tool.detail, 'scriptPath')
+  const scriptName = scriptPath ? scriptPath.split('/').pop() : undefined
+  return (
+    <div className="my-0.5" data-find-skip="" data-testid="workflow-row">
+      <button
+        type="button"
+        onClick={() => expandable && toggleTool(tool.callId)}
+        aria-expanded={expandable ? open : undefined}
+        className={cn(
+          'group/wf -mx-2 flex h-[30px] w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-(--hl)',
+          open && 'bg-(--hl)',
+        )}
+      >
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          {running ? (
+            <LoaderCircle className="size-3.5 animate-spin text-primary" />
+          ) : failed ? (
+            <XCircle className="size-3.5 text-(--danger)" />
+          ) : stopped ? (
+            <CircleX className="size-3.5 text-muted-foreground/70" />
+          ) : (
+            <Check className="size-3.5 text-muted-foreground/70" />
+          )}
+        </span>
+        <ChildOriginMark origin={WORKFLOW_ORIGIN} size={13} />
+        <span
+          className={cn(
+            'min-w-0 truncate text-[12.5px] font-medium',
+            running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/80',
+          )}
+          title={title}
+        >
+          {title}
+        </span>
+        <ChildOriginBadge badge={WORKFLOW_ORIGIN.badge} />
+        {scriptName && (
+          <span className="hidden min-w-0 flex-1 truncate font-mono text-[11.5px] text-(--fg-faint) sm:inline">
+            {scriptName}
+          </span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+          {failed && <span className="text-(--danger)">{t('Failed')}</span>}
+          {stopped && <span>{t('Stopped')}</span>}
+          {expandable && (
+            <ChevronDown
+              className={cn(
+                'size-3.5 opacity-60 transition-transform group-hover/wf:opacity-100',
+                open ? 'rotate-180' : '-rotate-90',
+              )}
+            />
+          )}
+        </span>
+      </button>
+      {open && expandable && (
+        <div className="pt-1 pb-2 pl-[30px]">
+          <ToolBody tool={tool} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
  * A tool call: its glyph, verb, what it is about and its state. Pressed,
  * it opens in place (its command and output, its diff, what it found).
  */
 export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
+  const ctx = useContext(TimelineActionsContext)
+  const hasTrackedSub = useConversation((s) => {
+    if (tool.detailType !== 'sub_agent' || !ctx || ctx.readOnly) return false
+    const subs = s.subagents[ctx.agentId]
+    if (!subs?.length) return false
+    const prefix = `${tool.callId}:`
+    return subs.some((x) => x.id === tool.callId || x.id.startsWith(prefix))
+  })
   const open = useTimelineUi((s) => !!s.openTools[tool.callId])
   const expandable = hasBody(tool)
   // A call seen going and then done: its tick shows, holds and fades.
@@ -415,6 +571,8 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
       return () => clearTimeout(timer)
     }
   }, [tool.callId, tool.status])
+  if (hasTrackedSub) return <NativeSubAgentCardRow tool={tool} />
+  if (tool.detailType === 'workflow') return <WorkflowRow tool={tool} open={open} expandable={expandable} />
   const target = targetShown(tool.detailType, tool.summary)
   const isFile = ['read', 'edit', 'write'].includes(tool.detailType)
   const artifact = tool.detailType === 'write' || tool.detailType === 'edit' ? artifactOf(tool.detail) : null

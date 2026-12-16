@@ -8,20 +8,18 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Ellipsis,
   FileDiff,
   FileText,
   FolderOutput,
-  GitBranch,
   Loader2,
   MessageSquareReply,
   RotateCw,
-  Shield,
-  ShieldCheck,
   Square,
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -36,10 +34,10 @@ import {
   type Agent,
   isRunning,
   isWorkerActionableForApply,
-  type Opt,
   type WorkerArtifact,
   workerOutcome,
 } from '@aries/core/model'
+import { workerOrigin } from '@aries/core/subagents'
 import { cn } from '@/lib/utils'
 import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
@@ -48,6 +46,7 @@ import { TimelineActionsContext } from '../conversation/MessageActions'
 import { Markdown } from '../timeline/Markdown'
 import { Timeline } from '../timeline/Timeline'
 import { PermissionCard } from '../agent/PermissionCard'
+import { ChildOriginBadge } from './ChildOrigin'
 import {
   applyWorkerChanges,
   cleanupWorker,
@@ -57,49 +56,6 @@ import {
   sendToWorker,
   sendWorkerFeedbackToParent,
 } from './store'
-
-function WorkerModePicker({ workerId, modeId, modes }: { workerId: string; modeId?: string; modes: Opt[] }) {
-  if (!modes.length) return null
-  const current = modes.find((m) => m.id === modeId) ?? modes[0]
-  const pick = (id: string) => {
-    const existing = useApp.getState().agents[workerId]
-    if (existing) upsertAgent({ ...existing, modeId: id })
-    setAgentMode(workerId, id)
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('Permissions')}
-          title={t('Permissions')}
-          data-testid="worker-mode-picker"
-          className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-muted px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <Shield className="size-3 shrink-0" />
-          <span className="max-w-32 truncate">{t(current.label)}</span>
-          <ChevronDown className="size-3 shrink-0 opacity-70" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={4} className="max-w-[calc(100vw-24px)] min-w-56 p-1">
-        <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
-          {t('Permissions')}
-        </DropdownMenuLabel>
-        {modes.map((m) => (
-          <DropdownMenuItem key={m.id} onSelect={() => pick(m.id)} className="flex items-start gap-2 px-2 py-1.5">
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[12.5px] font-medium text-foreground">{t(m.label)}</span>
-              {m.description && (
-                <span className="text-[11px] leading-snug text-muted-foreground">{t(m.description)}</span>
-              )}
-            </span>
-            {m.id === current.id && <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -321,11 +277,14 @@ export function WorkerView({
   parentId,
   workerId,
   embedded = false,
+  siblingNav,
 }: {
   parentId: string
   workerId: string
   /** True when mounted inside the right-hand Explorer workspace beside the main conversation. */
   embedded?: boolean
+  /** Compact inline sibling switcher rendered on the right of the header bar. */
+  siblingNav?: ReactNode
 }) {
   useZh()
   const worker = useApp((s) => s.agents[workerId])
@@ -422,17 +381,13 @@ export function WorkerView({
     outcome !== 'interrupted' &&
     outcome !== 'failed' &&
     (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
-  const hasMetaOrActions =
-    isReadOnly ||
-    isWorktree ||
-    isIsolatedDir ||
-    (!isReadOnly && workerModes.length > 0) ||
-    hasDiff ||
-    !!lineage?.appliedAt ||
-    canRetry ||
-    canSendBack ||
-    canPreviewDiff ||
-    canApply
+  const showActionBar = canApply || canPreviewDiff || canRetry || (!canApply && canSendBack) || !!lineage?.appliedAt
+  const hasMoreMenuItems = (canSendBack && canApply) || (!isReadOnly && workerModes.length > 0) || !running
+  const pickMode = (id: string) => {
+    const existing = useApp.getState().agents[worker.id]
+    if (existing) upsertAgent({ ...existing, modeId: id })
+    setAgentMode(worker.id, id)
+  }
 
   const sendFollowUp = async () => {
     const trimmed = replyText.trim()
@@ -445,14 +400,9 @@ export function WorkerView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="worker-view" data-embedded={embedded || undefined}>
-      {/* Compact header: title + quiet model label on top, actions & isolation below only when present */}
-      <div
-        className={cn(
-          'flex shrink-0 flex-col border-b bg-card/40',
-          embedded ? 'gap-1.5 px-3 py-2' : 'gap-2 px-5 py-2.5',
-        )}
-      >
-        <div className="flex items-center gap-1.5">
+      {/* Sleek 1-line header (expands to a single quiet action strip ONLY when actionable) */}
+      <div className="flex shrink-0 flex-col border-b bg-card/30">
+        <div className={cn('flex h-10 items-center gap-1.5', embedded ? 'px-3' : 'px-5')}>
           {!embedded && (
             <>
               <Button
@@ -467,75 +417,115 @@ export function WorkerView({
               <div className="h-4 w-px bg-border" />
             </>
           )}
-          <Mark provider={worker.provider} size={17} />
-          <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
+          <Mark provider={worker.provider} size={15} />
+          <span
+            className="min-w-0 truncate text-[13px] font-semibold text-foreground"
+            title={lineage?.label || worker.title}
+          >
             {lineage?.label || worker.title}
           </span>
-          <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground" title={modelTooltip || undefined}>
-            · {modelDisplay}
-          </span>
+          <ChildOriginBadge badge={workerOrigin(worker, parent?.provider).badge} />
+          {!embedded && (
+            <span
+              className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline"
+              title={modelTooltip || undefined}
+            >
+              · {modelDisplay}
+            </span>
+          )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <StatusDot
-              status={
-                worker.pending.length || outcome === 'interrupted'
-                  ? 'needs-you'
-                  : running
-                    ? 'running'
+            {!running && (
+              <StatusDot
+                status={
+                  worker.pending.length || outcome === 'interrupted'
+                    ? 'needs-you'
                     : outcome === 'failed'
                       ? 'failed'
                       : 'done'
-              }
-            />
-            {running ? (
+                }
+              />
+            )}
+            {siblingNav}
+            {running && (
               <Button
                 size="sm"
                 variant="outline"
-                className="h-6.5 px-2 text-[11.5px]"
+                className="h-6 px-2 text-[11.5px]"
                 onClick={() => stopAgent(worker.id)}
               >
                 <Square className="size-2.5" />
                 {t('Stop')}
               </Button>
-            ) : (
-              <Button
-                size="icon"
-                variant="ghost"
-                className="-mr-1 size-6.5 text-muted-foreground hover:text-(--danger)"
-                title={t('Archive worker')}
-                aria-label={t('Archive worker')}
-                onClick={() => void cleanupWorker(worker.id)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
+            )}
+            {hasMoreMenuItems && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="-mr-1 size-6 text-muted-foreground hover:text-foreground"
+                    title={t('More')}
+                    aria-label={t('More')}
+                  >
+                    <Ellipsis className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" sideOffset={4} className="min-w-48 p-1">
+                  {canSendBack && canApply && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        const reply = latestReply || lastAssistantReply(worker.id)
+                        sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
+                      }}
+                      className="flex items-center gap-2 px-2 py-1.5 text-[12.5px]"
+                    >
+                      <MessageSquareReply className="size-3.5 text-muted-foreground" />
+                      <span>{lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {!isReadOnly && workerModes.length > 0 && (
+                    <>
+                      <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                        {t('Permissions')}
+                      </DropdownMenuLabel>
+                      {workerModes.map((m) => {
+                        const activeMode = (worker.modeId ?? workerModes[0]?.id) === m.id
+                        return (
+                          <DropdownMenuItem
+                            key={m.id}
+                            onSelect={() => pickMode(m.id)}
+                            className="flex items-center gap-2 px-2 py-1.5 text-[12.5px]"
+                          >
+                            <span className="min-w-0 flex-1 truncate">{t(m.label)}</span>
+                            {activeMode && <Check className="size-3.5 shrink-0 text-primary" />}
+                          </DropdownMenuItem>
+                        )
+                      })}
+                    </>
+                  )}
+                  {!running && (
+                    <DropdownMenuItem
+                      onSelect={() => void cleanupWorker(worker.id)}
+                      className="flex items-center gap-2 px-2 py-1.5 text-[12.5px] text-(--danger) focus:text-(--danger)"
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>{t('Archive worker')}</span>
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </span>
         </div>
 
-        {/* High-signal isolation, permissions & 1-click actions */}
-        {hasMetaOrActions && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {isReadOnly && (
-              <span className="flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                <ShieldCheck className="size-3" />
-                {t('Read-only')}
-              </span>
+        {/* Single quiet action strip shown ONLY when there are changes to apply, a retry, or a reply to quote */}
+        {showActionBar && (
+          <div
+            className={cn(
+              'flex h-8 items-center gap-2 border-t border-border/50 text-[12px]',
+              embedded ? 'px-3' : 'px-5',
             )}
-            {isWorktree && (
-              <span
-                className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
-                title={lineage?.fromDirty ? t('Dirty snapshot baseline') : lineage?.worktreeBranch}
-              >
-                <GitBranch className="size-3" />
-                {t('Worktree')}
-              </span>
-            )}
-            {isIsolatedDir && (
-              <span className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                <FolderOutput className="size-3" />
-                {t('Isolated folder')}
-              </span>
-            )}
-            {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
+          >
             {hasDiff && diff && (
               <button
                 type="button"
@@ -543,85 +533,91 @@ export function WorkerView({
                 onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
                 title={t('Preview diff')}
                 className={cn(
-                  'flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px]',
+                  'flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[11.5px] tabular-nums',
                   canPreviewDiff && 'hover:bg-accent',
                 )}
               >
-                <span className="text-success">+{diff.additions}</span>
-                <span className="text-destructive">−{diff.deletions}</span>
+                <span className="text-(--ok)">+{diff.additions}</span>
+                {diff.deletions > 0 && <span className="text-(--danger)">−{diff.deletions}</span>}
               </button>
             )}
-            {lineage?.appliedAt && (
-              <span className="flex items-center gap-1 rounded-md bg-(--ok)/12 px-1.5 py-0.5 text-[11px] font-medium text-(--ok)">
+            {lineage?.appliedAt ? (
+              <span className="flex items-center gap-1 text-[11.5px] text-(--ok)">
                 <Check className="size-3" />
                 {t('Applied')}
               </span>
-            )}
+            ) : isWorktree ? (
+              <span
+                className="truncate text-[11.5px] text-(--fg-faint)"
+                title={lineage?.fromDirty ? t('Dirty snapshot baseline') : lineage?.worktreeBranch}
+              >
+                {lineage?.worktreeBranch || t('Worktree')}
+              </span>
+            ) : isReadOnly ? (
+              <span className="text-[11.5px] text-(--fg-faint)">{t('Read-only')}</span>
+            ) : null}
 
-            {(canRetry || canSendBack || canPreviewDiff || canApply) && (
-              <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                {canRetry && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-6.5 px-2 text-[11.5px]"
-                    disabled={sending}
-                    onClick={() => {
-                      setSending(true)
-                      void sendToWorker(
-                        worker.id,
-                        initialPrompt || t('Retry the interrupted subtask cleanly.'),
-                      ).finally(() => setSending(false))
-                    }}
-                    data-testid="worker-retry-btn"
-                  >
-                    <RotateCw className="size-3" />
-                    {t('Retry')}
-                  </Button>
-                )}
-                {canSendBack && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-6.5 px-2 text-[11.5px]"
-                    onClick={() => {
-                      const reply = latestReply || lastAssistantReply(worker.id)
-                      sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
-                    }}
-                  >
-                    <MessageSquareReply className="size-3" />
-                    {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
-                  </Button>
-                )}
-                {canPreviewDiff && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-6.5 px-2 text-[11.5px]"
-                    onClick={() => openWorkerDiffDialog(worker)}
-                    data-testid="worker-preview-diff-btn"
-                  >
-                    <FileDiff className="size-3" />
-                    {t('Diff')}
-                  </Button>
-                )}
-                {canApply && (
-                  <Button
-                    size="sm"
-                    className="h-6.5 px-2 text-[11.5px]"
-                    disabled={applying}
-                    onClick={async () => {
-                      setApplying(true)
-                      await applyWorkerChanges(worker, false)
-                      setApplying(false)
-                    }}
-                  >
-                    <Check className="size-3" />
-                    {t('Apply changes')}
-                  </Button>
-                )}
-              </div>
-            )}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {canRetry && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-[11.5px]"
+                  disabled={sending}
+                  onClick={() => {
+                    setSending(true)
+                    void sendToWorker(worker.id, initialPrompt || t('Retry the interrupted subtask cleanly.')).finally(
+                      () => setSending(false),
+                    )
+                  }}
+                  data-testid="worker-retry-btn"
+                >
+                  <RotateCw className="size-3" />
+                  {t('Retry')}
+                </Button>
+              )}
+              {!canApply && canSendBack && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    const reply = latestReply || lastAssistantReply(worker.id)
+                    sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
+                  }}
+                >
+                  <MessageSquareReply className="size-3" />
+                  {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
+                </Button>
+              )}
+              {canPreviewDiff && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
+                  onClick={() => openWorkerDiffDialog(worker)}
+                  data-testid="worker-preview-diff-btn"
+                >
+                  <FileDiff className="size-3" />
+                  {t('Diff')}
+                </Button>
+              )}
+              {canApply && (
+                <Button
+                  size="sm"
+                  className="h-6 px-2.5 text-[11.5px]"
+                  disabled={applying}
+                  onClick={async () => {
+                    setApplying(true)
+                    await applyWorkerChanges(worker, false)
+                    setApplying(false)
+                  }}
+                >
+                  <Check className="size-3" />
+                  {t('Apply changes')}
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -686,7 +682,9 @@ export function WorkerView({
             <Mark provider={worker.provider} size={13} />
             {modelDisplay && (
               <>
-                <span className="min-w-0 truncate font-medium text-foreground/85">{modelDisplay}</span>
+                <span className="min-w-0 truncate font-medium text-foreground/85" title={modelTooltip || undefined}>
+                  {modelDisplay}
+                </span>
                 <span className="shrink-0 opacity-45">·</span>
               </>
             )}

@@ -32,6 +32,8 @@ import {
   useApp,
 } from '@/store/app'
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
+import { type ChildRef } from '@aries/core/subagents'
+import { closeSubagent, openSubagent, useConversation } from '../conversation/store'
 import { viewOf } from '../composer/editor'
 import { reloadChanges } from '../review/store'
 import { addQuote } from '../timeline/store'
@@ -387,21 +389,41 @@ export async function submitHandoff(): Promise<boolean> {
   }
 }
 
+function dockRightChildPanel(): void {
+  if (!canDockWorkerRight()) return
+  const winW = typeof window !== 'undefined' ? window.innerWidth : 1440
+  const ideal = Math.max(460, Math.min(620, Math.round(winW * 0.42), winW - 600))
+  if (useLayout.getState().rightWidth < Math.min(520, ideal)) {
+    useLayout.setState({ rightWidth: ideal })
+  }
+  showExplorerTab(WORKERS_PANEL_ID)
+}
+
 export function openWorkerView(parentId: string, workerId: string): void {
+  if (useConversation.getState().openSub) closeSubagent()
   set({ openWorker: { parentId, workerId } })
   setPinnedWatchAgent(workerId)
   void loadTimeline(workerId)
   if (useApp.getState().agents[workerId]?.requiresAttention) {
     client.request('clear_agent_attention', { agentId: workerId }).catch(() => {})
   }
-  if (canDockWorkerRight()) {
-    const winW = typeof window !== 'undefined' ? window.innerWidth : 1440
-    const ideal = Math.max(460, Math.min(620, Math.round(winW * 0.42), winW - 600))
-    if (useLayout.getState().rightWidth < Math.min(520, ideal)) {
-      useLayout.setState({ rightWidth: ideal })
-    }
-    showExplorerTab(WORKERS_PANEL_ID)
+  dockRightChildPanel()
+}
+
+/** Opens a provider-native sub-agent (or Swarm worker) in the same right-hand Explorer panel as supervised workers. */
+export function openSubagentView(parentId: string, subagentId: string): void {
+  if (get().openWorker) {
+    set({ openWorker: null })
+    setPinnedWatchAgent(null)
   }
+  openSubagent(parentId, subagentId)
+  dockRightChildPanel()
+}
+
+/** Unified entrypoint to inspect any child agent (supervised worker or provider-native sub-agent). */
+export function openChildView(ref: ChildRef): void {
+  if (ref.kind === 'worker') openWorkerView(ref.parentId, ref.id)
+  else openSubagentView(ref.parentId, ref.id)
 }
 
 /** Folds or unfolds a parent's subtask tree in the sidebar by hand; `null` leaves it to the default again. */
@@ -413,24 +435,30 @@ export function setTreeExpanded(parentId: string, expanded: boolean | null): voi
 
 export function closeWorkerView(reloadParent = false): void {
   const prev = get().openWorker
+  const prevSub = useConversation.getState().openSub
   set({ openWorker: null })
   setPinnedWatchAgent(null)
+  if (prevSub) closeSubagent()
   if (useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
     closeExplorerTab(WORKERS_PANEL_ID)
   }
-  if (reloadParent && prev) void loadTimeline(prev.parentId, { quiet: true })
+  if (reloadParent && (prev || prevSub)) void loadTimeline((prev?.parentId ?? prevSub?.parentId)!, { quiet: true })
 }
 
-// Keep `openWorker` in sync if the user closes the right-hand Subtask tab with its × button.
+// Keep `openWorker` & `openSub` in sync if the user closes the right-hand Sub-agent tab with its × button.
 useLayout.subscribe((layout, prev) => {
   if (
     prev.explorerTabs.includes(WORKERS_PANEL_ID) &&
     !layout.explorerTabs.includes(WORKERS_PANEL_ID) &&
-    get().openWorker &&
     canDockWorkerRight()
   ) {
-    set({ openWorker: null })
-    setPinnedWatchAgent(null)
+    if (get().openWorker) {
+      set({ openWorker: null })
+      setPinnedWatchAgent(null)
+    }
+    if (useConversation.getState().openSub) {
+      closeSubagent()
+    }
   }
 })
 

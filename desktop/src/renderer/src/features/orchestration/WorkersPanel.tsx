@@ -1,98 +1,164 @@
-// Right-hand Explorer panel displaying supervised child conversations (delegated
-// workers, cross-model reviews, `/btw` side chats) side-by-side beside the main
-// conversation, with a compact sibling-worker switcher strip carrying live Spark
-// + elapsed time indicators.
+// Unified right-hand Explorer panel displaying every child agent of the active
+// conversation side-by-side — both Aries-orchestrated workers (cross-model tasks,
+// reviews, `/btw` side chats) and provider-native sub-agents / Antigravity Swarm
+// workers — with a single compact inline sibling switcher (`‹ 1/5 ›`).
 
-import { ChevronLeft, ChevronRight, Columns2, Users } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ChevronLeft, ChevronRight, Columns2, LoaderCircle, Users } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
-import {
-  type Agent,
-  groupWorkersByPhase,
-  isRunning,
-  supervisedWorkersOf,
-  workerOutcome,
-  type Workspace,
-} from '@aries/core/model'
+import { type Subagent } from '@aries/core/conversation'
+import { isRunning, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
+import {
+  childDotStatus,
+  childKey,
+  childOrigin,
+  type ChildRef,
+  childTitle,
+  isChildRunning,
+  isChildWaiting,
+  resolvePanelSelectedChild,
+  sameChildRef,
+  type UnifiedChild,
+  unifiedSiblingsForPanel,
+} from '@aries/core/subagents'
 import { registerPanel } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { openAgentId, useApp } from '@/store/app'
-import { Mark } from '../composer/marks'
-import { Spark } from '../shell/StatusMark'
+import { useLayout } from '@/store/layout'
+import { useConversation } from '../conversation/store'
+import { SubagentView } from '../conversation/SubagentView'
 import { StatusDot } from '../StatusDot'
-import { useElapsed, workerActivitySummary } from './activity'
-import { openWorkersCompare, openWorkerView, useOrchestration, WORKERS_PANEL_ID } from './store'
+import { ChildOriginBadge, ChildOriginMark } from './ChildOrigin'
+import { openChildView, openWorkersCompare, useOrchestration, WORKERS_PANEL_ID } from './store'
 import { WorkerView } from './WorkerView'
+
+const NO_SUBS: Subagent[] = []
 
 function WorkersTabLabel() {
   useZh()
   const openWorker = useOrchestration((s) => s.openWorker)
+  const openSub = useConversation((s) => s.openSub)
   const worker = useApp((s) => (openWorker ? s.agents[openWorker.workerId] : undefined))
-  if (!worker || worker.archived) return <>{t('Subtask')}</>
+  const sub = useConversation((s) =>
+    openSub ? s.subagents[openSub.parentId]?.find((x) => x.id === openSub.id) : undefined,
+  )
+  if (openSub && sub) {
+    const activeRun = sub.status === 'running'
+    return (
+      <span className="inline-flex max-w-44 items-center gap-1.5 truncate">
+        {activeRun && <LoaderCircle className="size-3 shrink-0 animate-spin text-primary" />}
+        <span className="truncate">{sub.title}</span>
+      </span>
+    )
+  }
+  if (!worker || worker.archived) return <>{t('Sub-agent')}</>
   const activeRun = isRunning(worker) && worker.pending.length === 0
   return (
     <span className="inline-flex max-w-44 items-center gap-1.5 truncate">
-      {activeRun && <Spark size={11} />}
+      {activeRun && <LoaderCircle className="size-3 shrink-0 animate-spin text-primary" />}
       <span className="truncate">{worker.lineage?.label || conversationTitle(worker)}</span>
     </span>
   )
 }
 
-/** Mounted only while hovering a sibling tab so token deltas and 1s ticks never re-render the tab strip. */
-function SiblingTooltipText({ worker, activeRun }: { worker: Agent; activeRun: boolean }) {
-  const elapsed = useElapsed(activeRun, worker.lastUserMessageAt || worker.createdAt)
-  const activity = useApp((s) => workerActivitySummary(worker, s.timelines[worker.id]?.items))
+/** Compact inline `‹ 1/5 ›` stepper + dropdown placed directly inside the child view header. */
+function CompactSiblingSwitcher({
+  parentId,
+  parentProvider,
+  siblings,
+  selected,
+  activeIdx,
+  canCompare,
+  onStep,
+}: {
+  parentId: string
+  parentProvider?: string
+  siblings: UnifiedChild[]
+  selected: ChildRef
+  activeIdx: number
+  canCompare: boolean
+  onStep: (delta: number) => void
+}) {
+  if (siblings.length <= 1) return null
   return (
-    <>
-      {activity}
-      {activeRun && elapsed ? ` · ${elapsed}` : ''}
-    </>
-  )
-}
-
-function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker: Agent; active: boolean }) {
-  const tabRef = useRef<HTMLButtonElement>(null)
-  const running = isRunning(w)
-  const waiting = w.pending.length > 0
-  const activeRun = running && !waiting
-  const label = w.lineage?.label || conversationTitle(w)
-  const outcome = workerOutcome(w)
-  const dot =
-    waiting || outcome === 'interrupted' ? 'needs-you' : running ? 'running' : outcome === 'failed' ? 'failed' : 'done'
-
-  useEffect(() => {
-    if (active) {
-      tabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
-    }
-  }, [active])
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          ref={tabRef}
-          type="button"
-          onClick={() => openWorkerView(parentId, w.id)}
-          className={cn(
-            'flex h-[26px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11.5px] transition-colors',
-            active
-              ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-              : activeRun
-                ? 'border-primary/25 bg-primary/5 text-foreground hover:bg-primary/10'
-                : 'border-transparent bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
+    <div className="flex shrink-0 items-center rounded-md border border-border/60 bg-background/60">
+      <button
+        type="button"
+        onClick={() => onStep(-1)}
+        title={`${t('Previous sub-agent')} (⌥[)`}
+        aria-label={t('Previous sub-agent')}
+        className="flex size-6 items-center justify-center rounded-l-md text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <ChevronLeft className="size-3.5" />
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            title={t('Sub-agents')}
+            className="flex h-6 items-center px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
+          >
+            {activeIdx + 1}/{siblings.length}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={4} className="w-72 p-1">
+          {siblings.map((c) => {
+            const active = sameChildRef(selected, { kind: c.kind, parentId: c.parentId, id: c.id })
+            const running = isChildRunning(c) && !isChildWaiting(c)
+            const diff = c.kind === 'worker' ? c.worker.lineage?.diffStat : undefined
+            const origin = childOrigin(c, parentProvider)
+            return (
+              <DropdownMenuItem
+                key={childKey(c)}
+                onSelect={() => openChildView({ kind: c.kind, parentId: c.parentId, id: c.id })}
+                className={cn('flex items-center gap-2 px-2 py-1.5 text-[12.5px]', active && 'bg-accent font-medium')}
+              >
+                <span className="flex size-3.5 shrink-0 items-center justify-center">
+                  {running ? (
+                    <LoaderCircle className="size-3 animate-spin text-primary" />
+                  ) : (
+                    <StatusDot status={childDotStatus(c)} />
+                  )}
+                </span>
+                <ChildOriginMark origin={origin} provider={c.provider} size={13} />
+                <span className="min-w-0 flex-1 truncate">{childTitle(c)}</span>
+                <ChildOriginBadge badge={origin.badge} />
+                {diff && (diff.additions > 0 || diff.deletions > 0) && (
+                  <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                    <span className="text-(--ok)">+{diff.additions}</span>
+                    {diff.deletions > 0 && <span className="ml-0.5 text-(--danger)">−{diff.deletions}</span>}
+                  </span>
+                )}
+              </DropdownMenuItem>
+            )
+          })}
+          {canCompare && (
+            <>
+              <div className="my-1 h-px bg-border/60" />
+              <DropdownMenuItem
+                onSelect={() => openWorkersCompare(parentId)}
+                data-testid="workers-panel-compare-btn"
+                className="flex items-center gap-2 px-2 py-1.5 text-[12.5px]"
+              >
+                <Columns2 className="size-3.5 text-muted-foreground" />
+                <span>{t('Compare workers')}</span>
+              </DropdownMenuItem>
+            </>
           )}
-        >
-          {activeRun ? <Spark size={11} /> : <StatusDot status={dot} />}
-          <Mark provider={w.provider} size={13} />
-          <span className={cn('max-w-44 truncate', activeRun && !active && 'light-sweep-text')}>{label}</span>
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6} className="max-w-[240px] text-[11.5px]">
-        <SiblingTooltipText worker={w} activeRun={activeRun} />
-      </TooltipContent>
-    </Tooltip>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <button
+        type="button"
+        onClick={() => onStep(1)}
+        title={`${t('Next sub-agent')} (⌥])`}
+        aria-label={t('Next sub-agent')}
+        className="flex size-6 items-center justify-center rounded-r-md text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <ChevronRight className="size-3.5" />
+      </button>
+    </div>
   )
 }
 
@@ -100,124 +166,116 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
   useZh()
   const agents = useApp((s) => s.agents)
   const openWorker = useOrchestration((s) => s.openWorker)
+  const openSub = useConversation((s) => s.openSub)
   const activeAgentId = openAgentId()
-  // Only bind `openWorker` when its parent belongs to this workspace so cross-workspace drafts don't leak workers.
-  const openMatchesWorkspace =
-    !!openWorker && agents[openWorker.parentId]?.workspaceId === workspace.id && !agents[openWorker.parentId]?.archived
-  const parentId = openMatchesWorkspace
-    ? openWorker.parentId
-    : activeAgentId && agents[activeAgentId]?.workspaceId === workspace.id && !agents[activeAgentId]?.archived
-      ? activeAgentId
-      : undefined
 
-  const allSiblings = useMemo(() => (parentId ? supervisedWorkersOf(agents, parentId) : []), [agents, parentId])
-  const workerId =
-    openMatchesWorkspace && openWorker && agents[openWorker.workerId] && !agents[openWorker.workerId].archived
-      ? openWorker.workerId
-      : allSiblings[0]?.id
+  const matchesWorkspace = (pid: string | undefined): pid is string =>
+    !!pid && agents[pid]?.workspaceId === workspace.id && !agents[pid]?.archived
 
-  // Scope sibling switcher strip to the active worker's wave/phase (plus any currently live workers)
-  // so long multi-PR conversations never cram historical tabs from unrelated waves into a tiny strip.
-  const siblings = useMemo(() => {
-    if (!workerId || allSiblings.length <= 1) return allSiblings
-    const phases = groupWorkersByPhase(allSiblings)
-    const activePhase = phases.find((p) => p.workers.some((w) => w.id === workerId))
-    if (!activePhase?.wakeGroupId && allSiblings.length <= 4) return allSiblings
-    const scoped = new Map<string, Agent>()
-    for (const w of activePhase?.workers ?? []) scoped.set(w.id, w)
-    for (const w of allSiblings) {
-      if (isRunning(w) || w.pending.length > 0) scoped.set(w.id, w)
-    }
-    return [...scoped.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  }, [allSiblings, workerId])
+  const openSubMatches = !!openSub && matchesWorkspace(openSub.parentId)
+  const openWorkerMatches = !!openWorker && matchesWorkspace(openWorker.parentId)
+  const parentId = openSubMatches
+    ? openSub.parentId
+    : openWorkerMatches
+      ? openWorker.parentId
+      : matchesWorkspace(activeAgentId)
+        ? activeAgentId
+        : undefined
+  const parent = parentId ? agents[parentId] : undefined
 
-  // Keyboard quick-switch across sibling workers in the active wave (`Alt+[` / `Alt+]`).
+  const allWorkers = useMemo(() => (parentId ? supervisedWorkersOf(agents, parentId) : []), [agents, parentId])
+  const allSubs = useConversation((s) => (parentId ? (s.subagents[parentId] ?? NO_SUBS) : NO_SUBS))
+
+  const selected: ChildRef | null = useMemo(() => {
+    if (!parentId) return null
+    return resolvePanelSelectedChild(
+      parentId,
+      parent,
+      allWorkers,
+      allSubs,
+      openWorkerMatches ? openWorker : null,
+      openSubMatches ? openSub : null,
+    )
+  }, [parentId, parent, allWorkers, allSubs, openWorkerMatches, openWorker, openSubMatches, openSub])
+
+  const siblings = useMemo(
+    () => (parentId ? unifiedSiblingsForPanel(parentId, parent, allWorkers, allSubs, selected) : []),
+    [parentId, parent, allWorkers, allSubs, selected],
+  )
+
+  const panelActive = useLayout((s) => s.explorerOpen && s.right === WORKERS_PANEL_ID)
+
+  // Keyboard quick-switch across sibling sub-agents (`Alt+[` / `Alt+]`), using physical `e.code` so macOS Option works reliably.
   useEffect(() => {
-    if (!parentId || !workerId || siblings.length <= 1) return
+    if (!panelActive || !selected || siblings.length <= 1) return
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.metaKey || e.ctrlKey) return
-      if (e.key !== '[' && e.key !== ']') return
+      const isPrev = e.code === 'BracketLeft' || e.key === '['
+      const isNext = e.code === 'BracketRight' || e.key === ']'
+      if (!isPrev && !isNext) return
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
-      const idx = siblings.findIndex((w) => w.id === workerId)
+      const idx = siblings.findIndex((c) => c.kind === selected.kind && c.id === selected.id)
       if (idx < 0) return
       e.preventDefault()
-      const nextIdx = e.key === '[' ? (idx - 1 + siblings.length) % siblings.length : (idx + 1) % siblings.length
-      openWorkerView(parentId, siblings[nextIdx].id)
+      const next = siblings[isPrev ? (idx - 1 + siblings.length) % siblings.length : (idx + 1) % siblings.length]
+      if (next) openChildView({ kind: next.kind, parentId: next.parentId, id: next.id })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [parentId, workerId, siblings])
+  }, [panelActive, selected, siblings])
 
-  if (!parentId || !workerId) {
+  if (!parentId || !selected) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-muted-foreground">
         <Users className="size-6 opacity-45" />
-        <p className="text-[13px]">{t('Worker no longer exists')}</p>
+        <p className="text-[13px]">{t('Sub-agent no longer exists')}</p>
       </div>
     )
   }
 
-  const activeIdx = siblings.findIndex((w) => w.id === workerId)
+  const activeIdx = Math.max(
+    0,
+    siblings.findIndex((c) => sameChildRef(selected, { kind: c.kind, parentId: c.parentId, id: c.id })),
+  )
   const stepSibling = (delta: number) => {
-    if (siblings.length <= 1 || activeIdx < 0) return
+    if (siblings.length <= 1) return
     const next = siblings[(activeIdx + delta + siblings.length) % siblings.length]
-    if (next) openWorkerView(parentId, next.id)
+    if (next) openChildView({ kind: next.kind, parentId: next.parentId, id: next.id })
   }
+
+  const siblingNav = (
+    <CompactSiblingSwitcher
+      parentId={parentId}
+      parentProvider={parent?.provider}
+      siblings={siblings}
+      selected={selected}
+      activeIdx={activeIdx}
+      canCompare={allWorkers.length >= 2}
+      onStep={stepSibling}
+    />
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="workers-panel">
-      {/* Compact sibling switcher when the parent conversation has multiple subtasks */}
-      {siblings.length > 1 && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5">
-          <div className="flex shrink-0 items-center gap-0.5 border-r border-border/50 pr-1.5">
-            <button
-              type="button"
-              onClick={() => stepSibling(-1)}
-              title={`${t('Previous subtask')} (⌥[)`}
-              aria-label={t('Previous subtask')}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <ChevronLeft className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => stepSibling(1)}
-              title={`${t('Next subtask')} (⌥])`}
-              aria-label={t('Next subtask')}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <ChevronRight className="size-3.5" />
-            </button>
-          </div>
-          <div className="flex min-w-0 flex-1 scroll-px-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {siblings.map((w) => (
-              <SiblingTab key={w.id} parentId={parentId} worker={w} active={w.id === workerId} />
-            ))}
-          </div>
-          <div className="flex shrink-0 items-center border-l border-border/50 pl-1.5">
-            <button
-              type="button"
-              onClick={() => openWorkersCompare(parentId)}
-              title={t('Compare workers')}
-              aria-label={t('Compare')}
-              data-testid="workers-panel-compare-btn"
-              className="flex h-[26px] shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground transition-colors hover:bg-accent"
-            >
-              <Columns2 className="size-3 text-primary" />
-              <span>{t('Compare')}</span>
-            </button>
-          </div>
-        </div>
+      {selected.kind === 'worker' ? (
+        <WorkerView
+          key={`w:${selected.id}`}
+          parentId={parentId}
+          workerId={selected.id}
+          embedded
+          siblingNav={siblingNav}
+        />
+      ) : (
+        <SubagentView key={`n:${selected.id}`} parentId={parentId} id={selected.id} embedded siblingNav={siblingNav} />
       )}
-      <WorkerView key={workerId} parentId={parentId} workerId={workerId} embedded />
     </div>
   )
 }
 
 registerPanel({
   id: WORKERS_PANEL_ID,
-  label: 'Subtask',
+  label: 'Sub-agent',
   icon: <Users />,
   placement: 'right',
   order: 5,

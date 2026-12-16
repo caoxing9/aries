@@ -21,14 +21,20 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
+import { type Subagent } from '@aries/core/conversation'
 import { type Agent, isRunning, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
 import { conversationTitle, rowStatus } from '@aries/core/sidebar'
+import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
+import { ChildOriginMark } from './ChildOrigin'
 import { cn } from '@/lib/utils'
 import { openAgent, stopAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
+import { stopBackground, useConversation } from '../conversation/store'
 import { Spark, StatusMark } from '../shell/StatusMark'
 import { useElapsed, workerActivitySummary } from './activity'
-import { applyWorkerChanges, cleanupWorker, openWorkerView, useOrchestration } from './store'
+import { applyWorkerChanges, cleanupWorker, openSubagentView, openWorkerView, useOrchestration } from './store'
+
+const NO_SUBS: Subagent[] = []
 
 /** True when a worker is active, awaiting approval, or has genuinely actionable user-owned changes. */
 export function workerNeedsAttentionInTree(w: Agent, parent?: Agent): boolean {
@@ -115,44 +121,91 @@ export function SidebarTreeCollapsedCount({
 
 /**
  * Indented tree branch listing ONLY active, pending-approval, genuinely actionable, or
- * currently inspected child workers — historical completed subtasks stay out of the sidebar
- * so navigation never drowns in past orchestration runs.
+ * currently inspected child agents (both supervised workers and provider-native sub-agents / Swarm).
+ * Historical completed items stay out of the sidebar so navigation stays calm.
  */
-export function SidebarWorkerTree({ parentId, workers }: { parentId: string; workers: Agent[] }) {
+export function SidebarWorkerTree({
+  parentId,
+  workers,
+  subagents = NO_SUBS,
+}: {
+  parentId: string
+  workers: Agent[]
+  subagents?: Subagent[]
+}) {
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === parentId ? s.openWorker : null))
+  const openSub = useConversation((s) => (s.openSub?.parentId === parentId ? s.openSub : null))
   const parentOpen = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === parentId)
   const parent = useApp((s) => s.agents[parentId])
-  const visible = workers.filter(
-    (w) =>
-      isRunning(w) ||
-      w.pending.length > 0 ||
-      isWorkerActionableForApply(w, parent) ||
-      (parentOpen && openWorker?.workerId === w.id),
-  )
+
+  type Entry =
+    | { kind: 'worker'; key: string; worker: Agent; running: boolean; waiting: boolean }
+    | { kind: 'native'; key: string; sub: Subagent; running: boolean; waiting: false }
+
+  const visible: Entry[] = [
+    ...workers
+      .filter(
+        (w) =>
+          isRunning(w) ||
+          w.pending.length > 0 ||
+          isWorkerActionableForApply(w, parent) ||
+          (parentOpen && openWorker?.workerId === w.id),
+      )
+      .map((w): Entry => ({
+        kind: 'worker',
+        key: `w:${w.id}`,
+        worker: w,
+        running: isRunning(w) && w.pending.length === 0,
+        waiting: w.pending.length > 0,
+      })),
+    ...subagents
+      .filter((s) => s.status === 'running' || (parentOpen && openSub?.id === s.id))
+      .map((s): Entry => ({
+        kind: 'native',
+        key: `s:${s.id}`,
+        sub: s,
+        running: s.status === 'running',
+        waiting: false,
+      })),
+  ]
   if (!visible.length) return null
 
   // Index of the last running (or waiting) child so the vertical trunk flows continuously down to it.
   let lastRunningIdx = -1
   let lastWaitingIdx = -1
-  visible.forEach((w, i) => {
-    if (w.pending.length > 0) lastWaitingIdx = i
-    else if (isRunning(w)) lastRunningIdx = i
+  visible.forEach((entry, i) => {
+    if (entry.waiting) lastWaitingIdx = i
+    else if (entry.running) lastRunningIdx = i
   })
 
   return (
     <div className="relative mx-2 mb-1.5 pl-[28px]" data-testid="sidebar-worker-tree">
-      {visible.map((w, idx) => (
-        <SidebarWorkerRow
-          key={w.id}
-          parentId={parentId}
-          worker={w}
-          isFirst={idx === 0}
-          isLast={idx === visible.length - 1}
-          trunkFlowBelow={idx < lastRunningIdx}
-          trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
-          selected={parentOpen && openWorker?.workerId === w.id}
-        />
-      ))}
+      {visible.map((entry, idx) =>
+        entry.kind === 'worker' ? (
+          <SidebarWorkerRow
+            key={entry.key}
+            parentId={parentId}
+            worker={entry.worker}
+            isFirst={idx === 0}
+            isLast={idx === visible.length - 1}
+            trunkFlowBelow={idx < lastRunningIdx}
+            trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
+            selected={parentOpen && openWorker?.workerId === entry.worker.id}
+          />
+        ) : (
+          <SidebarNativeSubagentRow
+            key={entry.key}
+            parentId={parentId}
+            parentProvider={parent?.provider ?? ''}
+            sub={entry.sub}
+            isFirst={idx === 0}
+            isLast={idx === visible.length - 1}
+            trunkFlowBelow={idx < lastRunningIdx}
+            trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
+            selected={parentOpen && openSub?.id === entry.sub.id}
+          />
+        ),
+      )}
     </div>
   )
 }
@@ -455,6 +508,116 @@ function SidebarWorkerRow({
           {renderMenuItems(ContextMenuItem, ContextMenuSeparator)}
         </ContextMenuContent>
       </ContextMenu>
+    </div>
+  )
+}
+
+function SidebarNativeSubagentRow({
+  parentId,
+  parentProvider: _parentProvider,
+  sub,
+  isFirst,
+  isLast,
+  trunkFlowBelow,
+  trunkWarnBelow,
+  selected,
+}: {
+  parentId: string
+  parentProvider: string
+  sub: Subagent
+  isFirst: boolean
+  isLast: boolean
+  trunkFlowBelow: boolean
+  trunkWarnBelow: boolean
+  selected: boolean
+}) {
+  const activeRun = sub.status === 'running'
+  const failed = sub.status === 'failed'
+  const detail = nativeSubagentSubtitle(sub)
+  const origin = nativeOrigin(sub)
+
+  const open = () => {
+    const view = useApp.getState().view
+    if (!(view.kind === 'workspace' && view.agentId === parentId)) openAgent(parentId)
+    openSubagentView(parentId, sub.id)
+  }
+
+  return (
+    <div
+      className="relative flex items-center"
+      data-testid="sidebar-worker-row"
+      data-status={activeRun ? 'running' : failed ? 'failed' : 'idle'}
+      data-selected={selected || undefined}
+    >
+      <TreeConnector
+        isFirst={isFirst}
+        isLast={isLast}
+        running={activeRun}
+        waiting={false}
+        failed={failed}
+        selected={selected}
+        trunkFlowBelow={trunkFlowBelow}
+        trunkWarnBelow={trunkWarnBelow}
+      />
+      <div
+        className={cn(
+          'group flex h-[28px] min-w-0 flex-1 items-center rounded-lg pr-1.5 transition-colors hover:bg-sidebar-accent/60',
+          selected && 'bg-sidebar-accent',
+        )}
+      >
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={open}
+              className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 pr-1 text-left"
+            >
+              <ChildOriginMark
+                origin={origin}
+                size={14}
+                className={cn('transition-opacity', !selected && !activeRun && 'opacity-80 group-hover:opacity-100')}
+              />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-[12.5px] transition-colors',
+                  activeRun
+                    ? 'light-sweep-text font-medium'
+                    : selected
+                      ? 'font-medium text-foreground'
+                      : 'text-foreground/75 group-hover:text-foreground',
+                )}
+              >
+                {sub.title}
+              </span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-medium">{sub.title}</span>
+              <span className="opacity-80">
+                {origin.badge ? t(origin.badge) : t('Native')}
+                {detail ? ` · ${detail}` : ''}
+              </span>
+            </div>
+          </TooltipContent>
+        </Tooltip>
+        {activeRun && sub.stopToken && (
+          <button
+            type="button"
+            title={t('Stop sub-agent')}
+            aria-label={t('Stop sub-agent')}
+            onClick={() => stopBackground(parentId, sub.id, sub.stopToken!)}
+            className="hidden size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.08] hover:text-(--danger) group-hover:flex"
+          >
+            <Square className="size-2.5 fill-current" />
+          </button>
+        )}
+        {activeRun && (
+          <span className="pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-hover:max-w-0 group-hover:opacity-0">
+            <StatusMark status="running" className="mr-0.5" />
+          </span>
+        )}
+      </div>
     </div>
   )
 }

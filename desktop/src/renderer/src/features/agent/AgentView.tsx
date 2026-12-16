@@ -8,6 +8,7 @@ import {
   parseLeadingModelMentions,
 } from '@aries/core/mentions'
 import { type Agent, bubbledPendingOf, isRunning, providerFamily, supervisedWorkersOf } from '@aries/core/model'
+import { resolvePanelSelectedChild } from '@aries/core/subagents'
 import {
   createAgent,
   type NewAgentChoice,
@@ -23,7 +24,7 @@ import { useSettings } from '@/store/settings'
 import { EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
 import { useWindowWidth } from '../WorkspaceView'
 import { FindBar } from '../conversation/Find'
-import { FIND_EVENT } from '@aries/core/conversation'
+import { FIND_EVENT, type Subagent } from '@aries/core/conversation'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
@@ -33,7 +34,6 @@ import { withNotes, withQuotes } from '@aries/core/text'
 import {
   attachmentsOf,
   clearAttachments,
-  closeSubagent,
   firstMessage,
   holdQueue,
   imagesJson,
@@ -64,20 +64,25 @@ import { PermissionCard } from './PermissionCard'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
 import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
+const NO_SUBS: Subagent[] = []
+
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
   const agents = useApp((s) => s.agents)
   const timeline = useApp((s) => s.timelines[agent.id])
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
+  const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
+  const explorerOpen = useLayout((s) => s.explorerOpen)
   const explorerRight = useLayout((s) => s.right)
   const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
   const dockedWorkerId = useMemo(() => {
-    if (!fitsExplorer || explorerRight !== WORKERS_PANEL_ID) return undefined
-    if (openWorker && agents[openWorker.workerId] && !agents[openWorker.workerId].archived) return openWorker.workerId
-    return supervisedWorkersOf(agents, agent.id)[0]?.id
-  }, [fitsExplorer, explorerRight, openWorker, agents, agent.id])
+    if (!fitsExplorer || !explorerOpen || explorerRight !== WORKERS_PANEL_ID) return undefined
+    const workers = supervisedWorkersOf(agents, agent.id)
+    const selected = resolvePanelSelectedChild(agent.id, agent, workers, subs, openWorker, openSub)
+    return selected?.kind === 'worker' ? selected.id : undefined
+  }, [fitsExplorer, explorerOpen, explorerRight, openWorker, openSub, agents, agent, subs])
   const bubbled = useMemo(() => bubbledPendingOf(agents, agent.id, dockedWorkerId), [agents, agent.id, dockedWorkerId])
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
@@ -103,9 +108,8 @@ export function AgentView({ agent }: { agent: Agent }) {
   useEffect(() => onConnected(() => loadAgentWork(agent.id)), [agent.id])
   useEffect(() => {
     const open = useConversation.getState().openSub
-    if (open && open.parentId !== agent.id) closeSubagent()
     const w = useOrchestration.getState().openWorker
-    if (w && w.parentId !== agent.id) closeWorkerView()
+    if ((open && open.parentId !== agent.id) || (w && w.parentId !== agent.id)) closeWorkerView()
   }, [agent.id])
 
   // ⌘F finds in the conversation.
@@ -211,19 +215,19 @@ export function AgentView({ agent }: { agent: Agent }) {
     if (queued) holdQueue(agent.id, true)
     stopAgent(agent.id)
   }
-  // If a worker was opened in narrow-window inline mode and the user widens the window, dock it into Explorer.
+  // If a child agent (worker or native sub-agent) was opened in narrow-window inline mode and the user widens the window, dock it into Explorer.
   useEffect(() => {
-    if (fitsExplorer && openWorker && !useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
+    if (fitsExplorer && (openWorker || openSub) && !useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
       showExplorerTab(WORKERS_PANEL_ID)
     }
-  }, [fitsExplorer, openWorker])
+  }, [fitsExplorer, openWorker, openSub])
   const actions = useMemo(
     () => ({ agentId: agent.id, readOnly: false, focusComposer: () => viewOf(agent.id)?.focus() }),
     [agent.id],
   )
 
-  if (openSub) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
-  // On normal screens child conversations dock side-by-side in the right Explorer; narrow windows fall back inline.
+  // On normal screens all child agents (workers & native sub-agents) dock side-by-side in the right Explorer; narrow windows fall back inline.
+  if (openSub && !fitsExplorer) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
   if (openWorker && !fitsExplorer) return <WorkerView parentId={openWorker.parentId} workerId={openWorker.workerId} />
 
   return (
