@@ -1,5 +1,5 @@
 // The sidebar: the host line and its menu, New workspace,
-// Search and Automations, then the pinned and the projects with their
+// Search, Automations and Artifacts, then the pinned and the projects with their
 // workspaces and conversations, and a row of icons at the foot.
 
 import {
@@ -31,6 +31,7 @@ import {
   GitPullRequest,
   History,
   Layers,
+  LayoutGrid,
   Link2,
   MessageSquare,
   Pencil,
@@ -294,6 +295,12 @@ export function Sidebar() {
           label={t('Automations')}
           active={view.kind === 'page' && view.page === 'schedules'}
           onClick={() => showPage('schedules')}
+        />
+        <NavItem
+          icon={<LayoutGrid />}
+          label={t('Artifacts')}
+          active={view.kind === 'page' && view.page === 'artifacts'}
+          onClick={() => showPage('artifacts')}
         />
       </div>
       <ProjectList />

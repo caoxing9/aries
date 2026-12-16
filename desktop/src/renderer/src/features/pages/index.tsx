@@ -1,4 +1,4 @@
-// The app's pages (Search, History, Import, Automations, Plugins, Settings,
+// The app's pages (Search, History, Import, Automations, Artifacts, Plugins, Settings,
 // Usage), the command palette and the shortcuts: each module registers what
 // it has when imported. `Overlays` is what they show over everything.
 
@@ -6,6 +6,7 @@ import './Search'
 import './History'
 import './Import'
 import './Schedules'
+import './Artifacts'
 import './Plugins'
 import './look'
 import './Settings'

@@ -502,5 +502,10 @@
   "Screen Recording": "屏幕录制",
   "Lets Aries see the apps’ windows, for screenshots of them.": "让 Aries 能看到应用窗口，用于截图。",
   "Could not open System Settings": "无法打开系统设置",
-  "Sessions started from now on have it; a running one gets it when it starts again.": "之后启动的会话会获得此能力；正在运行的会话重新启动后生效。"
+  "Sessions started from now on have it; a running one gets it when it starts again.": "之后启动的会话会获得此能力；正在运行的会话重新启动后生效。",
+  "Everything your agents made, on every project": "所有智能体在所有项目里做出的东西",
+  "Find an artifact": "查找产物",
+  "No artifact matches": "没有匹配的产物",
+  "Could not read what the agents made": "读不到智能体做出的产物",
+  "Go to the conversation": "前往对话"
 }
