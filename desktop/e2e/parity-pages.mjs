@@ -113,8 +113,8 @@ async function run(lang) {
     await tab('Chat')
     for (const w of [
       ['Tool calls', '工具调用'],
-      ['While an agent is running', 'Agent 运行时'],
-      ['Subtasks display', '子任务展示位置'],
+      ['While an agent is running', '智能体运行期间'],
+      ['Subtasks display', '子智能体展示方式'],
       ['Default model', '默认模型'],
       ['Extra system prompt', '额外系统提示词'],
       ['Text generation model', '文本生成模型'],

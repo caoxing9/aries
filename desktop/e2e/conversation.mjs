@@ -118,25 +118,19 @@ try {
     await page.waitForTimeout(300)
     await shot('sub-agent-running')
     await idle()
-    // The turn's work, one line once done: opened, the sub-agent's call opens to its conversation.
-    await page
-      .getByRole('button', { name: /ran 1 agent/i })
-      .first()
-      .click()
-    await page
-      .getByRole('button', { name: /Subagent\s*Survey the folder/ })
-      .first()
-      .click()
-    await page.getByRole('button', { name: /Open conversation/ }).click()
+    // Native sub-agent surfaces directly in quiet mode and opens side-by-side in the right Explorer panel.
+    await page.locator('[data-testid=native-subagent-card] button').first().click()
     await page
       .locator('[data-testid=subagent-view]')
       .getByText(/README\.md is the only file/)
       .waitFor({ timeout: 30_000 })
     await shot('sub-agent-view')
     await page
-      .locator('main')
-      .getByRole('button', { name: /^Back$/ })
+      .locator('[data-testid=explorer]')
+      .getByRole('button', { name: /^Close$/ })
+      .first()
       .click()
+    await page.locator('[data-testid=subagent-view]').waitFor({ state: 'hidden', timeout: 5_000 })
     await composer().waitFor()
   })
 

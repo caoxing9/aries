@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Provider } from '@aries/core/model'
 import { client, useApp } from '@/store/app'
+import { useLayout } from '@/store/layout'
 import { useNotice } from '@/store/notice'
+import { useConversation } from '../conversation/store'
 import {
+  closeWorkerView,
   type ContextAttachment,
   configuredOrchestrationTarget,
   currentReviewAgent,
@@ -13,6 +16,9 @@ import {
   dismissProblem,
   globalAttentionSummary,
   modeRank,
+  openChildView,
+  openSubagentView,
+  openWorkerView,
   parseRoutePreview,
   pickDefaultCompareWorkers,
   planDelegateSpawns,
@@ -21,6 +27,7 @@ import {
   spawnReviewWorker,
   toggleCompareWorker,
   useOrchestration,
+  WORKERS_PANEL_ID,
 } from './store'
 import { resolveWorkerDiffApplyPaths } from './WorkerDiffDialog'
 
@@ -507,5 +514,29 @@ describe('dismissProblem & dismissAllProblems', () => {
     expect(req).toHaveBeenCalledTimes(1)
     release()
     expect(await first).toBe(true)
+  })
+
+  it('keeps openWorker and openSub mutually exclusive and closes both cleanly through unified child navigation', () => {
+    vi.spyOn(client, 'request').mockResolvedValue({})
+    openWorkerView('p1', 'w1')
+    expect(useOrchestration.getState().openWorker).toEqual({ parentId: 'p1', workerId: 'w1' })
+    expect(useConversation.getState().openSub).toBeNull()
+
+    openSubagentView('p1', 'sub-1')
+    expect(useOrchestration.getState().openWorker).toBeNull()
+    expect(useConversation.getState().openSub).toEqual({ parentId: 'p1', id: 'sub-1' })
+
+    openChildView({ kind: 'worker', parentId: 'p1', id: 'w2' })
+    expect(useOrchestration.getState().openWorker).toEqual({ parentId: 'p1', workerId: 'w2' })
+    expect(useConversation.getState().openSub).toBeNull()
+
+    openChildView({ kind: 'native', parentId: 'p1', id: 'sub-2' })
+    expect(useOrchestration.getState().openWorker).toBeNull()
+    expect(useConversation.getState().openSub).toEqual({ parentId: 'p1', id: 'sub-2' })
+
+    closeWorkerView()
+    expect(useOrchestration.getState().openWorker).toBeNull()
+    expect(useConversation.getState().openSub).toBeNull()
+    expect(useLayout.getState().explorerTabs).not.toContain(WORKERS_PANEL_ID)
   })
 })

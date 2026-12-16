@@ -1,9 +1,8 @@
 import {
   AlertTriangle,
   ArrowRight,
-  ArrowUpRight,
   Bot,
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -94,9 +93,10 @@ import {
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
-import { Spark } from '@/features/shell/StatusMark'
-import { openWorkerView } from '../orchestration/store'
+import { workerOrigin } from '@aries/core/subagents'
 import { Mark } from '../composer/marks'
+import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { openWorkerView } from '../orchestration/store'
 
 /** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood. */
 export function segments(text: string): ({ text: string } | { chip: string })[] {
@@ -253,17 +253,18 @@ function deliveryStatusMeta(status: string): {
 }
 
 /**
- * Compact, Lody/T3-style 32px clickable delivery row(s) for orchestration worker results:
- * zero raw English prompt leakage, zero parenthesized-label truncation, direct side-pane jump.
+ * Quiet, Grok-minimal single-line row for delivered sub-agent results, visually
+ * identical to `NativeSubAgentCardRow` — borderless ghost row, zero pill spam.
  */
 function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Extract<Item, { kind: 'user' }> }) {
   const agents = useApp((s) => s.agents)
   const providers = useApp((s) => s.providers)
+  const parentProvider = agents[agentId]?.provider
   const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
   if (!workers.length) return null
 
   return (
-    <div className="my-0.5 flex flex-col gap-0.5" data-testid="orchestration-delivery">
+    <div className="my-0.5 flex flex-col" data-testid="orchestration-delivery">
       {workers.map((w, idx) => {
         const targetId = resolveDeliveredWorkerId(agentId, w, agents)
         const liveAgent = targetId ? agents[targetId] : undefined
@@ -273,51 +274,79 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
             : w.status
         const meta = deliveryStatusMeta(effectiveStatus)
         const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
-        const provDisplay = w.provider ? formatModelDisplay(w.provider, modelText, providers) : modelText
+        const provDisplay =
+          w.provider && w.provider !== parentProvider ? formatModelDisplay(w.provider, modelText, providers) : undefined
+        const origin = workerOrigin(
+          {
+            provider: w.provider || liveAgent?.provider || '',
+            lineage: liveAgent?.lineage ?? (w.role ? { role: w.role } : undefined),
+          },
+          parentProvider,
+        )
+        const diff = liveAgent?.lineage?.diffStat ?? w.diffStat
+        const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0)
         const errorText = w.error || liveAgent?.lineage?.interruptedReason
         const inner = (
           <>
-            <span className="flex size-3.5 shrink-0 items-center justify-center">
+            <span className="flex size-4 shrink-0 items-center justify-center">
               {meta.icon === 'interrupted' ? (
                 <AlertTriangle className="size-3.5 text-(--warn)" />
               ) : meta.icon === 'failed' ? (
                 <XCircle className="size-3.5 text-(--danger)" />
               ) : (
-                <CheckCircle2
-                  className={cn('size-3.5', meta.icon === 'ok' ? 'text-(--dot-success)' : 'text-muted-foreground')}
-                />
+                <Check className="size-3.5 text-muted-foreground/70" />
               )}
             </span>
-            {w.provider && <Mark provider={w.provider} size={13} />}
-            <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground/85" title={w.label}>
+            <ChildOriginMark
+              origin={origin}
+              provider={w.provider || liveAgent?.provider}
+              size={13}
+              className="opacity-85 group-hover/del:opacity-100"
+            />
+            <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground/80" title={w.label}>
               {w.label}
             </span>
+            <ChildOriginBadge badge={origin.badge} />
             {provDisplay && (
-              <span className="hidden min-w-0 shrink truncate text-[11.5px] text-muted-foreground sm:inline">
-                · {provDisplay}
+              <span className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline">
+                {provDisplay}
               </span>
             )}
             {errorText && (effectiveStatus === 'interrupted' || effectiveStatus === 'failed') && (
-              <span className="min-w-0 flex-1 truncate text-[11.5px] text-(--warn)" title={errorText}>
-                — {errorText}
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-[12px]',
+                  effectiveStatus === 'failed' ? 'text-(--danger)/85' : 'text-(--warn)',
+                )}
+                title={errorText}
+              >
+                {errorText}
               </span>
             )}
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              <span className={cn('rounded px-1.5 py-0.5 text-[10.5px] font-medium', meta.tone)}>{meta.label}</span>
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+              {hasDiff && diff && (
+                <span className="font-mono text-[11px] tabular-nums">
+                  <span className="text-(--ok)">+{diff.additions}</span>
+                  {diff.deletions > 0 && <span className="ml-1 text-(--danger)">−{diff.deletions}</span>}
+                </span>
+              )}
+              {effectiveStatus === 'interrupted' && <span className="text-(--warn)">{meta.label}</span>}
+              {effectiveStatus === 'failed' && <span className="text-(--danger)">{meta.label}</span>}
+              {effectiveStatus === 'canceled' && <span>{meta.label}</span>}
               {targetId && (
-                <ArrowUpRight className="size-3 text-muted-foreground/70 transition-opacity group-hover/del:text-foreground" />
+                <ChevronRight className="size-3.5 opacity-60 transition-opacity group-hover/del:opacity-100" />
               )}
             </span>
           </>
         )
         const baseCls =
-          'group/del flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border border-border/50 bg-muted/20 px-2.5 text-left transition-colors'
+          'group/del -mx-2 flex h-[30px] w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors'
         return targetId ? (
           <button
             key={`${w.workerId || w.label}-${idx}`}
             type="button"
             onClick={() => openWorkerView(agentId, targetId)}
-            className={cn(baseCls, 'hover:border-border hover:bg-muted/50')}
+            className={cn(baseCls, 'hover:bg-(--hl)')}
           >
             {inner}
           </button>
@@ -332,9 +361,8 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
 }
 
 /**
- * Single collapsible summary row for a multi-agent orchestration run within a human turn:
- * collapses multi-wave callbacks and interim narrations into one O(1) scan line once settled,
- * and opens smoothly to show phased worker links & steps on demand.
+ * Quiet collapsible disclosure row for a multi-agent run within a human turn,
+ * matching `RunRow` (no heavy banner box, no stacked avatar rings, no badge noise).
  */
 function OrchestrationRunRow({
   agentId,
@@ -346,70 +374,27 @@ function OrchestrationRunRow({
   row: Extract<Row, { kind: 'orch' }>
 }) {
   const summary = useMemo(() => summarizeOrchRun(items, row.start, row.end), [items, row.start, row.end])
-  const uniqueProviders = useMemo(() => {
-    const seen = new Set<string>()
-    const out: string[] = []
-    for (const w of summary.workers) {
-      if (w.provider && !seen.has(w.provider)) {
-        seen.add(w.provider)
-        out.push(w.provider)
-      }
-    }
-    return out.slice(0, 4)
-  }, [summary.workers])
   const namedPhases = summary.phases.filter((p) => p.label).length
   const parts: string[] = []
   if (namedPhases > 1) parts.push(tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases))
   parts.push(tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length))
+  if (summary.unrecoveredInterruptedCount > 0) parts.push(tf('{} interrupted', summary.unrecoveredInterruptedCount))
+  else if (summary.recoveredInterruptedCount > 0) parts.push(tf('{} retried', summary.recoveredInterruptedCount))
+  if (summary.failedCount > 0) parts.push(tf('{} failed', summary.failedCount))
 
   return (
-    <div className="my-1" data-testid="orchestration-run-row" data-open={row.open || undefined}>
+    <div className="my-0.5" data-testid="orchestration-run-row" data-open={row.open || undefined}>
       <button
         type="button"
         onClick={() => setFold(agentId, row.id, !row.open)}
-        className={cn(
-          'group flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 text-left text-[12px] transition-colors',
-          row.live
-            ? 'border-primary/25 bg-primary/5 text-foreground hover:bg-primary/8'
-            : 'border-border/60 bg-muted/30 text-muted-foreground hover:border-border hover:bg-muted/55 hover:text-foreground',
-        )}
+        className="group -mx-2 flex h-7 max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-lg px-2 text-left text-[12.5px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
       >
-        <span className="flex size-3.5 shrink-0 items-center justify-center text-primary">
-          {row.live ? <Spark size={12} /> : <Layers className="size-3.5" />}
-        </span>
-        <span className="shrink-0 font-medium text-foreground/90">{t('Orchestration run')}</span>
-        {uniqueProviders.length > 0 && (
-          <span className="flex shrink-0 items-center -space-x-1">
-            {uniqueProviders.map((p) => (
-              <span
-                key={p}
-                className="flex size-[18px] items-center justify-center rounded-full bg-background ring-1 ring-border/75"
-              >
-                <Mark provider={p} size={11} />
-              </span>
-            ))}
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{parts.join(' · ')}</span>
-        {summary.unrecoveredInterruptedCount > 0 && (
-          <span className="shrink-0 rounded bg-(--warn)/12 px-1.5 py-0.5 text-[10.5px] font-medium text-(--warn)">
-            {tf('{} interrupted', summary.unrecoveredInterruptedCount)}
-          </span>
-        )}
-        {summary.unrecoveredInterruptedCount === 0 && summary.recoveredInterruptedCount > 0 && (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-            {tf('{} retried', summary.recoveredInterruptedCount)}
-          </span>
-        )}
-        {summary.failedCount > 0 && (
-          <span className="shrink-0 rounded bg-(--danger)/12 px-1.5 py-0.5 text-[10.5px] font-medium text-(--danger)">
-            {tf('{} failed', summary.failedCount)}
-          </span>
-        )}
+        <span className="min-w-0 truncate tabular-nums">{parts.join(' · ')}</span>
+        {row.live && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
         {row.open ? (
-          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronDown className="size-3.5 shrink-0 opacity-65 transition-opacity group-hover:opacity-100" />
         ) : (
-          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronRight className="size-3.5 shrink-0 opacity-65 transition-opacity group-hover:opacity-100" />
         )}
       </button>
     </div>

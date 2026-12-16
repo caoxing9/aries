@@ -14,7 +14,6 @@ import { KeyboardController, KeyboardChatScrollView, KeyboardStickyView } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { placeName } from '@aries/core/attention'
-import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
 import { type Agent, isRunning } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
@@ -42,7 +41,6 @@ import { useCSSVariable } from 'uniwind'
 import { WorkingMark } from '@/components/WorkingMark'
 
 const NO_ITEMS: Item[] = []
-const NO_SUBS: Subagent[] = []
 
 /** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests. */
 type Firsts = {
@@ -58,7 +56,7 @@ function forkHere(agent: Agent): void {
   })
 }
 
-function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): void {
+function menu(agent: Agent, others: Agent[], firsts: Firsts): void {
   const s = session()
   const actions = [
     ...(firsts.newHere ? [{ label: t('New conversation'), run: firsts.newHere }] : []),
@@ -98,21 +96,6 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): 
       run: () => promptName(t('Rename'), conversationTitle(agent), (name) => void s?.renameAgent(agent.id, name)),
     },
     { label: agent.pinned ? t('Unpin') : t('Pin'), run: () => s?.pinAgent(agent.id, !agent.pinned) },
-    ...(subs.length
-      ? [
-          {
-            label: tf('Sub-agents · {}', subs.length),
-            run: () =>
-              choose(
-                t('Sub-agents'),
-                sortSubagents(subs).map((s) => ({
-                  label: s.title || s.subtitle || s.id,
-                  run: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: s.id } }),
-                })),
-              ),
-          },
-        ]
-      : []),
     {
       label: t('Archive agent'),
       destructive: true,
@@ -143,7 +126,7 @@ type SubMenu = {
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
 /** The same actions as `menu`, as iOS's own pull-down menu from the bar's button: icons, submenus, sections. */
-function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): (MenuItem | SubMenu)[] {
+function nativeMenu(agent: Agent, others: Agent[], firsts: Firsts): (MenuItem | SubMenu)[] {
   const s = session()
   const go = (id: string) => router.replace({ pathname: '/chat/[agentId]', params: { agentId: id } })
   const head: MenuItem[] = [
@@ -183,20 +166,6 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
               label: conversationTitle(a),
               state: a.id === agent.id ? ('on' as const) : ('off' as const),
               onPress: () => a.id !== agent.id && go(a.id),
-            })),
-          },
-        ]
-      : []),
-    ...(subs.length
-      ? [
-          {
-            type: 'submenu' as const,
-            label: tf('Sub-agents · {}', subs.length),
-            icon: sf('person.2'),
-            items: sortSubagents(subs).map((x) => ({
-              type: 'action' as const,
-              label: x.title || x.subtitle || x.id,
-              onPress: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: x.id } }),
             })),
           },
         ]
@@ -305,7 +274,6 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
   // while still reflecting fresh workspace titles immediately.
   const workspaceAgents = useApp((s) => cachedWorkspaceAgents(s.agents, workspaceId))
   const others = useMemo(() => workspaceAgents.filter((a) => a.id !== agentId), [workspaceAgents, agentId])
-  const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
   const background = useCSSVariable('--color-background')
   if (!agent) return null
   // A new conversation, at the head of the bar's menu: in this one's workspace, or its project's checkout when
@@ -374,21 +342,21 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
             type: 'menu' as const,
             label: t('More'),
             icon: sf('ellipsis'),
-            menu: { items: nativeMenu(agent, others, subs, firsts) as never },
+            menu: { items: nativeMenu(agent, others, firsts) as never },
           },
         ],
         headerRight: () =>
           IOS ? (
             <Pressable
               hitSlop={6}
-              onPress={() => menu(agent, others, subs, firsts)}
+              onPress={() => menu(agent, others, firsts)}
               accessibilityLabel={t('More')}
               className="size-9 items-center justify-center"
             >
               <Icon sf="ellipsis" md="more-horiz" size={18} />
             </Pressable>
           ) : (
-            <AndroidMenuButton items={nativeMenu(agent, others, subs, firsts)} />
+            <AndroidMenuButton items={nativeMenu(agent, others, firsts)} />
           ),
       }}
     />

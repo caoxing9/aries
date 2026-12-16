@@ -47,7 +47,7 @@ async function pass(lang) {
     await shot('1-list')
 
     // By agent: a group per agent.
-    await organize(T('Organize sidebar', '整理侧边栏'), T('By agent', '按 Agent'))
+    await organize(T('Organize sidebar', '整理侧边栏'), T('By agent', '按智能体'))
     await page.locator('[data-organize="agent"]').waitFor()
     await sidebar.getByRole('button', { name: 'Claude', exact: true }).waitFor()
     check(true, 'by agent: a Claude group')

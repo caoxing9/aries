@@ -1,9 +1,9 @@
 {
-  "Agent type": "Agent 类型",
-  "All agents": "全部 Agent",
-  "By agent": "按 Agent",
+  "Agent type": "智能体类型",
+  "All agents": "全部智能体",
+  "By agent": "按智能体",
   "By project": "按项目",
-  "Conversations by agent": "按 Agent 分组",
+  "Conversations by agent": "按智能体分组",
   "Could not reach the service": "无法连接到服务",
   "Date created": "创建时间",
   "Import {} session": "导入 {} 个会话",

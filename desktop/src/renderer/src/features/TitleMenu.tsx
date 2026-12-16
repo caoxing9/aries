@@ -8,7 +8,6 @@
 import {
   AppWindow,
   Archive,
-  Bot,
   ChevronDown,
   Copy,
   Folder,
@@ -31,16 +30,14 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { t, tf, useZh } from '@/i18n'
+import { t, useZh } from '@/i18n'
 import type { Agent, Workspace } from '@aries/core/model'
 import { revealLabel } from '@/lib/reveal'
 import { tildify } from '@/lib/utils'
 import { openInNewWindow } from '@/lib/window'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
-import { type Subagent, sortSubagents } from '@aries/core/conversation'
-import { fork, openSubagent, useConversation } from './conversation/store'
+import { fork } from './conversation/store'
 import { openSideChatDialog } from './orchestration'
-import { StatusDot } from './StatusDot'
 import { useHosts } from './hosts/store'
 
 /** The computer it works on: the host's name, as the hosts list has it, or the service's. */
@@ -270,8 +267,6 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
                 letter="F"
                 onSelect={() => void fork(agent)}
               />
-              {/* Every sub-agent, done ones too, each opening its conversation (the ones at work are also the line at the conversation's end). */}
-              <Subagents agent={agent} />
               <DropdownMenuSeparator />
               <Lettered
                 icon={<AppWindow />}
@@ -285,39 +280,5 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-  )
-}
-
-/** The changes made in the workspace, at the header's right: pressed, the Changes page. */
-const NO_SUBS: Subagent[] = []
-
-function Subagents({ agent }: { agent: Agent }) {
-  const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
-  if (!subs.length) return null
-  return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <Bot />
-        {tf('Sub-agents · {}', subs.length)}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="max-h-[360px] w-80 overflow-y-auto">
-        {sortSubagents(subs).map((s) => (
-          <DropdownMenuItem key={s.id} onSelect={() => openSubagent(agent.id, s.id)}>
-            <StatusDot
-              status={
-                s.status === 'running'
-                  ? 'running'
-                  : s.status === 'failed'
-                    ? 'failed'
-                    : s.status === 'completed'
-                      ? 'done'
-                      : ''
-              }
-            />
-            <span className="min-w-0 flex-1 truncate">{s.title}</span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
   )
 }

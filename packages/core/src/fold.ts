@@ -575,8 +575,8 @@ function turn(
     const before = rows.length
     quietRange(items, body, end, running, choice, hiddenTodo, rows)
     const added = rows.slice(before)
-    const groups = added.filter((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')
-    if (groups.length === 0 && thoughts.length > 0) {
+    const hasDisclosure = added.some((r) => r.kind === 'group' || r.kind === 'thought')
+    if (!hasDisclosure && thoughts.length > 0) {
       // Thinking alone in quiet mode: pure process disclosure row ("Thinking…" -> "Thought >"), never carrying a clock.
       const id = stableTurnKey('th', items, start)
       const open = choice[id] ?? false
@@ -641,6 +641,8 @@ function turn(
 }
 
 const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'
+const isSubAgentTool = (i: Item | undefined) =>
+  i?.kind === 'tool' && (i.detailType === 'sub_agent' || i.detailType === 'workflow')
 
 type CardKind = 'changes' | 'made' | 'artifacts'
 const turnCards = new WeakMap<Item, { run: Item[]; callId?: string; kinds: CardKind[] }>()
@@ -679,7 +681,7 @@ function quietRange(
   rows: Row[],
 ): void {
   let i = from
-  const quietRun = (idx: number) => work(items[idx]) || hiddenTodo(idx)
+  const quietRun = (idx: number) => (work(items[idx]) && !isSubAgentTool(items[idx])) || hiddenTodo(idx)
   while (i < to) {
     if (!quietRun(i)) {
       rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i, hiddenTodo) })
@@ -698,6 +700,16 @@ function quietRange(
       if (open)
         for (let index = i; index < end; index++) {
           if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        }
+    } else if (run.some((x) => x.kind === 'reasoning') && end < to && isSubAgentTool(items[end])) {
+      // Standalone reasoning immediately preceding a surfaced sub-agent / workflow row stays discoverable.
+      const id = `th:#${i}`
+      const open = choice[id] ?? false
+      const live = running && end === items.length
+      rows.push({ kind: 'thought', start: i, end, id, open, ...(live ? { live } : {}) })
+      if (open)
+        for (let index = i; index < end; index++) {
+          if (items[index].kind === 'reasoning') rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
         }
     }
     i = end

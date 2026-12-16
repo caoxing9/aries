@@ -30,6 +30,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
+import { nativeOrigin, workerOrigin } from '@aries/core/subagents'
 import {
   describe,
   formatTurnMeta,
@@ -99,7 +100,7 @@ import { PictureViewer } from '@/components/PictureViewer'
 import { session, useApp, useAppActive } from '@/lib/app'
 import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { rewind } from './store'
+import { rewind, useChat } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -259,6 +260,13 @@ function OrchestrationDeliveryRow({
     const matched = resolveWorker(entry)
     const providerId = matched?.provider || entry.provider
     const fam = providerId ? providerFamily(providerId, providers) : ''
+    const origin = workerOrigin(
+      {
+        provider: providerId || '',
+        lineage: matched?.lineage,
+      },
+      parentAgent.provider,
+    )
     const badge = deliveryStatusStyle(entry.status)
     const diff = matched?.lineage?.diffStat
     const artifacts = matched?.lineage?.artifacts ?? []
@@ -286,9 +294,15 @@ function OrchestrationDeliveryRow({
             ) : (
               <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
             )}
-            <Text className="min-w-0 flex-1 text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+            <Text className="shrink text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
               {entry.label || t('Worker results delivered')}
             </Text>
+            {origin.badge && (
+              <View className="rounded border border-border px-1.5 py-0.5">
+                <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
+              </View>
+            )}
+            <View className="flex-1" />
             {badge && (
               <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
                 <Text className={`text-[10.5px] font-semibold ${badge.text}`}>{badge.label}</Text>
@@ -1072,8 +1086,67 @@ export function ToolRow({
   grouped: boolean
   subId?: string
 }) {
+  const subs = useChat((s) => (tool.detailType === 'sub_agent' && !subId ? s.subagents[agentId] : undefined))
   const [added, removed] = linesOf(tool)
   const target = tool.summary.trim() ? targetShown(tool.detailType, tool.summary) : ''
+
+  if (tool.detailType === 'sub_agent' && !subId && subs?.length) {
+    const prefix = `${tool.callId}:`
+    const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
+    if (matches.length > 0) {
+      return (
+        <View className={`my-1 gap-1 ${grouped ? 'pl-6' : ''}`}>
+          {matches.map((sub) => {
+            const running = sub.status === 'running'
+            const failed = sub.status === 'failed' || tool.status === 'failed'
+            const canceled = sub.status === 'canceled'
+            const origin = nativeOrigin(sub)
+            return (
+              <Pressable
+                key={sub.id}
+                onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: sub.id } })}
+                className="gap-1 rounded-xl border border-border bg-card px-3 py-2 active:bg-accent"
+              >
+                <View className="flex-row items-center gap-2">
+                  <Icon
+                    sf={origin.nativeKind === 'swarm' ? 'person.2' : 'cpu'}
+                    md={origin.nativeKind === 'swarm' ? 'groups' : 'smart-toy'}
+                    size={14}
+                    color="muted-foreground"
+                  />
+                  <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+                    {sub.title}
+                  </Text>
+                  {origin.badge && (
+                    <View className="rounded border border-border px-1.5 py-0.5">
+                      <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
+                    </View>
+                  )}
+                  <View className="flex-1" />
+                  {running ? (
+                    <WorkingMark size={12} />
+                  ) : failed ? (
+                    <Icon sf="exclamationmark.circle.fill" md="error" size={13} color="destructive" />
+                  ) : canceled ? (
+                    <Icon sf="minus.circle" md="cancel" size={13} color="muted-foreground" />
+                  ) : (
+                    <Icon sf="checkmark.circle" md="check-circle-outline" size={13} color="success" />
+                  )}
+                  <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />
+                </View>
+                {failed && !!tool.error && (
+                  <Text className="text-[11px] text-destructive" numberOfLines={2}>
+                    {tool.error}
+                  </Text>
+                )}
+              </Pressable>
+            )
+          })}
+        </View>
+      )
+    }
+  }
+
   return (
     <Pressable
       onPress={() =>

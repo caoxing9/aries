@@ -1,15 +1,19 @@
-// Compact top collaboration status pill docked under the conversation navbar
-// whenever a thread has supervised workers, Shared Notes, paused collaboration,
-// or queued inbox results. Zero visual overhead on plain single-agent chats.
-// Tapping opens the half-sheet Collaboration Overview (`/collab`).
+// Compact top sub-agent status pill docked under the conversation navbar
+// whenever a thread has supervised workers, provider-native sub-agents (including
+// Swarm), Shared Notes, paused collaboration, or queued inbox results. Zero
+// visual overhead on plain single-agent chats. Tapping opens the unified
+// half-sheet overview (`/collab`).
 
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
+import { type Subagent } from '@aries/core/conversation'
 import { type Agent, isRunning } from '@aries/core/model'
+import { childTitle, nativeSubagentSubtitle, summarizeUnifiedChildren } from '@aries/core/subagents'
 import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { WorkingMark } from '@/components/WorkingMark'
+import { useChat } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
@@ -17,6 +21,7 @@ import { ProviderStack } from './ProviderStack'
 import { cachedSupervisedWorkers, resumeCollaboration, summarizeSquadFromWorkers } from './store'
 
 const MAX_LIVE_WATCH = 4
+const NO_SUBS: Subagent[] = []
 
 /**
  * The running summary's words: the only part of the pill that reads the featured worker's
@@ -57,16 +62,16 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
   onHeight?: (height: number) => void
 }) {
   useZh()
-  // Reference-stable per parent (cached index by `agents` identity): timeline commits and
-  // unrelated agents' updates neither rescan the agents nor re-render the bar.
   const workers = useApp((s) => cachedSupervisedWorkers(s.agents, agent.id))
+  const subs = useChat((s) => s.subagents[agent.id] ?? NO_SUBS)
   const boardId = agent.lineage?.rootAgentId || agent.id
   const boardCount = useApp((s) => s.boards[boardId]?.items.length ?? 0)
   const providers = useApp((s) => s.providers)
 
   const squad = useMemo(() => summarizeSquadFromWorkers(agent, workers), [agent, workers])
+  const unified = useMemo(() => summarizeUnifiedChildren(agent.id, agent, workers, subs), [agent, workers, subs])
 
-  const visible = squad.workers.length > 0 || boardCount > 0 || squad.paused || squad.queuedCount > 0
+  const visible = unified.totalCount > 0 || boardCount > 0 || squad.paused || squad.queuedCount > 0
 
   useEffect(() => {
     if (!visible) onHeight?.(0)
@@ -90,17 +95,18 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
     }
   }, [runningIdsKey])
 
-  const featured = squad.featuredWorker
+  const featured = unified.featured
+  const featuredWorker = featured?.kind === 'worker' ? featured.worker : undefined
+  const featuredSub = featured?.kind === 'native' ? featured.subagent : undefined
 
   if (!visible) return null
 
-  const featuredProviderLabel = featured
-    ? (providers.find((p) => p.id === featured.provider)?.label ?? featured.provider)
+  const featuredProviderLabel = featuredWorker
+    ? (providers.find((p) => p.id === featuredWorker.provider)?.label ?? featuredWorker.provider)
     : ''
-  const featuredTitle = featured ? featured.lineage?.label || featured.title : ''
+  const featuredTitle = featured ? childTitle(featured) : ''
 
   let primaryText: string
-  // Running: the words end with the featured worker's live step, read by `LivePrimaryText` alone.
   let liveLead: string | null = null
   let secondaryText = ''
   let tone: 'default' | 'warning' | 'destructive' = 'default'
@@ -110,19 +116,33 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
     primaryText = squad.breakerTripped
       ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
       : t('Worker collaboration paused after stop')
-  } else if (squad.waitingCount > 0) {
+  } else if (unified.waitingCount > 0) {
     tone = 'warning'
     primaryText = featuredTitle || t('Waiting approval')
-    secondaryText = squad.waitingCount === 1 ? t('Waiting approval') : tf('{} needs you', squad.waitingCount)
-  } else if (squad.runningCount > 0) {
-    liveLead = squad.runningCount === 1 ? featuredProviderLabel || featuredTitle : tf('{} running', squad.runningCount)
-    primaryText = liveLead
-  } else if (squad.failedCount > 0) {
+    secondaryText = unified.waitingCount === 1 ? t('Waiting approval') : tf('{} needs you', unified.waitingCount)
+  } else if (unified.runningCount > 0) {
+    if (featuredWorker) {
+      liveLead =
+        unified.runningCount === 1 ? featuredProviderLabel || featuredTitle : tf('{} running', unified.runningCount)
+      primaryText = liveLead
+    } else if (featuredSub) {
+      const detail = nativeSubagentSubtitle(featuredSub)
+      primaryText =
+        unified.runningCount === 1
+          ? detail
+            ? `${featuredSub.title} · ${detail}`
+            : featuredSub.title
+          : tf('{} running', unified.runningCount)
+      if (unified.runningCount > 1 && featuredSub.title) secondaryText = featuredSub.title
+    } else {
+      primaryText = tf('{} running', unified.runningCount)
+    }
+  } else if (unified.failedCount > 0) {
     tone = 'destructive'
     primaryText = featuredTitle || t('Failed')
     secondaryText = t('Failed')
-  } else if (squad.workers.length > 0) {
-    primaryText = tf('Workers · {}', squad.workers.length)
+  } else if (unified.totalCount > 0) {
+    primaryText = tf('Sub-agents · {}', unified.totalCount)
     const parts: string[] = []
     if (squad.additions > 0 || squad.deletions > 0) parts.push(`+${squad.additions} −${squad.deletions}`)
     if (boardCount > 0) parts.push(`${t('Shared notes')} · ${boardCount}`)
@@ -154,15 +174,15 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
       >
         {squad.paused ? (
           <Icon sf="exclamationmark.triangle.fill" md="warning" size={14} color="destructive" />
-        ) : squad.workers.length > 0 ? (
-          <ProviderStack providerIds={squad.participantProviders} size={15} ringClass="border-card" />
+        ) : unified.participantProviders.length > 0 ? (
+          <ProviderStack providerIds={unified.participantProviders} size={15} ringClass="border-card" />
         ) : (
           <Icon sf="doc.text" md="description" size={14} color="primary" />
         )}
 
         <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-          {liveLead !== null && featured ? (
-            <LivePrimaryText worker={featured} lead={liveLead} />
+          {liveLead !== null && featuredWorker ? (
+            <LivePrimaryText worker={featuredWorker} lead={liveLead} />
           ) : (
             <Text
               className={`shrink text-[13px] font-medium ${
@@ -202,15 +222,15 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
             <Icon sf="play.fill" md="play-arrow" size={10} color="primary-foreground" />
             <Text className="text-[11px] font-semibold text-primary-foreground">{t('Resume')}</Text>
           </Pressable>
-        ) : squad.waitingCount > 0 ? (
+        ) : unified.waitingCount > 0 ? (
           <View className="rounded-full bg-warning px-1.5 py-0.5">
             <Text className="text-[10.5px] font-bold text-primary-foreground" style={{ fontVariant: ['tabular-nums'] }}>
-              {squad.waitingCount}
+              {unified.waitingCount}
             </Text>
           </View>
-        ) : squad.runningCount > 0 ? (
+        ) : unified.runningCount > 0 ? (
           <View className="flex-row items-center gap-1.5">
-            {!!featured && <FeaturedElapsed worker={featured} />}
+            {!!featuredWorker && <FeaturedElapsed worker={featuredWorker} />}
             <WorkingMark size={12} />
           </View>
         ) : null}

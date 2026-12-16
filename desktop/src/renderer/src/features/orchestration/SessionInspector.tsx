@@ -14,7 +14,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  CircleDashed,
   Clock,
   Columns2,
   Copy,
@@ -22,7 +21,6 @@ import {
   CornerUpLeft,
   FileDiff,
   Folder,
-  FolderOutput,
   GitBranch,
   GitPullRequest,
   Globe,
@@ -30,7 +28,6 @@ import {
   Layers,
   MessageSquareDashed,
   Play,
-  ShieldCheck,
   Square,
   Terminal,
   Trash2,
@@ -60,6 +57,8 @@ import {
   workerUrgencyRank,
   type Workspace,
 } from '@aries/core/model'
+import { nativeOrigin, nativeSubagentSubtitle, workerOrigin } from '@aries/core/subagents'
+import { ChildOriginBadge, ChildOriginMark } from './ChildOrigin'
 import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { conversationTitle } from '@aries/core/sidebar'
 import { openFolderLabel } from '@/lib/reveal'
@@ -67,7 +66,7 @@ import { cn } from '@/lib/utils'
 import { client, failed, notify, openAgent, stopAgent, useApp } from '@/store/app'
 import { showExplorerTab } from '@/store/layout'
 import { type PreferredEditor, updateSettings, useSettings } from '@/store/settings'
-import { openSubagent, useConversation } from '../conversation/store'
+import { stopBackground, useConversation } from '../conversation/store'
 import { useHosts } from '../hosts/store'
 import { Mark } from '../composer/marks'
 import { openPullRequestInApp } from '../github/store'
@@ -87,6 +86,7 @@ import {
   dismissProblem,
   openBoardItemPreview,
   openSideChatDialog,
+  openSubagentView,
   openWorkerDiffDialog,
   openWorkersCompare,
   openWorkerView,
@@ -194,7 +194,6 @@ function InspectorWorkerRow({
   const artifacts = lineage?.artifacts ?? []
   const isWt = lineage?.isolation === 'worktree'
   const isIsoDir = lineage?.isolation === 'isolated-dir'
-  const isRo = lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
   const actionable = isWorkerActionableForApply(w, parent)
   const canApply = isWt && actionable
   const canCopyArtifacts = isIsoDir && actionable
@@ -277,13 +276,16 @@ function InspectorWorkerRow({
           <Mark provider={w.provider} size={13} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span
-            className={cn(
-              'truncate text-[13px] leading-5 font-medium',
-              activeRun ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
-            )}
-          >
-            {lineage?.label || conversationTitle(w)}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn(
+                'truncate text-[13px] leading-5 font-medium',
+                activeRun ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
+              )}
+            >
+              {lineage?.label || conversationTitle(w)}
+            </span>
+            <ChildOriginBadge badge={workerOrigin(w, parent?.provider).badge} />
           </span>
           {activity && (
             <span
@@ -302,10 +304,6 @@ function InspectorWorkerRow({
         </span>
         {!canApply && (
           <span className="flex h-5 shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
-            {activeRun && <Spark size={11} />}
-            {!activeRun && isWt && <GitBranch className="size-3 opacity-65" />}
-            {!activeRun && isIsoDir && <FolderOutput className="size-3 opacity-65" />}
-            {!activeRun && isRo && <ShieldCheck className="size-3 text-muted-foreground/75" />}
             <span
               className={cn(
                 'tabular-nums',
@@ -367,6 +365,105 @@ function InspectorWorkerRow({
           className="-mt-0.5 h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
         >
           {t('Copy')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** One provider-native sub-agent (or Swarm worker) row styled identically to `InspectorWorkerRow`. */
+function InspectorNativeSubagentRow({
+  parentId,
+  parentProvider: _parentProvider,
+  sub,
+  onOpen,
+}: {
+  parentId: string
+  parentProvider: string
+  sub: Subagent
+  onOpen?: () => void
+}) {
+  const running = sub.status === 'running'
+  const failedRun = sub.status === 'failed'
+  const stoppedRun = sub.status === 'canceled'
+  const isSettledCalm = !running && !failedRun
+  const detail = nativeSubagentSubtitle(sub)
+  const origin = nativeOrigin(sub)
+  const subtitle = detail || (sub.swarmTitle ?? '')
+  const statusWord = running ? t('Working') : failedRun ? t('Failed') : stoppedRun ? t('Stopped') : t('Completed')
+
+  return (
+    <div className="group flex items-start gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
+      <button
+        type="button"
+        onClick={() => {
+          openSubagentView(parentId, sub.id)
+          onOpen?.()
+        }}
+        className="flex min-w-0 flex-1 items-start gap-2 text-left"
+      >
+        <span className="relative mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+          {running ? (
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden>
+              <path
+                d="M 4 2 V 9 Q 4 12 7 12 H 14"
+                stroke="color-mix(in srgb, var(--primary) 32%, transparent)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 4 2 V 9 Q 4 12 7 12 H 14"
+                stroke="var(--primary)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                className="tree-flow-stroke"
+              />
+            </svg>
+          ) : (
+            <>
+              <CornerDownRight
+                className={cn('size-3.5', failedRun && 'text-(--danger)', isSettledCalm && 'opacity-55')}
+              />
+              {failedRun && (
+                <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-(--danger) ring-[1.5px] ring-popover" />
+              )}
+            </>
+          )}
+        </span>
+        <ChildOriginMark origin={origin} size={13} className={cn('mt-[3.5px]', isSettledCalm && 'opacity-75')} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn(
+                'truncate text-[13px] leading-5 font-medium',
+                running ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
+              )}
+            >
+              {sub.title}
+            </span>
+            <ChildOriginBadge badge={origin.badge} />
+          </span>
+          {subtitle && (
+            <span className="truncate text-[11px] text-muted-foreground" title={subtitle}>
+              {subtitle}
+            </span>
+          )}
+        </span>
+        <span className="flex h-5 shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+          <span className={cn('tabular-nums', running && 'font-medium text-primary', failedRun && 'text-(--danger)')}>
+            {statusWord}
+          </span>
+        </span>
+      </button>
+      {running && sub.stopToken && (
+        <button
+          type="button"
+          title={t('Stop sub-agent')}
+          aria-label={t('Stop sub-agent')}
+          onClick={() => stopBackground(parentId, sub.id, sub.stopToken!)}
+          className="-mt-0.5 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
+        >
+          <Square className="size-3 fill-current" />
         </button>
       )}
     </div>
@@ -732,11 +829,15 @@ function SessionInspectorBody({
         </div>
       )}
 
-      {/* 3. Session Relationships (shown only once multi-model collaboration or sub-agents exist) */}
+      {/* 3. Unified Sub-agents & Session Relationships */}
       {showRelationships && agent && (
         <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11.5px] font-medium text-muted-foreground">{t('Session relationships')}</span>
+            <span className="text-[11.5px] font-medium text-muted-foreground">
+              {workers.length + subs.length > 0
+                ? tf('Sub-agents · {}', workers.length + subs.length)
+                : t('Session relationships')}
+            </span>
             <div className="flex items-center gap-1">
               {workers.length >= 2 && (
                 <button
@@ -891,8 +992,8 @@ function SessionInspectorBody({
             </div>
           )}
 
-          {/* Supervised orchestration child workers: phased + capped at 6 with one-click cleanup */}
-          {workers.length > 0 && (
+          {/* Unified child agents list (supervised workers + provider-native sub-agents / Swarm): capped at 6 */}
+          {(workers.length > 0 || subs.length > 0) && (
             <div className="-mx-1.5 flex flex-col gap-1" data-testid="inspector-workers">
               {cleanableCount > 0 && (
                 <div className="flex items-center justify-between px-1.5 pb-0.5">
@@ -916,8 +1017,11 @@ function SessionInspectorBody({
               )}
               {(() => {
                 const INITIAL_CAP = 6
+                const prioritySubs = subs.filter((s) => s.status === 'running' || s.status === 'failed')
+                const calmSubs = subs.filter((s) => s.status !== 'running' && s.status !== 'failed')
                 // Priority items (waiting / running / failed / interrupted / actionable) are NEVER hidden behind "Show N more".
-                const totalPriority = workers.filter((w) => workerUrgencyRank(w, agent) < 5).length
+                const totalPriority =
+                  workers.filter((w) => workerUrgencyRank(w, agent) < 5).length + prioritySubs.length
                 let calmBudget = showAllWorkers ? Number.POSITIVE_INFINITY : Math.max(0, INITIAL_CAP - totalPriority)
                 let hiddenCount = 0
                 const blocks = workerPhases.map((phase) => {
@@ -988,10 +1092,38 @@ function SessionInspectorBody({
                     </div>
                   )
                 })
+                const shownCalmSubs: Subagent[] = []
+                for (const sub of calmSubs) {
+                  if (calmBudget > 0) {
+                    shownCalmSubs.push(sub)
+                    calmBudget--
+                  } else {
+                    hiddenCount++
+                  }
+                }
+                const totalChildren = workers.length + subs.length
                 return (
                   <>
+                    {prioritySubs.map((sub) => (
+                      <InspectorNativeSubagentRow
+                        key={`sub:${sub.id}`}
+                        parentId={agent.id}
+                        parentProvider={agent.provider}
+                        sub={sub}
+                        onOpen={onOverlayNavigate}
+                      />
+                    ))}
                     {blocks}
-                    {(hiddenCount > 0 || (showAllWorkers && workers.length > INITIAL_CAP)) && (
+                    {shownCalmSubs.map((sub) => (
+                      <InspectorNativeSubagentRow
+                        key={`sub:${sub.id}`}
+                        parentId={agent.id}
+                        parentProvider={agent.provider}
+                        sub={sub}
+                        onOpen={onOverlayNavigate}
+                      />
+                    ))}
+                    {(hiddenCount > 0 || (showAllWorkers && totalChildren > INITIAL_CAP)) && (
                       <button
                         type="button"
                         onClick={() => setShowAllWorkers((v) => !v)}
@@ -1011,56 +1143,6 @@ function SessionInspectorBody({
               className="flex items-center justify-between px-0.5 pt-0.5 text-[11px] text-muted-foreground tabular-nums"
             >
               <span className="truncate">{orchStatsSummary}</span>
-            </div>
-          )}
-
-          {/* Provider-native sub-agents / Swarm workers */}
-          {subs.length > 0 && (
-            <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-subagents">
-              {workers.length > 0 && (
-                <span className="px-1.5 pt-1 text-[10.5px] font-medium text-muted-foreground">{t('Sub-agents')}</span>
-              )}
-              {subs.map((sub) => {
-                const subRun = sub.status === 'running'
-                const subFail = sub.status === 'failed'
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => {
-                      openSubagent(agent.id, sub.id)
-                      onOverlayNavigate?.()
-                    }}
-                    className="flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
-                  >
-                    <CircleDashed
-                      className={cn(
-                        'size-3.5 shrink-0',
-                        subRun ? 'text-primary' : subFail ? 'text-(--danger)' : 'text-muted-foreground',
-                      )}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span
-                        className={cn(
-                          'truncate text-[12.5px] font-medium',
-                          subRun ? 'light-sweep-text' : 'text-foreground',
-                        )}
-                      >
-                        {sub.title}
-                      </span>
-                      {sub.subtitle && (
-                        <span className="truncate text-[11px] text-muted-foreground">{sub.subtitle}</span>
-                      )}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-                      {subRun && <Spark size={10} />}
-                      <span className={cn(subRun && 'font-medium text-primary', subFail && 'text-(--danger)')}>
-                        {subRun ? t('Working') : subFail ? t('Failed') : t('Completed')}
-                      </span>
-                    </span>
-                  </button>
-                )
-              })}
             </div>
           )}
 

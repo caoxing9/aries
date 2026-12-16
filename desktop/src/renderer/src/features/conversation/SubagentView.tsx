@@ -1,28 +1,57 @@
-import { ArrowLeft, Bot, RefreshCw, X } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { ArrowLeft, Bot, RefreshCw, Square } from 'lucide-react'
+import { type ReactNode, useEffect, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
-import { t } from '@/i18n'
-import type { Timeline as TimelineState } from '@/store/app'
+import { t, useZh } from '@/i18n'
+import { formatModelDisplay } from '@aries/core/mentions'
+import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
+import { cn } from '@/lib/utils'
+import { type Timeline as TimelineState, useApp } from '@/store/app'
+import { Mark } from '../composer/marks'
+import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { closeWorkerView } from '../orchestration/store'
 import { StatusDot } from '../StatusDot'
 import { Timeline } from '../timeline/Timeline'
 import { TimelineActionsContext } from './MessageActions'
-import { closeSubagent, loadSubTimeline, stopBackground, useConversation } from './store'
+import { loadSubTimeline, stopBackground, useConversation } from './store'
 
 /** How often a running sub-agent's conversation is read again (the service does not stream it). */
 const POLL_MS = 2000
 
 const STATUS: Record<string, string> = {
-  running: 'Running',
-  completed: 'Done',
+  running: 'Working',
+  completed: 'Completed',
   failed: 'Failed',
   canceled: 'Stopped',
 }
 
-/** A sub-agent's conversation, read-only, in place of its parent's; Esc or Back returns. */
-export function SubagentView({ parentId, id }: { parentId: string; id: string }) {
+/**
+ * A provider-native sub-agent's (or Swarm worker's) read-only conversation view.
+ * Shown side-by-side inside the right-hand Explorer panel (`embedded`) on normal
+ * screens — matching `WorkerView` visually — and full-pane on narrow windows.
+ */
+export function SubagentView({
+  parentId,
+  id,
+  embedded = false,
+  siblingNav,
+}: {
+  parentId: string
+  id: string
+  /** True when mounted inside the right-hand Explorer panel beside the main conversation. */
+  embedded?: boolean
+  /** Compact inline sibling switcher rendered on the right of the header bar. */
+  siblingNav?: ReactNode
+}) {
+  useZh()
+  const parent = useApp((s) => s.agents[parentId])
+  const providers = useApp((s) => s.providers)
   const sub = useConversation((s) => s.subagents[parentId]?.find((x) => x.id === id))
   const state = useConversation((s) => s.subTimelines[id])
   const running = sub?.status === 'running'
+
+  useEffect(() => {
+    if (!useConversation.getState().subTimelines[id]) void loadSubTimeline(parentId, id)
+  }, [parentId, id])
 
   useEffect(() => {
     if (!running) return
@@ -31,12 +60,13 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
   }, [parentId, id, running])
 
   useEffect(() => {
+    if (embedded) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) closeSubagent()
+      if (e.key === 'Escape' && !e.defaultPrevented) closeWorkerView(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [embedded])
 
   const timeline: TimelineState | undefined = state && {
     items: state.items,
@@ -47,49 +77,124 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
   }
   const actions = useMemo(() => ({ agentId: id, readOnly: true }), [id])
 
+  const providerId = parent?.provider
+  const modelDisplay = providerId ? formatModelDisplay(providerId, parent?.model, providers) : ''
+  const detail = sub ? nativeSubagentSubtitle(sub) : ''
+  const origin = nativeOrigin(sub ?? { swarm: false })
+  const statusText = STATUS[sub?.status ?? ''] ? t(STATUS[sub?.status ?? '']) : (sub?.status ?? '')
+  const failedRun = sub?.status === 'failed'
+  const dotStatus = running ? 'running' : failedRun ? 'failed' : sub?.status === 'completed' ? 'done' : ''
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="subagent-view">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-6">
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={closeSubagent} title={t('Back')}>
-          <ArrowLeft />
-          {t('Back')}
-        </Button>
-        <div className="mx-1 h-4 w-px bg-border" />
-        <Bot className="size-[15px] shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate text-[14px]">{sub?.title ?? t('Subagent')}</span>
-        {sub?.subtitle && sub.subtitle !== sub.title && (
-          <span className="min-w-0 truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-            {sub.subtitle}
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="subagent-view" data-embedded={embedded || undefined}>
+      {/* Single sleek header bar: title + quiet model/subtitle on left, stepper + controls on right */}
+      <div className={cn('flex h-10 shrink-0 items-center gap-1.5 border-b bg-card/30', embedded ? 'px-3' : 'px-5')}>
+        {!embedded && (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-muted-foreground"
+              onClick={() => closeWorkerView(true)}
+              title={t('Back')}
+            >
+              <ArrowLeft className="size-3.5" />
+              {t('Back')}
+            </Button>
+            <div className="h-4 w-px bg-border" />
+          </>
+        )}
+        <ChildOriginMark origin={origin} size={15} />
+        <span className="min-w-0 truncate text-[13px] font-semibold text-foreground" title={sub?.title}>
+          {sub?.title ?? t('Sub-agent')}
+        </span>
+        <ChildOriginBadge badge={origin.badge} />
+        {!embedded && (modelDisplay || detail) && (
+          <span
+            className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline"
+            title={detail || modelDisplay}
+          >
+            · {detail || modelDisplay}
           </span>
         )}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-          <StatusDot
-            status={
-              running ? 'running' : sub?.status === 'failed' ? 'failed' : sub?.status === 'completed' ? 'done' : ''
-            }
-          />
-          {STATUS[sub?.status ?? ''] ? t(STATUS[sub?.status ?? '']) : (sub?.status ?? '')}
-        </span>
-        {running && sub?.stopToken && (
-          <Button size="sm" variant="outline" onClick={() => stopBackground(parentId, id, sub.stopToken ?? id)}>
-            <X />
-            {t('Stop')}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {!running && dotStatus && <StatusDot status={dotStatus} />}
+          {siblingNav}
+          {running && sub?.stopToken && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-[11.5px]"
+              onClick={() => stopBackground(parentId, id, sub.stopToken ?? id)}
+            >
+              <Square className="size-2.5" />
+              {t('Stop')}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-mr-1 size-6 text-muted-foreground hover:text-foreground"
+            title={t('Refresh')}
+            aria-label={t('Refresh')}
+            onClick={() => void loadSubTimeline(parentId, id)}
+          >
+            <RefreshCw className="size-3.5" />
           </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground"
-          title={t('Refresh')}
-          aria-label={t('Refresh')}
-          onClick={() => void loadSubTimeline(parentId, id)}
-        >
-          <RefreshCw className="size-3.5" />
-        </Button>
+        </span>
       </div>
+
       <TimelineActionsContext.Provider value={actions}>
-        <Timeline agentId={id} timeline={timeline} running={running} readOnly />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <Timeline agentId={id} timeline={timeline} running={running} readOnly />
+        </div>
       </TimelineActionsContext.Provider>
+
+      {/* Sleek 32px bottom status bar matching WorkerView */}
+      <div
+        className={cn(
+          'mx-auto w-full',
+          embedded ? 'px-3.5 pt-2 pb-3' : 'max-w-[var(--content-width,868px)] px-6 pt-2 pb-4',
+        )}
+      >
+        <div
+          data-testid="subagent-status-bar"
+          className="flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/30 px-2.5 text-[12px] text-muted-foreground"
+        >
+          {providerId ? (
+            <Mark provider={providerId} size={13} />
+          ) : (
+            <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+          {modelDisplay && (
+            <>
+              <span className="min-w-0 truncate font-medium text-foreground/85">{modelDisplay}</span>
+              <span className="shrink-0 opacity-45">·</span>
+            </>
+          )}
+          <span
+            className={cn(
+              'shrink-0',
+              running && 'font-medium text-primary',
+              failedRun && 'font-medium text-(--danger)',
+            )}
+          >
+            {statusText}
+          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <span className="text-[11px] text-(--fg-faint)">{t('Read-only view')}</span>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={() => closeWorkerView(true)}
+                className="rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-background hover:text-foreground"
+              >
+                {t('Back to main')}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

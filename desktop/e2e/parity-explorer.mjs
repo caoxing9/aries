@@ -110,10 +110,10 @@ async function run(lang) {
     const row = pane.locator('section[data-file="src/app.ts"] [data-anchor="new:19"]')
     await row.hover()
     await row.getByRole('button', { name: L('Comment on these lines', '评论这些行') }).click()
-    await pane.getByPlaceholder(L('Leave a comment for the agent', '给 Agent 留言')).waitFor()
+    await pane.getByPlaceholder(L('Leave a comment for the agent', '给智能体留言')).waitFor()
     await shot('06b-comment-draft')
-    await pane.getByPlaceholder(L('Leave a comment for the agent', '给 Agent 留言')).fill('Why three?')
-    await pane.getByPlaceholder(L('Leave a comment for the agent', '给 Agent 留言')).press('Enter')
+    await pane.getByPlaceholder(L('Leave a comment for the agent', '给智能体留言')).fill('Why three?')
+    await pane.getByPlaceholder(L('Leave a comment for the agent', '给智能体留言')).press('Enter')
     await pane.getByText('Why three?').waitFor()
     await page.getByPlaceholder(L('Send 1 line comment, with a note…', /1/)).waitFor()
 

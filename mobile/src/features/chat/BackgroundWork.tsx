@@ -1,8 +1,7 @@
-// What the agent has going outside its turn, as T3 Code has it on the
-// phone: one line at the conversation's end (a terminal or a dashed
-// circle, what runs, how long one has run, Stop), and, tapped, a sheet
-// with each piece (its command, Open sub-agent, Stop). Supervised Aries
-// orchestration workers surface in the top `CollabHeaderBar` instead.
+// Genuine background processes outside the turn (shell commands & schedules):
+// one line at the conversation's end, and tapped, a sheet with each process.
+// All child agents (supervised workers & provider-native sub-agents / Swarm)
+// surface together in the top `CollabHeaderBar` and `/collab` overview sheet.
 
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useState } from 'react'
@@ -20,12 +19,11 @@ const NO_WORK: BackgroundItem[] = []
 /** When the phone first saw each piece of background work: how long it has run, when the service does not say. */
 const firstSeen = new Map<string, number>()
 
-/** The agent's work outside its turn, worded in the app's language; `null` when there is none. */
+/** The agent's background processes (commands & schedules), worded in the app's language; `null` when none. */
 function useWork(agentId: string) {
   useZh()
-  const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
   const background = useChat((s) => s.background[agentId] ?? NO_WORK)
-  const work = useMemo(() => backgroundWork(background, subs), [background, subs])
+  const work = useMemo(() => backgroundWork(background, NO_SUBS), [background])
   const now = Date.now()
   for (const p of work?.pieces ?? []) if (!firstSeen.has(p.id)) firstSeen.set(p.id, now)
   return work
@@ -118,24 +116,16 @@ export function BackgroundWorkSheet({ agentId }: { agentId: string }) {
             </Text>
           )}
           {!!p.detail && <Text className="text-xs text-muted-foreground">{p.detail}</Text>}
-          <View className="flex-row gap-2">
-            {p.kind === 'subagent' && (
-              <Pressable
-                onPress={() => router.replace({ pathname: '/subagent', params: { parentId: agentId, id: p.id } })}
-                className="h-9 items-center justify-center rounded-full border border-border px-4 active:bg-accent"
-              >
-                <Text className="text-sm text-foreground">{t('Open sub-agent')}</Text>
-              </Pressable>
-            )}
-            {!!p.stopToken && (
+          {!!p.stopToken && (
+            <View className="flex-row gap-2">
               <Pressable
                 onPress={() => stopBackground(agentId, p.id, p.stopToken!)}
                 className="h-9 items-center justify-center rounded-full border border-border px-4 active:bg-accent"
               >
                 <Text className="text-sm text-destructive">{t('Stop')}</Text>
               </Pressable>
-            )}
-          </View>
+            </View>
+          )}
         </View>
       ))}
     </ScrollView>

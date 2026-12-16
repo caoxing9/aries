@@ -1,19 +1,29 @@
-// Half-sheet Collaboration Overview (`/collab?agentId=...`):
-// Display-first mobile counterpart to Desktop's SessionInspector. Shows live
-// worker activity & elapsed time, pause/circuit-breaker recovery, and read-only
-// Shared Notes with swipe-to-remove and inline Markdown reading (zero nested
-// modals on iOS).
+// Half-sheet Unified Sub-agents Overview (`/collab?agentId=...`):
+// Display-first mobile counterpart to Desktop's SessionInspector. Consolidates
+// supervised orchestration workers AND provider-native sub-agents / Swarm
+// workers into one list, plus pause/circuit-breaker recovery and Shared Notes.
 
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { type Subagent } from '@aries/core/conversation'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, type BoardItem, isRunning, providerFamily } from '@aries/core/model'
+import {
+  childKey,
+  isChildRunning,
+  isChildWaiting,
+  nativeOrigin,
+  nativeSubagentSubtitle,
+  summarizeUnifiedChildren,
+  workerOrigin,
+} from '@aries/core/subagents'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { rowLongPress, SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
+import { stopBackground, useChat } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
@@ -27,15 +37,22 @@ import {
   summarizeConversationSquad,
 } from './store'
 
+const NO_SUBS: Subagent[] = []
+
 export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   useZh()
   const insets = useSafeAreaInsets()
   const agent = useApp((s) => s.agents[agentId])
   const agents = useApp((s) => s.agents)
   const boards = useApp((s) => s.boards)
+  const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
   const [readingItemId, setReadingItemId] = useState<string | null>(null)
 
   const squad = useMemo(() => (agent ? summarizeConversationSquad(agent, agents) : null), [agent, agents])
+  const unified = useMemo(
+    () => (agent && squad ? summarizeUnifiedChildren(agent.id, agent, squad.workers, subs) : null),
+    [agent, squad, subs],
+  )
   const boardId = agent ? agent.lineage?.rootAgentId || agent.id : agentId
   const boardItems = useMemo(() => [...(boards[boardId]?.items ?? [])].reverse(), [boards, boardId])
   const readingItem = useMemo(
@@ -43,8 +60,6 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
     [boardItems, readingItemId],
   )
 
-  // Quietly peek timelines for workers shown in the sheet and release on unmount
-  // without marking unread workers as read or accumulating offscreen subscriptions.
   const workerIdsKey = squad
     ? squad.workers
         .slice(0, 6)
@@ -61,15 +76,14 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
     }
   }, [workerIdsKey])
 
-  if (!agent || !squad) {
+  if (!agent || !squad || !unified) {
     return (
       <View className="flex-1 items-center justify-center bg-grouped px-6">
-        <Text className="text-sm text-muted-foreground">{t('No active workers or shared notes')}</Text>
+        <Text className="text-sm text-muted-foreground">{t('No active sub-agents or shared notes')}</Text>
       </View>
     )
   }
 
-  // Inline Shared Note reader avoids iOS UIKit modal-over-formSheet conflicts.
   if (readingItem) {
     return (
       <BoardNoteReader
@@ -82,7 +96,9 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   }
 
   const statsLabel = formatOrchStats(agent.orchStats)
-  const empty = squad.workers.length === 0 && boardItems.length === 0 && !squad.paused && squad.queuedCount === 0
+  const activeChildren = unified.all.filter((c) => isChildRunning(c) || isChildWaiting(c))
+  const settledChildren = unified.all.filter((c) => !isChildRunning(c) && !isChildWaiting(c))
+  const empty = unified.totalCount === 0 && boardItems.length === 0 && !squad.paused && squad.queuedCount === 0
 
   return (
     <ScrollView
@@ -97,9 +113,13 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
           <Text className="text-lg font-bold text-foreground" numberOfLines={1}>
             {t('Collaboration overview')}
           </Text>
-          {(!!statsLabel || squad.queuedCount > 0) && (
+          {(!!statsLabel || unified.totalCount > 0 || squad.queuedCount > 0) && (
             <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
-              {[statsLabel, squad.queuedCount > 0 ? tf('{} queued', squad.queuedCount) : '']
+              {[
+                statsLabel || (unified.totalCount > 0 ? tf('Sub-agents · {}', unified.totalCount) : ''),
+                unified.runningCount > 0 && !statsLabel ? tf('{} running', unified.runningCount) : '',
+                squad.queuedCount > 0 ? tf('{} queued', squad.queuedCount) : '',
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
@@ -169,30 +189,76 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
       {empty && (
         <View className="items-center justify-center gap-2 py-12">
           <Icon sf="checkmark.circle" md="check-circle-outline" size={32} color="muted-foreground" />
-          <Text className="text-sm text-muted-foreground">{t('No active workers or shared notes')}</Text>
+          <Text className="text-sm text-muted-foreground">{t('No active sub-agents or shared notes')}</Text>
         </View>
       )}
 
-      {/* Workers */}
-      {squad.workers.length > 0 && (
+      {/* Active child agents (workers + native sub-agents / Swarm) */}
+      {activeChildren.length > 0 && (
         <View className="gap-2">
           <View className="flex-row items-center gap-2 px-1">
             <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {tf('Workers · {}', squad.workers.length)}
+              {t('In progress')} · {activeChildren.length}
             </Text>
-            {squad.runningCount > 0 && (
-              <Text className="text-xs font-medium text-primary">{tf('{} running', squad.runningCount)}</Text>
-            )}
           </View>
           <View className="overflow-hidden rounded-2xl bg-card">
-            {squad.workers.map((w, idx) => (
-              <WorkerOverviewRow
-                key={w.id}
-                worker={w}
-                bordered={idx > 0}
-                onOpen={() => router.replace({ pathname: '/worker', params: { parentId: agent.id, workerId: w.id } })}
-              />
-            ))}
+            {activeChildren.map((child, idx) =>
+              child.kind === 'worker' ? (
+                <WorkerOverviewRow
+                  key={childKey(child)}
+                  worker={child.worker}
+                  parentProvider={agent.provider}
+                  bordered={idx > 0}
+                  onOpen={() =>
+                    router.replace({ pathname: '/worker', params: { parentId: agent.id, workerId: child.id } })
+                  }
+                />
+              ) : (
+                <NativeSubagentOverviewRow
+                  key={childKey(child)}
+                  sub={child.subagent}
+                  parent={agent}
+                  bordered={idx > 0}
+                  onOpen={() => router.replace({ pathname: '/subagent', params: { parentId: agent.id, id: child.id } })}
+                />
+              ),
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* Settled child agents (workers + native sub-agents / Swarm) */}
+      {settledChildren.length > 0 && (
+        <View className="gap-2">
+          <View className="flex-row items-center gap-2 px-1">
+            <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {activeChildren.length > 0
+                ? `${t('Completed')} · ${settledChildren.length}`
+                : tf('Sub-agents · {}', settledChildren.length)}
+            </Text>
+          </View>
+          <View className="overflow-hidden rounded-2xl bg-card">
+            {settledChildren.map((child, idx) =>
+              child.kind === 'worker' ? (
+                <WorkerOverviewRow
+                  key={childKey(child)}
+                  worker={child.worker}
+                  parentProvider={agent.provider}
+                  bordered={idx > 0}
+                  onOpen={() =>
+                    router.replace({ pathname: '/worker', params: { parentId: agent.id, workerId: child.id } })
+                  }
+                />
+              ) : (
+                <NativeSubagentOverviewRow
+                  key={childKey(child)}
+                  sub={child.subagent}
+                  parent={agent}
+                  bordered={idx > 0}
+                  onOpen={() => router.replace({ pathname: '/subagent', params: { parentId: agent.id, id: child.id } })}
+                />
+              ),
+            )}
           </View>
         </View>
       )}
@@ -233,12 +299,107 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   )
 }
 
-function WorkerOverviewRow({ worker, bordered, onOpen }: { worker: Agent; bordered: boolean; onOpen: () => void }) {
+function NativeSubagentOverviewRow({
+  sub,
+  parent,
+  bordered,
+  onOpen,
+}: {
+  sub: Subagent
+  parent: Agent
+  bordered: boolean
+  onOpen: () => void
+}) {
+  const providers = useApp((s) => s.providers)
+  const modelLabel = formatModelDisplay(parent.provider, parent.model, providers)
+  const running = sub.status === 'running'
+  const failed = sub.status === 'failed'
+  const canceled = sub.status === 'canceled'
+  const detail = nativeSubagentSubtitle(sub)
+  const origin = nativeOrigin(sub)
+  const metaParts = [modelLabel, canceled ? t('Stopped') : t('Read-only')].filter(Boolean)
+
+  return (
+    <Pressable
+      onPress={onOpen}
+      className={`flex-row items-center gap-3 px-3.5 py-3 active:bg-accent ${bordered ? 'border-t border-border' : ''}`}
+    >
+      <Icon
+        sf={origin.nativeKind === 'swarm' ? 'person.2' : 'cpu'}
+        md={origin.nativeKind === 'swarm' ? 'groups' : 'smart-toy'}
+        size={17}
+        color="muted-foreground"
+      />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <Text className="shrink text-[14px] font-medium text-foreground" numberOfLines={1}>
+            {sub.title}
+          </Text>
+          {origin.badge && (
+            <View className="rounded border border-border px-1.5 py-0.5">
+              <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
+            </View>
+          )}
+        </View>
+        {!!detail && (
+          <Text
+            className={`text-xs ${failed ? 'text-destructive' : running ? 'text-primary' : 'text-muted-foreground'}`}
+            numberOfLines={1}
+          >
+            {detail}
+          </Text>
+        )}
+        {metaParts.length > 0 && (
+          <Text className="text-[11px] text-faint" numberOfLines={1}>
+            {metaParts.join(' · ')}
+          </Text>
+        )}
+      </View>
+
+      {running && !!sub.stopToken && (
+        <Pressable
+          hitSlop={8}
+          accessibilityLabel={t('Stop sub-agent')}
+          onPress={(e) => {
+            e.stopPropagation?.()
+            stopBackground(parent.id, sub.id, sub.stopToken!)
+          }}
+          className="rounded-full border border-border px-2.5 py-1 active:bg-accent"
+        >
+          <Text className="text-[11px] font-medium text-destructive">{t('Stop')}</Text>
+        </Pressable>
+      )}
+      {running ? (
+        <WorkingMark size={14} />
+      ) : failed ? (
+        <Icon sf="exclamationmark.circle.fill" md="error" size={15} color="destructive" />
+      ) : canceled ? (
+        <Icon sf="minus.circle" md="cancel" size={15} color="muted-foreground" />
+      ) : (
+        <Icon sf="checkmark.circle" md="check-circle-outline" size={15} color="success" />
+      )}
+      <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
+    </Pressable>
+  )
+}
+
+function WorkerOverviewRow({
+  worker,
+  parentProvider,
+  bordered,
+  onOpen,
+}: {
+  worker: Agent
+  parentProvider?: string
+  bordered: boolean
+  onOpen: () => void
+}) {
   const providers = useApp((s) => s.providers)
   const items = useApp((s) => s.timelines[worker.id]?.items)
   const running = isRunning(worker)
   const elapsed = useElapsed(running, worker.lastUserMessageAt || worker.createdAt, worker.id)
   const fam = providerFamily(worker.provider, providers)
+  const origin = workerOrigin(worker, parentProvider)
   const activity = workerActivitySummary(worker, items)
   const diff = worker.lineage?.diffStat
   const artifacts = worker.lineage?.artifacts ?? []
@@ -259,9 +420,15 @@ function WorkerOverviewRow({ worker, bordered, onOpen }: { worker: Agent; border
       <ProviderMark family={fam} provider={worker.provider} size={18} />
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-center gap-1.5">
-          <Text className="min-w-0 flex-1 text-[14px] font-medium text-foreground" numberOfLines={1}>
+          <Text className="shrink text-[14px] font-medium text-foreground" numberOfLines={1}>
             {worker.lineage?.label || worker.title}
           </Text>
+          {origin.badge && (
+            <View className="rounded border border-border px-1.5 py-0.5">
+              <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
+            </View>
+          )}
+          <View className="flex-1" />
           {running && !!elapsed && (
             <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
               {elapsed}
@@ -311,6 +478,8 @@ function WorkerOverviewRow({ worker, bordered, onOpen }: { worker: Agent; border
         <View className="rounded-full bg-secondary px-2 py-0.5">
           <Text className="text-[10.5px] font-semibold text-muted-foreground">{t('Merged')}</Text>
         </View>
+      ) : worker.lineage?.outcome === 'canceled' ? (
+        <Icon sf="minus.circle" md="cancel" size={15} color="muted-foreground" />
       ) : (
         <Icon sf="checkmark.circle" md="check-circle-outline" size={15} color="success" />
       )}

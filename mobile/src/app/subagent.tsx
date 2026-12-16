@@ -2,11 +2,11 @@
 
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useEffect, useMemo } from 'react'
-import { FlatList, View } from 'react-native'
+import { FlatList, Pressable, Text, View } from 'react-native'
 import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
 import type { Item } from '@aries/core/timeline'
 import { RowView } from '@/features/chat/Rows'
-import { loadSubTimeline, useChat } from '@/features/chat/store'
+import { loadSubTimeline, stopBackground, useChat } from '@/features/chat/store'
 import { useTurnDuration } from '@/features/settings/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
@@ -49,7 +49,23 @@ export default function SubagentPage() {
   if (!subAgent) return null
   return (
     <View className="flex-1 bg-background">
-      <Stack.Screen options={{ title: sub?.title || t('Sub-agent') }} />
+      <Stack.Screen
+        options={{
+          title: sub?.title || t('Sub-agent'),
+          headerRight:
+            running && sub?.stopToken
+              ? () => (
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => stopBackground(parentId, id, sub.stopToken!)}
+                    className="px-2 py-1 active:opacity-60"
+                  >
+                    <Text className="text-sm font-medium text-destructive">{t('Stop')}</Text>
+                  </Pressable>
+                )
+              : undefined,
+        }}
+      />
       {timeline?.loading && !items.length ? (
         <View className="flex-1 items-center justify-center">
           <WorkingMark size={24} />
