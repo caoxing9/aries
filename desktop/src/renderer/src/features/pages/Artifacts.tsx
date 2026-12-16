@@ -25,7 +25,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/blocks'
 import { WorkingMark } from '@/features/shell/Mark'
-import { t, tf } from '@/i18n'
+import { t } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
@@ -34,7 +34,7 @@ import { fileUrl } from '@aries/core/text'
 import { ProviderMark } from '../ProviderMark'
 import { ArtifactsViewer, EmptyState } from '../timeline/Panels'
 import { type Artifact, artifactOf, openPath, viewArtifacts } from '../timeline/store'
-import { matches, whenLabel } from './artifactsLib'
+import { inTab, matches, MEDIA, tabShown, whenLabel } from './artifactsLib'
 import { SectionCard, TitledPage } from './frame'
 import { create } from 'zustand'
 
@@ -44,13 +44,14 @@ interface State {
   /** Everything made, newest first; `null` until the first answer. */
   list: Artifact[] | null
   failed: boolean
-  kind: string | null
+  /** The tab: `media` (pages, pictures, videos) or a kind. */
+  kind: string
   /** The agent (provider id) that made them. */
   provider: string | null
   query: string
 }
 
-const useArtifacts = create<State>(() => ({ list: null, failed: false, kind: null, provider: null, query: '' }))
+const useArtifacts = create<State>(() => ({ list: null, failed: false, kind: MEDIA, provider: null, query: '' }))
 
 /** Asks the service for what every conversation made. */
 export function loadAllArtifacts(): void {
@@ -96,7 +97,7 @@ function providerName(id: string, providers: { id: string; label?: string }[]): 
 }
 
 function ArtifactsPage() {
-  const { list, failed, kind, provider, query } = useArtifacts()
+  const { list, failed, kind: chosen, provider, query } = useArtifacts()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const providers = useApp((s) => s.providers)
@@ -121,10 +122,16 @@ function ArtifactsPage() {
       }),
     [list, agents, workspaces, providers],
   )
-  const shown = rows.filter(
-    (r) => (!kind || r.artifact.kind === kind) && (!provider || r.provider === provider) && matches(query, r.haystack),
+  const kind = tabShown(
+    chosen,
+    rows.map((r) => r.artifact.kind),
   )
-  const kinds = KINDS.filter(([k]) => rows.some((r) => r.artifact.kind === k))
+  const shown = rows.filter(
+    (r) => inTab(kind, r.artifact.kind) && (!provider || r.provider === provider) && matches(query, r.haystack),
+  )
+  const tabs = [[MEDIA, 'Pages & media'] as [string, string], ...KINDS].filter(([k]) =>
+    rows.some((r) => inTab(k, r.artifact.kind)),
+  )
   const agentsMade = [...new Set(rows.map((r) => r.provider).filter(Boolean))]
   const view = shown.map((r) => r.artifact)
   return (
@@ -151,17 +158,14 @@ function ArtifactsPage() {
             aria-label={t('Find an artifact')}
             className="w-[220px]"
           />
-          {kinds.length > 1 && (
+          {tabs.length > 1 && (
             <Segmented
               value={kind}
               onChange={(k) => useArtifacts.setState({ kind: k })}
-              options={[
-                { id: null, label: tf('All {}', rows.length) },
-                ...kinds.map(([k, w]) => ({
-                  id: k,
-                  label: `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`,
-                })),
-              ]}
+              options={tabs.map(([k, w]) => ({
+                id: k,
+                label: `${t(w)} ${rows.filter((r) => inTab(k, r.artifact.kind)).length}`,
+              }))}
             />
           )}
           <span className="flex-1" />

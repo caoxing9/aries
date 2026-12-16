@@ -1,7 +1,7 @@
 // The Artifacts page's rules: when a file was made, and what a search finds.
 import { beforeEach, describe, expect, it } from 'vitest'
 import { setLang } from '@/i18n'
-import { matches, whenLabel } from './artifactsLib'
+import { inTab, matches, MEDIA, tabShown, whenLabel } from './artifactsLib'
 
 describe('whenLabel', () => {
   beforeEach(() => setLang('en'))
@@ -28,5 +28,21 @@ describe('matches', () => {
     expect(matches('report claude', said)).toBe(true)
     expect(matches('  POSTHOG  ', said)).toBe(true)
     expect(matches('report codex', said)).toBe(false)
+  })
+})
+
+describe('tabs', () => {
+  it('keeps documents out of the first tab', () => {
+    expect(['page', 'image', 'video'].every((k) => inTab(MEDIA, k))).toBe(true)
+    expect(inTab(MEDIA, 'document')).toBe(false)
+    expect(inTab('document', 'document')).toBe(true)
+    expect(inTab('image', 'page')).toBe(false)
+  })
+
+  it('shows the documents when there is nothing else', () => {
+    expect(tabShown(MEDIA, ['document', 'document'])).toBe('document')
+    expect(tabShown(MEDIA, ['document', 'image'])).toBe(MEDIA)
+    expect(tabShown('video', ['document'])).toBe('video')
+    expect(tabShown(MEDIA, [])).toBe('document')
   })
 })
