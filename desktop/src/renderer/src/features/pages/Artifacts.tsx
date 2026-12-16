@@ -168,44 +168,50 @@ function ArtifactsPage() {
           <RotateCw className="size-3.5" />
         </Button>
       }
+      toolbar={
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={query}
+              onChange={(e) => useArtifacts.setState({ query: e.target.value })}
+              placeholder={t('Find an artifact')}
+              aria-label={t('Find an artifact')}
+              className="max-w-[320px]"
+            />
+          </div>
+          {(kinds.length > 1 || agentsMade.length > 1) && (
+            <div className="flex flex-col gap-1.5">
+              {kinds.length > 1 && (
+                <Chips
+                  value={kind}
+                  onPick={(k) => useArtifacts.setState({ kind: k })}
+                  options={[
+                    [null, tf('All {}', rows.length)],
+                    ...kinds.map(
+                      ([k, w]) => [k, `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`] as const,
+                    ),
+                  ]}
+                />
+              )}
+              {agentsMade.length > 1 && (
+                <Chips
+                  value={provider}
+                  onPick={(p) => useArtifacts.setState({ provider: p })}
+                  options={[
+                    [null, t('All agents')],
+                    ...agentsMade.map(
+                      (id) =>
+                        [id, `${providerName(id, providers)} ${rows.filter((r) => r.provider === id).length}`] as const,
+                    ),
+                  ]}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      }
     >
       <div data-testid="artifacts-page" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            value={query}
-            onChange={(e) => useArtifacts.setState({ query: e.target.value })}
-            placeholder={t('Find an artifact')}
-            aria-label={t('Find an artifact')}
-            className="max-w-[320px]"
-          />
-        </div>
-        {(kinds.length > 1 || agentsMade.length > 1) && (
-          <div className="flex flex-col gap-1.5">
-            {kinds.length > 1 && (
-              <Chips
-                value={kind}
-                onPick={(k) => useArtifacts.setState({ kind: k })}
-                options={[
-                  [null, tf('All {}', rows.length)],
-                  ...kinds.map(([k, w]) => [k, `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`] as const),
-                ]}
-              />
-            )}
-            {agentsMade.length > 1 && (
-              <Chips
-                value={provider}
-                onPick={(p) => useArtifacts.setState({ provider: p })}
-                options={[
-                  [null, t('All agents')],
-                  ...agentsMade.map(
-                    (id) =>
-                      [id, `${providerName(id, providers)} ${rows.filter((r) => r.provider === id).length}`] as const,
-                  ),
-                ]}
-              />
-            )}
-          </div>
-        )}
         {!list ? (
           <div className="flex justify-center py-12">
             <WorkingMark className="size-5" />
