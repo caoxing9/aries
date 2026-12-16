@@ -6,10 +6,11 @@ import * as Haptics from '@/lib/haptics'
 import { useEffect, useState } from 'react'
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { diffEntriesOf } from '@aries/core/diff'
-import { autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
+import { AUTO_RESOLVE_SHOWN_MS, autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
-import { session } from '@/lib/app'
+import { subscribeTick } from '@/features/orchestration/activity'
+import { session, useAppActive } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
 
 function answer(
@@ -86,15 +87,57 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
   )
 }
 
-/** Seconds left before a question goes on without an answer, in its last minute; ticks each second. */
-function useAutoResolveLeft(permission: Permission): number | undefined {
+/**
+ * Leaf countdown shown only during a question's final 60 s (`AUTO_RESOLVE_SHOWN_MS`).
+ * Uses a single wake timer before the window and the shared 1 s ticker inside it
+ * (stopping once expired or backgrounded) so the surrounding Questions form never re-renders.
+ */
+function AutoResolveCountdown({ permission }: { permission: Permission }) {
+  const autoResolveAt = permission.autoResolveAt
+  const active = useAppActive()
   const [now, setNow] = useState(() => Date.now())
+
   useEffect(() => {
-    if (permission.autoResolveAt === undefined) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [permission.autoResolveAt])
-  return autoResolveSecondsLeft(permission, now)
+    if (autoResolveAt === undefined || !active) return
+    let unsubTick: (() => void) | undefined
+    let wakeTimer: ReturnType<typeof setTimeout> | undefined
+
+    const startTicking = () => {
+      const current = Date.now()
+      setNow(current)
+      if (current >= autoResolveAt) return
+      unsubTick = subscribeTick(() => {
+        const tNow = Date.now()
+        setNow(tNow)
+        if (tNow >= autoResolveAt) {
+          unsubTick?.()
+          unsubTick = undefined
+        }
+      })
+    }
+
+    const current = Date.now()
+    const msUntilWindow = autoResolveAt - AUTO_RESOLVE_SHOWN_MS - current
+    if (msUntilWindow > 0) {
+      setNow(current)
+      wakeTimer = setTimeout(startTicking, msUntilWindow)
+    } else {
+      startTicking()
+    }
+
+    return () => {
+      if (wakeTimer !== undefined) clearTimeout(wakeTimer)
+      unsubTick?.()
+    }
+  }, [autoResolveAt, active])
+
+  const left = autoResolveSecondsLeft(permission, now)
+  if (left === undefined) return null
+  return (
+    <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+      {tf('Continues without an answer in {}s', left)}
+    </Text>
+  )
 }
 
 function Questions({ agentId, permission }: { agentId: string; permission: Permission }) {
@@ -115,8 +158,6 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
     }),
   )
   const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
-  // One the agent can go on without counts down in its last minute; starting on an answer stops that.
-  const left = useAutoResolveLeft(permission)
   const touch = () => session()?.snoozePermission(agentId, permission.id)
   const pick = (q: number, label: string, multi: boolean) => {
     void Haptics.selectionAsync()
@@ -203,11 +244,8 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
           </View>
         ))}
       </ScrollView>
-      {left !== undefined && (
-        <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
-          {tf('Continues without an answer in {}s', left)}
-        </Text>
-      )}
+      {/* One the agent can go on without counts down in its last minute; starting on an answer stops that. */}
+      <AutoResolveCountdown permission={permission} />
       <View className="flex-row gap-2">
         <Button label={t('Dismiss')} onPress={() => answer(agentId, permission, false)} />
         <Button primary label={t('Submit')} disabled={!answered} onPress={submit} />

@@ -201,11 +201,18 @@ export interface Lists {
   sort?: SidebarSort
 }
 
+function hiddenFor(idx: SidebarIndex, open?: string): Set<string> {
+  if (!open || !idx.hiddenDefault.has(open)) return idx.hiddenDefault
+  const next = new Set(idx.hiddenDefault)
+  next.delete(open)
+  return next
+}
+
 /** The sidebar's groups: the pinned (when there are any), then each project with its own. */
 export function groups({ projects, workspaces, agents, order, open, sort = 'updated' }: Lists): Group[] {
   const idx = getSidebarIndex(agents)
   const allAgents = idx.all
-  const hidden = open && idx.hiddenDefault.has(open) ? hiddenRuns(allAgents, open) : idx.hiddenDefault
+  const hidden = hiddenFor(idx, open)
   const shown = Object.values(workspaces).filter((w) => !w.archiving && !hidden.has(w.id))
   // By creation a workspace keeps its place: activity does not move it, nor its project.
   const stamp =
@@ -426,14 +433,18 @@ export const ofAgent = (a: Agent, agent: string): boolean => agent === 'all' || 
 
 /** The conversations the lists show at all, each on its own. */
 export function shownConversations(lists: Lists, organize: Organize): Agent[] {
-  const all = Object.values(lists.agents)
-  const hidden = hiddenRuns(all, lists.open)
-  const ids = new Set(
-    Object.values(lists.workspaces)
-      .filter((w) => !w.archiving && !hidden.has(w.id))
-      .map((w) => w.id),
-  )
-  return all.filter((a) => listed(a, hidden) && !!a.workspaceId && ids.has(a.workspaceId) && ofAgent(a, organize.agent))
+  const idx = getSidebarIndex(lists.agents)
+  const hidden = hiddenFor(idx, lists.open)
+  const out: Agent[] = []
+  for (const w of Object.values(lists.workspaces)) {
+    if (w.archiving || hidden.has(w.id)) continue
+    const wsAgents = (lists.open === w.id ? idx.byWorkspaceAll : idx.byWorkspaceDefault).get(w.id)
+    if (!wsAgents) continue
+    for (const a of wsAgents) {
+      if (ofAgent(a, organize.agent)) out.push(a)
+    }
+  }
+  return out
 }
 
 export interface ConversationGroup {
@@ -526,16 +537,18 @@ export function pinnedConversations(lists: Lists, organize: Organize): Agent[] {
  */
 export function projectLists(lists: Lists, organize: Organize): Lists {
   if (organize.agent === 'all') return { ...lists, sort: organize.sort }
-  const agents = Object.fromEntries(Object.entries(lists.agents).filter(([, a]) => ofAgent(a, organize.agent)))
-  const keep = new Set(Object.values(agents).map((a) => a.workspaceId))
-  const workspaces = Object.fromEntries(
-    Object.entries(lists.workspaces).filter(
-      ([id, w]) =>
-        keep.has(id) ||
-        (organize.agent === 'all' && !Object.values(lists.agents).some((a) => a.workspaceId === id)) ||
-        w.pinned,
-    ),
-  )
+  const idx = getSidebarIndex(lists.agents)
+  const agents: Record<string, Agent> = {}
+  const keep = new Set<string>()
+  for (const a of idx.all) {
+    if (!ofAgent(a, organize.agent)) continue
+    agents[a.id] = a
+    if (a.workspaceId) keep.add(a.workspaceId)
+  }
+  const workspaces: Record<string, Workspace> = {}
+  for (const [id, w] of Object.entries(lists.workspaces)) {
+    if (keep.has(id) || w.pinned) workspaces[id] = w
+  }
   return { ...lists, agents, workspaces, sort: organize.sort }
 }
 

@@ -9,6 +9,7 @@ import Constants from 'expo-constants'
 import { Image } from 'expo-image'
 import { useEffect } from 'react'
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useReducedMotion,
@@ -18,6 +19,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Nearby } from '@/features/pairing/Nearby'
+import { useAppActive } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'
 
@@ -48,12 +50,21 @@ function Action({
 const ICON = require('../../assets/icon.png')
 const CIRCLE = 132
 
-/** Aries's magic circle, turning slowly (still when the system asks for less motion). */
+/** Aries's magic circle, turning slowly (still when the system asks for less motion or app is backgrounded). */
 function Circle() {
-  const still = useReducedMotion()
+  const reducedMotion = useReducedMotion()
+  const active = useAppActive()
+  const still = reducedMotion || !active
   const turn = useSharedValue(0)
   useEffect(() => {
-    if (!still) turn.value = withRepeat(withTiming(360, { duration: 90_000, easing: Easing.linear }), -1, false)
+    if (still) {
+      cancelAnimation(turn)
+      return
+    }
+    const base = turn.value % 360
+    turn.value = base
+    turn.value = withRepeat(withTiming(base + 360, { duration: 90_000, easing: Easing.linear }), -1, false)
+    return () => cancelAnimation(turn)
   }, [still, turn])
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }))
   return (

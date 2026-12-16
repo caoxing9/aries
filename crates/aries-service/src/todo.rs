@@ -53,6 +53,8 @@ const UNDO_TTL_MS: i64 = 10 * 60 * 1000;
 const MAX_CONFIRM_RECORDS: usize = 64;
 const CONFIRM_TTL_MS: i64 = 2 * 60 * 1000;
 const BATCH_CONCURRENCY: usize = 4;
+const MAX_TODO_FILE_BYTES: u64 = 256 * 1024;
+const TERMINAL_PRUNE_AGE_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug)]
 struct UndoRecord {
@@ -630,6 +632,25 @@ fn new_id(existing: &[TodoItem]) -> String {
     }
 }
 
+/// Reads a single todo JSON file up to `MAX_TODO_FILE_BYTES`, returning
+/// `Ok(None)` if the file exceeds the safety cap so bloated/corrupt files
+/// cannot OOM the daemon.
+fn read_todo_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    if let Ok(meta) = file.metadata()
+        && meta.len() > MAX_TODO_FILE_BYTES
+    {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TODO_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TODO_FILE_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
 pub fn load_all(home: &Path) -> Vec<TodoItem> {
     let root = dir(home);
     let Ok(entries) = fs::read_dir(&root) else {
@@ -645,7 +666,9 @@ pub fn load_all(home: &Path) -> Vec<TodoItem> {
         if !valid_id(stem) {
             continue;
         }
-        let Ok(bytes) = fs::read(&path) else { continue };
+        let Ok(Some(bytes)) = read_todo_file(&path) else {
+            continue;
+        };
         let Ok(mut item) = serde_json::from_slice::<TodoItem>(&bytes) else {
             continue;
         };
@@ -667,7 +690,15 @@ pub fn load_one(home: &Path, id: &str) -> Result<TodoItem, String> {
         return Err(format!("Invalid todo id: {id}"));
     }
     let path = dir(home).join(format!("{id}.json"));
-    let bytes = fs::read(&path).map_err(|_| format!("Todo {id} not found"))?;
+    let bytes = match read_todo_file(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return Err(format!(
+                "Todo {id} exceeds {MAX_TODO_FILE_BYTES} byte size limit"
+            ));
+        }
+        Err(_) => return Err(format!("Todo {id} not found")),
+    };
     serde_json::from_slice::<TodoItem>(&bytes).map_err(|e| format!("Corrupt todo {id}: {e}"))
 }
 
@@ -688,14 +719,9 @@ pub fn save(home: &Path, item: &mut TodoItem) -> Result<(), String> {
     })
 }
 
-/// Recovers any items left in `Checking` or `Executing` after a crash/restart:
-/// - `Checking` safely returns to `Due` or `Scheduled`.
-/// - `Executing` transitions to `Done` with an uncertain-delivery note rather
-///   than `Due`, so an interrupted external send is never silently duplicated.
-pub fn recover_orphaned_checks(home: &Path) -> bool {
-    let at = now_ms();
+fn recover_orphaned_items(home: &Path, items: &mut [TodoItem], at: i64) -> bool {
     let mut recovered = false;
-    for mut item in load_all(home) {
+    for item in items.iter_mut() {
         let tracked = is_item_locked(&item.id);
         match item.status {
             TodoStatus::Checking => {
@@ -713,7 +739,7 @@ pub fn recover_orphaned_checks(home: &Path) -> bool {
                     TodoStatus::Scheduled
                 };
                 item.updated_at = at;
-                if save(home, &mut item).is_ok() {
+                if save(home, item).is_ok() {
                     recovered = true;
                 }
             }
@@ -730,7 +756,7 @@ pub fn recover_orphaned_checks(home: &Path) -> bool {
                     at,
                 });
                 item.updated_at = at;
-                if save(home, &mut item).is_ok() {
+                if save(home, item).is_ok() {
                     recovered = true;
                 }
             }
@@ -738,6 +764,15 @@ pub fn recover_orphaned_checks(home: &Path) -> bool {
         }
     }
     recovered
+}
+
+/// Recovers any items left in `Checking` or `Executing` after a crash/restart:
+/// - `Checking` safely returns to `Due` or `Scheduled`.
+/// - `Executing` transitions to `Done` with an uncertain-delivery note rather
+///   than `Due`, so an interrupted external send is never silently duplicated.
+pub fn recover_orphaned_checks(home: &Path) -> bool {
+    let mut items = load_all(home);
+    recover_orphaned_items(home, &mut items, now_ms())
 }
 
 // ---------------------------------------------------------------------------
@@ -1083,7 +1118,8 @@ fn apply_check_outcome(
 // Background Scheduler Tick
 
 /// Called periodically from the daemon event loop (every 60s).
-/// Recovers orphaned checks/executions, expires stale proposals, and wakes scheduled items.
+/// Recovers orphaned checks/executions, prunes very old terminal items,
+/// expires stale proposals, and wakes scheduled items from a single disk scan.
 pub fn tick(shared: &Shared) {
     let home = shared.borrow().home.clone();
     let config = crate::config::read(&home).unwrap_or_default();
@@ -1091,12 +1127,24 @@ pub fn tick(shared: &Shared) {
         return;
     }
 
-    let mut mutated = recover_orphaned_checks(&home);
     let at = now_ms();
-    let items = load_all(&home);
+    let mut items = load_all(&home);
+    let mut mutated = recover_orphaned_items(&home, &mut items, at);
     let mut to_check: Vec<(TodoItem, ItemLock)> = Vec::new();
+    let root = dir(&home);
 
     for mut item in items {
+        // 0. Prune very old terminal Expired/Dismissed items (> 90 days) to bound disk growth.
+        if matches!(item.status, TodoStatus::Expired | TodoStatus::Dismissed)
+            && at.saturating_sub(item.updated_at) >= TERMINAL_PRUNE_AGE_MS
+            && !is_item_locked(&item.id)
+        {
+            if fs::remove_file(root.join(format!("{}.json", item.id))).is_ok() {
+                mutated = true;
+            }
+            continue;
+        }
+
         // 1. Auto-expire old untouched proposals (> 14 days).
         if item.status == TodoStatus::Proposed
             && item.expires_at.is_some_and(|exp| exp <= at)
@@ -1140,28 +1188,41 @@ pub fn tick(shared: &Shared) {
         shared.borrow().publish("todo_update", json!({}));
     }
 
-    for (item, lock) in to_check {
+    if !to_check.is_empty() {
         let shared = shared.clone();
         let home = home.clone();
-        let expected_rev = item.revision;
         tokio::task::spawn_local(async move {
-            let _lock = lock;
-            let outcome = run_check_for(&home, &item).await;
-            let config = crate::config::read(&home).unwrap_or_default();
-            if !enabled(&config) {
-                return;
-            }
-            let done_at = now_ms();
-            if let Ok(mut fresh) = load_one(&home, &item.id)
-                && fresh.status == TodoStatus::Checking
-                && fresh.revision == expected_rev
-            {
-                apply_check_outcome(&mut fresh, &outcome, true, done_at);
-                if let Err(err) = save(&home, &mut fresh) {
-                    eprintln!("todo check save failed for {}: {err}", fresh.id);
-                } else {
-                    shared.borrow().publish("todo_update", json!({}));
-                }
+            let saved_any = stream::iter(to_check)
+                .map(|(item, lock)| {
+                    let home = home.clone();
+                    async move {
+                        let _lock = lock;
+                        let expected_rev = item.revision;
+                        let outcome = run_check_for(&home, &item).await;
+                        let config = crate::config::read(&home).unwrap_or_default();
+                        if !enabled(&config) {
+                            return false;
+                        }
+                        let done_at = now_ms();
+                        if let Ok(mut fresh) = load_one(&home, &item.id)
+                            && fresh.status == TodoStatus::Checking
+                            && fresh.revision == expected_rev
+                        {
+                            apply_check_outcome(&mut fresh, &outcome, true, done_at);
+                            if let Err(err) = save(&home, &mut fresh) {
+                                eprintln!("todo check save failed for {}: {err}", fresh.id);
+                                return false;
+                            }
+                            return true;
+                        }
+                        false
+                    }
+                })
+                .buffer_unordered(BATCH_CONCURRENCY)
+                .fold(false, |any, saved| async move { any || saved })
+                .await;
+            if saved_any {
+                shared.borrow().publish("todo_update", json!({}));
             }
         });
     }
@@ -1736,15 +1797,30 @@ pub async fn handle(
                     .map(str::to_owned)
                     .collect()
             });
-            let candidate_ids: Vec<String> = load_all(&home)
-                .into_iter()
+            let initial_items = load_all(&home);
+            let candidate_ids: Vec<String> = initial_items
+                .iter()
                 .filter(|item| {
                     item.status == TodoStatus::Due
                         && item.check.is_checkable()
                         && ids.as_ref().is_none_or(|set| set.contains(&item.id))
                 })
-                .map(|item| item.id)
+                .map(|item| item.id.clone())
                 .collect();
+
+            if candidate_ids.is_empty() {
+                return Ok(reply(
+                    request,
+                    json!({
+                        "results": [],
+                        "autoResolvedCount": 0,
+                        "stillOpenCount": 0,
+                        "waitingCount": 0,
+                        "failedCount": 0,
+                        "items": initial_items,
+                    }),
+                ));
+            }
 
             // Run up to BATCH_CONCURRENCY checks concurrently while rechecking
             // feature enablement and item revision right before each commit.
@@ -1812,9 +1888,17 @@ pub async fn handle(
                     "status": status,
                 }));
             }
-            notify();
             let still_on = enabled(&crate::config::read(&home).unwrap_or_default());
-            let items = if still_on { load_all(&home) } else { Vec::new() };
+            if !results.is_empty() {
+                notify();
+            }
+            let items = if !still_on {
+                Vec::new()
+            } else if results.is_empty() {
+                initial_items
+            } else {
+                load_all(&home)
+            };
             Ok(reply(
                 request,
                 json!({
@@ -3032,5 +3116,156 @@ mod tests {
         let mut p_changed = p1.clone();
         p_changed.text = "换一句提醒".into();
         assert_ne!(k1, delivery_idempotency_key("td_abc", &p_changed));
+    }
+
+    #[test]
+    fn oversized_todo_file_is_rejected_and_skipped_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let who = test_caller("agent-cap", "github.com/acme/app", Role::Full);
+        let (good, _) = propose_item(dir.path(), &who, &json!({"title": "Normal todo"})).unwrap();
+
+        let bloated_path = super::dir(dir.path()).join("td_bloated.json");
+        let payload = vec![b' '; (MAX_TODO_FILE_BYTES + 1024) as usize];
+        fs::write(&bloated_path, payload).unwrap();
+
+        let err = load_one(dir.path(), "td_bloated").unwrap_err();
+        assert!(err.contains("size limit"), "unexpected error: {err}");
+
+        let loaded = load_all(dir.path());
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, good.id);
+    }
+
+    #[tokio::test]
+    async fn tick_prunes_old_terminal_items_and_coalesces_todo_updates() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                let home = dir.path();
+                fs::write(home.join("config.json"), json!({"todo": {"enabled": true}}).to_string())
+                    .unwrap();
+
+                // Install a minimal plugin with a fast todoCheck returning "resolved".
+                let plugin_dir = home.join("plugins/fast-check");
+                fs::create_dir_all(plugin_dir.join(".aries-plugin")).unwrap();
+                fs::write(
+                    plugin_dir.join(".aries-plugin/plugin.json"),
+                    json!({
+                        "id": "fast-check",
+                        "name": "Fast Check",
+                        "todoChecks": {
+                            "ping": {
+                                "label": "Ping",
+                                "command": "printf '{\"outcome\":\"resolved\",\"message\":\"done\"}\\n'"
+                            }
+                        }
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+
+                let at = now_ms();
+                let make_item = |id: &str, status: TodoStatus, updated_at: i64| TodoItem {
+                    schema_version: SCHEMA_VERSION,
+                    revision: 0,
+                    id: id.into(),
+                    title: id.into(),
+                    summary: String::new(),
+                    status,
+                    kind: "pr_compat".into(),
+                    project: None,
+                    who: None,
+                    origin: TodoOrigin::default(),
+                    ref_info: None,
+                    schedule: TodoSchedule {
+                        remind_at: Some(at - 1_000),
+                        quiet_hours: false,
+                        bypass_quiet_once: false,
+                        defer_count: 0,
+                    },
+                    check: TodoCheck::None,
+                    action: TodoAction::None,
+                    resolution: None,
+                    dedupe_key: None,
+                    created_at: updated_at,
+                    updated_at,
+                    due_at: None,
+                    completed_at: None,
+                    expires_at: None,
+                };
+
+                // Old (> 90d) Expired should be pruned; recent Dismissed must remain.
+                let mut old_expired = make_item(
+                    "td_old_exp",
+                    TodoStatus::Expired,
+                    at - TERMINAL_PRUNE_AGE_MS - 60_000,
+                );
+                save(home, &mut old_expired).unwrap();
+                let mut recent_dismissed = make_item("td_recent_dis", TodoStatus::Dismissed, at - 60_000);
+                save(home, &mut recent_dismissed).unwrap();
+
+                // Orphaned Checking should recover in the same single scan.
+                let mut orphaned = make_item("td_orphan", TodoStatus::Checking, at - 120_000);
+                save(home, &mut orphaned).unwrap();
+
+                // 6 checkable scheduled items to verify bounded batch + coalesced todo_update.
+                for i in 0..6 {
+                    let mut item = make_item(&format!("td_chk_{i}"), TodoStatus::Scheduled, at - 10_000);
+                    item.check = TodoCheck::Plugin {
+                        plugin_id: "fast-check".into(),
+                        check_id: "ping".into(),
+                        params: json!({}),
+                        last_checked_at: None,
+                        last_outcome: None,
+                        last_message: None,
+                        fail_count: 0,
+                    };
+                    save(home, &mut item).unwrap();
+                }
+
+                let shared = std::rc::Rc::new(RefCell::new(
+                    crate::host::Host::new(home.to_owned(), crate::state::State::default()).unwrap(),
+                ));
+                let mut rx = shared.borrow().events.subscribe();
+
+                tick(&shared);
+
+                // Wait for the spawned bounded check batch to settle.
+                let mut updates = 0usize;
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    let all_done = (0..6).all(|i| {
+                        load_one(home, &format!("td_chk_{i}"))
+                            .is_ok_and(|it| it.status == TodoStatus::AutoResolved)
+                    });
+                    while let Ok(ev) = rx.try_recv() {
+                        if ev.pointer("/message/type").and_then(Value::as_str) == Some("todo_update") {
+                            updates += 1;
+                        }
+                    }
+                    if all_done && updates >= 2 {
+                        break;
+                    }
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "timed out waiting for todo tick checks (updates={updates})"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                while let Ok(ev) = rx.try_recv() {
+                    if ev.pointer("/message/type").and_then(Value::as_str) == Some("todo_update") {
+                        updates += 1;
+                    }
+                }
+
+                // Coalesced: 1 for initial scan + 1 after bounded batch finishes (never 7+).
+                assert_eq!(updates, 2, "expected 2 coalesced todo_update events, got {updates}");
+                assert!(load_one(home, "td_old_exp").is_err(), "old expired todo should be pruned");
+                assert!(load_one(home, "td_recent_dis").is_ok(), "recent dismissed todo must be kept");
+                assert_eq!(load_one(home, "td_orphan").unwrap().status, TodoStatus::Due);
+            })
+            .await;
     }
 }

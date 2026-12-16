@@ -27,6 +27,8 @@ type Json = Record<string, unknown>
 
 /** A page of history at a time: older ones load as the conversation scrolls up. */
 const TIMELINE_PAGE = 200
+/** Maximum number of inactive, non-running conversation timelines retained in renderer memory. */
+const MAX_CACHED_TIMELINES = 30
 
 export interface Timeline {
   items: Item[]
@@ -169,10 +171,12 @@ const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.
 
 export function upsertAgent(agent: Agent): void {
   const prev = get().agents[agent.id]
+  if (!prev || prev.status !== agent.status) flushPendingStreams(agent.id)
   set((s) => {
     const agents = { ...s.agents, [agent.id]: agent }
     // Evict cached timeline of archived supervised workers (when not currently pinned) to bound memory.
     if (agent.archived && isSupervisedWorker(agent) && pinnedWatchId !== agent.id && s.timelines[agent.id]) {
+      timelineOrder.delete(agent.id)
       const { [agent.id]: _evicted, ...timelines } = s.timelines
       return { agents, timelines }
     }
@@ -189,6 +193,8 @@ export function upsertAgent(agent: Agent): void {
 }
 
 function removeAgent(id: string): void {
+  pendingStreams.delete(id)
+  timelineOrder.delete(id)
   set((s) => {
     const { [id]: _gone, ...agents } = s.agents
     const nextBoards = s.boards[id] ? Object.fromEntries(Object.entries(s.boards).filter(([k]) => k !== id)) : s.boards
@@ -222,10 +228,125 @@ export function loadBoards(): void {
     .catch(() => {})
 }
 
+const timelineOrder = new Set<string>()
+const pendingStreams = new Map<string, Timeline>()
+let streamFlushRaf: number | null = null
+let streamFlushTimeout: ReturnType<typeof setTimeout> | null = null
+
+function touchTimelineOrder(agentId: string): void {
+  timelineOrder.delete(agentId)
+  timelineOrder.add(agentId)
+}
+
+/** Evicts oldest inactive, non-running timelines beyond `max` entries. */
+export function evictTimelines(
+  timelines: Record<string, Timeline>,
+  agents: Record<string, Agent>,
+  order: Set<string>,
+  protectedIds: Set<string>,
+  max = MAX_CACHED_TIMELINES,
+): Record<string, Timeline> {
+  const keys = Object.keys(timelines)
+  if (keys.length <= max) return timelines
+  let excess = keys.length - max
+  let next: Record<string, Timeline> | null = null
+  const candidates = order.size > 0 ? [...order] : keys
+  for (const id of candidates) {
+    if (excess <= 0) break
+    if (!(id in timelines)) {
+      order.delete(id)
+      continue
+    }
+    if (protectedIds.has(id)) continue
+    const agent = agents[id]
+    if (agent && isRunning(agent)) continue
+    if (!next) next = { ...timelines }
+    delete next[id]
+    order.delete(id)
+    excess -= 1
+  }
+  return next ?? timelines
+}
+
+function applyTimelineEviction(
+  timelines: Record<string, Timeline>,
+  agents: Record<string, Agent>,
+): Record<string, Timeline> {
+  if (Object.keys(timelines).length <= MAX_CACHED_TIMELINES) return timelines
+  const keep = new Set<string>(watchedAgentIds)
+  const open = openAgentId()
+  if (open) keep.add(open)
+  if (pinnedWatchId) keep.add(pinnedWatchId)
+  for (const id of pendingStreams.keys()) keep.add(id)
+  return evictTimelines(timelines, agents, timelineOrder, keep, MAX_CACHED_TIMELINES)
+}
+
+function cancelStreamFlush(): void {
+  if (streamFlushRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(streamFlushRaf)
+    streamFlushRaf = null
+  }
+  if (streamFlushTimeout !== null) {
+    clearTimeout(streamFlushTimeout)
+    streamFlushTimeout = null
+  }
+}
+
+/** Commits queued streaming timeline deltas immediately (all agents, or a single agent). */
+export function flushPendingStreams(onlyAgentId?: string): void {
+  if (onlyAgentId !== undefined) {
+    const queued = pendingStreams.get(onlyAgentId)
+    if (!queued) return
+    pendingStreams.delete(onlyAgentId)
+    if (pendingStreams.size === 0) cancelStreamFlush()
+    touchTimelineOrder(onlyAgentId)
+    set((s) => ({
+      timelines: applyTimelineEviction({ ...s.timelines, [onlyAgentId]: queued }, s.agents),
+    }))
+    return
+  }
+  if (pendingStreams.size === 0) return
+  cancelStreamFlush()
+  const batch = [...pendingStreams.entries()]
+  pendingStreams.clear()
+  set((s) => {
+    const next = { ...s.timelines }
+    for (const [id, timeline] of batch) {
+      touchTimelineOrder(id)
+      next[id] = timeline
+    }
+    return { timelines: applyTimelineEviction(next, s.agents) }
+  })
+}
+
+function scheduleStreamFlush(): void {
+  if (streamFlushRaf !== null || streamFlushTimeout !== null) return
+  if (typeof document !== 'undefined' && document.hidden) {
+    streamFlushTimeout = setTimeout(() => {
+      streamFlushTimeout = null
+      flushPendingStreams()
+    }, 32)
+  } else if (typeof requestAnimationFrame === 'function') {
+    streamFlushRaf = requestAnimationFrame(() => {
+      streamFlushRaf = null
+      flushPendingStreams()
+    })
+  } else {
+    streamFlushTimeout = setTimeout(() => {
+      streamFlushTimeout = null
+      flushPendingStreams()
+    }, 32)
+  }
+}
+
 function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {
+  flushPendingStreams(agentId)
+  touchTimelineOrder(agentId)
   set((s) => {
     const current = s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
-    return { timelines: { ...s.timelines, [agentId]: { ...current, ...patch(current) } } }
+    const isNew = !(agentId in s.timelines)
+    const updated = { ...s.timelines, [agentId]: { ...current, ...patch(current) } }
+    return { timelines: isNew ? applyTimelineEviction(updated, s.agents) : updated }
   })
 }
 
@@ -479,17 +600,27 @@ function onEvent(type: string, payload: Json): void {
       switch (event.type) {
         case 'timeline': {
           const item = itemOf(event.item)
-          const t =
+          const base =
+            pendingStreams.get(agentId) ??
             get().timelines[agentId] ??
-            (watchedAgentIds.has(agentId) ? { items: [], hasOlder: false, loading: false } : undefined)
-          const next = item && t ? joinLive(t, item, payload) : null
-          if (next) patchTimeline(agentId, () => next)
+            (watchedAgentIds.has(agentId)
+              ? { items: [], hasOlder: false, loading: false, loadingOlder: false }
+              : undefined)
+          const next = item && base ? joinLive(base, item, payload) : null
+          if (!next) return
+          if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') {
+            patchTimeline(agentId, () => next)
+          } else {
+            pendingStreams.set(agentId, { ...base, ...next })
+            scheduleStreamFlush()
+          }
           return
         }
         // A finished turn: the service's own record replaces the rows the deltas built.
         case 'turn_completed':
         case 'turn_failed':
         case 'turn_canceled':
+          flushPendingStreams(agentId)
           if (openAgentId() === agentId || watchedAgentIds.has(agentId)) {
             void loadTimeline(agentId, { quiet: true })
             // Finished in front of you: nothing unread.
@@ -506,8 +637,11 @@ function onEvent(type: string, payload: Json): void {
       return
     }
     case 'agent.timeline.replacement':
-      if (agentId && (openAgentId() === agentId || watchedAgentIds.has(agentId))) {
-        void loadTimeline(agentId, { quiet: true })
+      if (agentId) {
+        flushPendingStreams(agentId)
+        if (openAgentId() === agentId || watchedAgentIds.has(agentId)) {
+          void loadTimeline(agentId, { quiet: true })
+        }
       }
       return
     case 'agent_permission_request':
@@ -719,6 +853,7 @@ function clearAttention(agentId: string): void {
 export function openAgent(agentId: string): void {
   const agent = get().agents[agentId]
   if (!agent?.workspaceId) return
+  touchTimelineOrder(agentId)
   set({ view: { kind: 'workspace', workspaceId: agent.workspaceId, agentId }, drafting: null })
   void loadTimeline(agentId, { quiet: !!get().timelines[agentId] })
   if (agent.requiresAttention || get().workspaces[agent.workspaceId]?.status) clearAttention(agentId)

@@ -266,14 +266,26 @@ function Island() {
   const [state, setState] = useState<IslandState | null>(null)
   const [place, setPlace] = useState<IslandPlace | null>(null)
   const [open, setOpen] = useState(false)
+  const [hidden, setHidden] = useState(() => document.hidden)
   const [now, setNow] = useState(Date.now())
   const [bodyHeight, setBodyHeight] = useState(0)
   const body = useRef<HTMLDivElement>(null)
   const closing = useRef<number | undefined>(undefined)
   const [bouncing, setBouncing] = useState(false)
   const bump = state?.bump ?? 0
+  const hasRows = (state?.rows.length ?? 0) > 0
+  const isMenuBar = !!place?.menuBar
+  const bodyMounted = !!place && !isMenuBar && open
 
   useEffect(() => {
+    const syncVisibility = () => {
+      const nextHidden = document.hidden
+      setHidden(nextHidden)
+      if (nextHidden) document.documentElement.dataset.hidden = ''
+      else delete document.documentElement.dataset.hidden
+    }
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
     const offState = bridge.onState(setState)
     const offPlace = bridge.onPlace(setPlace)
     // In the menu bar's popover: Aries's mark with the counts beside it, drawn here for main.
@@ -284,14 +296,23 @@ function Island() {
       )
     })
     bridge.ready()
-    const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => {
+      document.removeEventListener('visibilitychange', syncVisibility)
       offState()
       offPlace()
       offTray()
-      clearInterval(timer)
+      clearTimeout(closing.current)
     }
   }, [])
+
+  // Only tick elapsed durations while rows are actually visible on screen.
+  const shouldTick = (isMenuBar || open) && hasRows && !hidden
+  useEffect(() => {
+    if (!shouldTick) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [shouldTick])
 
   // Something heard: a little bounce (not on the first state).
   const seen = useRef(bump)
@@ -303,8 +324,9 @@ function Island() {
     return () => clearTimeout(timer)
   }, [bump])
 
-  // Open, as tall as what it holds.
+  // Open, as tall as what it holds (ResizeObserver tracks subsequent state height changes without recreating).
   useLayoutEffect(() => {
+    if (!bodyMounted) return
     const el = body.current
     if (!el) return
     const measure = () => setBodyHeight(el.scrollHeight)
@@ -312,7 +334,7 @@ function Island() {
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [open, state])
+  }, [bodyMounted])
 
   if (!place) return null
   if (place.menuBar) return <MenuBarPanel state={state} now={now} />

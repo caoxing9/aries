@@ -25,7 +25,7 @@ export function EmberCompanion({
 }) {
   const uid = useId().replace(/:/g, '')
   const wrapRef = useRef<HTMLDivElement>(null)
-  const [eyeOffset, setEyeOffset] = useState({ x: 0, y: 0 })
+  const eyesRef = useRef<SVGGElement>(null)
   const [sparks, setSparks] = useState<Spark[]>([])
   const sparkSeq = useRef(0)
 
@@ -46,28 +46,80 @@ export function EmberCompanion({
   }, [sparkKey])
 
   useEffect(() => {
+    const resetEyes = () => {
+      if (eyesRef.current) eyesRef.current.style.transform = ''
+    }
     if (mood !== 'awake') {
-      setEyeOffset({ x: 0, y: 0 })
+      resetEyes()
       return
     }
+    const mq =
+      typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
+    let reduced = !!mq?.matches
+    const isReduced = () => reduced || document.documentElement.dataset.motion === 'reduced'
+
+    let center: { x: number; y: number } | null = null
+    const updateCenter = () => {
+      const rect = wrapRef.current?.getBoundingClientRect()
+      center = rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null
+    }
+    updateCenter()
+
     let raf = 0
+    let lastX = 0
+    let lastY = 0
     const onMove = (e: MouseEvent) => {
+      if (document.hidden || isReduced()) return
+      lastX = e.clientX
+      lastY = e.clientY
       if (raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
-        const rect = wrapRef.current?.getBoundingClientRect()
-        if (!rect) return
-        const cx = rect.left + rect.width / 2
-        const cy = rect.top + rect.height / 2
-        const angle = Math.atan2(e.clientY - cy, e.clientX - cx)
-        const dist = Math.min(2.6, Math.hypot(e.clientX - cx, e.clientY - cy) / 90)
-        setEyeOffset({ x: Math.cos(angle) * dist, y: Math.sin(angle) * dist })
+        if (document.hidden || isReduced()) {
+          resetEyes()
+          return
+        }
+        if (!center) updateCenter()
+        const el = eyesRef.current
+        if (!center || !el) return
+        const dx = lastX - center.x
+        const dy = lastY - center.y
+        const angle = Math.atan2(dy, dx)
+        const dist = Math.min(2.6, Math.hypot(dx, dy) / 90)
+        el.style.transform = `translate(${(Math.cos(angle) * dist).toFixed(2)}px, ${(Math.sin(angle) * dist).toFixed(2)}px)`
       })
     }
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reduced = e.matches
+      if (isReduced()) resetEyes()
+    }
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+        }
+      } else {
+        updateCenter()
+      }
+    }
+
+    const ro = typeof ResizeObserver !== 'undefined' && wrapRef.current ? new ResizeObserver(updateCenter) : null
+    if (ro && wrapRef.current) ro.observe(wrapRef.current)
     window.addEventListener('mousemove', onMove, { passive: true })
+    window.addEventListener('resize', updateCenter, { passive: true })
+    window.addEventListener('scroll', updateCenter, { passive: true, capture: true })
+    document.addEventListener('visibilitychange', onVisibility)
+    mq?.addEventListener('change', onMotionChange)
     return () => {
       window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('resize', updateCenter)
+      window.removeEventListener('scroll', updateCenter, true)
+      document.removeEventListener('visibilitychange', onVisibility)
+      mq?.removeEventListener('change', onMotionChange)
+      ro?.disconnect()
       if (raf) cancelAnimationFrame(raf)
+      resetEyes()
     }
   }, [mood])
 
@@ -152,10 +204,12 @@ export function EmberCompanion({
             </g>
           ) : (
             <g className="td-ember-eyes">
-              <circle cx={40 + eyeOffset.x} cy={56 + eyeOffset.y} r="3.4" fill="#2a1d17" />
-              <circle cx={60 + eyeOffset.x} cy={56 + eyeOffset.y} r="3.4" fill="#2a1d17" />
-              <circle cx={41.1 + eyeOffset.x} cy={54.8 + eyeOffset.y} r="1.1" fill="#fffaf0" />
-              <circle cx={61.1 + eyeOffset.x} cy={54.8 + eyeOffset.y} r="1.1" fill="#fffaf0" />
+              <g ref={eyesRef}>
+                <circle cx={40} cy={56} r="3.4" fill="#2a1d17" />
+                <circle cx={60} cy={56} r="3.4" fill="#2a1d17" />
+                <circle cx={41.1} cy={54.8} r="1.1" fill="#fffaf0" />
+                <circle cx={61.1} cy={54.8} r="1.1" fill="#fffaf0" />
+              </g>
               <ellipse cx="33" cy="62" rx="3.8" ry="2" fill="#ffd4a8" opacity="0.45" />
               <ellipse cx="67" cy="62" rx="3.8" ry="2" fill="#ffd4a8" opacity="0.45" />
             </g>

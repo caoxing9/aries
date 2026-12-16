@@ -197,6 +197,22 @@ pub struct Host {
     last_keepalive: Instant,
     /// Prevents overlapping background worktree GC sweeps.
     pub(crate) worktree_sweep_running: bool,
+    /// Monotonic epoch bumped whenever persisted state or agent metadata changes,
+    /// allowing streaming `Event::Usage` ticks to reuse cached lineage/feature metadata
+    /// without rebuilding `AgentIndex` or re-reading `config.json`.
+    agent_meta_epoch: std::cell::Cell<u64>,
+    usage_meta: HashMap<String, CachedUsageMeta>,
+}
+
+struct CachedUsageMeta {
+    epoch: u64,
+    config_rev: crate::models::Revision,
+    waiting: usize,
+    orch_stats: Option<Value>,
+    features: Option<Vec<Value>>,
+    provider: Option<String>,
+    cwd: Option<String>,
+    feature_values: Value,
 }
 
 /// Keeps the workspaces' branch and uncommitted lines (`gitRuntime.
@@ -505,6 +521,8 @@ impl Host {
             review_patches: Default::default(),
             last_keepalive: Instant::now(),
             worktree_sweep_running: false,
+            agent_meta_epoch: std::cell::Cell::new(0),
+            usage_meta: HashMap::new(),
         };
         // A run the last service left underway ended with it: it would
         // count as at work for good, and its automation start nothing.
@@ -571,6 +589,8 @@ impl Host {
     }
 
     pub(crate) fn persist(&self) -> io::Result<()> {
+        self.agent_meta_epoch
+            .set(self.agent_meta_epoch.get().wrapping_add(1));
         self.state.save(&self.home)
     }
 
@@ -599,9 +619,7 @@ impl Host {
             return None;
         }
         tell_codex(self, &changed, &Told::Archived(true));
-        for agent in &changed {
-            self.update_agent(agent);
-        }
+        self.update_agents(&changed);
         self.publish("workspace_update", json!({"kind":"remove","id":id}));
         Some((workspace, children))
     }
@@ -739,27 +757,62 @@ impl Host {
     }
 
     /// The files of `agents` (the `limit` latest by update), once each,
-    /// newest first.
-    fn artifacts_of(&mut self, mut agents: Vec<(String, Value)>, limit: usize) -> Vec<Value> {
+    /// newest first. Reads cold historical timelines transiently without
+    /// populating `self.timelines` or mutating state/disk.
+    fn artifacts_of(&self, mut agents: Vec<(String, Value)>, limit: usize) -> Vec<Value> {
         // The latest conversations of a large project: their records
         // are read to find them.
         agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
         agents.truncate(limit);
         let mut artifacts: Vec<Value> = Vec::new();
+        let mut seen_paths: HashSet<String> = HashSet::new();
+        let mut config_cache: Option<Value> = None;
         for (id, record) in agents {
-            let Ok(timeline) = self.timeline(&id) else {
+            if id.is_empty()
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
                 continue;
+            }
+            let found = if let Some(timeline) = self.timelines.get(&id) {
+                crate::artifacts::candidates(timeline.items())
+            } else {
+                let path = self.home.join("timelines").join(format!("{id}.jsonl"));
+                let Ok(mut items) = Timeline::read_items(&path) else {
+                    continue;
+                };
+                if items.is_empty()
+                    && let Some(session) = record
+                        .pointer("/persistence/sessionId")
+                        .and_then(Value::as_str)
+                    && let Some(provider) = record["provider"].as_str()
+                {
+                    let config = config_cache
+                        .get_or_insert_with(|| crate::config::read(&self.home).unwrap_or_default());
+                    let settings = &config["providers"][provider];
+                    if let Some(family) = provider::family(provider, settings) {
+                        items = match crate::history::record(family, settings, session) {
+                            Some(record_path) => crate::history::since(family, &record_path, 0)
+                                .map(|(said, _)| said)
+                                .unwrap_or_default(),
+                            None => crate::history::read(family, settings, session),
+                        };
+                    }
+                }
+                if items.is_empty() {
+                    continue;
+                }
+                crate::artifacts::candidates(items.iter())
             };
-            let found = crate::artifacts::candidates(timeline.items());
             let since = record["createdAt"]
                 .as_str()
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
                 .map(|at| at.timestamp_millis());
             let cwd = record["cwd"].as_str().unwrap_or_default();
             for artifact in crate::artifacts::existing(&found, cwd, since, &id) {
-                if !artifacts
-                    .iter()
-                    .any(|known| known["path"] == artifact["path"])
+                if let Some(path) = artifact["path"].as_str()
+                    && seen_paths.insert(path.to_owned())
                 {
                     artifacts.push(artifact);
                 }
@@ -1085,40 +1138,148 @@ impl Host {
         self.state.sidebar_groups = groups.clone();
         self.persist().map_err(|error| error.to_string())?;
         self.publish("sidebar_groups_update", json!({"groups": groups}));
-        for id in orphaned {
-            self.update_agent(&id);
-        }
+        self.update_agents(&orphaned);
         Ok(groups)
     }
 
     /// Tells clients the agent as it is now, and its workspace if what
     /// its agents add up to changed with it.
     pub(crate) fn update_agent(&mut self, agent: &str) {
+        self.update_agent_ids(std::iter::once(agent));
+    }
+
+    /// Batch variant of `update_agent`: reads `config.json`, builds `AgentIndex`,
+    /// memoizes provider features, and checks each affected workspace's standing
+    /// once per batch instead of once per agent.
+    pub(crate) fn update_agents(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.update_agent_ids(ids.iter().map(String::as_str));
+    }
+
+    fn update_agent_ids<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+        let targets: Vec<String> = ids
+            .into_iter()
+            .filter(|id| self.state.agents.contains_key(*id))
+            .map(str::to_owned)
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let next_epoch = self.agent_meta_epoch.get().wrapping_add(1);
+        self.agent_meta_epoch.set(next_epoch);
+        let config_rev = crate::models::Revision::read(self.home.join("config.json"));
+        let config = crate::config::read(&self.home).ok();
+        let index = crate::orchestration::AgentIndex::build(&self.state);
+        let mut feature_cache = FeatureCache::default();
+        let mut workspaces: Vec<String> = Vec::new();
+        let mut seen_workspaces: HashSet<String> = HashSet::new();
+        let mut refreshed_meta: Vec<(String, CachedUsageMeta)> = Vec::with_capacity(targets.len());
+
+        for id in &targets {
+            let Some(record) = self.state.agents.get(id) else {
+                continue;
+            };
+            let (enriched, meta) = enrich_agent_with_meta(
+                config.as_ref(),
+                &index,
+                &mut feature_cache,
+                &self.state,
+                record,
+                next_epoch,
+                config_rev.clone(),
+            );
+            refreshed_meta.push((id.clone(), meta));
+            self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
+            if let Some(workspace) = record["workspaceId"].as_str()
+                && seen_workspaces.insert(workspace.to_owned())
+            {
+                workspaces.push(workspace.to_owned());
+            }
+        }
+        if self.usage_meta.len() > self.state.agents.len() + 64 {
+            let agents = &self.state.agents;
+            self.usage_meta.retain(|id, _| agents.contains_key(id));
+        }
+        for (id, meta) in refreshed_meta {
+            self.usage_meta.insert(id, meta);
+        }
+        for workspace in workspaces {
+            let status = standing(self.state.agents.values().filter(|agent| {
+                agent["workspaceId"] == workspace.as_str() && agent["archivedAt"].is_null()
+            }));
+            if let Some(record) = self.state.workspaces.get_mut(&workspace)
+                && record["archivedAt"].is_null()
+                && record["status"] != status
+            {
+                // A turn began or ended: its lines are counted again.
+                self.stale.insert(workspace.clone());
+                record["status"] = json!(status);
+                record["activityAt"] = now();
+                let record = record.clone();
+                self.publish(
+                    "workspace_update",
+                    json!({"kind":"upsert","workspace":record}),
+                );
+            }
+        }
+    }
+
+    /// Lightweight `agent_update` for streaming `Event::Usage` ticks: reuses
+    /// cached lineage/feature metadata when lineage and `config.json` have not
+    /// changed, avoiding `AgentIndex::build`, `config.json` reads, and workspace
+    /// standing scans on every token tick.
+    fn update_agent_usage(&mut self, agent: &str) {
         let Some(record) = self.state.agents.get(agent) else {
             return;
         };
-        let enriched = enrich_agent(&self.home, &self.state, record);
-        self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
-        let Some(workspace) = record["workspaceId"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let status = standing(self.state.agents.values().filter(|agent| {
-            agent["workspaceId"] == workspace.as_str() && agent["archivedAt"].is_null()
-        }));
-        if let Some(record) = self.state.workspaces.get_mut(&workspace)
-            && record["archivedAt"].is_null()
-            && record["status"] != status
-        {
-            // A turn began or ended: its lines are counted again.
-            self.stale.insert(workspace.clone());
-            record["status"] = json!(status);
-            record["activityAt"] = now();
-            let record = record.clone();
-            self.publish(
-                "workspace_update",
-                json!({"kind":"upsert","workspace":record}),
+        let epoch = self.agent_meta_epoch.get();
+        let values = feature_values_of(record);
+        let provider = record["provider"].as_str();
+        let cwd = record["cwd"].as_str();
+        let cached_hit = self.usage_meta.get(agent).filter(|meta| {
+            meta.epoch == epoch
+                && meta.provider.as_deref() == provider
+                && meta.cwd.as_deref() == cwd
+                && meta.feature_values == values
+                && meta.config_rev.current()
+        });
+        let enriched = if let Some(meta) = cached_hit {
+            let mut out = record.clone();
+            crate::orchestration::strip_internal_fields(&mut out);
+            let pending = self.state.inbox.get(agent).map_or(0, Vec::len);
+            if pending > 0 {
+                out["pendingInboxCount"] = json!(pending);
+            }
+            if meta.waiting > 0 {
+                out["waitingOnWorkers"] = json!(meta.waiting);
+            }
+            if let Some(stats) = &meta.orch_stats {
+                out["orchStats"] = stats.clone();
+            }
+            if let Some(features) = &meta.features {
+                out["features"] = Value::Array(features.clone());
+            }
+            out
+        } else {
+            let config_rev = crate::models::Revision::read(self.home.join("config.json"));
+            let config = crate::config::read(&self.home).ok();
+            let index = crate::orchestration::AgentIndex::build(&self.state);
+            let mut feature_cache = FeatureCache::default();
+            let (out, meta) = enrich_agent_with_meta(
+                config.as_ref(),
+                &index,
+                &mut feature_cache,
+                &self.state,
+                record,
+                epoch,
+                config_rev,
             );
-        }
+            self.usage_meta.insert(agent.to_owned(), meta);
+            out
+        };
+        self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
     }
 
     /// Adds an item to the agent's conversation and its stream. What a
@@ -1598,15 +1759,22 @@ impl Host {
             }
             // Kept with the turn's end; a client sees it now.
             Event::Usage(usage) => {
+                let mut changed = false;
                 for (key, value) in usage
                     .as_object()
                     .into_iter()
                     .flatten()
                     .filter(|(_, value)| !value.is_null())
                 {
-                    record["lastUsage"][key] = value.clone();
+                    if record["lastUsage"][key] != *value {
+                        record["lastUsage"][key] = value.clone();
+                        changed = true;
+                    }
                 }
-                return self.update_agent(agent);
+                if changed {
+                    self.update_agent_usage(agent);
+                }
+                return;
             }
             Event::Asked(request) => {
                 match record["pendingPermissions"].as_array_mut() {
@@ -1735,9 +1903,102 @@ fn feature_values_of(agent: &Value) -> Value {
     Value::Object(map)
 }
 
+#[derive(Default)]
+struct FeatureCache {
+    codex: HashMap<String, Option<(Vec<Value>, String)>>,
+    antigravity: HashMap<(String, Option<String>), Vec<String>>,
+}
+
+impl FeatureCache {
+    fn provider_features(
+        &mut self,
+        config: Option<&Value>,
+        provider: &str,
+        cwd: Option<&str>,
+        values: &Value,
+    ) -> Vec<Value> {
+        let Some(config) = config else {
+            return Vec::new();
+        };
+        let settings = &config["providers"][provider];
+        match provider::family(provider, settings) {
+            Some("antigravity") => {
+                let key = (provider.to_owned(), cwd.map(str::to_owned));
+                let agents = self
+                    .antigravity
+                    .entry(key)
+                    .or_insert_with(|| provider::antigravity::discover_agents(settings, cwd))
+                    .clone();
+                provider::antigravity::features_with_agents(agents, values)
+            }
+            Some("codex") => {
+                let speeds = self
+                    .codex
+                    .entry(provider.to_owned())
+                    .or_insert_with(|| crate::models::codex_speeds(settings));
+                provider::codex::features_with_speeds(speeds.as_ref(), values)
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn enrich_agent_with_meta(
+    config: Option<&Value>,
+    index: &crate::orchestration::AgentIndex<'_>,
+    feature_cache: &mut FeatureCache,
+    state: &State,
+    agent: &Value,
+    epoch: u64,
+    config_rev: crate::models::Revision,
+) -> (Value, CachedUsageMeta) {
+    let mut out = agent.clone();
+    crate::orchestration::strip_internal_fields(&mut out);
+    let mut waiting = 0usize;
+    let mut orch_stats = None;
+    if let Some(id) = out["id"].as_str().map(str::to_owned) {
+        let pending = state.inbox.get(&id).map_or(0, Vec::len);
+        if pending > 0 {
+            out["pendingInboxCount"] = json!(pending);
+        }
+        waiting = index.active_notifying_workers(state, &id);
+        if waiting > 0 {
+            out["waitingOnWorkers"] = json!(waiting);
+        }
+        if let Some(stats) = index.tree_stats(state, &id) {
+            out["orchStats"] = stats.clone();
+            orch_stats = Some(stats);
+        }
+    }
+    let provider = out["provider"].as_str().map(str::to_owned);
+    let cwd = out["cwd"].as_str().map(str::to_owned);
+    let values = feature_values_of(&out);
+    let mut cached_features = None;
+    if let Some(ref provider) = provider {
+        let features =
+            feature_cache.provider_features(config, provider, cwd.as_deref(), &values);
+        if !features.is_empty() || out["features"].is_array() {
+            out["features"] = Value::Array(features.clone());
+            cached_features = Some(features);
+        }
+    }
+    let meta = CachedUsageMeta {
+        epoch,
+        config_rev,
+        waiting,
+        orch_stats,
+        features: cached_features,
+        provider,
+        cwd,
+        feature_values: values,
+    };
+    (out, meta)
+}
+
 fn enrich_agent_with(
     config: Option<&Value>,
     index: &crate::orchestration::AgentIndex<'_>,
+    feature_cache: &mut FeatureCache,
     state: &State,
     agent: &Value,
 ) -> Value {
@@ -1759,7 +2020,8 @@ fn enrich_agent_with(
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
         let cwd = out["cwd"].as_str().map(str::to_owned);
         let values = feature_values_of(&out);
-        let features = provider_features_from_config(config, &provider, cwd.as_deref(), &values);
+        let features =
+            feature_cache.provider_features(config, &provider, cwd.as_deref(), &values);
         if !features.is_empty() || out["features"].is_array() {
             out["features"] = Value::Array(features);
         }
@@ -1770,7 +2032,8 @@ fn enrich_agent_with(
 fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
     let config = crate::config::read(home).ok();
     let index = crate::orchestration::AgentIndex::build(state);
-    enrich_agent_with(config.as_ref(), &index, state, agent)
+    let mut feature_cache = FeatureCache::default();
+    enrich_agent_with(config.as_ref(), &index, &mut feature_cache, state, agent)
 }
 
 pub(crate) fn enrich_batch<'a>(
@@ -1780,9 +2043,10 @@ pub(crate) fn enrich_batch<'a>(
 ) -> Vec<Value> {
     let config = crate::config::read(home).ok();
     let index = crate::orchestration::AgentIndex::build(state);
+    let mut feature_cache = FeatureCache::default();
     agents
         .into_iter()
-        .map(|agent| enrich_agent_with(config.as_ref(), &index, state, agent))
+        .map(|agent| enrich_agent_with(config.as_ref(), &index, &mut feature_cache, state, agent))
         .collect()
 }
 
@@ -1926,27 +2190,26 @@ fn session(
     }
     let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
     // Shared memory's key for this conversation (`memory`), by name to its
-    // `aries_memory` server.
+    // `aries_memory` server, and follow-ups token (`todo`) when enabled.
+    let mut tokens_dirty = false;
     let memory_on = crate::memory::enabled(&config);
     if memory_on && let Some(agent) = host.state.agents.get_mut(agent_id) {
         let existed = agent["memoryToken"].as_str().is_some_and(|s| !s.is_empty());
         let token = crate::memory::ensure_token(agent);
-        if !existed {
-            let _ = host.persist();
-        }
+        tokens_dirty |= !existed;
         env.retain(|(name, _)| name != "ARIES_MEMORY_TOKEN");
         env.push(("ARIES_MEMORY_TOKEN".to_owned(), token));
     }
-    // Follow-ups token (`todo`), only attached when `/todo/enabled` is true.
     let todo_on = crate::todo::enabled(&config);
     if todo_on && let Some(agent) = host.state.agents.get_mut(agent_id) {
         let existed = agent["todoToken"].as_str().is_some_and(|s| !s.is_empty());
         let token = crate::todo::ensure_token(agent);
-        if !existed {
-            let _ = host.persist();
-        }
+        tokens_dirty |= !existed;
         env.retain(|(name, _)| name != "ARIES_TODO_TOKEN");
         env.push(("ARIES_TODO_TOKEN".to_owned(), token));
+    }
+    if tokens_dirty {
+        let _ = host.persist();
     }
     let agent = host.state.agents.get(agent_id).ok_or("Unknown agent")?;
     let provider = text(agent, "provider")?;
@@ -3357,9 +3620,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 if !waiting.is_empty() {
                     host.persist().map_err(|error| error.to_string())?;
                 }
-                for agent in &waiting {
-                    host.update_agent(agent);
-                }
+                host.update_agents(&waiting);
             }
             host.restart_idle_sessions();
             if request["config"].get("providers").is_some() || request["config"].get("removeProviders").is_some() {
@@ -3868,10 +4129,10 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             for (kind, payload) in back {
                 host.publish(kind, payload);
             }
-            host.update_agent(agent_id);
-            for desc_id in &dismissed_descendants {
-                host.update_agent(desc_id);
-            }
+            let mut updated_ids = Vec::with_capacity(1 + dismissed_descendants.len());
+            updated_ids.push(agent_id.to_owned());
+            updated_ids.extend(dismissed_descendants.iter().cloned());
+            host.update_agents(&updated_ids);
             if let Some(id) = emptied {
                 host.publish("workspace_update", json!({"kind":"remove","id":id}));
             }
@@ -3944,9 +4205,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 host.state.agents.get_mut(agent).unwrap()["requiresAttention"] = json!(false);
             }
             host.persist().map_err(|error| error.to_string())?;
-            for agent in &seen {
-                host.update_agent(agent);
-            }
+            host.update_agents(&seen);
             json!({"workspaceId":workspace})
         }
         // A workspace put away with its conversations, and brought back
@@ -3995,9 +4254,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             if let Some(project) = restored_project {
                 host.publish("project.update", json!({"kind":"upsert","project":project}));
             }
-            for agent in &changed {
-                host.update_agent(agent);
-            }
+            host.update_agents(&changed);
             host.publish(
                 "workspace_update",
                 if at.is_null() {
@@ -4172,9 +4429,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             archived_workers_cleanup.extend(archived_children);
             host.persist().map_err(|error| error.to_string())?;
             tell_codex(host, &archived_agents, &Told::Archived(true));
-            for agent in &archived_agents {
-                host.update_agent(agent);
-            }
+            host.update_agents(&archived_agents);
             host.publish("project.update", json!({"kind":"remove","projectId":key}));
             for workspace_id in removed_workspaces {
                 archived_workspaces_cleanup.push(workspace_id.clone());
@@ -5070,5 +5325,108 @@ mod tests {
             Some(after_busy),
             "recovering turn must not refresh inactivity deadline"
         );
+    }
+
+    #[test]
+    fn artifacts_reads_cold_timelines_without_caching_in_host_and_deduplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let img = work.join("preview.png");
+        std::fs::write(&img, b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let mut state = State::default();
+        let now_str = now();
+        for (id, updated) in [("agent_cold_1", "2026-12-16T10:00:00Z"), ("agent_cold_2", "2026-12-16T10:01:00Z")] {
+            state.agents.insert(
+                id.into(),
+                json!({
+                    "id": id,
+                    "cwd": work.display().to_string(),
+                    "createdAt": now_str,
+                    "updatedAt": updated,
+                    "archivedAt": Value::Null,
+                }),
+            );
+            let mut tl = Timeline::load(home.join("timelines").join(format!("{id}.jsonl"))).unwrap();
+            tl.push(&json!({
+                "type": "tool_call",
+                "detail": {"type": "write", "filePath": img.display().to_string()}
+            }));
+            tl.save().unwrap();
+        }
+
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        assert!(host.timelines.is_empty());
+
+        let found = host.artifacts_all();
+        assert_eq!(found.len(), 1, "duplicate paths across agents must be deduplicated");
+        assert!(
+            host.timelines.is_empty(),
+            "artifacts_all must not retain cold historical timelines in Host.timelines"
+        );
+        assert!(host.is_artifact("agent_cold_1", &img));
+        assert!(
+            host.timelines.is_empty(),
+            "is_artifact must not retain cold historical timelines in Host.timelines"
+        );
+    }
+
+    #[test]
+    fn event_usage_reuses_cached_meta_and_update_agents_batches_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        state.agents.insert(
+            "parent_1".into(),
+            json!({
+                "id": "parent_1",
+                "provider": "claude",
+                "status": "running",
+                "cwd": home.display().to_string(),
+                "archivedAt": Value::Null,
+            }),
+        );
+        state.agents.insert(
+            "worker_1".into(),
+            json!({
+                "id": "worker_1",
+                "provider": "claude",
+                "status": "running",
+                "parentAgentId": "parent_1",
+                "lineage": {"parentAgentId": "parent_1", "visibility": "supervised", "notifyParent": true},
+                "cwd": home.display().to_string(),
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        // `Host::new` resets stale `running` statuses from a previous process;
+        // mark both agents running as they are during a live turn.
+        host.state.agents.get_mut("parent_1").unwrap()["status"] = json!("running");
+        host.state.agents.get_mut("worker_1").unwrap()["status"] = json!("running");
+        let mut rx = host.events.subscribe();
+
+        host.update_agents(&["parent_1".into(), "worker_1".into()]);
+        let mut seen = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if ev.pointer("/message/type").and_then(Value::as_str) == Some("agent_update") {
+                seen.push(ev.pointer("/message/payload/agent/id").unwrap().as_str().unwrap().to_owned());
+            }
+        }
+        assert_eq!(seen, vec!["parent_1", "worker_1"]);
+        assert!(host.usage_meta.contains_key("parent_1"));
+
+        // Identical repeated usage ticks should not spam updates; changed usage hits cached meta
+        // and preserves `orchStats` / `waitingOnWorkers`.
+        host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
+        let ev1 = rx.try_recv().expect("usage update published");
+        assert_eq!(ev1.pointer("/message/payload/agent/lastUsage/inputTokens"), Some(&json!(120)));
+        assert_eq!(ev1.pointer("/message/payload/agent/waitingOnWorkers"), Some(&json!(1)));
+        assert!(ev1.pointer("/message/payload/agent/orchStats").is_some());
+
+        // Duplicate usage tick emits nothing.
+        host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
+        assert!(rx.try_recv().is_err(), "unchanged usage should not broadcast");
     }
 }

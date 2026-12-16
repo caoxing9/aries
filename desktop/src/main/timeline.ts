@@ -6,8 +6,8 @@
 // Local files are shown through `aries-file://` (previews of pictures,
 // pages and PDFs), not `file://`.
 
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { access, readdir, readFile, stat as fsStat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -41,9 +41,18 @@ export interface FileStat {
   size: number
 }
 
-function stat(path: string): FileStat {
+async function pathExists(path: string): Promise<boolean> {
   try {
-    const s = statSync(expand(path))
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function stat(path: string): Promise<FileStat> {
+  try {
+    const s = await fsStat(expand(path))
     return { exists: true, dir: s.isDirectory(), size: s.size }
   } catch {
     return { exists: false, dir: false, size: 0 }
@@ -53,33 +62,42 @@ function stat(path: string): FileStat {
 // ---------------------------------------------------------------------------
 // The agents' records (`usage::scan::roots`)
 
-function roots(kind: 'claude' | 'codex'): string[] {
+async function roots(kind: 'claude' | 'codex'): Promise<string[]> {
   const home = homedir()
-  if (kind === 'claude') {
-    const config = process.env.CLAUDE_CONFIG_DIR?.trim()
-    const list = config
-      ? config.split(',').map((d) => join(d.trim(), 'projects'))
-      : [join(home, '.config/claude/projects'), join(home, '.claude/projects')]
-    return list.filter((d) => existsSync(d))
-  }
-  const codex = process.env.CODEX_HOME || join(home, '.codex')
-  return [join(codex, 'sessions'), join(codex, 'archived_sessions')].filter((d) => existsSync(d))
+  const candidates =
+    kind === 'claude'
+      ? (() => {
+          const config = process.env.CLAUDE_CONFIG_DIR?.trim()
+          return config
+            ? config.split(',').map((d) => join(d.trim(), 'projects'))
+            : [join(home, '.config/claude/projects'), join(home, '.claude/projects')]
+        })()
+      : (() => {
+          const codex = process.env.CODEX_HOME || join(home, '.codex')
+          return [join(codex, 'sessions'), join(codex, 'archived_sessions')]
+        })()
+  const checks = await Promise.all(candidates.map(pathExists))
+  return candidates.filter((_, i) => checks[i])
 }
 
 /** The `.jsonl` files under `dir`, the latest first. */
-function records(dir: string, depth = 0, out: { path: string; at: number }[] = []): { path: string; at: number }[] {
+async function records(
+  dir: string,
+  depth = 0,
+  out: { path: string; at: number }[] = [],
+): Promise<{ path: string; at: number }[]> {
   if (depth > 6) return out
   let names: string[] = []
   try {
-    names = readdirSync(dir)
+    names = await readdir(dir)
   } catch {
     return out
   }
   for (const name of names) {
     const path = join(dir, name)
     try {
-      const s = statSync(path)
-      if (s.isDirectory()) records(path, depth + 1, out)
+      const s = await fsStat(path)
+      if (s.isDirectory()) await records(path, depth + 1, out)
       else if (name.endsWith('.jsonl')) out.push({ path, at: s.mtimeMs })
     } catch {}
   }
@@ -93,7 +111,32 @@ export const claudeFolder = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g
 // ---------------------------------------------------------------------------
 // Pictures
 
+const MAX_MISSED = 500
+const MAX_PATHS = 500
+
 const missed = new Set<string>()
+
+/** Inserts `key` into a bounded Set, evicting the oldest entry past `max`. */
+export function addBoundedSet(set: Set<string>, key: string, max = MAX_MISSED): void {
+  if (set.has(key)) set.delete(key)
+  set.add(key)
+  while (set.size > max) {
+    const oldest = set.values().next().value
+    if (oldest === undefined) break
+    set.delete(oldest)
+  }
+}
+
+/** Inserts `key`/`value` into a bounded Map, evicting the oldest entry past `max`. */
+export function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, max = MAX_PATHS): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > max) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
 
 function claudePictures(line: string): string[] {
   try {
@@ -140,8 +183,8 @@ async function agentPictures(cwd: string, messageId: string, text: string): Prom
   if (missed.has(key)) return []
   if (/^[0-9a-f-]{36}$/i.test(messageId)) {
     const needle = `"uuid":"${messageId}"`
-    for (const root of roots('claude')) {
-      for (const file of records(cwd ? join(root, claudeFolder(cwd)) : root)) {
+    for (const root of await roots('claude')) {
+      for (const file of await records(cwd ? join(root, claudeFolder(cwd)) : root)) {
         const body = await readFile(file.path, 'utf8').catch(() => '')
         const line = body.split('\n').find((l) => l.includes(needle))
         if (line) return claudePictures(line)
@@ -150,9 +193,10 @@ async function agentPictures(cwd: string, messageId: string, text: string): Prom
   }
   const t = text.trim()
   if (messageId || t) {
-    const files = roots('codex')
-      .flatMap((r) => records(r))
-      .slice(0, 300)
+    const codexRoots = await roots('codex')
+    const allFiles = (await Promise.all(codexRoots.map((r) => records(r)))).flat()
+    allFiles.sort((a, b) => b.at - a.at)
+    const files = allFiles.slice(0, 300)
     for (const file of files) {
       const body = await readFile(file.path, 'utf8').catch(() => '')
       const lines = body.split('\n')
@@ -169,7 +213,7 @@ async function agentPictures(cwd: string, messageId: string, text: string): Prom
       }
     }
   }
-  missed.add(key)
+  addBoundedSet(missed, key, MAX_MISSED)
   return []
 }
 
@@ -218,27 +262,44 @@ function keepSent(messageId: string, text: string, pictures: string[]): void {
 
 const paths = new Map<string, { path: string | null; at: number }>()
 
-function recordOf(provider: string, cwd: string, session: string): string | null {
+async function recordOf(provider: string, cwd: string, session: string): Promise<string | null> {
   const known = paths.get(session)
-  if (known && (known.path || Date.now() - known.at < 60_000)) return known.path
+  if (known && (known.path || Date.now() - known.at < 60_000)) {
+    setBoundedMap(paths, session, known, MAX_PATHS)
+    return known.path
+  }
   let found: string | null = null
   if (provider === 'claude') {
-    for (const root of roots('claude')) {
+    for (const root of await roots('claude')) {
       const path = join(root, claudeFolder(cwd), `${session}.jsonl`)
-      if (existsSync(path)) {
+      if (await pathExists(path)) {
         found = path
         break
       }
     }
   } else if (provider === 'codex') {
     const wanted = `${session}.jsonl`
-    found =
-      roots('codex')
-        .flatMap((r) => records(r))
-        .find((f) => f.path.endsWith(wanted))?.path ?? null
+    const codexRoots = await roots('codex')
+    const allFiles = (await Promise.all(codexRoots.map((r) => records(r)))).flat()
+    found = allFiles.find((f) => f.path.endsWith(wanted))?.path ?? null
   }
-  paths.set(session, { path: found, at: Date.now() })
+  setBoundedMap(paths, session, { path: found, at: Date.now() }, MAX_PATHS)
   return found
+}
+
+async function stampOf(
+  provider: string,
+  cwd: string,
+  session: string,
+): Promise<{ size: number; modified: number } | null> {
+  const path = await recordOf(provider, cwd, session)
+  if (!path) return null
+  try {
+    const s = await fsStat(path)
+    return { size: s.size, modified: s.mtimeMs }
+  } catch {
+    return null
+  }
 }
 
 export function registerTimeline(): void {
@@ -256,7 +317,7 @@ export function registerTimeline(): void {
     const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
     if (file.ok && range) {
       void file.body?.cancel()
-      const size = statSync(path).size
+      const size = (await fsStat(path)).size
       const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
       const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
       if (start >= size || start > end) {
@@ -270,7 +331,9 @@ export function registerTimeline(): void {
     }
     return new Response(file.body, { status: file.status, statusText: file.statusText, headers })
   })
-  ipcMain.handle('files:stat', (_event, list: unknown) => (Array.isArray(list) ? list.map((p) => stat(String(p))) : []))
+  ipcMain.handle('files:stat', async (_event, list: unknown) =>
+    Array.isArray(list) ? Promise.all(list.map((p) => stat(String(p)))) : [],
+  )
   ipcMain.handle('shell:openPath', async (_event, path: unknown) => {
     if (typeof path !== 'string' || !(path.startsWith('/') || path.startsWith('~/'))) return 'Not a path'
     return shell.openPath(expand(path))
@@ -292,17 +355,12 @@ export function registerTimeline(): void {
       )
     } catch {}
   })
-  ipcMain.handle('follow:stamps', (_event, list: unknown) => {
+  ipcMain.handle('follow:stamps', async (_event, list: unknown) => {
     if (!Array.isArray(list)) return []
-    return list.map((w: { provider?: string; cwd?: string; session?: string }) => {
-      const path = recordOf(String(w.provider ?? ''), String(w.cwd ?? ''), String(w.session ?? ''))
-      if (!path) return null
-      try {
-        const s = statSync(path)
-        return { size: s.size, modified: s.mtimeMs }
-      } catch {
-        return null
-      }
-    })
+    return Promise.all(
+      list.map((w: { provider?: string; cwd?: string; session?: string }) =>
+        stampOf(String(w.provider ?? ''), String(w.cwd ?? ''), String(w.session ?? '')),
+      ),
+    )
   })
 }

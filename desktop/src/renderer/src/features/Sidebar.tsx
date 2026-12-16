@@ -68,6 +68,7 @@ import {
   createContext,
   type CSSProperties,
   type DragEvent,
+  memo,
   type MouseEvent,
   type ReactNode,
   useContext,
@@ -75,6 +76,7 @@ import {
   useMemo,
   useState,
 } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -101,7 +103,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
 import { type Subagent } from '@aries/core/conversation'
-import { type Agent, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { type Agent, folderName, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -125,7 +127,6 @@ import {
   rowPinned,
   workspaceShownAgent,
   workspaceStatus,
-  workspaceTitle,
 } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { openInNewWindow } from '@/lib/window'
@@ -179,6 +180,7 @@ import { useConversation } from './conversation/store'
 import { StatusMark } from './shell/StatusMark'
 
 const NO_SUBS: Subagent[] = []
+const NO_AGENTS: Agent[] = []
 
 /** The pages the foot's "…" leads to, by the ids a page may be registered under. */
 const PULL_REQUESTS = ['inbox', 'pull-requests']
@@ -260,10 +262,14 @@ export function openSidebarEntry(n: number): void {
   else openWorkspace(entry.workspaceId)
 }
 
-/** Whether ⌘ is held: the rows show their ⌘1–9. */
-function useCommandHeld(): boolean {
+/** Whether ⌘ is held: the rows show their ⌘1–9. Only attaches listeners when numberShortcuts is enabled. */
+function useCommandHeld(enabled: boolean): boolean {
   const [held, setHeld] = useState(false)
   useEffect(() => {
+    if (!enabled) {
+      setHeld(false)
+      return
+    }
     const on = (e: KeyboardEvent) => setHeld(e.metaKey && !e.ctrlKey && !e.altKey)
     const off = () => setHeld(false)
     window.addEventListener('keydown', on)
@@ -274,8 +280,8 @@ function useCommandHeld(): boolean {
       window.removeEventListener('keyup', on)
       window.removeEventListener('blur', off)
     }
-  }, [])
-  return held
+  }, [enabled])
+  return enabled && held
 }
 
 // ---------------------------------------------------------------------------
@@ -607,8 +613,8 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
   )
 }
 
-/** As Claude's: how the sidebar groups and orders conversations, and whose it shows. */
-function OrganizeMenu({ organize }: { organize: Organize }) {
+/** Menu body for OrganizeMenu; mounted only while open so closed project rows don't subscribe to `s.agents`. */
+function OrganizeMenuContent({ organize }: { organize: Organize }) {
   const providers = useApp((s) => s.providers)
   const agents = useApp((s) => s.agents)
   const display = useSettings((s) => s.orchestrationDisplay)
@@ -619,7 +625,67 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
     <MenuRow key={label} icon={icon} label={label} checked={checked} onSelect={onSelect} />
   )
   return (
-    <DropdownMenu>
+    <>
+      {organize.mode === 'group' && (
+        <>
+          <MenuRow icon={<Plus />} label={t('New group…')} onSelect={() => openFrameDialog({ kind: 'new-group' })} />
+          <DropdownMenuSeparator />
+        </>
+      )}
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
+          <PanelLeft className="size-4 text-muted-foreground" />
+          {t('Organize sidebar')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-44">
+          {pick(t('By project'), organize.mode === 'project', () => setOrganize({ mode: 'project' }), <Folder />)}
+          {pick(t('By agent'), organize.mode === 'agent', () => setOrganize({ mode: 'agent' }), <Bot />)}
+          {pick(t('In one list'), organize.mode === 'list', () => setOrganize({ mode: 'list' }), <List />)}
+          {custom && pick(t('By group'), organize.mode === 'group', () => setOrganize({ mode: 'group' }), <Users />)}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
+          <ArrowDownUp className="size-4 text-muted-foreground" />
+          {t('Sort by')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-44">
+          {pick(t('Last updated'), organize.sort === 'updated', () => setOrganize({ sort: 'updated' }))}
+          {pick(t('Date created'), organize.sort === 'created', () => setOrganize({ sort: 'created' }))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
+          <MessageSquare className="size-4 text-muted-foreground" />
+          {t('Agent type')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-44">
+          {pick(t('All agents'), organize.agent === 'all', () => setOrganize({ agent: 'all' }))}
+          {choices.map((p) => pick(p.label, organize.agent === p.id, () => setOrganize({ agent: p.id })))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
+          <GitFork className="size-4 text-muted-foreground" />
+          {t('Subtasks')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-44">
+          {pick(t('In conversation'), display === 'inline', () => updateSettings({ orchestrationDisplay: 'inline' }))}
+          {pick(t('Sidebar tree'), display === 'sidebar-tree', () =>
+            updateSettings({ orchestrationDisplay: 'sidebar-tree' }),
+          )}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    </>
+  )
+}
+
+/** As Claude's: how the sidebar groups and orders conversations, and whose it shows. */
+function OrganizeMenu({ organize }: { organize: Organize }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -631,57 +697,7 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
-        {organize.mode === 'group' && (
-          <>
-            <MenuRow icon={<Plus />} label={t('New group…')} onSelect={() => openFrameDialog({ kind: 'new-group' })} />
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-            <PanelLeft className="size-4 text-muted-foreground" />
-            {t('Organize sidebar')}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-44">
-            {pick(t('By project'), organize.mode === 'project', () => setOrganize({ mode: 'project' }), <Folder />)}
-            {pick(t('By agent'), organize.mode === 'agent', () => setOrganize({ mode: 'agent' }), <Bot />)}
-            {pick(t('In one list'), organize.mode === 'list', () => setOrganize({ mode: 'list' }), <List />)}
-            {custom && pick(t('By group'), organize.mode === 'group', () => setOrganize({ mode: 'group' }), <Users />)}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-            <ArrowDownUp className="size-4 text-muted-foreground" />
-            {t('Sort by')}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-44">
-            {pick(t('Last updated'), organize.sort === 'updated', () => setOrganize({ sort: 'updated' }))}
-            {pick(t('Date created'), organize.sort === 'created', () => setOrganize({ sort: 'created' }))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-            <MessageSquare className="size-4 text-muted-foreground" />
-            {t('Agent type')}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-44">
-            {pick(t('All agents'), organize.agent === 'all', () => setOrganize({ agent: 'all' }))}
-            {choices.map((p) => pick(p.label, organize.agent === p.id, () => setOrganize({ agent: p.id })))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSeparator />
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-            <GitFork className="size-4 text-muted-foreground" />
-            {t('Subtasks')}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-44">
-            {pick(t('In conversation'), display === 'inline', () => updateSettings({ orchestrationDisplay: 'inline' }))}
-            {pick(t('Sidebar tree'), display === 'sidebar-tree', () =>
-              updateSettings({ orchestrationDisplay: 'sidebar-tree' }),
-            )}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+        {open && <OrganizeMenuContent organize={organize} />}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -703,8 +719,12 @@ function ProjectList() {
     () => (organize.mode === 'project' ? [] : conversationGroups(all, organize, label, grouping)),
     [all, organize, label, grouping],
   )
-  const held = useCommandHeld()
+  const pinnedByConversation = useMemo(
+    () => (organize.mode === 'project' ? [] : pinnedConversations(all, organize)),
+    [all, organize],
+  )
   const numbers = useSettings((s) => s.numberShortcuts)
+  const held = useCommandHeld(numbers)
   const badges = useMemo(() => {
     const map: Badges = new Map()
     if (!held || !numbers) return map
@@ -720,7 +740,7 @@ function ProjectList() {
   const nothing =
     organize.mode === 'project'
       ? groups.length === 0
-      : rest.every((g) => g.agents.length === 0 && !g.group) && pinnedConversations(all, organize).length === 0
+      : rest.every((g) => g.agents.length === 0 && !g.group) && pinnedByConversation.length === 0
   if (nothing) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -732,7 +752,6 @@ function ProjectList() {
   const pinned = groups.find((g) => !g.project)
   const projects = groups.filter((g) => g.project)
   const order = projects.map((p) => p.project!.id)
-  const pinnedByConversation = organize.mode === 'project' ? [] : pinnedConversations(all, organize)
   return (
     <div
       className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2"
@@ -1555,15 +1574,23 @@ function RowMenu({
 }
 
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
-function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
-  const agents = useApp((s) => s.agents)
+const ConversationRow = memo(function ConversationRow({
+  agent,
+  workspace,
+  badge,
+}: {
+  agent: Agent
+  workspace?: Workspace
+  badge?: number
+}) {
+  const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
+  const status = useApp((s) => rowStatus(agent, s.agents))
   const display = useSettings((s) => s.orchestrationDisplay)
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const userExpanded = useOrchestration((s) => s.treeExpanded[agent.id] ?? null)
   const setUserExpanded = (expanded: boolean | null) => setTreeExpanded(agent.id, expanded)
-  const workers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const activeTreeWorkers = useMemo(
     () =>
       workers.filter(
@@ -1621,7 +1648,7 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
           ) : undefined
         }
         title={title}
-        status={rowStatus(agent, agents)}
+        status={status}
         badge={badge}
         collapsedBadge={
           showTree && !treeExpanded ? (
@@ -1656,15 +1683,16 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
       {showTree && treeExpanded && <SidebarWorkerTree parentId={agent.id} workers={workers} subagents={subs} />}
     </>
   )
-}
+})
 
-function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: number }) {
-  const agents = useApp((s) => s.agents)
+const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: number }) {
+  // The row shows its newest conversation: its pin is that conversation's.
+  const shown = useApp((s) => workspaceShownAgent(w, s.agents))
+  const status = useApp((s) => workspaceStatus(w, s.agents))
+  const workers = useApp(useShallow((s) => (shown ? supervisedWorkersOf(s.agents, shown.id) : NO_AGENTS)))
   const colors = useApp((s) => s.labelColors)
   const display = useSettings((s) => s.orchestrationDisplay)
-  const title = workspaceTitle(w, agents)
-  // The row shows its newest conversation: its pin is that conversation's.
-  const shown = workspaceShownAgent(w, agents)
+  const title = shown ? conversationTitle(shown) : w.name || w.branch || w.projectName || folderName(w.directory)
   const userExpanded = useOrchestration((s) => (shown ? (s.treeExpanded[shown.id] ?? null) : null))
   const setUserExpanded = (expanded: boolean | null) => {
     if (shown) setTreeExpanded(shown.id, expanded)
@@ -1676,7 +1704,6 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const hasOpenChild = !!openWorker || !!openSub
   const selected = isCurrentWorkspace && !hasOpenChild
   const row = { agent: shown, workspace: w }
-  const workers = useMemo(() => (shown ? supervisedWorkersOf(agents, shown.id) : []), [agents, shown])
   const activeTreeWorkers = useMemo(
     () =>
       shown
@@ -1733,7 +1760,7 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
           ) : undefined
         }
         title={title}
-        status={workspaceStatus(w, agents)}
+        status={status}
         badge={badge}
         extra={
           w.labels?.length ? (
@@ -1783,7 +1810,7 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
       )}
     </>
   )
-}
+})
 
 /** With no projects: what the service is doing, and a way to start it again when it would not start. */
 function ServiceStatus() {

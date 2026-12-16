@@ -15,8 +15,10 @@
 
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 pub(crate) mod watch;
@@ -263,11 +265,66 @@ fn read(path: PathBuf) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Codex's catalog and config here.
-fn codex_here(settings: &Value) -> (Value, String) {
+struct CachedCodex {
+    config_rev: Revision,
+    catalog_path: PathBuf,
+    catalog_rev: Revision,
+    catalog: Value,
+    config: String,
+    speeds: Option<(Vec<Value>, String)>,
+}
+
+static CODEX_CACHE: Mutex<Option<HashMap<PathBuf, Arc<CachedCodex>>>> = Mutex::new(None);
+const MAX_CODEX_CACHE_ENTRIES: usize = 32;
+
+/// Codex's catalog and config here, cached by `(config.toml, catalog)` file revisions
+/// so batch enrichment never re-reads or re-parses `models_cache.json` repeatedly.
+fn codex_here_cached(settings: &Value) -> Arc<CachedCodex> {
     let dir = kept(settings, "CODEX_HOME", ".codex");
-    let config = fs::read_to_string(dir.join("config.toml")).unwrap_or_default();
-    (read(codex_catalog(&config, &dir)), config)
+    let config_path = dir.join("config.toml");
+    let config_rev = Revision::read(config_path.clone());
+    {
+        let guard = CODEX_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard.as_ref().and_then(|map| map.get(&dir))
+            && entry.config_rev == config_rev
+            && entry.catalog_rev.current()
+        {
+            return Arc::clone(entry);
+        }
+    }
+    let config = fs::read_to_string(&config_path).unwrap_or_default();
+    let catalog_path = codex_catalog(&config, &dir);
+    let catalog_rev = Revision::read(catalog_path.clone());
+    let catalog = read(catalog_path.clone());
+    let speeds = codex_speeds_in(&catalog, &config);
+    let entry = Arc::new(CachedCodex {
+        config_rev,
+        catalog_path,
+        catalog_rev,
+        catalog,
+        config,
+        speeds,
+    });
+    let mut guard = CODEX_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() >= MAX_CODEX_CACHE_ENTRIES && !map.contains_key(&dir) {
+        map.clear();
+    }
+    map.insert(dir, Arc::clone(&entry));
+    entry
+}
+
+/// Returns Codex's `(config.toml, catalog)` paths using the mtime-keyed cache
+/// so periodic watches avoid re-reading `config.toml` when its mtime is unchanged.
+pub(crate) fn codex_watch_paths(settings: &Value) -> [PathBuf; 2] {
+    let dir = kept(settings, "CODEX_HOME", ".codex");
+    let config_path = dir.join("config.toml");
+    let cached = codex_here_cached(settings);
+    [config_path, cached.catalog_path.clone()]
 }
 
 /// The speeds Codex here offers beyond its standard one (Fast is
@@ -275,8 +332,7 @@ fn codex_here(settings: &Value) -> (Value, String) {
 /// them — `None` if none does — and the one its config starts on
 /// (`default` for the standard one).
 pub(crate) fn codex_speeds(settings: &Value) -> Option<(Vec<Value>, String)> {
-    let (catalog, config) = codex_here(settings);
-    codex_speeds_in(&catalog, &config)
+    codex_here_cached(settings).speeds.clone()
 }
 
 fn codex_speeds_in(catalog: &Value, config: &str) -> Option<(Vec<Value>, String)> {
@@ -313,7 +369,7 @@ fn codex_speeds_in(catalog: &Value, config: &str) -> Option<(Vec<Value>, String)
 /// The speeds `model` takes in Codex's catalog here; `None` if the
 /// catalog does not have it.
 pub(crate) fn codex_model_speeds(settings: &Value, model: &str) -> Option<Vec<String>> {
-    codex_model_speeds_in(&codex_here(settings).0, model)
+    codex_model_speeds_in(&codex_here_cached(settings).catalog, model)
 }
 
 fn codex_model_speeds_in(catalog: &Value, model: &str) -> Option<Vec<String>> {
@@ -347,9 +403,8 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
         ));
     }
     if family == "codex" {
-        let dir = kept(settings, "CODEX_HOME", ".codex");
-        let config = fs::read_to_string(dir.join("config.toml")).unwrap_or_default();
-        return codex(&read(codex_catalog(&config, &dir)), &config);
+        let cached = codex_here_cached(settings);
+        return codex(&cached.catalog, &cached.config);
     }
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
     // The catalog fetched last, of those kept.
@@ -585,5 +640,39 @@ mod tests {
             codex_catalog("", Path::new("/h")),
             Path::new("/h/models_cache.json")
         );
+    }
+
+    #[test]
+    fn codex_speeds_cache_serves_hits_and_invalidates_on_file_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = json!({"env": {"CODEX_HOME": dir.path().display().to_string()}});
+        let catalog_v1 = json!({"models": [
+            {"slug": "m1", "service_tiers": [{"id": "priority", "name": "Fast", "description": "2x"}]}
+        ]});
+        fs::write(dir.path().join("models_cache.json"), catalog_v1.to_string()).unwrap();
+        fs::write(dir.path().join("config.toml"), "service_tier = \"fast\"\n").unwrap();
+
+        let (speeds1, tier1) = codex_speeds(&settings).unwrap();
+        assert_eq!(speeds1.len(), 1);
+        assert_eq!(tier1, "priority");
+
+        // Second call hits cache and returns identical data.
+        let (speeds2, tier2) = codex_speeds(&settings).unwrap();
+        assert_eq!(speeds2, speeds1);
+        assert_eq!(tier2, "priority");
+
+        // Updating `config.toml` and `models_cache.json` invalidates the mtime/size-keyed cache.
+        let catalog_v2 = json!({"models": [
+            {"slug": "m1", "service_tiers": [
+                {"id": "priority", "name": "Fast", "description": "2x"},
+                {"id": "ultrafast", "name": "Ultrafast", "description": "4x"}
+            ]}
+        ]});
+        fs::write(dir.path().join("models_cache.json"), catalog_v2.to_string()).unwrap();
+        fs::write(dir.path().join("config.toml"), "service_tier = \"ultrafast\"\n").unwrap();
+
+        let (speeds3, tier3) = codex_speeds(&settings).unwrap();
+        assert_eq!(speeds3.len(), 2);
+        assert_eq!(tier3, "ultrafast");
     }
 }

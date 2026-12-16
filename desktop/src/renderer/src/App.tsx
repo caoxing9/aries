@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { useRegistry } from '@/lib/registry'
-import { cn } from '@/lib/utils'
 import { SIDEBAR_MAX, SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } from '@/store/layout'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
@@ -77,15 +76,11 @@ function Home() {
 
 function QuitHint() {
   const hint = useQuitHint((s) => s.hint)
+  if (!hint) return null
   return (
     <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
-      <div
-        className={cn(
-          'rounded-[12px] border bg-popover/90 px-6 py-4 text-[16px] font-semibold text-foreground shadow-lg backdrop-blur-xl transition-opacity',
-          hint ? 'opacity-100' : 'opacity-0',
-        )}
-      >
-        {hint ? t(hint) : ''}
+      <div className="rounded-[12px] border bg-popover/90 px-6 py-4 text-[16px] font-semibold text-foreground shadow-lg backdrop-blur-xl">
+        {t(hint)}
       </div>
     </div>
   )

@@ -160,8 +160,21 @@ export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' 
 /** A fork's conversation stands beside the draft, not in it. */
 const chipped = (a: Attachment): boolean => !(a.kind === 'file' && a.context)
 
-/** Every attachment made in this run, by id: a chip undone back finds its attachment here. */
+/** Maximum recent attachments retained for composer undo before oldest entries are evicted. */
+export const MAX_KEPT_ATTACHMENTS = 20
+
+/** Recent attachments made in this run, by id (LRU-capped): a chip undone back finds its attachment here. */
 const kept = new Map<string, Attachment>()
+
+function keepAttachment(a: Attachment): void {
+  kept.delete(a.id)
+  kept.set(a.id, a)
+  while (kept.size > MAX_KEPT_ATTACHMENTS) {
+    const oldest = kept.keys().next().value
+    if (oldest === undefined) break
+    kept.delete(oldest)
+  }
+}
 
 /** Where each composer's caret was last, by key: chips added from the menu go there. */
 const lastCarets = new Map<string, number>()
@@ -171,12 +184,13 @@ export const noteCaret = (key: string, at: number) => lastCarets.set(key, at)
 function syncAttachments(key: string): void {
   const ids = [...new Set((get().chips[key] ?? []).flatMap((k) => (k.startsWith('a:') ? [k.slice(2)] : [])))]
   const now = attachmentsOf(key)
-  now.forEach((a) => kept.set(a.id, a))
+  now.forEach(keepAttachment)
   const byId = new Map(now.map((a) => [a.id, a]))
   const next = [
     ...now.filter((a) => !chipped(a)),
     ...ids.flatMap((id) => {
       const a = byId.get(id) ?? kept.get(id)
+      if (a) keepAttachment(a)
       return a ? [a] : []
     }),
   ]
@@ -320,7 +334,7 @@ export async function addFile(key: string, file: { name: string; mime: string; b
   )
   const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) => {
     const was = kept.get(id)
-    if (was?.kind === 'file') kept.set(id, { ...was, ...patch })
+    if (was?.kind === 'file') keepAttachment({ ...was, ...patch })
     patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
   }
   if (file.bytes.length > UPLOAD_LIMIT) {
@@ -356,7 +370,7 @@ export async function addFile(key: string, file: { name: string; mime: string; b
   if (!attachmentsOf(key).some((a) => a.id === id)) {
     const was = kept.get(id)
     if (was?.kind === 'file')
-      kept.set(id, { ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
+      keepAttachment({ ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
     return
   }
   if (result.file) mark({ status: 'ready', file: result.file })
@@ -395,7 +409,7 @@ export function deliver(
 ): Promise<boolean> {
   const messageId = uuid()
   // The service keeps the words alone: the bubble's pictures are kept here.
-  keepPictures(messageId, images)
+  void keepPictures(messageId, images)
   return (
     session?.sendMessage(agentId, textToSend(text, images), {
       messageId,
@@ -425,8 +439,10 @@ export function sendFromComposer(agent: Agent): boolean {
   const { images, attachments } = payloadOf(list)
   const behavior = nextSendBehavior()
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
-  setDraft(key, '', 0)
+  // Drop sent attachments before resetting the draft so `syncAttachments` never stashes sent base64 payloads into `kept`.
+  for (const a of list) kept.delete(a.id)
   clearAttachments(key)
+  setDraft(key, '', 0)
   const running = isRunning(agent)
   // One waiting on a permission would never end its turn: it is not queued.
   if (running && behavior === 'queue' && agent.pending.length === 0) {
@@ -661,10 +677,73 @@ export function stopBackground(agentId: string, itemId: string, stopToken: strin
     .catch(failed('Could not stop it'))
 }
 
+/** Maximum closed sub-agent timelines kept in memory before LRU eviction. */
+export const MAX_SUB_TIMELINES = 10
+
+const subWatchCounts = new Map<string, number>()
+const subTimelineOrder = new Set<string>()
+
+const touchSubTimeline = (id: string): void => {
+  subTimelineOrder.delete(id)
+  subTimelineOrder.add(id)
+}
+
+function pruneSubTimelines(map: Record<string, SubTimeline>): Record<string, SubTimeline> {
+  const keys = Object.keys(map)
+  if (keys.length <= MAX_SUB_TIMELINES) return map
+  for (const id of keys) {
+    if (!subTimelineOrder.has(id)) subTimelineOrder.add(id)
+  }
+  let next: Record<string, SubTimeline> | null = null
+  let remaining = keys.length
+  for (const id of [...subTimelineOrder]) {
+    if (remaining <= MAX_SUB_TIMELINES) break
+    if (!(id in map)) {
+      subTimelineOrder.delete(id)
+      continue
+    }
+    if (subWatchCounts.has(id)) continue
+    if (!next) next = { ...map }
+    delete next[id]
+    subTimelineOrder.delete(id)
+    remaining -= 1
+  }
+  return next ?? map
+}
+
+function evictSubTimelines(): void {
+  const cur = get().subTimelines
+  const pruned = pruneSubTimelines(cur)
+  if (pruned !== cur) set({ subTimelines: pruned })
+}
+
+/** Ref-counted viewer watch for a sub-agent timeline: only watched sub-agents auto-refresh on updates. */
+export function watchSubTimeline(id: string): () => void {
+  const prev = subWatchCounts.get(id) ?? 0
+  subWatchCounts.set(id, prev + 1)
+  touchSubTimeline(id)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    const cur = subWatchCounts.get(id) ?? 0
+    if (cur <= 1) {
+      subWatchCounts.delete(id)
+      evictSubTimelines()
+    } else {
+      subWatchCounts.set(id, cur - 1)
+    }
+  }
+}
+
 export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
+  touchSubTimeline(id)
   if (!quiet)
     set((s) => ({
-      subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: true } },
+      subTimelines: pruneSubTimelines({
+        ...s.subTimelines,
+        [id]: { items: s.subTimelines[id]?.items ?? [], loading: true },
+      }),
     }))
   try {
     const p =
@@ -680,13 +759,15 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
       (out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]),
       [],
     )
-    set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items, loading: false } } }))
+    touchSubTimeline(id)
+    set((s) => ({ subTimelines: pruneSubTimelines({ ...s.subTimelines, [id]: { items, loading: false } }) }))
   } catch (error) {
+    touchSubTimeline(id)
     set((s) => ({
-      subTimelines: {
+      subTimelines: pruneSubTimelines({
         ...s.subTimelines,
         [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message },
-      },
+      }),
     }))
   }
 }
@@ -694,42 +775,78 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
 // ---------------------------------------------------------------------------
 // The session in use
 
+const sessionBindListeners = new Set<() => void>()
+
+/** Registers a reset hook invoked whenever the active session changes (host switch). */
+export function onSessionBind(fn: () => void): () => void {
+  sessionBindListeners.add(fn)
+  return () => {
+    sessionBindListeners.delete(fn)
+  }
+}
+
+let unbindSession: (() => void) | null = null
+
 /** Listens to `next` (the session of the host in use): uploads answered, sub-agents and background work, queues sent at a turn's end. */
 export function bindSession(next: Session | null): void {
+  unbindSession?.()
+  unbindSession = null
   session = next
+  kept.clear()
+  subWatchCounts.clear()
+  subTimelineOrder.clear()
+  for (const fn of sessionBindListeners) {
+    try {
+      fn()
+    } catch {}
+  }
   set({ commands: {}, suggestions: null, subagents: {}, subTimelines: {}, background: {} })
   if (!next) return
-  next.onServiceEvent('file.upload.response', (payload) => {
-    const id = typeof payload.requestId === 'string' ? payload.requestId : ''
-    const done = uploads.get(id)
-    if (!done) return
-    uploads.delete(id)
-    const file = payload.file
-    done(
-      file && typeof file === 'object' ? { file: file as Json } : { error: String(payload.error ?? 'Upload failed') },
-    )
-  })
-  next.onServiceEvent('rpc_error', (payload) => {
-    const id = typeof payload.requestId === 'string' ? payload.requestId : ''
-    const done = uploads.get(id)
-    if (!done) return
-    uploads.delete(id)
-    done({ error: String(payload.error ?? 'Upload failed') })
-  })
-  next.onServiceEvent('agent.provider_subagents.update', (payload) => {
-    if (payload.kind !== 'upsert') return
-    const sub = subagentOf(payload.subagent)
-    if (!sub?.parentId) return
-    set((s) => ({ subagents: { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) } }))
-    if (get().subTimelines[sub.id]) void loadSubTimeline(sub.parentId, sub.id, true)
-  })
-  next.onServiceEvent('agent.background_work.update', (payload) => {
-    const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
-    if (agentId) set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(payload) } }))
-  })
-  next.store.subscribe((s, prev) => {
-    if (s.agents !== prev.agents) flushQueues()
-  })
+  const offs: (() => void)[] = []
+  offs.push(
+    next.onServiceEvent('file.upload.response', (payload) => {
+      const id = typeof payload.requestId === 'string' ? payload.requestId : ''
+      const done = uploads.get(id)
+      if (!done) return
+      uploads.delete(id)
+      const file = payload.file
+      done(
+        file && typeof file === 'object' ? { file: file as Json } : { error: String(payload.error ?? 'Upload failed') },
+      )
+    }),
+  )
+  offs.push(
+    next.onServiceEvent('rpc_error', (payload) => {
+      const id = typeof payload.requestId === 'string' ? payload.requestId : ''
+      const done = uploads.get(id)
+      if (!done) return
+      uploads.delete(id)
+      done({ error: String(payload.error ?? 'Upload failed') })
+    }),
+  )
+  offs.push(
+    next.onServiceEvent('agent.provider_subagents.update', (payload) => {
+      if (payload.kind !== 'upsert') return
+      const sub = subagentOf(payload.subagent)
+      if (!sub?.parentId) return
+      set((s) => ({ subagents: { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) } }))
+      if (subWatchCounts.has(sub.id)) void loadSubTimeline(sub.parentId, sub.id, true)
+    }),
+  )
+  offs.push(
+    next.onServiceEvent('agent.background_work.update', (payload) => {
+      const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
+      if (agentId) set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(payload) } }))
+    }),
+  )
+  offs.push(
+    next.store.subscribe((s, prev) => {
+      if (s.agents !== prev.agents) flushQueues()
+    }),
+  )
+  unbindSession = () => {
+    for (const off of offs) off()
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -696,51 +696,61 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
 pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
     let timed_out: Vec<(String, u64)> = {
         let host = shared.borrow();
-        let config = crate::config::read(&host.home).unwrap_or(Value::Null);
-        let now_utc = chrono::Utc::now();
-        host.state
-            .agents
-            .iter()
-            .filter_map(|(agent_id, agent)| {
-                if !agent["archivedAt"].is_null() {
-                    return None;
+        let mut config: Option<Value> = None;
+        let mut now_utc: Option<chrono::DateTime<chrono::Utc>> = None;
+        let mut out = Vec::new();
+        for (agent_id, agent) in &host.state.agents {
+            if !agent["archivedAt"].is_null() {
+                continue;
+            }
+            let is_supervised = agent.pointer("/lineage/visibility").and_then(Value::as_str)
+                == Some("supervised")
+                && agent["parentAgentId"].as_str().is_some()
+                && agent.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff");
+            if !is_supervised {
+                continue;
+            }
+            if !matches!(agent["status"].as_str(), Some("running" | "initializing")) {
+                continue;
+            }
+            // Never time out a worker politely waiting for human approval.
+            if agent["pendingPermissions"]
+                .as_array()
+                .is_some_and(|p| !p.is_empty())
+            {
+                continue;
+            }
+            let config =
+                config.get_or_insert_with(|| crate::config::read(&host.home).unwrap_or(Value::Null));
+            let timeout_secs =
+                effective_worker_timeout_secs(&host.home, config, &host.state, agent);
+            if timeout_secs == 0 {
+                continue;
+            }
+            if let Some(last_activity) = host.last_activity(agent_id) {
+                if last_activity.elapsed() >= Duration::from_secs(timeout_secs) {
+                    out.push((agent_id.clone(), timeout_secs));
                 }
-                let is_supervised = agent.pointer("/lineage/visibility").and_then(Value::as_str)
-                    == Some("supervised")
-                    && agent["parentAgentId"].as_str().is_some()
-                    && agent.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff");
-                if !is_supervised {
-                    return None;
-                }
-                if !matches!(agent["status"].as_str(), Some("running" | "initializing")) {
-                    return None;
-                }
-                // Never time out a worker politely waiting for human approval.
-                if agent["pendingPermissions"]
-                    .as_array()
-                    .is_some_and(|p| !p.is_empty())
-                {
-                    return None;
-                }
-                let timeout_secs =
-                    effective_worker_timeout_secs(&host.home, &config, &host.state, agent);
-                if timeout_secs == 0 {
-                    return None;
-                }
-                if let Some(last_activity) = host.last_activity(agent_id) {
-                    return (last_activity.elapsed() >= Duration::from_secs(timeout_secs))
-                        .then(|| (agent_id.clone(), timeout_secs));
-                }
-                let anchor_str = agent["timeoutBaseAt"]
-                    .as_str()
-                    .or_else(|| agent["turnStartedAt"].as_str())
-                    .or_else(|| agent["lastUserMessageAt"].as_str())
-                    .or_else(|| agent["createdAt"].as_str())?;
-                let anchor = chrono::DateTime::parse_from_rfc3339(anchor_str).ok()?;
-                let elapsed = (now_utc - anchor.to_utc()).num_seconds();
-                (elapsed >= timeout_secs as i64).then(|| (agent_id.clone(), timeout_secs))
-            })
-            .collect()
+                continue;
+            }
+            let Some(anchor_str) = agent["timeoutBaseAt"]
+                .as_str()
+                .or_else(|| agent["turnStartedAt"].as_str())
+                .or_else(|| agent["lastUserMessageAt"].as_str())
+                .or_else(|| agent["createdAt"].as_str())
+            else {
+                continue;
+            };
+            let Ok(anchor) = chrono::DateTime::parse_from_rfc3339(anchor_str) else {
+                continue;
+            };
+            let now_utc = *now_utc.get_or_insert_with(chrono::Utc::now);
+            let elapsed = (now_utc - anchor.to_utc()).num_seconds();
+            if elapsed >= timeout_secs as i64 {
+                out.push((agent_id.clone(), timeout_secs));
+            }
+        }
+        out
     };
 
     for (worker_id, timeout_secs) in timed_out {

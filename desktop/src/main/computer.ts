@@ -4,10 +4,13 @@
 // checked here, as only the app can.
 
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 
 import { BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
@@ -118,18 +121,22 @@ function skydiveChanged(): void {
 
 /** The newest release's app (`OpenSkydive-<version>.zip`), downloaded and unpacked into `SKYDIVE_HOME`. */
 async function downloadSkydive(): Promise<void> {
-  const release = (await (
-    await fetch(SKYDIVE_LATEST, { headers: { Accept: 'application/vnd.github+json' } })
-  ).json()) as { assets?: { name: string; browser_download_url: string }[] }
+  const releaseRes = await fetch(SKYDIVE_LATEST, {
+    headers: { Accept: 'application/vnd.github+json' },
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!releaseRes.ok) throw new Error(`HTTP ${releaseRes.status}`)
+  const release = (await releaseRes.json()) as { assets?: { name: string; browser_download_url: string }[] }
   const asset = release.assets?.find((a) => /^OpenSkydive.*\.zip$/i.test(a.name))
   if (!asset) throw new Error(t('OpenSkydive has no download yet. Its page has the latest.'))
-  const response = await fetch(asset.browser_download_url)
+  const response = await fetch(asset.browser_download_url, { signal: AbortSignal.timeout(120_000) })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (!response.body) throw new Error('Empty OpenSkydive download')
   await mkdir(SKYDIVE_HOME, { recursive: true })
   const zip = join(SKYDIVE_HOME, 'download.zip')
   const next = join(SKYDIVE_HOME, 'unpacked')
   try {
-    await writeFile(zip, Buffer.from(await response.arrayBuffer()))
+    await pipeline(Readable.fromWeb(response.body as WebReadableStream), createWriteStream(zip))
     await rm(next, { recursive: true, force: true })
     // ditto keeps the signature and its extended attributes whole.
     if (!(await run('/usr/bin/ditto', ['-x', '-k', zip, next]))) throw new Error('Could not unpack OpenSkydive')
@@ -163,6 +170,7 @@ ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
         await downloadSkydive()
       } finally {
         downloading = false
+        skydiveChanged()
       }
     }
     await mkdir(SKYDIVE_HOME, { recursive: true })

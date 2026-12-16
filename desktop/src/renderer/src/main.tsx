@@ -17,6 +17,14 @@ catchUp()
 setLang(useSettings.getState().language)
 useSettings.subscribe((settings) => setLang(settings.language))
 
+// Pause infinite CSS animations when the window is hidden or minimized.
+const syncDocumentVisibility = () => {
+  if (document.hidden) document.documentElement.dataset.hidden = ''
+  else delete document.documentElement.dataset.hidden
+}
+syncDocumentVisibility()
+document.addEventListener('visibilitychange', syncDocumentVisibility)
+
 /** The app, mounted again in the other language when it changes. */
 function Root() {
   const zh = useZh()

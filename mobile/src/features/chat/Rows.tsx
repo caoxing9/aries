@@ -89,6 +89,7 @@ import { subscribeTick } from '@/features/orchestration/activity'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
 import {
   cachedDeliveryCandidates,
+  cachedLatestAgentIdByTitle,
   conciseReplyExcerpt,
   type DeliveryStatus,
   matchDeliveredWorker,
@@ -708,13 +709,7 @@ function UserBubble({
  * conversation (the latest by that name, while it is here).
  */
 function SentConversationChip({ name, scale }: { name: string; scale: number }) {
-  const agentId = useApp((s) => {
-    let best: Agent | undefined
-    for (const a of Object.values(s.agents)) {
-      if (a.title === name && (!best || a.updatedAt > best.updatedAt)) best = a
-    }
-    return best?.id
-  })
+  const agentId = useApp((s) => cachedLatestAgentIdByTitle(s.agents, name))
   const chip = (
     <View
       className="flex-row items-center rounded-md border border-foreground/15 bg-foreground/[0.06]"

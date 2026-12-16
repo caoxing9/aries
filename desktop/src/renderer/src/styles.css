@@ -675,6 +675,12 @@ html[data-motion='reduced'] ::after {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
 }
+/* Hidden/minimized windows pause infinite CSS animations to avoid idle GPU/CPU burn. */
+html[data-hidden] *,
+html[data-hidden] ::before,
+html[data-hidden] ::after {
+  animation-play-state: paused !important;
+}
 :root {
   --code-solarized: #fdf6e3;
 }

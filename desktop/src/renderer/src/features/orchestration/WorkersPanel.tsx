@@ -5,10 +5,11 @@
 
 import { ChevronLeft, ChevronRight, Columns2, LoaderCircle, Users } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
 import { type Subagent } from '@aries/core/conversation'
-import { isRunning, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { type Agent, isRunning, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import {
   childDotStatus,
@@ -25,7 +26,7 @@ import {
 } from '@aries/core/subagents'
 import { registerPanel } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { openAgentId, useApp } from '@/store/app'
+import { useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { useConversation } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
@@ -35,6 +36,7 @@ import { openChildView, openWorkersCompare, useOrchestration, WORKERS_PANEL_ID }
 import { WorkerView } from './WorkerView'
 
 const NO_SUBS: Subagent[] = []
+const NO_WORKERS: Agent[] = []
 
 function WorkersTabLabel() {
   useZh()
@@ -164,26 +166,21 @@ function CompactSiblingSwitcher({
 
 function WorkersPanel({ workspace }: { workspace: Workspace }) {
   useZh()
-  const agents = useApp((s) => s.agents)
   const openWorker = useOrchestration((s) => s.openWorker)
   const openSub = useConversation((s) => s.openSub)
-  const activeAgentId = openAgentId()
-
-  const matchesWorkspace = (pid: string | undefined): pid is string =>
-    !!pid && agents[pid]?.workspaceId === workspace.id && !agents[pid]?.archived
-
-  const openSubMatches = !!openSub && matchesWorkspace(openSub.parentId)
-  const openWorkerMatches = !!openWorker && matchesWorkspace(openWorker.parentId)
-  const parentId = openSubMatches
-    ? openSub.parentId
-    : openWorkerMatches
-      ? openWorker.parentId
-      : matchesWorkspace(activeAgentId)
-        ? activeAgentId
-        : undefined
-  const parent = parentId ? agents[parentId] : undefined
-
-  const allWorkers = useMemo(() => (parentId ? supervisedWorkersOf(agents, parentId) : []), [agents, parentId])
+  const { parentId, openSubMatches, openWorkerMatches } = useApp(
+    useShallow((s) => {
+      const matches = (pid: string | undefined): pid is string =>
+        !!pid && s.agents[pid]?.workspaceId === workspace.id && !s.agents[pid]?.archived
+      const subOk = !!openSub && matches(openSub.parentId)
+      const workerOk = !!openWorker && matches(openWorker.parentId)
+      const active = s.view.kind === 'workspace' ? s.view.agentId : undefined
+      const pid = subOk ? openSub.parentId : workerOk ? openWorker.parentId : matches(active) ? active : undefined
+      return { parentId: pid, openSubMatches: subOk, openWorkerMatches: workerOk }
+    }),
+  )
+  const parent = useApp((s) => (parentId ? s.agents[parentId] : undefined))
+  const allWorkers = useApp(useShallow((s) => (parentId ? supervisedWorkersOf(s.agents, parentId) : NO_WORKERS)))
   const allSubs = useConversation((s) => (parentId ? (s.subagents[parentId] ?? NO_SUBS) : NO_SUBS))
 
   const selected: ChildRef | null = useMemo(() => {

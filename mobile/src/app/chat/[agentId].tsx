@@ -525,18 +525,27 @@ export default function Chat() {
     [insets.bottom],
   )
 
+  const activeSession = useActive((a) => a.session)
+
   // On screen: its timeline loaded and kept live, its attention cleared, its sub-agents and background work known.
   useFocusEffect(
     useCallback(() => {
       useActive.setState({ onScreen: agentId })
-      session()?.openAgent(agentId)
-      rememberPlace(session()?.store.getState().agents[agentId]?.workspaceId)
+      activeSession?.openAgent(agentId)
+      rememberPlace(activeSession?.store.getState().agents[agentId]?.workspaceId)
       loadAgentWork(agentId)
       return () => {
         if (useActive.getState().onScreen === agentId) useActive.setState({ onScreen: null })
       }
-    }, [agentId]),
+    }, [agentId, activeSession]),
   )
+
+  // Keep timeline subscription alive while this screen remains mounted in the stack
+  // (e.g. underneath WorkerScreen) and release cleanly on unmount.
+  useEffect(() => {
+    if (!activeSession || !agentId) return
+    return activeSession.watchTimeline(agentId)
+  }, [activeSession, agentId])
 
   const handleScroll = useCallback((e: ScrollEvent) => {
     const far = e.nativeEvent.contentOffset.y > 600

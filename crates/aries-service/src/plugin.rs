@@ -662,6 +662,51 @@ fn away(home: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// Reads a single top-level installed or bundled plugin/integration directory,
+/// returning `None` if it is not a directory or is a hidden bundled package.
+fn load_top_level(kept: &Value, path: PathBuf, name: &str, builtin: bool) -> Option<Value> {
+    if !path.is_dir() {
+        return None;
+    }
+    let linked =
+        !builtin && fs::symlink_metadata(&path).is_ok_and(|kind| kind.file_type().is_symlink());
+    let dir = fs::canonicalize(&path).unwrap_or(path);
+    let read_result = read(&dir, name);
+    // One that comes with Aries and is put away is not there.
+    if builtin
+        && hidden(
+            kept,
+            read_result
+                .as_ref()
+                .is_ok_and(|package| package["optional"] == true),
+            name,
+        )
+    {
+        return None;
+    }
+    // One that cannot be read still says which it is, by its manifest.
+    let mut package = read_result.unwrap_or_else(|error| {
+        json!({"id":name,"name":name,"error":error,"dir":dir.display().to_string(),
+            "kind":if dir.join(INTEGRATION).is_file() { "integration" } else { "plugin" }})
+    });
+    // It is found by its folder, whatever its manifest says now.
+    package["id"] = json!(name);
+    package["enabled"] = json!(!among(kept, "off", name));
+    // Where it came from: with Aries, a folder of this computer
+    // (linked), a git address (a clone, which can be updated), or
+    // a file someone handed on.
+    package["source"] = json!(if builtin {
+        "builtin"
+    } else if linked {
+        "folder"
+    } else if dir.join(".git").exists() {
+        "git"
+    } else {
+        "file"
+    });
+    Some(package)
+}
+
 /// The integrations and plugins there are, by name. One whose manifest
 /// cannot be read is listed with why, to be removed or mended.
 pub fn list(home: &Path) -> Vec<Value> {
@@ -669,6 +714,7 @@ pub fn list(home: &Path) -> Vec<Value> {
     // Those installed, then those that come with Aries: one installed
     // under an id takes the place of the one that comes with it.
     let mut packages: Vec<Value> = Vec::new();
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (folder, builtin) in [(Some(root(home)), false), (bundled(), true)] {
         for entry in folder
             .and_then(|folder| fs::read_dir(folder).ok())
@@ -679,46 +725,13 @@ pub fn list(home: &Path) -> Vec<Value> {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if !named(&name) || packages.iter().any(|known| known["id"] == name.as_str()) {
+            if !named(&name) || seen_ids.contains(&name) {
                 continue;
             }
-            let path = entry.path();
-            if !path.is_dir() {
+            let Some(package) = load_top_level(&kept, entry.path(), &name, builtin) else {
                 continue;
-            }
-            // One that comes with Aries and is put away is not there.
-            if builtin
-                && hidden(
-                    &kept,
-                    read(&path, &name).is_ok_and(|package| package["optional"] == true),
-                    &name,
-                )
-            {
-                continue;
-            }
-            let linked =
-                fs::symlink_metadata(&path).is_ok_and(|kind| kind.file_type().is_symlink());
-            let dir = fs::canonicalize(&path).unwrap_or(path);
-            // One that cannot be read still says which it is, by its manifest.
-            let mut package = read(&dir, &name).unwrap_or_else(|error| {
-                json!({"id":name,"name":name,"error":error,"dir":dir.display().to_string(),
-                    "kind":if dir.join(INTEGRATION).is_file() { "integration" } else { "plugin" }})
-            });
-            // It is found by its folder, whatever its manifest says now.
-            package["id"] = json!(name);
-            package["enabled"] = json!(!among(&kept, "off", &name));
-            // Where it came from: with Aries, a folder of this computer
-            // (linked), a git address (a clone, which can be updated), or
-            // a file someone handed on.
-            package["source"] = json!(if builtin {
-                "builtin"
-            } else if linked {
-                "folder"
-            } else if dir.join(".git").exists() {
-                "git"
-            } else {
-                "file"
-            });
+            };
+            seen_ids.insert(name);
             packages.push(package);
         }
     }
@@ -735,13 +748,7 @@ pub fn list(home: &Path) -> Vec<Value> {
                 continue;
             };
             let dir = entry.path();
-            if !named(&name)
-                || !dir.join(INTEGRATION).is_file()
-                || packages
-                    .iter()
-                    .chain(&brought)
-                    .any(|known| known["id"] == name.as_str())
-            {
+            if !named(&name) || !dir.join(INTEGRATION).is_file() || seen_ids.contains(&name) {
                 continue;
             }
             let mut integration = read(&dir, &name).unwrap_or_else(
@@ -752,6 +759,7 @@ pub fn list(home: &Path) -> Vec<Value> {
                 json!(plugin["enabled"] == true && !among(&kept, "off", &name));
             integration["source"] = json!("plugin");
             integration["from"] = plugin["id"].clone();
+            seen_ids.insert(name);
             brought.push(integration);
         }
     }
@@ -769,7 +777,73 @@ pub fn among_named<'a>(list: &'a Value, wanted: &str) -> Option<&'a Value> {
 }
 
 pub fn find(home: &Path, id: &str) -> Option<Value> {
-    list(home).into_iter().find(|plugin| plugin["id"] == id)
+    if !named(id) {
+        return None;
+    }
+    let kept = kept(home);
+    // 1. Installed package directly at `<home>/plugins/<id>`.
+    if let Some(package) = load_top_level(&kept, root(home).join(id), id, false) {
+        return Some(package);
+    }
+    // 2. Bundled package directly at `<bundled>/<id>` (when not hidden).
+    let bundled_root = bundled();
+    if let Some(ref folder) = bundled_root
+        && let Some(package) = load_top_level(&kept, folder.join(id), id, true)
+    {
+        return Some(package);
+    }
+    // 3. Integration bundled inside a visible top-level plugin (`<plugin>/integrations/<id>`):
+    //    stat the exact candidate path before reading any manifest so unrelated plugins
+    //    are never parsed.
+    let mut seen_parents: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (folder, builtin) in [(Some(root(home)), false), (bundled_root, true)] {
+        for entry in folder
+            .and_then(|folder| fs::read_dir(folder).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Some(parent_name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !named(&parent_name) || seen_parents.contains(&parent_name) {
+                continue;
+            }
+            let parent_path = entry.path();
+            if !parent_path.is_dir() {
+                continue;
+            }
+            if !builtin {
+                seen_parents.insert(parent_name.clone());
+            }
+            let parent_dir = fs::canonicalize(&parent_path).unwrap_or(parent_path);
+            if parent_dir.join(INTEGRATION).is_file() {
+                continue;
+            }
+            let integration_dir = parent_dir.join("integrations").join(id);
+            if !integration_dir.join(INTEGRATION).is_file() {
+                continue;
+            }
+            if builtin {
+                let optional = read(&parent_dir, &parent_name)
+                    .is_ok_and(|package| package["optional"] == true);
+                if hidden(&kept, optional, &parent_name) {
+                    continue;
+                }
+                seen_parents.insert(parent_name.clone());
+            }
+            let parent_enabled = !among(&kept, "off", &parent_name);
+            let mut integration = read(&integration_dir, id).unwrap_or_else(|error| {
+                json!({"id":id,"name":id,"kind":"integration","error":error,"dir":integration_dir.display().to_string()})
+            });
+            integration["id"] = json!(id);
+            integration["enabled"] = json!(parent_enabled && !among(&kept, "off", id));
+            integration["source"] = json!("plugin");
+            integration["from"] = json!(parent_name);
+            return Some(integration);
+        }
+    }
+    None
 }
 
 /// The values set on this computer for its own parameters.
@@ -1007,18 +1081,38 @@ impl RunGroupError {
     }
 }
 
-/// Runs a plugin shell command in its own process group with optional stdin
-/// bytes so timeouts and cancellation terminate any child or grandchild
-/// processes cleanly, distinguishing timeouts from spawn/wait I/O errors.
-async fn run_in_group_outcome(
-    command: &str,
+/// Maximum stdout/stderr bytes retained per plugin command; remaining bytes
+/// are drained to EOF so noisy children cannot allocate unbounded RAM or block.
+const MAX_PLUGIN_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(mut pipe: R, limit: usize) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match tokio::io::AsyncReadExt::read(&mut pipe, &mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if buf.len() < limit {
+                    let keep = (limit - buf.len()).min(n);
+                    buf.extend_from_slice(&chunk[..keep]);
+                }
+            }
+        }
+    }
+    buf
+}
+
+/// Runs a prepared `Command` in its own process group with optional stdin
+/// bytes and capped stdout/stderr capture so timeouts and cancellation
+/// terminate any child or grandchild processes cleanly.
+async fn run_cmd_in_group_outcome(
+    mut cmd: tokio::process::Command,
     dir: &str,
     envs: Vec<(String, String)>,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
     timeout_msg: &str,
 ) -> Result<std::process::Output, RunGroupError> {
-    let mut cmd = crate::platform::sh(command);
     cmd.current_dir(dir)
         .envs(envs)
         .stdin(if stdin_bytes.is_some() {
@@ -1056,18 +1150,16 @@ async fn run_in_group_outcome(
         }
     };
     let read_out = async {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe.take() {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+        match stdout_pipe.take() {
+            Some(pipe) => read_capped(pipe, MAX_PLUGIN_OUTPUT_BYTES).await,
+            None => Vec::new(),
         }
-        buf
     };
     let read_err = async {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe.take() {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+        match stderr_pipe.take() {
+            Some(pipe) => read_capped(pipe, MAX_PLUGIN_OUTPUT_BYTES).await,
+            None => Vec::new(),
         }
-        buf
     };
     let run = async {
         let ((), status, stdout, stderr) = tokio::join!(write_in, child.wait(), read_out, read_err);
@@ -1092,6 +1184,28 @@ async fn run_in_group_outcome(
             Err(RunGroupError::Timeout(timeout_msg.to_owned()))
         }
     }
+}
+
+/// Runs a plugin shell command in its own process group with optional stdin
+/// bytes so timeouts and cancellation terminate any child or grandchild
+/// processes cleanly, distinguishing timeouts from spawn/wait I/O errors.
+async fn run_in_group_outcome(
+    command: &str,
+    dir: &str,
+    envs: Vec<(String, String)>,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+    timeout_msg: &str,
+) -> Result<std::process::Output, RunGroupError> {
+    run_cmd_in_group_outcome(
+        crate::platform::sh(command),
+        dir,
+        envs,
+        stdin_bytes,
+        timeout,
+        timeout_msg,
+    )
+    .await
 }
 
 /// Runs a plugin shell command in its own process group with optional stdin
@@ -1585,20 +1699,18 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        let output = tokio::time::timeout(
+        let mut cmd = crate::platform::sh(&format!("{offered} \"$@\""));
+        cmd.arg("aries-plugin").args(args);
+        let output = run_cmd_in_group_outcome(
+            cmd,
+            plugin["dir"].as_str().unwrap_or_default(),
+            environment(&home, &plugin),
+            None,
             Duration::from_secs(60),
-            crate::platform::sh(&format!("{offered} \"$@\""))
-                .arg("aries-plugin")
-                .args(args)
-                .current_dir(plugin["dir"].as_str().unwrap_or_default())
-                .envs(environment(&home, &plugin))
-                .stdin(Stdio::null())
-                .kill_on_drop(true)
-                .output(),
+            "Took longer than 60s",
         )
         .await
-        .map_err(|_| "Took longer than 60s".to_owned())?
-        .map_err(|error| error.to_string())?;
+        .map_err(RunGroupError::into_message)?;
         return Ok(envelope(
             "plugin/use/response",
             json!({"requestId":request["requestId"],"code":output.status.code().unwrap_or(1),
@@ -2738,5 +2850,84 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(definite, super::TodoActionError::Definite(_)));
+    }
+
+    #[test]
+    fn find_matches_list_for_direct_and_plugin_nested_integrations() {
+        let home = tempfile::tempdir().unwrap();
+        let plug_a = home.path().join("plugins/plug-a");
+        fs::create_dir_all(plug_a.join(".aries-plugin")).unwrap();
+        fs::write(
+            plug_a.join(".aries-plugin/plugin.json"),
+            json!({"id": "plug-a", "name": "Plug A"}).to_string(),
+        )
+        .unwrap();
+        let nested = plug_a.join("integrations/sub-int");
+        fs::create_dir_all(nested.join(".aries-plugin")).unwrap();
+        fs::write(
+            nested.join(".aries-plugin/integration.json"),
+            json!({"id": "sub-int", "name": "Sub Integration"}).to_string(),
+        )
+        .unwrap();
+
+        let listed = super::list(home.path());
+        for id in ["plug-a", "sub-int"] {
+            let expected = listed.iter().find(|p| p["id"] == id).cloned();
+            let actual = super::find(home.path(), id);
+            assert_eq!(actual, expected, "find({id}) must match list()");
+        }
+        assert!(super::find(home.path(), "does-not-exist").is_none());
+
+        // Standalone installed integration overrides the plugin-nested one of the same id.
+        let standalone = home.path().join("plugins/sub-int");
+        fs::create_dir_all(standalone.join(".aries-plugin")).unwrap();
+        fs::write(
+            standalone.join(".aries-plugin/integration.json"),
+            json!({"id": "sub-int", "name": "Standalone Sub"}).to_string(),
+        )
+        .unwrap();
+        let found = super::find(home.path(), "sub-int").unwrap();
+        assert_eq!(found["name"], "Standalone Sub");
+        assert_eq!(found["source"], "file");
+        assert!(found["from"].is_null());
+    }
+
+    #[tokio::test]
+    async fn read_capped_bounds_memory_while_draining_to_eof() {
+        let big = vec![b'x'; 64 * 1024];
+        let captured = super::read_capped(std::io::Cursor::new(big), 4096).await;
+        assert_eq!(captured.len(), 4096);
+        assert!(captured.iter().all(|&b| b == b'x'));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_cmd_in_group_kills_grandchild_on_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild.pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+        let cmd = crate::platform::sh(&script);
+        let res = super::run_cmd_in_group_outcome(
+            cmd,
+            dir.path().to_str().unwrap(),
+            Vec::new(),
+            None,
+            std::time::Duration::from_millis(250),
+            "Timed out",
+        )
+        .await;
+        assert!(matches!(res, Err(super::RunGroupError::Timeout(_))));
+        if let Ok(raw) = fs::read_to_string(&pid_file)
+            && let Ok(gpid) = raw.trim().parse::<i32>()
+            && gpid > 0
+        {
+            // Give the kernel a brief moment to reap the killed grandchild.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            unsafe extern "C" {
+                fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
+            }
+            let alive = unsafe { kill(gpid, 0) } == 0;
+            assert!(!alive, "grandchild pid {gpid} should have been killed with process group");
+        }
     }
 }

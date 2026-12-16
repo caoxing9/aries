@@ -16,7 +16,15 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { showPage } from '@/store/app'
@@ -112,7 +120,15 @@ function TodosPage() {
   const [busy, setBusy] = useState(false)
 
   // Pointer drag state for left/right swipe on center card.
-  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null)
+  // Live (dx, dy) stays in refs and mutates DOM transforms inside rAF so dragging causes zero 120Hz re-renders.
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragZone, setDragZone] = useState<'none' | 'left' | 'right'>('none')
+  const draggingIdRef = useRef<string | null>(null)
+  const dragDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 })
+  const dragRafRef = useRef(0)
+  const activeCardRef = useRef<HTMLDivElement | null>(null)
+  const leftHintRef = useRef<HTMLDivElement | null>(null)
+  const rightHintRef = useRef<HTMLDivElement | null>(null)
   const dragOrigin = useRef<{ id: string; x: number; y: number; pointerId: number } | null>(null)
   const dragCrossed = useRef<'none' | 'left' | 'right'>('none')
   const wheelLock = useRef(0)
@@ -206,6 +222,7 @@ function TodosPage() {
       if (confirmTimer.current) clearTimeout(confirmTimer.current)
       if (emberTimer.current) clearTimeout(emberTimer.current)
       if (pulseTimer.current) clearTimeout(pulseTimer.current)
+      if (dragRafRef.current) cancelAnimationFrame(dragRafRef.current)
     }
   }, [])
 
@@ -230,7 +247,33 @@ function TodosPage() {
 
   const doneItems = useMemo(() => items.filter(isDoneItem), [items])
   const autoResolvedCount = useMemo(() => doneItems.filter((it) => it.status === 'auto_resolved').length, [doneItems])
-  const proposedCount = useMemo(() => nowAll.filter((it) => it.status === 'proposed').length, [nowAll])
+  const { proposedCount, feishuCount, checkCount } = useMemo(() => {
+    let proposed = 0
+    let feishu = 0
+    let check = 0
+    for (const it of nowAll) {
+      if (it.status === 'proposed') proposed += 1
+      const cat = cardCategory(it)
+      if (cat === 'feishu') feishu += 1
+      else if (cat === 'check') check += 1
+    }
+    return { proposedCount: proposed, feishuCount: feishu, checkCount: check }
+  }, [nowAll])
+
+  // Prune stale draft overrides for items that have left the "now" shelf.
+  useEffect(() => {
+    setDraftEdits((prev) => {
+      const keys = Object.keys(prev)
+      if (keys.length === 0) return prev
+      const activeIds = new Set(nowAll.map((it) => it.id))
+      if (keys.every((k) => activeIds.has(k))) return prev
+      const next: Record<string, string> = {}
+      for (const k of keys) {
+        if (activeIds.has(k)) next[k] = prev[k]
+      }
+      return next
+    })
+  }, [nowAll])
 
   const nowFiltered = useMemo(() => {
     if (nowFilter === 'all') return nowAll
@@ -269,20 +312,26 @@ function TodosPage() {
   const defaultOpenMonth = doneChapters[0]?.monthKey
 
   const flashEmber = useCallback((mood: EmberMood, say: string, sparks = false, durationMs = 2400) => {
+    if (!mountedRef.current) return
     if (emberTimer.current) clearTimeout(emberTimer.current)
     setEmberMoodOverride(mood)
     setEmberTransientSay(say)
     if (sparks) setSparkKey((k) => k + 1)
     emberTimer.current = setTimeout(() => {
+      if (!mountedRef.current) return
       setEmberMoodOverride(null)
       setEmberTransientSay(null)
     }, durationMs)
   }, [])
 
   const pulseTab = useCallback((target: Shelf, ok = false) => {
+    if (!mountedRef.current) return
     if (pulseTimer.current) clearTimeout(pulseTimer.current)
     setTabPulse({ shelf: target, ok })
-    pulseTimer.current = setTimeout(() => setTabPulse(null), 650)
+    pulseTimer.current = setTimeout(() => {
+      if (!mountedRef.current) return
+      setTabPulse(null)
+    }, 650)
   }, [])
 
   // Keyboard shortcuts: Left/Right cycle cards, Escape closes modal/flip, Cmd/Ctrl+Z undoes.
@@ -361,9 +410,11 @@ function TodosPage() {
           setAnim({ id: item.id, seal: { text: '已记下', tone: 'primary' } })
           flashEmber('happy', '记好了，到点再叫你', true)
           await new Promise((r) => setTimeout(r, 260))
-          setAnim({ id: item.id, seal: { text: '已记下', tone: 'primary' }, fly: 'right' })
-          pulseTab('later')
-          await new Promise((r) => setTimeout(r, 220))
+          if (mountedRef.current) {
+            setAnim({ id: item.id, seal: { text: '已记下', tone: 'primary' }, fly: 'right' })
+            pulseTab('later')
+            await new Promise((r) => setTimeout(r, 220))
+          }
           await acceptTodo(item.id, undefined, `已记下「${item.title}」`)
           return
         }
@@ -471,8 +522,10 @@ function TodosPage() {
         await new Promise((r) => setTimeout(r, 240))
         await snoozeTodo(item.id, opts, sayLabel)
       } finally {
-        setAnim(null)
-        setBusy(false)
+        if (mountedRef.current) {
+          setAnim(null)
+          setBusy(false)
+        }
       }
     },
     [busy, flashEmber, pulseTab],
@@ -488,13 +541,17 @@ function TodosPage() {
         playTodoSound('tear')
         setAnim({ id: item.id, ripping: true })
         await new Promise((r) => setTimeout(r, 240))
-        setAnim({ id: item.id, ripping: true, fly: 'left' })
-        flashEmber('awake', '撕掉了，以后不再提这件事', false, 1800)
-        await new Promise((r) => setTimeout(r, 180))
+        if (mountedRef.current) {
+          setAnim({ id: item.id, ripping: true, fly: 'left' })
+          flashEmber('awake', '撕掉了，以后不再提这件事', false, 1800)
+          await new Promise((r) => setTimeout(r, 180))
+        }
         await dismissTodo(item.id)
       } finally {
-        setAnim(null)
-        setBusy(false)
+        if (mountedRef.current) {
+          setAnim(null)
+          setBusy(false)
+        }
       }
     },
     [busy, flashEmber],
@@ -509,12 +566,14 @@ function TodosPage() {
       setEmberTransientSay('正在核实最新状态…')
       try {
         const res = await checkTodo(item.id)
+        if (!mountedRef.current) return
         if (res?.outcome === 'resolved') {
           playTodoSound('auto')
           setFlipped(false)
           setAnim({ id: item.id, seal: { text: '已自清', tone: 'success' } })
           flashEmber('happy', res.message || '对方已经清掉了，帮你直接销掉', true, 2600)
           await new Promise((r) => setTimeout(r, 340))
+          if (!mountedRef.current) return
           setAnim({ id: item.id, seal: { text: '已自清', tone: 'success' }, fly: 'up' })
           pulseTab('done', true)
           await new Promise((r) => setTimeout(r, 240))
@@ -527,8 +586,10 @@ function TodosPage() {
           flashEmber('awake', res?.message || '还在主干，可直接提醒对方')
         }
       } finally {
-        setAnim(null)
-        setBusy(false)
+        if (mountedRef.current) {
+          setAnim(null)
+          setBusy(false)
+        }
       }
     },
     [busy, flashEmber, pulseTab],
@@ -560,12 +621,35 @@ function TodosPage() {
     }
   }
 
+  // Apply current drag offset straight to GPU-composited styles without React re-renders.
+  const applyDragFrame = useCallback(() => {
+    const { dx, dy } = dragDeltaRef.current
+    const cardEl = activeCardRef.current
+    if (cardEl) {
+      const dragRot = Math.max(-14, Math.min(14, dx * 0.04))
+      cardEl.style.transform = `translate3d(${dx}px, ${dy * 0.14}px, 0) rotate(${dragRot}deg)`
+    }
+    if (leftHintRef.current) {
+      const ratio = dx < -24 ? Math.min(1, (-dx - 24) / (SWIPE_COMMIT - 24)) : 0
+      leftHintRef.current.style.opacity = ratio > 0 ? (dx <= -SWIPE_COMMIT ? '1' : String(0.45 + ratio * 0.45)) : '0'
+    }
+    if (rightHintRef.current) {
+      const ratio = dx > 24 ? Math.min(1, (dx - 24) / (SWIPE_COMMIT - 24)) : 0
+      rightHintRef.current.style.opacity = ratio > 0 ? (dx >= SWIPE_COMMIT ? '1' : String(0.45 + ratio * 0.45)) : '0'
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (draggingId) applyDragFrame()
+  }, [draggingId, dragZone, applyDragFrame])
+
   // Pointer swipe handlers for center card (deliberate 165px commit threshold + tactile detent)
   const onCardPointerDown = (e: ReactPointerEvent<HTMLDivElement>, item: TodoItem) => {
     if (busy || flipped) return
     if ((e.target as HTMLElement).closest('button, textarea, input, a')) return
     dragOrigin.current = { id: item.id, x: e.clientX, y: e.clientY, pointerId: e.pointerId }
     dragCrossed.current = 'none'
+    dragDeltaRef.current = { dx: 0, dy: 0 }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
 
@@ -574,15 +658,24 @@ function TodosPage() {
     if (!o || o.id !== item.id) return
     const dx = e.clientX - o.x
     const dy = e.clientY - o.y
-    if (!drag) {
+    if (!draggingIdRef.current) {
       if (Math.abs(dx) < SWIPE_DEADZONE || Math.abs(dx) < Math.abs(dy) * 1.4) return
+      draggingIdRef.current = item.id
+      setDraggingId(item.id)
     }
     const zone: 'none' | 'left' | 'right' = dx <= -SWIPE_COMMIT ? 'left' : dx >= SWIPE_COMMIT ? 'right' : 'none'
-    if (zone !== 'none' && dragCrossed.current !== zone) {
-      playTodoSound('tick')
+    if (zone !== dragCrossed.current) {
+      if (zone !== 'none') playTodoSound('tick')
+      dragCrossed.current = zone
+      setDragZone(zone)
     }
-    dragCrossed.current = zone
-    setDrag({ id: item.id, dx, dy })
+    dragDeltaRef.current = { dx, dy }
+    if (!dragRafRef.current) {
+      dragRafRef.current = requestAnimationFrame(() => {
+        dragRafRef.current = 0
+        applyDragFrame()
+      })
+    }
   }
 
   const onCardPointerEnd = (e: ReactPointerEvent<HTMLDivElement>, item: TodoItem) => {
@@ -590,11 +683,19 @@ function TodosPage() {
     if (!o || o.id !== item.id) return
     dragOrigin.current = null
     dragCrossed.current = 'none'
+    if (dragRafRef.current) {
+      cancelAnimationFrame(dragRafRef.current)
+      dragRafRef.current = 0
+    }
     if (e.currentTarget.hasPointerCapture(o.pointerId)) {
       e.currentTarget.releasePointerCapture(o.pointerId)
     }
-    const finalDx = drag?.id === item.id ? drag.dx : 0
-    setDrag(null)
+    const finalDx = draggingIdRef.current === item.id ? dragDeltaRef.current.dx : 0
+    draggingIdRef.current = null
+    dragDeltaRef.current = { dx: 0, dy: 0 }
+    if (activeCardRef.current) activeCardRef.current.style.transform = ''
+    setDraggingId(null)
+    setDragZone('none')
     if (finalDx >= SWIPE_COMMIT) {
       if (needsPrimaryConfirm(item)) {
         void armPrimaryConfirm(item)
@@ -705,7 +806,10 @@ function TodosPage() {
               e.preventDefault()
               setDragOverNowTab(true)
             }}
-            onDragLeave={() => setDragOverNowTab(false)}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+              setDragOverNowTab(false)
+            }}
             onDrop={(e) => {
               e.preventDefault()
               const id = draggingLaterId
@@ -834,8 +938,8 @@ function TodosPage() {
               {(
                 [
                   ['all', '全部', nowAll.length],
-                  ['feishu', '飞书提醒', nowAll.filter((it) => cardCategory(it) === 'feishu').length],
-                  ['check', '待核实', nowAll.filter((it) => cardCategory(it) === 'check').length],
+                  ['feishu', '飞书提醒', feishuCount],
+                  ['check', '待核实', checkCount],
                   ['proposal', '新发现', proposedCount],
                 ] as const
               )
@@ -935,19 +1039,14 @@ function TodosPage() {
                   if (pos === 'pos-hidden') return null
 
                   const isCenter = pos === 'pos-center'
-                  const isDragging = isCenter && drag?.id === item.id
+                  const isDragging = isCenter && draggingId === item.id
                   const isScanning = !!checkingIds[item.id] || item.status === 'checking'
                   const cardAnim = anim?.id === item.id ? anim : null
                   const badge = cardBadgeOf(item)
                   const draftValue = draftEdits[item.id] ?? draftTextOf(item)
                   const primaryLabel = primaryActionLabel(item)
-                  const dragDx = isDragging ? drag.dx : 0
-                  const dragDy = isDragging ? drag.dy * 0.14 : 0
-                  const dragRot = Math.max(-14, Math.min(14, dragDx * 0.04))
-                  const leftArmed = dragDx <= -SWIPE_COMMIT
-                  const rightArmed = dragDx >= SWIPE_COMMIT
-                  const leftHintOpacity = dragDx < -24 ? Math.min(1, (-dragDx - 24) / (SWIPE_COMMIT - 24)) : 0
-                  const rightHintOpacity = dragDx > 24 ? Math.min(1, (dragDx - 24) / (SWIPE_COMMIT - 24)) : 0
+                  const leftArmed = isDragging && dragZone === 'left'
+                  const rightArmed = isDragging && dragZone === 'right'
                   const activeConfirm = isCenter && pendingConfirm?.id === item.id ? pendingConfirm : null
                   const confirmKind = activeConfirm?.kind ?? null
                   const preparedPreview = confirmKind === 'primary' ? activeConfirm?.prepared?.preview : undefined
@@ -955,15 +1054,11 @@ function TodosPage() {
                   return (
                     <div
                       key={item.id}
+                      ref={isCenter ? activeCardRef : undefined}
                       onPointerDown={isCenter ? (e) => onCardPointerDown(e, item) : undefined}
                       onPointerMove={isCenter ? (e) => onCardPointerMove(e, item) : undefined}
                       onPointerUp={isCenter ? (e) => onCardPointerEnd(e, item) : undefined}
                       onPointerCancel={isCenter ? (e) => onCardPointerEnd(e, item) : undefined}
-                      style={
-                        isDragging
-                          ? { transform: `translate(${dragDx}px, ${dragDy}px) rotate(${dragRot}deg)` }
-                          : undefined
-                      }
                       className={cn(
                         'td-fan-card',
                         pos,
@@ -1004,41 +1099,35 @@ function TodosPage() {
                             )}
 
                             {/* Drag intent badges: dashed preview below threshold, solid locked above 165px */}
-                            {isDragging && leftHintOpacity > 0 && (
-                              <div
-                                className={cn(
-                                  'pointer-events-none absolute top-[18px] right-[18px] z-20 rounded-lg border-[1.5px] px-2.5 py-1 text-[12px] font-semibold transition-colors',
-                                  leftArmed
-                                    ? 'border-solid border-foreground bg-foreground text-background shadow-sm'
-                                    : 'border-dashed border-muted-foreground bg-card/85 text-muted-foreground',
-                                )}
-                                style={{
-                                  opacity: leftArmed ? 1 : 0.45 + leftHintOpacity * 0.45,
-                                  transform: 'rotate(6deg)',
-                                }}
-                              >
-                                {leftArmed ? '松手 · 挪到稍后' : '继续左滑 · 改天'}
-                              </div>
-                            )}
-                            {isDragging && rightHintOpacity > 0 && (
-                              <div
-                                className={cn(
-                                  'pointer-events-none absolute top-[18px] left-[18px] z-20 rounded-lg border-[1.5px] px-2.5 py-1 text-[12px] font-semibold transition-colors',
-                                  rightArmed
-                                    ? 'border-solid border-primary bg-primary text-primary-foreground shadow-sm'
-                                    : 'border-dashed border-primary/70 bg-card/85 text-primary',
-                                )}
-                                style={{
-                                  opacity: rightArmed ? 1 : 0.45 + rightHintOpacity * 0.45,
-                                  transform: 'rotate(-6deg)',
-                                }}
-                              >
-                                {rightArmed
-                                  ? needsPrimaryConfirm(item)
-                                    ? `松手 · 确认${primaryLabel}`
-                                    : `松手 · ${primaryLabel}`
-                                  : `继续右滑 · ${primaryLabel}`}
-                              </div>
+                            {isDragging && (
+                              <>
+                                <div
+                                  ref={leftHintRef}
+                                  className={cn(
+                                    'pointer-events-none absolute top-[18px] right-[18px] z-20 rotate-[6deg] rounded-lg border-[1.5px] px-2.5 py-1 text-[12px] font-semibold opacity-0 transition-colors',
+                                    leftArmed
+                                      ? 'border-solid border-foreground bg-foreground text-background shadow-sm'
+                                      : 'border-dashed border-muted-foreground bg-card/85 text-muted-foreground',
+                                  )}
+                                >
+                                  {leftArmed ? '松手 · 挪到稍后' : '继续左滑 · 改天'}
+                                </div>
+                                <div
+                                  ref={rightHintRef}
+                                  className={cn(
+                                    'pointer-events-none absolute top-[18px] left-[18px] z-20 -rotate-[6deg] rounded-lg border-[1.5px] px-2.5 py-1 text-[12px] font-semibold opacity-0 transition-colors',
+                                    rightArmed
+                                      ? 'border-solid border-primary bg-primary text-primary-foreground shadow-sm'
+                                      : 'border-dashed border-primary/70 bg-card/85 text-primary',
+                                  )}
+                                >
+                                  {rightArmed
+                                    ? needsPrimaryConfirm(item)
+                                      ? `松手 · 确认${primaryLabel}`
+                                      : `松手 · ${primaryLabel}`
+                                    : `继续右滑 · ${primaryLabel}`}
+                                </div>
+                              </>
                             )}
 
                             {/* Card Head */}
@@ -1446,7 +1535,8 @@ function TodosPage() {
                       e.preventDefault()
                       setDragOverBucket(b.key)
                     }}
-                    onDragLeave={() => {
+                    onDragLeave={(e) => {
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
                       if (dragOverBucket === b.key) setDragOverBucket(null)
                     }}
                     onDrop={(e) => {

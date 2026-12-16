@@ -20,6 +20,7 @@ import { type Agent, providerTrailOf, supervisedWorkersOf } from '@aries/core/mo
 import { Activity, Check, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, RotateCw } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { showPage, useApp } from '@/store/app'
@@ -110,11 +111,10 @@ interface ActiveProviderInfo {
   isMain: boolean
 }
 
+const NO_WORKERS: Agent[] = []
+
 /** Providers currently used by the open conversation, its supervised workers, and its handoff trail. */
-function activeProvidersFor(
-  agent: Agent | undefined,
-  allAgents: Record<string, Agent>,
-): Map<string, ActiveProviderInfo> {
+function activeProvidersFor(agent: Agent | undefined, supervisedWorkers: Agent[]): Map<string, ActiveProviderInfo> {
   const map = new Map<string, ActiveProviderInfo>()
   if (!agent) return map
   const add = (provider: string | undefined, info: ActiveProviderInfo) => {
@@ -126,7 +126,7 @@ function activeProvidersFor(
   const isBusy = (status: string) => status === 'running' || status === 'initializing'
   add(agent.provider, { model: agent.model, running: isBusy(agent.status), isMain: true })
 
-  const workers = [...supervisedWorkersOf(allAgents, agent.id)].sort((a, b) => {
+  const workers = [...supervisedWorkers].sort((a, b) => {
     const rb = isBusy(b.status) ? 1 : 0
     const ra = isBusy(a.status) ? 1 : 0
     if (rb !== ra) return rb - ra
@@ -424,7 +424,7 @@ interface PillEntry {
 export function UsageSummary({ agent }: { agent?: Agent }) {
   useZh()
   const { groups, now } = useFamilyReadings()
-  const allAgents = useApp((s) => s.agents)
+  const supervisedWorkers = useApp(useShallow((s) => (agent ? supervisedWorkersOf(s.agents, agent.id) : NO_WORKERS)))
   const hidden = useSettings((s) => s.hiddenUsage)
   const [selectedByFamily, setSelectedByFamily] = useState<Record<string, string>>({})
   const [pickerFamily, setPickerFamily] = useState<string | null>(null)
@@ -439,7 +439,7 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
 
   if (!groups.length) return null
 
-  const activeMap = activeProvidersFor(agent, allAgents)
+  const activeMap = activeProvidersFor(agent, supervisedWorkers)
   const activeOrder = [...activeMap.keys()]
 
   const resolved: ResolvedFamily[] = groups.map((group) => {

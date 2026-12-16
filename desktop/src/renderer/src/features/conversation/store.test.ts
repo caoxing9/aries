@@ -1,7 +1,16 @@
 // The slash list is asked for each time it opens, so a skill put in since shows.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { client } from '@/store/app'
-import { commandsKey, loadCommands, useConversation } from './store'
+import {
+  capRecord,
+  commandsKey,
+  loadCommands,
+  mergeSubTimelineItems,
+  pruneSentCache,
+  type Sent,
+  useConversation,
+} from './store'
+import type { Item } from '@aries/core/timeline'
 
 type Answer = { resolve: (value: unknown) => void; reject: (error: unknown) => void }
 
@@ -53,5 +62,47 @@ describe('loadCommands', () => {
     answers[1].reject(new Error('timed out'))
     await new Promise((done) => setTimeout(done, 0))
     expect(listed(key)).toEqual([compact])
+  })
+})
+
+describe('sub-timeline merging & cache bounds', () => {
+  it('merges consecutive assistant and reasoning deltas in O(N) while dropping blank assistant starts', () => {
+    const items: Item[] = [
+      { kind: 'assistant', text: '   ' },
+      { kind: 'reasoning', text: 'think ' },
+      { kind: 'reasoning', text: 'more' },
+      { kind: 'assistant', text: 'Hello', at: '2026-01-01T00:00:00Z' },
+      { kind: 'assistant', text: ' world', at: '2026-01-01T00:00:01Z' },
+      { kind: 'user', text: 'next' },
+    ]
+    expect(mergeSubTimelineItems(items)).toEqual([
+      { kind: 'reasoning', text: 'think more' },
+      { kind: 'assistant', text: 'Hello world', at: '2026-01-01T00:00:01Z' },
+      { kind: 'user', text: 'next' },
+    ])
+  })
+
+  it('caps subTimelines while preserving the active keepKey and bounds sent caches', () => {
+    const map: Record<string, number> = {}
+    for (let i = 0; i < 25; i++) map[`sub-${i}`] = i
+    const capped = capRecord(map, 20, 'sub-0')
+    expect(Object.keys(capped)).toHaveLength(20)
+    expect('sub-0' in capped).toBe(true)
+    expect('sub-1' in capped).toBe(false)
+    expect('sub-24' in capped).toBe(true)
+
+    const sent: Record<string, Sent> = {}
+    const sentByText: Record<string, Sent> = {}
+    for (let i = 0; i < 100; i++) {
+      const entry: Sent = { thumbs: [], images: [`img-${i}`], imageNames: [], files: [] }
+      sent[`m-${i}`] = entry
+      sentByText[`text-${i}`] = entry
+    }
+    const pruned = pruneSentCache(sent, sentByText, 80)
+    expect(Object.keys(pruned.sent)).toHaveLength(80)
+    expect(Object.keys(pruned.sentByText)).toHaveLength(80)
+    expect('m-0' in pruned.sent).toBe(false)
+    expect('text-0' in pruned.sentByText).toBe(false)
+    expect('m-99' in pruned.sent).toBe(true)
   })
 })

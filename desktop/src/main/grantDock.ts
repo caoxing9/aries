@@ -89,9 +89,10 @@ function bundlePath(): string {
 let dock: BrowserWindow | null = null
 let timer: NodeJS.Timeout | null = null
 let icon: NativeImage | null = null
+let generation = 0
 
 ipcMain.on('grant-dock:drag', (event) => {
-  if (!dock || event.sender !== dock.webContents || !icon) return
+  if (!dock || dock.isDestroyed() || event.sender !== dock.webContents || !icon) return
   event.sender.startDrag({ file: bundlePath(), icon: icon.resize({ width: 48, height: 48 }) })
 })
 
@@ -162,11 +163,13 @@ ipcRenderer.on('grant-dock:done', (_e, text) => {
 </script></body></html>`
 }
 
-function stop(): void {
+export function stopGrantDock(): void {
+  generation += 1
   if (timer) clearInterval(timer)
   timer = null
-  dock?.destroy()
+  const current = dock
   dock = null
+  if (current && !current.isDestroyed()) current.destroy()
 }
 
 /**
@@ -176,9 +179,14 @@ function stop(): void {
  */
 export async function showGrantDock(what: string, granted: () => boolean, onGranted: () => void): Promise<void> {
   if (process.platform !== 'darwin') return
-  stop()
+  stopGrantDock()
+  const gen = generation
   // Not app.getFileIcon: on an app bundle it takes Electron down (45.5, macOS 27).
-  icon = await nativeImage.createThumbnailFromPath(bundlePath(), { width: 96, height: 96 }).catch(() => null)
+  const loadedIcon = await nativeImage
+    .createThumbnailFromPath(bundlePath(), { width: 96, height: 96 })
+    .catch(() => null)
+  if (gen !== generation) return
+  icon = loadedIcon
   const name = app.getName() === 'Electron' ? 'Electron' : 'Aries'
   const window = new BrowserWindow({
     width: 600,
@@ -205,6 +213,9 @@ export async function showGrantDock(what: string, granted: () => boolean, onGran
     webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false },
   })
   dock = window
+  window.on('closed', () => {
+    if (dock === window) stopGrantDock()
+  })
   window.setAlwaysOnTop(true, 'floating')
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page(name, what, icon?.toDataURL() ?? ''))}`)
@@ -217,43 +228,54 @@ export async function showGrantDock(what: string, granted: () => boolean, onGran
     placed = null
   })
   let finished = false
+  let inFlight = false
   const started = Date.now()
   const tick = async (): Promise<void> => {
-    if (dock !== window || finished) return
-    if (granted()) {
-      finished = true
-      onGranted()
-      window.webContents.send('grant-dock:done', tf('{} can now use {}', name, what))
-      setTimeout(() => dock === window && stop(), 1500)
-      return
+    if (inFlight || dock !== window || finished || window.isDestroyed()) return
+    inFlight = true
+    try {
+      if (granted()) {
+        finished = true
+        onGranted()
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send('grant-dock:done', tf('{} can now use {}', name, what))
+        }
+        setTimeout(() => dock === window && stopGrantDock(), 1500)
+        return
+      }
+      // Ten minutes at most; and gone with System Settings.
+      if (Date.now() - started > 10 * 60_000) return stopGrantDock()
+      const frame = await settingsFrame()
+      if (dock !== window || finished || window.isDestroyed()) return
+      if (!frame) {
+        if (seen && ++missing > 4) return stopGrantDock()
+        window.hide()
+        return
+      }
+      seen = true
+      missing = 0
+      const area = screen.getDisplayMatching(frame).workArea
+      const { side, bounds: at } = placeDock(frame, area)
+      const bounds = {
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        width: Math.round(at.width),
+        height: Math.round(at.height),
+      }
+      if (side !== placed) {
+        placed = side
+        if (!window.webContents.isDestroyed()) {
+          window.webContents.send('grant-dock:side', side)
+        }
+      }
+      if (window.isDestroyed()) return
+      const now = window.getBounds()
+      if (now.x !== bounds.x || now.y !== bounds.y || now.width !== bounds.width || now.height !== bounds.height)
+        window.setBounds(bounds)
+      if (!window.isVisible()) window.showInactive()
+    } finally {
+      inFlight = false
     }
-    // Ten minutes at most; and gone with System Settings.
-    if (Date.now() - started > 10 * 60_000) return stop()
-    const frame = await settingsFrame()
-    if (dock !== window || finished) return
-    if (!frame) {
-      if (seen && ++missing > 4) return stop()
-      window.hide()
-      return
-    }
-    seen = true
-    missing = 0
-    const area = screen.getDisplayMatching(frame).workArea
-    const { side, bounds: at } = placeDock(frame, area)
-    const bounds = {
-      x: Math.round(at.x),
-      y: Math.round(at.y),
-      width: Math.round(at.width),
-      height: Math.round(at.height),
-    }
-    if (side !== placed) {
-      placed = side
-      window.webContents.send('grant-dock:side', side)
-    }
-    const now = window.getBounds()
-    if (now.x !== bounds.x || now.y !== bounds.y || now.width !== bounds.width || now.height !== bounds.height)
-      window.setBounds(bounds)
-    if (!window.isVisible()) window.showInactive()
   }
   timer = setInterval(() => void tick(), 400)
   void tick()

@@ -60,6 +60,28 @@ pub fn remove(home: &Path, agent: &str) -> io::Result<()> {
 }
 
 impl Timeline {
+    /// Reads the deduplicated items of a timeline log on disk without mutating
+    /// or rewriting the file, and without allocating a `Timeline` for caching.
+    pub fn read_items(path: &Path) -> io::Result<Vec<Value>> {
+        let mut rows = BTreeMap::new();
+        match fs::read_to_string(path) {
+            Ok(log) => {
+                for line in log.lines() {
+                    let Ok(row) = serde_json::from_str::<Value>(line) else {
+                        continue;
+                    };
+                    let (Some(start), Some(_end)) = (row["s"].as_u64(), row["e"].as_u64()) else {
+                        continue;
+                    };
+                    rows.insert(start, row["i"].clone());
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        Ok(rows.into_values().collect())
+    }
+
     pub fn load(path: PathBuf) -> io::Result<Self> {
         let mut rows = BTreeMap::new();
         let mut lines = 0;

@@ -27,6 +27,8 @@ type Json = Record<string, unknown>
 
 /** A page of history at a time: older ones load as the conversation scrolls up. */
 const TIMELINE_PAGE = 200
+/** Maximum cached timelines kept in memory when conversations are not actively watched or peeked. */
+export const MAX_CACHED_TIMELINES = 20
 
 export interface Timeline {
   items: Item[]
@@ -186,6 +188,72 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   let streamTimer: ReturnType<typeof setTimeout> | null = null
   let lastStreamFlushAt = 0
 
+  const watchCounts = new Map<string, number>()
+  const peekCounts = new Map<string, number>()
+  const timelineOrder = new Set<string>(Object.keys(initial.timelines ?? {}))
+  let lastSubscribedKey: string | null = null
+
+  const isActiveTimeline = (agentId: string): boolean =>
+    watchCounts.has(agentId) || peekCounts.has(agentId) || hooks.watching(agentId)
+
+  const touchTimeline = (agentId: string): void => {
+    timelineOrder.delete(agentId)
+    timelineOrder.add(agentId)
+  }
+
+  function pruneTimelines(timelines: Record<string, Timeline>): Record<string, Timeline> {
+    const keys = Object.keys(timelines)
+    if (keys.length <= MAX_CACHED_TIMELINES) return timelines
+    for (const id of keys) {
+      if (!timelineOrder.has(id)) timelineOrder.add(id)
+    }
+    let next: Record<string, Timeline> | null = null
+    let remaining = keys.length
+    for (const id of [...timelineOrder]) {
+      if (remaining <= MAX_CACHED_TIMELINES) break
+      if (!(id in timelines)) {
+        timelineOrder.delete(id)
+        continue
+      }
+      if (isActiveTimeline(id)) continue
+      if (!next) next = { ...timelines }
+      delete next[id]
+      timelineOrder.delete(id)
+      pendingStream.delete(id)
+      remaining -= 1
+    }
+    return next ?? timelines
+  }
+
+  function evictTimelines(): void {
+    const current = get().timelines
+    const pruned = pruneTimelines(current)
+    if (pruned !== current) set({ timelines: pruned })
+  }
+
+  const subscribedIds = (extra?: string): string[] => {
+    const ids = new Set<string>([...watchCounts.keys(), ...peekCounts.keys()])
+    if (extra && hooks.watching(extra)) ids.add(extra)
+    return [...ids]
+  }
+
+  function syncSubscription(extra?: string, force = false): Promise<void> {
+    const ids = subscribedIds(extra)
+    const key = [...ids].sort().join('\0')
+    if (!force && key === lastSubscribedKey) return Promise.resolve()
+    if (client.state.status !== 'open') {
+      lastSubscribedKey = null
+      return Promise.resolve()
+    }
+    lastSubscribedKey = key
+    return client
+      .request('agent.timeline.set_subscription.request', { agentIds: ids })
+      .then(() => {})
+      .catch(() => {
+        if (lastSubscribedKey === key) lastSubscribedKey = null
+      })
+  }
+
   function flushStream(): void {
     if (streamTimer) {
       clearTimeout(streamTimer)
@@ -193,16 +261,18 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
     if (pendingStream.size === 0) return
     lastStreamFlushAt = Date.now()
+    for (const id of pendingStream.keys()) touchTimeline(id)
     const batch = Object.fromEntries(pendingStream)
     pendingStream.clear()
-    set((s) => ({ timelines: { ...s.timelines, ...batch } }))
+    set((s) => ({ timelines: pruneTimelines({ ...s.timelines, ...batch }) }))
   }
 
   function queueStreamTimeline(agentId: string, next: Timeline): void {
+    touchTimeline(agentId)
     const now = Date.now()
     if (pendingStream.size === 0 && now - lastStreamFlushAt >= STREAM_COALESCE_MS) {
       lastStreamFlushAt = now
-      set((s) => ({ timelines: { ...s.timelines, [agentId]: next } }))
+      set((s) => ({ timelines: pruneTimelines({ ...s.timelines, [agentId]: next }) }))
       return
     }
     pendingStream.set(agentId, next)
@@ -218,7 +288,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       if (buffered) pendingStream.delete(agentId)
       const current = buffered ??
         s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
-      return { timelines: { ...s.timelines, [agentId]: { ...current, ...patch(current) } } }
+      touchTimeline(agentId)
+      return { timelines: pruneTimelines({ ...s.timelines, [agentId]: { ...current, ...patch(current) } }) }
     })
 
   // -------------------------------------------------------------------------
@@ -262,14 +333,12 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   // Connection
 
   let started = false
-  const watched = new Set<string>()
-  const peekCounts = new Map<string, number>()
-  const subscribedIds = (): string[] => [...new Set([...watched, ...peekCounts.keys()])]
 
   function start(): void {
     if (started) return
     started = true
     client.onState((conn) => {
+      if (conn.status !== 'open') lastSubscribedKey = null
       set(conn.status === 'open' ? { conn } : { conn, loaded: false })
       if (conn.status === 'open') void sync()
     })
@@ -282,6 +351,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   /** Everything as it is now: on every (re)connect. */
   async function sync(): Promise<void> {
+    lastSubscribedKey = null
     for (const handler of connectedHandlers) {
       try {
         handler()
@@ -289,11 +359,23 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         console.error('connected handler failed', error)
       }
     }
-    for (const agentId of Object.keys(get().timelines))
-      if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true, refreshing: true })
-    if (peekCounts.size > 0) {
-      client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
-      for (const agentId of peekCounts.keys()) void fetchTimelineTail(agentId, { quiet: true })
+    const refreshIds = new Set<string>(watchCounts.keys())
+    for (const agentId of Object.keys(get().timelines)) {
+      if (hooks.watching(agentId)) refreshIds.add(agentId)
+    }
+    const subIds = [...new Set([...refreshIds, ...peekCounts.keys()])]
+    if (subIds.length > 0) {
+      const key = [...subIds].sort().join('\0')
+      lastSubscribedKey = key
+      client.request('agent.timeline.set_subscription.request', { agentIds: subIds }).catch(() => {
+        if (lastSubscribedKey === key) lastSubscribedKey = null
+      })
+    }
+    for (const agentId of refreshIds) {
+      void fetchTimelineTail(agentId, { quiet: true, refreshing: !!get().timelines[agentId] })
+    }
+    for (const agentId of peekCounts.keys()) {
+      if (!refreshIds.has(agentId)) void fetchTimelineTail(agentId, { quiet: true })
     }
     client
       .request('session.events.set_subscription.request', {
@@ -491,7 +573,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         return
       }
       case 'agent.timeline.replacement':
-        if (agentId && hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+        if (agentId && (hooks.watching(agentId) || watchCounts.has(agentId)))
+          void loadTimeline(agentId, { quiet: true })
         return
       case 'agent_permission_request':
       case 'agent_permission_resolved':
@@ -511,6 +594,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   /** `refreshing`: a quiet fetch that says so, for a conversation opened (or reconnected to) with rows kept from before. */
   async function fetchTimelineTail(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
+    touchTimeline(agentId)
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
     else if (refreshing && get().timelines[agentId]) patchTimeline(agentId, () => ({ refreshing: true }))
     try {
@@ -521,7 +605,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           limit: TIMELINE_PAGE,
           projection: 'projected',
         }),
-        client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }),
+        syncSubscription(agentId),
       ])
       const page = pageOf(payload)
       patchTimeline(agentId, (t) => ({
@@ -540,20 +624,54 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
   }
 
+  /**
+   * Reference-counted timeline subscription for mounted screens (e.g. a chat
+   * screen and a stacked worker screen on top of it). Unsubscribes cleanly
+   * once the last watcher releases and triggers LRU eviction of inactive timelines.
+   */
+  function watchTimeline(agentId: string): () => void {
+    const prev = watchCounts.get(agentId) ?? 0
+    watchCounts.set(agentId, prev + 1)
+    touchTimeline(agentId)
+    if (prev === 0 && !peekCounts.has(agentId)) {
+      void syncSubscription()
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      unwatchTimeline(agentId)
+    }
+  }
+
+  function unwatchTimeline(agentId: string): void {
+    const cur = watchCounts.get(agentId) ?? 0
+    if (cur <= 0) return
+    if (cur === 1) {
+      watchCounts.delete(agentId)
+      if (!peekCounts.has(agentId)) {
+        void syncSubscription()
+      }
+      evictTimelines()
+    } else {
+      watchCounts.set(agentId, cur - 1)
+    }
+  }
+
   async function loadTimeline(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
-    watched.add(agentId)
     await fetchTimelineTail(agentId, { quiet, refreshing })
   }
 
   /**
    * Reference-counted transient timeline subscription (e.g. peeking at running
    * supervised workers in a header bar or overview sheet) that cleans up on
-   * release without ever disturbing explicitly opened timelines in `watched`.
+   * release without ever disturbing explicitly watched timelines.
    */
   function peekTimeline(agentId: string): () => void {
     const prev = peekCounts.get(agentId) ?? 0
     peekCounts.set(agentId, prev + 1)
-    if (prev === 0 && (!watched.has(agentId) || !get().timelines[agentId])) {
+    touchTimeline(agentId)
+    if (prev === 0 && (!watchCounts.has(agentId) || !get().timelines[agentId])) {
       void fetchTimelineTail(agentId, { quiet: true })
     }
     let released = false
@@ -563,9 +681,10 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       const cur = peekCounts.get(agentId) ?? 0
       if (cur <= 1) {
         peekCounts.delete(agentId)
-        if (!watched.has(agentId) && !hooks.watching(agentId)) {
-          client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
+        if (!watchCounts.has(agentId)) {
+          void syncSubscription()
         }
+        evictTimelines()
       } else {
         peekCounts.set(agentId, cur - 1)
       }
@@ -779,10 +898,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     flushStream,
     stop: () => {
       flushStream()
+      lastSubscribedKey = null
       client.stop()
     },
     onServiceEvent,
     onConnected,
+    watchTimeline,
+    unwatchTimeline,
     loadTimeline,
     peekTimeline,
     cutTimeline,

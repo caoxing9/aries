@@ -1,8 +1,10 @@
 // The Usage tab's pieces: the session logs' tiles, the tokens a day, the
 // models; each provider's plan limits with their trend and resets.
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
+import Svg, { Polyline } from 'react-native-svg'
+import { useCSSVariable } from 'uniwind'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { Segmented } from '@/features/settings/ui'
@@ -226,7 +228,22 @@ export function HistorySection() {
 // ---------------------------------------------------------------------------
 // Plan limits
 
-/** The window's readings over its span, drawn as a line of short segments. */
+type BarTone = 'bg-destructive' | 'bg-warning' | 'bg-success' | 'bg-secondary'
+
+const TREND_VAR: Record<BarTone, string> = {
+  'bg-destructive': '--color-destructive',
+  'bg-warning': '--color-warning',
+  'bg-success': '--color-success',
+  'bg-secondary': '--color-secondary',
+}
+const TREND_FALLBACK: Record<BarTone, string> = {
+  'bg-destructive': '#b53333',
+  'bg-warning': '#b7791f',
+  'bg-success': '#3f8a5a',
+  'bg-secondary': '#888888',
+}
+
+/** The window's readings over its span, drawn as a single SVG polyline. */
 function Trend({
   points,
   resets,
@@ -236,16 +253,28 @@ function Trend({
   points: Point[]
   resets: number | null
   length: number | null
-  tone: string
+  tone: BarTone
 }) {
   const [width, setWidth] = useState(0)
+  const strokeVar = useCSSVariable(TREND_VAR[tone])
+  const stroke = typeof strokeVar === 'string' ? strokeVar : TREND_FALLBACK[tone]
   const H = 36
-  const first = points[0]?.at ?? 0
-  const last = points[points.length - 1]?.at ?? 0
-  const start = resets !== null && length !== null ? Math.min(resets - length, first) : first
-  const end = Math.max(resets ?? last, last + 1)
-  const x = (at: number) => ((at - start) / (end - start)) * width
-  const y = (pct: number) => H - (Math.max(0, Math.min(100, pct)) / 100) * H
+  const polylinePoints = useMemo(() => {
+    if (width <= 0 || points.length < 2) return ''
+    const first = points[0]?.at ?? 0
+    const last = points[points.length - 1]?.at ?? 0
+    const start = resets !== null && length !== null ? Math.min(resets - length, first) : first
+    const end = Math.max(resets ?? last, last + 1)
+    const span = end - start
+    const pad = 1
+    return points
+      .map((p) => {
+        const px = ((p.at - start) / span) * width
+        const py = pad + (1 - Math.max(0, Math.min(100, p.pct)) / 100) * (H - pad * 2)
+        return `${px.toFixed(1)},${py.toFixed(1)}`
+      })
+      .join(' ')
+  }, [points, resets, length, width])
   return (
     <View
       className="border-b border-border"
@@ -254,31 +283,24 @@ function Trend({
       accessibilityLabel={t('Use over this window')}
       accessibilityRole="image"
     >
-      {width > 0 &&
-        points.slice(1).map((p, i) => {
-          const a = points[i]
-          const [x1, y1, x2, y2] = [x(a.at), y(a.pct), x(p.at), y(p.pct)]
-          const len = Math.hypot(x2 - x1, y2 - y1)
-          const angle = Math.atan2(y2 - y1, x2 - x1)
-          return (
-            <View
-              key={i}
-              className={`absolute h-[1.5px] rounded-full ${tone}`}
-              style={{
-                width: len,
-                left: (x1 + x2) / 2 - len / 2,
-                top: (y1 + y2) / 2 - 0.75,
-                transform: [{ rotate: `${angle}rad` }],
-              }}
-            />
-          )
-        })}
+      {width > 0 && polylinePoints.length > 0 && (
+        <Svg width={width} height={H}>
+          <Polyline
+            points={polylinePoints}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      )}
     </View>
   )
 }
 
 const leftTone = (left: number) => (left < 10 ? 'text-destructive' : left < 25 ? 'text-warning' : 'text-success')
-const leftBar = (left: number) => (left < 10 ? 'bg-destructive' : left < 25 ? 'bg-warning' : 'bg-success')
+const leftBar = (left: number): BarTone => (left < 10 ? 'bg-destructive' : left < 25 ? 'bg-warning' : 'bg-success')
 
 function compactLabel(w: UsageWindow): string {
   const { group, cadence } = compactWindowParts(w)
@@ -644,14 +666,16 @@ export function LimitsSection() {
   const loading = useUsage((s) => s.loadingLimits)
   const agents = useApp((s) => s.providers)
   // Exclude explicitly disabled agents while preserving plugin-contributed quota entries.
-  const list =
-    limits && agents.length
+  const groups = useMemo(() => {
+    if (!limits) return null
+    const list = agents.length
       ? limits.filter((u) => {
           const known = agents.find((a) => a.id === u.id)
           return !known || known.enabled
         })
       : limits
-  const groups = list ? groupUsageByFamily(list, agents) : null
+    return groupUsageByFamily(list, agents)
+  }, [limits, agents])
   return (
     <View className="mb-8 gap-3">
       <SectionTitle title={t('Plan limits')} trailing={loading && groups ? <WorkingMark size={16} /> : undefined} />

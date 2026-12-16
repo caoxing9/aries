@@ -1,5 +1,5 @@
 import { Check, Copy, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from 'lucide-react'
-import { createContext, isValidElement, memo, type ReactNode, useContext, useEffect, useState } from 'react'
+import { createContext, isValidElement, memo, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -72,6 +72,13 @@ async function highlight(code: string, lang: string, theme: Settings['codeTheme'
 
 export function CopyButton({ text, className }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false)
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (resetTimer.current) clearTimeout(resetTimer.current)
+    },
+    [],
+  )
   return (
     <button
       type="button"
@@ -80,7 +87,11 @@ export function CopyButton({ text, className }: { text: string; className?: stri
       onClick={() => {
         void navigator.clipboard.writeText(text)
         setCopied(true)
-        setTimeout(() => setCopied(false), 1200)
+        if (resetTimer.current) clearTimeout(resetTimer.current)
+        resetTimer.current = setTimeout(() => {
+          resetTimer.current = null
+          setCopied(false)
+        }, 1200)
       }}
       className={cn(
         'inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -92,19 +103,40 @@ export function CopyButton({ text, className }: { text: string; className?: stri
   )
 }
 
+const HIGHLIGHT_DEBOUNCE_MS = 120
+const HIGHLIGHT_MAX_WAIT_MS = 240
+
 export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const [html, setHtml] = useState<string | null>(null)
   const theme = useSettings((s) => s.codeTheme)
   const bg = (CODE_THEMES[theme] ?? CODE_THEMES.github).bg
+  const lastRunRef = useRef<{ at: number; lang?: string; theme?: Settings['codeTheme'] }>({ at: 0 })
   useEffect(() => {
+    if (!lang) {
+      setHtml(null)
+      return
+    }
     let live = true
-    if (lang) {
+    const run = () => {
+      lastRunRef.current = { at: Date.now(), lang, theme }
       highlight(code, lang.toLowerCase(), theme)
         .then((out) => live && setHtml(out))
         .catch(() => {})
     }
+    const prev = lastRunRef.current
+    const immediate = prev.at === 0 || prev.lang !== lang || prev.theme !== theme
+    if (immediate) {
+      run()
+      return () => {
+        live = false
+      }
+    }
+    const since = Date.now() - prev.at
+    const delay = Math.max(0, Math.min(HIGHLIGHT_DEBOUNCE_MS, HIGHLIGHT_MAX_WAIT_MS - since))
+    const timer = setTimeout(run, delay)
     return () => {
       live = false
+      clearTimeout(timer)
     }
   }, [code, lang, theme])
   // A block: a panel of its own, a copy

@@ -252,6 +252,115 @@ pub fn prepare(home: &Path) {
     });
 }
 
+/// Streams bytes from `reader` into `dest` in 64 KiB chunks while computing
+/// SHA-256 incrementally (never buffering the full archive in RAM or blocking
+/// the Tokio event loop with sync `fs::read`).
+async fn stream_to_file_and_sha256<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    dest: &Path,
+) -> Result<String, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut file = tokio::fs::File::create(dest)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .await
+            .map_err(|error| error.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n])
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    file.flush().await.map_err(|error| error.to_string())?;
+    Ok(hex(&hasher.finalize()))
+}
+
+async fn download_and_sha256(url: &str, part: &Path) -> Result<String, String> {
+    use tokio::io::AsyncReadExt;
+    const MAX_ATTEMPTS: usize = 3;
+    let mut last_err = String::new();
+    for attempt in 1..=MAX_ATTEMPTS {
+        let _ = fs::remove_file(part);
+        let mut curl = tokio::process::Command::new("curl");
+        curl.args(["--location", "--fail", "--silent", "--show-error"])
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = match curl.spawn() {
+            Ok(child) => child,
+            Err(error) => return Err(format!("curl: {error}")),
+        };
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "curl: missing stdout pipe".to_owned())?;
+        let mut stderr = child.stderr.take();
+        let read_err = async {
+            let mut out = Vec::new();
+            if let Some(mut pipe) = stderr.take() {
+                let mut chunk = [0u8; 4096];
+                loop {
+                    match pipe.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if out.len() < 64 * 1024 {
+                                let keep = (64 * 1024 - out.len()).min(n);
+                                out.extend_from_slice(&chunk[..keep]);
+                            }
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let transfer = async {
+            tokio::join!(
+                stream_to_file_and_sha256(stdout, part),
+                read_err,
+                child.wait()
+            )
+        };
+        let outcome = match tokio::time::timeout(LIMIT, transfer).await {
+            Ok((hash_res, _err_bytes, Ok(status))) if status.success() => hash_res,
+            Ok((_, err_bytes, Ok(status))) => {
+                let text = String::from_utf8_lossy(&err_bytes);
+                Err(text
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .map_or_else(|| format!("curl stopped ({status})"), str::to_owned))
+            }
+            Ok((_, _, Err(error))) => Err(format!("curl: {error}")),
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                Err("curl took too long".to_owned())
+            }
+        };
+        match outcome {
+            Ok(digest) => return Ok(digest),
+            Err(err) => {
+                let _ = fs::remove_file(part);
+                last_err = err;
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_secs(attempt as u64)).await;
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 /// The release for this computer, downloaded, checked and unpacked into
 /// [`folder`].
 async fn install(home: &Path) -> Result<(), String> {
@@ -265,21 +374,7 @@ async fn install(home: &Path) -> Result<(), String> {
         "https://github.com/trycua/cua/releases/download/cua-driver-rs-v{VERSION}/{}",
         release.asset
     );
-    let mut curl = tokio::process::Command::new("curl");
-    curl.args([
-        "--location",
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--retry",
-        "3",
-        "--output",
-    ])
-    .arg(&part)
-    .arg(&url);
-    run(curl, "curl").await?;
-    let bytes = fs::read(&part).map_err(|error| error.to_string())?;
-    let digest = hex(&Sha256::digest(&bytes));
+    let digest = download_and_sha256(&url, &part).await?;
     if digest != release.sha256 {
         let _ = fs::remove_file(&part);
         return Err(format!(
@@ -372,7 +467,12 @@ pub fn handle(home: &Path, request: &Value) -> Result<Value, String> {
             }
         }
         "computer/install" => {
-            *DOWNLOAD.lock().unwrap() = None;
+            {
+                let mut download = DOWNLOAD.lock().unwrap();
+                if matches!(*download, Some(Download::Failed(_))) {
+                    *download = None;
+                }
+            }
             prepare(home);
         }
         _ => return Err(format!("Unknown request {kind}")),
@@ -457,5 +557,34 @@ mod tests {
     #[test]
     fn hex_is_lowercase_and_padded() {
         assert_eq!(hex(&[0x00, 0x0f, 0xab]), "000fab");
+    }
+
+    #[tokio::test]
+    async fn stream_to_file_and_sha256_hashes_incrementally() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("archive.part");
+        // 200 KiB payload spanning multiple 64 KiB read chunks.
+        let payload: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let expected = hex(&Sha256::digest(&payload));
+
+        let actual = stream_to_file_and_sha256(std::io::Cursor::new(payload.clone()), &dest)
+            .await
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(fs::read(&dest).unwrap(), payload);
+    }
+
+    #[test]
+    fn computer_install_does_not_reset_running_download() {
+        let home = tempfile::tempdir().unwrap();
+        *DOWNLOAD.lock().unwrap() = Some(Download::Running);
+        let reply = handle(
+            home.path(),
+            &json!({"type": "computer/install", "requestId": "req-1"}),
+        )
+        .unwrap();
+        assert_eq!(reply["message"]["payload"]["downloading"], true);
+        assert!(matches!(*DOWNLOAD.lock().unwrap(), Some(Download::Running)));
+        *DOWNLOAD.lock().unwrap() = None;
     }
 }

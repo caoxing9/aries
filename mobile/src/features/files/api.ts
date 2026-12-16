@@ -166,23 +166,32 @@ interface Pending {
   reject: (e: Error) => void
   onProgress?: (received: number, size?: number) => void
   size?: number
-  timer: ReturnType<typeof setTimeout>
+  timer?: ReturnType<typeof setTimeout>
+  cleanup?: () => void
 }
 
 const pending = new Map<string, Pending>()
 /** Past this long without a frame, a download has failed. */
 const SILENCE_MS = 60_000
 
+function abortError(): Error {
+  const err = new Error(t('Download canceled'))
+  err.name = 'AbortError'
+  return err
+}
+
 function fail(id: string, error: Error): void {
   const d = pending.get(id)
   if (!d) return
   pending.delete(id)
-  clearTimeout(d.timer)
+  if (d.timer !== undefined) clearTimeout(d.timer)
+  d.cleanup?.()
+  d.chunks.length = 0
   d.reject(error)
 }
 
 function arm(id: string, d: Pending): void {
-  clearTimeout(d.timer)
+  if (d.timer !== undefined) clearTimeout(d.timer)
   d.timer = setTimeout(() => fail(id, new Error(t('The computer stopped sending the file'))), SILENCE_MS)
 }
 
@@ -208,13 +217,15 @@ function take(bytes: Uint8Array): void {
     d.onProgress?.(d.received, d.size)
   } else {
     pending.delete(id)
-    clearTimeout(d.timer)
+    if (d.timer !== undefined) clearTimeout(d.timer)
+    d.cleanup?.()
     const out = new Uint8Array(d.received)
     let at = 0
     for (const c of d.chunks) {
       out.set(c, at)
       at += c.length
     }
+    d.chunks.length = 0
     d.resolve(out)
   }
 }
@@ -244,7 +255,9 @@ export function fetchBytes(
   path: string,
   onProgress?: (received: number, size?: number) => void,
   by?: string,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  if (signal?.aborted) return Promise.reject(abortError())
   let c: ServiceClient
   try {
     c = client()
@@ -255,7 +268,12 @@ export function fetchBytes(
   listen(c)
   const requestId = uuid()
   const done = new Promise<Uint8Array>((resolve, reject) => {
-    const d: Pending = { chunks: [], received: 0, resolve, reject, onProgress, timer: setTimeout(() => {}, 0) }
+    const d: Pending = { chunks: [], received: 0, resolve, reject, onProgress }
+    if (signal) {
+      const onAbort = () => fail(requestId, abortError())
+      signal.addEventListener('abort', onAbort, { once: true })
+      d.cleanup = () => signal.removeEventListener('abort', onAbort)
+    }
     pending.set(requestId, d)
     arm(requestId, d)
   })

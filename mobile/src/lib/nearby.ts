@@ -30,6 +30,7 @@ export const useNearby = create<{ found: Record<string, Found>; scanning: boolea
 }))
 
 let zc: Zeroconf | null = null
+let activeFinds = 0
 
 function instance(): Zeroconf {
   if (zc) return zc
@@ -70,28 +71,33 @@ export function find(keyB64: string, ms: number): Promise<string | null> {
   if (known) return Promise.resolve(known.addr)
   return new Promise((resolve) => {
     const z = instance()
-    const timer = setTimeout(() => {
+    let settled = false
+    let off = () => {}
+    const finish = (addr: string | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
       off()
-      if (!useNearby.getState().scanning) {
+      activeFinds = Math.max(0, activeFinds - 1)
+      if (activeFinds === 0 && !useNearby.getState().scanning) {
         try {
           z.stop()
         } catch {}
       }
-      resolve(null)
-    }, ms)
-    const off = z.subscribe('resolved', (s) => {
+      resolve(addr)
+    }
+    const timer = setTimeout(() => finish(null), ms)
+    off = z.subscribe('resolved', (s) => {
       const f = foundOf(s)
       if (f?.key !== keyB64) return
-      clearTimeout(timer)
-      off()
-      resolve(f.addr)
+      finish(f.addr)
     })
+    activeFinds += 1
     try {
-      if (!useNearby.getState().scanning) z.scan({ type: 'aries', protocol: 'tcp', domain: 'local.' })
+      if (activeFinds === 1 && !useNearby.getState().scanning)
+        z.scan({ type: 'aries', protocol: 'tcp', domain: 'local.' })
     } catch {
-      clearTimeout(timer)
-      off()
-      resolve(null)
+      finish(null)
     }
   })
 }

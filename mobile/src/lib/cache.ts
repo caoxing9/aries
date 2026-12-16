@@ -69,7 +69,7 @@ export function writeCache(hostId: string, state: SessionState, recent: string[]
       timelines,
     }
     const file = new File(d, nameOf(hostId))
-    file.write(JSON.stringify(kept))
+    void file.write(JSON.stringify(kept)).catch(() => {})
   } catch {}
 }
 

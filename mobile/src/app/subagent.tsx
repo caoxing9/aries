@@ -1,34 +1,40 @@
 // A sub-agent's conversation, read only, kept fresh while it works.
 
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
 import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
 import type { Item } from '@aries/core/timeline'
 import { RowView } from '@/features/chat/Rows'
-import { loadSubTimeline, stopBackground, useChat } from '@/features/chat/store'
+import { loadSubTimeline, stopBackground, useChat, watchSubTimeline } from '@/features/chat/store'
 import { useTurnDuration } from '@/features/settings/store'
-import { useApp } from '@/lib/app'
+import { useActive, useApp, useAppActive } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { WorkingMark } from '@/components/WorkingMark'
 
 const NO_ITEMS: Item[] = []
+const NOOP = () => {}
 
 export default function SubagentPage() {
   useZh()
   const { parentId, id } = useLocalSearchParams<{ parentId: string; id: string }>()
+  const activeSession = useActive((a) => a.session)
+  const appActive = useAppActive()
   const parent = useApp((s) => s.agents[parentId])
   const sub = useChat((s) => s.subagents[parentId]?.find((x) => x.id === id))
   const timeline = useChat((s) => s.subTimelines[id])
   const running = sub?.status === 'running'
   useEffect(() => {
+    if (!parentId || !id) return
+    const unwatch = watchSubTimeline(id)
     void loadSubTimeline(parentId, id)
-  }, [parentId, id])
+    return unwatch
+  }, [parentId, id, activeSession])
   useEffect(() => {
-    if (!running) return
+    if (!running || !appActive || !parentId || !id) return
     const timer = setInterval(() => void loadSubTimeline(parentId, id, true), 2000)
     return () => clearInterval(timer)
-  }, [parentId, id, running])
+  }, [parentId, id, running, appActive])
   const clockScope = parent && id ? `${parent.id}:${id}` : (id ?? '')
   useEffect(() => {
     if (!running && clockScope) clearLiveTurnStart(clockScope)
@@ -45,6 +51,21 @@ export default function SubagentPage() {
   const subAgent = useMemo(
     () => (parent ? { ...parent, status: running ? 'running' : 'idle', pending: [] } : undefined),
     [parent, running],
+  )
+  const renderItem = useCallback(
+    ({ item }: { item: (typeof rows)[number] }) =>
+      subAgent ? (
+        <RowView
+          row={item}
+          items={items}
+          agent={subAgent}
+          onToggle={NOOP}
+          onAttach={NOOP}
+          subId={id}
+          turnDuration={turnDuration}
+        />
+      ) : null,
+    [items, subAgent, id, turnDuration],
   )
   if (!subAgent) return null
   return (
@@ -76,17 +97,7 @@ export default function SubagentPage() {
           data={rows}
           keyExtractor={rowKey}
           contentContainerClassName="px-4 pt-3 pb-8"
-          renderItem={({ item }) => (
-            <RowView
-              row={item}
-              items={items}
-              agent={subAgent}
-              onToggle={() => {}}
-              onAttach={() => {}}
-              subId={id}
-              turnDuration={turnDuration}
-            />
-          )}
+          renderItem={renderItem}
         />
       )}
     </View>

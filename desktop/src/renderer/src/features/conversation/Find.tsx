@@ -59,32 +59,55 @@ export function FindBar({
   const [query, setQuery] = useState('')
   const [ranges, setRanges] = useState<Range[]>([])
   const [index, setIndex] = useState(0)
+  const hasHighlights = useRef(false)
+  const lastSearchKey = useRef<{ open: boolean; query: string }>({ open: false, query: '' })
 
   useEffect(() => {
     if (open) {
       input.current?.focus()
       input.current?.select()
     } else {
-      clear()
-      setRanges([])
+      if (hasHighlights.current) {
+        clear()
+        hasHighlights.current = false
+      }
+      setRanges((prev) => (prev.length ? [] : prev))
     }
   }, [open])
 
   useEffect(() => () => clear(), [])
 
   // Found again as the query or the conversation changes; the current one
-  // stays the nearest to where it was.
+  // stays the nearest to where it was. Streaming updates debounce so every token
+  // doesn't synchronously walk the full DOM.
   useLayoutEffect(() => {
     const root = scroller.current
     if (!open || !root || !query.trim()) {
-      clear()
-      setRanges([])
+      lastSearchKey.current = { open, query }
+      if (hasHighlights.current) {
+        clear()
+        hasHighlights.current = false
+      }
+      setRanges((prev) => (prev.length ? [] : prev))
       return
     }
-    const found = rangesIn(root, query)
-    setRanges(found)
-    setIndex((i) => (found.length ? Math.min(i, found.length - 1) : 0))
-    highlights()?.set(ALL, new Highlight(...found))
+    const immediate = lastSearchKey.current.open !== open || lastSearchKey.current.query !== query
+    lastSearchKey.current = { open, query }
+    const run = () => {
+      const el = scroller.current
+      if (!el) return
+      const found = rangesIn(el, query)
+      setRanges(found)
+      setIndex((i) => (found.length ? Math.min(i, found.length - 1) : 0))
+      highlights()?.set(ALL, new Highlight(...found))
+      hasHighlights.current = true
+    }
+    if (immediate) {
+      run()
+      return
+    }
+    const timer = setTimeout(run, 150)
+    return () => clearTimeout(timer)
   }, [open, query, version, scroller])
 
   useLayoutEffect(() => {

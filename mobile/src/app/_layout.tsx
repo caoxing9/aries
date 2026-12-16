@@ -62,10 +62,10 @@ export default function RootLayout() {
     // The person's settings (language, theme) before anything shows; then the computers.
     void Promise.all([loadSettings(), loadHosts()]).then(() => {
       loadPictures()
-      setPushPrefs(pushPrefs)
-      onPushPrefs(() => void register())
       if (!started) {
         started = true
+        setPushPrefs(pushPrefs)
+        onPushPrefs(() => void register())
         startApp()
         void startPush()
       }

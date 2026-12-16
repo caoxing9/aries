@@ -1877,16 +1877,19 @@ fn codex_failure(error: &Value, message: &str) -> Outcome {
 /// Codex's speed in the model picker (`/fast` in its CLI): Standard and
 /// the tiers its catalog offers (Fast, Ultrafast), as last chosen here,
 /// else as its config starts.
-pub(crate) fn features(settings: &Value, values: &Value) -> Vec<Value> {
-    let Some((speeds, configured)) = crate::models::codex_speeds(settings) else {
+pub(crate) fn features_with_speeds(
+    speeds: Option<&(Vec<Value>, String)>,
+    values: &Value,
+) -> Vec<Value> {
+    let Some((speeds, configured)) = speeds else {
         return Vec::new();
     };
     let mut options = vec![json!({"id":"default","label":"Standard","description":""})];
-    options.extend(speeds);
+    options.extend(speeds.iter().cloned());
     let value = values["service_tier"]
         .as_str()
         .filter(|chosen| options.iter().any(|option| option["id"] == *chosen))
-        .unwrap_or(&configured);
+        .unwrap_or(configured.as_str());
     vec![json!({
         "id": "service_tier",
         "label": "Speed",
@@ -1895,6 +1898,10 @@ pub(crate) fn features(settings: &Value, values: &Value) -> Vec<Value> {
         "value": value,
         "options": options,
     })]
+}
+
+pub(crate) fn features(settings: &Value, values: &Value) -> Vec<Value> {
+    features_with_speeds(crate::models::codex_speeds(settings).as_ref(), values)
 }
 
 /// The service tier said to Codex for `model`: only once a speed has been

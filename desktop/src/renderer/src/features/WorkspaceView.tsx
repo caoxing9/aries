@@ -39,14 +39,30 @@ function HeaderItems({ workspace, slot }: { workspace: Workspace; slot: 'branch'
   return items.map(({ id, component: Item }) => <Item key={id} workspace={workspace} />)
 }
 
-export function useWindowWidth(): number {
-  const [width, setWidth] = useState(window.innerWidth)
+const EXPLORER_FITS_QUERY = `(min-width: ${EXPLORER_FITS}px)`
+
+export function useFitsExplorer(): boolean {
+  const [fits, setFits] = useState(() =>
+    typeof window === 'undefined'
+      ? true
+      : window.matchMedia
+        ? window.matchMedia(EXPLORER_FITS_QUERY).matches
+        : window.innerWidth >= EXPLORER_FITS,
+  )
   useEffect(() => {
-    const on = () => setWidth(window.innerWidth)
-    window.addEventListener('resize', on)
-    return () => window.removeEventListener('resize', on)
+    if (typeof window === 'undefined') return
+    if (window.matchMedia) {
+      const mq = window.matchMedia(EXPLORER_FITS_QUERY)
+      const onChange = (e: MediaQueryListEvent) => setFits(e.matches)
+      setFits(mq.matches)
+      mq.addEventListener('change', onChange)
+      return () => mq.removeEventListener('change', onChange)
+    }
+    const onResize = () => setFits(window.innerWidth >= EXPLORER_FITS)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
   }, [])
-  return width
+  return fits
 }
 
 function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
@@ -78,7 +94,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   const bottomPanel = useBottomPanel()
   const Bottom = bottomPanel?.component
   const terminal = useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
-  const fits = useWindowWidth() >= EXPLORER_FITS
+  const fits = useFitsExplorer()
   const showUsage = useSettings((s) => s.usageSummary)
   const showExplorer = fits && explorerOpen
   const rightWidth = useLayout((l) => l.rightWidth)

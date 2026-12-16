@@ -655,9 +655,73 @@ fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
     }
 }
 
+fn antigravity_transcript_entry_state(entry: &Value) -> &'static str {
+    let status = entry["status"].as_str().unwrap_or_default();
+    let kind = entry["type"].as_str().unwrap_or_default();
+    let has_tools = entry["tool_calls"]
+        .as_array()
+        .is_some_and(|calls| !calls.is_empty());
+    match (kind, status) {
+        ("PLANNER_RESPONSE", "DONE") if !has_tools => "completed",
+        ("PLANNER_RESPONSE", "ERROR") => "failed",
+        ("PLANNER_RESPONSE", "CANCELED" | "CANCELLED") => "canceled",
+        _ => "running",
+    }
+}
+
+/// Incrementally parses newly appended bytes from an Antigravity `transcript.jsonl`,
+/// returning `(consumed_bytes, total_lines, next_state)`.
+///
+/// Any incomplete non-newline-terminated trailing JSON fragment is left unconsumed
+/// so the next poll retries from the start of that line once the writer flushes it.
+pub fn antigravity_transcript_step(
+    chunk: &[u8],
+    base_lines: usize,
+    woke_at_lines: usize,
+) -> (usize, usize, Option<&'static str>) {
+    let mut consumed = 0usize;
+    let mut lines = base_lines;
+    let mut last: Option<Value> = None;
+    let mut offset = 0usize;
+    while offset < chunk.len() {
+        if let Some(rel_nl) = chunk[offset..].iter().position(|&b| b == b'\n') {
+            let next_offset = offset + rel_nl + 1;
+            let segment = &chunk[offset..offset + rel_nl];
+            let text = String::from_utf8_lossy(segment);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                lines += 1;
+                if let Ok(entry) = serde_json::from_str::<Value>(trimmed) {
+                    last = Some(entry);
+                }
+            }
+            consumed = next_offset;
+            offset = next_offset;
+        } else {
+            let segment = &chunk[offset..];
+            let text = String::from_utf8_lossy(segment);
+            let trimmed = text.trim();
+            if !trimmed.is_empty()
+                && let Ok(entry) = serde_json::from_str::<Value>(trimmed)
+            {
+                lines += 1;
+                last = Some(entry);
+                consumed = chunk.len();
+            }
+            break;
+        }
+    }
+    if lines <= woke_at_lines {
+        return (consumed, lines, None);
+    }
+    let state = last.as_ref().map(antigravity_transcript_entry_state);
+    (consumed, lines, state)
+}
+
 /// Inspects an Antigravity `transcript.jsonl` to determine line count and
 /// live execution state (`running`, `completed`, `failed`, `canceled`) relative
 /// to `woke_at_lines` (the line count when the subagent was last woken).
+#[cfg(test)]
 pub fn antigravity_transcript_state(
     record: &str,
     woke_at_lines: usize,
@@ -677,20 +741,7 @@ pub fn antigravity_transcript_state(
     if lines <= woke_at_lines {
         return (lines, None);
     }
-    let Some(entry) = last else {
-        return (lines, None);
-    };
-    let status = entry["status"].as_str().unwrap_or_default();
-    let kind = entry["type"].as_str().unwrap_or_default();
-    let has_tools = entry["tool_calls"]
-        .as_array()
-        .is_some_and(|calls| !calls.is_empty());
-    let state = match (kind, status) {
-        ("PLANNER_RESPONSE", "DONE") if !has_tools => Some("completed"),
-        ("PLANNER_RESPONSE", "ERROR") => Some("failed"),
-        ("PLANNER_RESPONSE", "CANCELED" | "CANCELLED") => Some("canceled"),
-        _ => Some("running"),
-    };
+    let state = last.as_ref().map(antigravity_transcript_entry_state);
     (lines, state)
 }
 
@@ -1461,6 +1512,31 @@ mod tests {
         let x_items = codex(&codex_record);
         assert_eq!(x_items[0]["at"], "2026-12-01T09:00:00Z");
         assert_eq!(x_items[1]["at"], "2026-12-01T09:02:10Z");
+    }
+
+    #[test]
+    fn antigravity_transcript_step_reads_incrementally_and_handles_torn_lines() {
+        let line1 = "{\"type\":\"USER_INPUT\",\"status\":\"DONE\"}\n";
+        let partial_a = "{\"type\":\"PLANNER_RESPONSE\",";
+        let partial_b = "\"status\":\"DONE\"}\n";
+
+        let chunk1 = format!("{line1}{partial_a}");
+        let (consumed1, lines1, state1) = antigravity_transcript_step(chunk1.as_bytes(), 0, 0);
+        assert_eq!(consumed1, line1.len(), "must stop before incomplete trailing line");
+        assert_eq!(lines1, 1);
+        assert_eq!(state1, Some("running"));
+
+        // Resume from committed byte offset once writer flushes remainder of line 2.
+        let chunk2 = format!("{partial_a}{partial_b}");
+        let (consumed2, lines2, state2) = antigravity_transcript_step(chunk2.as_bytes(), lines1, 0);
+        assert_eq!(consumed2, chunk2.len());
+        assert_eq!(lines2, 2);
+        assert_eq!(state2, Some("completed"));
+
+        // When woke_at_lines == 2, no new state is emitted until a 3rd line arrives.
+        let (_, lines_same, state_none) = antigravity_transcript_step(b"", 2, 2);
+        assert_eq!(lines_same, 2);
+        assert_eq!(state_none, None);
     }
 }
 

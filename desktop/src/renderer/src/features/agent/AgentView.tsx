@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { t, tf, useZh } from '@/i18n'
 import {
   type DirectModelTarget,
@@ -21,8 +22,8 @@ import {
   useApp,
 } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
-import { useWindowWidth } from '../WorkspaceView'
+import { showExplorerTab, useLayout } from '@/store/layout'
+import { useFitsExplorer } from '../WorkspaceView'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT, type Subagent } from '@aries/core/conversation'
 import { TimelineActionsContext } from '../conversation/MessageActions'
@@ -68,7 +69,7 @@ const NO_SUBS: Subagent[] = []
 
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
-  const agents = useApp((s) => s.agents)
+  const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const timeline = useApp((s) => s.timelines[agent.id])
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
@@ -76,14 +77,17 @@ export function AgentView({ agent }: { agent: Agent }) {
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
   const explorerOpen = useLayout((s) => s.explorerOpen)
   const explorerRight = useLayout((s) => s.right)
-  const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
+  const fitsExplorer = useFitsExplorer()
   const dockedWorkerId = useMemo(() => {
     if (!fitsExplorer || !explorerOpen || explorerRight !== WORKERS_PANEL_ID) return undefined
-    const workers = supervisedWorkersOf(agents, agent.id)
     const selected = resolvePanelSelectedChild(agent.id, agent, workers, subs, openWorker, openSub)
     return selected?.kind === 'worker' ? selected.id : undefined
-  }, [fitsExplorer, explorerOpen, explorerRight, openWorker, openSub, agents, agent, subs])
-  const bubbled = useMemo(() => bubbledPendingOf(agents, agent.id, dockedWorkerId), [agents, agent.id, dockedWorkerId])
+  }, [fitsExplorer, explorerOpen, explorerRight, openWorker, openSub, workers, agent, subs])
+  const bubbled = useMemo(() => {
+    const scope: Record<string, Agent> = { [agent.id]: agent }
+    for (const w of workers) scope[w.id] = w
+    return bubbledPendingOf(scope, agent.id, dockedWorkerId)
+  }, [workers, agent, dockedWorkerId])
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)

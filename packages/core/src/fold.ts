@@ -1288,7 +1288,12 @@ export function turns(
     else if (item.kind === 'assistant') {
       const last = out[out.length - 1]
       if (last) {
-        const plain = Array.from(item.text.replace(/[#*`>]/g, ''))
+        let head = item.text.length > 800 ? item.text.slice(0, 800) : item.text
+        if (head.length === 800) {
+          const code = head.charCodeAt(799)
+          if (code >= 0xd800 && code <= 0xdbff) head = head.slice(0, 799)
+        }
+        const plain = Array.from(head.replace(/[#*`>]/g, ''))
           .slice(0, 220)
           .join('')
         const cleaned = plain.split(/\s+/).filter(Boolean).join(' ')

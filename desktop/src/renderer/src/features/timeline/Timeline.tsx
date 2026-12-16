@@ -824,6 +824,159 @@ interface RowProps {
   readOnly: boolean
   turnDuration: TurnDurationPlacement
   inlineLive: boolean
+  isLast: boolean
+  turnLive: boolean
+}
+
+function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.id === b.id &&
+    a.start === b.start &&
+    a.end === b.end &&
+    a.reply === b.reply &&
+    a.live === b.live &&
+    a.took === b.took &&
+    a.steps === b.steps &&
+    a.hasWork === b.hasWork
+  )
+}
+
+function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
+  if (a === b) return true
+  for (let i = start; i < end; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+/** Custom comparator for `memo(RowView)`: historical rows stay untouched while the active tail streams. */
+export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
+  if (
+    prev.row.kind !== next.row.kind ||
+    prev.agentId !== next.agentId ||
+    prev.cwd !== next.cwd ||
+    prev.readOnly !== next.readOnly ||
+    prev.turnDuration !== next.turnDuration
+  ) {
+    return false
+  }
+  switch (prev.row.kind) {
+    case 'live':
+      return false
+    case 'time':
+      return prev.row.at === (next.row as Extract<Row, { kind: 'time' }>).at
+    case 'thought': {
+      const n = next.row as Extract<Row, { kind: 'thought' }>
+      return (
+        prev.row.id === n.id &&
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        prev.row.open === n.open &&
+        prev.row.live === n.live
+      )
+    }
+    case 'turn-meta': {
+      const n = next.row as Extract<Row, { kind: 'turn-meta' }>
+      if (prev.row.position !== n.position || !sameTurnMeta(prev.row.meta, n.meta)) return false
+      if (n.meta.live && prev.agent?.lastUserMessageAt !== next.agent?.lastUserMessageAt) return false
+      return sameSlice(prev.items, next.items, n.meta.start, n.meta.end)
+    }
+    case 'group':
+    case 'work': {
+      const n = next.row as Extract<Row, { kind: 'group' | 'work' }>
+      const pg = prev.row.group
+      const ng = n.group
+      return (
+        pg.id === ng.id &&
+        pg.start === ng.start &&
+        pg.end === ng.end &&
+        pg.live === ng.live &&
+        pg.open === ng.open &&
+        sameSlice(prev.items, next.items, pg.start, pg.end)
+      )
+    }
+    case 'orch': {
+      const n = next.row as Extract<Row, { kind: 'orch' }>
+      return (
+        prev.row.id === n.id &&
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        prev.row.live === n.live &&
+        prev.row.open === n.open &&
+        prev.row.workerCount === n.workerCount &&
+        prev.row.problemCount === n.problemCount &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+      )
+    }
+    case 'changes':
+    case 'made':
+    case 'artifacts': {
+      const n = next.row as Extract<Row, { kind: 'changes' | 'made' | 'artifacts' }>
+      return (
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+      )
+    }
+    case 'item': {
+      const n = next.row as Extract<Row, { kind: 'item' }>
+      if (
+        prev.row.index !== n.index ||
+        prev.row.grouped !== n.grouped ||
+        prev.row.turnEnd !== n.turnEnd ||
+        prev.inlineLive !== next.inlineLive ||
+        prev.isLast !== next.isLast ||
+        prev.turnLive !== next.turnLive ||
+        !sameTurnMeta(prev.row.turnMeta, n.turnMeta)
+      ) {
+        return false
+      }
+      if (next.inlineLive) return false
+      const prevItem = prev.items[prev.row.index]
+      const nextItem = next.items[n.index]
+      if (prevItem !== nextItem) return false
+      if (n.turnMeta && !sameSlice(prev.items, next.items, n.turnMeta.start, n.turnMeta.end)) return false
+      if ((prev.isLast || next.isLast) && prev.running !== next.running) return false
+      if (next.isLast && (prevItem?.kind === 'error' || prevItem?.kind === 'retry') && prev.items !== next.items) {
+        return false
+      }
+      return true
+    }
+  }
+}
+
+function MadeRow({ items, start, end, cwd }: { items: Item[]; start: number; end: number; cwd: string }) {
+  const prevRef = useRef<string[]>([])
+  const paths = useMemo(() => {
+    const next = turnMade(items, start, end, cwd)
+    const prev = prevRef.current
+    if (prev.length === next.length && prev.every((p, i) => p === next[i])) return prev
+    prevRef.current = next
+    return next
+  }, [items, start, end, cwd])
+  return <MadeCards paths={paths} />
+}
+
+function ArtifactsRow({ items, start, end, cwd }: { items: Item[]; start: number; end: number; cwd: string }) {
+  const prevRef = useRef<ReturnType<typeof turnArtifacts>>([])
+  const list = useMemo(() => {
+    const next = turnArtifacts(items, start, end, cwd)
+    const prev = prevRef.current
+    if (
+      prev.length === next.length &&
+      prev.every(
+        (a, i) =>
+          a.path === next[i].path && a.summary === next[i].summary && a.requestFeedback === next[i].requestFeedback,
+      )
+    ) {
+      return prev
+    }
+    prevRef.current = next
+    return next
+  }, [items, start, end, cwd])
+  return <ArtifactCards items={list} />
 }
 
 const RowView = memo(function RowView({
@@ -836,6 +989,8 @@ const RowView = memo(function RowView({
   readOnly,
   turnDuration,
   inlineLive,
+  isLast,
+  turnLive,
 }: RowProps) {
   switch (row.kind) {
     case 'time': {
@@ -876,13 +1031,13 @@ const RowView = memo(function RowView({
     case 'changes':
       return <ChangesCard items={items} start={row.start} end={row.end} />
     case 'made':
-      return <MadeCards paths={turnMade(items, row.start, row.end, cwd)} />
+      return <MadeRow items={items} start={row.start} end={row.end} cwd={cwd} />
     case 'artifacts':
-      return <ArtifactCards items={turnArtifacts(items, row.start, row.end, cwd)} />
+      return <ArtifactsRow items={items} start={row.start} end={row.end} cwd={cwd} />
   }
   const item = items[row.index]
   if (!item) return null
-  const last = row.index === items.length - 1
+  const last = isLast
   switch (item.kind) {
     case 'user':
       return item.source === 'orchestration' ? (
@@ -895,8 +1050,6 @@ const RowView = memo(function RowView({
         <UserRow item={item} cwd={cwd} agentId={agentId} />
       )
     case 'assistant': {
-      const turnLive =
-        running && !items.slice(row.index + 1).some((i) => i.kind === 'user' && i.source !== 'orchestration')
       return (
         <AssistantRow
           item={item}
@@ -915,8 +1068,6 @@ const RowView = memo(function RowView({
     case 'tool':
       return <ToolRow tool={item} />
     case 'todo': {
-      const turnLive =
-        running && !items.slice(row.index + 1).some((i) => i.kind === 'user' && i.source !== 'orchestration')
       return <TodoCard lines={item.lines} running={turnLive} />
     }
     case 'error':
@@ -979,7 +1130,7 @@ const RowView = memo(function RowView({
     case 'handoff':
       return <HandoffRow item={item} />
   }
-})
+}, areRowPropsEqual)
 
 /** How close to the end counts as being at it. */
 const STICK_PX = 40
@@ -1017,6 +1168,8 @@ export function Timeline({
   const body = useRef<HTMLDivElement>(null)
   const ctx = useContext(TimelineActionsContext)
   const far = useRef(false)
+  const onFarFromEndRef = useRef(onFarFromEnd)
+  onFarFromEndRef.current = onFarFromEnd
   const atEnd = useRef(true)
   // Kept while older rows are put above, so what is on screen stays put.
   const anchor = useRef<{ height: number; top: number } | null>(null)
@@ -1047,6 +1200,14 @@ export function Timeline({
     return () => clearTimeout(timer)
   }, [settling])
 
+  const lastHumanUserIndex = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'user' && it.source !== 'orchestration') return i
+    }
+    return -1
+  }, [items])
+
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, { dockedTodos, turnDuration, settling })
     // The live line under the turn's last words stands in their footer row (see AssistantRow), not a row of its
@@ -1061,6 +1222,16 @@ export function Timeline({
     return { rows: list, inlineLiveIndex: inlineIdx }
   }, [items, running, settling, folds, display, turnDuration, readOnly, dockedTodos])
 
+  // Another conversation opens at its end (reset before scroll adjustment runs).
+  useLayoutEffect(() => {
+    atEnd.current = true
+    anchor.current = null
+    if (far.current) {
+      far.current = false
+      onFarFromEndRef.current?.(false)
+    }
+  }, [agentId])
+
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
@@ -1070,17 +1241,7 @@ export function Timeline({
     } else if (atEnd.current) {
       el.scrollTop = el.scrollHeight
     }
-  })
-
-  // Another conversation opens at its end.
-  useEffect(() => {
-    atEnd.current = true
-    anchor.current = null
-    if (far.current) {
-      far.current = false
-      onFarFromEnd?.(false)
-    }
-  }, [agentId])
+  }, [rows, agentId, scroller])
 
   // The rail asked for a message.
   useEffect(() => {
@@ -1179,6 +1340,8 @@ export function Timeline({
                 readOnly={readOnly}
                 turnDuration={turnDuration}
                 inlineLive={row.kind === 'item' && row.index === inlineLiveIndex}
+                isLast={row.kind === 'item' && row.index === items.length - 1}
+                turnLive={running && row.kind === 'item' && row.index > lastHumanUserIndex}
               />
             </div>
           )

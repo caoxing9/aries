@@ -4,7 +4,7 @@
 // workers into one list, plus pause/circuit-breaker recovery and Shared Notes.
 
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent } from '@aries/core/conversation'
@@ -29,12 +29,13 @@ import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
 import { BoardNoteReader } from './BoardPreviewModal'
 import {
+  cachedSupervisedWorkers,
   clearBoard,
   deleteBoardItem,
   dismissProblem,
   formatOrchStats,
   resumeCollaboration,
-  summarizeConversationSquad,
+  summarizeSquadFromWorkers,
 } from './store'
 
 const NO_SUBS: Subagent[] = []
@@ -43,22 +44,32 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   useZh()
   const insets = useSafeAreaInsets()
   const agent = useApp((s) => s.agents[agentId])
-  const agents = useApp((s) => s.agents)
-  const boards = useApp((s) => s.boards)
+  const workers = useApp((s) => cachedSupervisedWorkers(s.agents, agentId))
+  const boardId = agent ? agent.lineage?.rootAgentId || agent.id : agentId
+  const board = useApp((s) => s.boards[boardId])
   const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
   const [readingItemId, setReadingItemId] = useState<string | null>(null)
 
-  const squad = useMemo(() => (agent ? summarizeConversationSquad(agent, agents) : null), [agent, agents])
+  const squad = useMemo(() => (agent ? summarizeSquadFromWorkers(agent, workers) : null), [agent, workers])
   const unified = useMemo(
     () => (agent && squad ? summarizeUnifiedChildren(agent.id, agent, squad.workers, subs) : null),
     [agent, squad, subs],
   )
-  const boardId = agent ? agent.lineage?.rootAgentId || agent.id : agentId
-  const boardItems = useMemo(() => [...(boards[boardId]?.items ?? [])].reverse(), [boards, boardId])
+  const boardItems = useMemo(() => [...(board?.items ?? [])].reverse(), [board])
   const readingItem = useMemo(
     () => (readingItemId ? boardItems.find((it) => it.id === readingItemId) : undefined),
     [boardItems, readingItemId],
   )
+
+  const openWorker = useCallback(
+    (workerId: string) => router.replace({ pathname: '/worker', params: { parentId: agentId, workerId } }),
+    [agentId],
+  )
+  const openSubagent = useCallback(
+    (id: string) => router.replace({ pathname: '/subagent', params: { parentId: agentId, id } }),
+    [agentId],
+  )
+  const openNote = useCallback((itemId: string) => setReadingItemId(itemId), [])
 
   const workerIdsKey = squad
     ? squad.workers
@@ -209,9 +220,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                   worker={child.worker}
                   parentProvider={agent.provider}
                   bordered={idx > 0}
-                  onOpen={() =>
-                    router.replace({ pathname: '/worker', params: { parentId: agent.id, workerId: child.id } })
-                  }
+                  onOpen={openWorker}
                 />
               ) : (
                 <NativeSubagentOverviewRow
@@ -219,7 +228,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                   sub={child.subagent}
                   parent={agent}
                   bordered={idx > 0}
-                  onOpen={() => router.replace({ pathname: '/subagent', params: { parentId: agent.id, id: child.id } })}
+                  onOpen={openSubagent}
                 />
               ),
             )}
@@ -245,9 +254,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                   worker={child.worker}
                   parentProvider={agent.provider}
                   bordered={idx > 0}
-                  onOpen={() =>
-                    router.replace({ pathname: '/worker', params: { parentId: agent.id, workerId: child.id } })
-                  }
+                  onOpen={openWorker}
                 />
               ) : (
                 <NativeSubagentOverviewRow
@@ -255,7 +262,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                   sub={child.subagent}
                   parent={agent}
                   bordered={idx > 0}
-                  onOpen={() => router.replace({ pathname: '/subagent', params: { parentId: agent.id, id: child.id } })}
+                  onOpen={openSubagent}
                 />
               ),
             )}
@@ -284,13 +291,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
           </View>
           <View className="overflow-hidden rounded-2xl bg-card">
             {boardItems.map((item, idx) => (
-              <BoardNoteRow
-                key={item.id}
-                boardId={boardId}
-                item={item}
-                bordered={idx > 0}
-                onOpen={() => setReadingItemId(item.id)}
-              />
+              <BoardNoteRow key={item.id} boardId={boardId} item={item} bordered={idx > 0} onOpen={openNote} />
             ))}
           </View>
         </View>
@@ -299,7 +300,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   )
 }
 
-function NativeSubagentOverviewRow({
+const NativeSubagentOverviewRow = memo(function NativeSubagentOverviewRow({
   sub,
   parent,
   bordered,
@@ -308,7 +309,7 @@ function NativeSubagentOverviewRow({
   sub: Subagent
   parent: Agent
   bordered: boolean
-  onOpen: () => void
+  onOpen: (id: string) => void
 }) {
   const providers = useApp((s) => s.providers)
   const modelLabel = formatModelDisplay(parent.provider, parent.model, providers)
@@ -321,7 +322,7 @@ function NativeSubagentOverviewRow({
 
   return (
     <Pressable
-      onPress={onOpen}
+      onPress={() => onOpen(sub.id)}
       className={`flex-row items-center gap-3 px-3.5 py-3 active:bg-accent ${bordered ? 'border-t border-border' : ''}`}
     >
       <Icon
@@ -381,9 +382,9 @@ function NativeSubagentOverviewRow({
       <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
     </Pressable>
   )
-}
+})
 
-function WorkerOverviewRow({
+const WorkerOverviewRow = memo(function WorkerOverviewRow({
   worker,
   parentProvider,
   bordered,
@@ -392,7 +393,7 @@ function WorkerOverviewRow({
   worker: Agent
   parentProvider?: string
   bordered: boolean
-  onOpen: () => void
+  onOpen: (workerId: string) => void
 }) {
   const providers = useApp((s) => s.providers)
   const items = useApp((s) => s.timelines[worker.id]?.items)
@@ -414,7 +415,7 @@ function WorkerOverviewRow({
 
   return (
     <Pressable
-      onPress={onOpen}
+      onPress={() => onOpen(worker.id)}
       className={`flex-row items-center gap-3 px-3.5 py-3 active:bg-accent ${bordered ? 'border-t border-border' : ''}`}
     >
       <ProviderMark family={fam} provider={worker.provider} size={18} />
@@ -486,9 +487,9 @@ function WorkerOverviewRow({
       <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
     </Pressable>
   )
-}
+})
 
-function BoardNoteRow({
+const BoardNoteRow = memo(function BoardNoteRow({
   boardId,
   item,
   bordered,
@@ -497,7 +498,7 @@ function BoardNoteRow({
   boardId: string
   item: BoardItem
   bordered: boolean
-  onOpen: () => void
+  onOpen: (itemId: string) => void
 }) {
   const providers = useApp((s) => s.providers)
   const family = item.provider ? providerFamily(item.provider, providers) : ''
@@ -521,7 +522,7 @@ function BoardNoteRow({
       ]}
     >
       <Pressable
-        onPress={onOpen}
+        onPress={() => onOpen(item.id)}
         onLongPress={rowLongPress}
         className={`flex-row items-center gap-2.5 bg-card px-3.5 py-2.5 active:bg-accent ${
           bordered ? 'border-t border-border' : ''
@@ -546,4 +547,4 @@ function BoardNoteRow({
       </Pressable>
     </SwipeRow>
   )
-}
+})

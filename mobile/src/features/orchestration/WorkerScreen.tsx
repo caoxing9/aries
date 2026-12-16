@@ -7,7 +7,7 @@
 import type { SFSymbol } from 'expo-symbols'
 import * as Haptics from '@/lib/haptics'
 import { router, Stack, useFocusEffect } from 'expo-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { MenuView } from '@react-native-menu/menu'
@@ -25,7 +25,7 @@ import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
 import { RowView } from '@/features/chat/Rows'
 import { useToolDisplay, useTurnDuration } from '@/features/settings/store'
-import { session, useActive, useApp } from '@/lib/app'
+import { useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { useColors } from '@/lib/theme'
@@ -48,22 +48,95 @@ import {
 const NO_ITEMS: Item[] = []
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
+/**
+ * Isolated worker timeline list: the only part of WorkerScreen that subscribes to
+ * `s.timelines[workerId]`, so 32 ms streaming deltas never re-render the screen root
+ * or rebuild native `<Stack.Screen>` header menus.
+ */
+const WorkerTimeline = memo(function WorkerTimeline({
+  worker,
+  onAttach,
+}: {
+  worker: Agent
+  onAttach: (text: string) => void
+}) {
+  const workerId = worker.id
+  const timeline = useApp((s) => s.timelines[workerId])
+  const display = useToolDisplay()
+  const turnDuration = useTurnDuration()
+  const items = timeline?.items ?? NO_ITEMS
+  const running = isRunning(worker)
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    if (!running) clearLiveTurnStart(workerId)
+  }, [running, workerId])
+
+  const rows = useMemo(() => {
+    const folded = foldAs(items, running, open, display, { dockedTodos: false, turnDuration })
+    if (running) folded.push({ kind: 'live' })
+    return folded.reverse()
+  }, [items, running, open, display, turnDuration])
+
+  const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
+  const renderRow = useCallback(
+    ({ item }: { item: (typeof rows)[number] }) => (
+      <RowView
+        row={item}
+        items={items}
+        agent={worker}
+        onToggle={handleToggle}
+        onAttach={onAttach}
+        turnDuration={turnDuration}
+      />
+    ),
+    [items, worker, handleToggle, onAttach, turnDuration],
+  )
+
+  if (timeline?.loading && items.length === 0) {
+    return (
+      <View className="flex-1 items-center justify-center">
+        <WorkingMark size={24} />
+      </View>
+    )
+  }
+  return (
+    <FlatList
+      inverted
+      data={rows}
+      keyExtractor={rowKey}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+      windowSize={9}
+      maxToRenderPerBatch={8}
+      updateCellsBatchingPeriod={40}
+      initialNumToRender={16}
+      contentContainerClassName="px-4 pt-4 pb-6"
+      renderItem={renderRow}
+    />
+  )
+})
+
 export function WorkerScreen({ parentId, workerId }: { parentId?: string; workerId: string }) {
   useZh()
   const c = useColors()
   const insets = useSafeAreaInsets()
+  const activeSession = useActive((a) => a.session)
   const worker = useApp((s) => s.agents[workerId])
   const providers = useApp((s) => s.providers)
-  const timeline = useApp((s) => s.timelines[workerId])
-  const display = useToolDisplay()
-  const turnDuration = useTurnDuration()
+  // Primitive boolean selector: flips once when the first assistant text arrives,
+  // so 32 ms streaming deltas never re-render the screen root or native header menu.
+  const hasReply = useApp((s) => {
+    const items = s.timelines[workerId]?.items
+    if (!items) return false
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'assistant' && it.text.trim().length > 0) return true
+    }
+    return false
+  })
 
-  const items = timeline?.items ?? NO_ITEMS
   const running = worker ? isRunning(worker) : false
-  useEffect(() => {
-    if (!running) clearLiveTurnStart(workerId)
-  }, [running, workerId])
-  const [open, setOpen] = useState<Record<string, boolean>>({})
   const [followUp, setFollowUp] = useState('')
   const [sending, setSending] = useState(false)
   const [showDiff, setShowDiff] = useState(false)
@@ -72,38 +145,21 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   useFocusEffect(
     useCallback(() => {
       useActive.setState({ onScreen: workerId })
-      session()?.openAgent(workerId)
+      activeSession?.openAgent(workerId)
       return () => {
         if (useActive.getState().onScreen === workerId) useActive.setState({ onScreen: null })
       }
-    }, [workerId]),
+    }, [workerId, activeSession]),
   )
 
-  const rows = useMemo(() => {
-    const folded = foldAs(items, running, open, display, { dockedTodos: false, turnDuration })
-    if (running) folded.push({ kind: 'live' })
-    return folded.reverse()
-  }, [items, running, open, display, turnDuration])
+  useEffect(() => {
+    if (!activeSession || !workerId) return
+    return activeSession.watchTimeline(workerId)
+  }, [activeSession, workerId])
 
-  const hasReply = useMemo(() => items.some((it) => it.kind === 'assistant' && it.text.trim().length > 0), [items])
-  const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
   const handleAttach = useCallback(
     (text: string) => setFollowUp((prev) => (prev ? `${prev}\n> ${text}` : `> ${text}\n\n`)),
     [],
-  )
-  const renderRow = useCallback(
-    ({ item }: { item: (typeof rows)[number] }) =>
-      worker ? (
-        <RowView
-          row={item}
-          items={items}
-          agent={worker}
-          onToggle={handleToggle}
-          onAttach={handleAttach}
-          turnDuration={turnDuration}
-        />
-      ) : null,
-    [items, worker, handleToggle, handleAttach, turnDuration],
   )
 
   if (!worker) {
@@ -293,25 +349,7 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
 
       {/* Live timeline */}
       <View className="flex-1">
-        {timeline?.loading && items.length === 0 ? (
-          <View className="flex-1 items-center justify-center">
-            <WorkingMark size={24} />
-          </View>
-        ) : (
-          <FlatList
-            inverted
-            data={rows}
-            keyExtractor={rowKey}
-            keyboardDismissMode="interactive"
-            keyboardShouldPersistTaps="handled"
-            windowSize={9}
-            maxToRenderPerBatch={8}
-            updateCellsBatchingPeriod={40}
-            initialNumToRender={16}
-            contentContainerClassName="px-4 pt-4 pb-6"
-            renderItem={renderRow}
-          />
-        )}
+        <WorkerTimeline worker={worker} onAttach={handleAttach} />
       </View>
 
       {/* Pending permission + compact steering input */}

@@ -93,39 +93,54 @@ export default function FileScreen({
   useEffect(() => {
     if (!cwd || !open || !host) return
     let live = true
+    const controller = new AbortController()
     setState({ kind: 'loading' })
-    const show = async () => {
+    let lastProgressAt = 0
+    let lastPct = -1
+    const onProgress = (received: number, total?: number) => {
+      if (!live) return
+      const now = Date.now()
+      const pct = total && total > 0 ? Math.floor((received / total) * 100) : -1
+      const done = total !== undefined && received >= total
+      const elapsed = now - lastProgressAt
+      if (lastProgressAt > 0 && !done && elapsed < 100 && (pct < 0 || pct - lastPct < 1 || elapsed < 32)) return
+      lastProgressAt = now
+      if (pct >= 0) lastPct = pct
+      setState({ kind: 'loading', received, size: total })
+    }
+    const show = async (): Promise<State | null> => {
       if (kind === 'text' || kind === 'markdown') {
         const f = await readText(cwd, path, by)
-        if (f.text === null) return { kind: 'none', why: t("This file can't be shown here") } as const
+        if (f.text === null) return { kind: 'none', why: t("This file can't be shown here") }
         const shown = cut(f.text, SHOWN_BYTES)
         return {
           kind: 'text',
           text: shown.text,
           cut: shown.cut || f.size > f.text.length * 3,
           markdown: kind === 'markdown',
-        } as const
+        }
       }
-      if (size !== undefined && size > PREVIEW_MAX_BYTES)
-        return { kind: 'none', why: t('Too large to preview here') } as const
+      if (size !== undefined && size > PREVIEW_MAX_BYTES) return { kind: 'none', why: t('Too large to preview here') }
       // Android's web view draws no PDF (it would show a blank page): it says so, by Download and Share.
       if (Platform.OS === 'android' && path.toLowerCase().endsWith('.pdf'))
-        return { kind: 'none', why: t("This file can't be shown here") } as const
-      const bytes = await fetchBytes(
-        cwd,
-        path,
-        (received, total) => live && setState({ kind: 'loading', received, size: total }),
-        by,
-      )
-      const file = cacheCopy(cwd, path, bytes)
-      return { kind: kind === 'page' ? 'page' : 'image', file } as const
+        return { kind: 'none', why: t("This file can't be shown here") }
+      const bytes = await fetchBytes(cwd, path, onProgress, by, controller.signal)
+      if (!live) return null
+      const file = await cacheCopy(cwd, path, bytes)
+      if (!live) return null
+      return { kind: kind === 'page' ? 'page' : 'image', file }
     }
     show().then(
-      (s) => live && setState(s),
-      (e: Error) => live && setState({ kind: 'none', why: e.message, error: true }),
+      (s) => {
+        if (live && s) setState(s)
+      },
+      (e: Error) => {
+        if (live) setState({ kind: 'none', why: e.message, error: true })
+      },
     )
     return () => {
       live = false
+      controller.abort()
     }
   }, [cwd, path, kind, size, open, host, attempt, by])
 
