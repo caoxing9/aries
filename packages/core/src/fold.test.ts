@@ -902,4 +902,14 @@ describe('fold', () => {
     expect(folded[2]).toMatchObject({ kind: 'item', index: 2, grouped: false })
     expect(folded[3]).toMatchObject({ kind: 'item', index: 3, grouped: false })
   })
+
+  it('bounds turns() preview work on huge replies without splitting surrogate pairs', () => {
+    const emojiReply = `### ${'🚀'.repeat(250)}${'x'.repeat(60_000)}`
+    const out = turns([asked('launch'), said(emojiReply)], (s) => s)
+    expect(out).toHaveLength(1)
+    expect(Array.from(out[0].reply).length).toBeLessThanOrEqual(220)
+    // Verify no lone surrogate code units were introduced.
+    expect(out[0].reply).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+    expect(out[0].reply.startsWith('🚀🚀🚀')).toBe(true)
+  })
 })

@@ -255,15 +255,34 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
   useEffect(() => {
     const el = root.current
     if (!el) return
+    let upTimer: ReturnType<typeof setTimeout> | null = null
+    let clearTimer: ReturnType<typeof setTimeout> | null = null
     // Once the drag that chose them ends, not at each word.
-    const up = () => setTimeout(() => setOffer(chosenIn(el)), 0)
+    const up = () => {
+      if (upTimer) clearTimeout(upTimer)
+      upTimer = setTimeout(() => {
+        upTimer = null
+        setOffer(chosenIn(el))
+      }, 0)
+    }
     const change = () => {
       const now = chosenIn(el)
-      if (!now) setTimeout(() => setOffer((o) => (chosenIn(el) ? o : null)), 400)
+      if (!now) {
+        if (clearTimer) clearTimeout(clearTimer)
+        clearTimer = setTimeout(() => {
+          clearTimer = null
+          setOffer((o) => (chosenIn(el) ? o : null))
+        }, 400)
+      } else if (clearTimer) {
+        clearTimeout(clearTimer)
+        clearTimer = null
+      }
     }
     el.addEventListener('mouseup', up)
     document.addEventListener('selectionchange', change)
     return () => {
+      if (upTimer) clearTimeout(upTimer)
+      if (clearTimer) clearTimeout(clearTimer)
       el.removeEventListener('mouseup', up)
       document.removeEventListener('selectionchange', change)
     }

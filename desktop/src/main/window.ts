@@ -141,15 +141,6 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  // The browser beside the conversation (`<webview>`): a page of the web, no
-  // preload, no Node.
-  window.webContents.on('will-attach-webview', (_event, prefs, params) => {
-    delete prefs.preload
-    prefs.nodeIntegration = false
-    prefs.contextIsolation = true
-    prefs.sandbox = true
-    if (!/^(https?|aries-file|about|data):/.test(params.src)) params.src = 'about:blank'
-  })
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== window.webContents.getURL()) {
       event.preventDefault()
@@ -157,8 +148,8 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
     }
   })
 
-  // The Browser page's guest: sandboxed, no preload, no Node, web pages
-  // only; a page's new windows open as browser tabs of their own.
+  // The browser beside the conversation (`<webview>`): sandboxed, no preload, no Node,
+  // web pages only; a page's new windows open as browser tabs of their own.
   window.webContents.on('will-attach-webview', (event, prefs, params) => {
     delete prefs.preload
     prefs.nodeIntegration = false

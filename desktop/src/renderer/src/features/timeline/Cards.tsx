@@ -545,7 +545,11 @@ const MADE_SHOWN = 4
 /** The files a turn made, as Claude's: one that shows itself large on a card of its own, any other a small card in a wrapping row. */
 export function MadeCards({ paths }: { paths: string[] }) {
   const [all, setAll] = useState(false)
-  useEffect(() => statPaths(paths.filter((p) => p.startsWith('/') || p.startsWith('~/'))), [paths])
+  const pathsKey = paths.join('\0')
+  useEffect(() => {
+    const local = pathsKey ? pathsKey.split('\0').filter((p) => p.startsWith('/') || p.startsWith('~/')) : []
+    if (local.length) statPaths(local)
+  }, [pathsKey])
   const stats = useTimelineUi((s) => s.stats)
   // Which files a turn made is a guess from its calls and its reply (a name both say): only those on the computer are
   // cards, once looked at; a name the reply only mentions, or a file gone since, is none ("That file is not there").

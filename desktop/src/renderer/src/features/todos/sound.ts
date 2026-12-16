@@ -3,24 +3,74 @@
 // Strictly opt-out persisted in localStorage; safe no-op without AudioContext.
 
 const STORAGE_KEY = 'aries.todo.sound'
+const IDLE_SUSPEND_MS = 2000
 
 export type TodoSoundKind = 'stamp' | 'auto' | 'whoosh' | 'tear' | 'flip' | 'tick' | 'poke'
 
-let audioCtx: AudioContext | null = null
+const SOUND_DURATION_MS: Record<TodoSoundKind, number> = {
+  stamp: 320,
+  auto: 420,
+  whoosh: 150,
+  tear: 110,
+  flip: 100,
+  tick: 60,
+  poke: 170,
+}
 
-export function isTodoSoundEnabled(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_KEY) !== 'off'
-  } catch {
-    return true
+let audioCtx: AudioContext | null = null
+let suspendTimer: ReturnType<typeof setTimeout> | null = null
+let cachedEnabled: boolean | null = null
+let storageListening = false
+
+function ensureStorageSync(): void {
+  if (storageListening || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  storageListening = true
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEY) {
+      cachedEnabled = e.newValue !== 'off'
+    }
+  })
+}
+
+function clearSuspendTimer(): void {
+  if (suspendTimer) {
+    clearTimeout(suspendTimer)
+    suspendTimer = null
   }
 }
 
+function scheduleIdleSuspend(afterMs: number): void {
+  clearSuspendTimer()
+  suspendTimer = setTimeout(() => {
+    suspendTimer = null
+    if (audioCtx && audioCtx.state === 'running') {
+      void audioCtx.suspend().catch(() => {})
+    }
+  }, afterMs)
+}
+
+export function isTodoSoundEnabled(): boolean {
+  if (cachedEnabled !== null) return cachedEnabled
+  ensureStorageSync()
+  try {
+    cachedEnabled = localStorage.getItem(STORAGE_KEY) !== 'off'
+  } catch {
+    cachedEnabled = true
+  }
+  return cachedEnabled
+}
+
 export function setTodoSoundEnabled(on: boolean): void {
+  ensureStorageSync()
+  cachedEnabled = on
   try {
     localStorage.setItem(STORAGE_KEY, on ? 'on' : 'off')
   } catch {
     // ignore storage errors
+  }
+  if (!on && audioCtx && audioCtx.state === 'running') {
+    clearSuspendTimer()
+    void audioCtx.suspend().catch(() => {})
   }
 }
 
@@ -30,10 +80,18 @@ function getCtx(): AudioContext | null {
     window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   if (!Ctor) return null
   if (!audioCtx) audioCtx = new Ctor()
+  clearSuspendTimer()
   if (audioCtx.state === 'suspended') {
     void audioCtx.resume().catch(() => {})
   }
   return audioCtx
+}
+
+/** Test-only reset for cached AudioContext & preference state. */
+export function _resetTodoSoundForTest(): void {
+  clearSuspendTimer()
+  audioCtx = null
+  cachedEnabled = null
 }
 
 export function playTodoSound(kind: TodoSoundKind): void {
@@ -41,6 +99,7 @@ export function playTodoSound(kind: TodoSoundKind): void {
   const ctx = getCtx()
   if (!ctx) return
   const now = ctx.currentTime
+  scheduleIdleSuspend(SOUND_DURATION_MS[kind] + IDLE_SUSPEND_MS)
 
   try {
     if (kind === 'stamp') {

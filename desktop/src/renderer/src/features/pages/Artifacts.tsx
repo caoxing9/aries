@@ -34,7 +34,7 @@ import { fileUrl } from '@aries/core/text'
 import { ProviderMark } from '../ProviderMark'
 import { ArtifactsViewer, EmptyState } from '../timeline/Panels'
 import { type Artifact, artifactOf, openPath, viewArtifacts } from '../timeline/store'
-import { inTab, matches, MEDIA, tabShown, whenLabel } from './artifactsLib'
+import { inTab, MEDIA, tabShown, whenLabel } from './artifactsLib'
 import { SectionCard, TitledPage } from './frame'
 import { create } from 'zustand'
 
@@ -101,11 +101,8 @@ function ArtifactsPage() {
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const providers = useApp((s) => s.providers)
-  useEffect(() => {
-    loadAllArtifacts()
-    // Asked again when the service comes back.
-    return onConnected(loadAllArtifacts)
-  }, [])
+  // `onConnected` fires immediately when already connected, and again on reconnect.
+  useEffect(() => onConnected(loadAllArtifacts), [])
   const rows = useMemo(
     () =>
       (list ?? []).map((artifact) => {
@@ -117,23 +114,47 @@ function ArtifactsPage() {
           agent,
           made,
           provider: agent?.provider ?? '',
-          haystack: [artifact.name, artifact.folder, agent?.title ?? '', ...made],
+          haystackLower: [artifact.name, artifact.folder, agent?.title ?? '', ...made].join('\n').toLowerCase(),
         }
       }),
     [list, agents, workspaces, providers],
   )
-  const kind = tabShown(
-    chosen,
-    rows.map((r) => r.artifact.kind),
+  const kind = useMemo(
+    () =>
+      tabShown(
+        chosen,
+        rows.map((r) => r.artifact.kind),
+      ),
+    [chosen, rows],
   )
-  const shown = rows.filter(
-    (r) => inTab(kind, r.artifact.kind) && (!provider || r.provider === provider) && matches(query, r.haystack),
-  )
-  const tabs = [[MEDIA, 'Pages & media'] as [string, string], ...KINDS].filter(([k]) =>
-    rows.some((r) => inTab(k, r.artifact.kind)),
-  )
-  const agentsMade = [...new Set(rows.map((r) => r.provider).filter(Boolean))]
-  const view = shown.map((r) => r.artifact)
+  const shown = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    return rows.filter(
+      (r) =>
+        inTab(kind, r.artifact.kind) &&
+        (!provider || r.provider === provider) &&
+        words.every((w) => r.haystackLower.includes(w)),
+    )
+  }, [rows, kind, provider, query])
+  const tabs = useMemo(() => {
+    const allTabs: [string, string][] = [[MEDIA, 'Pages & media'], ...KINDS]
+    return allTabs
+      .map(([k, w]) => {
+        let count = 0
+        for (const r of rows) if (inTab(k, r.artifact.kind)) count += 1
+        return { id: k, label: w, count }
+      })
+      .filter((tab) => tab.count > 0)
+  }, [rows])
+  const { agentsMade, providerCounts } = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const r of rows) {
+      if (!r.provider) continue
+      counts.set(r.provider, (counts.get(r.provider) ?? 0) + 1)
+    }
+    return { agentsMade: [...counts.keys()], providerCounts: counts }
+  }, [rows])
+  const view = useMemo(() => shown.map((r) => r.artifact), [shown])
   return (
     <TitledPage
       title={t('Artifacts')}
@@ -162,9 +183,9 @@ function ArtifactsPage() {
             <Segmented
               value={kind}
               onChange={(k) => useArtifacts.setState({ kind: k })}
-              options={tabs.map(([k, w]) => ({
-                id: k,
-                label: `${t(w)} ${rows.filter((r) => inTab(k, r.artifact.kind)).length}`,
+              options={tabs.map((tab) => ({
+                id: tab.id,
+                label: `${t(tab.label)} ${tab.count}`,
               }))}
             />
           )}
@@ -190,7 +211,7 @@ function ArtifactsPage() {
                     </span>
                     <span className="flex-1">{id ? providerName(id, providers) : t('All agents')}</span>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      {id ? rows.filter((r) => r.provider === id).length : rows.length}
+                      {id ? (providerCounts.get(id) ?? 0) : rows.length}
                     </span>
                     {provider === id && <Check className="size-3.5" />}
                   </DropdownMenuItem>

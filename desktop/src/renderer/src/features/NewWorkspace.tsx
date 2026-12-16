@@ -52,8 +52,8 @@ import {
   showPage,
   useApp,
 } from '@/store/app'
-import { EXPLORER_FITS, useLayout } from '@/store/layout'
-import { useWindowWidth } from './WorkspaceView'
+import { useLayout } from '@/store/layout'
+import { useFitsExplorer } from './WorkspaceView'
 import { Timeline } from './timeline/Timeline'
 import { Composer, ComposerHint } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
@@ -425,7 +425,7 @@ function Starting({ text, messageId, controls }: { text: string; messageId: stri
   )
   // The explorer beside it, as the workspace will have it, so the conversation does not move when it comes.
   const explorer = useLayout((l) => (l.explorerOpen ? l.rightWidth : 0))
-  const fits = useWindowWidth() >= EXPLORER_FITS
+  const fits = useFitsExplorer()
   const title = text
     .split('\n')
     .map((l) => l.trim())

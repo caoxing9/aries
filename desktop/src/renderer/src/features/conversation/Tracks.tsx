@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -69,10 +70,9 @@ type Part = 'todo' | 'children'
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
   useZh()
-  const agents = useApp((s) => s.agents)
+  const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const todos = useApp((s) => activeTodos(s.timelines[agent.id]?.items))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
-  const managedWorkers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const summary = useMemo(
     () => summarizeUnifiedChildren(agent.id, agent, managedWorkers, subs),
     [agent, managedWorkers, subs],
@@ -499,13 +499,12 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
  */
 export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   useZh()
-  const agents = useApp((s) => s.agents)
+  const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const background = useConversation((s) => s.background[agent.id] ?? NO_WORK)
   // Keep background process bar strictly for commands & schedules; sub-agents use the unified LiveChildRow / WorkTracks.
   const work = useMemo(() => backgroundWork(background, NO_SUBS), [background])
   const display = useSettings((s) => s.orchestrationDisplay)
-  const managedWorkers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const activeChildren = useMemo(
     () =>
       summarizeUnifiedChildren(agent.id, agent, managedWorkers, subs).all.filter(

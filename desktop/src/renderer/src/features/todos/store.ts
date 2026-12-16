@@ -33,11 +33,44 @@ export const useTodos = create<TodosState>(() => ({
 
 let subscribed = false
 let undoTimer: ReturnType<typeof setTimeout> | null = null
+let todoUpdateTimer: ReturnType<typeof setTimeout> | null = null
 let loadSeq = 0
 
+const TODO_UPDATE_DEBOUNCE_MS = 150
 const CHECK_TIMEOUT_MS = 35_000
 const ACTION_TIMEOUT_MS = 85_000
 const BATCH_CHECK_TIMEOUT_MS = 180_000
+
+/** Reuses unchanged TodoItem references across list refreshes so inline cards don't re-render needlessly. */
+export function reconcileTodoItems(prev: TodoItem[], next: TodoItem[]): TodoItem[] {
+  if (prev.length === 0) return next
+  const byId = new Map<string, TodoItem>()
+  for (const it of prev) byId.set(it.id, it)
+  let allSame = next.length === prev.length
+  const out = next.map((item, idx) => {
+    const existing = byId.get(item.id)
+    if (
+      existing &&
+      existing.updatedAt === item.updatedAt &&
+      existing.revision === item.revision &&
+      existing.status === item.status
+    ) {
+      if (allSame && prev[idx] !== existing) allSame = false
+      return existing
+    }
+    allSame = false
+    return item
+  })
+  return allSame ? prev : out
+}
+
+export function scheduleTodoReload(): void {
+  if (todoUpdateTimer) clearTimeout(todoUpdateTimer)
+  todoUpdateTimer = setTimeout(() => {
+    todoUpdateTimer = null
+    void loadTodos()
+  }, TODO_UPDATE_DEBOUNCE_MS)
+}
 
 function setUndo(entry: TodoUndoEntry | null): void {
   if (undoTimer) {
@@ -74,22 +107,32 @@ export function ensureTodoSubscription(): void {
     void loadTodos()
   })
   onServiceEvent('todo_update', () => {
-    void loadTodos()
+    scheduleTodoReload()
   })
 }
 
 export async function loadTodos(): Promise<void> {
   const seq = ++loadSeq
-  useTodos.setState({ loading: true })
+  // Only show loading state before the initial fetch; background refreshes stay quiet.
+  if (!useTodos.getState().loaded) {
+    useTodos.setState({ loading: true })
+  }
   try {
     const res = await client.request('todo/list', {})
     if (seq !== loadSeq) return
     const enabled = res.enabled === true
     const list = enabled && Array.isArray(res.items) ? (res.items as TodoItem[]) : []
-    useTodos.setState({ enabled, items: list, loaded: true, loading: false })
+    useTodos.setState((s) => ({
+      enabled,
+      items: reconcileTodoItems(s.items, list),
+      loaded: true,
+      loading: false,
+    }))
   } catch {
     if (seq !== loadSeq) return
-    useTodos.setState({ loading: false })
+    if (useTodos.getState().loading) {
+      useTodos.setState({ loading: false })
+    }
   }
 }
 
@@ -242,7 +285,7 @@ export async function checkBatchTodos(ids?: string[]): Promise<{
   try {
     const res = await client.request('todo/check_batch', ids ? { ids } : {}, BATCH_CHECK_TIMEOUT_MS)
     if (Array.isArray(res.items)) {
-      useTodos.setState({ items: res.items as TodoItem[] })
+      useTodos.setState((s) => ({ items: reconcileTodoItems(s.items, res.items as TodoItem[]) }))
     }
     return {
       ok: true,

@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
 import { diffEntriesOf } from '@aries/core/diff'
-import { autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
+import { AUTO_RESOLVE_SHOWN_MS, autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { answerPermission, snoozePermission } from '@/store/app'
 import { Mark } from '../composer/marks'
@@ -164,15 +164,60 @@ function Option({
   )
 }
 
-/** Seconds left before a question goes on without an answer, in its last minute; ticks each second. */
+/** Seconds left before a question goes on without an answer, in its last minute; sleeps until the final 60s window and stops at 0. */
 function useAutoResolveLeft(permission: Permission): number | undefined {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (permission.autoResolveAt === undefined) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
+    const at = permission.autoResolveAt
+    if (at === undefined) return
+    let waitTimer: ReturnType<typeof setTimeout> | null = null
+    let tickTimer: ReturnType<typeof setInterval> | null = null
+    const startTicking = () => {
+      const current = Date.now()
+      setNow(current)
+      if (current >= at) return
+      tickTimer = setInterval(() => {
+        const tNow = Date.now()
+        setNow(tNow)
+        if (tNow >= at && tickTimer) {
+          clearInterval(tickTimer)
+          tickTimer = null
+        }
+      }, 1000)
+    }
+    const remaining = at - Date.now()
+    if (remaining <= 0) {
+      setNow(Date.now())
+      return
+    }
+    if (remaining > AUTO_RESOLVE_SHOWN_MS) {
+      waitTimer = setTimeout(() => {
+        waitTimer = null
+        startTicking()
+      }, remaining - AUTO_RESOLVE_SHOWN_MS)
+    } else {
+      startTicking()
+    }
+    return () => {
+      if (waitTimer) clearTimeout(waitTimer)
+      if (tickTimer) clearInterval(tickTimer)
+    }
   }, [permission.autoResolveAt])
   return autoResolveSecondsLeft(permission, now)
+}
+
+/** Isolated countdown readout so ticking once per second doesn't re-render the full Questions form. */
+function AutoResolveCountdown({ permission }: { permission: Permission }) {
+  const left = useAutoResolveLeft(permission)
+  if (left === undefined) return null
+  return (
+    <span
+      className="ml-auto self-center text-[12.5px] text-muted-foreground tabular-nums"
+      data-testid="question-countdown"
+    >
+      {tf('Continues without an answer in {}s', left)}
+    </span>
+  )
 }
 
 /** A form for an agent's questions: options as choices (one or several), an "Other" answer, and Submit / Dismiss. */
@@ -205,7 +250,6 @@ function Questions({
   // Folded away to read the conversation behind it; still waiting, and what's picked so far stays.
   const [collapsed, setCollapsed] = useState(false)
   // One the agent can go on without counts down in its last minute; starting on an answer stops that.
-  const left = useAutoResolveLeft(permission)
   const touch = () => snoozePermission(agentId, permission.id)
 
   const pick = (q: number, label: string, multi: boolean) => {
@@ -290,14 +334,7 @@ function Questions({
         <Button variant="secondary" className={BIG} onClick={() => answerPermission(agentId, permission.id, false)}>
           {t('Dismiss')}
         </Button>
-        {left !== undefined && (
-          <span
-            className="ml-auto self-center text-[12.5px] text-muted-foreground tabular-nums"
-            data-testid="question-countdown"
-          >
-            {tf('Continues without an answer in {}s', left)}
-          </span>
-        )}
+        <AutoResolveCountdown permission={permission} />
       </div>
     </Card>
   )

@@ -6,7 +6,7 @@
 
 import { create } from 'zustand'
 import { t } from '@/i18n'
-import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
+import { client, notify, openAgentId, useApp } from '@/store/app'
 import {
   closeExplorerTab,
   EXPLORER_FITS,
@@ -267,6 +267,16 @@ export function takeQuotes(agentId: string): ComposerQuote[] {
 // Files on this Mac
 
 const asking = new Set<string>()
+const MAX_STATS_CACHE = 500
+const MAX_PICTURES_CACHE = 80
+
+function trimCache<T>(record: Record<string, T>, max: number): Record<string, T> {
+  const keys = Object.keys(record)
+  if (keys.length <= max) return record
+  const next = { ...record }
+  for (let i = 0; i < keys.length - max; i++) delete next[keys[i]]
+  return next
+}
 
 /** Finds out whether these paths are here (once each). */
 export function statPaths(paths: string[]): void {
@@ -276,10 +286,13 @@ export function statPaths(paths: string[]): void {
   void window.aries.files.stat(wanted).then((list) => {
     wanted.forEach((p) => asking.delete(p))
     set((s) => ({
-      stats: {
-        ...s.stats,
-        ...Object.fromEntries(wanted.map((p, i) => [p, list[i] ?? { exists: false, dir: false, size: 0 }])),
-      },
+      stats: trimCache(
+        {
+          ...s.stats,
+          ...Object.fromEntries(wanted.map((p, i) => [p, list[i] ?? { exists: false, dir: false, size: 0 }])),
+        },
+        MAX_STATS_CACHE,
+      ),
     }))
   })
 }
@@ -596,8 +609,8 @@ export function findPictures(cwd: string, agentId: string, messageId: string | u
     .find(cwd, messageId ?? '', text)
     // Not on this Mac (sent from a phone, or the computer is another): the service's.
     .then(async (list) => (list.length || !messageId ? list : await messagePictures(client, agentId, messageId)))
-    .then((list) => set((s) => ({ pictures: { ...s.pictures, [key]: list } })))
-    .catch(() => set((s) => ({ pictures: { ...s.pictures, [key]: [] } })))
+    .then((list) => set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: list }, MAX_PICTURES_CACHE) })))
+    .catch(() => set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: [] }, MAX_PICTURES_CACHE) })))
     .finally(() => looking.delete(key))
 }
 
@@ -674,10 +687,13 @@ export function startFollowing(): void {
   following ??= setInterval(() => void follow(), EVERY)
 }
 
-// What a turn made shows on the artifacts page once it ends.
-onServiceEvent('agent_update', () => {
+// What a turn made shows on the artifacts page once the open conversation transitions back to idle.
+useApp.subscribe((s, prev) => {
+  if (s.agents === prev.agents) return
   if (Object.keys(get().artifacts).length === 0) return
   const id = openAgentId()
-  const agent = id ? useApp.getState().agents[id] : undefined
-  if (agent && agent.status === 'idle') loadArtifacts()
+  if (!id) return
+  const next = s.agents[id]
+  const before = prev.agents[id]
+  if (next && next.status === 'idle' && before && before.status !== 'idle') loadArtifacts()
 })

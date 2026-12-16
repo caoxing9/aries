@@ -55,8 +55,18 @@ export function SubagentView({
 
   useEffect(() => {
     if (!running) return
-    const timer = setInterval(() => void loadSubTimeline(parentId, id, true), POLL_MS)
-    return () => clearInterval(timer)
+    const poll = () => {
+      if (!document.hidden) void loadSubTimeline(parentId, id, true)
+    }
+    const timer = setInterval(poll, POLL_MS)
+    const onVisibility = () => {
+      if (!document.hidden) void loadSubTimeline(parentId, id, true)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [parentId, id, running])
 
   useEffect(() => {
@@ -68,13 +78,19 @@ export function SubagentView({
     return () => window.removeEventListener('keydown', onKey)
   }, [embedded])
 
-  const timeline: TimelineState | undefined = state && {
-    items: state.items,
-    hasOlder: false,
-    loading: state.loading,
-    loadingOlder: false,
-    error: state.error,
-  }
+  const timeline: TimelineState | undefined = useMemo(
+    () =>
+      state
+        ? {
+            items: state.items,
+            hasOlder: false,
+            loading: state.loading,
+            loadingOlder: false,
+            error: state.error,
+          }
+        : undefined,
+    [state],
+  )
   const actions = useMemo(() => ({ agentId: id, readOnly: true }), [id])
 
   const providerId = parent?.provider

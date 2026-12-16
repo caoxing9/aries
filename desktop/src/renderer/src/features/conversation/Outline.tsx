@@ -57,27 +57,24 @@ export function TurnRail({ agentId, items }: { agentId: string; items: Item[] })
                   style={{ width }}
                 />
               </button>
-              <div
-                className={cn(
-                  'pointer-events-none absolute top-[-14px] left-[30px] flex w-[320px] flex-col gap-1 rounded-xl border bg-popover/95 p-3 shadow-lg backdrop-blur transition-opacity',
-                  on ? 'opacity-100' : 'opacity-0',
-                )}
-              >
-                <span className="truncate text-[14px] font-semibold text-foreground">{turn.message}</span>
-                {turn.reply && (
-                  <span
-                    className="text-[12px] leading-[18px] text-muted-foreground"
-                    style={{
-                      display: '-webkit-box',
-                      WebkitLineClamp: 3,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {turn.reply}
-                  </span>
-                )}
-              </div>
+              {on && (
+                <div className="pointer-events-none absolute top-[-14px] left-[30px] flex w-[320px] flex-col gap-1 rounded-xl border bg-popover/95 p-3 shadow-lg backdrop-blur">
+                  <span className="truncate text-[14px] font-semibold text-foreground">{turn.message}</span>
+                  {turn.reply && (
+                    <span
+                      className="text-[12px] leading-[18px] text-muted-foreground"
+                      style={{
+                        display: '-webkit-box',
+                        WebkitLineClamp: 3,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {turn.reply}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )
         })}

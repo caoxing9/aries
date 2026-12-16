@@ -23,30 +23,75 @@ const TURNS = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1]
 
 // Single shared 120ms ticker across all mounted Spark instances so multiple
 // concurrent running workers animate in lockstep on one timer instead of N.
+// Automatically pauses when the document is hidden or reduced motion is enabled.
 let sparkStep = 0
 let sparkTimer: ReturnType<typeof setInterval> | null = null
 const sparkListeners = new Set<() => void>()
 
-function isMotionReduced(): boolean {
-  if (typeof window === 'undefined') return true
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true
-  return document.documentElement.dataset.motion === 'reduced'
+let prefersReducedQuery: MediaQueryList | null = null
+let prefersReducedMatches = false
+let envListenersAttached = false
+
+function initReducedMotion(): void {
+  if (prefersReducedQuery || typeof window === 'undefined' || !window.matchMedia) return
+  prefersReducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  prefersReducedMatches = prefersReducedQuery.matches
+  prefersReducedQuery.addEventListener('change', (e) => {
+    prefersReducedMatches = e.matches
+    syncSparkTimer()
+  })
 }
 
-function subscribeSpark(cb: () => void): () => void {
-  sparkListeners.add(cb)
+function isMotionReduced(): boolean {
+  if (typeof window === 'undefined') return true
+  initReducedMotion()
+  return prefersReducedMatches || document.documentElement.dataset.motion === 'reduced'
+}
+
+function stopSparkTimer(): void {
+  if (sparkTimer) {
+    clearInterval(sparkTimer)
+    sparkTimer = null
+  }
+}
+
+function syncSparkTimer(): void {
+  const shouldRun = sparkListeners.size > 0 && typeof document !== 'undefined' && !document.hidden && !isMotionReduced()
+  if (!shouldRun) {
+    stopSparkTimer()
+    return
+  }
   if (!sparkTimer) {
     sparkTimer = setInterval(() => {
-      if (isMotionReduced()) return
+      if (document.hidden || isMotionReduced()) {
+        stopSparkTimer()
+        return
+      }
       sparkStep = (sparkStep + 1) % TURNS.length
       for (const fn of sparkListeners) fn()
     }, 120)
   }
+}
+
+function onSparkVisibilityChange(): void {
+  syncSparkTimer()
+}
+
+function subscribeSpark(cb: () => void): () => void {
+  sparkListeners.add(cb)
+  if (!envListenersAttached && typeof document !== 'undefined') {
+    envListenersAttached = true
+    document.addEventListener('visibilitychange', onSparkVisibilityChange)
+  }
+  syncSparkTimer()
   return () => {
     sparkListeners.delete(cb)
-    if (sparkListeners.size === 0 && sparkTimer) {
-      clearInterval(sparkTimer)
-      sparkTimer = null
+    if (sparkListeners.size === 0) {
+      stopSparkTimer()
+      if (envListenersAttached && typeof document !== 'undefined') {
+        envListenersAttached = false
+        document.removeEventListener('visibilitychange', onSparkVisibilityChange)
+      }
     }
   }
 }

@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
-import { applyLive, type Item, settled, itemOf } from '@aries/core/timeline'
+import { type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
 import { withNotes, withQuotes } from '@aries/core/text'
@@ -105,20 +105,77 @@ interface ConversationState {
 }
 
 const SENT_KEY = 'aries.sentPictures'
-/** How many sent messages' pictures are kept between runs. */
+/** How many sent messages' pictures are kept in memory and between runs. */
 const SENT_KEPT = 80
+/** Maximum number of sub-agent timelines retained in renderer memory. */
+const MAX_SUB_TIMELINES = 20
+
+/** Trims a Record to at most `max` most-recently-inserted entries (preserving `keepKey` if given). */
+export function capRecord<T>(record: Record<string, T>, max: number, keepKey?: string): Record<string, T> {
+  const keys = Object.keys(record)
+  if (keys.length <= max) return record
+  let excess = keys.length - max
+  const next = { ...record }
+  for (const k of keys) {
+    if (excess <= 0) break
+    if (keepKey !== undefined && k === keepKey) continue
+    delete next[k]
+    excess -= 1
+  }
+  return next
+}
+
+/** Keeps `sent` and `sentByText` bounded to at most `max` recent entries in memory. */
+export function pruneSentCache(
+  sent: Record<string, Sent>,
+  sentByText: Record<string, Sent>,
+  max = SENT_KEPT,
+): { sent: Record<string, Sent>; sentByText: Record<string, Sent> } {
+  const nextSent = capRecord(sent, max)
+  if (nextSent === sent && Object.keys(sentByText).length <= max) return { sent, sentByText }
+  const kept = new Set(Object.values(nextSent))
+  const filteredByText: Record<string, Sent> = {}
+  for (const [text, entry] of Object.entries(sentByText)) {
+    if (kept.has(entry)) filteredByText[text] = entry
+  }
+  return { sent: nextSent, sentByText: capRecord(filteredByText, max) }
+}
+
+/** Merges consecutive assistant/reasoning delta rows in O(N) on a single output array. */
+export function mergeSubTimelineItems(items: Item[]): Item[] {
+  const out: Item[] = []
+  for (const item of items) {
+    const last = out[out.length - 1]
+    if (item.kind === 'assistant') {
+      if (last?.kind === 'assistant') {
+        out[out.length - 1] = { ...last, text: last.text + item.text, at: item.at ?? last.at }
+      } else if (item.text.trim()) {
+        out.push(item)
+      }
+    } else if (item.kind === 'reasoning') {
+      if (last?.kind === 'reasoning') {
+        out[out.length - 1] = { ...last, text: last.text + item.text }
+      } else {
+        out.push(item)
+      }
+    } else {
+      out.push(item)
+    }
+  }
+  return out
+}
 
 function loadSent(): Pick<ConversationState, 'sent' | 'sentByText'> {
   try {
     const saved = JSON.parse(localStorage.getItem(SENT_KEY) ?? '[]') as [string, string, Sent][]
     const sent: Record<string, Sent> = {}
     const sentByText: Record<string, Sent> = {}
-    for (const [id, text, s] of saved) {
+    for (const [id, text, s] of saved.slice(-SENT_KEPT)) {
       const entry = { ...s, images: [] }
       sent[id] = entry
       if (text) sentByText[text] = entry
     }
-    return { sent, sentByText }
+    return pruneSentCache(sent, sentByText, SENT_KEPT)
   } catch {
     return { sent: {}, sentByText: {} }
   }
@@ -340,10 +397,18 @@ async function keepSent(messageId: string, text: string, images: ImageInput[], f
   // On disk too (`~/.aries/sent-pictures`): they show again after a restart.
   if (whole.length) void window.aries?.pictures?.keep(messageId, text, whole).catch(() => {})
   const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
-  set((s) => ({ sent: { ...s.sent, [messageId]: entry }, sentByText: { ...s.sentByText, [text]: entry } }))
+  set((s) => {
+    const { [messageId]: _oldId, ...restSent } = s.sent
+    const { [text]: _oldText, ...restByText } = s.sentByText
+    return pruneSentCache({ ...restSent, [messageId]: entry }, { ...restByText, [text]: entry }, SENT_KEPT)
+  })
   const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
   const small = { ...entry, thumbs }
-  set((s) => ({ sent: { ...s.sent, [messageId]: small }, sentByText: { ...s.sentByText, [text]: small } }))
+  set((s) => {
+    const { [messageId]: _oldId, ...restSent } = s.sent
+    const { [text]: _oldText, ...restByText } = s.sentByText
+    return pruneSentCache({ ...restSent, [messageId]: small }, { ...restByText, [text]: small }, SENT_KEPT)
+  })
   saveSent()
 }
 
@@ -735,9 +800,16 @@ export function closeSubagent(): void {
 
 export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
   if (!quiet)
-    set((s) => ({
-      subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: true } },
-    }))
+    set((s) => {
+      const { [id]: existing, ...rest } = s.subTimelines
+      return {
+        subTimelines: capRecord(
+          { ...rest, [id]: { items: existing?.items ?? [], loading: true } },
+          MAX_SUB_TIMELINES,
+          s.openSub?.id,
+        ),
+      }
+    })
   try {
     const p = await client.request('agent.provider_subagents.timeline.get.request', {
       parentAgentId: parentId,
@@ -746,20 +818,28 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
       limit: 300,
     })
     const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
-    let items = settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i))
     // Deltas the record keeps as separate rows join up as the live view does.
-    items = items.reduce<Item[]>(
-      (out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]),
-      [],
-    )
-    set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items, loading: false } } }))
+    const items = mergeSubTimelineItems(settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)))
+    set((s) => {
+      const { [id]: _old, ...rest } = s.subTimelines
+      return {
+        subTimelines: capRecord({ ...rest, [id]: { items, loading: false } }, MAX_SUB_TIMELINES, s.openSub?.id),
+      }
+    })
   } catch (error) {
-    set((s) => ({
-      subTimelines: {
-        ...s.subTimelines,
-        [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message },
-      },
-    }))
+    set((s) => {
+      const { [id]: existing, ...rest } = s.subTimelines
+      return {
+        subTimelines: capRecord(
+          {
+            ...rest,
+            [id]: { items: existing?.items ?? [], loading: false, error: (error as Error).message },
+          },
+          MAX_SUB_TIMELINES,
+          s.openSub?.id,
+        ),
+      }
+    })
   }
 }
 

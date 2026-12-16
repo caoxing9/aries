@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { Agent, Project, Workspace } from './model'
 import {
   conversationTitle,
+  DEFAULT_ORGANIZE,
   groups,
   mostUrgent,
   pinChanges,
+  projectLists,
   rowPinned,
   rowStatus,
+  shownConversations,
   sidebarEntries,
   workspaceEntry,
   workspaceShownAgent,
@@ -253,5 +256,47 @@ describe('pinning a row', () => {
     expect(workspaceShownAgent(g[1].workspaces[0], by(first, later))?.id).toBe('a2')
     expect(workspaceTitle(g[1].workspaces[0], by(first, later))).toBe('Later')
     expect(rowPinned({ agent: later, workspace: g[1].workspaces[0] })).toBe(false)
+  })
+})
+
+describe('shownConversations and projectLists index reuse', () => {
+  it('filters archived, supervised, archiving, hidden scheduled runs, and provider correctly', () => {
+    const wNormal = ws({ id: 'w1' })
+    const wArchiving = ws({ id: 'w2', archiving: true })
+    const wScheduled = ws({ id: 'w3' })
+    const a1 = agent({ id: 'a1', workspaceId: 'w1', provider: 'claude' })
+    const a2 = agent({ id: 'a2', workspaceId: 'w1', provider: 'codex' })
+    const aArchived = agent({ id: 'a3', workspaceId: 'w1', archived: true })
+    const aWorker = agent({
+      id: 'a4',
+      workspaceId: 'w1',
+      parentId: 'a1',
+      lineage: { parentAgentId: 'a1', visibility: 'supervised', role: 'worker' },
+    })
+    const aArchiving = agent({ id: 'a5', workspaceId: 'w2' })
+    const aSched = agent({ id: 'a6', workspaceId: 'w3', scheduled: true, provider: 'claude' })
+    const lists = {
+      projects: by(project()),
+      workspaces: by(wNormal, wArchiving, wScheduled),
+      agents: by(a1, a2, aArchived, aWorker, aArchiving, aSched),
+      order: [],
+    }
+
+    expect(
+      shownConversations(lists, DEFAULT_ORGANIZE)
+        .map((a) => a.id)
+        .sort(),
+    ).toEqual(['a1', 'a2'])
+    expect(shownConversations(lists, { ...DEFAULT_ORGANIZE, agent: 'codex' }).map((a) => a.id)).toEqual(['a2'])
+    // Opening the scheduled workspace reveals its scheduled run.
+    expect(
+      shownConversations({ ...lists, open: 'w3' }, DEFAULT_ORGANIZE)
+        .map((a) => a.id)
+        .sort(),
+    ).toEqual(['a1', 'a2', 'a6'])
+
+    const filtered = projectLists(lists, { ...DEFAULT_ORGANIZE, agent: 'codex' })
+    expect(Object.keys(filtered.agents)).toEqual(['a2'])
+    expect(Object.keys(filtered.workspaces)).toEqual(['w1'])
   })
 })
