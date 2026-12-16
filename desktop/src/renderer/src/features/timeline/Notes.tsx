@@ -313,6 +313,9 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                // Focus moves mid-keydown, so without this the Return's
+                // default action lands in the message box as a new line.
+                e.preventDefault()
                 addNote(agentId, { quote: card.words, comment: typed.trim(), draft: false })
                 close()
                 // Back to the message box: Return there sends the note.
