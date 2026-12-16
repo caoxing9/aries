@@ -41,10 +41,12 @@ interface State {
   list: Artifact[] | null
   failed: boolean
   kind: string | null
+  /** The agent (provider id) that made them. */
+  provider: string | null
   query: string
 }
 
-const useArtifacts = create<State>(() => ({ list: null, failed: false, kind: null, query: '' }))
+const useArtifacts = create<State>(() => ({ list: null, failed: false, kind: null, provider: null, query: '' }))
 
 /** Asks the service for what every conversation made. */
 export function loadAllArtifacts(): void {
@@ -89,8 +91,38 @@ function providerName(id: string, providers: { id: string; label?: string }[]): 
   return known ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : '')
 }
 
+/** A row of choices, one pressed (`null`: all). */
+function Chips({
+  value,
+  onPick,
+  options,
+}: {
+  value: string | null
+  onPick: (value: string | null) => void
+  options: readonly (readonly [string | null, string])[]
+}) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {options.map(([k, label]) => (
+        <button
+          key={k ?? 'all'}
+          type="button"
+          aria-pressed={value === k}
+          onClick={() => onPick(k)}
+          className={cn(
+            'h-7 rounded-md px-2 text-[12px] hover:bg-accent',
+            value === k ? 'bg-accent text-foreground' : 'text-muted-foreground',
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function ArtifactsPage() {
-  const { list, failed, kind, query } = useArtifacts()
+  const { list, failed, kind, provider, query } = useArtifacts()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const providers = useApp((s) => s.providers)
@@ -105,12 +137,21 @@ function ArtifactsPage() {
         const agent = artifact.agentId ? agents[artifact.agentId] : undefined
         const project = agent?.workspaceId ? workspaces[agent.workspaceId]?.projectName : ''
         const made = [agent ? providerName(agent.provider, providers) : '', project].filter(Boolean)
-        return { artifact, agent, made, haystack: [artifact.name, artifact.folder, agent?.title ?? '', ...made] }
+        return {
+          artifact,
+          agent,
+          made,
+          provider: agent?.provider ?? '',
+          haystack: [artifact.name, artifact.folder, agent?.title ?? '', ...made],
+        }
       }),
     [list, agents, workspaces, providers],
   )
-  const shown = rows.filter((r) => (!kind || r.artifact.kind === kind) && matches(query, r.haystack))
+  const shown = rows.filter(
+    (r) => (!kind || r.artifact.kind === kind) && (!provider || r.provider === provider) && matches(query, r.haystack),
+  )
   const kinds = KINDS.filter(([k]) => rows.some((r) => r.artifact.kind === k))
+  const agentsMade = [...new Set(rows.map((r) => r.provider).filter(Boolean))]
   const view = shown.map((r) => r.artifact)
   return (
     <TitledPage
@@ -137,25 +178,34 @@ function ArtifactsPage() {
             aria-label={t('Find an artifact')}
             className="max-w-[320px]"
           />
-          {kinds.length > 1 &&
-            [
-              [null, tf('All {}', rows.length)] as const,
-              ...kinds.map(([k, w]) => [k, `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`] as const),
-            ].map(([k, label]) => (
-              <button
-                key={k ?? 'all'}
-                type="button"
-                aria-pressed={kind === k}
-                onClick={() => useArtifacts.setState({ kind: k })}
-                className={cn(
-                  'h-7 rounded-md px-2 text-[12px] hover:bg-accent',
-                  kind === k ? 'bg-accent text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                {label}
-              </button>
-            ))}
         </div>
+        {(kinds.length > 1 || agentsMade.length > 1) && (
+          <div className="flex flex-col gap-1.5">
+            {kinds.length > 1 && (
+              <Chips
+                value={kind}
+                onPick={(k) => useArtifacts.setState({ kind: k })}
+                options={[
+                  [null, tf('All {}', rows.length)],
+                  ...kinds.map(([k, w]) => [k, `${t(w)} ${rows.filter((r) => r.artifact.kind === k).length}`] as const),
+                ]}
+              />
+            )}
+            {agentsMade.length > 1 && (
+              <Chips
+                value={provider}
+                onPick={(p) => useArtifacts.setState({ provider: p })}
+                options={[
+                  [null, t('All agents')],
+                  ...agentsMade.map(
+                    (id) =>
+                      [id, `${providerName(id, providers)} ${rows.filter((r) => r.provider === id).length}`] as const,
+                  ),
+                ]}
+              />
+            )}
+          </div>
+        )}
         {!list ? (
           <div className="flex justify-center py-12">
             <WorkingMark className="size-5" />

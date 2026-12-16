@@ -31,7 +31,6 @@ import {
   GitPullRequest,
   History,
   Layers,
-  LayoutGrid,
   Link2,
   MessageSquare,
   Pencil,
@@ -297,7 +296,7 @@ export function Sidebar() {
           onClick={() => showPage('schedules')}
         />
         <NavItem
-          icon={<LayoutGrid />}
+          icon={<AppWindow />}
           label={t('Artifacts')}
           active={view.kind === 'page' && view.page === 'artifacts'}
           onClick={() => showPage('artifacts')}
