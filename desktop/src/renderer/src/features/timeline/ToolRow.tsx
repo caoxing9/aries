@@ -37,6 +37,8 @@ import { openSubagentView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { linesOf, targetShown } from '@aries/core/fold'
 import { hasBody, toolVerb } from '@aries/core/tools'
+import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
+import { TodoProposalCard } from '../todos/TodoProposalCard'
 import { toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -573,6 +575,27 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   }, [tool.callId, tool.status])
   if (hasTrackedSub) return <NativeSubAgentCardRow tool={tool} />
   if (tool.detailType === 'workflow') return <WorkflowRow tool={tool} open={open} expandable={expandable} />
+  if (tool.status === 'completed' && isAriesTodoProposeTool(tool.name)) {
+    const todoId = extractProposedTodoId(tool.detail?.output)
+    if (todoId) {
+      const inp = (tool.detail?.input && typeof tool.detail.input === 'object' ? tool.detail.input : undefined) as
+        | Json
+        | undefined
+      return (
+        <TodoProposalCard
+          todoId={todoId}
+          fallbackTitle={typeof inp?.title === 'string' ? inp.title : undefined}
+          fallbackSummary={
+            typeof inp?.file === 'string'
+              ? `${inp.file}${typeof inp.line === 'number' ? `:${inp.line}` : ''}`
+              : typeof inp?.summary === 'string'
+                ? inp.summary
+                : undefined
+          }
+        />
+      )
+    }
+  }
   const target = targetShown(tool.detailType, tool.summary)
   const isFile = ['read', 'edit', 'write'].includes(tool.detailType)
   const artifact = tool.detailType === 'write' || tool.detailType === 'edit' ? artifactOf(tool.detail) : null

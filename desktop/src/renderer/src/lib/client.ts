@@ -29,7 +29,7 @@ export function loopback(endpoint: () => Promise<EndpointResult>): Opener {
       hello: {
         type: 'hello',
         protocolVersion: 1,
-        capabilities: { compaction_status: true },
+        capabilities: { compaction_status: true, todo_interactive: true },
         auth: { kind: 'localCredential', token },
       },
       link: {

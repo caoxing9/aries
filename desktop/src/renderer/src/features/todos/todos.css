@@ -1,0 +1,684 @@
+/* Follow-ups ("待办") — Ivory & Clay tactile styles built on Aries's native theme tokens. */
+
+.aries-todo-root {
+  --td-primary-soft: color-mix(in srgb, var(--primary) 12%, transparent);
+  --td-success-soft: color-mix(in srgb, var(--success) 13%, transparent);
+  --td-warning-soft: color-mix(in srgb, var(--warning) 13%, transparent);
+  --td-card-warm: color-mix(in srgb, var(--primary) 5%, var(--card));
+  --td-card-back: color-mix(in srgb, var(--secondary) 62%, var(--card));
+  --td-code-bg: color-mix(in srgb, var(--secondary) 85%, var(--background));
+  --td-ticket-shadow: 0 20px 46px rgba(32, 26, 18, 0.11), 0 3px 8px rgba(32, 26, 18, 0.045);
+  --td-side-shadow: 0 10px 24px rgba(32, 26, 18, 0.06), 0 1px 4px rgba(32, 26, 18, 0.03);
+  --td-subtle: color-mix(in srgb, var(--muted-foreground) 72%, var(--background));
+  background:
+    radial-gradient(circle at 50% 18%, color-mix(in srgb, var(--primary) 6.5%, transparent), transparent 54%),
+    var(--background);
+}
+
+@media (prefers-color-scheme: dark) {
+  .aries-todo-root {
+    --td-primary-soft: color-mix(in srgb, var(--primary) 17%, transparent);
+    --td-success-soft: color-mix(in srgb, var(--success) 16%, transparent);
+    --td-warning-soft: color-mix(in srgb, var(--warning) 16%, transparent);
+    --td-card-warm: color-mix(in srgb, var(--primary) 8%, var(--card));
+    --td-card-back: color-mix(in srgb, var(--background) 65%, var(--card));
+    --td-ticket-shadow: 0 26px 56px rgba(0, 0, 0, 0.48), 0 4px 10px rgba(0, 0, 0, 0.25);
+    --td-side-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* Sidebar calm ember dot */
+.aries-ember-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--primary) 80%, transparent);
+  animation: tdEmberGlow 2.4s ease-in-out infinite;
+}
+
+@keyframes tdEmberGlow {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+}
+
+/* Top bar tabs */
+.td-tab {
+  height: 32px;
+  padding: 0 13px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13.5px;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.td-tab:hover {
+  color: var(--foreground);
+  background: var(--secondary);
+}
+
+.td-tab.active {
+  background: var(--secondary);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.td-tab .td-cnt {
+  font-size: 12px;
+  color: var(--td-subtle);
+  font-variant-numeric: tabular-nums;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.24s;
+}
+
+.td-tab.active .td-cnt {
+  color: var(--primary);
+}
+
+.td-tab.drop-ready {
+  border-style: dashed;
+  border-color: var(--primary);
+  background: var(--td-primary-soft);
+  color: var(--primary);
+}
+
+.td-tab.drag-over {
+  border-style: solid;
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.td-tab.drag-over .td-cnt {
+  color: var(--primary-foreground);
+}
+
+.td-tab.pulse {
+  background: var(--td-primary-soft);
+  color: var(--primary);
+}
+
+.td-tab.pulse .td-cnt {
+  color: var(--primary);
+  transform: scale(1.32);
+}
+
+.td-tab.pulse-ok {
+  background: var(--td-success-soft);
+  color: var(--success);
+}
+
+.td-tab.pulse-ok .td-cnt {
+  color: var(--success);
+  transform: scale(1.32);
+}
+
+/* Living Ember Companion */
+.td-ember-wrap {
+  width: 78px;
+  height: 78px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.td-ember-wrap:hover {
+  transform: scale(1.06);
+}
+
+.td-ember-wrap.happy {
+  animation: tdEmberHop 0.54s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.td-ember-wrap.scanning {
+  animation: tdEmberScan 0.8s ease-in-out infinite;
+}
+
+@keyframes tdEmberHop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  36% {
+    transform: translateY(-12px) scale(1.09, 0.93);
+  }
+  68% {
+    transform: translateY(2px) scale(0.95, 1.05);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tdEmberScan {
+  0%,
+  100% {
+    transform: translateX(-6px) rotate(-4deg);
+  }
+  50% {
+    transform: translateX(6px) rotate(4deg);
+  }
+}
+
+.td-ember-halo {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--primary) 26%, transparent) 0%, transparent 72%);
+  animation: tdHaloBreath 3.5s ease-in-out infinite;
+}
+
+.td-ember-wrap.sleep .td-ember-halo {
+  animation-duration: 5.2s;
+  opacity: 0.55;
+}
+
+@keyframes tdHaloBreath {
+  0%,
+  100% {
+    transform: scale(0.9);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+.td-ember-svg {
+  width: 64px;
+  height: 64px;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 8px 16px color-mix(in srgb, var(--primary) 24%, transparent));
+  animation: tdFloatSlow 3.3s ease-in-out infinite;
+}
+
+.td-ember-wrap.sleep .td-ember-svg {
+  animation: tdFloatSleep 4.6s ease-in-out infinite;
+}
+
+@keyframes tdFloatSlow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes tdFloatSleep {
+  0%,
+  100% {
+    transform: translateY(3px) scale(0.96);
+  }
+  50% {
+    transform: translateY(6px) scale(0.99, 0.93);
+  }
+}
+
+.td-ember-eyes {
+  transform-origin: center;
+  animation: tdBlink 4.7s infinite;
+}
+
+@keyframes tdBlink {
+  0%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  97% {
+    transform: scaleY(0.08);
+  }
+}
+
+.td-zzz {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  opacity: 0;
+}
+
+.td-ember-wrap.sleep .td-zzz {
+  animation: tdFloatZ 2.6s ease-in-out infinite;
+}
+
+@keyframes tdFloatZ {
+  0% {
+    opacity: 0;
+    transform: translate(0, 8px) scale(0.8);
+  }
+  45% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(10px, -12px) scale(1.15);
+  }
+}
+
+.td-spark {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: tdSparkFly 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes tdSparkFly {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(0.2);
+  }
+}
+
+/* Symmetric 3-Card Fan Arena */
+.td-fan-arena {
+  width: 100%;
+  max-width: 840px;
+  height: 294px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 1200px;
+  flex-shrink: 0;
+}
+
+.td-fan-card {
+  position: absolute;
+  width: 374px;
+  height: 282px;
+  transform-style: preserve-3d;
+  transition:
+    transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.32s ease;
+  touch-action: none;
+  user-select: none;
+}
+
+.td-fan-card.pos-center {
+  z-index: 20;
+  transform: translateX(0) scale(1) rotate(0deg);
+  opacity: 1;
+  cursor: grab;
+}
+
+.td-fan-card.pos-center.dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+.td-fan-card.pos-left {
+  z-index: 10;
+  transform: translateX(-238px) translateY(14px) scale(0.84) rotate(-6.5deg);
+  opacity: 0.76;
+  cursor: pointer;
+}
+
+.td-fan-card.pos-left:hover {
+  transform: translateX(-224px) translateY(6px) scale(0.87) rotate(-4.5deg);
+  opacity: 0.96;
+}
+
+.td-fan-card.pos-right {
+  z-index: 10;
+  transform: translateX(238px) translateY(14px) scale(0.84) rotate(6.5deg);
+  opacity: 0.76;
+  cursor: pointer;
+}
+
+.td-fan-card.pos-right:hover {
+  transform: translateX(224px) translateY(6px) scale(0.87) rotate(4.5deg);
+  opacity: 0.96;
+}
+
+.td-fan-card.pos-hidden {
+  z-index: 1;
+  transform: translateY(24px) scale(0.76);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.td-fan-card.fly-right {
+  transform: translate(390px, -32px) rotate(18deg) scale(0.9) !important;
+  opacity: 0 !important;
+}
+
+.td-fan-card.fly-left {
+  transform: translate(-390px, 26px) rotate(-16deg) scale(0.88) !important;
+  opacity: 0 !important;
+}
+
+.td-fan-card.fly-up {
+  transform: translateY(-100px) scale(0.84) !important;
+  opacity: 0 !important;
+}
+
+.td-ticket-inner {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.54s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.td-fan-card.flipped .td-ticket-inner {
+  transform: rotateY(180deg);
+}
+
+.td-ticket-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--td-side-shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.td-fan-card.pos-center .td-ticket-face {
+  box-shadow: var(--td-ticket-shadow);
+}
+
+.td-ticket-face.proposal-face {
+  background: linear-gradient(180deg, var(--td-card-warm) 0%, var(--card) 100%);
+  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
+}
+
+.td-ticket-back {
+  transform: rotateY(180deg);
+  background: var(--td-card-back);
+  padding: 16px 18px;
+  gap: 9px;
+}
+
+.td-scan-beam {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  background: linear-gradient(
+    110deg,
+    transparent 22%,
+    color-mix(in srgb, var(--primary) 18%, transparent) 50%,
+    transparent 78%
+  );
+  background-size: 200% 100%;
+  animation: tdShimmer 0.9s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes tdShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.td-perf-divider {
+  position: relative;
+  height: 1px;
+  margin: 0 14px;
+  border-top: 1.5px dashed var(--border);
+}
+
+.td-notch {
+  position: absolute;
+  top: -9px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+
+.td-notch.l {
+  left: -23px;
+}
+
+.td-notch.r {
+  right: -23px;
+}
+
+.td-ticket-stub {
+  padding: 12px 18px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 0 0 20px 20px;
+  background: color-mix(in srgb, var(--secondary) 42%, var(--card));
+  transform-origin: top left;
+  transition:
+    transform 0.34s cubic-bezier(0.32, 0, 0.67, 0),
+    opacity 0.3s ease;
+}
+
+.td-ticket-stub.ripping {
+  transform: translate(12px, 34px) rotate(9deg);
+  opacity: 0;
+}
+
+/* Ink postmark seal */
+.td-ink-seal {
+  position: absolute;
+  top: 24px;
+  right: 20px;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  border: 2.4px solid var(--primary);
+  color: var(--primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(2.1) rotate(-14deg);
+  z-index: 25;
+}
+
+.td-ink-seal::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px dashed currentColor;
+  opacity: 0.7;
+}
+
+.td-ink-seal.success {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.td-ink-seal.slam {
+  animation: tdSealSlam 0.34s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
+}
+
+@keyframes tdSealSlam {
+  0% {
+    opacity: 0;
+    transform: scale(2.3) rotate(-20deg);
+  }
+  70% {
+    opacity: 0.96;
+    transform: scale(0.94) rotate(-10deg);
+  }
+  100% {
+    opacity: 0.94;
+    transform: scale(1) rotate(-11deg);
+  }
+}
+
+/* Logarithmic Time Horizon Buckets (Tab 2) */
+.td-time-bucket {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 14px;
+  padding: 13px 15px;
+  border-radius: 15px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    opacity 0.15s;
+}
+
+.td-time-bucket.far {
+  background: color-mix(in srgb, var(--card) 58%, var(--background));
+}
+
+.td-time-bucket.empty-drop {
+  border-style: dashed;
+  padding: 10px 15px;
+  opacity: 0.74;
+}
+
+.td-time-bucket.drag-over {
+  border-style: solid;
+  border-color: var(--primary);
+  background: var(--td-primary-soft);
+  opacity: 1;
+}
+
+/* Monthly Stamped Stubs (Tab 3) */
+.td-kept-stub {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 14px 14px 0 0;
+  padding: 14px 14px 17px;
+  box-shadow: var(--td-side-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.td-kept-stub::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: -7px;
+  height: 8px;
+  background:
+    linear-gradient(135deg, var(--card) 50%, transparent 50%) 0 0 / 12px 8px repeat-x,
+    linear-gradient(225deg, var(--card) 50%, transparent 50%) 0 0 / 12px 8px repeat-x;
+  filter: drop-shadow(0 1px 0 var(--border));
+}
+
+.td-kept-stub.t1 {
+  transform: rotate(-0.8deg);
+}
+.td-kept-stub.t2 {
+  transform: rotate(0.7deg);
+}
+.td-kept-stub.t3 {
+  transform: rotate(-0.4deg);
+}
+.td-kept-stub.t4 {
+  transform: rotate(0.9deg);
+}
+
+.td-kept-stub:hover {
+  transform: translateY(-3px) rotate(0deg) !important;
+  box-shadow: var(--td-ticket-shadow);
+  z-index: 5;
+}
+
+.td-kept-stamp {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1.8px solid var(--primary);
+  color: var(--primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  transform: rotate(-12deg);
+  opacity: 0.86;
+  background: color-mix(in srgb, var(--card) 80%, transparent);
+}
+
+.td-kept-stamp::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  border: 1px dashed currentColor;
+  opacity: 0.65;
+}
+
+.td-kept-stamp.auto {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.td-kept-stamp.muted {
+  border-color: var(--muted-foreground);
+  color: var(--muted-foreground);
+}
+
+@keyframes tdFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.td-fade-in {
+  animation: tdFadeIn 0.2s ease;
+}

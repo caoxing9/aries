@@ -266,6 +266,8 @@ pub(crate) fn read(dir: &Path, fallback: &str) -> Result<Value, String> {
             color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|digit| digit.is_ascii_hexdigit())
         }),
         "logo": text(display, "logo").and_then(|logo| pictured(dir, &logo)),
+        "todoChecks": todo_checks(&manifest["todoChecks"], file)?,
+        "todoActions": todo_actions(&manifest["todoActions"], file)?,
     });
     if kind == "integration" {
         package["setup"] = json!(text(&manifest, "setup"));
@@ -945,6 +947,17 @@ fn shown(home: &Path, mut plugin: Value) -> Value {
             }
         }
     }
+    // Strip internal todo check/action command strings before sending to clients.
+    for map_key in ["todoChecks", "todoActions"] {
+        if let Some(entries) = plugin[map_key].as_object_mut() {
+            for entry in entries.values_mut() {
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.remove("command");
+                    obj.remove("previewCommand");
+                }
+            }
+        }
+    }
     plugin
 }
 
@@ -981,26 +994,46 @@ fn kill_process_group(pgid: u32) {
     crate::platform::kill_tree(pgid);
 }
 
-/// Runs a plugin shell command in its own process group so timeouts and
-/// cancellation terminate any child or grandchild processes (e.g. Python/npm)
-/// instead of leaving background mutations running on the host.
-async fn run_in_group(
+enum RunGroupError {
+    Timeout(String),
+    Io(String),
+}
+
+impl RunGroupError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Timeout(msg) | Self::Io(msg) => msg,
+        }
+    }
+}
+
+/// Runs a plugin shell command in its own process group with optional stdin
+/// bytes so timeouts and cancellation terminate any child or grandchild
+/// processes cleanly, distinguishing timeouts from spawn/wait I/O errors.
+async fn run_in_group_outcome(
     command: &str,
     dir: &str,
     envs: Vec<(String, String)>,
+    stdin_bytes: Option<&[u8]>,
     timeout: Duration,
     timeout_msg: &str,
-) -> Result<std::process::Output, String> {
+) -> Result<std::process::Output, RunGroupError> {
     let mut cmd = crate::platform::sh(command);
     cmd.current_dir(dir)
         .envs(envs)
-        .stdin(Stdio::null())
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| RunGroupError::Io(error.to_string()))?;
     let pgid = child.id();
 
     struct GroupGuard(Option<u32>);
@@ -1013,8 +1046,15 @@ async fn run_in_group(
     }
     let mut guard = GroupGuard(pgid);
 
+    let mut stdin_pipe = child.stdin.take();
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
+    let write_in = async {
+        if let (Some(mut pipe), Some(bytes)) = (stdin_pipe.take(), stdin_bytes) {
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut pipe, bytes).await;
+            let _ = tokio::io::AsyncWriteExt::shutdown(&mut pipe).await;
+        }
+    };
     let read_out = async {
         let mut buf = Vec::new();
         if let Some(mut pipe) = stdout_pipe.take() {
@@ -1030,7 +1070,7 @@ async fn run_in_group(
         buf
     };
     let run = async {
-        let (status, stdout, stderr) = tokio::join!(child.wait(), read_out, read_err);
+        let ((), status, stdout, stderr) = tokio::join!(write_in, child.wait(), read_out, read_err);
         status.map(|status| std::process::Output {
             status,
             stdout,
@@ -1041,7 +1081,7 @@ async fn run_in_group(
     match tokio::time::timeout(timeout, run).await {
         Ok(result) => {
             guard.0 = None;
-            result.map_err(|error| error.to_string())
+            result.map_err(|error| RunGroupError::Io(error.to_string()))
         }
         Err(_) => {
             if let Some(pgid) = guard.0.take() {
@@ -1049,8 +1089,308 @@ async fn run_in_group(
             }
             let _ = child.kill().await;
             let _ = child.wait().await;
-            Err(timeout_msg.to_owned())
+            Err(RunGroupError::Timeout(timeout_msg.to_owned()))
         }
+    }
+}
+
+/// Runs a plugin shell command in its own process group with optional stdin
+/// bytes so timeouts and cancellation terminate any child or grandchild
+/// processes cleanly.
+async fn run_in_group_with_stdin(
+    command: &str,
+    dir: &str,
+    envs: Vec<(String, String)>,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+    timeout_msg: &str,
+) -> Result<std::process::Output, String> {
+    run_in_group_outcome(command, dir, envs, stdin_bytes, timeout, timeout_msg)
+        .await
+        .map_err(RunGroupError::into_message)
+}
+
+/// Runs a plugin shell command in its own process group so timeouts and
+/// cancellation terminate any child or grandchild processes (e.g. Python/npm)
+/// instead of leaving background mutations running on the host.
+async fn run_in_group(
+    command: &str,
+    dir: &str,
+    envs: Vec<(String, String)>,
+    timeout: Duration,
+    timeout_msg: &str,
+) -> Result<std::process::Output, String> {
+    run_in_group_with_stdin(command, dir, envs, None, timeout, timeout_msg).await
+}
+
+fn todo_checks(raw: &Value, file: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let mut out = serde_json::Map::new();
+    let Some(map) = raw.as_object() else {
+        return Ok(out);
+    };
+    for (key, entry) in map {
+        if !named(key) {
+            return Err(format!(
+                "{file}: todoChecks key '{key}' may have letters, digits, - _ and . only"
+            ));
+        }
+        let command = text(entry, "command")
+            .ok_or_else(|| format!("{file}: todoChecks.{key} needs a command"))?;
+        let label = text(entry, "label").unwrap_or_else(|| key.clone());
+        out.insert(
+            key.clone(),
+            json!({
+                "id": key,
+                "label": label,
+                "command": command,
+            }),
+        );
+    }
+    Ok(out)
+}
+
+fn todo_actions(raw: &Value, file: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let mut out = serde_json::Map::new();
+    let Some(map) = raw.as_object() else {
+        return Ok(out);
+    };
+    for (key, entry) in map {
+        if !named(key) {
+            return Err(format!(
+                "{file}: todoActions key '{key}' may have letters, digits, - _ and . only"
+            ));
+        }
+        let command = text(entry, "command")
+            .ok_or_else(|| format!("{file}: todoActions.{key} needs a command"))?;
+        let preview_command = text(entry, "previewCommand");
+        let label = text(entry, "label").unwrap_or_else(|| key.clone());
+        let kind = text(entry, "kind").unwrap_or_else(|| "external_message".to_owned());
+        // External-side-effect actions always default to requiring user confirmation.
+        let requires_confirm = entry["requiresConfirm"].as_bool().unwrap_or(true);
+        let mut action = json!({
+            "id": key,
+            "label": label,
+            "kind": kind,
+            "requiresConfirm": requires_confirm,
+            "command": command,
+            "hasPreview": preview_command.is_some(),
+        });
+        if let Some(preview_cmd) = preview_command {
+            action["previewCommand"] = json!(preview_cmd);
+        }
+        out.insert(key.clone(), action);
+    }
+    Ok(out)
+}
+
+fn parse_last_json_object(stdout: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(stdout.trim())
+        .ok()
+        .filter(Value::is_object)
+        .or_else(|| {
+            stdout
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .and_then(|line| serde_json::from_str::<Value>(line.trim()).ok())
+                .filter(Value::is_object)
+        })
+}
+
+/// Runs a plugin's whitelisted read-only `todoChecks[check_id]` script, passing
+/// `payload` as stdin JSON and returning its JSON object response.
+pub(crate) async fn run_todo_check(
+    home: &Path,
+    plugin_id: &str,
+    check_id: &str,
+    payload: &Value,
+) -> Result<Value, String> {
+    let plugin = find(home, plugin_id)
+        .filter(|p| p["error"].is_null())
+        .ok_or_else(|| format!("Plugin {plugin_id} is not installed"))?;
+    if plugin["enabled"] == false {
+        return Err(format!(
+            "{} is turned off",
+            plugin["name"].as_str().unwrap_or(plugin_id)
+        ));
+    }
+    let command = plugin["todoChecks"]
+        .get(check_id)
+        .and_then(|entry| entry["command"].as_str())
+        .ok_or_else(|| format!("Plugin {plugin_id} has no todoCheck '{check_id}'"))?;
+    let dir = plugin["dir"].as_str().unwrap_or_default();
+    let input = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let output = run_in_group_with_stdin(
+        command,
+        dir,
+        environment(home, &plugin),
+        Some(&input),
+        Duration::from_secs(30),
+        "Todo check took longer than 30s",
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(obj) = parse_last_json_object(&stdout) {
+        return Ok(obj);
+    }
+    if output.status.success() {
+        Ok(json!({ "outcome": "unknown", "message": stdout.trim() }))
+    } else {
+        let msg = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
+            .unwrap_or("Check failed");
+        Err(msg.trim().to_owned())
+    }
+}
+
+/// Distinguishes confirmed pre-delivery refusal from ambiguous delivery failure
+/// (timeout, signal kill, or `{ "uncertain": true }`) so callers never auto-retry
+/// an external send that may have already been accepted by the remote service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TodoActionError {
+    Definite(String),
+    Uncertain(String),
+}
+
+/// Runs a plugin's explicitly declared read-only `todoActions[action_id].previewCommand`.
+/// Never falls back to executing `command` during confirmation preparation.
+pub(crate) async fn run_todo_action_preview(
+    home: &Path,
+    plugin_id: &str,
+    action_id: &str,
+    payload: &Value,
+) -> Result<Value, String> {
+    let plugin = find(home, plugin_id)
+        .filter(|p| p["error"].is_null())
+        .ok_or_else(|| format!("Plugin {plugin_id} is not installed"))?;
+    if plugin["enabled"] == false {
+        return Err(format!(
+            "{} is turned off",
+            plugin["name"].as_str().unwrap_or(plugin_id)
+        ));
+    }
+    let entry = plugin["todoActions"]
+        .get(action_id)
+        .ok_or_else(|| format!("Plugin {plugin_id} has no todoAction '{action_id}'"))?;
+    let preview_command = entry["previewCommand"].as_str().ok_or_else(|| {
+        format!(
+            "Plugin {plugin_id} todoAction '{action_id}' does not declare a read-only previewCommand"
+        )
+    })?;
+    let dir = plugin["dir"].as_str().unwrap_or_default();
+    let input = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let output = run_in_group_with_stdin(
+        preview_command,
+        dir,
+        environment(home, &plugin),
+        Some(&input),
+        Duration::from_secs(30),
+        "Todo action preview took longer than 30s",
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(obj) = parse_last_json_object(&stdout) {
+        let ok = obj["ok"].as_bool().unwrap_or(output.status.success());
+        if ok {
+            return Ok(obj);
+        }
+        let msg = obj["message"]
+            .as_str()
+            .or_else(|| obj["error"].as_str())
+            .unwrap_or("Preview failed");
+        return Err(msg.to_owned());
+    }
+    let msg = stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
+        .unwrap_or("Preview failed");
+    Err(msg.trim().to_owned())
+}
+
+/// Runs a plugin's whitelisted `todoActions[action_id]` script. Only callable
+/// after explicit user confirmation via `todo/action/run`.
+pub(crate) async fn run_todo_action(
+    home: &Path,
+    plugin_id: &str,
+    action_id: &str,
+    payload: &Value,
+) -> Result<Value, TodoActionError> {
+    let plugin = find(home, plugin_id)
+        .filter(|p| p["error"].is_null())
+        .ok_or_else(|| TodoActionError::Definite(format!("Plugin {plugin_id} is not installed")))?;
+    if plugin["enabled"] == false {
+        return Err(TodoActionError::Definite(format!(
+            "{} is turned off",
+            plugin["name"].as_str().unwrap_or(plugin_id)
+        )));
+    }
+    let command = plugin["todoActions"]
+        .get(action_id)
+        .and_then(|entry| entry["command"].as_str())
+        .ok_or_else(|| {
+            TodoActionError::Definite(format!("Plugin {plugin_id} has no todoAction '{action_id}'"))
+        })?;
+    let dir = plugin["dir"].as_str().unwrap_or_default();
+    let input = serde_json::to_vec(payload)
+        .map_err(|e| TodoActionError::Definite(e.to_string()))?;
+    let output = match run_in_group_outcome(
+        command,
+        dir,
+        environment(home, &plugin),
+        Some(&input),
+        Duration::from_secs(75),
+        "Todo action took longer than 75s; delivery outcome uncertain",
+    )
+    .await
+    {
+        Ok(output) => output,
+        Err(RunGroupError::Timeout(msg)) => return Err(TodoActionError::Uncertain(msg)),
+        Err(RunGroupError::Io(msg)) => return Err(TodoActionError::Definite(msg)),
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(obj) = parse_last_json_object(&stdout) {
+        let ok = obj["ok"].as_bool().unwrap_or(output.status.success());
+        if ok {
+            return Ok(obj);
+        }
+        let msg = obj["message"]
+            .as_str()
+            .or_else(|| obj["error"].as_str())
+            .unwrap_or("Action failed")
+            .to_owned();
+        if obj["uncertain"].as_bool() == Some(true) {
+            return Err(TodoActionError::Uncertain(msg));
+        }
+        return Err(TodoActionError::Definite(msg));
+    }
+    if output.status.success() {
+        let msg = stdout
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Sent")
+            .trim();
+        Ok(json!({ "ok": true, "message": msg }))
+    } else if output.status.code().is_none() {
+        Err(TodoActionError::Uncertain(
+            "Action process terminated unexpectedly; delivery outcome uncertain".to_owned(),
+        ))
+    } else {
+        let msg = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
+            .unwrap_or("Action failed");
+        Err(TodoActionError::Definite(msg.trim().to_owned()))
     }
 }
 
@@ -2331,5 +2671,72 @@ mod tests {
         for id in ["", "..", ".hidden", "a/b", "a b", "../x"] {
             assert!(!named(id), "{id}");
         }
+    }
+
+    #[tokio::test]
+    async fn todo_action_preview_requires_declared_preview_command_and_classifies_errors() {
+        let home = tempfile::tempdir().unwrap();
+        let plugin_dir = home.path().join("plugins").join("demo-todo-plugin");
+        let meta = plugin_dir.join(".aries-plugin");
+        fs::create_dir_all(&meta).unwrap();
+        fs::write(
+            meta.join("plugin.json"),
+            serde_json::to_vec_pretty(&json!({
+                "id": "demo-todo-plugin",
+                "name": "Demo Todo Plugin",
+                "version": "0.1.0",
+                "todoActions": {
+                    "no-preview": {
+                        "label": "No Preview",
+                        "command": "echo '{\"ok\":true,\"ran\":\"command\"}'"
+                    },
+                    "uncertain-send": {
+                        "label": "Uncertain Send",
+                        "previewCommand": "echo '{\"ok\":true,\"channel\":\"demo\",\"destination\":\"u1\",\"text\":\"hi\"}'",
+                        "command": "echo '{\"ok\":false,\"uncertain\":true,\"message\":\"timed out\"}'; exit 1"
+                    },
+                    "definite-fail": {
+                        "label": "Definite Fail",
+                        "previewCommand": "echo '{\"ok\":true,\"channel\":\"demo\",\"destination\":\"u1\",\"text\":\"hi\"}'",
+                        "command": "echo '{\"ok\":false,\"message\":\"invalid recipient\"}'; exit 1"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Client-facing summary strips internal `command` and `previewCommand`.
+        let summary = super::shown(
+            home.path(),
+            super::find(home.path(), "demo-todo-plugin").unwrap(),
+        );
+        assert!(summary["todoActions"]["uncertain-send"]["command"].is_null());
+        assert!(summary["todoActions"]["uncertain-send"]["previewCommand"].is_null());
+        assert_eq!(summary["todoActions"]["uncertain-send"]["hasPreview"], true);
+        assert_eq!(summary["todoActions"]["no-preview"]["hasPreview"], false);
+
+        // Action lacking `previewCommand` is rejected before executing `command`.
+        let err = super::run_todo_action_preview(home.path(), "demo-todo-plugin", "no-preview", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(err.contains("previewCommand"), "unexpected error: {err}");
+
+        // Action with `previewCommand` executes read-only preview cleanly.
+        let prev = super::run_todo_action_preview(home.path(), "demo-todo-plugin", "uncertain-send", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(prev["destination"], "u1");
+
+        // Delivery errors are strictly classified into Uncertain vs Definite.
+        let uncertain = super::run_todo_action(home.path(), "demo-todo-plugin", "uncertain-send", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(uncertain, super::TodoActionError::Uncertain(_)));
+
+        let definite = super::run_todo_action(home.path(), "demo-todo-plugin", "definite-fail", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(definite, super::TodoActionError::Definite(_)));
     }
 }

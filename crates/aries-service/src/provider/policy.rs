@@ -81,6 +81,9 @@ pub struct OrchestrationContext {
     /// whose tools never need a popup (the service decides what each
     /// conversation may change).
     pub memory: bool,
+    /// Follow-ups (`aries_todo`) MCP server is attached: its tools only
+    /// propose/list/resolve deferred cards and never run external actions.
+    pub todo: bool,
     /// The `uvx` that runs the browser's MCP server (`aries_browser`, see
     /// [`crate::browser`]); `None` when this host has none yet.
     pub browser: Option<PathBuf>,
@@ -323,6 +326,22 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
     // Aries's shared memory: the service checks what each conversation may
     // change (`memory::Role`), so a read-only one may still search it.
     if start.orchestration.memory && crate::memory::is_memory_tool(req.name) {
+        return Decision::Allow;
+    }
+
+    // Aries's follow-up cards (`aries_todo`): read-only sessions may only list;
+    // write-capable sessions may propose/list/resolve without a popup. External
+    // actions are never exposed to agents and require explicit UI confirmation.
+    if start.orchestration.todo && crate::todo::is_todo_tool(req.name) {
+        if matches!(start.access_policy, AccessPolicy::ReadOnly) {
+            if crate::todo::is_readonly_todo_tool(req.name) {
+                return Decision::Allow;
+            }
+            return Decision::Deny {
+                message: "Read-only sessions may only list follow-ups, not propose or resolve them."
+                    .into(),
+            };
+        }
         return Decision::Allow;
     }
 
@@ -2748,6 +2767,7 @@ mod tests {
             can_orchestrate: true,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
+            todo: false,
             browser: None,
             computer: None,
         };
@@ -2808,6 +2828,7 @@ mod tests {
             can_orchestrate: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
+            todo: false,
             browser: None,
             computer: None,
         };
@@ -2825,6 +2846,7 @@ mod tests {
             can_orchestrate: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
+            todo: false,
             browser: None,
             computer: None,
         };

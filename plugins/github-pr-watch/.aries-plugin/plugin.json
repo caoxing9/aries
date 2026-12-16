@@ -8,6 +8,21 @@
     "feishu"
   ],
   "use": "./notify use",
+  "todoChecks": {
+    "pr-compat": {
+      "label": "检查 PR 兼容代码是否已清理",
+      "command": "./todo-check"
+    }
+  },
+  "todoActions": {
+    "remind-pr-author": {
+      "label": "飞书提醒作者",
+      "kind": "external_message",
+      "requiresConfirm": true,
+      "previewCommand": "./notify preview-remind",
+      "command": "./notify remind"
+    }
+  },
   "params": [
     {
       "name": "people",

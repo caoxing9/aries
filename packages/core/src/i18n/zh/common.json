@@ -1742,5 +1742,16 @@
   "Spoken replies": "语音回复",
   "Answers aloud as well as in the bubbles.": "除了气泡文字，也会念出回答。",
   "Built-in": "内置",
-  "Read-only view": "只读视图"
+  "Read-only view": "只读视图",
+  "Todos": "待办",
+  "Let agents capture deferred follow-ups during chats and code reviews, verify them before reminding you, and show Todos in the sidebar": "允许智能体在对话和代码审查中顺手记下需要日后跟进的事，到点前自动核实再提醒你，并在侧边栏显示「待办」入口",
+  "Could not accept follow-up": "无法记下待办",
+  "Could not move follow-up": "无法移动待办",
+  "Could not reschedule follow-up": "无法修改提醒时间",
+  "Could not complete follow-up": "无法完成待办",
+  "Could not dismiss follow-up": "无法忽略待办",
+  "Could not reopen follow-up": "无法重新打开待办",
+  "Could not check follow-up": "无法核实待办状态",
+  "Could not batch check follow-ups": "无法批量核实待办",
+  "Could not run follow-up action": "无法执行提醒操作"
 }

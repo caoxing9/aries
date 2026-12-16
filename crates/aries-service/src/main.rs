@@ -30,6 +30,7 @@ mod speech;
 mod state;
 mod terminal;
 mod timeline;
+mod todo;
 mod transfer;
 mod skills;
 mod skills_market;
@@ -123,6 +124,26 @@ async fn accept_unix(_listener: &Option<()>) -> io::Result<tokio::net::TcpStream
     std::future::pending().await
 }
 
+enum SessionAuth {
+    /// Host-authenticated interactive desktop UI connection.
+    InteractiveUi { session_id: String },
+    /// Host-authenticated non-interactive local client (CLI, bridge, diagnostics).
+    LocalClient { session_id: String },
+    /// Scoped agent session authenticated solely by an active agent's `ARIES_TODO_TOKEN`.
+    /// Never requires `local-credential` and is restricted to `todo/agent/*` RPCs only.
+    TodoAgent { agent_token: String },
+}
+
+struct SessionConfirmGuard(Option<String>);
+
+impl Drop for SessionConfirmGuard {
+    fn drop(&mut self) {
+        if let Some(session_id) = self.0.take() {
+            todo::clear_session_confirms(&session_id);
+        }
+    }
+}
+
 async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     shared: Shared,
@@ -133,18 +154,46 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         .await?
         .ok_or("Missing hello")??;
     let hello: Value = serde_json::from_str(first.to_text()?)?;
-    if hello["type"] != "hello"
-        || hello["protocolVersion"] != 1
-        || hello.pointer("/auth/kind") != Some(&json!("localCredential"))
-        || hello.pointer("/auth/token").and_then(Value::as_str) != Some(token.as_str())
-    {
+    let session_auth = if hello["type"] == "hello" && hello["protocolVersion"] == 1 {
+        match (
+            hello.pointer("/auth/kind").and_then(Value::as_str),
+            hello.pointer("/auth/token").and_then(Value::as_str),
+        ) {
+            (Some("localCredential"), Some(supplied)) if supplied == token.as_str() => {
+                let session_id = state::id();
+                if hello["capabilities"]["todo_interactive"] == true {
+                    Some(SessionAuth::InteractiveUi { session_id })
+                } else {
+                    Some(SessionAuth::LocalClient { session_id })
+                }
+            }
+            (Some("todoAgent"), Some(agent_token))
+                if todo::is_valid_agent_token(&shared, agent_token) =>
+            {
+                Some(SessionAuth::TodoAgent {
+                    agent_token: agent_token.to_owned(),
+                })
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let Some(session_auth) = session_auth else {
         socket
             .send(Message::text(
                 json!({"type":"hello.rejected","reason":"Invalid hello or credential"}).to_string(),
             ))
             .await?;
         return Ok(());
-    }
+    };
+    let is_todo_agent = matches!(session_auth, SessionAuth::TodoAgent { .. });
+    let _confirm_guard = SessionConfirmGuard(match &session_auth {
+        SessionAuth::InteractiveUi { session_id } | SessionAuth::LocalClient { session_id } => {
+            Some(session_id.clone())
+        }
+        SessionAuth::TodoAgent { .. } => None,
+    });
     let compaction_status = hello["capabilities"]["compaction_status"] == true;
     let mut events = shared.borrow().events.subscribe();
     let mut terminal_output = shared.borrow().terminals.output.subscribe();
@@ -167,7 +216,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     socket.send(Message::text(info.to_string())).await?;
     loop {
         let mut reply = tokio::select! {
-            event = events.recv() => match event {
+            event = events.recv(), if !is_todo_agent => match event {
                 Ok(event) => {
                     if event.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
                         && event.pointer("/message/payload/event/type").and_then(Value::as_str) == Some("timeline")
@@ -214,7 +263,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                 });
                 continue;
             }
-            output = terminal_output.recv() => {
+            output = terminal_output.recv(), if !is_todo_agent => {
                 match output {
                     Ok((id, end, bytes)) => {
                         if let Some((slot, previous)) = slots.get_mut(&id) && end > *previous {
@@ -247,6 +296,9 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     Message::Close(_) => break,
                     Message::Ping(bytes) => {socket.send(Message::Pong(bytes)).await?; continue;}
                     Message::Binary(bytes) => {
+                        if is_todo_agent {
+                            continue;
+                        }
                         // A frame that is not an upload's, or a disk
                         // that will not take it, ends that upload and
                         // nothing else.
@@ -265,6 +317,40 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     Some("session") => {
                         let request = &command["message"];
                         let kind = request["type"].as_str().unwrap_or_default();
+                        if let SessionAuth::TodoAgent { ref agent_token } = session_auth {
+                            if matches!(
+                                kind,
+                                "todo/agent/propose" | "todo/agent/list" | "todo/agent/resolve"
+                            ) {
+                                let (shared, request, done, todo_session) = (
+                                    shared.clone(),
+                                    request.clone(),
+                                    done.clone(),
+                                    todo::TodoSession::agent(agent_token.clone()),
+                                );
+                                tokio::task::spawn_local(async move {
+                                    let reply = todo::handle(&shared, &request, &todo_session)
+                                        .await
+                                        .unwrap_or_else(|error| {
+                                            envelope(
+                                                "rpc_error",
+                                                json!({"requestId": request["requestId"], "error": error}),
+                                            )
+                                        });
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                            } else {
+                                let reply = envelope(
+                                    "rpc_error",
+                                    json!({
+                                        "requestId": request["requestId"],
+                                        "error": "Todo agent connections are restricted to todo/agent/* RPCs",
+                                    }),
+                                );
+                                let _ = done.send(Done::Reply(reply));
+                            }
+                            continue;
+                        }
                         let result = match kind {
                             "agent.timeline.set_subscription.request" => {
                                 watched_agents = Some(request["agentIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect());
@@ -350,6 +436,29 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                     envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
                                 });
                                 let _ = done.send(Done::Reply(reply));
+                                continue;
+                            }
+                            // Follow-ups (`todo`): AI-agent-native deferred loops,
+                            // pre-checks, and user-confirmed reminders.
+                            kind if kind.starts_with("todo/") => {
+                                let todo_session = match &session_auth {
+                                    SessionAuth::InteractiveUi { session_id } => {
+                                        todo::TodoSession::client(session_id.clone(), true)
+                                    }
+                                    SessionAuth::LocalClient { session_id } => {
+                                        todo::TodoSession::client(session_id.clone(), false)
+                                    }
+                                    SessionAuth::TodoAgent { agent_token } => {
+                                        todo::TodoSession::agent(agent_token.clone())
+                                    }
+                                };
+                                let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let reply = todo::handle(&shared, &request, &todo_session).await.unwrap_or_else(|error| {
+                                        envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
+                                    });
+                                    let _ = done.send(Done::Reply(reply));
+                                });
                                 continue;
                             }
                             // The MCP servers in the agents' own files.
@@ -688,6 +797,7 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
         kept.save(&home)?;
     }
     let host = Host::new(home.clone(), kept)?;
+    todo::recover_orphaned_checks(&home);
     transfer::prune(&home);
     let token = Rc::new(state::id());
     state::write(&home, "local-credential", token.as_bytes())?;
@@ -735,9 +845,13 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     worktree_gc::spawn_periodic_sweep(&host);
     let mut worktree_gc_tick = interval(Duration::from_secs(600));
     worktree_gc_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Periodic follow-up wakeups, pre-checks, and proposal expiry.
+    let mut todos_tick = interval(Duration::from_secs(60));
+    todos_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = schedules.tick() => schedule::due(&host),
+            _ = todos_tick.tick() => todo::tick(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
             _ = models.tick() => models::watch::poll(&host),
             _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
@@ -825,13 +939,42 @@ pub(crate) async fn request_service(home: &Path, message: Value) -> Result<Value
     request(home, message).await
 }
 
-async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+/// One scoped request from an agent (`aries mcp-todo` / `aries todo`) using
+/// solely `ARIES_TODO_TOKEN` (`auth.kind = "todoAgent"`). Never reads
+/// `<home>/local-credential`.
+pub(crate) async fn request_service_with_todo_token(
+    home: &Path,
+    todo_token: &str,
+    message: Value,
+) -> Result<Value, Error> {
+    if todo_token.trim().is_empty() {
+        return Err("Missing ARIES_TODO_TOKEN".into());
+    }
+    request_with_auth(
+        home,
+        json!({"kind": "todoAgent", "token": todo_token}),
+        message,
+    )
+    .await
+}
+
+fn exchange_wait_for(kind: Option<&str>) -> Duration {
+    match kind {
+        // Worktree creation on large repos can exceed 40s; allow 3 minutes for worker spawn.
+        Some("agent.worker.spawn.request") => Duration::from_secs(180),
+        // `plugin/use` enforces a 60s server timeout; wait 65s so the CLI receives the
+        // service's answer instead of cutting off prematurely while the plugin runs.
+        Some("plugin/use") => Duration::from_secs(65),
+        _ => Duration::from_secs(40),
+    }
+}
+
+async fn exchange_with_auth<S: AsyncRead + AsyncWrite + Unpin>(
     mut socket: WebSocketStream<S>,
-    token: &str,
+    auth: Value,
     mut message: Value,
 ) -> Result<Value, Error> {
-    let hello =
-        json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token}});
+    let hello = json!({"type":"hello","protocolVersion":1,"auth":auth});
     socket.send(Message::text(hello.to_string())).await?;
     let id = state::id();
     message["requestId"] = json!(id);
@@ -840,12 +983,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             json!({"type":"session","message":message}).to_string(),
         ))
         .await?;
-    // Worktree creation on large repos can exceed 40s; allow 3 minutes for worker spawn.
-    let wait = if message["type"] == "agent.worker.spawn.request" {
-        Duration::from_secs(180)
-    } else {
-        Duration::from_secs(40)
-    };
+    let wait = exchange_wait_for(message["type"].as_str());
     let answer = timeout(wait, async {
         while let Some(frame) = socket.next().await {
             let Ok(text) = frame?.into_text() else {
@@ -877,9 +1015,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
 /// One request of the service running in `home`, as a client of it,
 /// and its answer. Prefers `<home>/aries.sock` on Unix (sandbox-safe,
 /// zero loopback TCP needed) and falls back to `ws://<listen>/ws`.
-async fn request(home: &Path, message: Value) -> Result<Value, Error> {
-    let token = fs::read_to_string(home.join("local-credential"))
-        .map_err(|_| "The Aries service is not running")?;
+async fn request_with_auth(home: &Path, auth: Value, message: Value) -> Result<Value, Error> {
     #[cfg(unix)]
     {
         let sock_path = home.join("aries.sock");
@@ -891,7 +1027,7 @@ async fn request(home: &Path, message: Value) -> Result<Value, Error> {
             )
             .await
         {
-            return exchange(socket, &token, message).await;
+            return exchange_with_auth(socket, auth, message).await;
         }
     }
     let pid: Value = serde_json::from_slice(
@@ -906,7 +1042,18 @@ async fn request(home: &Path, message: Value) -> Result<Value, Error> {
         tokio_tungstenite::connect_async(url),
     )
     .await??;
-    exchange(socket, &token, message).await
+    exchange_with_auth(socket, auth, message).await
+}
+
+async fn request(home: &Path, message: Value) -> Result<Value, Error> {
+    let token = fs::read_to_string(home.join("local-credential"))
+        .map_err(|_| "The Aries service is not running")?;
+    request_with_auth(
+        home,
+        json!({"kind": "localCredential", "token": token}),
+        message,
+    )
+    .await
 }
 
 /// What a file handed on holds, a line each: its packages (and whether
@@ -1996,11 +2143,27 @@ async fn run() -> Result<(), Error> {
         let Some(id) = args.get(1) else {
             return Err("Usage: aries use PLUGIN [ARGUMENTS]".into());
         };
-        let answer = request(
+        let answer = match request(
             &home,
             json!({"type":"plugin/use","pluginId":id,"args":&args[2..]}),
         )
-        .await?;
+        .await
+        {
+            Ok(answer) => answer,
+            Err(error) => {
+                let msg = error.to_string();
+                eprintln!("{msg}");
+                if msg.contains("deadline has elapsed")
+                    || msg.contains("Took longer than")
+                    || msg.contains("closed the connection")
+                {
+                    // Distinct exit code (standard timeout code) so callers know the
+                    // inner plugin call timed out or disconnected with uncertain outcome.
+                    std::process::exit(124);
+                }
+                std::process::exit(1);
+            }
+        };
         print!("{}", answer["output"].as_str().unwrap_or_default());
         eprint!("{}", answer["errors"].as_str().unwrap_or_default());
         let code = answer["code"].as_i64().unwrap_or(1);
@@ -2029,6 +2192,12 @@ async fn run() -> Result<(), Error> {
     }
     if args.first().is_some_and(|action| action == "mcp-memory") {
         return memory::run_mcp_stdio(&home).await;
+    }
+    if args.first().is_some_and(|action| action == "mcp-todo") {
+        return todo::run_mcp_stdio(&home).await;
+    }
+    if args.first().is_some_and(|action| action == "todo") {
+        return todo::run_cli(&home, &args[1..]).await;
     }
     if let Some(action @ ("reply" | "react" | "trigger")) = args.first().map(String::as_str) {
         return automation(&home, action, &args[1..]).await;
@@ -2091,5 +2260,17 @@ async fn run() -> Result<(), Error> {
             Err("Service stop timed out".into())
         }
         _ => Err("Usage: aries-service daemon run|start|stop [--home DIR]".into()),
+    }
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::*;
+
+    #[test]
+    fn plugin_use_exchange_wait_exceeds_server_timeout() {
+        assert!(exchange_wait_for(Some("plugin/use")) > Duration::from_secs(60));
+        assert!(exchange_wait_for(Some("agent.worker.spawn.request")) >= Duration::from_secs(180));
+        assert_eq!(exchange_wait_for(Some("todo/list")), Duration::from_secs(40));
     }
 }

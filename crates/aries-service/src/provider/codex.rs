@@ -636,6 +636,7 @@ fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
     let servers = [
         ("aries_orch", super::orch_mcp_spec(start)),
         ("aries_memory", super::memory_mcp_spec(start)),
+        ("aries_todo", super::todo_mcp_spec(start)),
         (crate::browser::SERVER, super::browser_mcp_spec(start)),
         (crate::computer::SERVER, super::computer_mcp_spec(start)),
     ];
@@ -2291,6 +2292,7 @@ mod tests {
                 can_orchestrate: false,
                 aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
                 memory: false,
+                todo: false,
                 browser: None,
                 computer: None,
             },

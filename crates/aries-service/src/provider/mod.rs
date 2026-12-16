@@ -480,6 +480,23 @@ pub(crate) fn memory_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
     })
 }
 
+/// The follow-ups stdio MCP server (`aries mcp-todo`), given every session
+/// while follow-ups are enabled; its token (`ARIES_TODO_TOKEN`) is passed
+/// by name, kept out of the CLI's arguments.
+pub(crate) fn todo_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
+    if !start.orchestration.todo {
+        return None;
+    }
+    let home = start.orchestration.aries_home.as_deref()?;
+    let token = start.env.iter().find(|(k, _)| k == "ARIES_TODO_TOKEN")?;
+    let home_str = home.display().to_string();
+    Some(OrchMcpSpec {
+        command: aries_bin(home).display().to_string(),
+        args: vec!["mcp-todo".to_owned(), "--home".to_owned(), home_str],
+        env: vec![token.clone()],
+    })
+}
+
 /// The browser's stdio MCP server (Browser Use, run by `uvx`), given every
 /// session on a host that has `uvx` ([`crate::browser`]).
 pub(crate) fn browser_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
@@ -551,6 +568,22 @@ pub(crate) fn acp_memory_mcp_server(start: &Start) -> Option<Value> {
     }))
 }
 
+/// `todo_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
+pub(crate) fn acp_todo_mcp_server(start: &Start) -> Option<Value> {
+    let spec = todo_mcp_spec(start)?;
+    let env: Vec<Value> = spec
+        .env
+        .into_iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    Some(json!({
+        "name": "aries_todo",
+        "command": spec.command,
+        "args": spec.args,
+        "env": env,
+    }))
+}
+
 /// Formats `orch_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
 pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
     let spec = orch_mcp_spec(start)?;
@@ -574,6 +607,7 @@ pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
     acp_orch_mcp_server(start)
         .into_iter()
         .chain(acp_memory_mcp_server(start))
+        .chain(acp_todo_mcp_server(start))
         .chain(acp_browser_mcp_server(start))
         .chain(acp_computer_mcp_server(start))
         .collect()

@@ -1937,6 +1937,17 @@ fn session(
         env.retain(|(name, _)| name != "ARIES_MEMORY_TOKEN");
         env.push(("ARIES_MEMORY_TOKEN".to_owned(), token));
     }
+    // Follow-ups token (`todo`), only attached when `/todo/enabled` is true.
+    let todo_on = crate::todo::enabled(&config);
+    if todo_on && let Some(agent) = host.state.agents.get_mut(agent_id) {
+        let existed = agent["todoToken"].as_str().is_some_and(|s| !s.is_empty());
+        let token = crate::todo::ensure_token(agent);
+        if !existed {
+            let _ = host.persist();
+        }
+        env.retain(|(name, _)| name != "ARIES_TODO_TOKEN");
+        env.push(("ARIES_TODO_TOKEN".to_owned(), token));
+    }
     let agent = host.state.agents.get(agent_id).ok_or("Unknown agent")?;
     let provider = text(agent, "provider")?;
     let settings = config["providers"][provider].clone();
@@ -1967,6 +1978,12 @@ fn session(
     if family == "claude"
         && memory_on
         && let Some(dir) = crate::memory::ensure_claude_plugin(&host.home)
+    {
+        plugins.push(dir.display().to_string());
+    }
+    if family == "claude"
+        && todo_on
+        && let Some(dir) = crate::todo::ensure_claude_plugin(&host.home)
     {
         plugins.push(dir.display().to_string());
     }
@@ -2026,6 +2043,10 @@ fn session(
     // starts: a resumed session is told it again as it is then.
     let memory = crate::memory::digest_for(&host.home, &config, &cwd, family);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), memory.as_deref());
+    let base_prompt = provider::join_instructions(
+        base_prompt.as_deref(),
+        todo_on.then(crate::todo::prompt_hint),
+    );
     let append_system_prompt =
         provider::join_instructions(base_prompt.as_deref(), worker_instructions.as_deref());
     let session_id = agent
@@ -2042,6 +2063,7 @@ fn session(
         can_orchestrate: can_orch,
         aries_home: Some(host.home.clone()),
         memory: memory_on,
+        todo: todo_on,
         // Claude has it from its plugin folder instead.
         browser: browser_uvx.filter(|_| family != "claude"),
         computer: computer.filter(|_| family != "claude"),
@@ -3344,6 +3366,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 crate::models::watch::check(shared, &mut host, &config);
             }
             host.publish("providers_snapshot_update", provider::snapshot(&config));
+            if request["config"].get("todo").is_some() {
+                host.publish("todo_update", json!({}));
+            }
             if request["config"].get("archivedWorktreeCleanup").is_some()
                 || request["config"]
                     .pointer("/orchestration/autoCleanupSettledWorktrees")
