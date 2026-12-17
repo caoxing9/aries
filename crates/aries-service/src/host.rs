@@ -1998,11 +1998,18 @@ impl Host {
                 record["thinkingOptionId"] = json!(thinking);
             }
             Event::Title(title) => {
-                if record["titleCustom"] == true || record["title"].as_str() == Some(title.as_str())
+                // A provider switched to in place starts a session of its own
+                // and names it by the work at hand: the name an earlier
+                // provider gave the conversation stays.
+                let segment = record["segments"].as_array().map_or(0, Vec::len) as u64;
+                if record["titleCustom"] == true
+                    || record["titleSegment"].as_u64().is_some_and(|named| named < segment)
+                    || record["title"].as_str() == Some(title.as_str())
                 {
                     return;
                 }
                 record["title"] = json!(title);
+                record["titleSegment"] = json!(segment);
             }
             // Kept with the turn's end; a client sees it now.
             Event::Usage(usage) => {
@@ -2996,6 +3003,24 @@ fn cancel_login(provider: &str) {
     });
 }
 
+/// An install's news with the providers it is for: every one of its family.
+fn with_providers(home: &std::path::Path, mut install: Value) -> Value {
+    let config = crate::config::read(home).unwrap_or_default();
+    let family = install["family"].as_str();
+    let providers: Vec<_> = provider::names(&config)
+        .into_iter()
+        .filter(|name| provider::family(name, &config["providers"][*name]) == family)
+        .collect();
+    install["providers"] = json!(providers);
+    install
+}
+
+/// Tells every client how an install goes.
+fn tell_install(shared: &Shared, update: Value) {
+    let host = shared.borrow();
+    host.publish("provider.install.update", with_providers(&host.home, update));
+}
+
 /// Answers a request that waits on something outside the service (a
 /// CLI asked its version, records read from disk), with
 /// nothing of the host held while it waits. `None` for any other.
@@ -3178,7 +3203,10 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             let (_, family) = provider_of(name)?;
             let family =
                 family.ok_or_else(|| format!("{name} is not a provider this host runs"))?;
-            let program = provider::install::run(family).await?;
+            let program = provider::install::install(family, |update| {
+                tell_install(shared, update);
+            })
+            .await?;
             let mut host = shared.borrow_mut();
             if let Ok(config) = crate::config::read(&host.home) {
                 crate::models::watch::check(shared, &mut host, &config);
@@ -3187,6 +3215,26 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             Ok(reply(
                 json!({"provider":name,"path":program.display().to_string()}),
             ))
+        }
+        .await,
+        // The installs under way on this host, for a client that was not
+        // there when one began.
+        "provider.installs.request" => async {
+            let home = shared.borrow().home.clone();
+            let installs: Vec<_> = provider::install::running()
+                .into_iter()
+                .map(|install| with_providers(&home, install))
+                .collect();
+            Ok(reply(json!({"installs":installs})))
+        }
+        .await,
+        "provider.install.cancel.request" => async {
+            let name = text(request, "provider")?;
+            let (_, family) = provider_of(name)?;
+            if let Some(family) = family {
+                provider::install::cancel(family);
+            }
+            Ok(reply(json!({"provider":name})))
         }
         .await,
         "provider_diagnostic_request" => async {

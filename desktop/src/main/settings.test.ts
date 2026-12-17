@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type ExecCall = {
@@ -37,6 +37,7 @@ import {
   findCli,
   installOf,
   latest,
+  npmFor,
   readSettingsFile,
   resolveInstall,
   updateAgent,
@@ -210,6 +211,52 @@ describe('settings CLI install detection', () => {
       else process.env.AGY_CLI_DISABLE_AUTO_UPDATE = prevUpper
       if (prevMixed === undefined) delete process.env.Agy_Cli_Disable_Auto_Update
       else process.env.Agy_Cli_Disable_Auto_Update = prevMixed
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    "updates an npm CLI with the npm beside it, which the app's PATH lacks, into the copy Aries runs",
+    async () => {
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'aries-npm-')))
+      roots.push(home)
+      const prefix = join(home, '.nvm/versions/node/v22.1.0')
+      const pkg = join(prefix, 'lib/node_modules/@deepseek-ai/dsh/lib')
+      mkdirSync(pkg, { recursive: true })
+      mkdirSync(join(prefix, 'bin'), { recursive: true })
+      writeFileSync(join(pkg, 'bin.js'), '')
+      writeFileSync(join(prefix, 'bin/npm'), '')
+      symlinkSync(join(pkg, 'bin.js'), join(prefix, 'bin/dsh'))
+      const prev = process.env.PATH
+      process.env.PATH = '/usr/bin'
+      try {
+        expect(await updateAgent(join(prefix, 'bin/dsh'))).toEqual({ ok: true })
+        expect(execCalls).toHaveLength(1)
+        expect(execCalls[0].program).toBe(join(prefix, 'bin/npm'))
+        expect(execCalls[0].args).toEqual(['install', '-g', '--prefix', prefix, '@deepseek-ai/dsh@latest'])
+        expect(execCalls[0].env?.PATH).toBe([join(prefix, 'bin'), '/usr/bin'].join(delimiter))
+        expect(process.env.PATH).toBe('/usr/bin')
+      } finally {
+        process.env.PATH = prev
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')('finds npm for a copy whose own folder has none', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'aries-npm-')))
+    roots.push(home)
+    const node = join(home, '.volta/bin')
+    mkdirSync(node, { recursive: true })
+    writeFileSync(join(node, 'npm'), '')
+    const prev = process.env.PATH
+    process.env.PATH = join(home, 'nothing')
+    try {
+      const real = join(home, '.local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js')
+      expect(npmFor(join(home, '.local/bin/dsh'), real, home)).toEqual({
+        npm: join(node, 'npm'),
+        prefix: join(home, '.local'),
+      })
+    } finally {
+      process.env.PATH = prev
     }
   })
 

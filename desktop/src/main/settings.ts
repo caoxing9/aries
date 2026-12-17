@@ -7,8 +7,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
-import { BrowserWindow, ipcMain, shell } from 'electron'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { BrowserWindow, ipcMain, net, shell } from 'electron'
+import { type EndpointModels, modelIdsOf, modelListUrls } from '../shared/endpointModels'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 
@@ -254,9 +255,21 @@ export function commandLine(i: Install): string {
 }
 
 const brew = (): string => ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find((p) => existsSync(p)) ?? 'brew'
-function tool(name: string): string {
-  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), '/opt/homebrew/bin', '/usr/local/bin']
-  return dirs.map((d) => join(d, name)).find((p) => existsSync(p)) ?? name
+/**
+ * The npm to update the package the CLI at `path` (in truth `real`) came in, and the folder that copy is under.
+ * An app opened from the Dock has no shell's `PATH`, so a version manager's npm (nvm, fnm, volta) is not on it:
+ * the one beside the package comes first, then the CLI's own folder, `PATH`, and where such tools are installed.
+ */
+export function npmFor(path: string, real: string, home = homedir()): { npm: string | null; prefix: string | null } {
+  const at = real.replace(/\\/g, '/').indexOf('/lib/node_modules/')
+  const prefix = at > 0 ? real.slice(0, at) : null
+  const dirs = [
+    ...(prefix ? [join(prefix, 'bin')] : []),
+    dirname(path),
+    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean),
+    ...installDirs(home),
+  ]
+  return { npm: dirs.map((d) => join(d, 'npm')).find(isFile) ?? null, prefix }
 }
 
 /** An npm package's name, as `npm install` takes it and nothing more. */
@@ -358,6 +371,15 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
   const install = resolveInstall(path)
   if (!install) return { ok: false, error: 'Aries does not know how it was installed' }
   if (install.kind === 'npm' && !NPM_NAME.test(install.name)) return { ok: false, error: 'not an npm package' }
+  let real = path
+  try {
+    real = realpathSync(path)
+  } catch {
+    // as given
+  }
+  // Windows keeps npm on the `PATH` every app has; elsewhere it is looked for.
+  const found = install.kind === 'npm' && process.platform !== 'win32' ? npmFor(path, real) : null
+  if (found && !found.npm) return { ok: false, error: 'npm was not found' }
   const [program, args]: [string, string[]] =
     // npm is `npm.cmd` on Windows, which Node runs only through `cmd`.
     install.kind === 'npm' && process.platform === 'win32'
@@ -368,9 +390,15 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
           ? [brew(), ['upgrade', '--cask', install.name]]
           : install.kind === 'brew-formula'
             ? [brew(), ['upgrade', install.name]]
-            : [tool('npm'), ['install', '-g', `${install.name}@latest`]]
+            : [
+                found?.npm ?? 'npm',
+                // The copy Aries runs, not whichever one this npm installs to by default.
+                ['install', '-g', ...(found?.prefix ? ['--prefix', found.prefix] : []), `${install.name}@latest`],
+              ]
   try {
     const env: NodeJS.ProcessEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' }
+    // npm is a script that asks `env` for `node`, which lives beside it.
+    if (found?.npm) env.PATH = [dirname(found.npm), process.env.PATH].filter(Boolean).join(delimiter)
     if (install.kind === 'agy-native') {
       for (const key of Object.keys(env)) {
         if (key.toUpperCase() === 'AGY_CLI_DISABLE_AUTO_UPDATE') delete env[key]
@@ -529,6 +557,44 @@ function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
   return fonts
 }
 
+/**
+ * The models an API endpoint lists, asked from this computer with the key
+ * about to be saved: both ways of sending it, since a gateway reads either.
+ */
+async function endpointModels(base: unknown, endpoint: unknown, key: unknown): Promise<EndpointModels> {
+  if ((base !== 'claude' && base !== 'codex') || typeof endpoint !== 'string' || typeof key !== 'string')
+    return { ok: false, error: 'bad request' }
+  const urls = modelListUrls(base, endpoint)
+  if (!urls.length) return { ok: false, error: 'not a URL' }
+  const token = key.trim()
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+    if (base === 'claude') {
+      headers['x-api-key'] = token
+      headers['anthropic-version'] = '2023-06-01'
+    }
+  }
+  let error = ''
+  for (const url of urls) {
+    try {
+      const res = await net.fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+      if (!res.ok) {
+        error ||= `HTTP ${res.status}`
+        // The key was refused: the other addresses would refuse it too.
+        if (res.status === 401 || res.status === 403) break
+        continue
+      }
+      const ids = modelIdsOf(await res.json().catch(() => null))
+      if (ids?.length) return { ok: true, ids }
+      error ||= 'no model list'
+    } catch (e) {
+      error ||= e instanceof Error ? e.message : String(e)
+    }
+  }
+  return { ok: false, error: error || 'no model list' }
+}
+
 // ---------------------------------------------------------------------------
 
 export function registerSettings(): void {
@@ -549,6 +615,9 @@ export function registerSettings(): void {
   ipcMain.handle('settings:clearPictures', () => rmSync(dataPath('sent-pictures'), { recursive: true, force: true }))
   ipcMain.handle('settings:agentCli', (_event, path: unknown) => agentCli(path))
   ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
+  ipcMain.handle('settings:endpointModels', (_event, base: unknown, endpoint: unknown, key: unknown) =>
+    endpointModels(base, endpoint, key),
+  )
   ipcMain.handle('settings:cliPatch', (_event, provider: unknown, unavailable: unknown, command: unknown) =>
     typeof provider === 'string' ? cliPatch(provider, unavailable === true, command) : null,
   )

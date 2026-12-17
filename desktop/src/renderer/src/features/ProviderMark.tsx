@@ -7,6 +7,7 @@ import grokSvg from './composer/marks/grok.svg?raw'
 import antigravitySvg from './pages/icons/antigravity.svg?raw'
 import claudeSvg from './pages/icons/claude.svg?raw'
 import codexSvg from './pages/icons/codex.svg?raw'
+import deepseekSvg from './pages/icons/deepseek.svg?raw'
 import geminiSvg from './pages/icons/gemini.svg?raw'
 
 // Without their `<title>`s and comments: the row's own words name it.
@@ -17,10 +18,11 @@ const MARKS: Record<string, string> = {
   antigravity: bare(antigravitySvg),
   gemini: bare(geminiSvg),
   grok: bare(grokSvg),
+  dsh: bare(deepseekSvg),
 }
 
 /**
- * Claude's, Codex's, Antigravity's, Gemini's, Grok's mark; a chip for others.
+ * Claude's, Codex's, Antigravity's, Gemini's, Grok's, DeepSeek's mark; a chip for others.
  * `ground="dark"` for a black ground whatever the theme (the island).
  */
 export function ProviderMark({ family, size = 16, ground }: { family: string; size?: number; ground?: 'dark' }) {

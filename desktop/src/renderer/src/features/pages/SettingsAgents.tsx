@@ -39,6 +39,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
+import { elapsed } from '@aries/core/installs'
 import { type Provider, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { notify, useApp } from '@/store/app'
@@ -89,12 +90,15 @@ import {
   orchestrationNotePatch,
   parseModels,
   PRESETS,
+  presetWithModels,
   removePatch,
   sameFolder,
   shellQuote,
   sortProviderModels,
   throughGateway,
+  toggleModel,
   versionOf,
+  fullVersionOf,
 } from './agentsLib'
 import { SCard, Select, SResetButton, SRow, Seg } from './settingsKit'
 import { localModels, useLocal } from '../composer/controls'
@@ -102,6 +106,7 @@ import {
   type AgentUpdate,
   cancelSignIn,
   clearSignIn,
+  cancelInstall,
   installAgent,
   isThisMac,
   loadAgentUpdate,
@@ -268,12 +273,15 @@ function AgentRow({
   const gateway = throughGateway(p, family)
   const native = nativeClaude(p.id, config)
   const standing = standingOf(p, d, on)
+  // Its CLI is being installed: not there yet, and nothing wrong.
+  const installing = usePages((s) => standing === 'missing' && !!s.agentInstalls[p.id]?.running)
   const installed = d?.version ? versionOf(d.version) : null
   const update = usePages((s) => (d?.path ? s.agentUpdates[d.path] : undefined))
   useEffect(() => {
     if (d?.path) void loadAgentUpdate(d.path)
   }, [d?.path])
-  const latest = update?.latest && installed && newer(installed, update.latest) ? update.latest : null
+  const weighed = d?.version ? fullVersionOf(d.version) : null
+  const latest = update?.latest && weighed && newer(weighed, update.latest) ? update.latest : null
   const accent = accentOf(config, p.id)
   const manualOnly = !allowAutoRouteOf(config, p.id)
   const models = offeredModels(p, localModels(p.id, local)).length
@@ -312,7 +320,13 @@ function AgentRow({
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-[14px] font-medium">{p.label}</span>
-              {installed && <span className="font-mono text-[12px] text-muted-foreground">{installed}</span>}
+              {installed && <span className="font-mono text-[12px] text-muted-foreground">{weighed ?? installed}</span>}
+              {update?.updating && (
+                <span className="flex items-center gap-1 text-[12px] text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  {t('Updating…')}
+                </span>
+              )}
               {latest && d?.path && !update?.updating && (
                 <span
                   role="button"
@@ -345,14 +359,19 @@ function AgentRow({
               )}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className={cn('size-[7px] shrink-0 rounded-full', STANDING_DOT[standing])} />
+              <span
+                className={cn(
+                  'size-[7px] shrink-0 rounded-full',
+                  installing ? 'animate-pulse bg-muted-foreground' : STANDING_DOT[standing],
+                )}
+              />
               <span
                 className={cn(
                   'line-clamp-2 min-w-0 flex-1 text-[12px]',
-                  standing === 'missing' ? 'text-destructive' : 'text-muted-foreground',
+                  standing === 'missing' && !installing ? 'text-destructive' : 'text-muted-foreground',
                 )}
               >
-                {[t(STANDING_LABEL[standing]), ...summary].join(' · ')}
+                {installing ? t('Installing…') : [t(STANDING_LABEL[standing]), ...summary].join(' · ')}
               </span>
             </span>
           </span>
@@ -429,7 +448,6 @@ function Details({
   const codexCatalog = useLocal((st) => st.codexCatalog)
   const removable = createdByAries(config, p.id)
   const on = enabledOf(config, p)
-  const install = usePages((s) => s.agentInstalls[p.id])
   const [removing, setRemoving] = useState(false)
   const [runtimeOpen, setRuntimeOpen] = useState(false)
   const settings = useSettings()
@@ -466,16 +484,6 @@ function Details({
           </WarningLine>
         ) : null
       })()}
-      {update?.updating && <Muted>{t('Updating…')}</Muted>}
-      {update?.error && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-destructive">{tf('Update failed: {}', update.error)}</span>
-          {update.command && <Muted className="font-mono">{tf('Run it yourself: {}', update.command)}</Muted>}
-        </div>
-      )}
-      {!update?.updating && !update?.error && latest && (
-        <span className="text-[12px] text-primary">{tf('Version {} is out', latest)}</span>
-      )}
       {family === 'dsh' && (
         <Field label={t('API key')}>
           <DshKeyForm id={p.id} config={config} signedIn={p.signedIn === true} />
@@ -549,31 +557,42 @@ function Details({
           )}
         </div>
       )}
-      {install?.error && (
-        <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
+      {installableHere && <InstallNews id={p.id} />}
+      {update?.error && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] text-destructive">{tf('Update failed: {}', update.error)}</span>
+          {update.command && <Muted className="font-mono">{tf('Run it yourself: {}', update.command)}</Muted>}
+        </div>
       )}
       {(installableHere ||
-        (d?.path && !update?.updating && (latest || (update?.install && update.command === 'agy update'))) ||
+        (d?.path && (latest || (update?.install && update.command === 'agy update'))) ||
         removable) && (
         <div className="flex flex-wrap items-center gap-2">
-          {installableHere && (
-            <Button size="sm" onClick={() => void installAgent(p.id)} disabled={install?.running}>
-              <Download />
-              {install?.running ? t('Installing…') : t('Install')}
+          {installableHere && <InstallButtons id={p.id} />}
+          {/* It stays where it was pressed while the update runs: minutes, for some installers. */}
+          {latest && d?.path && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={update?.updating}
+              onClick={() => void updateAgent(d.path!, [p.id])}
+            >
+              {update?.updating ? <Spinner className="size-3.5" /> : <Download />}
+              {update?.updating ? tf('Updating to {}…', latest) : tf('Update to {}', latest)}
             </Button>
           )}
-          {latest && d?.path && !update?.updating && (
-            <Button size="sm" variant="outline" onClick={() => void updateAgent(d.path!, [p.id])}>
-              <Download />
-              {tf('Update to {}', latest)}
+          {!latest && update?.install && update.command === 'agy update' && d?.path && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={update?.updating}
+              onClick={() => void updateAgent(d.path!, [p.id])}
+            >
+              {update?.updating ? <Spinner className="size-3.5" /> : <Download />}
+              {update?.updating ? t('Updating…') : t('Update CLI')}
             </Button>
           )}
-          {!latest && update?.install && update.command === 'agy update' && d?.path && !update?.updating && (
-            <Button size="sm" variant="outline" onClick={() => void updateAgent(d.path!, [p.id])}>
-              <Download />
-              {t('Update CLI')}
-            </Button>
-          )}
+
           {removable && (
             <Button size="sm" variant="ghost" onClick={() => setRemoving(true)}>
               <Trash2 />
@@ -588,6 +607,72 @@ function Details({
 }
 
 /** `Claude account · me@x.com · Max 20x · until 2026-11-29`, or that it is signed out. */
+/** Installing a provider's CLI: the button, and while it runs the way to stop it. */
+function InstallButtons({ id }: { id: string }) {
+  const install = usePages((s) => s.agentInstalls[id])
+  return (
+    <>
+      <Button size="sm" onClick={() => void installAgent(id)} disabled={install?.running}>
+        {install?.running ? <Spinner className="size-3.5" /> : <Download />}
+        {install?.running ? t('Installing…') : install?.error ? t('Try again') : t('Install')}
+      </Button>
+      {install?.running && (
+        <Button size="sm" variant="ghost" onClick={() => cancelInstall(id)}>
+          {t('Stop')}
+        </Button>
+      )}
+    </>
+  )
+}
+
+/** How an install goes: how long it has run and what the installer last wrote; when it failed, why, and its last lines to open. */
+function InstallNews({ id }: { id: string }) {
+  const install = usePages((s) => s.agentInstalls[id])
+  const [, tick] = useState(0)
+  const [logOpen, setLogOpen] = useState(false)
+  const running = !!install?.running
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [running])
+  if (!install) return null
+  if (install.running)
+    return (
+      <div className="flex min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground" aria-live="polite">
+        <span className="shrink-0 tabular-nums">{elapsed(Date.now() - (install.startedAt ?? Date.now()))}</span>
+        <span className="min-w-0 truncate font-mono text-[11px]">{install.line ?? t('Installing…')}</span>
+      </div>
+    )
+  if (!install.error) return null
+  const log = install.log ?? []
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
+      {log.length > 1 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={logOpen}
+            onClick={() => setLogOpen((o) => !o)}
+            className="flex h-6 items-center gap-1 self-start rounded-md text-[12px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ChevronRight
+              className={cn('size-3.5 shrink-0 transition-transform duration-150', logOpen && 'rotate-90')}
+            />
+            {t('Installer output')}
+          </button>
+          {logOpen && (
+            <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground select-text">
+              {log.join('\n')}
+            </pre>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function LoginLine({ diagnostic: d }: { diagnostic?: Diagnostic }) {
   const l = d?.login
   if (!l) return <Muted>{d ? t('Not reported') : t('Checking…')}</Muted>
@@ -1333,6 +1418,113 @@ function Labelled({ label, about, children }: { label: string; about: string; ch
   )
 }
 
+/**
+ * The models of an API endpoint: typed, or picked from the list the endpoint
+ * itself gives once its address and key are in.
+ */
+function ModelsField({
+  base,
+  endpoint,
+  apiKey,
+  value,
+  onChange,
+  placeholder,
+  about,
+}: {
+  base: 'claude' | 'codex'
+  endpoint: string
+  apiKey: string
+  value: string
+  onChange: (text: string) => void
+  placeholder: string
+  about: string
+}) {
+  const [offered, setOffered] = useState<string[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
+  // Another endpoint lists other models.
+  useEffect(() => {
+    setOffered(null)
+    setError(null)
+    setFilter('')
+  }, [base, endpoint])
+  const ready = /^https?:\/\/\S+$/.test(endpoint.trim()) && !!apiKey.trim()
+  const load = () => {
+    setBusy(true)
+    setError(null)
+    const asked = `${base} ${endpoint}`
+    void window.aries.settings
+      .endpointModels(base, endpoint, apiKey)
+      .then((r) => {
+        if (asked !== `${base} ${endpoint}`) return
+        if (r.ok) setOffered(r.ids)
+        else setError(r.error)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false))
+  }
+  const chosen = parseModels(value).map(([m]) => m)
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = (offered ?? []).filter((id) => words.every((w) => id.toLowerCase().includes(w)))
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-medium">{t('Models')}</span>
+        <Button
+          data-testid="provider-fetch-models"
+          size="sm"
+          variant="outline"
+          disabled={!ready || busy}
+          onClick={load}
+        >
+          {busy && <Spinner className="size-3.5" />}
+          {t('Fetch from the endpoint')}
+        </Button>
+      </div>
+      <Input
+        data-testid="provider-models"
+        className="font-mono"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+      />
+      <span className="text-[11px] text-muted-foreground">
+        {ready || offered ? about : `${about}. ${t('With the address and the key in, the endpoint can list them')}`}
+      </span>
+      {error && <Hint className="text-warning">{tf('The endpoint did not list its models: {}', error)}</Hint>}
+      {offered && (
+        <div className="flex flex-col gap-1.5 rounded-lg border p-2">
+          {offered.length > 12 && (
+            <Input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={tf('Filter {} models', String(offered.length))}
+            />
+          )}
+          <div data-testid="provider-offered-models" className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+            {shown.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={chosen.includes(id)}
+                onClick={() => onChange(toggleModel(value, id))}
+                className={cn(
+                  'rounded-md border px-2 py-0.5 font-mono text-[11px] hover:bg-accent/60',
+                  chosen.includes(id) ? 'border-primary bg-primary/10' : 'text-muted-foreground',
+                )}
+              >
+                {id}
+              </button>
+            ))}
+            {!shown.length && <span className="text-[11px] text-muted-foreground">{t('None match')}</span>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AddProviderDialog({ onClose }: { onClose: () => void }) {
   const providers = useApp((s) => s.providers)
   const config = usePages((s) => s.config)
@@ -1367,10 +1559,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       {
         label,
         base: b,
-        baseUrl: p?.baseUrl ?? url.trim(),
+        // A preset's address can be replaced, for a proxy that serves the same API.
+        baseUrl: url.trim() || p?.baseUrl || '',
         key,
-        models: p ? p.models : parseModels(models),
-        extraEnv: p?.extraEnv ?? [],
+        ...(p ? presetWithModels(p, parseModels(models)) : { models: parseModels(models), extraEnv: [] }),
         claudeDir: b === 'claude' ? absoluteDir(`~/.claude-${id}`, home) : null,
         webSearch: p?.webSearch,
       },
@@ -1429,7 +1621,13 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
     return (
       <button
         type="button"
-        onClick={() => setKind(k)}
+        onClick={() => {
+          if (!selected) {
+            setUrl('')
+            setModels('')
+          }
+          setKind(k)
+        }}
         className={cn(
           'flex min-h-[62px] w-full min-w-0 items-center gap-3 rounded-lg border px-4 py-3 text-left hover:bg-accent/60',
           selected ? 'border-primary bg-primary/[0.06]' : 'bg-card',
@@ -1626,7 +1824,29 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
         {step === 1 && kind.kind === 'endpoint' && (
           <>
             {kind.preset !== null ? (
-              <Hint className="font-mono">{`${PRESETS[kind.preset].baseUrl} · ${PRESETS[kind.preset].models.map(([, l]) => l).join(', ')}`}</Hint>
+              <>
+                <Labelled
+                  label={t('Endpoint')}
+                  about={t('Leave empty for the official address, or enter a proxy that serves the same API')}
+                >
+                  <Input
+                    data-testid="provider-preset-endpoint"
+                    className="font-mono"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    placeholder={PRESETS[kind.preset].baseUrl}
+                  />
+                </Labelled>
+                <ModelsField
+                  base={PRESETS[kind.preset].base === 'codex' ? 'codex' : 'claude'}
+                  endpoint={url.trim() || PRESETS[kind.preset].baseUrl}
+                  apiKey={key}
+                  value={models}
+                  onChange={setModels}
+                  placeholder={PRESETS[kind.preset].models.map(([m]) => m).join(', ')}
+                  about={t('Leave empty for its own models, or list the ids the proxy serves, the default first')}
+                />
+              </>
             ) : (
               <>
                 <div>
@@ -1651,14 +1871,15 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                     }
                   />
                 </Labelled>
-                <Labelled label={t('Models')} about={t('Their ids, the default first')}>
-                  <Input
-                    className="font-mono"
-                    value={models}
-                    onChange={(e) => setModels(e.target.value)}
-                    placeholder={t('Model ids, the default first, e.g. model-a, model-b')}
-                  />
-                </Labelled>
+                <ModelsField
+                  base={base === 'codex' ? 'codex' : 'claude'}
+                  endpoint={url}
+                  apiKey={key}
+                  value={models}
+                  onChange={setModels}
+                  placeholder={t('Model ids, the default first, e.g. model-a, model-b')}
+                  about={t('Their ids, the default first')}
+                />
               </>
             )}
             <Labelled label={t('Name')} about={t('Shown in the provider list and the model picker')}>
@@ -1718,7 +1939,6 @@ function SignInStep({
   agyAuth: AgyAuth
 }) {
   const providers = useApp((s) => s.providers)
-  const install = usePages((s) => s.agentInstalls[added.id])
   // The new account as the service lists it, else the CLI it extends (the same program).
   const listed = providers.find((p) => p.id === added.id) ?? providers.find((p) => p.id === added.base)
   if (listed?.status === 'unavailable' && installable(added.base))
@@ -1731,15 +1951,10 @@ function SignInStep({
             BASE_LABEL[added.base],
           )}
         </Hint>
-        <div>
-          <Button size="sm" onClick={() => void installAgent(added.id)} disabled={install?.running}>
-            <Download />
-            {install?.running ? t('Installing…') : t('Install')}
-          </Button>
+        <InstallNews id={added.id} />
+        <div className="flex items-center gap-2">
+          <InstallButtons id={added.id} />
         </div>
-        {install?.error && (
-          <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
-        )}
       </div>
     )
   if (added.base === 'antigravity' && !agyBrowser(agyAuth))

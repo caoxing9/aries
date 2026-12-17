@@ -39,6 +39,13 @@ Claude Code 和 Codex 的会话也可以在终端里接着聊（`claude --resume
   - 读取、搜索直接放行，其余按所选模式决定是否弹审批卡。
   - 回合中追加的消息会并入当前回合。
   - 停止时等 CLI 结束回合，15 秒内没结束就结束进程。
+- **DeepSeek Harness**（预览）：DeepSeek 的 `dsh`（`dsh --profile acp`，0.3.0-rc.3 及以上，需要 Node.js 24），同样走 Agent Client Protocol：
+  - 没装的话可以在“设置 › 编程 Agent”里安装（`npm install -g @deepseek-ai/dsh@latest`，在 macOS 和 Linux 上装进 `~/.local`）。
+  - 会话由 `dsh` 存在自己的目录里（`DSH_HOME`，默认 `~/.dsh`），通过协议列出、恢复和关闭。
+  - 用 API key 而不是账号登录：在设置页的 DeepSeek Harness 一栏填 Base URL（留空即 `https://api.deepseek.com`）和 API key，存为该提供方的 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_API_KEY`；也可以用 `dsh web` 存在它自己目录里的 key。服务不读 key，只看环境变量是否设了、目录里有没有凭据文件。
+  - 工具运行前不弹审批卡，边界是它自己的文件沙箱（`DSH_PERMISSION_MODE`，进程启动时定下）：默认模式是 `workspace-write`，只读和计划模式是 `read-only`，完全访问是 `danger-full-access`；模型要在沙箱外执行某个操作时才弹审批卡。换到另一种沙箱时，服务在同一会话上重启进程（回合进行中则等回合结束）。
+  - 模型和思考强度取自会话的选项，按配置记在 `~/.aries/providers/dsh/models.json`，服务重启后不用先问 `dsh` 就能列出。
+  - 不接收宿主的系统指令，Aries 要交代的话（只读、隔离目录、分叉带来的上下文）放在第一条消息开头；记忆、编排和电脑操作的 MCP 照常注入。
 
 ### 账号与接口
 
@@ -55,6 +62,8 @@ Codex 的登录状态由服务向 `codex app-server` 询问（`account/read`）�
 服务端对应五个请求：`provider.login.start.request` 开始登录，返回登录页地址、验证码或 `codeLogin` 标记；`provider.login.callback.request` 提交 Antigravity 的授权码或远程回调地址；`provider.login.wait.request` 等到登录结束，返回是否成功；`provider.login.cancel.request` 取消登录；`provider.logout.request` 通过 CLI 原生 `logout` 退出登录。同一个提供方同时只进行一次登录，等待超过 15 分钟自动结束。服务不读取凭据，凭据由 Codex 写进该账号的 `CODEX_HOME`，由 Antigravity 写进该账号的 `GEMINI_HOME`。Claude Code 仍然用各自 CLI 的登录命令，在这台 Mac 上可以一键在终端里运行。
 
 服务和桌面应用启动时都会清掉自身环境里的 `ANTHROPIC_*`、`CLAUDE_CODE_*`、`CLAUDE_AGENT_*`、`CODEX_*`，以及 `CLAUDECODE`、`CLAUDE_EFFORT`、`CLAUDE_PID`。这些变量通常来自拉起服务的那个 Agent 会话（比如在某个 Agent 的终端里启动了应用），留着会让新 Agent 走那个会话的网关和令牌。`CLAUDE_CONFIG_DIR` 和 `CODEX_HOME` 会保留。
+
+“添加服务商”里的 API 接口预设（DeepSeek、Z.AI 等）就是这样的提供方：DeepSeek 预设让 Claude Code 走它的 Anthropic 兼容接口（`https://api.deepseek.com/anthropic`），只需填 API key。
 
 要让某个提供商走别的接口，在服务配置里给它写 `env`，例如 `{"providers":{"gateway":{"extends":"claude","env":{"ANTHROPIC_BASE_URL":"…","ANTHROPIC_AUTH_TOKEN":"…"}}}}`。在无界面主机上用 API key 时也是这样配置。
 

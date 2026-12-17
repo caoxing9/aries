@@ -18,6 +18,8 @@ import {
   forbiddenModel,
   homeFromConfigDir,
   PRESETS,
+  presetWithModels,
+  toggleModel,
   dshEndpointOf,
   dshEndpointPatch,
   dshEndpointProblem,
@@ -35,6 +37,7 @@ import {
   sameFolder,
   throughGateway,
   versionOf,
+  fullVersionOf,
 } from './agentsLib'
 import { luminance, mix, parseHex, themeCss } from './look'
 
@@ -142,6 +145,27 @@ describe('agents', () => {
     expect(patch.providers.glm.disallowedTools).toEqual(['WebSearch'])
   })
 
+  it('gives a preset the models a proxy lists, without the settings that name others', () => {
+    const p = PRESETS.find((x) => x.id === 'deepseek')!
+    expect(presetWithModels(p, [])).toEqual({ models: p.models, extraEnv: p.extraEnv })
+    const own = presetWithModels(p, parseModels('deepseek-v4-pro, gw/other'))
+    expect(own.models).toEqual([
+      ['deepseek-v4-pro[1m]', 'DeepSeek V4 Pro'],
+      ['gw/other', 'gw/other'],
+    ])
+    expect(own.extraEnv.map(([n]) => n)).toEqual([
+      'ANTHROPIC_DEFAULT_OPUS_MODEL',
+      'CLAUDE_CODE_EFFORT_LEVEL',
+      'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+    ])
+  })
+
+  it('puts a model in the typed list, or takes it out', () => {
+    expect(toggleModel('a, b', 'c')).toBe('a, b, c')
+    expect(toggleModel('a b\nc', 'b')).toBe('a, c')
+    expect(toggleModel('', 'a')).toBe('a')
+  })
+
   it('adds DeepSeek as Claude Code on its endpoint, web search left on', () => {
     const p = PRESETS.find((x) => x.id === 'deepseek')!
     const k = { ...p, key: ' sk-d ', claudeDir: '/h/.claude-deepseek' }
@@ -204,6 +228,19 @@ describe('agents', () => {
     expect(newer('1.5.25', '1.5.27')).toBe(true)
     expect(newer('2.1.322', '2.1.322')).toBe(false)
     expect(newer('0.10.0', '0.9.9')).toBe(false)
+  })
+
+  it('weighs a pre-release as before its release, and against itself as the same', () => {
+    expect(fullVersionOf('0.3.0-rc.3')).toBe('0.3.0-rc.3')
+    expect(fullVersionOf('codex-cli 0.171.0-alpha.13.2')).toBe('0.171.0-alpha.13.2')
+    expect(fullVersionOf('2.1.321 (Claude Code)')).toBe('2.1.321')
+    expect(fullVersionOf('1.2.3-linux-x64')).toBe('1.2.3')
+    expect(newer('0.3.0-rc.3', '0.3.0-rc.3')).toBe(false)
+    expect(newer('0.3.0-rc.2', '0.3.0-rc.3')).toBe(true)
+    expect(newer('0.3.0-rc.3', '0.3.0-rc.10')).toBe(true)
+    expect(newer('0.3.0-rc.3', '0.3.0')).toBe(true)
+    expect(newer('0.3.0', '0.3.0-rc.3')).toBe(false)
+    expect(newer('0.2.9', '0.3.0-rc.3')).toBe(true)
   })
 
   it('reads and patches per-provider defaults, auto-routing, notes, and orchestration targets', () => {

@@ -3032,6 +3032,17 @@ async fn copies_merges_and_a_restart() {
         "new\n"
     );
 
+    // No install is under way, and stopping one that is not asks nothing.
+    let installs = ask(&mut socket, json!({"type":"provider.installs.request"})).await;
+    assert_eq!(installs["type"], "provider.installs.response", "{installs}");
+    assert_eq!(installs["payload"]["installs"], json!([]), "{installs}");
+    let stopped = ask(
+        &mut socket,
+        json!({"type":"provider.install.cancel.request","provider":"codex"}),
+    )
+    .await;
+    assert_eq!(stopped["payload"]["provider"], "codex", "{stopped}");
+
     let said = ask(
         &mut socket,
         json!({"type":"provider_diagnostic_request","provider":"codex"}),
