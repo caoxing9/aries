@@ -19,8 +19,9 @@ use crate::provider::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -475,14 +476,61 @@ pub fn claude_subagent(settings: &Value, session: &str, call: &str) -> Option<Ve
     None
 }
 
+const AGY_MAX_META_BYTES: u64 = 1024 * 1024;
+const AGY_MAX_SUBAGENT_DIR_SCAN: usize = 4096;
+const AGY_MAX_SUBAGENT_FILES: usize = 512;
+const AGY_MAX_INBOX_DIR_SCAN: usize = 8192;
+const AGY_MAX_INBOX_FILES: usize = 2048;
+const AGY_MAX_TRANSCRIPT_READ_BYTES: u64 = 2 * 1024 * 1024;
+const AGY_MAX_POLL_CHUNK_BYTES: u64 = 512 * 1024;
+
+fn is_valid_antigravity_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn antigravity_brain_root_dir(settings: &Value) -> Option<cap_std::fs::Dir> {
+    let home = crate::provider::antigravity::home(settings)?;
+    let root = home
+        .join(crate::provider::antigravity::APP_DATA)
+        .join("brain");
+    cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority()).ok()
+}
+
+/// Opens a regular non-symlink file confined inside `<profile>/antigravity-acp/brain/`.
+fn open_antigravity_brain_file(
+    settings: &Value,
+    rel_path: &Path,
+) -> Option<(cap_std::fs::File, u64)> {
+    let brain = antigravity_brain_root_dir(settings)?;
+    let meta = brain.symlink_metadata(rel_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let file = brain.open(rel_path).ok()?;
+    let opened_meta = file.metadata().ok()?;
+    if !opened_meta.is_file() {
+        return None;
+    }
+    Some((file, opened_meta.len()))
+}
+
+fn read_bounded_brain_file(settings: &Value, rel_path: &Path, max_bytes: u64) -> Option<String> {
+    let (file, len) = open_antigravity_brain_file(settings, rel_path)?;
+    if len > max_bytes {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(len as usize);
+    file.take(max_bytes).read_to_end(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
 /// Where Antigravity ACP keeps a conversation's compact transcript:
 /// `<profile>/antigravity-acp/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
+#[cfg(test)]
 pub fn antigravity_transcript_path(settings: &Value, conversation_id: &str) -> Option<PathBuf> {
-    if conversation_id.is_empty()
-        || !conversation_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
+    if !is_valid_antigravity_id(conversation_id) {
         return None;
     }
     let home = crate::provider::antigravity::home(settings)?;
@@ -494,6 +542,445 @@ pub fn antigravity_transcript_path(settings: &Value, conversation_id: &str) -> O
             .join("logs")
             .join("transcript.jsonl"),
     )
+}
+
+fn antigravity_transcript_rel_path(conversation_id: &str) -> Option<PathBuf> {
+    if !is_valid_antigravity_id(conversation_id) {
+        return None;
+    }
+    Some(
+        PathBuf::from(conversation_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl"),
+    )
+}
+
+/// Returns true iff `<brain>/<conversation_id>/.system_generated/logs/transcript.jsonl`
+/// exists as a regular non-symlink file inside the Antigravity brain directory.
+pub fn antigravity_has_transcript(settings: &Value, conversation_id: &str) -> bool {
+    let Some(rel) = antigravity_transcript_rel_path(conversation_id) else {
+        return false;
+    };
+    open_antigravity_brain_file(settings, &rel).is_some()
+}
+
+/// Bounded chunk read from an Antigravity `transcript.jsonl` for live polling.
+pub struct AntigravityTranscriptChunk {
+    pub bytes: Vec<u8>,
+    pub start_offset: u64,
+    pub rewound: bool,
+}
+
+/// Safely reads the next bounded chunk (up to 512 KiB) of `transcript.jsonl` without
+/// following symlinks. Returns `None` when the file is absent, invalid, or unchanged
+/// at `last_seen_len`. When the file shrank or jumped ahead by more than 2 MiB, sets
+/// `rewound = true` so callers reset their cursor and `woke_at_lines`.
+pub fn read_antigravity_transcript_chunk(
+    settings: &Value,
+    conversation_id: &str,
+    start_offset: u64,
+    last_seen_len: u64,
+) -> Option<AntigravityTranscriptChunk> {
+    let rel = antigravity_transcript_rel_path(conversation_id)?;
+    let (mut file, len) = open_antigravity_brain_file(settings, &rel)?;
+    if len == last_seen_len {
+        return None;
+    }
+    let (mut actual_start, rewound, align_line) = if len < start_offset {
+        (0u64, true, false)
+    } else if len.saturating_sub(start_offset) > AGY_MAX_TRANSCRIPT_READ_BYTES {
+        (len.saturating_sub(AGY_MAX_POLL_CHUNK_BYTES), true, true)
+    } else {
+        (start_offset, false, false)
+    };
+    if actual_start > 0 {
+        file.seek(SeekFrom::Start(actual_start)).ok()?;
+    }
+    let to_read = len
+        .saturating_sub(actual_start)
+        .min(AGY_MAX_POLL_CHUNK_BYTES);
+    let mut bytes = Vec::with_capacity(to_read as usize);
+    file.take(to_read).read_to_end(&mut bytes).ok()?;
+    if align_line {
+        if let Some(nl) = bytes.iter().position(|&b| b == b'\n') {
+            let skip = nl + 1;
+            actual_start += skip as u64;
+            bytes.drain(..skip);
+        } else {
+            actual_start += bytes.len() as u64;
+            bytes.clear();
+        }
+    }
+    Some(AntigravityTranscriptChunk {
+        bytes,
+        start_offset: actual_start,
+        rewound,
+    })
+}
+
+/// A member listed in `<brain>/<coordinator>/.system_generated/swarm/members.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AntigravitySwarmMember {
+    pub name: String,
+    pub conversation_id: String,
+    pub model: Option<String>,
+    pub role: String,
+    pub killed_or_stopped: bool,
+    pub parked: bool,
+    pub working: bool,
+}
+
+/// Snapshot of `<brain>/<coordinator>/.system_generated/swarm/members.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AntigravitySwarmRoster {
+    pub title: Option<String>,
+    pub members: Vec<AntigravitySwarmMember>,
+}
+
+/// Reads Antigravity's read-only Swarm roster file (`members.json`) for `root_session_id`.
+pub fn antigravity_swarm_roster(
+    settings: &Value,
+    root_session_id: &str,
+) -> Option<AntigravitySwarmRoster> {
+    if !is_valid_antigravity_id(root_session_id) {
+        return None;
+    }
+    let rel = PathBuf::from(root_session_id)
+        .join(".system_generated")
+        .join("swarm")
+        .join("members.json");
+    let raw = read_bounded_brain_file(settings, &rel, AGY_MAX_META_BYTES)?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let title = parsed["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mut members = Vec::new();
+    if let Some(map) = parsed["members"].as_object() {
+        for (name, member) in map {
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let Some(cid) = member["conversation_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| is_valid_antigravity_id(s) && *s != root_session_id)
+            else {
+                continue;
+            };
+            let role = member["role"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("worker")
+                .to_owned();
+            if role == "coordinator" {
+                continue;
+            }
+            let model = member["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let desired = member["desired_state"].as_str().unwrap_or_default();
+            let phase = member["phase"].as_str().unwrap_or_default();
+            let wake_mode = member["wake_mode"].as_str().unwrap_or_default();
+            let killed_or_stopped = member["killed"] == true
+                || matches!(desired, "KILLED" | "STOPPED")
+                || matches!(phase, "KILLED" | "STOPPED");
+            let parked = !killed_or_stopped && matches!(wake_mode, "mentions" | "anything");
+            let working = !killed_or_stopped
+                && !parked
+                && matches!(wake_mode, "" | "working")
+                && matches!(desired, "" | "RUNNING")
+                && matches!(phase, "" | "RUNNING");
+            members.push(AntigravitySwarmMember {
+                name: name.to_owned(),
+                conversation_id: cid.to_owned(),
+                model,
+                role,
+                killed_or_stopped,
+                parked,
+                working,
+            });
+        }
+    }
+    members.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(AntigravitySwarmRoster { title, members })
+}
+
+/// A detached subagent record listed in `<brain>/<root>/.system_generated/subagents/<childId>.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AntigravityDetachedSubagent {
+    pub conversation_id: String,
+    pub role: Option<String>,
+    pub type_name: Option<String>,
+    pub swarm_name: Option<String>,
+    pub killed: bool,
+}
+
+fn swarm_name_from_descriptor_role(role: &str) -> Option<String> {
+    let inner = role.trim().strip_prefix("Swarm Worker (")?.strip_suffix(')')?.trim();
+    (!inner.is_empty()).then(|| inner.trim_start_matches('@').to_owned())
+}
+
+/// Direct O(1) check of whether `<brain>/<root>/.system_generated/subagents/<childId>.json`
+/// marks the child `SUBAGENT_STATE_KILLED`, without scanning the directory.
+pub fn antigravity_subagent_is_killed(
+    settings: &Value,
+    root_session_id: &str,
+    child_conversation_id: &str,
+) -> bool {
+    if !is_valid_antigravity_id(root_session_id) || !is_valid_antigravity_id(child_conversation_id) {
+        return false;
+    }
+    let rel = PathBuf::from(root_session_id)
+        .join(".system_generated")
+        .join("subagents")
+        .join(format!("{child_conversation_id}.json"));
+    let Some(raw) = read_bounded_brain_file(settings, &rel, AGY_MAX_META_BYTES) else {
+        return false;
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .is_some_and(|parsed| parsed["state"].as_str() == Some("SUBAGENT_STATE_KILLED"))
+}
+
+/// Returns the modification time of `<brain>/<child_id>/.system_generated/messages`
+/// so callers can skip re-scanning an unchanged negative inbox on repeated polls.
+pub fn antigravity_child_inbox_mtime(
+    settings: &Value,
+    child_conversation_id: &str,
+) -> Option<std::time::SystemTime> {
+    if !is_valid_antigravity_id(child_conversation_id) {
+        return None;
+    }
+    let brain = antigravity_brain_root_dir(settings)?;
+    let rel = PathBuf::from(child_conversation_id)
+        .join(".system_generated")
+        .join("messages");
+    let meta = brain.symlink_metadata(&rel).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return None;
+    }
+    meta.modified().ok().map(|t| t.into_std())
+}
+
+/// Lists detached subagent records under `<brain>/<root>/.system_generated/subagents/`,
+/// prioritizing newest files deterministically when large sessions exceed the cap.
+pub fn antigravity_detached_subagents(
+    settings: &Value,
+    root_session_id: &str,
+) -> Vec<AntigravityDetachedSubagent> {
+    if !is_valid_antigravity_id(root_session_id) {
+        return Vec::new();
+    }
+    let Some(brain) = antigravity_brain_root_dir(settings) else {
+        return Vec::new();
+    };
+    let rel_dir = PathBuf::from(root_session_id)
+        .join(".system_generated")
+        .join("subagents");
+    let Ok(dir) = brain.open_dir(&rel_dir) else {
+        return Vec::new();
+    };
+    let Ok(entries) = dir.entries() else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(Option<std::time::SystemTime>, String)> = Vec::new();
+    for entry in entries.flatten().take(AGY_MAX_SUBAGENT_DIR_SCAN) {
+        let name = entry.file_name();
+        let Some(fname) = name.to_str() else {
+            continue;
+        };
+        let Some(stem) = fname.strip_suffix(".json") else {
+            continue;
+        };
+        if !is_valid_antigravity_id(stem) || stem == root_session_id {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|t| t.into_std());
+        candidates.push((mtime, stem.to_owned()));
+    }
+    // Newest first, with deterministic filename tie-break.
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out = Vec::new();
+    for (_, stem) in candidates.into_iter().take(AGY_MAX_SUBAGENT_FILES) {
+        let rel_file = rel_dir.join(format!("{stem}.json"));
+        let Some(raw) = read_bounded_brain_file(settings, &rel_file, AGY_MAX_META_BYTES) else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(cid) = parsed["conversationId"].as_str()
+            && cid != stem
+        {
+            continue;
+        }
+        let role = parsed["subagentDescriptor"]["role"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let type_name = parsed["subagentDescriptor"]["typeName"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let swarm_name = role.as_deref().and_then(swarm_name_from_descriptor_role);
+        let killed = parsed["state"].as_str() == Some("SUBAGENT_STATE_KILLED");
+        out.push(AntigravityDetachedSubagent {
+            conversation_id: stem,
+            role,
+            type_name,
+            swarm_name,
+            killed,
+        });
+    }
+    out
+}
+
+/// Inspects `<brain>/<child_id>/.system_generated/messages/*.json` (oldest first,
+/// since launch messages arrive first) to find the parent's launching
+/// `invoke_subagent` or `swarm` tool call (`(tool_call_id, tool_name)`).
+pub fn antigravity_child_launch_call(
+    settings: &Value,
+    root_session_id: &str,
+    child_conversation_id: &str,
+) -> Option<(String, String)> {
+    if !is_valid_antigravity_id(root_session_id) || !is_valid_antigravity_id(child_conversation_id) {
+        return None;
+    }
+    let brain = antigravity_brain_root_dir(settings)?;
+    let rel_dir = PathBuf::from(child_conversation_id)
+        .join(".system_generated")
+        .join("messages");
+    let dir = brain.open_dir(&rel_dir).ok()?;
+    let entries = dir.entries().ok()?;
+    let mut candidates: Vec<(Option<std::time::SystemTime>, String)> = Vec::new();
+    for entry in entries.flatten().take(AGY_MAX_INBOX_DIR_SCAN) {
+        let name = entry.file_name();
+        let Some(fname) = name.to_str() else {
+            continue;
+        };
+        if !fname.ends_with(".json") || fname == "read.json" {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|t| t.into_std());
+        candidates.push((mtime, fname.to_owned()));
+    }
+    // Oldest first so the launching message is found immediately even in large inboxes.
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, fname) in candidates.into_iter().take(AGY_MAX_INBOX_FILES) {
+        let rel_file = rel_dir.join(&fname);
+        let Some(raw) = read_bounded_brain_file(settings, &rel_file, AGY_MAX_META_BYTES) else {
+            continue;
+        };
+        let Ok(msg) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if msg["sender"].as_str() != Some(root_session_id) {
+            continue;
+        }
+        let tool_meta = &msg["sourceMetadata"]["tool"];
+        if let Some(conv) = tool_meta["conversationId"].as_str()
+            && conv != root_session_id
+        {
+            continue;
+        }
+        let call = &tool_meta["toolCall"];
+        let Some(name) = call["name"].as_str() else {
+            continue;
+        };
+        if !matches!(name, "invoke_subagent" | "swarm") {
+            continue;
+        }
+        if let Some(id) = call["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some((id.to_owned(), name.to_owned()));
+        }
+    }
+    None
+}
+
+/// Resolves an Antigravity tracked subagent or Swarm worker id (e.g. `call_123`,
+/// `call_123:worker-1`, or `swarm:<cid>`) to its on-disk `conversationId` using
+/// Antigravity's `swarm/members.json` and `subagents/` + child inbox launch metadata.
+pub fn resolve_antigravity_subagent_conversation_id(
+    settings: &Value,
+    root_session_id: &str,
+    subagent_id: &str,
+    title_hint: Option<&str>,
+    swarm_hint: bool,
+) -> Option<String> {
+    if let Some(cid) = subagent_id.strip_prefix("swarm:")
+        && is_valid_antigravity_id(cid)
+    {
+        return Some(cid.to_owned());
+    }
+    let (launch_call_id, explicit_worker_name) = match subagent_id.split_once(':') {
+        Some((call_id, worker)) if !call_id.is_empty() && !worker.is_empty() => {
+            (call_id, Some(worker.trim().trim_start_matches('@')))
+        }
+        _ => (subagent_id, None),
+    };
+    let inferred_worker_name = explicit_worker_name.or_else(|| {
+        title_hint
+            .map(str::trim)
+            .and_then(|t| t.strip_prefix('@'))
+            .filter(|s| !s.is_empty())
+    });
+
+    if (swarm_hint || inferred_worker_name.is_some())
+        && let Some(worker_name) = inferred_worker_name
+        && let Some(roster) = antigravity_swarm_roster(settings, root_session_id)
+        && let Some(member) = roster
+            .members
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(worker_name))
+    {
+        return Some(member.conversation_id.clone());
+    }
+
+    let detached = antigravity_detached_subagents(settings, root_session_id);
+    let mut matches: Vec<&AntigravityDetachedSubagent> = Vec::new();
+    for child in &detached {
+        if let Some((call_id, _)) =
+            antigravity_child_launch_call(settings, root_session_id, &child.conversation_id)
+            && call_id == launch_call_id
+        {
+            if let Some(worker_name) = inferred_worker_name {
+                if child
+                    .swarm_name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(worker_name))
+                {
+                    return Some(child.conversation_id.clone());
+                }
+            } else {
+                return Some(child.conversation_id.clone());
+            }
+            matches.push(child);
+        }
+    }
+    if matches.len() == 1 {
+        return Some(matches[0].conversation_id.clone());
+    }
+    if is_valid_antigravity_id(subagent_id) && antigravity_has_transcript(settings, subagent_id) {
+        return Some(subagent_id.to_owned());
+    }
+    None
 }
 
 /// Decodes a value inside Antigravity `transcript.jsonl`'s `tool_calls[].args`,
@@ -597,15 +1084,37 @@ fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
                 "filePath": field(&["Path", "AbsolutePath", "File", "file_path", "path"]).unwrap_or_default(),
             }),
         ),
-        "edit_file" | "replace_file_content" | "multi_replace_file_content" => (
-            "edit",
-            json!({
-                "type": "edit",
-                "filePath": field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default(),
-                "oldString": field(&["Target", "TargetContent", "old_string"]),
-                "newString": field(&["Replacement", "ReplacementContent", "new_string"]),
-            }),
-        ),
+        "edit_file" | "replace_file_content" | "multi_replace_file_content" => {
+            let first_edit = args["Edits"]
+                .as_array()
+                .or_else(|| args["edits"].as_array())
+                .and_then(|list| list.first());
+            let old_str = field(&["Target", "TargetContent", "old_string"]).or_else(|| {
+                first_edit.and_then(|e| {
+                    e["Target"]
+                        .as_str()
+                        .or_else(|| e["target"].as_str())
+                        .filter(|s| !s.is_empty())
+                })
+            });
+            let new_str = field(&["Replacement", "ReplacementContent", "new_string"]).or_else(|| {
+                first_edit.and_then(|e| {
+                    e["Replacement"]
+                        .as_str()
+                        .or_else(|| e["replacement"].as_str())
+                        .filter(|s| !s.is_empty())
+                })
+            });
+            (
+                "edit",
+                json!({
+                    "type": "edit",
+                    "filePath": field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default(),
+                    "oldString": old_str,
+                    "newString": new_str,
+                }),
+            )
+        }
         "write_file" | "write_to_file" => (
             "write",
             json!({
@@ -644,6 +1153,50 @@ fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
                 "text": field(&["Message", "message"]).unwrap_or_default(),
             }),
         ),
+        "post_message" => {
+            let channel = field(&["channel", "Channel"])
+                .map(|c| c.trim().trim_start_matches('#'))
+                .filter(|c| !c.is_empty() && *c != "main");
+            let text = field(&["text", "message", "Message", "content"]).unwrap_or_default();
+            let body = match channel {
+                Some(ch) if !text.is_empty() => format!("#{ch}\n{text}"),
+                Some(ch) => format!("#{ch}"),
+                None => text.to_owned(),
+            };
+            (
+                "Post to swarm board",
+                json!({
+                    "type": "plain_text",
+                    "text": body,
+                }),
+            )
+        }
+        "read_board" => {
+            let text = if args["status"] == true {
+                "Read swarm status".to_owned()
+            } else if let Some(ch) = field(&["channel", "Channel"])
+                .map(|c| c.trim().trim_start_matches('#'))
+                .filter(|c| !c.is_empty() && *c != "main" && *c != "*")
+            {
+                format!("#{ch}")
+            } else {
+                String::new()
+            };
+            (
+                "Read swarm board",
+                json!({
+                    "type": "plain_text",
+                    "text": text,
+                }),
+            )
+        }
+        "swarm_wait" => (
+            "Wait for swarm board",
+            json!({
+                "type": "plain_text",
+                "text": field(&["for", "mode", "reason", "channel"]).unwrap_or_default(),
+            }),
+        ),
         "swarm" => (
             "Swarm",
             json!({
@@ -655,33 +1208,98 @@ fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
     }
 }
 
-fn antigravity_transcript_entry_state(entry: &Value) -> &'static str {
+/// Incremental state carried across `antigravity_transcript_step_with_cursor` calls
+/// so tool-result pairing (notably `swarm_wait` completion) and model tracking work
+/// cleanly across chunk boundaries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AntigravityTranscriptCursor {
+    pub pending_tools: VecDeque<String>,
+    pub saw_swarm_wait_done: bool,
+    pub last_model: Option<String>,
+}
+
+fn antigravity_advance_cursor(
+    cursor: &mut AntigravityTranscriptCursor,
+    entry: &Value,
+) -> Option<&'static str> {
     let status = entry["status"].as_str().unwrap_or_default();
     let kind = entry["type"].as_str().unwrap_or_default();
-    let has_tools = entry["tool_calls"]
-        .as_array()
-        .is_some_and(|calls| !calls.is_empty());
-    match (kind, status) {
-        ("PLANNER_RESPONSE", "DONE") if !has_tools => "completed",
-        ("PLANNER_RESPONSE", "ERROR") => "failed",
-        ("PLANNER_RESPONSE", "CANCELED" | "CANCELLED") => "canceled",
-        _ => "running",
+    match kind {
+        "CHECKPOINT" => None,
+        "USER_INPUT" => {
+            cursor.pending_tools.clear();
+            cursor.saw_swarm_wait_done = false;
+            Some("running")
+        }
+        "SYSTEM_MESSAGE" => {
+            let content = entry["content"].as_str().unwrap_or_default();
+            if content.contains("All your subagents and background tasks have been stopped") {
+                return None;
+            }
+            cursor.pending_tools.clear();
+            cursor.saw_swarm_wait_done = false;
+            Some("running")
+        }
+        "ERROR_MESSAGE" => {
+            cursor.pending_tools.clear();
+            cursor.saw_swarm_wait_done = false;
+            Some("failed")
+        }
+        "PLANNER_RESPONSE" => {
+            cursor.pending_tools.clear();
+            cursor.saw_swarm_wait_done = false;
+            if let Some(model) = entry["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                cursor.last_model = Some(model.to_owned());
+            }
+            if let Some(calls) = entry["tool_calls"].as_array() {
+                for call in calls {
+                    let raw = call["name"].as_str().unwrap_or("tool");
+                    let bare = raw.rsplit(':').next().unwrap_or(raw);
+                    cursor.pending_tools.push_back(bare.to_owned());
+                }
+            }
+            let has_tools = !cursor.pending_tools.is_empty();
+            Some(match status {
+                "DONE" if !has_tools => "completed",
+                "ERROR" => "failed",
+                "CANCELED" | "CANCELLED" => "canceled",
+                _ => "running",
+            })
+        }
+        _ => {
+            if let Some(tool_name) = cursor.pending_tools.pop_front()
+                && tool_name == "swarm_wait"
+                && status == "DONE"
+            {
+                cursor.saw_swarm_wait_done = true;
+            }
+            if cursor.saw_swarm_wait_done && cursor.pending_tools.is_empty() {
+                Some("completed")
+            } else {
+                Some("running")
+            }
+        }
     }
 }
 
-/// Incrementally parses newly appended bytes from an Antigravity `transcript.jsonl`,
-/// returning `(consumed_bytes, total_lines, next_state)`.
+/// Incrementally parses newly appended bytes from an Antigravity `transcript.jsonl`
+/// while updating `cursor`, returning `(consumed_bytes, total_lines, next_state)`.
 ///
 /// Any incomplete non-newline-terminated trailing JSON fragment is left unconsumed
 /// so the next poll retries from the start of that line once the writer flushes it.
-pub fn antigravity_transcript_step(
+pub fn antigravity_transcript_step_with_cursor(
     chunk: &[u8],
     base_lines: usize,
     woke_at_lines: usize,
+    cursor: &mut AntigravityTranscriptCursor,
 ) -> (usize, usize, Option<&'static str>) {
     let mut consumed = 0usize;
     let mut lines = base_lines;
-    let mut last: Option<Value> = None;
+    let mut last_state: Option<&'static str> = None;
     let mut offset = 0usize;
     while offset < chunk.len() {
         if let Some(rel_nl) = chunk[offset..].iter().position(|&b| b == b'\n') {
@@ -691,8 +1309,10 @@ pub fn antigravity_transcript_step(
             let trimmed = text.trim();
             if !trimmed.is_empty() {
                 lines += 1;
-                if let Ok(entry) = serde_json::from_str::<Value>(trimmed) {
-                    last = Some(entry);
+                if let Ok(entry) = serde_json::from_str::<Value>(trimmed)
+                    && let Some(state) = antigravity_advance_cursor(cursor, &entry)
+                {
+                    last_state = Some(state);
                 }
             }
             consumed = next_offset;
@@ -705,7 +1325,9 @@ pub fn antigravity_transcript_step(
                 && let Ok(entry) = serde_json::from_str::<Value>(trimmed)
             {
                 lines += 1;
-                last = Some(entry);
+                if let Some(state) = antigravity_advance_cursor(cursor, &entry) {
+                    last_state = Some(state);
+                }
                 consumed = chunk.len();
             }
             break;
@@ -714,8 +1336,18 @@ pub fn antigravity_transcript_step(
     if lines <= woke_at_lines {
         return (consumed, lines, None);
     }
-    let state = last.as_ref().map(antigravity_transcript_entry_state);
-    (consumed, lines, state)
+    (consumed, lines, last_state)
+}
+
+/// Stateless wrapper around [`antigravity_transcript_step_with_cursor`].
+#[cfg(test)]
+pub fn antigravity_transcript_step(
+    chunk: &[u8],
+    base_lines: usize,
+    woke_at_lines: usize,
+) -> (usize, usize, Option<&'static str>) {
+    let mut cursor = AntigravityTranscriptCursor::default();
+    antigravity_transcript_step_with_cursor(chunk, base_lines, woke_at_lines, &mut cursor)
 }
 
 /// Inspects an Antigravity `transcript.jsonl` to determine line count and
@@ -726,31 +1358,21 @@ pub fn antigravity_transcript_state(
     record: &str,
     woke_at_lines: usize,
 ) -> (usize, Option<&'static str>) {
-    let mut lines = 0usize;
-    let mut last: Option<Value> = None;
-    for line in record.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        lines += 1;
-        if let Ok(entry) = serde_json::from_str::<Value>(trimmed) {
-            last = Some(entry);
-        }
-    }
-    if lines <= woke_at_lines {
-        return (lines, None);
-    }
-    let state = last.as_ref().map(antigravity_transcript_entry_state);
+    let (_, lines, state) = antigravity_transcript_step(record.as_bytes(), 0, woke_at_lines);
     (lines, state)
 }
 
 /// Antigravity's compact `transcript.jsonl` record of a conversation (used for
 /// subagents and swarm workers), as Aries timeline items.
 pub fn antigravity(record: &str) -> Vec<Value> {
+    antigravity_with_truncation(record, false)
+}
+
+fn antigravity_with_truncation(record: &str, truncated: bool) -> Vec<Value> {
     let mut items = Items::default();
-    let mut pending_tools: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    let finish_pending = |list: &mut Vec<Value>, pending: &mut std::collections::VecDeque<usize>| {
+    let mut pending_tools: VecDeque<usize> = VecDeque::new();
+    let mut head_cut_off = truncated;
+    let finish_pending = |list: &mut Vec<Value>, pending: &mut VecDeque<usize>| {
         while let Some(idx) = pending.pop_front() {
             if let Some(row) = list.get_mut(idx)
                 && row["status"] == "running"
@@ -766,7 +1388,20 @@ pub fn antigravity(record: &str) -> Vec<Value> {
         };
         let at = &entry["created_at"];
         let step_index = entry["step_index"].as_u64().unwrap_or(0);
-        match entry["type"].as_str() {
+        let kind = entry["type"].as_str();
+        if kind == Some("CHECKPOINT") {
+            continue;
+        }
+        if head_cut_off
+            && !matches!(
+                kind,
+                Some("USER_INPUT" | "SYSTEM_MESSAGE" | "PLANNER_RESPONSE" | "ERROR_MESSAGE")
+            )
+        {
+            continue;
+        }
+        head_cut_off = false;
+        match kind {
             Some("USER_INPUT") => {
                 finish_pending(&mut items.list, &mut pending_tools);
                 if let Some(text) = entry["content"].as_str().and_then(extract_agy_user_input) {
@@ -784,6 +1419,21 @@ pub fn antigravity(record: &str) -> Vec<Value> {
                     .and_then(extract_agy_system_message)
                 {
                     let mut row = json!({"type":"user_message","text":text});
+                    if !at.is_null() {
+                        row["at"] = at.clone();
+                    }
+                    items.push(row);
+                }
+            }
+            Some("ERROR_MESSAGE") => {
+                finish_pending(&mut items.list, &mut pending_tools);
+                let message = entry["error"]
+                    .as_str()
+                    .or_else(|| entry["content"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(message) = message {
+                    let mut row = json!({"type":"error","message":clip_output(message)});
                     if !at.is_null() {
                         row["at"] = at.clone();
                     }
@@ -858,10 +1508,13 @@ pub fn antigravity(record: &str) -> Vec<Value> {
                 let err_field = entry["error"].as_str().filter(|s| !s.trim().is_empty());
                 let failed = status_str == "ERROR" || err_field.is_some();
                 let canceled = matches!(status_str, "CANCELED" | "CANCELLED");
+                let in_progress = matches!(status_str, "RUNNING" | "PENDING" | "IN_PROGRESS");
                 row["status"] = json!(if failed {
                     "failed"
                 } else if canceled {
                     "canceled"
+                } else if in_progress {
+                    "running"
                 } else {
                     "completed"
                 });
@@ -883,6 +1536,13 @@ pub fn antigravity(record: &str) -> Vec<Value> {
                             row["detail"]["content"] = json!(out);
                         }
                         Some("fetch") => row["detail"]["result"] = json!(out),
+                        Some("plain_text")
+                            if row["detail"]["text"]
+                                .as_str()
+                                .is_none_or(|t| t.trim().is_empty()) =>
+                        {
+                            row["detail"]["text"] = json!(out);
+                        }
                         _ => {}
                     }
                 }
@@ -893,12 +1553,112 @@ pub fn antigravity(record: &str) -> Vec<Value> {
     items.list
 }
 
+/// Parses a possibly tail-truncated slice of `transcript.jsonl`, skipping leading
+/// orphaned tool-result steps when `truncated` is true so a cut-off tail without
+/// its preceding `PLANNER_RESPONSE` never fabricates a false `running` state.
+fn antigravity_tail_state_from_slice(
+    slice: &[u8],
+    truncated: bool,
+) -> (Option<&'static str>, Option<String>, bool) {
+    let mut cursor = AntigravityTranscriptCursor::default();
+    let mut head_cut_off = truncated;
+    let mut saw_boundary = !truncated;
+    let mut last_state: Option<&'static str> = None;
+    for line in String::from_utf8_lossy(slice).lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let kind = entry["type"].as_str();
+        if kind == Some("CHECKPOINT") {
+            continue;
+        }
+        let is_boundary = matches!(
+            kind,
+            Some("USER_INPUT" | "SYSTEM_MESSAGE" | "PLANNER_RESPONSE" | "ERROR_MESSAGE")
+        );
+        if head_cut_off && !is_boundary {
+            continue;
+        }
+        if is_boundary {
+            saw_boundary = true;
+            head_cut_off = false;
+        }
+        if let Some(state) = antigravity_advance_cursor(&mut cursor, &entry) {
+            last_state = Some(state);
+        }
+    }
+    let state = if saw_boundary { last_state } else { None };
+    (state, cursor.last_model, saw_boundary)
+}
+
+/// Reads the tail of an Antigravity `transcript.jsonl` to determine its current
+/// execution state (`running` / `completed` / `failed` / `canceled`) and latest
+/// executed model without loading arbitrarily huge transcripts into memory or
+/// following symlinks.
+pub fn antigravity_transcript_tail_state(
+    settings: &Value,
+    conversation_id: &str,
+) -> (Option<&'static str>, Option<String>) {
+    let Some(rel) = antigravity_transcript_rel_path(conversation_id) else {
+        return (None, None);
+    };
+    let Some((mut file, len)) = open_antigravity_brain_file(settings, &rel) else {
+        return (None, None);
+    };
+    if len == 0 {
+        return (None, None);
+    }
+    const INITIAL_TAIL_BYTES: u64 = 256 * 1024;
+    for tail_cap in [INITIAL_TAIL_BYTES, AGY_MAX_TRANSCRIPT_READ_BYTES] {
+        let start = len.saturating_sub(tail_cap);
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return (None, None);
+        }
+        let to_read = len.saturating_sub(start).min(tail_cap);
+        let mut buf = Vec::with_capacity(to_read as usize);
+        if (&file).take(to_read).read_to_end(&mut buf).is_err() {
+            return (None, None);
+        }
+        let slice = if start > 0 {
+            let line_start = buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |i| i + 1);
+            &buf[line_start..]
+        } else {
+            &buf[..]
+        };
+        let (state, model, saw_boundary) = antigravity_tail_state_from_slice(slice, start > 0);
+        if saw_boundary || start == 0 {
+            return (state, model);
+        }
+    }
+    (None, None)
+}
+
 /// What an Antigravity subagent or swarm worker said and did, read from its
 /// live `transcript.jsonl` under `<profile>/antigravity-acp/brain/<id>/`.
 pub fn antigravity_subagent(settings: &Value, conversation_id: &str) -> Option<Vec<Value>> {
-    let path = antigravity_transcript_path(settings, conversation_id)?;
-    let record = fs::read_to_string(path).ok()?;
-    Some(antigravity(&record))
+    let rel = antigravity_transcript_rel_path(conversation_id)?;
+    let (mut file, len) = open_antigravity_brain_file(settings, &rel)?;
+    if len <= AGY_MAX_TRANSCRIPT_READ_BYTES {
+        let mut buf = Vec::with_capacity(len as usize);
+        file.take(AGY_MAX_TRANSCRIPT_READ_BYTES)
+            .read_to_end(&mut buf)
+            .ok()?;
+        let record = String::from_utf8_lossy(&buf);
+        return Some(antigravity(&record));
+    }
+    let start = len.saturating_sub(AGY_MAX_TRANSCRIPT_READ_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::with_capacity((len - start) as usize);
+    file.take(AGY_MAX_TRANSCRIPT_READ_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let line_start = buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |i| i + 1);
+    let record = String::from_utf8_lossy(&buf[line_start..]);
+    Some(antigravity_with_truncation(&record, true))
 }
 
 /// The pictures of the message Claude Code recorded under `message`
@@ -1537,6 +2297,227 @@ mod tests {
         let (_, lines_same, state_none) = antigravity_transcript_step(b"", 2, 2);
         assert_eq!(lines_same, 2);
         assert_eq!(state_none, None);
+    }
+
+    #[test]
+    fn antigravity_cursor_handles_swarm_wait_checkpoint_model_and_errors() {
+        let mut cursor = AntigravityTranscriptCursor::default();
+        let chunk1 = format!(
+            "{}\n{}\n",
+            json!({"step_index":0,"type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=root content=Review PR\n</SYSTEM_MESSAGE>"}),
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "gemini-3-flash",
+                "tool_calls": [
+                    {"name": "post_message", "args": {"text": "\"Posted review\""}},
+                    {"name": "swarm_wait", "args": {"for": "\"mentions\""}}
+                ]
+            })
+        );
+        let (_, lines1, state1) =
+            antigravity_transcript_step_with_cursor(chunk1.as_bytes(), 0, 0, &mut cursor);
+        assert_eq!(lines1, 2);
+        assert_eq!(state1, Some("running"));
+        assert_eq!(cursor.last_model.as_deref(), Some("gemini-3-flash"));
+
+        // `post_message` finishes -> still running because `swarm_wait` result has not landed yet.
+        let chunk2 = format!("{}\n", json!({"step_index":2,"type":"GENERIC","status":"DONE","content":"ok"}));
+        let (_, lines2, state2) =
+            antigravity_transcript_step_with_cursor(chunk2.as_bytes(), lines1, 0, &mut cursor);
+        assert_eq!(state2, Some("running"));
+
+        // `swarm_wait` finishes DONE -> parked/idle ("completed").
+        let chunk3 = format!("{}\n", json!({"step_index":3,"type":"GENERIC","status":"DONE","content":"parked"}));
+        let (_, lines3, state3) =
+            antigravity_transcript_step_with_cursor(chunk3.as_bytes(), lines2, 0, &mut cursor);
+        assert_eq!(state3, Some("completed"));
+
+        // Trailing CHECKPOINT must not flip completed back to running.
+        let chunk4 = format!("{}\n", json!({"step_index":4,"type":"CHECKPOINT","status":"DONE"}));
+        let (_, lines4, state4) =
+            antigravity_transcript_step_with_cursor(chunk4.as_bytes(), lines3, 0, &mut cursor);
+        assert_eq!(state4, None);
+
+        // Waking @mention SYSTEM_MESSAGE flips worker back to running.
+        let chunk5 = format!(
+            "{}\n",
+            json!({"step_index":5,"type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=system content=@reviewer please recheck\n</SYSTEM_MESSAGE>"})
+        );
+        let (_, _, state5) =
+            antigravity_transcript_step_with_cursor(chunk5.as_bytes(), lines4, 0, &mut cursor);
+        assert_eq!(state5, Some("running"));
+
+        // Full transcript renders swarm tools, multi-edits, RUNNING generic, and ERROR_MESSAGE.
+        let full = [
+            json!({
+                "step_index": 0,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [
+                    {"name": "post_message", "args": {"channel": "\"review\"", "text": "\"LGTM\""}},
+                    {"name": "read_board", "args": {}},
+                    {"name": "edit_file", "args": {"Path": "\"/w/a.rs\"", "Edits": "[{\"Target\":\"old\",\"Replacement\":\"new\"}]"}},
+                    {"name": "run_command", "args": {"CommandLine": "\"sleep 30\""}}
+                ]
+            }),
+            json!({"step_index": 1, "type": "CHECKPOINT", "status": "DONE"}),
+            json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": "posted"}),
+            json!({"step_index": 3, "type": "GENERIC", "status": "DONE", "content": "Created At: 2026-12-17T00:00:00Z\n#1 @coord: hi"}),
+            json!({"step_index": 4, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+            json!({"step_index": 5, "type": "GENERIC", "status": "RUNNING", "content": "Tool is running as a background task"}),
+            json!({"step_index": 6, "type": "ERROR_MESSAGE", "error": "Quota exhausted"}),
+        ]
+        .iter()
+        .map(|v| format!("{v}\n"))
+        .collect::<String>();
+        let items = antigravity(&full);
+        assert_eq!(items[0]["name"], "Post to swarm board");
+        assert_eq!(items[0]["detail"]["text"], "#review\nLGTM");
+        assert_eq!(items[0]["status"], "completed");
+        assert_eq!(items[1]["name"], "Read swarm board");
+        assert_eq!(items[1]["detail"]["text"], "#1 @coord: hi");
+        assert_eq!(items[2]["detail"]["type"], "edit");
+        assert_eq!(items[2]["detail"]["addedLines"], 1);
+        assert_eq!(items[2]["detail"]["removedLines"], 1);
+        let diff = items[2]["detail"]["unifiedDiff"].as_str().unwrap_or_default();
+        assert!(diff.contains("-old") && diff.contains("+new"), "{diff}");
+        assert_eq!(items[3]["status"], "running"); // backgrounded GENERIC RUNNING step stays running
+        assert_eq!(items[4]["type"], "error");
+        assert_eq!(items[4]["message"], "Quota exhausted");
+
+        // In-progress GENERIC step before any later turn boundary stays "running".
+        let live = format!(
+            "{}\n{}\n",
+            json!({"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"cargo test\""}}]}),
+            json!({"step_index":1,"type":"GENERIC","status":"RUNNING","content":"running..."})
+        );
+        let live_items = antigravity(&live);
+        assert_eq!(live_items[0]["status"], "running");
+    }
+
+    #[test]
+    fn antigravity_resolves_swarm_roster_and_detached_subagent_launch_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = json!({"env":{"GEMINI_HOME":dir.path()}});
+        let root_id = "11111111-1111-4111-8111-111111111111";
+        let sub_cid = "22222222-2222-4222-8222-222222222222";
+        let w1_cid = "33333333-3333-4333-8333-333333333333";
+        let w2_cid = "44444444-4444-4444-8444-444444444444";
+
+        let brain = dir.path().join("antigravity-acp/brain");
+        let root_sys = brain.join(root_id).join(".system_generated");
+        fs::create_dir_all(root_sys.join("subagents")).unwrap();
+        fs::create_dir_all(root_sys.join("swarm")).unwrap();
+
+        fs::write(
+            root_sys.join("subagents").join(format!("{sub_cid}.json")),
+            json!({
+                "conversationId": sub_cid,
+                "state": "SUBAGENT_STATE_ALIVE",
+                "subagentDescriptor": {"typeName": "research", "role": "Perf Auditor"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let sub_inbox = brain.join(sub_cid).join(".system_generated/messages");
+        fs::create_dir_all(&sub_inbox).unwrap();
+        fs::write(
+            sub_inbox.join("msg-1.json"),
+            json!({
+                "id": "msg-1",
+                "sender": root_id,
+                "content": "Audit perf",
+                "sourceMetadata": {
+                    "tool": {
+                        "conversationId": root_id,
+                        "toolCall": {"id": "call_sub_1", "name": "invoke_subagent"}
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        fs::write(
+            root_sys.join("swarm/members.json"),
+            json!({
+                "title": "Fix Auth Swarm",
+                "members": {
+                    "coordinator": {"conversation_id": root_id, "role": "coordinator"},
+                    "fix-1": {"conversation_id": w1_cid, "role": "worker", "model": "gemini-3-flash", "wake_mode": "working"},
+                    "fix-2": {"conversation_id": w2_cid, "role": "worker", "model": "gemini-3-pro", "wake_mode": "mentions", "killed": false}
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let roster = antigravity_swarm_roster(&settings, root_id).unwrap();
+        assert_eq!(roster.title.as_deref(), Some("Fix Auth Swarm"));
+        assert_eq!(roster.members.len(), 2);
+        assert_eq!(roster.members[0].name, "fix-1");
+        assert!(roster.members[0].working);
+        assert_eq!(roster.members[1].name, "fix-2");
+        assert!(roster.members[1].parked);
+
+        assert_eq!(
+            resolve_antigravity_subagent_conversation_id(&settings, root_id, "call_sub_1", Some("Perf Auditor"), false),
+            Some(sub_cid.to_owned())
+        );
+        assert_eq!(
+            resolve_antigravity_subagent_conversation_id(&settings, root_id, "call_sw:fix-1", Some("@fix-1"), true),
+            Some(w1_cid.to_owned())
+        );
+        assert_eq!(
+            resolve_antigravity_subagent_conversation_id(&settings, root_id, "call_sw_single", Some("@fix-2"), true),
+            Some(w2_cid.to_owned())
+        );
+        assert_eq!(
+            resolve_antigravity_subagent_conversation_id(&settings, root_id, &format!("swarm:{w1_cid}"), None, true),
+            Some(w1_cid.to_owned())
+        );
+
+        // Tail state skips orphaned leading GENERIC lines when truncated instead of reporting false "running".
+        let orphan_only = format!(
+            "{}\n{}\n",
+            json!({"step_index":10,"type":"GENERIC","status":"DONE","content":"huge output"}),
+            json!({"step_index":11,"type":"GENERIC","status":"DONE","content":"more output"})
+        );
+        let (st, _, saw_boundary) =
+            antigravity_tail_state_from_slice(orphan_only.as_bytes(), true);
+        assert!(!saw_boundary);
+        assert_eq!(st, None);
+
+        let orphan_then_done = format!(
+            "{orphan_only}{}\n",
+            json!({"step_index":12,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon","content":"Finished."})
+        );
+        let (st2, model2, saw_boundary2) =
+            antigravity_tail_state_from_slice(orphan_then_done.as_bytes(), true);
+        assert!(saw_boundary2);
+        assert_eq!(st2, Some("completed"));
+        assert_eq!(model2.as_deref(), Some("gemini-4-neon"));
+
+        // Symlinked transcript.jsonl outside brain/ must be rejected everywhere.
+        #[cfg(unix)]
+        {
+            let secret = dir.path().join("outside-secret.jsonl");
+            fs::write(
+                &secret,
+                format!("{}\n", json!({"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","content":"secret"})),
+            )
+            .unwrap();
+            let link_cid = "55555555-5555-4555-8555-555555555555";
+            let link_logs = brain.join(link_cid).join(".system_generated/logs");
+            fs::create_dir_all(&link_logs).unwrap();
+            std::os::unix::fs::symlink(&secret, link_logs.join("transcript.jsonl")).unwrap();
+            assert!(!antigravity_has_transcript(&settings, link_cid));
+            assert!(read_antigravity_transcript_chunk(&settings, link_cid, 0, u64::MAX).is_none());
+            assert_eq!(antigravity_transcript_tail_state(&settings, link_cid), (None, None));
+            assert!(antigravity_subagent(&settings, link_cid).is_none());
+        }
     }
 }
 

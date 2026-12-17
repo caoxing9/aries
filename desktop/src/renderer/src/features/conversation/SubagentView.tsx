@@ -94,7 +94,7 @@ export function SubagentView({
   const actions = useMemo(() => ({ agentId: id, readOnly: true }), [id])
 
   const providerId = parent?.provider
-  const modelDisplay = providerId ? formatModelDisplay(providerId, parent?.model, providers) : ''
+  const modelDisplay = providerId ? formatModelDisplay(providerId, sub?.model || parent?.model, providers) : ''
   const detail = sub ? nativeSubagentSubtitle(sub) : ''
   const origin = nativeOrigin(sub ?? { swarm: false })
   const statusText = STATUS[sub?.status ?? ''] ? t(STATUS[sub?.status ?? '']) : (sub?.status ?? '')

@@ -1083,30 +1083,202 @@ impl Host {
         Ok(())
     }
 
+    /// Syncs any Antigravity Swarm workers recorded in on-disk `members.json`
+    /// into `self.state.subagents` so reopened/restarted Swarm conversations
+    /// expose their workers and `conversationId`s before a new turn begins.
+    fn sync_antigravity_subagents_from_disk(&mut self, agent: &str) {
+        let Some((provider, session, is_running)) = self.state.agents.get(agent).and_then(|record| {
+            Some((
+                record["provider"].as_str()?.to_owned(),
+                record.pointer("/persistence/sessionId")?.as_str()?.to_owned(),
+                record["status"].as_str() == Some("running"),
+            ))
+        }) else {
+            return;
+        };
+        let Ok(config) = crate::config::read(&self.home) else {
+            return;
+        };
+        let settings = &config["providers"][&provider];
+        if provider::family(&provider, settings) != Some("antigravity") {
+            return;
+        }
+        let Some(roster) = crate::history::antigravity_swarm_roster(settings, &session) else {
+            return;
+        };
+        let mut changed = false;
+        let list = self.state.subagents.entry(agent.to_owned()).or_default();
+        for member in roster.members {
+            let expected_title = format!("@{}", member.name);
+            let suffix = format!(":{}", member.name);
+            let existing = list.iter_mut().find(|s| {
+                s["conversationId"].as_str() == Some(member.conversation_id.as_str())
+                    || s["title"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(&expected_title))
+                    || s["id"].as_str().is_some_and(|id| id.ends_with(&suffix))
+            });
+            let resolve_disk_state = || {
+                let (transcript_state, transcript_model) =
+                    crate::history::antigravity_transcript_tail_state(
+                        settings,
+                        &member.conversation_id,
+                    );
+                let model = member.model.clone().or(transcript_model);
+                let status = if member.killed_or_stopped {
+                    "canceled"
+                } else if let Some(state) = transcript_state {
+                    state
+                } else if member.parked {
+                    "completed"
+                } else if member.working {
+                    "running"
+                } else {
+                    "completed"
+                };
+                (status, model)
+            };
+            if let Some(entry) = existing {
+                if entry["conversationId"]
+                    .as_str()
+                    .is_none_or(|s| s.is_empty())
+                {
+                    entry["conversationId"] = json!(member.conversation_id);
+                    changed = true;
+                }
+                if entry["swarm"] != true {
+                    entry["swarm"] = json!(true);
+                    changed = true;
+                }
+                if let Some(title) = roster.title.as_deref()
+                    && entry["swarmTitle"].as_str().is_none_or(|s| s.is_empty())
+                {
+                    entry["swarmTitle"] = json!(title);
+                    changed = true;
+                }
+                if !is_running {
+                    let (status, model) = resolve_disk_state();
+                    if entry["status"].as_str() != Some(status) {
+                        entry["status"] = json!(status);
+                        changed = true;
+                    }
+                    if let Some(model) = model.as_deref()
+                        && entry["model"].as_str().is_none_or(|s| s.is_empty())
+                    {
+                        entry["model"] = json!(model);
+                        changed = true;
+                    }
+                } else {
+                    if member.killed_or_stopped && entry["status"].as_str() != Some("canceled") {
+                        entry["status"] = json!("canceled");
+                        changed = true;
+                    }
+                    if let Some(model) = member.model.as_deref()
+                        && entry["model"].as_str().is_none_or(|s| s.is_empty())
+                    {
+                        entry["model"] = json!(model);
+                        changed = true;
+                    }
+                }
+            } else if !is_running {
+                let (status, model) = resolve_disk_state();
+                let mut parts = vec!["swarm".to_owned()];
+                if let Some(m) = model.as_deref() {
+                    parts.push(m.to_owned());
+                }
+                if member.role != "worker" && !member.role.is_empty() {
+                    parts.push(member.role.clone());
+                }
+                let mut entry = json!({
+                    "id": format!("swarm:{}", member.conversation_id),
+                    "parentAgentId": agent,
+                    "title": expected_title,
+                    "subtitle": parts.join(" · "),
+                    "status": status,
+                    "conversationId": member.conversation_id,
+                    "swarm": true,
+                });
+                if let Some(model) = model.as_deref() {
+                    entry["model"] = json!(model);
+                }
+                if let Some(title) = roster.title.as_deref() {
+                    entry["swarmTitle"] = json!(title);
+                }
+                list.push(entry);
+                changed = true;
+            }
+        }
+        if changed && let Err(error) = self.persist() {
+            eprintln!("Saving synced Antigravity swarm subagents: {error}");
+        }
+    }
+
     /// What an agent that `agent` started said and did, read from its CLI's own
     /// on-disk transcript (Claude Code's `subagents/agent-*.jsonl` or
     /// Antigravity's `brain/<conversationId>/.system_generated/logs/transcript.jsonl`).
-    fn provider_subagent(&self, agent: &str, call: &str) -> Option<Vec<Value>> {
-        let record = self.state.agents.get(agent)?;
-        let provider = record["provider"].as_str()?;
+    fn provider_subagent(&mut self, agent: &str, call: &str) -> Option<Vec<Value>> {
+        let (provider, session) = {
+            let record = self.state.agents.get(agent)?;
+            (
+                record["provider"].as_str()?.to_owned(),
+                record
+                    .pointer("/persistence/sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            )
+        };
         let config = crate::config::read(&self.home).ok()?;
-        let settings = &config["providers"][provider];
-        match provider::family(provider, settings)? {
+        let settings = &config["providers"][&provider];
+        match provider::family(&provider, settings)? {
             "claude" => {
-                let session = record.pointer("/persistence/sessionId")?.as_str()?;
+                let session = session.as_deref()?;
                 crate::history::claude_subagent(settings, session, call)
                     .filter(|items| !items.is_empty())
             }
             "antigravity" => {
-                let conv_id = self
+                let existing = self
                     .state
                     .subagents
                     .get(agent)
                     .and_then(|list| list.iter().find(|s| s["id"] == call))
-                    .and_then(|s| s["conversationId"].as_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(call);
-                crate::history::antigravity_subagent(settings, conv_id)
+                    .map(|s| {
+                        (
+                            s["conversationId"]
+                                .as_str()
+                                .filter(|v| !v.is_empty())
+                                .map(str::to_owned),
+                            s["title"].as_str().map(str::to_owned),
+                            s["swarm"] == true
+                                || s["subtitle"]
+                                    .as_str()
+                                    .is_some_and(|sub| sub.to_ascii_lowercase().starts_with("swarm")),
+                        )
+                    });
+                let (known_cid, title_hint, swarm_hint) = existing.unwrap_or((None, None, false));
+                let conv_id = if let Some(cid) = known_cid {
+                    cid
+                } else if let Some(root_session) = session.as_deref()
+                    && let Some(resolved) =
+                        crate::history::resolve_antigravity_subagent_conversation_id(
+                            settings,
+                            root_session,
+                            call,
+                            title_hint.as_deref(),
+                            swarm_hint,
+                        )
+                {
+                    if let Some(entry) = self
+                        .state
+                        .subagents
+                        .get_mut(agent)
+                        .and_then(|list| list.iter_mut().find(|s| s["id"] == call))
+                    {
+                        entry["conversationId"] = json!(resolved);
+                        let _ = self.persist();
+                    }
+                    resolved
+                } else {
+                    call.to_owned()
+                };
+                crate::history::antigravity_subagent(settings, &conv_id)
                     .filter(|items| !items.is_empty())
             }
             _ => None,
@@ -3909,6 +4081,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         }
         "agent.provider_subagents.list.request" => {
             let parent = text(request, "parentAgentId")?;
+            host.sync_antigravity_subagents_from_disk(parent);
             json!({"parentAgentId":parent,
                 "subagents":host.state.subagents.get(parent).cloned().unwrap_or_default()})
         }
