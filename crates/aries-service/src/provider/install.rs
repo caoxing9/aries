@@ -55,6 +55,13 @@ fn unix_script(family: &str) -> Result<String, String> {
                 "set -e; '{npm}' install -g --prefix \"$HOME/.local\" @google/gemini-cli@latest"
             )
         }
+        // DeepSeek Harness too: its `acp` profile is in 0.3.0-rc.3 and later.
+        "dsh" => {
+            let npm = super::on_host("npm")
+                .ok_or("DeepSeek Harness installs with npm: install Node.js 24 or later first")?;
+            let npm = npm.display().to_string().replace('\'', "'\\''");
+            format!("set -e; '{npm}' install -g --prefix \"$HOME/.local\" @deepseek-ai/dsh@latest")
+        }
         _ => return Err("Aries does not install this agent".to_owned()),
     })
 }
@@ -77,6 +84,15 @@ fn windows_script(family: &str) -> Result<String, String> {
             let npm = npm.display().to_string().replace('\'', "''");
             format!(
                 "& '{npm}' install -g @google/gemini-cli@latest; \
+                 if ($LASTEXITCODE -ne 0) {{ throw \"npm stopped ($LASTEXITCODE)\" }}"
+            )
+        }
+        "dsh" => {
+            let npm = super::on_host("npm")
+                .ok_or("DeepSeek Harness installs with npm: install Node.js 24 or later first")?;
+            let npm = npm.display().to_string().replace('\'', "''");
+            format!(
+                "& '{npm}' install -g @deepseek-ai/dsh@latest; \
                  if ($LASTEXITCODE -ne 0) {{ throw \"npm stopped ($LASTEXITCODE)\" }}"
             )
         }

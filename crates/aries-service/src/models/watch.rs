@@ -68,6 +68,7 @@ impl Source {
                     .display()
             ),
             "grok" => provider::grok::profile(settings),
+            "dsh" => provider::dsh::profile(settings),
             _ => String::new(),
         };
         Self { program, profile }
@@ -251,6 +252,13 @@ async fn discover(family: &str, settings: Value) -> Result<(), String> {
                 .map(drop)
                 .map_err(|error| error.to_string())
         }
+        "dsh" => {
+            let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
+            provider::dsh::refresh(&settings, &cwd)
+                .await
+                .map(drop)
+                .map_err(|error| error.to_string())
+        }
         _ => Err(format!("Cannot discover models for {family}")),
     }
 }
@@ -351,7 +359,7 @@ fn schedule(shared: &Shared, host: &mut Host, name: &str, family: &'static str, 
 pub(crate) fn signed_in(shared: &Shared, host: &mut Host, name: &str, settings: &Value) {
     host.models.invalidate(&host.home, name);
     host.cli_changed(name);
-    if let Some(family @ ("antigravity" | "grok")) = provider::family(name, settings)
+    if let Some(family @ ("antigravity" | "grok" | "dsh")) = provider::family(name, settings)
         && let Some(source) = Source::resolve(family, settings)
         && !host.models.signing_out.contains(name)
     {
@@ -405,7 +413,7 @@ fn check_inner(shared: &Shared, host: &mut Host, config: &Value, use_bin_cache: 
         };
         removed.remove(name);
         changed |= observe(host, name, source);
-        if matches!(family, "antigravity" | "grok") && host.models.needs_probe(name) {
+        if matches!(family, "antigravity" | "grok" | "dsh") && host.models.needs_probe(name) {
             schedule(shared, host, name, family, settings);
         }
     }

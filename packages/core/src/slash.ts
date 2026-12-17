@@ -81,7 +81,13 @@ function commandOf(text: string): string | null {
 function isClaude(provider?: string): boolean {
   if (!provider) return true
   const p = provider.toLowerCase()
-  return !p.startsWith('antigravity') && !p.startsWith('codex') && !p.startsWith('gemini') && !p.startsWith('grok')
+  return (
+    !p.startsWith('antigravity') &&
+    !p.startsWith('codex') &&
+    !p.startsWith('gemini') &&
+    !p.startsWith('grok') &&
+    !p.startsWith('dsh')
+  )
 }
 
 /** Whether `provider` is an Antigravity provider. */

@@ -3203,7 +3203,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 .filter(|s| !s.is_empty());
             if let Some(name) = single {
                 let (settings, family) = provider_of(name)?;
-                if let Some(family @ ("antigravity" | "grok")) = family {
+                if let Some(family @ ("antigravity" | "grok" | "dsh")) = family {
                     crate::models::watch::refresh(shared, name, family, settings).await?;
                 }
             } else {
@@ -3212,7 +3212,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 let mut tasks = Vec::new();
                 for name in provider::names(&config) {
                     let settings = &config["providers"][name];
-                    let Some(family @ ("antigravity" | "grok")) = provider::family(name, settings) else {
+                    let Some(family @ ("antigravity" | "grok" | "dsh")) = provider::family(name, settings) else {
                         continue;
                     };
                     if settings["enabled"] == false || provider::executable(family, settings).is_none()
@@ -5061,6 +5061,7 @@ fn probe_target_for(family: &str, settings: &Value) -> ProbeTarget {
         "codex" => &["OPENAI_BASE_URL"],
         "gemini" => &["GEMINI_API_BASE_URL"],
         "grok" => &["XAI_BASE_URL"],
+        "dsh" => &["DEEPSEEK_BASE_URL"],
         _ => &[],
     };
     if let Some(url) = env_setting(settings, custom_keys)
@@ -5073,6 +5074,7 @@ fn probe_target_for(family: &str, settings: &Value) -> ProbeTarget {
         "codex" => "api.openai.com:443",
         "gemini" => "generativelanguage.googleapis.com:443",
         "grok" => "api.x.ai:443",
+        "dsh" => "api.deepseek.com:443",
         "antigravity" => "accounts.google.com:443",
         _ => "accounts.google.com:443",
     };

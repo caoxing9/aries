@@ -133,6 +133,8 @@ The macOS bundle includes `aries-service` and starts it on demand. For a source 
 
 To use Grok Build, install the [Grok Build 2.x CLI](https://docs.grok.com/build/overview) and run `grok login` on the host. Aries launches `grok acp`. If your host still has 1.x, follow the [upgrade guide](https://docs.grok.com/build/whats-new).
 
+To use DeepSeek Harness (preview), install it with `npm install -g @deepseek-ai/dsh` (0.3.0-rc.3 or later, Node.js 24), then add your DeepSeek API key in `dsh web` (Settings → Models) or set `DEEPSEEK_API_KEY` for the agent. Aries launches `dsh --profile acp`. It runs in its own file sandbox and asks only when it wants to step outside it.
+
 Gemini CLI (`gemini`) and Antigravity CLI (`agy`, 1.5.1 or later, below 2) both run over the Agent Client Protocol. If either is missing, *Settings → Coding agents* installs it (Gemini CLI from npm, so it needs Node.js 20 or later). Antigravity signs in from the same page: Aries opens the Google sign-in in your browser and you paste the code it shows back into Aries.
 
 ### Where are my conversations?
