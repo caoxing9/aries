@@ -27,6 +27,8 @@ extension Shown {
   var failures: Int { failed ?? rows.filter { $0.stage == "failed" }.count }
   /// How many ended well.
   var finished: Int { max(0, done - failures) }
+  /// How many wait for the usage limit to lift.
+  var limits: Int { limited ?? 0 }
 }
 
 /// A stage's colour and symbol.
@@ -35,6 +37,7 @@ private func stageColor(_ stage: String) -> Color {
   case "question", "permission": return .orange
   case "running": return Color(red: 0.42, green: 0.66, blue: 1.0)
   case "failed": return .red
+  case "limited": return .gray
   default: return .green
   }
 }
@@ -44,6 +47,7 @@ private func stageSymbol(_ stage: String) -> String {
   case "question": return "questionmark.bubble.fill"
   case "permission": return "hand.raised.fill"
   case "failed": return "exclamationmark.triangle.fill"
+  case "limited": return "clock.fill"
   default: return "checkmark.circle.fill"
   }
 }
@@ -191,11 +195,13 @@ private func chatURL(_ row: Row?, host: String) -> URL? {
 private func moment(_ at: Double) -> Date { Date(timeIntervalSince1970: at) }
 
 /// The time beside a row: how long it has run (or waited), counting; how
-/// long ago it ended.
+/// long ago it ended; when it goes on, for one waiting out the usage limit.
 struct When: View {
   let row: Row
   var body: some View {
-    if row.stage == "done" || row.stage == "failed" {
+    if row.stage == "limited", let until = row.until {
+      Text(moment(until), style: .time)
+    } else if row.stage == "done" || row.stage == "failed" || row.stage == "limited" {
       Text(moment(row.at), style: .relative)
     } else {
       Text(timerInterval: moment(row.at)...Date.distantFuture, countsDown: false)
@@ -259,6 +265,7 @@ struct Counts: View {
       if shown.waiting > 0 { Count(value: shown.waiting, stage: "permission") }
       if shown.running > 0 { Count(value: shown.running, stage: "running") }
       if shown.failures > 0 { Count(value: shown.failures, stage: "failed") }
+      if shown.limits > 0 { Count(value: shown.limits, stage: "limited") }
       if shown.finished > 0 { Count(value: shown.finished, stage: "done") }
     }
   }
@@ -446,6 +453,10 @@ struct AriesLiveActivity: Widget {
             .monospacedDigit().frame(maxWidth: 46).foregroundStyle(stageColor("running"))
         } else if shown.failures > 0 {
           Text("\(shown.failures)").monospacedDigit().foregroundStyle(stageColor("failed"))
+        } else if let top, top.stage == "limited", let until = top.until {
+          // "16:05", "4:05 PM": one line, smaller if it must.
+          Text(moment(until), style: .time).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            .foregroundStyle(stageColor("limited"))
         } else {
           Text("\(shown.finished)").monospacedDigit().foregroundStyle(stageColor("done"))
         }

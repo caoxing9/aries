@@ -670,6 +670,8 @@ pub enum Stage {
     Permission,
     Running,
     Failed,
+    /// Stopped by the plan's usage limit: it goes on by itself once that lifts.
+    Limited,
     Done,
 }
 
@@ -680,6 +682,7 @@ impl Stage {
             Stage::Permission => "permission",
             Stage::Running => "running",
             Stage::Failed => "failed",
+            Stage::Limited => "limited",
             Stage::Done => "done",
         }
     }
@@ -694,6 +697,8 @@ impl Stage {
             (Stage::Running, false) => "Running",
             (Stage::Failed, true) => "执行失败",
             (Stage::Failed, false) => "Failed",
+            (Stage::Limited, true) => "用量限制",
+            (Stage::Limited, false) => "Usage limit",
             (Stage::Done, true) => "已完成",
             (Stage::Done, false) => "Done",
         }
@@ -719,6 +724,8 @@ pub struct Row {
     pub permission: Option<String>,
     /// When it last changed (Unix seconds).
     pub at: i64,
+    /// `Limited`: when it goes on (Unix seconds).
+    pub until: Option<i64>,
 }
 
 /// What the Live Activity shows: the conversations that are running, wait
@@ -736,9 +743,11 @@ impl Summary {
         Self { rows }
     }
 
-    /// Something is running or waits: a Live Activity has reason to show.
+    /// Something is running or waits for its owner: a Live Activity has
+    /// reason to show (not for one waiting out the usage limit alone, which
+    /// may be hours away).
     pub fn active(&self) -> bool {
-        self.rows.iter().any(|r| r.stage != Stage::Done && r.stage != Stage::Failed)
+        self.rows.iter().any(|r| !matches!(r.stage, Stage::Done | Stage::Failed | Stage::Limited))
     }
 
     fn count(&self, f: impl Fn(Stage) -> bool) -> usize {
@@ -781,7 +790,11 @@ pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
             let detail = if wants.hide || !r.stage.waiting() { String::new() } else { clip(&r.detail, 120) };
             // An approval's id: the Live Activity answers it (allow, deny).
             let permission = if r.stage == Stage::Permission { r.permission.clone().unwrap_or_default() } else { String::new() };
-            json!({ "id": r.agent, "stage": r.stage.key(), "label": r.stage.words(zh), "title": title, "mark": mark(&r.provider), "detail": detail, "permission": permission, "at": r.at })
+            let mut row = json!({ "id": r.agent, "stage": r.stage.key(), "label": r.stage.words(zh), "title": title, "mark": mark(&r.provider), "detail": detail, "permission": permission, "at": r.at });
+            if let Some(until) = r.until {
+                row["until"] = json!(until);
+            }
+            row
         })
         .collect();
     json!({
@@ -789,6 +802,7 @@ pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
         "running": summary.count(|s| s == Stage::Running),
         "done": summary.count(|s| s == Stage::Done || s == Stage::Failed),
         "failed": summary.count(|s| s == Stage::Failed),
+        "limited": summary.count(|s| s == Stage::Limited),
         "rows": rows,
         "icon": wants.icon,
     })

@@ -9,7 +9,8 @@ public struct AriesActivityAttributes: ActivityAttributes {
   /// A conversation on it.
   public struct Row: Codable, Hashable {
     public var id: String
-    /// `question`, `permission`, `running`, `failed` or `done`.
+    /// `question`, `permission`, `running`, `failed`, `limited` (stopped by
+    /// the usage limit, it goes on by itself) or `done`.
     public var stage: String
     /// The stage in the phone's language, as the computer says it.
     public var label: String
@@ -23,6 +24,9 @@ public struct AriesActivityAttributes: ActivityAttributes {
     public var permission: String?
     /// When its turn began (running, waiting) or ended (Unix seconds).
     public var at: Double
+    /// `limited`: when it goes on (Unix seconds; absent from an older
+    /// computer's).
+    public var until: Double?
   }
 
   public struct ContentState: Codable, Hashable {
@@ -32,6 +36,9 @@ public struct AriesActivityAttributes: ActivityAttributes {
     public var done: Int
     /// How many of them failed (absent from an older computer's).
     public var failed: Int?
+    /// How many wait for the usage limit to lift, not among those that
+    /// ended (absent from an older computer's).
+    public var limited: Int?
     public var rows: [Row]
     /// The phone's Home Screen icon (`@aries/core/appIcons`' id), whose
     /// colours its mark is drawn in; absent from an older computer's.

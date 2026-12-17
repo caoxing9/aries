@@ -110,7 +110,7 @@ fn a_long_body_is_cut() {
 }
 
 fn row(agent: &str, stage: Stage, at: i64) -> Row {
-    Row { agent: agent.into(), stage, title: format!("对话 {agent}"), provider: "claude".into(), detail: "npm test".into(), permission: None, at }
+    Row { agent: agent.into(), stage, title: format!("对话 {agent}"), provider: "claude".into(), detail: "npm test".into(), permission: None, at, until: None }
 }
 
 #[test]
@@ -141,6 +141,22 @@ fn the_live_activity_says_how_many_of_those_that_ended_failed() {
     // Both ended: an app from before `failed` counts them as it did.
     assert_eq!((state["done"].as_u64(), state["failed"].as_u64()), (Some(2), Some(1)));
     assert_eq!(state["rows"].as_array().unwrap().iter().map(|r| r["stage"].as_str().unwrap()).collect::<Vec<_>>(), ["running", "failed", "done"]);
+}
+
+#[test]
+fn the_live_activity_shows_what_waits_for_the_usage_limit_apart_from_what_failed() {
+    let limited = Row { until: Some(1_796_290_815), ..row("wait", Stage::Limited, 4) };
+    let s = Summary::new(vec![row("ok", Stage::Done, 3), limited, row("boom", Stage::Failed, 2)]);
+    let state = activity_state(&s, &wants("en"));
+    // Not among those that ended: an app from before it shows it but as a row.
+    assert_eq!((state["limited"].as_u64(), state["failed"].as_u64(), state["done"].as_u64()), (Some(1), Some(1), Some(2)));
+    let rows = state["rows"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| r["stage"].as_str().unwrap()).collect::<Vec<_>>(), ["failed", "limited", "done"]);
+    assert_eq!((&rows[1]["label"], &rows[1]["until"]), (&json!("Usage limit"), &json!(1_796_290_815)));
+    assert!(rows[0].get("until").is_none());
+    assert_eq!(activity_state(&s, &wants("zh"))["rows"][1]["label"], "用量限制");
+    // Hours may pass before it goes on: alone, no reason for a Live Activity.
+    assert!(!s.active());
 }
 
 #[test]
