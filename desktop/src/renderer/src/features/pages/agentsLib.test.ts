@@ -17,6 +17,7 @@ import {
   familyOf,
   forbiddenModel,
   homeFromConfigDir,
+  PRESETS,
   keyInstancePatch,
   keyInstanceProblem,
   loginCommand,
@@ -136,6 +137,23 @@ describe('agents', () => {
       CLAUDE_CONFIG_DIR: '/h/.claude-glm',
     })
     expect(patch.providers.glm.disallowedTools).toEqual(['WebSearch'])
+  })
+
+  it('adds DeepSeek as Claude Code on its endpoint, web search left on', () => {
+    const p = PRESETS.find((x) => x.id === 'deepseek')!
+    const k = { ...p, key: ' sk-d ', claudeDir: '/h/.claude-deepseek' }
+    expect(keyInstanceProblem(k)).toBeNull()
+    const patch = keyInstancePatch('deepseek', k) as { providers: { deepseek: Record<string, any> } }
+    const added = patch.providers.deepseek
+    expect(added.extends).toBe('claude')
+    expect(added.env).toMatchObject({
+      ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
+      ANTHROPIC_AUTH_TOKEN: 'sk-d',
+      CLAUDE_CONFIG_DIR: '/h/.claude-deepseek',
+      CLAUDE_CODE_SUBAGENT_MODEL: 'deepseek-flash',
+    })
+    expect(added.models[0]).toEqual({ id: 'deepseek-flash[1m]', label: 'DeepSeek Flash', isDefault: true })
+    expect(added.disallowedTools).toBeUndefined()
   })
 
   it('tells gateways, native Claude and what Aries added', () => {
