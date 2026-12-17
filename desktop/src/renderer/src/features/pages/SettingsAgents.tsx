@@ -97,6 +97,7 @@ import {
   throughGateway,
   toggleModel,
   versionOf,
+  fullVersionOf,
 } from './agentsLib'
 import { SCard, Select, SResetButton, SRow, Seg } from './settingsKit'
 import { localModels, useLocal } from '../composer/controls'
@@ -275,7 +276,8 @@ function AgentRow({
   useEffect(() => {
     if (d?.path) void loadAgentUpdate(d.path)
   }, [d?.path])
-  const latest = update?.latest && installed && newer(installed, update.latest) ? update.latest : null
+  const weighed = d?.version ? fullVersionOf(d.version) : null
+  const latest = update?.latest && weighed && newer(weighed, update.latest) ? update.latest : null
   const accent = accentOf(config, p.id)
   const manualOnly = !allowAutoRouteOf(config, p.id)
   const models = offeredModels(p, localModels(p.id, local)).length
@@ -314,8 +316,13 @@ function AgentRow({
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-[14px] font-medium">{p.label}</span>
-              {installed && <span className="font-mono text-[12px] text-muted-foreground">{installed}</span>}
-              {update?.updating && <Spinner className="size-3.5" />}
+              {installed && <span className="font-mono text-[12px] text-muted-foreground">{weighed ?? installed}</span>}
+              {update?.updating && (
+                <span className="flex items-center gap-1 text-[12px] text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  {t('Updating…')}
+                </span>
+              )}
               {latest && d?.path && !update?.updating && (
                 <span
                   role="button"
@@ -469,16 +476,6 @@ function Details({
           </WarningLine>
         ) : null
       })()}
-      {update?.updating && <Muted>{t('Updating…')}</Muted>}
-      {update?.error && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-destructive">{tf('Update failed: {}', update.error)}</span>
-          {update.command && <Muted className="font-mono">{tf('Run it yourself: {}', update.command)}</Muted>}
-        </div>
-      )}
-      {!update?.updating && !update?.error && latest && (
-        <span className="text-[12px] text-primary">{tf('Version {} is out', latest)}</span>
-      )}
       {family === 'dsh' && (
         <Field label={t('API key')}>
           <DshKeyForm id={p.id} config={config} signedIn={p.signedIn === true} />
@@ -555,6 +552,12 @@ function Details({
       {install?.error && (
         <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
       )}
+      {update?.error && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] text-destructive">{tf('Update failed: {}', update.error)}</span>
+          {update.command && <Muted className="font-mono">{tf('Run it yourself: {}', update.command)}</Muted>}
+        </div>
+      )}
       {(installableHere ||
         (d?.path && (latest || (update?.install && update.command === 'agy update'))) ||
         removable) && (
@@ -588,9 +591,7 @@ function Details({
               {update?.updating ? t('Updating…') : t('Update CLI')}
             </Button>
           )}
-          {update?.error && !update.updating && (
-            <span className="text-[12px] text-destructive">{t('Update failed: see above')}</span>
-          )}
+
           {removable && (
             <Button size="sm" variant="ghost" onClick={() => setRemoving(true)}>
               <Trash2 />

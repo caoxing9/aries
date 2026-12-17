@@ -333,6 +333,7 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
   }
   put(r.ok ? { updating: false, latest: null } : { updating: false, error: r.error })
   if (r.ok) {
+    notify(now.latest ? tf('Updated to {}', now.latest) : t('Updated to the newest version'))
     const shared = Object.entries(usePages.getState().diagnostics)
       .filter(([, d]) => d !== 'loading' && d.path === path)
       .map(([id]) => id)
