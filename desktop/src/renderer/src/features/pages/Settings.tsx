@@ -1075,6 +1075,21 @@ function General() {
               ]}
             />
           </SRow>
+          <SRow
+            id="open-pages"
+            title={t('Open HTML / page files')}
+            hint={t('Where a page file a reply names opens. ⌘-click always uses your default browser')}
+          >
+            <Seg
+              label={t('Open HTML / page files')}
+              value={s.htmlOpen}
+              onChange={(htmlOpen) => updateSettings({ htmlOpen })}
+              options={[
+                { id: 'aries', label: t('In Aries (right panel)') },
+                { id: 'system', label: t('Default browser') },
+              ]}
+            />
+          </SRow>
         </SCard>
       </SSection>
       {window.aries?.platform === 'darwin' && (

@@ -331,6 +331,29 @@ function artifactOfPath(path: string): Artifact {
 
 const isFolder = (path: string): boolean => !!get().stats[fileOf(path)]?.dir || fileOf(path).endsWith('/')
 
+/** Whether `path` is a web page file (HTML). */
+export const isPagePath = (path: string): boolean => ['html', 'htm'].includes(extOf(nameOf(fileOf(path))))
+
+/**
+ * A file pressed in the conversation (a card, a list): a page goes where the
+ * "Open HTML / page files" setting says (the right panel by default); any
+ * other file shows large over the window.
+ */
+export function pressFile(path: string): void {
+  if (isPagePath(path)) showPathBeside(path)
+  else previewPath(path)
+}
+
+/**
+ * A file the agent read or wrote, pressed: a page (an absolute path) opens as
+ * the setting says and `true` is returned; any other is left to the caller (the editor).
+ */
+export function openPageFromConversation(path: string): boolean {
+  if (!isPagePath(path) || !(path.startsWith('/') || path.startsWith('~/'))) return false
+  showPathBeside(path)
+  return true
+}
+
 /**
  * Shows `path` (a file a reply names) here, large, over the window (as the
  * artifacts are): a picture, a page, a PDF, a video, Markdown and text.
@@ -352,6 +375,10 @@ export function previewPath(path: string): void {
  * no room for the right panel, the file shows large over the window.
  */
 export function showPathBeside(path: string): void {
+  if (isPagePath(path) && useSettings.getState().htmlOpen === 'system') {
+    openPath(path)
+    return
+  }
   if (isFolder(path) || !shownHere(artifactOfPath(path))) {
     openPath(path)
     return
