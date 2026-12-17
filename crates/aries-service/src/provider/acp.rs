@@ -1091,9 +1091,10 @@ impl Acp {
             Err((-32000, _)) if self.start.family == "grok" => {
                 Err(io::Error::other(grok::SIGN_IN))
             }
-            Err((_, message)) => Err(io::Error::other(
+            Err((_, message)) if self.start.family == "dsh" => Err(io::Error::other(
                 dsh::explained(&message).map_or(message, str::to_owned),
             )),
+            Err((_, message)) => Err(io::Error::other(message)),
         }
     }
 
@@ -1478,7 +1479,10 @@ impl Acp {
                     (Some(error), _) if self.start.family == "grok" && code == -32000 => {
                         Outcome::failed_with(FailureKind::Auth, error)
                     }
-                    (Some(error), _) => Outcome::failed(dsh::explained(error).unwrap_or(error)),
+                    (Some(error), _) if self.start.family == "dsh" => {
+                        Outcome::failed(dsh::explained(error).unwrap_or(error))
+                    }
+                    (Some(error), _) => Outcome::failed(error),
                     (None, Some("cancelled")) => Outcome::Canceled,
                     (None, Some("refusal")) => Outcome::failed_with(
                         FailureKind::RateLimited,
