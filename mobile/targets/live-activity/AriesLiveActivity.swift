@@ -13,6 +13,9 @@ import WidgetKit
 struct AriesWidgets: WidgetBundle {
   var body: some Widget {
     AriesLiveActivity()
+    // The Home Screen's (`UsageWidgets.swift`).
+    AriesLimitsWidget()
+    AriesUsageWidget()
   }
 }
 
