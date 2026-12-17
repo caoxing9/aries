@@ -410,6 +410,31 @@ export function keyInstancePatch(id: string, k: KeyInstance): Json {
   return { providers: { [id]: provider } }
 }
 
+// DeepSeek Harness: its endpoint and key, as the variables its CLI reads.
+
+export const DSH_BASE_URL = 'https://api.deepseek.com'
+
+/** The endpoint set for it (empty: DeepSeek's own) and whether a key is. */
+export function dshEndpointOf(config: Json | null, id: string): { baseUrl: string; hasKey: boolean } {
+  const env = o(entryOf(config, id)?.env)
+  return { baseUrl: s(env.DEEPSEEK_BASE_URL)?.trim() ?? '', hasKey: !!s(env.DEEPSEEK_API_KEY)?.trim() }
+}
+
+export function dshEndpointProblem(baseUrl: string, key: string, hasKey: boolean): string | null {
+  const url = baseUrl.trim()
+  if (url && !(url.startsWith('https://') || url.startsWith('http://')))
+    return 'The endpoint is a URL starting with https://'
+  if (!key.trim() && !hasKey) return 'Paste the API key'
+  return null
+}
+
+/** Sets the endpoint (none: DeepSeek's own) and, when one is typed, the key. */
+export function dshEndpointPatch(id: string, baseUrl: string, key: string): Json {
+  const env: Json = { DEEPSEEK_BASE_URL: baseUrl.trim().replace(/\/+$/, '') || null }
+  if (key.trim()) env.DEEPSEEK_API_KEY = key.trim()
+  return { providers: { [id]: { env } } }
+}
+
 /** The host's home, from Claude Code's config folder (`/Users/me/.claude`). */
 export function homeFromConfigDir(dir: string): string | null {
   const d = dir.replace(/\/+$/, '')

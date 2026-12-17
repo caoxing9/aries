@@ -18,6 +18,9 @@ import {
   forbiddenModel,
   homeFromConfigDir,
   PRESETS,
+  dshEndpointOf,
+  dshEndpointPatch,
+  dshEndpointProblem,
   keyInstancePatch,
   keyInstanceProblem,
   loginCommand,
@@ -154,6 +157,20 @@ describe('agents', () => {
     })
     expect(added.models[0]).toEqual({ id: 'deepseek-flash[1m]', label: 'DeepSeek Flash', isDefault: true })
     expect(added.disallowedTools).toBeUndefined()
+  })
+
+  it("sets DeepSeek Harness's endpoint and key", () => {
+    expect(dshEndpointOf(null, 'dsh')).toEqual({ baseUrl: '', hasKey: false })
+    expect(dshEndpointProblem('', '', false)).toBe('Paste the API key')
+    expect(dshEndpointProblem('api.deepseek.com', 'sk', false)).toBe('The endpoint is a URL starting with https://')
+    expect(dshEndpointProblem('', '', true)).toBeNull()
+    expect(dshEndpointPatch('dsh', ' https://gw.example/v1/ ', ' sk-1 ')).toEqual({
+      providers: { dsh: { env: { DEEPSEEK_BASE_URL: 'https://gw.example/v1', DEEPSEEK_API_KEY: 'sk-1' } } },
+    })
+    // No endpoint is DeepSeek's own; no key typed keeps the one saved.
+    expect(dshEndpointPatch('dsh', '', '')).toEqual({ providers: { dsh: { env: { DEEPSEEK_BASE_URL: null } } } })
+    const config = { providers: { dsh: { env: { DEEPSEEK_API_KEY: 'sk', DEEPSEEK_BASE_URL: 'https://gw.example' } } } }
+    expect(dshEndpointOf(config, 'dsh')).toEqual({ baseUrl: 'https://gw.example', hasKey: true })
   })
 
   it('tells gateways, native Claude and what Aries added', () => {

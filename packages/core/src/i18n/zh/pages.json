@@ -521,5 +521,9 @@
   "No artifact matches": "没有匹配的产物",
   "Could not read what the agents made": "读不到智能体做出的产物",
   "Go to the conversation": "前往对话",
-  "Pages & media": "页面与媒体"
+  "Pages & media": "页面与媒体",
+  "Base URL": "Base URL",
+  "Saved. Type a new key to replace it": "已保存，输入新密钥可替换",
+  "Leave the base URL empty for DeepSeek’s own API": "Base URL 留空即使用 DeepSeek 官方接口",
+  "Base URL and API key, kept in the service’s config file on that computer": "Base URL 和 API 密钥，保存在那台电脑的服务配置文件里"
 }
