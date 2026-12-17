@@ -1314,6 +1314,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
         models: p ? p.models : parseModels(models),
         extraEnv: p?.extraEnv ?? [],
         claudeDir: b === 'claude' ? absoluteDir(`~/.claude-${id}`, home) : null,
+        webSearch: p?.webSearch,
       },
     ]
   }, [kind, name, base, url, key, models, ids.join(','), home])

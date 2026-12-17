@@ -312,9 +312,32 @@ export interface Preset {
   baseUrl: string
   models: [string, string][]
   extraEnv: [string, string][]
+  /** The endpoint serves Claude Code's own web search. */
+  webSearch?: boolean
 }
 
 export const PRESETS: Preset[] = [
+  // As DeepSeek documents Claude Code on its endpoint: the 1M window, Flash
+  // for the small and the subagents' model, its web search served natively.
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    base: 'claude',
+    baseUrl: 'https://api.deepseek.com/anthropic',
+    models: [
+      ['deepseek-flash[1m]', 'DeepSeek Flash'],
+      ['deepseek-v4-pro[1m]', 'DeepSeek V4 Pro'],
+    ],
+    extraEnv: [
+      ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'deepseek-v4-pro[1m]'],
+      ['ANTHROPIC_DEFAULT_SONNET_MODEL', 'deepseek-flash[1m]'],
+      ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'deepseek-flash'],
+      ['CLAUDE_CODE_SUBAGENT_MODEL', 'deepseek-flash'],
+      ['CLAUDE_CODE_EFFORT_LEVEL', 'max'],
+      ['CLAUDE_CODE_AUTO_COMPACT_WINDOW', '786432'],
+    ],
+    webSearch: true,
+  },
   {
     id: 'zai',
     label: 'Z.AI (GLM)',
@@ -349,6 +372,8 @@ export interface KeyInstance {
   models: [string, string][]
   extraEnv: [string, string][]
   claudeDir: string | null
+  /** The endpoint serves Claude Code's own web search: it is left on. */
+  webSearch?: boolean
 }
 
 /** Model ids typed as a list: commas, spaces or lines between them. */
@@ -381,7 +406,7 @@ export function keyInstancePatch(id: string, k: KeyInstance): Json {
   for (const [name, value] of k.extraEnv) env[name] = value
   const models = k.models.map(([mid, label], i) => (i === 0 ? { id: mid, label, isDefault: true } : { id: mid, label }))
   const provider: Json = { extends: k.base, label: k.label.trim(), description: ARIES_MARK, env, models }
-  if (k.base === 'claude') provider.disallowedTools = ['WebSearch']
+  if (k.base === 'claude' && !k.webSearch) provider.disallowedTools = ['WebSearch']
   return { providers: { [id]: provider } }
 }
 
