@@ -149,15 +149,18 @@ pub(crate) async fn handle_async(
                     .to_owned();
                 let new_id = id();
                 let created = now();
-                let title = request["title"]
+                let given_title = request["title"]
                     .as_str()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        let base = source["title"].as_str().unwrap_or("Handoff");
-                        truncate_chars(base, 72)
-                    });
+                    .map(str::to_owned);
+                // A name the user chose (here, or for the conversation this
+                // one continues) is not the new provider's to replace.
+                let title_custom = given_title.is_some() || source["titleCustom"] == true;
+                let title = given_title.unwrap_or_else(|| {
+                    let base = source["title"].as_str().unwrap_or("Handoff");
+                    truncate_chars(base, 72)
+                });
                 let features = host::provider_features(
                     &host.home,
                     &target_provider,
@@ -189,6 +192,9 @@ pub(crate) async fn handle_async(
                         "notifyParent": false,
                     }
                 });
+                if title_custom {
+                    agent["titleCustom"] = json!(true);
+                }
                 if !features.is_empty() {
                     agent["features"] = Value::Array(features);
                 }
