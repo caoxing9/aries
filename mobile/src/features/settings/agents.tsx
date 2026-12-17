@@ -6,6 +6,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import { create } from 'zustand'
+import { elapsed, type Installs, installsListed, installTold } from '@aries/core/installs'
 import { type Provider, providerAvailable } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { session, useActive, useApp } from '@/lib/app'
@@ -105,6 +107,7 @@ export function AgentsCard() {
   const providers = useApp((s) => s.providers)
   const ids = useMemo(() => providers.map((p) => p.id), [providers])
   const diagnostics = useDiagnostics(ids)
+  useInstallNews()
   const [open, setOpen] = useState<string | null>(null)
   return (
     <View className="mx-4 mb-6 overflow-hidden rounded-xl bg-card">
@@ -146,6 +149,8 @@ function AgentRow({
   onToggle: () => void
 }) {
   const standing = standingOf(p, d)
+  // Its CLI is being installed: not there yet, and nothing wrong.
+  const installing = useInstalls((s) => standing === 'missing' && !!installOf(p.id)(s)?.running)
   const summary: string[] = []
   if (standing === 'missing')
     summary.push(p.error ?? d?.error ?? t("Not installed, or not found on the service's PATH"))
@@ -175,12 +180,12 @@ function AgentRow({
             {!!d?.version && <Text className="font-mono text-xs text-muted-foreground">{d.version}</Text>}
           </View>
           <View className="flex-row items-center gap-1.5">
-            <Dot tone={STANDING_TONE[standing]} />
+            <Dot tone={installing ? 'muted' : STANDING_TONE[standing]} />
             <Text
-              className={`flex-1 text-xs ${standing === 'missing' ? 'text-destructive' : 'text-muted-foreground'}`}
+              className={`flex-1 text-xs ${standing === 'missing' && !installing ? 'text-destructive' : 'text-muted-foreground'}`}
               numberOfLines={2}
             >
-              {[t(STANDING_LABEL[standing]), ...summary].join(' · ')}
+              {installing ? t('Installing…') : [t(STANDING_LABEL[standing]), ...summary].join(' · ')}
             </Text>
           </View>
         </View>
@@ -202,39 +207,141 @@ function AgentRow({
 /** The CLIs the service installs on its host, each with its own installer. */
 const INSTALLABLE = ['claude', 'codex', 'gemini', 'grok', 'antigravity', 'dsh']
 
-/** Installs the provider's CLI on the computer; the provider list follows by itself. */
+/** The installs on the computer this phone is on, by provider, and whose they are. */
+const useInstalls = create<{ of: unknown; list: Installs }>(() => ({ of: null, list: {} }))
+
+const installOf = (id: string) => (s: { of: unknown; list: Installs }) => (s.of === session() ? s.list[id] : undefined)
+
+/** Follows the computer's installs while the card is shown: what runs there now, then as the service tells it. */
+function useInstallNews(): void {
+  const current = useActive((a) => a.session)
+  const open = useApp((s) => s.conn.status === 'open')
+  useEffect(() => {
+    const s = session()
+    if (!s || !open) return
+    const put = (next: (list: Installs) => Installs) =>
+      useInstalls.setState((st) => ({ of: s, list: next(st.of === s ? st.list : {}) }))
+    s.client.request('provider.installs.request').then(
+      (payload) => put((list) => installsListed(list, payload, Date.now())),
+      // A service from before it told its installs.
+      () => {},
+    )
+    return s.onServiceEvent('provider.install.update', (payload) =>
+      put((list) => installTold(list, payload, Date.now())),
+    )
+  }, [current, open])
+}
+
+/** Installs the provider's CLI on the computer, showing how it goes; the provider list follows by itself. */
 function InstallButton({ provider }: { provider: string }) {
-  const [running, setRunning] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const install = () => {
+  const install = useInstalls(installOf(provider))
+  const [, tick] = useState(0)
+  const [logOpen, setLogOpen] = useState(false)
+  const running = !!install?.running
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [running])
+  const start = () => {
     const s = session()
     if (!s || running) return
-    setRunning(true)
-    setError(null)
+    const put = (next: (list: Installs) => Installs) =>
+      useInstalls.setState((st) => ({ of: s, list: next(st.of === s ? st.list : {}) }))
+    put((list) => ({ ...list, [provider]: { running: true, startedAt: Date.now() } }))
+    // The service told how it ended already; one that tells nothing is answered here.
+    const ended = (error?: string) =>
+      put((list) => {
+        if (!list[provider]?.running) return list
+        const next = { ...list }
+        if (error) next[provider] = { running: false, error }
+        else delete next[provider]
+        return next
+      })
     s.client.request('provider.install.request', { provider }, 16 * 60_000).then(
-      () => setRunning(false),
-      (e: Error) => {
-        setRunning(false)
-        setError(e.message)
-      },
+      () => ended(),
+      (e: Error) => ended(e.message),
     )
   }
+  const stop = () => {
+    session()
+      ?.client.request('provider.install.cancel.request', { provider })
+      .catch(() => {})
+  }
+  const log = install?.log ?? []
   return (
-    <View className="items-start gap-1.5">
-      <Pressable
-        onPress={install}
-        disabled={running}
-        accessibilityRole="button"
-        className="flex-row items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 active:opacity-80 disabled:opacity-60"
-      >
-        {running ? (
-          <WorkingMark size={12} />
-        ) : (
-          <Icon sf="arrow.down.circle" md="download" size={13} color="primary-foreground" />
+    <View className="items-start gap-1.5 self-stretch">
+      <View className="flex-row items-center gap-2">
+        <Pressable
+          onPress={start}
+          disabled={running}
+          accessibilityRole="button"
+          className="flex-row items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 active:opacity-80 disabled:opacity-60"
+        >
+          {running ? (
+            <WorkingMark size={12} />
+          ) : (
+            <Icon sf="arrow.down.circle" md="download" size={13} color="primary-foreground" />
+          )}
+          <Text className="text-xs font-medium text-primary-foreground">
+            {running ? t('Installing…') : install?.error ? t('Try again') : t('Install')}
+          </Text>
+        </Pressable>
+        {running && (
+          <Pressable
+            onPress={stop}
+            accessibilityRole="button"
+            className="rounded-lg px-2.5 py-1.5 active:bg-accent"
+            hitSlop={6}
+          >
+            <Text className="text-xs font-medium text-muted-foreground">{t('Stop')}</Text>
+          </Pressable>
         )}
-        <Text className="text-xs font-medium text-primary-foreground">{running ? t('Installing…') : t('Install')}</Text>
-      </Pressable>
-      {!!error && <Text className="text-xs text-destructive">{tf('Could not install it: {}', error)}</Text>}
+      </View>
+      {running && (
+        <View className="flex-row items-baseline gap-2 self-stretch">
+          <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+            {elapsed(Date.now() - (install?.startedAt ?? Date.now()))}
+          </Text>
+          {!!install?.line && (
+            <Text className="flex-1 font-mono text-[11px] text-muted-foreground" numberOfLines={1}>
+              {install.line}
+            </Text>
+          )}
+        </View>
+      )}
+      {!running && !!install?.error && (
+        <>
+          <Text selectable className="text-xs text-destructive">
+            {tf('Could not install it: {}', install.error)}
+          </Text>
+          {log.length > 1 && (
+            <Pressable
+              onPress={() => setLogOpen((o) => !o)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: logOpen }}
+              className="flex-row items-center gap-1 active:opacity-70"
+              hitSlop={6}
+            >
+              <Icon
+                sf={logOpen ? 'chevron.down' : 'chevron.right'}
+                md={logOpen ? 'expand-more' : 'chevron-right'}
+                size={10}
+                color="muted-foreground"
+                weight="semibold"
+              />
+              <Text className="text-xs text-muted-foreground">{t('Installer output')}</Text>
+            </Pressable>
+          )}
+          {logOpen && log.length > 1 && (
+            <View className="self-stretch rounded-lg bg-secondary p-2">
+              <Text selectable className="font-mono text-[11px] leading-4 text-muted-foreground">
+                {log.join('\n')}
+              </Text>
+            </View>
+          )}
+        </>
+      )}
     </View>
   )
 }

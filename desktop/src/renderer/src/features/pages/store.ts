@@ -8,6 +8,7 @@ import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
 import { isMainWindow } from '@/lib/window'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
+import { type Installs, installsListed, installTold } from '@aries/core/installs'
 import { type Diagnostic, parseDiagnostic } from './records'
 
 type Json = Record<string, unknown>
@@ -40,7 +41,7 @@ interface PagesState {
   /** A local CLI's update, by the program the service runs: how it was installed, its newest version, an update under way or failed. */
   agentUpdates: Record<string, AgentUpdate>
   /** Installing an agent Aries installs itself (Claude Code, Codex), by provider. */
-  agentInstalls: Record<string, { running: boolean; error?: string }>
+  agentInstalls: Installs
 }
 
 export interface AgentUpdate {
@@ -344,7 +345,7 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
 /** Installs an agent's CLI with its own installer, then asks the providers again. */
 export async function installAgent(provider: string): Promise<void> {
   if (usePages.getState().agentInstalls[provider]?.running) return
-  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true } } }))
+  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true, startedAt: Date.now() } } }))
   let error: string | undefined
   try {
     // On the host the provider runs on, by its own installer: minutes on a slow line.
@@ -352,9 +353,35 @@ export async function installAgent(provider: string): Promise<void> {
   } catch (e) {
     error = (e as Error).message
   }
-  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: false, error } } }))
+  // The service told how it ended already (with its log, when it failed); one that tells nothing is answered here.
+  set((st) => {
+    const now = st.agentInstalls[provider]
+    if (!now?.running) return st
+    const next = { ...st.agentInstalls }
+    if (error) next[provider] = { running: false, error }
+    else delete next[provider]
+    return { agentInstalls: next }
+  })
   if (!error) refreshProviders([provider])
 }
+
+/** Stops the install of a provider's CLI, where it runs. */
+export function cancelInstall(provider: string): void {
+  client.request('provider.install.cancel.request', { provider }).catch(() => {})
+}
+
+onServiceEvent('provider.install.update', (payload) => {
+  set((st) => ({ agentInstalls: installTold(st.agentInstalls, payload, Date.now()) }))
+})
+
+// An install goes on without this window: what runs is asked on every (re)connect.
+onConnected(() => {
+  client.request('provider.installs.request').then(
+    (payload) => set((st) => ({ agentInstalls: installsListed(st.agentInstalls, payload, Date.now()) })),
+    // A service from before it told its installs.
+    () => {},
+  )
+})
 
 const bundledSent = new Set<string>()
 
