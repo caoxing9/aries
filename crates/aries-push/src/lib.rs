@@ -103,7 +103,7 @@ impl Events {
     pub fn wants(self, kind: Kind) -> bool {
         match kind {
             Kind::Permission => self.permission,
-            Kind::Question | Kind::Failed => self.attention,
+            Kind::Question | Kind::Failed | Kind::Limited => self.attention,
             Kind::Finished => self.finished,
             Kind::Usage => self.usage,
         }
@@ -476,6 +476,9 @@ pub enum Kind {
     Finished,
     /// Its turn failed.
     Failed,
+    /// The plan's usage limit stopped its turn: it goes on by itself once
+    /// that lifts (`Note::until`).
+    Limited,
     /// The plan's limit is near.
     Usage,
 }
@@ -486,7 +489,7 @@ impl Kind {
     fn category(self) -> &'static str {
         match self {
             Kind::Permission => "PERMISSION",
-            Kind::Question | Kind::Failed => "ATTENTION",
+            Kind::Question | Kind::Failed | Kind::Limited => "ATTENTION",
             Kind::Finished => "FINISHED",
             Kind::Usage => "USAGE",
         }
@@ -511,6 +514,9 @@ pub struct Note {
     pub schedule: Option<String>,
     /// A subtask's (an agent with a parent), not a conversation's own.
     pub worker: bool,
+    /// When one the usage limit stopped goes on by itself, as the computer's
+    /// clock says it ("15:00", or "12/18 15:00" on another day).
+    pub until: Option<String>,
 }
 
 fn zh(lang: &str) -> bool {
@@ -535,6 +541,8 @@ fn status_words(kind: Kind, scheduled: bool, zh: bool) -> Option<&'static str> {
         (Kind::Failed, false, false) => "Execution failed",
         (Kind::Failed, true, true) => "自动化执行失败",
         (Kind::Failed, true, false) => "Automation failed",
+        (Kind::Limited, _, true) => "用量限制",
+        (Kind::Limited, _, false) => "Usage limit",
         (Kind::Usage, _, true) => "额度",
         (Kind::Usage, _, false) => "Plan limit",
     })
@@ -554,7 +562,8 @@ fn untitled(zh: bool) -> &'static str {
 /// Lody's: the title is the conversation; the body's first line its state
 /// (none when it just finished), project and automation ("Approval needed ·
 /// aries"), the second what it is about (the command, the question, the
-/// reply's first words, the error). Hidden: the state alone.
+/// reply's first words, the error; when one the usage limit stopped goes
+/// on). Hidden: the state alone.
 pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
     let zh = zh(&wants.lang);
     let body = if wants.hide {
@@ -567,7 +576,12 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
             .flatten()
             .filter(|s| !s.is_empty())
             .collect();
-        let lines: Vec<String> = [context.join(" · "), clip(&note.detail, 200)].into_iter().filter(|l| !l.is_empty()).collect();
+        let detail = match (note.kind, note.until.as_deref()) {
+            (Kind::Limited, Some(at)) if zh => format!("{at} 自动继续"),
+            (Kind::Limited, Some(at)) => format!("Continues by itself at {at}"),
+            _ => clip(&note.detail, 200),
+        };
+        let lines: Vec<String> = [context.join(" · "), detail].into_iter().filter(|l| !l.is_empty()).collect();
         if lines.is_empty() { if zh { "打开对话查看详情。" } else { "Open the conversation to see more." }.to_owned() } else { lines.join("\n") }
     };
     let title = if wants.hide {
@@ -594,15 +608,16 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
     }), wants)
 }
 
-/// One push for several agents that finished (or failed) at once: "3
-/// agents finished", their names under it. A single one is its own.
+/// One push for several agents that finished (or failed, or met the usage
+/// limit) at once: "3 agents finished", their names under it. A single one
+/// is its own.
 pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
     match notes {
         [] => None,
         [one] => Some(note_push(host, one, wants)),
         many => {
             let zh = zh(&wants.lang);
-            let failed = many.iter().filter(|n| n.kind == Kind::Failed).count();
+            let failed = many.iter().filter(|n| matches!(n.kind, Kind::Failed | Kind::Limited)).count();
             let title = match (zh, failed) {
                 (true, 0) => format!("{} 个 agent 已完成", many.len()),
                 (true, _) => format!("{} 个 agent 有了结果", many.len()),
@@ -614,7 +629,13 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
             } else {
                 many.iter()
                     .map(|n| {
-                        let mark = if n.kind == Kind::Failed { if zh { "（执行失败）" } else { " (failed)" } } else { "" };
+                        let mark = match (n.kind, zh) {
+                            (Kind::Failed, true) => "（执行失败）",
+                            (Kind::Failed, false) => " (failed)",
+                            (Kind::Limited, true) => "（用量限制）",
+                            (Kind::Limited, false) => " (usage limit)",
+                            _ => "",
+                        };
                         let title = if n.title.trim().is_empty() { untitled(zh).to_owned() } else { clip(&n.title, 60) };
                         format!("{title}{mark}")
                     })

@@ -20,6 +20,7 @@ const NONE: string[] = []
 function agentStatus(agent: Agent): string {
   if (agent.pending.length) return 'needs_input'
   if (agent.status === 'running' || agent.status === 'initializing') return 'running'
+  if (agent.continueAt) return 'waiting'
   if (agent.status === 'error') return 'failed'
   return agent.requiresAttention ? 'done' : ''
 }

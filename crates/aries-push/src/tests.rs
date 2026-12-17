@@ -1,7 +1,7 @@
 use super::*;
 
 fn note(kind: Kind, detail: &str) -> Note {
-    Note { kind, agent: "a1".into(), title: "修登录页".into(), project: "aries".into(), detail: detail.into(), permission: None, schedule: None, worker: false }
+    Note { kind, agent: "a1".into(), title: "修登录页".into(), project: "aries".into(), detail: detail.into(), permission: None, schedule: None, worker: false, until: None }
 }
 
 fn wants(lang: &str) -> Wants {
@@ -58,6 +58,20 @@ fn a_finished_turn_says_its_project_and_its_reply_s_first_words() {
 }
 
 #[test]
+fn one_the_usage_limit_stopped_says_when_it_goes_on_not_that_it_failed() {
+    let limited = Note { until: Some("15:00".into()), ..note(Kind::Limited, "You've hit your 5-hour limit") };
+    let zh = note_push("mac1", &limited, &wants("zh"));
+    assert_eq!((zh["body"].as_str(), zh["category"].as_str()), (Some("用量限制 · aries\n15:00 自动继续"), Some("ATTENTION")));
+    assert_eq!(note_push("m", &limited, &wants("en"))["body"], "Usage limit · aries\nContinues by itself at 15:00");
+    // No time to say: what the provider said.
+    assert_eq!(note_push("m", &note(Kind::Limited, "You've hit your 5-hour limit"), &wants("en"))["body"], "Usage limit · aries\nYou've hit your 5-hour limit");
+    assert_eq!(note_push("m", &limited, &Wants { hide: true, ..wants("zh") })["body"], "用量限制");
+    // Heard where a failure is.
+    let off = Events::from_json(Some(&json!({ "attention": false })));
+    assert!(Events::default().wants(Kind::Limited) && !off.wants(Kind::Limited));
+}
+
+#[test]
 fn an_automation_s_run_says_it_is_one_and_names_it() {
     let run = Note { schedule: Some("GitHub PR 值守".into()), ..note(Kind::Failed, "boom") };
     assert_eq!(note_push("m", &run, &wants("zh"))["body"], "自动化执行失败 · aries · GitHub PR 值守\nboom");
@@ -97,6 +111,10 @@ fn agents_done_at_once_are_one_push() {
     assert_eq!(p["body"], "修登录页\n写周报（执行失败）");
     assert_eq!((p["category"].as_str(), p["collapse"].as_str()), (Some("ATTENTION"), Some("finished")));
     // One alone is its own push; none, none.
+    let waits = Note { agent: "a3".into(), title: "整理文档".into(), until: Some("15:00".into()), ..note(Kind::Limited, "") };
+    let p = notes_push("mac1", &[note(Kind::Finished, "ok"), waits.clone()], &wants("zh")).unwrap();
+    assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("2 个 agent 有了结果"), Some("修登录页\n整理文档（用量限制）")));
+    assert_eq!(notes_push("mac1", &[note(Kind::Finished, "ok"), waits], &wants("en")).unwrap()["body"], "修登录页\n整理文档 (usage limit)");
     assert_eq!(notes_push("mac1", &[note(Kind::Finished, "ok")], &wants("zh")).unwrap()["thread"], "a1");
     assert!(notes_push("mac1", &[], &wants("zh")).is_none());
 }

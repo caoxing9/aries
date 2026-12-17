@@ -445,8 +445,15 @@ fn standing<'a>(agents: impl Iterator<Item = &'a Value> + Clone) -> &'static str
         "needs_input"
     } else if any(|agent| agent["status"] == "running") {
         "running"
-    } else if any(|agent| agent["status"] == "error" && agent["requiresAttention"] == true) {
+    } else if any(|agent| {
+        agent["status"] == "error"
+            && agent["requiresAttention"] == true
+            && !agent["continueAt"].is_string()
+    }) {
         "failed"
+    } else if any(|agent| agent["continueAt"].is_string()) {
+        // Stopped by the plan's usage limit: it goes on by itself once that lifts.
+        "waiting"
     } else if any(|agent| agent["requiresAttention"] == true) {
         "attention"
     } else {
@@ -1657,9 +1664,15 @@ impl Host {
                 aries_push::Kind::Finished,
                 aries_push::excerpt(reply.as_deref().unwrap_or_default()),
             )),
-            Outcome::Failed { message, .. } if !quiet_worker_done => {
-                Some((aries_push::Kind::Failed, message.clone()))
-            }
+            // One the usage limit stopped goes on by itself: said so, not a failure.
+            Outcome::Failed { message, .. } if !quiet_worker_done => Some((
+                if record["continueAt"].is_string() {
+                    aries_push::Kind::Limited
+                } else {
+                    aries_push::Kind::Failed
+                },
+                message.clone(),
+            )),
             _ => None,
         };
         if let Some((kind, words)) = told
@@ -5306,6 +5319,17 @@ fn schedule_recovery(shared: &Shared, agent: &str, outcome: &Outcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_whose_conversation_waits_for_the_usage_limit_stands_waiting_not_failed() {
+        let failed = json!({"status": "error", "requiresAttention": true});
+        let waits = json!({"status": "error", "requiresAttention": true, "continueAt": "2026-12-17T07:00:00Z"});
+        let unread = json!({"status": "idle", "requiresAttention": true});
+        assert_eq!(standing([&waits].into_iter()), "waiting");
+        assert_eq!(standing([&waits, &unread].into_iter()), "waiting");
+        assert_eq!(standing([&waits, &failed].into_iter()), "failed");
+        assert_eq!(standing([&failed].into_iter()), "failed");
+    }
 
     #[test]
     fn sidebar_groups_are_kept_and_a_gone_groups_conversations_are_in_none() {

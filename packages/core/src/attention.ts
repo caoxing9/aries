@@ -1,8 +1,10 @@
 // What is worth telling someone who is not looking: an agent that finished
-// (or failed) its turn, or one that asks for something (a permission, a
-// plan to approve, a question). Found by comparing the agents before and
-// after a change, so it does not matter which event brought it.
+// (or failed, or met the plan's usage limit) its turn, or one that asks for
+// something (a permission, a plan to approve, a question). Found by
+// comparing the agents before and after a change, so it does not matter
+// which event brought it.
 
+import { t, tf } from './i18n'
 import {
   type Agent,
   folderName,
@@ -13,9 +15,11 @@ import {
   type Project,
   type Workspace,
 } from './model'
+import { chatTime } from './text'
 
 export type Alert =
-  | { kind: 'finished' | 'failed'; agent: Agent }
+  /** `limited`: the plan's usage limit stopped it, and it goes on by itself (`continueAt`). */
+  | { kind: 'finished' | 'failed' | 'limited'; agent: Agent }
   | { kind: 'needs-you'; agent: Agent; permission: Permission }
 
 const working = (status: string) => status === 'running' || status === 'initializing'
@@ -36,27 +40,31 @@ export function alertsBetween(before: Record<string, Agent>, after: Record<strin
       // Workers waiting on user approval/questions ALWAYS alert even when supervised.
       alerts.push({ kind: 'needs-you', agent, permission })
     } else if (!isSupervisedWorker(agent) && working(was.status) && !working(agent.status) && !agent.pending.length) {
-      if (agent.status === 'error') alerts.push({ kind: 'failed', agent })
+      if (agent.status === 'error') alerts.push({ kind: agent.continueAt ? 'limited' : 'failed', agent })
       else if (agent.status === 'idle') alerts.push({ kind: 'finished', agent })
     }
   }
   return alerts
 }
 
-/** The notification's words for an alert. */
+/** The notification's words for an alert, in the app's language. */
 export function notificationText(alert: Alert, workspaceName?: string): { title: string; body: string } {
   const title = alert.agent.title
   const where = workspaceName ? ` · ${workspaceName}` : ''
+  if (alert.kind === 'limited') {
+    const at = chatTime(alert.agent.continueAt)
+    return { title, body: `${t('Usage limit')}${where}${at ? `\n${tf('Continues by itself at {}', at)}` : ''}` }
+  }
   if (alert.kind !== 'needs-you') {
-    return { title, body: alert.kind === 'failed' ? `Stopped with an error${where}` : `Finished${where}` }
+    return { title, body: `${t(alert.kind === 'failed' ? 'Stopped with an error' : 'Finished')}${where}` }
   }
   const { permission } = alert
-  if (permission.kind === 'question') return { title, body: `Has a question for you${where}` }
-  if (permission.kind === 'plan') return { title, body: `Has a plan for you to review${where}` }
+  if (permission.kind === 'question') return { title, body: `${t('Has a question for you')}${where}` }
+  if (permission.kind === 'plan') return { title, body: `${t('Has a plan for you to review')}${where}` }
   const detail =
     permission.description.length > 120 ? `${permission.description.slice(0, 119)}…` : permission.description
   const what = detail ? `${permission.title}: ${detail}` : permission.title
-  return { title, body: `Needs your permission${where}\n${what}` }
+  return { title, body: `${t('Needs your permission')}${where}\n${what}` }
 }
 
 /**
@@ -107,6 +115,7 @@ export function isCollaborationPaused(a: Agent): boolean {
  * supervised workers (shared by Desktop's "Needs you" page and Mobile's Decisions screen):
  * - `decisions`: pending permissions / questions across both top-level threads and workers
  * - `problems`: errored turns, interrupted runs, stopped collaboration, or tripped circuit breakers
+ *   (not a turn the usage limit stopped, which goes on by itself: `continueAt`)
  * - `readyWorkers`: idle supervised workers with unapplied git worktree diffs or unapplied
  *   `isolated-dir` artifacts (finishing alone never counts)
  */
@@ -127,7 +136,8 @@ export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAtt
     }
     const paused = isCollaborationPaused(a)
     const interrupted = a.requiresAttention && a.attentionReason === 'interrupted'
-    if ((a.requiresAttention && a.status === 'error') || interrupted || paused) {
+    const failed = a.requiresAttention && a.status === 'error' && !a.continueAt
+    if (failed || interrupted || paused) {
       problems.push(a)
     }
     // Only unapplied changes count; a worker merely finishing is not a decision.

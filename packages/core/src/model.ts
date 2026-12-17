@@ -58,7 +58,7 @@ export interface Workspace {
   directory: string
   /** `local_checkout` | `worktree` | `directory` | `checkout` */
   kind: string
-  /** `needs_input` | `failed` | `running` | `attention` | `done` */
+  /** `needs_input` | `failed` | `running` | `waiting` (for the usage limit to lift) | `attention` | `done` */
   status: string
   branch?: string
   additions: number
@@ -896,7 +896,8 @@ export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
     (l.isolation === 'isolated-dir' && (l.artifacts?.length ?? 0) > 0)
   if (!hasOutput) return false
   if (l.managedBy === 'agent') {
-    const parentStranded = !!parent?.collaborationStopped || parent?.status === 'error'
+    // One the usage limit stopped is not stranded: it goes on by itself (`continueAt`).
+    const parentStranded = !!parent?.collaborationStopped || (parent?.status === 'error' && !parent.continueAt)
     if (!l.userMention || parentStranded) return parentStranded
     return (
       !parent ||
