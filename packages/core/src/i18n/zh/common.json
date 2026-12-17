@@ -537,6 +537,7 @@
   "Install a plugin": "安装插件",
   "Installed · Sign-in not checked": "已安装 · 未验证登录",
   "Installed · {}": "已安装 · {}",
+  "Installer output": "安装器输出",
   "Installing…": "正在安装…",
   "Installs the latest service release; Aries reconnects on its own": "安装最新版本的服务，Aries 会自动重新连接",
   "Instructions": "指令",
