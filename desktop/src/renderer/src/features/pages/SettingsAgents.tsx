@@ -1367,7 +1367,8 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       {
         label,
         base: b,
-        baseUrl: p?.baseUrl ?? url.trim(),
+        // A preset's address can be replaced, for a proxy that serves the same API.
+        baseUrl: url.trim() || p?.baseUrl || '',
         key,
         models: p ? p.models : parseModels(models),
         extraEnv: p?.extraEnv ?? [],
@@ -1429,7 +1430,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
     return (
       <button
         type="button"
-        onClick={() => setKind(k)}
+        onClick={() => {
+          if (!selected) setUrl('')
+          setKind(k)
+        }}
         className={cn(
           'flex min-h-[62px] w-full min-w-0 items-center gap-3 rounded-lg border px-4 py-3 text-left hover:bg-accent/60',
           selected ? 'border-primary bg-primary/[0.06]' : 'bg-card',
@@ -1626,7 +1630,21 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
         {step === 1 && kind.kind === 'endpoint' && (
           <>
             {kind.preset !== null ? (
-              <Hint className="font-mono">{`${PRESETS[kind.preset].baseUrl} · ${PRESETS[kind.preset].models.map(([, l]) => l).join(', ')}`}</Hint>
+              <>
+                <Hint className="font-mono">{PRESETS[kind.preset].models.map(([, l]) => l).join(', ')}</Hint>
+                <Labelled
+                  label={t('Endpoint')}
+                  about={t('Leave empty for the official address, or enter a proxy that serves the same API')}
+                >
+                  <Input
+                    data-testid="provider-preset-endpoint"
+                    className="font-mono"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    placeholder={PRESETS[kind.preset].baseUrl}
+                  />
+                </Labelled>
+              </>
             ) : (
               <>
                 <div>
