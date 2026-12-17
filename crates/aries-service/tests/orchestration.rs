@@ -372,6 +372,152 @@ async fn in_place_handoff_switches_provider_with_segment_and_clean_timeline() {
     assert_eq!(second_user["item"]["text"], "Go ahead and implement it.");
 }
 
+/// Mock `claude` CLI that names its session on every turn: "Cache Layer"
+/// when asked about the cache layer, else "Eviction Policy".
+fn install_titling_claude(dir: &Path) {
+    install(
+        dir,
+        "claude",
+        r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+say '{"type":"system","subtype":"init","session_id":"claude-sess-1"}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{}}}"
+            ;;
+        *'"type":"user"'*)
+            case "$line" in
+                *'cache layer'*) title="Cache Layer" ;;
+                *) title="Eviction Policy" ;;
+            esac
+            say "{\"type\":\"system\",\"subtype\":\"session_title_changed\",\"title\":\"$title\"}"
+            say '{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}'
+            say '{"type":"result","subtype":"success","session_id":"claude-sess-1"}'
+            ;;
+    esac
+done
+"#,
+    );
+}
+
+async fn agent_title(sock: &mut Socket, agent_id: &str) -> String {
+    let fetched = ask(sock, json!({"type": "fetch_agent_request", "agentId": agent_id})).await;
+    fetched["payload"]["agent"]["title"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn in_place_handoff_keeps_the_name_the_conversation_already_has() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let codex_log = service.0.path().join("codex.log");
+    install_titling_claude(service.0.path());
+    install_mock_codex(service.0.path(), &codex_log);
+    service.start();
+
+    let mut sock = service.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo.path().display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": "Design the cache layer"
+            }
+        }),
+    )
+    .await;
+    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &agent_id).await;
+    assert_eq!(agent_title(&mut sock, &agent_id).await, "Cache Layer");
+
+    // To Codex and back: Claude starts a session of its own, and names it
+    // by what it is asked now.
+    for provider in ["codex", "claude"] {
+        let handed = ask(
+            &mut sock,
+            json!({
+                "type": "agent.handoff.request",
+                "agentId": agent_id,
+                "provider": provider,
+                "mode": "in_place",
+                "brief": "Continue with the eviction policy."
+            }),
+        )
+        .await;
+        assert_eq!(handed["payload"]["agent"]["provider"], provider, "{handed}");
+        ask(
+            &mut sock,
+            json!({
+                "type": "send_agent_message_request",
+                "agentId": agent_id,
+                "text": "Now write the eviction policy."
+            }),
+        )
+        .await;
+        wait_turn_done(&mut sock, &agent_id).await;
+    }
+
+    assert_eq!(agent_title(&mut sock, &agent_id).await, "Cache Layer");
+}
+
+#[tokio::test]
+async fn handoff_to_a_new_conversation_keeps_a_name_the_user_chose() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let codex_log = service.0.path().join("codex.log");
+    install_titling_claude(service.0.path());
+    install_mock_codex(service.0.path(), &codex_log);
+    service.start();
+
+    let mut sock = service.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo.path().display().to_string()},
+            "agent": {
+                "config": {"provider": "codex", "model": "gpt-5.4"},
+                "initialPrompt": "Design the cache layer"
+            }
+        }),
+    )
+    .await;
+    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &agent_id).await;
+    ask(
+        &mut sock,
+        json!({"type": "update_agent_request", "agentId": agent_id, "name": "My cache work"}),
+    )
+    .await;
+
+    let handed = ask(
+        &mut sock,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": agent_id,
+            "provider": "claude",
+            "mode": "new_conversation",
+            "brief": "Continue with the eviction policy.",
+            "initialPrompt": "Now write the eviction policy."
+        }),
+    )
+    .await;
+    assert_eq!(handed["payload"]["mode"], "new_conversation", "{handed}");
+    let new_id = handed["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(handed["payload"]["agent"]["title"], "My cache work");
+    // Claude names its session during the turn.
+    wait_turn_done(&mut sock, &new_id).await;
+    assert_eq!(agent_title(&mut sock, &new_id).await, "My cache work");
+}
+
 #[tokio::test]
 async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lead() {
     let service = Service(tempfile::tempdir().unwrap());

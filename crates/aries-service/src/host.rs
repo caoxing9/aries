@@ -1985,11 +1985,18 @@ impl Host {
                 record["thinkingOptionId"] = json!(thinking);
             }
             Event::Title(title) => {
-                if record["titleCustom"] == true || record["title"].as_str() == Some(title.as_str())
+                // A provider switched to in place starts a session of its own
+                // and names it by the work at hand: the name an earlier
+                // provider gave the conversation stays.
+                let segment = record["segments"].as_array().map_or(0, Vec::len) as u64;
+                if record["titleCustom"] == true
+                    || record["titleSegment"].as_u64().is_some_and(|named| named < segment)
+                    || record["title"].as_str() == Some(title.as_str())
                 {
                     return;
                 }
                 record["title"] = json!(title);
+                record["titleSegment"] = json!(segment);
             }
             // Kept with the turn's end; a client sees it now.
             Event::Usage(usage) => {
