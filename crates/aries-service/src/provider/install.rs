@@ -291,41 +291,47 @@ async fn drive(
         tokio::spawn(lines(err, to.clone()));
     }
     drop(to);
-    let work = async {
-        let mut tick = tokio::time::interval(TELL);
-        let mut told = true;
-        loop {
-            tokio::select! {
-                line = from.recv() => match line {
-                    Some(line) => {
-                        if tail.len() == TAIL {
-                            tail.pop_front();
+    let ended = {
+        let work = async {
+            let mut tick = tokio::time::interval(TELL);
+            let mut told = true;
+            loop {
+                tokio::select! {
+                    line = from.recv() => match line {
+                        Some(line) => {
+                            if tail.len() == TAIL {
+                                tail.pop_front();
+                            }
+                            tail.push_back(line);
+                            told = false;
                         }
-                        tail.push_back(line);
-                        told = false;
+                        None => break,
+                    },
+                    _ = tick.tick(), if !told => {
+                        if let Some(line) = tail.back() {
+                            on_line(line);
+                        }
+                        told = true;
                     }
-                    None => break,
-                },
-                _ = tick.tick(), if !told => {
-                    if let Some(line) = tail.back() {
-                        on_line(line);
-                    }
-                    told = true;
                 }
             }
+            child.wait().await
+        };
+        tokio::select! {
+            status = work => Ok(status),
+            Ok(()) = cancelled => Err(STOPPED),
+            () = tokio::time::sleep(LIMIT) => Err("The installer took too long"),
         }
-        child.wait().await
     };
-    let stop = |why: &str| {
-        if let Some(pid) = pid {
-            crate::platform::kill_tree(pid);
+    let status = match ended {
+        Ok(status) => status.map_err(|error| error.to_string())?,
+        Err(why) => {
+            if let Some(pid) = pid {
+                crate::platform::kill_tree(pid);
+            }
+            let _ = child.wait().await;
+            return Err(why.to_owned());
         }
-        Err(why.to_owned())
-    };
-    let status = tokio::select! {
-        status = work => status.map_err(|error| error.to_string())?,
-        Ok(()) = cancelled => return stop(STOPPED),
-        () = tokio::time::sleep(LIMIT) => return stop("The installer took too long"),
     };
     if !status.success() {
         return Err(tail
@@ -448,7 +454,7 @@ mod tests {
         };
         let (result, ()) = tokio::join!(
             drive(
-                bash("echo $$; sleep 60 & wait"),
+                bash("sleep 60 & echo $!; wait"),
                 cancelled,
                 &mut tail,
                 |_| {}
@@ -457,14 +463,20 @@ mod tests {
         );
         assert_eq!(result.unwrap_err(), STOPPED);
         assert!(began.elapsed() < Duration::from_secs(10));
-        // Its group is gone, the `sleep` it started with it.
-        let group = tail[0].clone();
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let alive = std::process::Command::new("/bin/kill")
-            .args(["-0", &format!("-{group}")])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(!alive.success());
+        // The `sleep` it started is gone with it (or dead and not yet reaped).
+        let started = tail[0].clone();
+        let state = || {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &started])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let mut left = 20;
+        while !(state().is_empty() || state().starts_with('Z')) {
+            left -= 1;
+            assert!(left > 0, "still running: {}", state());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 }
