@@ -16,7 +16,7 @@ import { newChatHere, newChatIn, setDraft, showPage, useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
 import { rank } from './match'
 import { loadSchedules, openAutomation, useScheduleList } from './Schedules'
-import { openFound, useFindable } from './Search'
+import { ARCHIVED_SHOWN, openFound, useArchivedFindable, useFindable } from './Search'
 import { openPalette, usePages } from './store'
 import { Keys, useListNav } from '@/components/blocks'
 
@@ -113,13 +113,14 @@ const LEFT_OUT = new Set(['palette.open'])
 const offered = (c: CommandDef | undefined): c is CommandDef => !!c && (!c.when || c.when())
 
 /** Everything the palette finds, by kind; `actions` are its own lines, `moreActions` found by name only. */
-function useEntries(open: boolean) {
+function useEntries(open: boolean, searching: boolean) {
   const commands = useRegistry((s) => s.commands)
   const pages = useRegistry((s) => s.pages)
   const projects = useApp((s) => s.projects)
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const findable = useFindable()
+  const archivedFindable = useArchivedFindable(open && searching)
   const schedules = useScheduleList()
   useEffect(() => {
     if (open) void loadSchedules()
@@ -129,6 +130,7 @@ function useEntries(open: boolean) {
     if (!open)
       return {
         conversations: none,
+        archived: none,
         projects: none,
         automations: none,
         actions: none,
@@ -157,6 +159,17 @@ function useEntries(open: boolean) {
           run: () => openFound(f),
         }
       })
+
+    // Archived conversations: found by name only, and opening one restores it.
+    const archived: Entry[] = archivedFindable.map((f) => ({
+      key: `archived:${f.id}`,
+      kind: 'conversation' as const,
+      label: f.title,
+      own: true,
+      detail: `${f.where} · ${t('Archived')}`,
+      keywords: [f.title, f.where, f.branch ?? ''],
+      run: () => openFound(f),
+    }))
 
     const projectList: Entry[] = Object.values(projects)
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -220,12 +233,13 @@ function useEntries(open: boolean) {
         })
     return {
       conversations,
+      archived,
       projects: projectList,
       automations,
       actions,
       moreActions,
     }
-  }, [open, commands, pages, projects, agents, workspaces, findable, schedules])
+  }, [open, commands, pages, projects, agents, workspaces, findable, archivedFindable, schedules])
 }
 
 const shown = (e: Entry): string => (e.own ? e.label : t(e.label))
@@ -240,8 +254,8 @@ const ICONS: Record<Kind, ReactNode> = {
 
 function Palette() {
   const open = usePages((s) => s.paletteOpen)
-  const { conversations, projects, automations, actions, moreActions } = useEntries(open)
   const [query, setQuery] = useState('')
+  const { conversations, archived, projects, automations, actions, moreActions } = useEntries(open, query.trim() !== '')
   const [tab, setTab] = useState<Tab>('all')
   useEffect(() => {
     if (open) {
@@ -261,13 +275,13 @@ function Palette() {
       action: [...actions, ...moreActions],
     }
     let groups: { title?: string; items: Entry[] }[]
-    if (query.trim())
-      groups = [
-        {
-          items: rank(pool[tab], query, (e) => [shown(e), e.label, detailOf(e), ...e.keywords]).slice(0, 80),
-        },
-      ]
-    else if (tab === 'all')
+    if (query.trim()) {
+      const find = (list: Entry[]) => rank(list, query, (e) => [shown(e), e.label, detailOf(e), ...e.keywords])
+      groups = [{ items: find(pool[tab]).slice(0, 80) }]
+      // Archived conversations after the rest, under their own heading.
+      if (tab === 'all' || tab === 'conversation')
+        groups.push({ title: 'Archived', items: find(archived).slice(0, ARCHIVED_SHOWN) })
+    } else if (tab === 'all')
       groups = [
         { title: 'Recents', items: conversations.slice(0, RECENTS) },
         { title: 'Actions', items: actions },
@@ -277,7 +291,7 @@ function Palette() {
     else groups = [{ items: pool[tab] }]
     groups = groups.filter((g) => g.items.length)
     return { flat: groups.flatMap((g) => g.items), groups }
-  }, [conversations, projects, automations, actions, moreActions, query, tab])
+  }, [conversations, archived, projects, automations, actions, moreActions, query, tab])
 
   const pick = (e: Entry) => {
     openPalette(false)

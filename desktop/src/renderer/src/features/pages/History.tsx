@@ -54,6 +54,18 @@ onServiceEvent('agent_update', () => {
   reload = setTimeout(() => void loadHistory(), 600)
 })
 
+/**
+ * The archived conversations, for the searches that reach into them: loaded
+ * (and refreshed) whenever `enabled` turns on, and kept by the History list.
+ */
+export function useArchivedAgents(enabled: boolean): Agent[] {
+  const agents = useHistory((s) => s.agents)
+  useEffect(() => {
+    if (enabled) void loadHistory()
+  }, [enabled])
+  return useMemo(() => (agents ?? []).filter((a) => a.archived), [agents])
+}
+
 /** Opens a conversation from History: an archived one comes back first. */
 export async function openFromHistory(agent: Agent): Promise<void> {
   if (agent.archived) {
