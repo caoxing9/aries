@@ -73,6 +73,10 @@ import {
   homeFromConfigDir,
   installable,
   type KeyInstance,
+  dshEndpointOf,
+  dshEndpointPatch,
+  dshEndpointProblem,
+  DSH_BASE_URL,
   keyInstancePatch,
   keyInstanceProblem,
   labelPatch,
@@ -471,6 +475,11 @@ function Details({
       )}
       {!update?.updating && !update?.error && latest && (
         <span className="text-[12px] text-primary">{tf('Version {} is out', latest)}</span>
+      )}
+      {family === 'dsh' && (
+        <Field label={t('API key')}>
+          <DshKeyForm id={p.id} config={config} signedIn={p.signedIn === true} />
+        </Field>
       )}
       <Field label={t('Account')} center={!!way}>
         {way ? (
@@ -1048,13 +1057,8 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
     const command = `${home ? `GROK_HOME=${shellQuote(home)} ` : ''}${shellQuote(d.path)} login`
     return { kind: 'app', brand: 'grok', command }
   }
-  // DeepSeek Harness keeps its key itself: saved in its own web app
-  // (Settings → Models), opened from here once it has none.
-  if (family === 'dsh') {
-    if (!d?.path || p.signedIn !== false) return null
-    const home = typeof env.DSH_HOME === 'string' ? `DSH_HOME=${shellQuote(env.DSH_HOME)} ` : ''
-    return { kind: 'command', command: `${home}${shellQuote(d.path)} web` }
-  }
+  // DeepSeek Harness runs on a key and an endpoint, set in its own form.
+  if (family === 'dsh') return null
   const signedOut = d?.login ? !d.login.signedIn : mine && !providerAvailable(p)
   if (!signedOut) return null
   const dir = (v: string) => (typeof env[v] === 'string' ? (env[v] as string) : d?.files)
@@ -1080,6 +1084,53 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
     }
   }
   return null
+}
+
+/**
+ * DeepSeek Harness's endpoint and key, kept as its `DEEPSEEK_BASE_URL` and
+ * `DEEPSEEK_API_KEY` in the service's config: the key is typed to set or
+ * replace it and never shown again.
+ */
+function DshKeyForm({ id, config, signedIn }: { id: string; config: Json | null; signedIn: boolean }) {
+  const saved = dshEndpointOf(config, id)
+  const [url, setUrl] = useState(saved.baseUrl)
+  const [key, setKey] = useState('')
+  const problem = dshEndpointProblem(url, key, saved.hasKey)
+  const changed = url.trim() !== saved.baseUrl || !!key.trim()
+  const save = () => {
+    void patchConfig(dshEndpointPatch(id, url, key), t('Could not save the setting'))
+    setKey('')
+    notify(t('Saved'))
+  }
+  return (
+    <div className="flex max-w-[420px] flex-col gap-2">
+      <Input
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        placeholder={DSH_BASE_URL}
+        aria-label={t('Base URL')}
+      />
+      <Input
+        type="password"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        placeholder={saved.hasKey ? t('Saved. Type a new key to replace it') : t('API key')}
+        aria-label={t('API key')}
+      />
+      <div className="flex items-center gap-2">
+        <Button size="sm" disabled={!changed || !!problem} onClick={save}>
+          {t('Save')}
+        </Button>
+        <Muted>
+          {changed && problem
+            ? t(problem)
+            : saved.hasKey || signedIn
+              ? t('Leave the base URL empty for DeepSeek’s own API')
+              : t('Base URL and API key, kept in the service’s config file on that computer')}
+        </Muted>
+      </div>
+    </div>
+  )
 }
 
 function SignInBlock({ id, way }: { id: string; way: Way }) {

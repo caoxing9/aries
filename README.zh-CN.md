@@ -120,7 +120,7 @@ macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 
 
 使用 Grok Build 时，在宿主机上安装 [Grok Build 2.x CLI](https://docs.grok.com/build/overview) 并运行 `grok login`。Aries 通过 `grok acp` 启动会话。仍在使用 1.x 的宿主机可按[官方指南](https://docs.grok.com/build/whats-new)升级。
 
-使用 DeepSeek Harness（预览）时，用 `npm install -g @deepseek-ai/dsh` 安装（0.3.0-rc.3 及以上，需要 Node.js 24），然后在 `dsh web`（设置 → 模型）里填入 DeepSeek API key，或为该 Agent 设置 `DEEPSEEK_API_KEY`。Aries 通过 `dsh --profile acp` 启动会话。它在自己的文件沙箱里运行，只有要越出沙箱时才会请求确认。
+使用 DeepSeek Harness（预览）时，用 `npm install -g @deepseek-ai/dsh` 安装（0.3.0-rc.3 及以上，需要 Node.js 24），然后在 「设置 › 编程 Agent」的 DeepSeek Harness 一栏 里填写 Base URL（留空即 DeepSeek 官方接口）和 API key。Aries 通过 `dsh --profile acp` 启动会话。它在自己的文件沙箱里运行，只有要越出沙箱时才会请求确认。
 
 Gemini CLI（`gemini`）和 Antigravity CLI（`agy`，1.5.1 及以上、低于 2）都通过 Agent Client Protocol 接入。没装的话，可以在「设置 › 编程 Agent」里一键安装（Gemini CLI 走 npm，需要 Node.js 20 或更高版本）。Antigravity 也在同一页登录：Aries 在浏览器里打开 Google 授权页，把页面显示的授权码粘贴回 Aries 即可。
 
