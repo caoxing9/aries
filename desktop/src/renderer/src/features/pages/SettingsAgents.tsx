@@ -315,6 +315,7 @@ function AgentRow({
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-[14px] font-medium">{p.label}</span>
               {installed && <span className="font-mono text-[12px] text-muted-foreground">{installed}</span>}
+              {update?.updating && <Spinner className="size-3.5" />}
               {latest && d?.path && !update?.updating && (
                 <span
                   role="button"
@@ -555,7 +556,7 @@ function Details({
         <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
       )}
       {(installableHere ||
-        (d?.path && !update?.updating && (latest || (update?.install && update.command === 'agy update'))) ||
+        (d?.path && (latest || (update?.install && update.command === 'agy update'))) ||
         removable) && (
         <div className="flex flex-wrap items-center gap-2">
           {installableHere && (
@@ -564,17 +565,31 @@ function Details({
               {install?.running ? t('Installing…') : t('Install')}
             </Button>
           )}
-          {latest && d?.path && !update?.updating && (
-            <Button size="sm" variant="outline" onClick={() => void updateAgent(d.path!, [p.id])}>
-              <Download />
-              {tf('Update to {}', latest)}
+          {/* It stays where it was pressed while the update runs: minutes, for some installers. */}
+          {latest && d?.path && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={update?.updating}
+              onClick={() => void updateAgent(d.path!, [p.id])}
+            >
+              {update?.updating ? <Spinner className="size-3.5" /> : <Download />}
+              {update?.updating ? tf('Updating to {}…', latest) : tf('Update to {}', latest)}
             </Button>
           )}
-          {!latest && update?.install && update.command === 'agy update' && d?.path && !update?.updating && (
-            <Button size="sm" variant="outline" onClick={() => void updateAgent(d.path!, [p.id])}>
-              <Download />
-              {t('Update CLI')}
+          {!latest && update?.install && update.command === 'agy update' && d?.path && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={update?.updating}
+              onClick={() => void updateAgent(d.path!, [p.id])}
+            >
+              {update?.updating ? <Spinner className="size-3.5" /> : <Download />}
+              {update?.updating ? t('Updating…') : t('Update CLI')}
             </Button>
+          )}
+          {update?.error && !update.updating && (
+            <span className="text-[12px] text-destructive">{t('Update failed: see above')}</span>
           )}
           {removable && (
             <Button size="sm" variant="ghost" onClick={() => setRemoving(true)}>
