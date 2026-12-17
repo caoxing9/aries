@@ -27,7 +27,7 @@
 
 <img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel; in front, the same conversation on the iPhone">
 
-Aries runs your coding agents (Claude Code, Codex, Gemini CLI, Antigravity and Grok Build) through its own Rust service on
+Aries runs your coding agents (Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and DeepSeek Harness) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
 Mac or from your phone, all talking to the same daemon. The service is Rust
 ([`crates/aries-service/`](crates/aries-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
@@ -47,7 +47,7 @@ in [`packages/`](packages).
 - **Live timeline**: streaming output, tool calls, plans, permission and question cards, sub-agents, background work,
   rewind and fork
 - **Several agents on one task**: a conversation hands parts of its work to agents of other providers (Claude, Codex,
-  Gemini, Antigravity, Grok), each on a worktree of its own, then has others review it; the run folds into one row, each worker a click away
+  Gemini, Antigravity, Grok, DeepSeek), each on a worktree of its own, then has others review it; the run folds into one row, each worker a click away
 - **Review**: changes list, split/unified diffs, line comments sent back to the agent; commits; commit, push, pull,
   merge, stash; create and merge pull requests with their checks
 - **Terminals and files**: a VS Code-style terminal panel under the workspace (⌃` or ⌘J), a file tree and an editor;
@@ -133,7 +133,9 @@ The macOS bundle includes `aries-service` and starts it on demand. For a source 
 
 To use Grok Build, install the [Grok Build 2.x CLI](https://docs.grok.com/build/overview) and run `grok login` on the host. Aries launches `grok acp`. If your host still has 1.x, follow the [upgrade guide](https://docs.grok.com/build/whats-new).
 
-To use DeepSeek Harness (preview), install it with `npm install -g @deepseek-ai/dsh` (0.3.0-rc.3 or later, Node.js 24), then enter the base URL (empty for DeepSeek's own API) and your API key under *Settings → Coding agents → DeepSeek Harness*. Aries launches `dsh --profile acp`. It runs in its own file sandbox and asks only when it wants to step outside it.
+To use DeepSeek Harness (preview), install it from *Settings → Coding agents*, or yourself with `npm install -g @deepseek-ai/dsh` (0.3.0-rc.3 or later, Node.js 24), then enter the base URL (empty for DeepSeek's own API) and your API key under *Settings → Coding agents → DeepSeek Harness*. Aries launches `dsh --profile acp`. It runs in its own file sandbox and asks only when it wants to step outside it: *Workspace* writes inside the project, *Read Only* changes nothing, *Full Access* has no sandbox.
+
+DeepSeek's models also run in Claude Code: *Settings → Coding agents → Add provider* has a DeepSeek entry under *API endpoints* (its Anthropic-compatible endpoint, `https://api.deepseek.com/anthropic`), which only needs your API key.
 
 Gemini CLI (`gemini`) and Antigravity CLI (`agy`, 1.5.1 or later, below 2) both run over the Agent Client Protocol. If either is missing, *Settings → Coding agents* installs it (Gemini CLI from npm, so it needs Node.js 20 or later). Antigravity signs in from the same page: Aries opens the Google sign-in in your browser and you paste the code it shows back into Aries.
 
@@ -246,7 +248,7 @@ cargo test --workspace --locked  # the service and push
 
 | Path | What it is |
 |---|---|
-| `crates/aries-service/` | The host service (the daemon): runs the agents (Claude Code, Codex, Gemini CLI, Antigravity, Grok Build), keeps conversations, works on files, git and terminals |
+| `crates/aries-service/` | The host service (the daemon): runs the agents (Claude Code, Codex, Gemini CLI, Antigravity, Grok Build, DeepSeek Harness), keeps conversations, works on files, git and terminals |
 | `desktop/` | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
 | `mobile/` | The phone app (iPhone and Android): Expo, React Native, expo-router; its screens in `src/app/`, features in `src/features/` |
 | `packages/core/` | What both apps share: the service's model and client, the timeline and its folding, the session, the strings in both languages |
