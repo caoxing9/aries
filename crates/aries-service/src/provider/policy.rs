@@ -84,9 +84,6 @@ pub struct OrchestrationContext {
     /// Follow-ups (`aries_todo`) MCP server is attached: its tools only
     /// propose/list/resolve deferred cards and never run external actions.
     pub todo: bool,
-    /// The `uvx` that runs the browser's MCP server (`aries_browser`, see
-    /// [`crate::browser`]); `None` when this host has none yet.
-    pub browser: Option<PathBuf>,
     /// The Cua Driver that runs the computer-use MCP server (`cua-driver`,
     /// see [`crate::computer`]); `None` while computer use is off or the
     /// driver is not here yet.
@@ -2768,7 +2765,6 @@ mod tests {
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             todo: false,
-            browser: None,
             computer: None,
         };
 
@@ -2829,7 +2825,6 @@ mod tests {
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             todo: false,
-            browser: None,
             computer: None,
         };
         assert!(matches!(
@@ -2847,7 +2842,6 @@ mod tests {
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             todo: false,
-            browser: None,
             computer: None,
         };
         assert_eq!(

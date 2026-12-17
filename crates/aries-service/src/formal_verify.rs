@@ -579,7 +579,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             aries_home: Some(aries_home.clone()),
             memory: false,
             todo: false,
-            browser: None,
             computer: None,
         },
     );
@@ -594,7 +593,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             aries_home: Some(aries_home.clone()),
             memory: false,
             todo: false,
-            browser: None,
             computer: None,
         },
     );
@@ -690,7 +688,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             aries_home: Some(tmp_aries_root.clone()),
             memory: false,
             todo: false,
-            browser: None,
             computer: None,
         },
     );

@@ -500,18 +500,6 @@ pub(crate) fn todo_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
     })
 }
 
-/// The browser's stdio MCP server (Browser Use, run by `uvx`), given every
-/// session on a host that has `uvx` ([`crate::browser`]).
-pub(crate) fn browser_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
-    let uvx = start.orchestration.browser.as_deref()?;
-    let (command, args) = crate::browser::command(uvx);
-    Some(OrchMcpSpec {
-        command,
-        args,
-        env: Vec::new(),
-    })
-}
-
 /// The computer-use stdio MCP server (Cua Driver, [`crate::computer`]),
 /// given every session while computer use is on and the driver is here.
 /// Its variables (telemetry off) are in the session's own environment too,
@@ -541,17 +529,6 @@ pub(crate) fn acp_computer_mcp_server(start: &Start) -> Option<Value> {
         "command": spec.command,
         "args": spec.args,
         "env": env,
-    }))
-}
-
-/// `browser_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
-pub(crate) fn acp_browser_mcp_server(start: &Start) -> Option<Value> {
-    let spec = browser_mcp_spec(start)?;
-    Some(json!({
-        "name": crate::browser::SERVER,
-        "command": spec.command,
-        "args": spec.args,
-        "env": [],
     }))
 }
 
@@ -604,14 +581,12 @@ pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
 }
 
 /// ACP `mcpServers` list: `aries_orch` if eligible, `aries_memory` while
-/// memory is on, `aries_browser` where this host has `uvx`, and
-/// `cua-driver` while computer use is on.
+/// memory is on, and `cua-driver` while computer use is on.
 pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
     acp_orch_mcp_server(start)
         .into_iter()
         .chain(acp_memory_mcp_server(start))
         .chain(acp_todo_mcp_server(start))
-        .chain(acp_browser_mcp_server(start))
         .chain(acp_computer_mcp_server(start))
         .collect()
 }

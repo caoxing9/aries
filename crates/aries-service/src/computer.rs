@@ -54,7 +54,7 @@ const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
 "#;
 
 /// What a session is told while it has the driver.
-const HINT: &str = "<computer_use>\nYou can use the apps on this computer through the `cua-driver` MCP tools. Prefer a CLI, an API or the files when they can do the task; use the apps when the task is in their interface or the user asks for it. Work in the background: act on an app's window without bringing it forward or moving the user's pointer, and bring it forward only when a background action did not take. Never touch password managers, Keychain Access or Aries itself. Leave the desktop as you found it.\n</computer_use>";
+const HINT: &str = "<computer_use>\nYou can use the apps on this computer through the `cua-driver` MCP tools. Prefer a CLI, an API or the files when they can do the task; use the apps when the task is in their interface or the user asks for it. A web page that needs the user's logins is such a task: work in their own browser, in a tab you open, with the driver's browser tools (`get_browser_state`, then `browser_navigate`, `browser_click`, `browser_type`), not a browser of your own, which has no logins and meets bot checks. Do not sign in, buy, send, delete or post for the user without their say-so. Work in the background: act on an app's window without bringing it forward or moving the user's pointer, and bring it forward only when a background action did not take. Never touch password managers, Keychain Access or Aries itself. Leave the desktop as you found it.\n</computer_use>";
 
 /// One platform's release archive: its file name, SHA-256 and the program
 /// in it.

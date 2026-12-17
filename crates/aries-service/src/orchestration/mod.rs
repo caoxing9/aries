@@ -319,7 +319,6 @@ fn auto_answer_permission_in(
             memory: crate::memory::enabled(&config),
             todo: crate::todo::enabled(&config),
             // Asking about a tool: no server is started from here.
-            browser: None,
             computer: None,
         },
     };

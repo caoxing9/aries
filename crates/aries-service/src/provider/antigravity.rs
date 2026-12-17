@@ -1183,11 +1183,6 @@ fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: boo
     if let Some(todo) = super::acp_todo_mcp_server(start) {
         out.push(todo);
     }
-    if let Some(browser) = super::acp_browser_mcp_server(start)
-        && !out.iter().any(|s| s["name"] == crate::browser::SERVER)
-    {
-        out.push(browser);
-    }
     if let Some(computer) = super::acp_computer_mcp_server(start)
         && !out.iter().any(|s| s["name"] == crate::computer::SERVER)
     {
@@ -7600,26 +7595,12 @@ mod tests {
                 aries_home: Some(PathBuf::from("/tmp/aries-svc")),
                 memory: false,
                 todo: false,
-                browser: None,
                 computer: None,
             },
         };
         let without_orch = session_mcp_servers_for(&start, false, false);
         assert!(!without_orch.iter().any(|s| s["name"] == "aries_orch"));
-        assert!(!without_orch.iter().any(|s| s["name"] == "aries_browser"));
-
-        start.orchestration.browser = Some(PathBuf::from("/opt/homebrew/bin/uvx"));
-        let with_browser = session_mcp_servers_for(&start, false, false);
-        let browser = with_browser
-            .iter()
-            .find(|s| s["name"] == "aries_browser")
-            .expect("injected aries_browser");
-        assert_eq!(browser["command"], "/usr/bin/env");
-        assert_eq!(browser["args"][1], "/opt/homebrew/bin/uvx");
-        assert_eq!(browser["env"], json!([]));
-        start.orchestration.browser = None;
-
-        assert!(!with_browser.iter().any(|s| s["name"] == "cua-driver"));
+        assert!(!without_orch.iter().any(|s| s["name"] == "cua-driver"));
         start.orchestration.computer = Some(PathBuf::from("/opt/aries/cua-driver"));
         let with_computer = session_mcp_servers_for(&start, false, false);
         let computer = with_computer
