@@ -7,6 +7,7 @@ import type { HostsBridge } from './hosts'
 import type { IslandAsk, IslandState, MenuBarSide } from './island'
 import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
+import type { EndpointModels } from './endpointModels'
 import type { LocalModel } from './models'
 
 export interface ComposerBridge {
@@ -124,6 +125,8 @@ export interface SettingsBridge {
   /** How the CLI at `path` was installed, the command that updates it, and its newest version that way. */
   agentCli(path: string): Promise<{ install: CliInstall | null; command: string | null; latest: string | null }>
   updateAgent(path: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** The models an API endpoint lists, asked from this computer with that key. */
+  endpointModels(base: 'claude' | 'codex', endpoint: string, key: string): Promise<EndpointModels>
   /** Claude Code's or Codex's own installer. */
   /** The config patch that points the service at a CLI it does not find (`unavailable`), or follows a desktop app's CLI; `null`: nothing to change. */
   cliPatch(

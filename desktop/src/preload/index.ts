@@ -82,6 +82,7 @@ const settings = {
   clearPictures: call('settings:clearPictures'),
   agentCli: call('settings:agentCli'),
   updateAgent: call('settings:updateAgent'),
+  endpointModels: call('settings:endpointModels'),
   cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 

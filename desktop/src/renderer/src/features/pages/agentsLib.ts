@@ -383,6 +383,28 @@ export function parseModels(text: string): [string, string][] {
   return out
 }
 
+/** The list with `id` put in, or taken out when it is there. */
+export function toggleModel(text: string, id: string): string {
+  const ids = parseModels(text).map(([m]) => m)
+  return (ids.includes(id) ? ids.filter((m) => m !== id) : [...ids, id]).join(', ')
+}
+
+const plainModel = (id: string): string => id.replace(/\[1m\]$/, '')
+
+/**
+ * A preset given other models than its own (a proxy lists them under its own
+ * ids): its own entry for an id it knows, and none of the settings that name
+ * a model the list does not have.
+ */
+export function presetWithModels(p: Preset, ids: [string, string][]): Pick<KeyInstance, 'models' | 'extraEnv'> {
+  if (!ids.length) return { models: p.models, extraEnv: p.extraEnv }
+  const models = ids.map(
+    ([id]): [string, string] => p.models.find(([m]) => plainModel(m) === plainModel(id)) ?? [id, id],
+  )
+  const has = (id: string) => models.some(([m]) => plainModel(m) === plainModel(id))
+  return { models, extraEnv: p.extraEnv.filter(([name, value]) => !name.endsWith('_MODEL') || has(value)) }
+}
+
 export function keyInstanceProblem(k: KeyInstance): string | null {
   if (!k.label.trim()) return 'Give it a name'
   if (!(k.baseUrl.startsWith('https://') || k.baseUrl.startsWith('http://')))
