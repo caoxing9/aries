@@ -3,6 +3,7 @@ import { type Provider, providerAliasBadge, providerFamily } from '@aries/core/m
 import antigravity from './marks/antigravity.svg?raw'
 import claude from './marks/claude.svg?raw'
 import codex from './marks/codex.svg?raw'
+import deepseek from '../pages/icons/deepseek.svg?raw'
 import gemini from './marks/gemini.svg?raw'
 import grok from './marks/grok.svg?raw'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,7 @@ const SVGS: Record<string, string> = {
   antigravity: clean(antigravity),
   gemini: clean(gemini),
   grok: clean(grok),
+  dsh: clean(deepseek),
 }
 
 /** An agent's family from snapshot metadata (`extends`) else its id prefix (`claude-work` is Claude Code's). */
@@ -38,8 +40,8 @@ export function markSvg(
 }
 
 /**
- * The agent's brand mark: Claude's, Codex's (OpenAI's), Antigravity's, Gemini's
- * or Grok's (xAI's), else a glyph. Whenever multiple accounts/instances share the
+ * The agent's brand mark: Claude's, Codex's (OpenAI's), Antigravity's, Gemini's,
+ * Grok's (xAI's) or DeepSeek's, else a glyph. Whenever multiple accounts/instances share the
  * same CLI family, automatically renders a unified bottom-right alias pill (`AN`,
  * `BO`, `WO`, …) everywhere in the app so accounts are always distinguishable.
  */
