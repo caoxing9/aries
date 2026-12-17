@@ -18,6 +18,8 @@ import {
   forbiddenModel,
   homeFromConfigDir,
   PRESETS,
+  presetWithModels,
+  toggleModel,
   dshEndpointOf,
   dshEndpointPatch,
   dshEndpointProblem,
@@ -140,6 +142,27 @@ describe('agents', () => {
       CLAUDE_CONFIG_DIR: '/h/.claude-glm',
     })
     expect(patch.providers.glm.disallowedTools).toEqual(['WebSearch'])
+  })
+
+  it('gives a preset the models a proxy lists, without the settings that name others', () => {
+    const p = PRESETS.find((x) => x.id === 'deepseek')!
+    expect(presetWithModels(p, [])).toEqual({ models: p.models, extraEnv: p.extraEnv })
+    const own = presetWithModels(p, parseModels('deepseek-v4-pro, gw/other'))
+    expect(own.models).toEqual([
+      ['deepseek-v4-pro[1m]', 'DeepSeek V4 Pro'],
+      ['gw/other', 'gw/other'],
+    ])
+    expect(own.extraEnv.map(([n]) => n)).toEqual([
+      'ANTHROPIC_DEFAULT_OPUS_MODEL',
+      'CLAUDE_CODE_EFFORT_LEVEL',
+      'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+    ])
+  })
+
+  it('puts a model in the typed list, or takes it out', () => {
+    expect(toggleModel('a, b', 'c')).toBe('a, b, c')
+    expect(toggleModel('a b\nc', 'b')).toBe('a, c')
+    expect(toggleModel('', 'a')).toBe('a')
   })
 
   it('adds DeepSeek as Claude Code on its endpoint, web search left on', () => {

@@ -89,11 +89,13 @@ import {
   orchestrationNotePatch,
   parseModels,
   PRESETS,
+  presetWithModels,
   removePatch,
   sameFolder,
   shellQuote,
   sortProviderModels,
   throughGateway,
+  toggleModel,
   versionOf,
 } from './agentsLib'
 import { SCard, Select, SResetButton, SRow, Seg } from './settingsKit'
@@ -1333,6 +1335,113 @@ function Labelled({ label, about, children }: { label: string; about: string; ch
   )
 }
 
+/**
+ * The models of an API endpoint: typed, or picked from the list the endpoint
+ * itself gives once its address and key are in.
+ */
+function ModelsField({
+  base,
+  endpoint,
+  apiKey,
+  value,
+  onChange,
+  placeholder,
+  about,
+}: {
+  base: 'claude' | 'codex'
+  endpoint: string
+  apiKey: string
+  value: string
+  onChange: (text: string) => void
+  placeholder: string
+  about: string
+}) {
+  const [offered, setOffered] = useState<string[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
+  // Another endpoint lists other models.
+  useEffect(() => {
+    setOffered(null)
+    setError(null)
+    setFilter('')
+  }, [base, endpoint])
+  const ready = /^https?:\/\/\S+$/.test(endpoint.trim()) && !!apiKey.trim()
+  const load = () => {
+    setBusy(true)
+    setError(null)
+    const asked = `${base} ${endpoint}`
+    void window.aries.settings
+      .endpointModels(base, endpoint, apiKey)
+      .then((r) => {
+        if (asked !== `${base} ${endpoint}`) return
+        if (r.ok) setOffered(r.ids)
+        else setError(r.error)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false))
+  }
+  const chosen = parseModels(value).map(([m]) => m)
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = (offered ?? []).filter((id) => words.every((w) => id.toLowerCase().includes(w)))
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-medium">{t('Models')}</span>
+        <Button
+          data-testid="provider-fetch-models"
+          size="sm"
+          variant="outline"
+          disabled={!ready || busy}
+          onClick={load}
+        >
+          {busy && <Spinner className="size-3.5" />}
+          {t('Fetch from the endpoint')}
+        </Button>
+      </div>
+      <Input
+        data-testid="provider-models"
+        className="font-mono"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+      />
+      <span className="text-[11px] text-muted-foreground">
+        {ready || offered ? about : `${about}. ${t('With the address and the key in, the endpoint can list them')}`}
+      </span>
+      {error && <Hint className="text-warning">{tf('The endpoint did not list its models: {}', error)}</Hint>}
+      {offered && (
+        <div className="flex flex-col gap-1.5 rounded-lg border p-2">
+          {offered.length > 12 && (
+            <Input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={tf('Filter {} models', String(offered.length))}
+            />
+          )}
+          <div data-testid="provider-offered-models" className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+            {shown.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={chosen.includes(id)}
+                onClick={() => onChange(toggleModel(value, id))}
+                className={cn(
+                  'rounded-md border px-2 py-0.5 font-mono text-[11px] hover:bg-accent/60',
+                  chosen.includes(id) ? 'border-primary bg-primary/10' : 'text-muted-foreground',
+                )}
+              >
+                {id}
+              </button>
+            ))}
+            {!shown.length && <span className="text-[11px] text-muted-foreground">{t('None match')}</span>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AddProviderDialog({ onClose }: { onClose: () => void }) {
   const providers = useApp((s) => s.providers)
   const config = usePages((s) => s.config)
@@ -1370,8 +1479,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
         // A preset's address can be replaced, for a proxy that serves the same API.
         baseUrl: url.trim() || p?.baseUrl || '',
         key,
-        models: p ? p.models : parseModels(models),
-        extraEnv: p?.extraEnv ?? [],
+        ...(p ? presetWithModels(p, parseModels(models)) : { models: parseModels(models), extraEnv: [] }),
         claudeDir: b === 'claude' ? absoluteDir(`~/.claude-${id}`, home) : null,
         webSearch: p?.webSearch,
       },
@@ -1431,7 +1539,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       <button
         type="button"
         onClick={() => {
-          if (!selected) setUrl('')
+          if (!selected) {
+            setUrl('')
+            setModels('')
+          }
           setKind(k)
         }}
         className={cn(
@@ -1631,7 +1742,6 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
           <>
             {kind.preset !== null ? (
               <>
-                <Hint className="font-mono">{PRESETS[kind.preset].models.map(([, l]) => l).join(', ')}</Hint>
                 <Labelled
                   label={t('Endpoint')}
                   about={t('Leave empty for the official address, or enter a proxy that serves the same API')}
@@ -1644,6 +1754,15 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                     placeholder={PRESETS[kind.preset].baseUrl}
                   />
                 </Labelled>
+                <ModelsField
+                  base={PRESETS[kind.preset].base === 'codex' ? 'codex' : 'claude'}
+                  endpoint={url.trim() || PRESETS[kind.preset].baseUrl}
+                  apiKey={key}
+                  value={models}
+                  onChange={setModels}
+                  placeholder={PRESETS[kind.preset].models.map(([m]) => m).join(', ')}
+                  about={t('Leave empty for its own models, or list the ids the proxy serves, the default first')}
+                />
               </>
             ) : (
               <>
@@ -1669,14 +1788,15 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                     }
                   />
                 </Labelled>
-                <Labelled label={t('Models')} about={t('Their ids, the default first')}>
-                  <Input
-                    className="font-mono"
-                    value={models}
-                    onChange={(e) => setModels(e.target.value)}
-                    placeholder={t('Model ids, the default first, e.g. model-a, model-b')}
-                  />
-                </Labelled>
+                <ModelsField
+                  base={base === 'codex' ? 'codex' : 'claude'}
+                  endpoint={url}
+                  apiKey={key}
+                  value={models}
+                  onChange={setModels}
+                  placeholder={t('Model ids, the default first, e.g. model-a, model-b')}
+                  about={t('Their ids, the default first')}
+                />
               </>
             )}
             <Labelled label={t('Name')} about={t('Shown in the provider list and the model picker')}>

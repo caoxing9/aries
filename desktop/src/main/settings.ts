@@ -8,7 +8,8 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { BrowserWindow, ipcMain, shell } from 'electron'
+import { BrowserWindow, ipcMain, net, shell } from 'electron'
+import { type EndpointModels, modelIdsOf, modelListUrls } from '../shared/endpointModels'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 
@@ -529,6 +530,44 @@ function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
   return fonts
 }
 
+/**
+ * The models an API endpoint lists, asked from this computer with the key
+ * about to be saved: both ways of sending it, since a gateway reads either.
+ */
+async function endpointModels(base: unknown, endpoint: unknown, key: unknown): Promise<EndpointModels> {
+  if ((base !== 'claude' && base !== 'codex') || typeof endpoint !== 'string' || typeof key !== 'string')
+    return { ok: false, error: 'bad request' }
+  const urls = modelListUrls(base, endpoint)
+  if (!urls.length) return { ok: false, error: 'not a URL' }
+  const token = key.trim()
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+    if (base === 'claude') {
+      headers['x-api-key'] = token
+      headers['anthropic-version'] = '2023-06-01'
+    }
+  }
+  let error = ''
+  for (const url of urls) {
+    try {
+      const res = await net.fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+      if (!res.ok) {
+        error ||= `HTTP ${res.status}`
+        // The key was refused: the other addresses would refuse it too.
+        if (res.status === 401 || res.status === 403) break
+        continue
+      }
+      const ids = modelIdsOf(await res.json().catch(() => null))
+      if (ids?.length) return { ok: true, ids }
+      error ||= 'no model list'
+    } catch (e) {
+      error ||= e instanceof Error ? e.message : String(e)
+    }
+  }
+  return { ok: false, error: error || 'no model list' }
+}
+
 // ---------------------------------------------------------------------------
 
 export function registerSettings(): void {
@@ -549,6 +588,9 @@ export function registerSettings(): void {
   ipcMain.handle('settings:clearPictures', () => rmSync(dataPath('sent-pictures'), { recursive: true, force: true }))
   ipcMain.handle('settings:agentCli', (_event, path: unknown) => agentCli(path))
   ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
+  ipcMain.handle('settings:endpointModels', (_event, base: unknown, endpoint: unknown, key: unknown) =>
+    endpointModels(base, endpoint, key),
+  )
   ipcMain.handle('settings:cliPatch', (_event, provider: unknown, unavailable: unknown, command: unknown) =>
     typeof provider === 'string' ? cliPatch(provider, unavailable === true, command) : null,
   )
