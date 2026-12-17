@@ -298,6 +298,7 @@ function GroupHeader({ section }: { section: Section }) {
 const TONE: Record<RowStatus, { fill: string; color: string }> = {
   running: { fill: 'bg-primary/15', color: 'primary' },
   'needs-you': { fill: 'bg-warning/15', color: 'warning' },
+  waiting: { fill: 'bg-muted-foreground/10', color: 'muted-foreground' },
   failed: { fill: 'bg-destructive/15', color: 'destructive' },
   done: { fill: 'bg-success/15', color: 'success' },
   idle: { fill: 'bg-muted-foreground/10', color: 'muted-foreground' },

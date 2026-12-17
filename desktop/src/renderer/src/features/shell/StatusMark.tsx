@@ -1,4 +1,4 @@
-import { Hand } from 'lucide-react'
+import { Clock, Hand } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { t } from '@/i18n'
 import { type RowStatus, STATUS_LABEL } from '@aries/core/sidebar'
@@ -8,6 +8,7 @@ const DOT: Record<RowStatus, string> = {
   idle: 'bg-[var(--dot-idle)]',
   running: 'bg-[var(--dot-running)]',
   'needs-you': 'bg-[var(--dot-warning)]',
+  waiting: 'bg-[var(--dot-idle)]',
   done: 'bg-[var(--dot-success)]',
   failed: 'bg-[var(--dot-danger)]',
 }
@@ -115,11 +116,12 @@ export function Spark({ size = 13, className }: { size?: number; className?: str
 }
 
 /**
- * A sidebar row's mark: nothing at rest, a hand
- * raised when it waits for you, the working mark while it runs, else a dot.
+ * A sidebar row's mark: nothing at rest, a hand raised when it waits for
+ * you, a clock while it waits out the usage limit, the working mark while it
+ * runs, else a dot. `title`: what it says held over, in place of its state's name.
  */
-export function StatusMark({ status, className }: { status: RowStatus; className?: string }) {
-  const label = t(STATUS_LABEL[status])
+export function StatusMark({ status, title, className }: { status: RowStatus; title?: string; className?: string }) {
+  const label = title ?? t(STATUS_LABEL[status])
   return (
     <span
       className={cn('inline-flex size-[15px] shrink-0 items-center justify-center', className)}
@@ -130,6 +132,8 @@ export function StatusMark({ status, className }: { status: RowStatus; className
     >
       {status === 'needs-you' ? (
         <Hand className="hand-wave size-[13px] text-[var(--dot-warning)]" />
+      ) : status === 'waiting' ? (
+        <Clock className="size-[13px] text-muted-foreground" />
       ) : status === 'running' ? (
         <Spark />
       ) : status !== 'idle' ? (
