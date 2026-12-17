@@ -21,6 +21,7 @@ import { Shell } from '@/features/layout/Shell'
 import { SidebarButton } from '@/features/layout/SidebarButton'
 import { LayoutProvider, useLayout } from '@/lib/useLayout'
 import { startApp } from '@/lib/app'
+import { startWidgetSync } from '@/features/usage/store'
 import { loadSettings, onPushPrefs, pushPrefs } from '@/features/settings/store'
 import { loadHosts, useHosts } from '@/lib/hosts'
 import { loadPictures } from '@/lib/pictures'
@@ -67,6 +68,7 @@ export default function RootLayout() {
         setPushPrefs(pushPrefs)
         onPushPrefs(() => void register())
         startApp()
+        startWidgetSync()
         void startPush()
       }
       void SplashScreen.hideAsync()

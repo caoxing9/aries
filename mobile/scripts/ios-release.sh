@@ -43,6 +43,22 @@ else
 fi
 export APPLE_TEAM_ID="$TEAM"
 
+# The app group the Home Screen widgets read the usage from (app.config.ts):
+# only when both profiles have it (its bundle ids given it at the developer
+# portal), else the app is built without it, and the widgets ask to open it.
+APP_GROUP=group.dev.aries.app
+has_group() {
+  PLIST="$(mktemp)"
+  security cms -D -i "$1" > "$PLIST"
+  /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$PLIST" 2>/dev/null | grep -qx "[[:space:]]*$APP_GROUP"
+}
+if [ -n "$WIDGET_NAME" ] && has_group "$PROFILE" && has_group "$WIDGET_PROFILE"; then
+  echo "The profiles have $APP_GROUP: the widgets show the usage"
+else
+  echo "::warning::A profile lacks the app group $APP_GROUP: the widgets cannot show the usage"
+  export ARIES_APP_GROUP=0
+fi
+
 CI=1 pnpm exec expo prebuild -p ios --clean --no-install
 (cd ios && pod install)
 

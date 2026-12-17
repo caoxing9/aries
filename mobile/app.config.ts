@@ -42,6 +42,13 @@ const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) =>
 // profile for it).
 const LIVE_ACTIVITY = process.env.ARIES_LIVE_ACTIVITY !== '0'
 
+// The app group the app keeps the usage in for the Home Screen widgets (in
+// the same extension, `targets/live-activity/UsageWidgets.swift`), the
+// widget's extension given it too by @bacons/apple-targets. Both profiles
+// must have it: `ARIES_APP_GROUP=0` builds without it (the release script's
+// when a profile has not), and the widgets then ask to open the app.
+const APP_GROUP = LIVE_ACTIVITY && process.env.ARIES_APP_GROUP !== '0'
+
 // One string for the library's access, which both the picker and the recent-photo offer ask (iOS keeps one).
 const PHOTOS = 'Aries sends the pictures you pick to your agents, and offers the photo you just took to send.'
 
@@ -70,6 +77,7 @@ const config: ExpoConfig = {
     // The release's run number (CI), so each upload is a new build.
     buildNumber: process.env.BUILD_NUMBER ?? '1',
     supportsTablet: true,
+    ...(APP_GROUP ? { entitlements: { 'com.apple.security.application-groups': ['group.dev.aries.app'] } } : {}),
     infoPlist: {
       NSCameraUsageDescription: 'Aries uses the camera to scan the pairing QR code your computer shows.',
       NSLocalNetworkUsageDescription:

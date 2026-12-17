@@ -6,8 +6,9 @@
 import { File, Paths } from 'expo-file-system'
 import { create } from 'zustand'
 import { uuid } from '@aries/core/session'
-import { session } from '@/lib/app'
+import { session, useActive } from '@/lib/app'
 import { useHosts } from '@/lib/hosts'
+import { isZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { hostUsage, planLimits, resetCredits, spendResetCredit, UsageUnavailable } from './api'
 import {
@@ -20,6 +21,8 @@ import {
   rfc3339,
   type UsageWindow,
 } from './report'
+import { saveForWidgets } from './widget'
+import { widgetsSupported } from '../../../modules/aries-widgets'
 
 interface UsageState {
   /** The computer these are of. */
@@ -108,12 +111,26 @@ function recordLimits(host: string | null, list: ProviderUsage[]): void {
   saveHistory(history)
 }
 
+/** What the Usage tab has now, kept for the Home Screen widgets. */
+function keepForWidgets(host: string | null): void {
+  if (!host) return
+  const { limits, report } = get()
+  const hostName = useHosts.getState().hosts.find((h) => h.id === host)?.name ?? ''
+  try {
+    saveForWidgets({ host, hostName, zh: isZh(), at: nowSecs() }, limits, report)
+  } catch (error) {
+    console.warn('Could not keep the usage for the widgets', (error as Error).message)
+  }
+}
 async function loadReport(host: string | null): Promise<void> {
   if (get().reading) return
   set({ reading: true })
   try {
     const report = await hostUsage()
-    if (get().host === host) set({ report, reportUnavailable: false })
+    if (get().host === host) {
+      set({ report, reportUnavailable: false })
+      if (report) keepForWidgets(host)
+    }
   } catch (error) {
     if (get().host === host) set(error instanceof UsageUnavailable ? { reportUnavailable: true } : {})
   } finally {
@@ -128,6 +145,7 @@ async function loadLimits(host: string | null): Promise<void> {
     if (get().host !== host) return
     recordLimits(host, list)
     set({ limits: list, limitsError: undefined })
+    keepForWidgets(host)
   } catch (error) {
     if (get().host === host) set({ limits: get().limits ?? [], limitsError: (error as Error).message })
   } finally {
@@ -159,6 +177,40 @@ export function refreshUsage(): void {
 /** Asks again when the last time was a while ago, or of another computer (the tab shown again). */
 export function refreshIfStale(maxAgeMs = 60_000): void {
   if (Date.now() - lastAt > maxAgeMs || get().host !== useHosts.getState().current) refreshUsage()
+}
+
+/** How old the widgets' usage may get while the app is open and connected before it is asked again. */
+const WIDGET_MAX_AGE_MS = 15 * 60_000
+let widgetSyncStarted = false
+
+/**
+ * Keeps the Home Screen widgets' usage fresh while the app is open: asked
+ * again when the app comes to the front connected, or connects, and has not
+ * asked for a while (the Usage tab asks on its own when shown).
+ */
+export function startWidgetSync(): void {
+  if (widgetSyncStarted || !widgetsSupported()) return
+  widgetSyncStarted = true
+  let unwatch: (() => void) | null = null
+  const check = () => {
+    const s = useActive.getState()
+    if (s.foreground && s.session?.store.getState().conn.status === 'open') refreshIfStale(WIDGET_MAX_AGE_MS)
+  }
+  const watch = () => {
+    unwatch?.()
+    const store = useActive.getState().session?.store
+    unwatch = store
+      ? store.subscribe((now, before) => {
+          if (now.conn.status !== before.conn.status) check()
+        })
+      : null
+    check()
+  }
+  useActive.subscribe((now, before) => {
+    if (now.session !== before.session) watch()
+    else if (now.foreground && !before.foreground) check()
+  })
+  watch()
 }
 
 /** The attempts' names by provider and credit: a retry after no answer is the same attempt, not a second credit. */
