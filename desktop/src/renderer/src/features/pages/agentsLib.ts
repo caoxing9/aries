@@ -570,11 +570,45 @@ export function versionOf(text: string): string | null {
   )
 }
 
+const PRERELEASE = /^(\d+(?:\.\d+)+)-((?:alpha|beta|rc|pre|preview|next|canary|dev|nightly)[0-9A-Za-z.]*)/i
+
+/** The version with its pre-release (`0.3.0-rc.3`), which `versionOf` leaves out: what an update is weighed against. */
+export function fullVersionOf(text: string): string | null {
+  const version = versionOf(text)
+  if (!version) return null
+  for (const word of text.split(/[\s(),]/)) {
+    const at = word.indexOf(version)
+    const m = at >= 0 ? PRERELEASE.exec(word.slice(at)) : null
+    if (m && m[1] === version) return `${version}-${m[2]}`
+  }
+  return version
+}
+
+/** Whether `latest` is past `installed`, a pre-release coming before its release (`0.3.0-rc.3` < `0.3.0`). */
 export function newer(installed: string, latest: string): boolean {
-  const a = installed.split('.').map((n) => Number.parseInt(n, 10) || 0)
-  const b = latest.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  const parts = (v: string): [number[], string[] | null] => {
+    const dash = v.indexOf('-')
+    const core = (dash < 0 ? v : v.slice(0, dash)).split('.').map((n) => Number.parseInt(n, 10) || 0)
+    return [core, dash < 0 ? null : v.slice(dash + 1).split('.')]
+  }
+  const [a, pa] = parts(installed)
+  const [b, pb] = parts(latest)
   for (let i = 0; i < Math.max(a.length, b.length); i++)
     if ((b[i] ?? 0) !== (a[i] ?? 0)) return (b[i] ?? 0) > (a[i] ?? 0)
+  if (!pa) return false
+  if (!pb) return true
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i]
+    const y = pb[i]
+    if (x === y) continue
+    if (x === undefined) return true
+    if (y === undefined) return false
+    const nx = /^\d+$/.test(x)
+    const ny = /^\d+$/.test(y)
+    if (nx && ny) return Number(y) > Number(x)
+    if (nx !== ny) return nx
+    return y > x
+  }
   return false
 }
 

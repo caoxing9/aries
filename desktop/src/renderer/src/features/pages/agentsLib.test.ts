@@ -37,6 +37,7 @@ import {
   sameFolder,
   throughGateway,
   versionOf,
+  fullVersionOf,
 } from './agentsLib'
 import { luminance, mix, parseHex, themeCss } from './look'
 
@@ -227,6 +228,19 @@ describe('agents', () => {
     expect(newer('1.5.25', '1.5.27')).toBe(true)
     expect(newer('2.1.322', '2.1.322')).toBe(false)
     expect(newer('0.10.0', '0.9.9')).toBe(false)
+  })
+
+  it('weighs a pre-release as before its release, and against itself as the same', () => {
+    expect(fullVersionOf('0.3.0-rc.3')).toBe('0.3.0-rc.3')
+    expect(fullVersionOf('codex-cli 0.171.0-alpha.13.2')).toBe('0.171.0-alpha.13.2')
+    expect(fullVersionOf('2.1.321 (Claude Code)')).toBe('2.1.321')
+    expect(fullVersionOf('1.2.3-linux-x64')).toBe('1.2.3')
+    expect(newer('0.3.0-rc.3', '0.3.0-rc.3')).toBe(false)
+    expect(newer('0.3.0-rc.2', '0.3.0-rc.3')).toBe(true)
+    expect(newer('0.3.0-rc.3', '0.3.0-rc.10')).toBe(true)
+    expect(newer('0.3.0-rc.3', '0.3.0')).toBe(true)
+    expect(newer('0.3.0', '0.3.0-rc.3')).toBe(false)
+    expect(newer('0.2.9', '0.3.0-rc.3')).toBe(true)
   })
 
   it('reads and patches per-provider defaults, auto-routing, notes, and orchestration targets', () => {
