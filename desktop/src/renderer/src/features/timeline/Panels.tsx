@@ -534,7 +534,9 @@ function Shown({ artifact, scripts = false }: { artifact: Artifact; scripts?: bo
       <iframe
         title={artifact.name}
         src={fileUrl(artifact.path)}
-        sandbox={scripts ? 'allow-scripts' : ''}
+        // `allow-same-origin` gives the page its own origin (`aries-file://local`, not the app's), so
+        // `localStorage` and the like work; it still cannot reach the app's window.
+        sandbox={scripts ? 'allow-scripts allow-same-origin' : ''}
         className="size-full border-0 bg-white"
       />
     )
