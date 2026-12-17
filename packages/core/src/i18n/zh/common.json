@@ -569,6 +569,7 @@
   "Layout": "布局",
   "Leave a comment": "写评论",
   "Leave a comment for the agent": "给智能体留言",
+  "Leave empty for the official address, or enter a proxy that serves the same API": "留空使用官方地址，也可以填兼容同一接口的代理地址",
   "Let go to stop": "松开结束",
   "Light": "浅色",
   "Light or dark, the interface's colours, its accent and background.": "浅色或深色，界面的配色、强调色和背景。",
