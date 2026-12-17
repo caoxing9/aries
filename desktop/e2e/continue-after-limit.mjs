@@ -97,8 +97,16 @@ try {
   const away = Date.parse(stopped.continueAt) / 1000 - limit.lifts
   assert.equal(away, 15, 'a little past when the limit lifts')
   await page.getByText(/hit your 5-hour limit/).waitFor()
+  // Its row in the sidebar too: a clock, saying when, held over; not the mark of a failure.
+  const row = page.locator('aside [data-testid$="-row"]').filter({ hasText: 'What is in this folder?' }).first()
+  const clock = row.locator('[role="img"][data-status="waiting"]')
+  await clock.waitFor({ state: 'attached', timeout: 10_000 })
+  assert.equal(await row.getAttribute('data-status'), 'waiting')
+  assert.match(await clock.getAttribute('title'), word(/^Continues by itself at \d/, /^\d.* 自动继续$/))
+  // The pointer away from the row, whose buttons take the mark's place under it.
+  await page.mouse.move(700, 500)
   await shot('waits')
-  console.log('  ok  stopped halfway by the limit, it says when it goes on')
+  console.log('  ok  stopped halfway by the limit, it says when it goes on, in its sidebar row too')
 
   // Nothing pressed.
   await page
@@ -108,6 +116,7 @@ try {
   await page.getByText('The folder holds').first().waitFor({ timeout: 30_000 })
   assert.equal(await wait.count(), 0)
   assert.equal((await agentOf(id)).continueAt, undefined)
+  assert.notEqual(await row.getAttribute('data-status'), 'waiting')
   await shot('went-on')
   console.log('  ok  the limit lifted, it went on by itself and finished')
 
@@ -119,6 +128,7 @@ try {
   await wait.waitFor({ state: 'detached', timeout: 10_000 })
   const left = await agentOf(id)
   assert.deepEqual([left.status, left.continueAt], ['error', undefined])
+  await until('its row no longer waits', async () => (await row.getAttribute('data-status')) !== 'waiting')
   await page.getByRole('button', { name: word('Retry', '重试'), exact: true }).waitFor()
   console.log('  ok  told not to, it stays stopped, with its button')
 

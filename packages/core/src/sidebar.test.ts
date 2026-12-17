@@ -69,6 +69,12 @@ describe('rows', () => {
     expect(rowStatus(agent({ requiresAttention: true }))).toBe('done')
     expect(rowStatus(agent({ requiresAttention: true, status: 'error' }))).toBe('failed')
     expect(rowStatus(agent({ requiresAttention: true, attentionReason: 'needs_input' }))).toBe('needs-you')
+    // Stopped by the usage limit: waiting, not failed, and still so once seen.
+    const limited = { status: 'error', continueAt: '2026-12-17T07:00:15Z' } as const
+    expect(rowStatus(agent({ ...limited, requiresAttention: true }))).toBe('waiting')
+    expect(rowStatus(agent(limited))).toBe('waiting')
+    expect(mostUrgent(['done', 'waiting', 'idle'])).toBe('waiting')
+    expect(mostUrgent(['waiting', 'running', 'failed'])).toBe('failed')
     expect(mostUrgent(['done', 'running', 'idle'])).toBe('running')
     expect(mostUrgent([])).toBe('idle')
     // Supervised worker pending input rolls up to parent rowStatus without listing child in sidebar.

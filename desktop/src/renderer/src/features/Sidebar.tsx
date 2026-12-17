@@ -101,7 +101,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { t, tf } from '@/i18n'
+import { isZh, t, tf } from '@/i18n'
+import { chatTime } from '@aries/core/text'
 import { type Subagent } from '@aries/core/conversation'
 import { type Agent, folderName, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { useRegistry } from '@/lib/registry'
@@ -1364,6 +1365,7 @@ function Row({
   leadingAction,
   title,
   status,
+  statusTitle,
   badge,
   extra,
   collapsedBadge,
@@ -1381,6 +1383,8 @@ function Row({
   leadingAction?: ReactNode
   title: string
   status: RowStatus
+  /** What its mark says held over, when more than its state's name. */
+  statusTitle?: string
   badge?: number
   extra?: ReactNode
   /** Quiet resting-only indicator (e.g. collapsed subtask count) that smoothly yields to hover actions. */
@@ -1470,7 +1474,7 @@ function Row({
                   menuOpen ? 'max-w-0 opacity-0' : 'max-w-[19.5px]',
                 )}
               >
-                <StatusMark status={status} className="mr-[4.5px]" />
+                <StatusMark status={status} title={statusTitle} className="mr-[4.5px]" />
               </span>
             )}
           </div>
@@ -1573,6 +1577,10 @@ function RowMenu({
   )
 }
 
+/** When a conversation waiting out the usage limit goes on, as its mark says it held over. */
+const continuesAt = (agent?: Agent): string | undefined =>
+  agent?.continueAt ? tf('Continues by itself at {}', chatTime(agent.continueAt, undefined, isZh())) : undefined
+
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
 const ConversationRow = memo(function ConversationRow({
   agent,
@@ -1645,6 +1653,7 @@ const ConversationRow = memo(function ConversationRow({
         }
         title={title}
         status={status}
+        statusTitle={status === 'waiting' ? continuesAt(agent) : undefined}
         badge={badge}
         collapsedBadge={
           showTree && !treeExpanded ? (
@@ -1753,6 +1762,7 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
         }
         title={title}
         status={status}
+        statusTitle={status === 'waiting' ? continuesAt(shown) : undefined}
         badge={badge}
         extra={
           w.labels?.length ? (

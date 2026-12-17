@@ -9,8 +9,8 @@ import { type Agent, folderName, isSupervisedWorker, type Project, type Workspac
 /** How many of a workspace's conversations show before "Show more". */
 export const CONVERSATIONS_SHOWN = 8
 
-/** What a row says of its conversation. */
-export type RowStatus = 'idle' | 'running' | 'needs-you' | 'done' | 'failed'
+/** What a row says of its conversation; `waiting`: stopped by the usage limit, it goes on by itself once that lifts (`Agent.continueAt`). */
+export type RowStatus = 'idle' | 'running' | 'needs-you' | 'waiting' | 'done' | 'failed'
 
 interface SidebarIndex {
   all: Agent[]
@@ -90,13 +90,15 @@ function getSidebarIndex(agents: Record<string, Agent>): SidebarIndex {
 
 /**
  * What a conversation asks of the user, as the sidebar marks it: an approval
- * or a question (needs you), a failure not yet seen, its work, a finished
- * turn not yet seen (done); nothing once seen.
+ * or a question (needs you), the usage limit it waits out (seen or not: it
+ * is not over), a failure not yet seen, its work, a finished turn not yet
+ * seen (done); nothing once seen.
  */
 export function rowStatus(a: Agent, agents?: Record<string, Agent>): RowStatus {
   const unseen = a.requiresAttention
   let own: RowStatus
   if (a.pending.length || (unseen && a.attentionReason === 'needs_input')) own = 'needs-you'
+  else if (a.continueAt) own = 'waiting'
   else if (unseen && (a.status === 'error' || a.attentionReason === 'error')) own = 'failed'
   else if (a.status === 'running' || a.status === 'initializing') own = 'running'
   else own = unseen ? 'done' : 'idle'
@@ -127,7 +129,7 @@ export function rowStatus(a: Agent, agents?: Record<string, Agent>): RowStatus {
   return best
 }
 
-const RANK: Record<RowStatus, number> = { 'needs-you': 4, failed: 3, running: 2, done: 1, idle: 0 }
+const RANK: Record<RowStatus, number> = { 'needs-you': 5, failed: 4, running: 3, waiting: 2, done: 1, idle: 0 }
 
 /** The one of several conversations' marks a workspace shows: what most wants the user. */
 export function mostUrgent(marks: RowStatus[]): RowStatus {
@@ -138,6 +140,7 @@ export const STATUS_LABEL: Record<RowStatus, string> = {
   idle: 'Idle',
   running: 'Running',
   'needs-you': 'Needs input',
+  waiting: 'Waiting for the usage limit to lift',
   done: 'Done',
   failed: 'Failed',
 }
