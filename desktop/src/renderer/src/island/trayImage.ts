@@ -1,6 +1,6 @@
 // Aries's mark in the menu bar with what waits, runs, failed and just ended to its left (or right, as chosen),
 // drawn as one picture (`src/main/island.ts` asks, the popover's page draws):
-// a hand, the working spark, a warning and a tick in the island's colours, each with its
+// a hand, the working spark, a warning, a clock (the usage limit) and a tick in the island's colours, each with its
 // count, on a black pill as the island is black: it stands out on any menu
 // bar, light or dark, and the mark and the counts are white on it.
 
@@ -24,6 +24,7 @@ const HAND = [
   'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
 ]
 const CHECK = ['M20 6 9 17l-5-5']
+const CLOCK = ['M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0', 'M12 6v6l4 2']
 const WARNING = ['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3', 'M12 9v4', 'M12 17h.01']
 /**
  * ✳, the sidebar's running mark (`Spark`), held: eight spokes through the middle. A still arc reads as a stuck
@@ -36,6 +37,7 @@ const TONES = {
   waiting: '#fcd34d',
   running: '#7dd3fc',
   failed: '#f87171',
+  limited: '#d4d4d8',
   done: '#6ee7b7',
 } as const
 /** The pill's black and what is drawn on it. */
@@ -84,6 +86,7 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
       ['waiting', ask.waiting],
       ['running', ask.running],
       ['failed', ask.failed],
+      ['limited', ask.limited],
       ['done', ask.done],
     ] as const
   ).filter(([, n]) => n > 0)
@@ -123,6 +126,7 @@ export async function drawTrayImage(ask: TrayDraw): Promise<string> {
     if (kind === 'waiting') stroke(ctx, HAND, color, 2.6)
     else if (kind === 'running') stroke(ctx, SPARK, color, 2.8)
     else if (kind === 'failed') stroke(ctx, WARNING, color, 2.6)
+    else if (kind === 'limited') stroke(ctx, CLOCK, color, 2.6)
     else stroke(ctx, CHECK, color, 3)
     ctx.restore()
     x += ICON + 3

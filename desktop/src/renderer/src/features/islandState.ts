@@ -1,16 +1,18 @@
 // What the island at the notch shows, worked out from the agents as the
 // phone's Live Activity is: the conversations that wait for you, run,
-// failed or ended unread, most pressing first (`./island.ts` sends it).
+// failed, wait for the usage limit to lift or ended unread, most pressing
+// first (`./island.ts` sends it).
 
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { type Agent, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
-import { t } from '@/i18n'
+import { isZh, t, tf } from '@/i18n'
+import { chatTime } from '@aries/core/text'
 import type { IslandRow, IslandStage, IslandState } from '../../../shared/island'
 
 /** How many rows it carries at most. */
 const MOST = 5
 
-const ORDER: Record<IslandStage, number> = { waiting: 0, question: 0, running: 1, failed: 2, done: 3 }
+const ORDER: Record<IslandStage, number> = { waiting: 0, question: 0, running: 1, failed: 2, limited: 3, done: 4 }
 
 const time = (iso: string | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
@@ -83,6 +85,11 @@ export function islandRowOf(
     return null
   }
   if (isRunning(agent)) return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
+  // Stopped by the usage limit, it goes on by itself: not a failure, and shown, read or not, until it does.
+  if (agent.continueAt) {
+    const detail = tf('Continues by itself at {}', chatTime(agent.continueAt, undefined, isZh()))
+    return { ...base, stage: 'limited', detail, at: time(agent.continueAt) }
+  }
   const breakerTripped = (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
   if ((agent.status === 'error' || breakerTripped) && agent.requiresAttention) {
     const detail = breakerTripped
@@ -117,6 +124,7 @@ export function islandStateOf(
     waiting: count('waiting', 'question'),
     running: count('running'),
     failed: count('failed'),
+    limited: count('limited'),
     done: count('done'),
     zh,
     bump: 0,

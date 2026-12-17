@@ -8,7 +8,7 @@
 // mark in the menu bar, the island as it opens, in a popover of its own
 // (`MenuBarPanel`).
 
-import { AppWindow, Check, Hand, Plus, TriangleAlert } from 'lucide-react'
+import { AppWindow, Check, Clock, Hand, Plus, TriangleAlert } from 'lucide-react'
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -40,6 +40,7 @@ const WORDS = {
   question: ['Has a question', '需要回答'],
   running: ['Running', '运行中'],
   failed: ['Failed', '失败'],
+  limited: ['Usage limit', '用量限制'],
   done: ['Done', '已完成'],
   allow: ['Allow', '允许'],
   deny: ['Deny', '拒绝'],
@@ -56,6 +57,7 @@ const TONE: Record<IslandStage, string> = {
   question: 'text-amber-400',
   running: 'text-sky-400',
   failed: 'text-red-400',
+  limited: 'text-zinc-300',
   done: 'text-emerald-400',
 }
 
@@ -64,12 +66,13 @@ function StageIcon({ stage, className }: { stage: IslandStage; className?: strin
   // Waiting on you (an approval or a question): a little hand, waving.
   if (stage === 'waiting' || stage === 'question')
     return <Hand className={cn('hand-wave size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
-  const Glyph = stage === 'failed' ? TriangleAlert : Check
+  const Glyph = stage === 'failed' ? TriangleAlert : stage === 'limited' ? Clock : Check
   return <Glyph className={cn('size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
 }
 
-/** `4:05`, `1:02:09` while it runs or waits; `3m`, `2h` since it ended. */
+/** `4:05`, `1:02:09` while it runs or waits; `3m`, `2h` since it ended; nothing while it waits for the usage limit (its line says when). */
 function since(row: IslandRow, now: number): string {
+  if (row.stage === 'limited') return ''
   const secs = Math.max(0, Math.floor((now - row.at) / 1000))
   if (row.stage === 'done' || row.stage === 'failed') {
     if (secs < 60) return `${secs}s`
@@ -188,7 +191,8 @@ function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
 }
 
 /**
- * Beside the notch: how many wait, else how many run, else how many failed, else how many ended (a number, so the
+ * Beside the notch: how many wait, else how many run, else how many failed, else how many wait for the usage limit,
+ * else how many ended (a number, so the
  * side stays narrow): of the kind its mark at the other side is, the most pressing.
  */
 function RestRight({ state }: { state: IslandState }) {
@@ -199,7 +203,9 @@ function RestRight({ state }: { state: IslandState }) {
         ? [state.running, 'text-sky-400']
         : state.failed > 0
           ? [state.failed, 'text-red-400']
-          : [state.done, 'text-emerald-400']
+          : state.limited > 0
+            ? [state.limited, 'text-zinc-300']
+            : [state.done, 'text-emerald-400']
   return <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{count}</span>
 }
 

@@ -6,8 +6,11 @@
 export const OPEN_ARIES = ['Open Aries', '打开 Aries'] as const
 export const NEW_CONVERSATION = ['New conversation', '新建会话'] as const
 
-/** `waiting` for an approval, `question` for an answer, `running`, `failed`, `done` (finished, not read). */
-export type IslandStage = 'waiting' | 'question' | 'running' | 'failed' | 'done'
+/**
+ * `waiting` for an approval, `question` for an answer, `running`, `failed`, `limited` (stopped by the usage limit,
+ * it goes on by itself once that lifts), `done` (finished, not read).
+ */
+export type IslandStage = 'waiting' | 'question' | 'running' | 'failed' | 'limited' | 'done'
 
 export interface IslandRow {
   /** The agent's id. */
@@ -22,7 +25,7 @@ export interface IslandRow {
   permissionId?: string
   /** That approval's actions other than allow and deny, as buttons (a question's options). */
   options?: { id: string; label: string }[]
-  /** When its turn began (running, waiting) or ended (ms). */
+  /** When its turn began (running, waiting) or ended (ms); `limited`: when it goes on. */
   at: number
 }
 
@@ -31,6 +34,8 @@ export interface IslandState {
   waiting: number
   running: number
   failed: number
+  /** Waiting for the usage limit to lift. */
+  limited: number
   /** Ended well: those that failed are not among them. */
   done: number
   /** The page's language. */
@@ -65,6 +70,7 @@ export interface TrayDraw {
   waiting: number
   running: number
   failed: number
+  limited: number
   done: number
   /** The mark (its template picture at twice its size), as a data URL. */
   mark: string

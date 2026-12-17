@@ -116,7 +116,7 @@ The type is `AriesActivityAttributes` (attributes `{ host }`: the
 computer's id at the gateway), its `ContentState`:
 
 ```json
-{ "waiting": 1, "running": 2, "done": 0, "failed": 0,
+{ "waiting": 1, "running": 2, "done": 0, "failed": 0, "limited": 0,
   "rows": [{ "id": "<agent>", "stage": "permission", "label": "需要授权", "title": "修登录页",
              "mark": "CC", "detail": "npm test", "permission": "<its id>", "at": 1796283600 }],
   "icon": "synthwave" }
@@ -124,10 +124,14 @@ computer's id at the gateway), its `ContentState`:
 
 `done` counts all that ended, `failed` how many of them failed (an app
 from before it shows but `done`); the phone shows the two apart.
+`limited` counts those the usage limit stopped, which go on by themselves
+once it lifts (`continueAt`): not among those that ended, shown read or
+not until they go on, and no reason alone to start a Live Activity.
 `permission` is the approval a `permission` row waits for (empty
-otherwise); `stage` is `question`, `permission`, `running`, `failed` or `done`; `label`
+otherwise); `stage` is `question`, `permission`, `running`, `failed`, `limited` or `done`; `label`
 is it in the phone's language; `at` (Unix seconds) the turn's start, or
-its end for one that ended. The same type is in the widget
+its end for one that ended or stopped at the limit; `until`, only on a
+`limited` row, when it goes on. The same type is in the widget
 (`mobile/targets/live-activity`), the app's module
 (`mobile/modules/aries-live-activity`) and `crates/aries-push`
 (`activity_state`): change them together.

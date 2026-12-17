@@ -432,7 +432,8 @@ pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: Str
 
 /// What the Live Activity shows of `state` at `now` (Unix seconds): the
 /// conversations that run or wait for their owner (including parents steadily
-/// waiting on active notifying workers), supervised workers awaiting input
+/// waiting on active notifying workers), those that wait for the usage limit
+/// to lift (`continueAt`, read or not), supervised workers awaiting input
 /// (`pendingPermissions`) or non-notifying workers running/ready for user
 /// review, and those that ended within the hour and are not read yet.
 /// Intermediate notifying workers stay rolled up under their parent so the
@@ -486,14 +487,17 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                     detail,
                     permission: asked.and_then(|r| r["id"].as_str()).map(str::to_owned),
                     at: when,
+                    until: None,
                 });
             }
 
             let waiting_on_workers = crate::orchestration::has_active_notifying_subtree(state, id);
+            let until = at(record, "continueAt");
             let stage = match asked {
                 Some(request) if request["kind"] == "question" => Stage::Question,
                 Some(_) => Stage::Permission,
                 None if record["status"] == "running" => Stage::Running,
+                None if until.is_some() => Stage::Limited,
                 None if attention && record["attentionReason"] == "error" => Stage::Failed,
                 None if waiting_on_workers => Stage::Running,
                 None if attention && record["attentionReason"] == "finished" => Stage::Done,
@@ -504,9 +508,10 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 return None;
             }
             // A turn's start for what runs or waits (what changes while it
-            // runs would say nothing new); its end for what ended.
+            // runs would say nothing new); its end for what ended, or stopped
+            // at the usage limit (shown until it goes on, however long).
             let ended = matches!(stage, Stage::Done | Stage::Failed);
-            let when = if ended { at(record, "updatedAt") } else { at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt")) }.unwrap_or(now);
+            let when = if ended || stage == Stage::Limited { at(record, "updatedAt") } else { at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt")) }.unwrap_or(now);
             if ended && now - when > ENDED_SHOWN {
                 return None;
             }
@@ -519,6 +524,7 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 detail,
                 permission: asked.and_then(|r| r["id"].as_str()).map(str::to_owned),
                 at: when,
+                until: if stage == Stage::Limited { until } else { None },
             })
         })
         .collect();
@@ -829,6 +835,28 @@ mod tests {
         // What runs is dated by its turn's start, what ended by its end.
         assert_eq!((s.rows[1].at, s.rows[2].at), (NOW - 40 * 60, NOW - 35 * 60));
         assert!(s.active());
+    }
+
+    #[test]
+    fn the_live_activity_shows_what_waits_for_the_usage_limit_until_it_goes_on() {
+        let mut state = crate::state::State::default();
+        let stopped = |extra: Value| {
+            let mut a = agent("error", json!({ "attentionReason": "error", "updatedAt": "2026-12-03T03:00:00Z" }));
+            for (k, v) in extra.as_object().unwrap() {
+                a[k] = v.clone();
+            }
+            a
+        };
+        // Stopped hours ago and read: still shown, with when it goes on; not as failed.
+        state.agents.insert("wait".into(), stopped(json!({ "continueAt": "2026-12-03T08:00:15Z" })));
+        state.agents.insert("boom".into(), stopped(json!({ "requiresAttention": true, "updatedAt": "2026-12-03T07:30:00Z" })));
+        state.agents.insert("done".into(), agent("idle", json!({ "requiresAttention": true, "attentionReason": "finished" })));
+        let s = summary(&state, NOW);
+        assert_eq!(s.rows.iter().map(|r| (r.agent.as_str(), r.stage)).collect::<Vec<_>>(), [("boom", Stage::Failed), ("wait", Stage::Limited), ("done", Stage::Done)]);
+        assert_eq!((s.rows[1].at, s.rows[1].until), (NOW - 4 * 3600 - 40 * 60, Some(NOW + 20 * 60 + 15)));
+        assert_eq!(s.rows[0].until, None);
+        // Alone, it gives no reason to start or keep a Live Activity.
+        assert!(!s.active());
     }
 
     fn live_pusher() -> (Pusher, mpsc::UnboundedReceiver<Value>, PathBuf) {

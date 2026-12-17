@@ -56,6 +56,26 @@ describe('the island', () => {
     expect([beside.failed, beside.done]).toEqual([1, 1])
   })
 
+  it('shows a conversation waiting for the usage limit to lift as waiting for it, not as failed, read or not', () => {
+    const stopped = { status: 'error', attentionReason: 'error', lastError: "You've hit your 5-hour limit" } as const
+    const limited = agent('limited', { ...stopped, requiresAttention: true, continueAt: '2026-12-04T07:00:15Z' })
+    const read = agent('read', { ...stopped, continueAt: '2026-12-04T08:00:15Z' })
+    const failed = agent('failed', { ...stopped, requiresAttention: true })
+    const done = agent('done', { requiresAttention: true })
+    const state = islandStateOf({ limited, read, failed, done }, [], false)
+    expect(state.rows.map((r) => [r.id, r.stage])).toEqual([
+      ['failed', 'failed'],
+      ['read', 'limited'],
+      ['limited', 'limited'],
+      ['done', 'done'],
+    ])
+    expect(state.rows[2].detail).toMatch(/^Continues by itself at .*\d\d:\d\d$/)
+    expect([state.failed, state.limited, state.done]).toEqual([1, 2, 1])
+    // Stopped by the limit: no failure heard; nor when it goes on.
+    const running = islandStateOf({ limited: { ...limited, status: 'running', continueAt: undefined } }, [], false)
+    expect(islandSound(running.rows, islandStateOf({ limited }, [], false).rows)).toBeNull()
+  })
+
   it('says what a conversation failed of, never the mark the service keeps for it', () => {
     const failed = (over: Partial<Agent>) =>
       islandStateOf(
