@@ -439,6 +439,26 @@ try {
       await inspector.waitFor({ state: 'visible', timeout: 3_000 })
       await shot('sidebar-tree-mode')
 
+      // The parent's title only opens it: the subtask tree is folded by its chevron alone, and stays as it was left.
+      const tree = page.getByTestId('sidebar-worker-tree').first()
+      const parentRow = page
+        .locator('[data-testid="conversation-row"], [data-testid="workspace-row"]')
+        .filter({ has: page.getByTestId('sidebar-tree-toggle') })
+        .first()
+      const parentTitle = parentRow.locator('button.text-left')
+      const treeToggle = parentRow.getByTestId('sidebar-tree-toggle')
+      await parentTitle.click()
+      await page.waitForTimeout(300)
+      if (!(await tree.isVisible())) throw new Error('clicking the selected parent title folded its subtask tree')
+      await treeToggle.click()
+      await tree.waitFor({ state: 'hidden', timeout: 5_000 })
+      await parentTitle.click()
+      await page.waitForTimeout(300)
+      if (await tree.isVisible()) throw new Error('clicking the parent title unfolded a tree folded by hand')
+      await treeToggle.click()
+      await tree.waitFor({ timeout: 5_000 })
+      await inspector.waitFor({ state: 'visible', timeout: 3_000 })
+
       // Opening right Explorer auto-hides the pinned card; closing Explorer auto-restores it.
       await page.getByRole('button', { name: 'Toggle explorer' }).click()
       await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
