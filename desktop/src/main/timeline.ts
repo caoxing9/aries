@@ -9,7 +9,7 @@
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, readdir, readFile, stat as fsStat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { ipcMain, net, protocol, shell } from 'electron'
 import { dataDir } from './bridge/files'
@@ -31,6 +31,52 @@ export function registerFileScheme(): void {
       },
     },
   ])
+}
+
+// A page written for a site's root links its files as `/css/app.css`; here that is `aries-file://local/css/app.css`,
+// which is nowhere. The folders of the pages shown lately (newest first) tell where the root was meant to be.
+const pageDirs: string[] = []
+
+/** Notes the folder of a page that was shown, newest first. */
+export function rememberPageDir(dir: string, max = 8): void {
+  const at = pageDirs.indexOf(dir)
+  if (at >= 0) pageDirs.splice(at, 1)
+  pageDirs.unshift(dir)
+  pageDirs.length = Math.min(pageDirs.length, max)
+}
+
+/**
+ * The file a root-relative link (`/css/app.css`) means, as the page's folder and each folder above it (up to `home`)
+ * taken as the site's root, nearest first; null when none has it.
+ */
+export async function rootRelative(
+  path: string,
+  dirs: string[],
+  exists: (path: string) => Promise<boolean>,
+  home: string,
+): Promise<string | null> {
+  for (const start of dirs) {
+    let dir = start
+    for (let depth = 0; depth < 12 && dir && dir !== '/' && dir !== '.'; depth++) {
+      const candidate = join(dir, path)
+      if (await exists(candidate)) return candidate
+      if (dir === home) break
+      dir = dirname(dir)
+    }
+  }
+  return null
+}
+
+/** The folder of the page a request came from (its referrer), if that is a page of ours. */
+function referrerDir(referrer: string): string | null {
+  try {
+    const url = new URL(referrer)
+    if (url.protocol !== `${FILE_SCHEME}:`) return null
+    const path = decodeURIComponent(url.pathname)
+    return path.length > 1 ? dirname(path) : null
+  } catch {
+    return null
+  }
 }
 
 const expand = (path: string): string => (path.startsWith('~/') ? join(homedir(), path.slice(2)) : path)
@@ -306,9 +352,16 @@ export function registerTimeline(): void {
   protocol.handle(FILE_SCHEME, async (request) => {
     // `aries-file://local/<path>`: a file on this Mac.
     const url = new URL(request.url)
-    const path = decodeURIComponent(url.pathname)
+    const requested = decodeURIComponent(url.pathname)
     // Read by the page's own `fetch` too (a text file's preview, a file attached to a message), from
     // another origin than the page's (the dev server, the built page's `file://`): allowed.
+    let path = requested
+    if (!(await pathExists(path))) {
+      const from = referrerDir(request.referrer)
+      const found = await rootRelative(requested, from ? [from, ...pageDirs] : pageDirs, pathExists, homedir())
+      if (found) path = found
+    }
+    if (/\.html?$/i.test(path)) rememberPageDir(dirname(path))
     const file = await net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
     const headers = new Headers(file.headers)
     headers.set('Access-Control-Allow-Origin', '*')
