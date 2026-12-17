@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { BrowserWindow, ipcMain, net, shell } from 'electron'
 import { type EndpointModels, modelIdsOf, modelListUrls } from '../shared/endpointModels'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
@@ -255,9 +255,21 @@ export function commandLine(i: Install): string {
 }
 
 const brew = (): string => ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find((p) => existsSync(p)) ?? 'brew'
-function tool(name: string): string {
-  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), '/opt/homebrew/bin', '/usr/local/bin']
-  return dirs.map((d) => join(d, name)).find((p) => existsSync(p)) ?? name
+/**
+ * The npm to update the package the CLI at `path` (in truth `real`) came in, and the folder that copy is under.
+ * An app opened from the Dock has no shell's `PATH`, so a version manager's npm (nvm, fnm, volta) is not on it:
+ * the one beside the package comes first, then the CLI's own folder, `PATH`, and where such tools are installed.
+ */
+export function npmFor(path: string, real: string, home = homedir()): { npm: string | null; prefix: string | null } {
+  const at = real.replace(/\\/g, '/').indexOf('/lib/node_modules/')
+  const prefix = at > 0 ? real.slice(0, at) : null
+  const dirs = [
+    ...(prefix ? [join(prefix, 'bin')] : []),
+    dirname(path),
+    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean),
+    ...installDirs(home),
+  ]
+  return { npm: dirs.map((d) => join(d, 'npm')).find(isFile) ?? null, prefix }
 }
 
 /** An npm package's name, as `npm install` takes it and nothing more. */
@@ -359,6 +371,15 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
   const install = resolveInstall(path)
   if (!install) return { ok: false, error: 'Aries does not know how it was installed' }
   if (install.kind === 'npm' && !NPM_NAME.test(install.name)) return { ok: false, error: 'not an npm package' }
+  let real = path
+  try {
+    real = realpathSync(path)
+  } catch {
+    // as given
+  }
+  // Windows keeps npm on the `PATH` every app has; elsewhere it is looked for.
+  const found = install.kind === 'npm' && process.platform !== 'win32' ? npmFor(path, real) : null
+  if (found && !found.npm) return { ok: false, error: 'npm was not found' }
   const [program, args]: [string, string[]] =
     // npm is `npm.cmd` on Windows, which Node runs only through `cmd`.
     install.kind === 'npm' && process.platform === 'win32'
@@ -369,9 +390,15 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
           ? [brew(), ['upgrade', '--cask', install.name]]
           : install.kind === 'brew-formula'
             ? [brew(), ['upgrade', install.name]]
-            : [tool('npm'), ['install', '-g', `${install.name}@latest`]]
+            : [
+                found?.npm ?? 'npm',
+                // The copy Aries runs, not whichever one this npm installs to by default.
+                ['install', '-g', ...(found?.prefix ? ['--prefix', found.prefix] : []), `${install.name}@latest`],
+              ]
   try {
     const env: NodeJS.ProcessEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' }
+    // npm is a script that asks `env` for `node`, which lives beside it.
+    if (found?.npm) env.PATH = [dirname(found.npm), process.env.PATH].filter(Boolean).join(delimiter)
     if (install.kind === 'agy-native') {
       for (const key of Object.keys(env)) {
         if (key.toUpperCase() === 'AGY_CLI_DISABLE_AUTO_UPDATE') delete env[key]
