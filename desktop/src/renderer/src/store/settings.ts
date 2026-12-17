@@ -125,6 +125,8 @@ export interface Settings {
   turnDuration: TurnDurationPlacement
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
   linkOpen: 'ask' | 'aries' | 'system'
+  /** Where a page file (HTML) a reply names opens: in the right panel, or in the default browser. */
+  htmlOpen: 'aries' | 'system'
   /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too. */
   keepAwake: 'off' | 'on' | 'display'
   /** …and with its lid closed: not, only while plugged in, or always (it asks for the admin password once). */
@@ -219,6 +221,7 @@ export const defaultSettings: Settings = {
   toolCalls: 'quiet',
   turnDuration: 'bottom-left',
   linkOpen: 'ask',
+  htmlOpen: 'aries',
   keepAwake: 'on',
   lidAwake: 'off',
   lidWhen: 'always',

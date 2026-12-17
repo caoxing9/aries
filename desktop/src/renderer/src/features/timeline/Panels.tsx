@@ -665,7 +665,7 @@ export function ArtifactsViewer() {
         )}
         onClick={(e) => e.target === e.currentTarget && closeArtifacts()}
       >
-        <Shown artifact={artifact} />
+        <Shown artifact={artifact} scripts />
       </div>
       {/* The name sits in the middle: the corner on the left is the window's traffic lights. Only the pill and the
           buttons take a press: the strips around them (and the arrows' full-height columns below) let it through to

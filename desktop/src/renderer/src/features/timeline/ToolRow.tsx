@@ -39,7 +39,7 @@ import { linesOf, targetShown } from '@aries/core/fold'
 import { hasBody, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
-import { toggleTool, useTimelineUi } from './store'
+import { openPageFromConversation, toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 type Json = Record<string, unknown>
@@ -246,7 +246,7 @@ function ArtifactCallout({
         {path && (
           <button
             type="button"
-            onClick={() => openPathFromConversation(path)}
+            onClick={() => openPageFromConversation(path) || openPathFromConversation(path)}
             className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10"
           >
             {t('Open')}
@@ -639,7 +639,7 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
               title={tool.summary}
               onClick={(e) => {
                 e.stopPropagation()
-                openPathFromConversation(tool.summary)
+                if (!openPageFromConversation(tool.summary)) openPathFromConversation(tool.summary)
               }}
               className="hover:text-foreground hover:underline"
             >

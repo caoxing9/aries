@@ -72,7 +72,17 @@ import {
   workTally,
 } from '@aries/core/fold'
 import { subscribeTick } from '../orchestration/activity'
-import { openPath, previewPath, setFold, statPaths, useTimelineUi } from './store'
+import {
+  isPagePath,
+  openPageFromConversation,
+  openPath,
+  pressFile,
+  previewPath,
+  setFold,
+  showPathBeside,
+  statPaths,
+  useTimelineUi,
+} from './store'
 import {
   elapsed,
   extOf,
@@ -300,7 +310,7 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
                 <button
                   key={f.path}
                   type="button"
-                  onClick={() => pressable && previewPath(f.path)}
+                  onClick={() => pressable && pressFile(f.path)}
                   className={cn(
                     'flex h-8 min-w-0 items-center gap-2.5 rounded-xl pr-3 pl-2.5 text-left transition-colors',
                     pressable && 'hover:bg-(--hl)',
@@ -506,7 +516,7 @@ function MadePreview({ path }: { path: string }) {
       <button
         type="button"
         aria-label={name}
-        onClick={() => previewPath(path)}
+        onClick={() => pressFile(path)}
         className="relative flex w-full items-center justify-center overflow-hidden bg-secondary hover:opacity-[0.72]"
         style={{ height: PREVIEW_H }}
       >
@@ -530,7 +540,11 @@ function MadePreview({ path }: { path: string }) {
           <span className="truncate text-[14px] font-medium text-foreground">{name}</span>
           <span className="truncate text-[11px] text-(--fg-faint)">{dir ? `${word} · ${dir}` : word}</span>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => openPath(path)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => (isPagePath(path) ? showPathBeside(path) : openPath(path))}
+        >
           {t('Open')}
         </Button>
         <FileMenu path={path} />
@@ -632,7 +646,11 @@ export function ArtifactCards({ items }: { items: ArtifactItem[] }) {
                 </div>
                 {dir && <span className="truncate text-[11px] text-(--fg-faint)">{dir}</span>}
               </div>
-              <Button variant="secondary" size="sm" onClick={() => openPathFromConversation(a.path)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => openPageFromConversation(a.path) || openPathFromConversation(a.path)}
+              >
                 {t('Open')}
               </Button>
               {a.requestFeedback && ctx && !ctx.readOnly && ctx.focusComposer && (

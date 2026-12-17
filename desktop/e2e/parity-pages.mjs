@@ -46,6 +46,7 @@ async function run(lang) {
       ['Questions and errors', '提问与错误'],
       ['Number shortcuts', '数字快捷键'],
       ['Open links', '打开链接'],
+      ['Open HTML / page files', '打开 HTML / 页面文件'],
       ['Prevent sleep', '防止休眠'],
       ['Dictation key', '听写快捷键'],
     ])
