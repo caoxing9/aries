@@ -98,7 +98,7 @@ for (const lang of ['en', 'zh']) {
 
     step('create')
     await main.getByRole('button', { name: w('Create', '创建'), exact: true }).click()
-    await main.getByRole('switch', { name: w('Active', '活跃') }).waitFor()
+    await main.getByRole('switch', { name: w('Active', '进行中') }).waitFor()
     const list = await t.request('schedule/list')
     if (list.schedules?.length !== 1) throw new Error(`expected one schedule, got ${JSON.stringify(list)}`)
     if (list.schedules[0].cadence?.expression !== '0 9 * * 1,2,3,4')
@@ -119,7 +119,7 @@ for (const lang of ['en', 'zh']) {
     await main.getByRole('tab', { name: w('Settings', '设置') }).click()
 
     step('paused')
-    await main.getByRole('switch', { name: w('Active', '活跃') }).click()
+    await main.getByRole('switch', { name: w('Active', '进行中') }).click()
     await main.getByText(w('Paused', '已暂停'), { exact: true }).waitFor()
     await shot('paused')
 
