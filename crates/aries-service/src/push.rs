@@ -427,7 +427,23 @@ pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: Str
         .unwrap_or_default()
         .to_owned();
     let worker = is_supervised_worker(record);
-    Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule, worker })
+    // One the usage limit stopped: when it goes on by itself.
+    let until = record["continueAt"]
+        .as_str()
+        .filter(|_| kind == Kind::Limited)
+        .and_then(|at| clock(at, chrono::Utc::now(), &chrono::Local));
+    Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule, worker, until })
+}
+
+/// When `at` (RFC 3339) comes on `zone`'s clock, as of `now`: "15:00" that
+/// same day, "12/18 15:00" on another.
+fn clock<Tz: chrono::TimeZone>(at: &str, now: chrono::DateTime<chrono::Utc>, zone: &Tz) -> Option<String>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?.with_timezone(zone);
+    let today = now.with_timezone(zone).date_naive();
+    Some(at.format(if at.date_naive() == today { "%H:%M" } else { "%-m/%-d %H:%M" }).to_string())
 }
 
 /// What the Live Activity shows of `state` at `now` (Unix seconds): the
@@ -598,7 +614,7 @@ mod tests {
     use super::*;
 
     fn note(agent: &str, kind: Kind) -> Note {
-        Note { kind, agent: agent.into(), title: "t".into(), project: "p".into(), detail: String::new(), permission: None, schedule: None, worker: false }
+        Note { kind, agent: agent.into(), title: "t".into(), project: "p".into(), detail: String::new(), permission: None, schedule: None, worker: false, until: None }
     }
 
     fn pusher() -> (Pusher, mpsc::UnboundedReceiver<Value>) {
@@ -805,6 +821,21 @@ mod tests {
         state.agents.insert("b".into(), json!({ "title": "t", "workspaceId": "t" }));
         assert_eq!(note_of(&state, "a", Kind::Finished, String::new(), None).unwrap().project, "aries");
         assert_eq!(note_of(&state, "b", Kind::Finished, String::new(), None).unwrap().project, "aries / feat");
+    }
+
+    #[test]
+    fn one_the_usage_limit_stopped_is_told_when_it_goes_on() {
+        let mut state = crate::state::State::default();
+        state.agents.insert("a".into(), json!({ "title": "t", "continueAt": "2026-12-17T07:00:00Z" }));
+        assert!(note_of(&state, "a", Kind::Limited, String::new(), None).unwrap().until.is_some());
+        // A failure says no time.
+        assert_eq!(note_of(&state, "a", Kind::Failed, String::new(), None).unwrap().until, None);
+        let east8 = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T03:00:00Z").unwrap().to_utc();
+        assert_eq!(clock("2026-12-17T07:00:00Z", now, &east8).as_deref(), Some("15:00"));
+        assert_eq!(clock("2026-12-17T17:30:00Z", now, &east8).as_deref(), Some("12/18 01:30"));
+        assert_eq!(clock("2026-12-17T07:00:00Z", now, &chrono::Utc).as_deref(), Some("07:00"));
+        assert_eq!(clock("soon", now, &east8), None);
     }
 
     fn agent(status: &str, extra: Value) -> Value {

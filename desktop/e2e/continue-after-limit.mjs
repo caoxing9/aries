@@ -120,10 +120,42 @@ try {
   await shot('went-on')
   console.log('  ok  the limit lifted, it went on by itself and finished')
 
-  // An hour away, and told not to.
+  // An hour away, and told not to. Meanwhile on another page: a notification
+  // says when it goes on, History and its tab show it waiting, and Needs you
+  // does not count it a failure.
   Object.assign(limit, { after: 0, lifts: Math.floor(Date.now() / 1000) + 3600 })
+  const footer = page.getByTestId('sidebar-footer')
+  await footer.getByRole('button', { name: word('History', '历史'), exact: true }).click()
+  const notes = () => app.evaluate(() => globalThis.ariesE2E.notifications)
+  const seen = (await notes()).length
   await t.request('send_agent_message_request', { agentId: id, text: 'And the license?', messageId: 'm2' })
+  const note = await until('its notification', async () =>
+    (await notes()).slice(seen).find((n) => n.agentId === id && n.body.startsWith(word('Usage limit', '用量限制'))),
+  )
+  assert.match(note.body, word(/^Usage limit · .+\nContinues by itself at \d/, /^用量限制 · .+\n.*\d 自动继续$/))
+  assert.equal((await notes()).slice(seen).filter((n) => /Stopped with an error|执行失败/.test(n.body)).length, 0)
+  const entry = page
+    .getByRole('option')
+    .filter({ hasText: 'And the license?' })
+    .or(page.getByRole('option').filter({ hasText: 'What is in this folder?' }))
+  await entry.first().locator('[data-status="waiting"]').waitFor({ timeout: 10_000 })
+  assert.equal(
+    (await footer.getByRole('button', { name: word('Needs you', '待你处理'), exact: true }).innerText()).trim(),
+    '',
+  )
+  await shot('history')
+  await page.keyboard.press('Meta+k')
+  const found = page.getByRole('dialog')
+  await found.locator('[data-status="waiting"]').first().waitFor({ timeout: 10_000 })
+  await shot('search')
+  await page.keyboard.press('Escape')
+  await page.getByText('What is in this folder?').first().click()
   await wait.waitFor({ timeout: 60_000 })
+  const tab = page.getByRole('tab').filter({ hasText: 'What is in this folder?' })
+  if (await tab.count()) await tab.first().locator('[data-status="waiting"]').waitFor({ timeout: 10_000 })
+  console.log(
+    `  ok  away, told it waits, not that it failed; History, Search${(await tab.count()) ? ', its tab' : ''} and Needs you agree`,
+  )
   await wait.getByRole('button', { name: word("Don't continue", '取消') }).click()
   await wait.waitFor({ state: 'detached', timeout: 10_000 })
   const left = await agentOf(id)

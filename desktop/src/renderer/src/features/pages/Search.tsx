@@ -32,6 +32,7 @@ export interface Found {
 function agentStatus(a: Agent): string {
   if (a.pending.length) return 'needs_input'
   if (a.status === 'running' || a.status === 'initializing') return 'running'
+  if (a.continueAt) return 'waiting'
   if (a.status === 'error') return 'failed'
   return a.requiresAttention ? 'done' : ''
 }

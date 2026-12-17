@@ -108,8 +108,13 @@ function providerName(id: string): string {
   return provider?.label ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : 'Agent')
 }
 
-/** The dot of how it stands: idle (archived too) grey, working, waiting on you, failed. */
+/** The dot of how it stands: idle (archived too) grey, working, waiting on you, failed; a grey ring waits for the usage limit to lift. */
 function Dot({ agent }: { agent: Agent }) {
+  if (!agent.archived && agent.continueAt && !agent.pending.length) {
+    return (
+      <span data-status="waiting" className="size-2 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />
+    )
+  }
   const tone = agent.archived
     ? 'bg-muted-foreground/40'
     : agent.pending.length

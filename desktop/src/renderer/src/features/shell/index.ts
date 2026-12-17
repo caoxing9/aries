@@ -148,7 +148,8 @@ function startAppWide(bridge: AriesBridge): void {
     }
     const settings = useSettings.getState()
     for (const alert of alertsBetween(before.agents, state.agents)) {
-      // Settings › General › Notifications: a finished turn never, only while away, or always; approvals; questions and errors.
+      // Settings › General › Notifications: a finished turn never, only while away, or always; approvals;
+      // questions and errors (a turn the usage limit stopped among them).
       const approval = alert.kind === 'needs-you' && alert.permission.kind !== 'question'
       const wanted =
         alert.kind === 'finished'
@@ -159,10 +160,11 @@ function startAppWide(bridge: AriesBridge): void {
       if (!wanted) continue
       // Unless it is the conversation someone is looking at, in any window
       // (a finished turn: unless always): one finished in another tab, or
-      // while no one is here (the window left in front), says so.
+      // while no one is here (the window left in front), says so. One the
+      // usage limit stopped says when it goes on, under its last turn.
       const onScreen = seenNow(alert.agent.id)
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && onScreen) continue
-      if (approval && onScreen) continue
+      if ((approval || alert.kind === 'limited') && onScreen) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
       const name = workspace ? placeName(workspace, state.projects) : undefined
       void bridge.notify({

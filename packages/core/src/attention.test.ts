@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   alertsBetween,
   globalAttentionCount,
@@ -8,6 +8,7 @@ import {
   placeName,
   waitingCount,
 } from './attention'
+import { setZh } from './i18n'
 import { type Agent, groupWorkersByPhase, isWorkerActionableForApply, type Permission, type Workspace } from './model'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
@@ -46,6 +47,9 @@ describe('alertsBetween', () => {
     const running = agent({ status: 'running' })
     expect(alertsBetween({ a1: running }, { a1: agent({ status: 'idle' }) })).toMatchObject([{ kind: 'finished' }])
     expect(alertsBetween({ a1: running }, { a1: agent({ status: 'error' }) })).toMatchObject([{ kind: 'failed' }])
+    // The usage limit stopped it, and it goes on by itself: not a failure.
+    const waits = agent({ status: 'error', continueAt: '2026-12-17T07:00:00Z' })
+    expect(alertsBetween({ a1: running }, { a1: waits })).toMatchObject([{ kind: 'limited' }])
     // Still running, or idle to idle: nothing.
     expect(alertsBetween({ a1: running }, { a1: agent({ status: 'running' }) })).toEqual([])
     expect(alertsBetween({ a1: agent() }, { a1: agent({ title: 'Renamed' }) })).toEqual([])
@@ -73,6 +77,8 @@ describe('alertsBetween', () => {
 })
 
 describe('notificationText', () => {
+  afterEach(() => setZh(false))
+
   it('words each kind', () => {
     const a = agent()
     expect(notificationText({ kind: 'finished', agent: a }, 'aries')).toEqual({
@@ -85,6 +91,22 @@ describe('notificationText', () => {
     expect(notificationText({ kind: 'needs-you', agent: a, permission: permission() }).body).toBe(
       'Needs your permission\nBash: rm -rf build',
     )
+    expect(notificationText({ kind: 'failed', agent: a }, 'aries').body).toBe('Stopped with an error · aries')
+  })
+
+  it('says when one the usage limit stopped goes on', () => {
+    const waits = agent({ status: 'error', continueAt: new Date(2026, 11, 17, 15, 0).toISOString() })
+    expect(notificationText({ kind: 'limited', agent: waits }, 'aries').body).toMatch(
+      /^Usage limit · aries\nContinues by itself at (\w+ \d+, )?15:00$/,
+    )
+    setZh(true)
+    expect(notificationText({ kind: 'limited', agent: waits }, 'aries').body).toMatch(
+      /^用量限制 · aries\n(\d+月\d+日 )?15:00 自动继续$/,
+    )
+    expect(notificationText({ kind: 'failed', agent: waits }).body).toBe('执行失败')
+    expect(
+      notificationText({ kind: 'needs-you', agent: waits, permission: permission({ kind: 'question' }) }).body,
+    ).toBe('需要你回答')
   })
 })
 
@@ -255,6 +277,14 @@ describe('globalAttentionSummary', () => {
     expect(globalAttentionCount(map)).toBe(5)
   })
 
+  it('leaves out a turn the usage limit stopped, which goes on by itself', () => {
+    const failed = agent({ id: 'f', status: 'error', requiresAttention: true, attentionReason: 'error' })
+    const waits = { ...failed, id: 'l', continueAt: '2026-12-17T07:00:00Z' }
+    const summary = globalAttentionSummary({ f: failed, l: waits })
+    expect(summary.problems.map((a) => a.id)).toEqual(['f'])
+    expect(summary.total).toBe(1)
+  })
+
   it('excludes agent-managed and settled worktrees from human readyWorkers while surfacing interrupted workers', () => {
     const parent = agent({ id: 'p-main', status: 'idle' })
     const agentManagedWt = agent({
@@ -323,6 +353,11 @@ describe('globalAttentionSummary', () => {
       true,
     )
     expect(isWorkerActionableForApply(mention, { ...parent, status: 'error' })).toBe(true)
+    // A parent the usage limit stopped goes on by itself: its workers are not left to the user.
+    expect(isWorkerActionableForApply(agentManagedWt, { ...parent, status: 'error' })).toBe(true)
+    expect(
+      isWorkerActionableForApply(agentManagedWt, { ...parent, status: 'error', continueAt: '2026-12-17T07:00:00Z' }),
+    ).toBe(false)
     expect(isWorkerActionableForApply(mention, { ...parent, collaborationStopped: true })).toBe(true)
     expect(isWorkerActionableForApply(mention, parent)).toBe(true)
     expect(isWorkerActionableForApply(mention)).toBe(true)

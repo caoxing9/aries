@@ -40,6 +40,11 @@ its reply says it.
   turn of that agent began meanwhile (a follow-up), with the reply's first
   words (Markdown's marks and headings left out, 200 characters at most)
   or the error: `aries⏎All 42 tests pass now.`, `执行失败 · aries⏎exit code 101`.
+- A turn the plan's usage limit stopped, which goes on by itself once the
+  limit lifts (`continueAt`): not a failure but when it goes on, on the
+  Mac's clock: `用量限制 · aries⏎15:00 自动继续` (`Usage limit · aries⏎Continues
+  by itself at 15:00`; `12/18 15:00` on another day). Several at once mark
+  it `（用量限制）`. Turned off with Questions and errors.
 - An automation's run says so: `自动化执行失败 · aries · GitHub PR 值守⏎…`
   (`自动化需要授权`, `自动化需要回答`; its name left out when it is the
   conversation's).
