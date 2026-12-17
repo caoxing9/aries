@@ -7,7 +7,6 @@
 
 import { CalendarClock, CornerDownLeft, Folder, MessageSquare, Zap, X } from 'lucide-react'
 import { Dialog as D } from 'radix-ui'
-import { workspaceShownAgent, workspaceTitle } from '@aries/core/sidebar'
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { t } from '@/i18n'
 import { type CommandDef, useRegistry } from '@/lib/registry'
@@ -117,8 +116,6 @@ function useEntries(open: boolean, searching: boolean) {
   const commands = useRegistry((s) => s.commands)
   const pages = useRegistry((s) => s.pages)
   const projects = useApp((s) => s.projects)
-  const agents = useApp((s) => s.agents)
-  const workspaces = useApp((s) => s.workspaces)
   const findable = useFindable()
   const archivedFindable = useArchivedFindable(open && searching)
   const schedules = useScheduleList()
@@ -137,28 +134,17 @@ function useEntries(open: boolean, searching: boolean) {
         moreActions: none,
       }
 
-    // A workspace, by its newest conversation, and its other conversations.
-    const shownBy = (agentId: string): boolean => {
-      const w = workspaces[agents[agentId]?.workspaceId ?? '']
-      return !!w && workspaceShownAgent(w, agents)?.id === agentId
-    }
-    const conversations: Entry[] = findable
-      .filter((f) => f.kind === 'workspace' || !shownBy(f.id))
-      .map((f) => {
-        // A workspace by what the sidebar calls it: its newest conversation's title.
-        const w = f.kind === 'workspace' ? workspaces[f.id] : undefined
-        const label = w ? workspaceTitle(w, agents) : f.title
-        return {
-          key: `${f.kind}:${f.id}`,
-          kind: 'conversation' as const,
-          label,
-          own: true,
-          detail: f.where !== label ? f.where : undefined,
-          status: f.status,
-          keywords: [f.title, f.where, f.branch ?? ''],
-          run: () => openFound(f),
-        }
-      })
+    // A workspace, by its conversation's title, and its other conversations.
+    const conversations: Entry[] = findable.map((f) => ({
+      key: `${f.kind}:${f.id}`,
+      kind: 'conversation' as const,
+      label: f.title,
+      own: true,
+      detail: f.where !== f.title ? f.where : undefined,
+      status: f.status,
+      keywords: [f.title, f.where, f.branch ?? ''],
+      run: () => openFound(f),
+    }))
 
     // Archived conversations: found by name only, and opening one restores it.
     const archived: Entry[] = archivedFindable.map((f) => ({
@@ -239,7 +225,7 @@ function useEntries(open: boolean, searching: boolean) {
       actions,
       moreActions,
     }
-  }, [open, commands, pages, projects, agents, workspaces, findable, archivedFindable, schedules])
+  }, [open, commands, pages, projects, findable, archivedFindable, schedules])
 }
 
 const shown = (e: Entry): string => (e.own ? e.label : t(e.label))

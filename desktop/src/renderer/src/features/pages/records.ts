@@ -633,8 +633,16 @@ export function sidebarWorkspaces(
   return [...pinned, ...groups.flat()]
 }
 
-export function workspaceTitle(w: Workspace): string {
-  return w.name || w.branch || w.projectName || 'Workspace'
+/**
+ * The name someone gave a workspace, or ''. Not the `aries/<id>` branch a
+ * worktree is made on and named after, nor its branch's or project's name:
+ * those say nothing next to its project.
+ */
+export function workspaceOwnName(w: Workspace): string {
+  const name = w.name.trim()
+  const project = w.projectName || folderName(w.projectRoot)
+  const made = name.endsWith(`/${w.id.slice(0, 12)}`)
+  return name && !made && name !== w.branch && name !== project ? name : ''
 }
 
 /** Which stretch of time a date falls in, as a list groups by: Today, Yesterday, …, a month. */
