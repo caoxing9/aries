@@ -9,6 +9,7 @@ import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'
 import { openAgent, openWorkspace, showPage, useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
+import { openFromHistory, useArchivedAgents } from './History'
 import { rank } from './match'
 import { workspaceTitle } from './records'
 import { Empty, Keys, Page, SearchField, useListNav } from '@/components/blocks'
@@ -23,6 +24,8 @@ export interface Found {
   at: string
   status: string
   worktree?: boolean
+  /** An archived conversation: opening it restores it first. */
+  archived?: Agent
 }
 
 function agentStatus(a: Agent): string {
@@ -70,10 +73,43 @@ export function useFindable(): Found[] {
   }, [workspaces, agents])
 }
 
+/** The archived conversations, once something is being searched for: they come after the live ones. */
+export function useArchivedFindable(searching: boolean): Found[] {
+  const archived = useArchivedAgents(searching)
+  const workspaces = useApp((s) => s.workspaces)
+  const agents = useApp((s) => s.agents)
+  return useMemo(
+    () =>
+      archived
+        .filter((a) => !agents[a.id])
+        .map((a) => {
+          const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
+          const project = w ? w.projectName || folderName(w.projectRoot) : folderName(a.cwd)
+          const title = w ? workspaceTitle(w) : ''
+          return {
+            kind: 'agent' as const,
+            id: a.id,
+            title: a.title,
+            where: title && title !== project ? `${project} · ${title}` : project,
+            branch: w?.branch,
+            at: a.lastUserMessageAt || a.updatedAt,
+            status: '',
+            archived: a,
+          }
+        })
+        .sort((a, b) => b.at.localeCompare(a.at)),
+    [archived, agents, workspaces],
+  )
+}
+
+/** How many archived conversations a search shows. */
+export const ARCHIVED_SHOWN = 20
+
 export const foundFields = (f: Found) => [f.title, f.where, f.branch]
 
 export function openFound(f: Found): void {
-  if (f.kind === 'workspace') openWorkspace(f.id)
+  if (f.archived) void openFromHistory(f.archived)
+  else if (f.kind === 'workspace') openWorkspace(f.id)
   else openAgent(f.id)
 }
 
@@ -111,6 +147,7 @@ export function FoundRow({
         <span className="block truncate text-foreground">{item.title}</span>
         <span className="flex min-w-0 items-center gap-1 text-[11.5px] text-muted-foreground">
           <span className="truncate">{item.where}</span>
+          {item.archived && <span className="shrink-0">· {t('Archived')}</span>}
           {item.branch && item.kind === 'workspace' && (
             <>
               <GitBranch className="size-3 shrink-0 opacity-70" />
@@ -127,13 +164,16 @@ export function FoundRow({
 function SearchPage() {
   const all = useFindable()
   const [query, setQuery] = useState('')
+  const archivedAll = useArchivedFindable(query.trim() !== '')
   // Workspaces first, then conversations, each best first: the arrows go down the list as it shows.
-  const { found, workspaces, conversations } = useMemo(() => {
+  const { found, workspaces, conversations, archived } = useMemo(() => {
     const ranked = rank(all, query, foundFields).slice(0, query.trim() ? 80 : 30)
     const workspaces = ranked.filter((f) => f.kind === 'workspace')
     const conversations = ranked.filter((f) => f.kind === 'agent')
-    return { found: [...workspaces, ...conversations], workspaces, conversations }
-  }, [all, query])
+    // Archived ones only when something is asked for, after the live ones.
+    const archived = query.trim() ? rank(archivedAll, query, foundFields).slice(0, ARCHIVED_SHOWN) : []
+    return { found: [...workspaces, ...conversations, ...archived], workspaces, conversations, archived }
+  }, [all, archivedAll, query])
   const pick = useCallback((f: Found) => openFound(f), [])
   const { active, setActive, onKeyDown, listRef } = useListNav(found, pick)
 
@@ -191,6 +231,7 @@ function SearchPage() {
           <>
             {group(t('Workspaces'), workspaces)}
             {group(t('Conversations'), conversations)}
+            {group(t('Archived'), archived)}
           </>
         )}
       </div>
