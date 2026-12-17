@@ -314,9 +314,19 @@ export function workspaceEntry(
   return { kind: 'workspace', workspace: w }
 }
 
-/** A workspace row's name: its newest conversation's, else its own. */
+/**
+ * The conversation a workspace goes by: the one its row shows, else, for an
+ * automation's run (kept off the lists), its newest. Only a workspace with no
+ * conversation at all goes by its own name, which for a worktree is the
+ * `aries/<id>` branch it was made on.
+ */
+export function workspaceNamedBy(w: Workspace, agents: Record<string, Agent>): Agent | undefined {
+  return workspaceShownAgent(w, agents) ?? workspaceConversations(agents, w.id, w.id)[0]
+}
+
+/** A workspace row's name: its conversation's, else its own. */
 export function workspaceTitle(w: Workspace, agents: Record<string, Agent>): string {
-  const newest = workspaceShownAgent(w, agents)
+  const newest = workspaceNamedBy(w, agents)
   return newest ? conversationTitle(newest) : w.name || w.branch || w.projectName || folderName(w.directory)
 }
 

@@ -12,6 +12,7 @@ import {
   shownConversations,
   sidebarEntries,
   workspaceEntry,
+  workspaceNamedBy,
   workspaceShownAgent,
   workspaceTitle,
 } from './sidebar'
@@ -107,6 +108,16 @@ describe('rows', () => {
     // All pinned on their own: they are under Pinned, and the workspace has no row.
     expect(workspaceEntry(w, by(agent({ pinned: true })))).toEqual({ kind: 'none' })
     expect(workspaceTitle(w, two)).toBe('Fix the tests')
+  })
+
+  it("names an automation run's worktree by its conversation, not its aries/<id> branch", () => {
+    const w = ws({ name: 'aries/6e149a02-95c', branch: 'aries/6e149a02-95c', kind: 'worktree', directory: '/wt' })
+    const run = agent({ title: 'Review PR 5139', scheduled: true })
+    // Its run is kept off the lists, so its row shows none of them.
+    expect(workspaceShownAgent(w, by(run))).toBeUndefined()
+    expect(workspaceNamedBy(w, by(run))?.id).toBe('a1')
+    expect(workspaceTitle(w, by(run))).toBe('Review PR 5139')
+    expect(workspaceTitle(w, {})).toBe('aries/6e149a02-95c')
   })
 
   it('groups the pinned first, then projects by activity or as dragged', () => {

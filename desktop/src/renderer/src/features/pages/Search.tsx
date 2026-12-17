@@ -4,6 +4,7 @@
 import { GitBranch, MessageSquare, Search as SearchIcon, SquareStack } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { type Agent, folderName, type Workspace } from '@aries/core/model'
+import { workspaceNamedBy, workspaceTitle } from '@aries/core/sidebar'
 import { t, tf } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'
@@ -11,7 +12,7 @@ import { openAgent, openWorkspace, showPage, useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
 import { openFromHistory, useArchivedAgents } from './History'
 import { rank } from './match'
-import { workspaceTitle } from './records'
+import { workspaceOwnName } from './records'
 import { Empty, Keys, Page, SearchField, useListNav } from '@/components/blocks'
 
 export interface Found {
@@ -35,35 +36,43 @@ function agentStatus(a: Agent): string {
   return a.requiresAttention ? 'done' : ''
 }
 
-/** Everything one can open by name: workspaces and their conversations. */
+/** Where a conversation is, in words: its project, and its workspace when someone named it. */
+function whereIn(w: Workspace | undefined, cwd: string): string {
+  const project = w ? w.projectName || folderName(w.projectRoot) : folderName(cwd)
+  const own = w ? workspaceOwnName(w) : ''
+  return own ? `${project} · ${own}` : project
+}
+
+/**
+ * Everything one can open by name: workspaces and their conversations. A
+ * workspace goes by its conversation's title, as the sidebar names it, and
+ * that conversation is not listed again on its own.
+ */
 export function useFindable(): Found[] {
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
   return useMemo(() => {
-    const ws: Found[] = Object.values(workspaces)
-      .filter((w) => !w.archiving)
-      .map((w: Workspace) => ({
-        kind: 'workspace',
-        id: w.id,
-        title: workspaceTitle(w),
-        where: w.projectName || folderName(w.projectRoot),
-        branch: w.branch,
-        at: w.activityAt,
-        status: w.status,
-        worktree: w.kind === 'worktree',
-      }))
+    const live = Object.values(workspaces).filter((w) => !w.archiving)
+    const namedBy = new Set(live.map((w) => workspaceNamedBy(w, agents)?.id).filter(Boolean))
+    const ws: Found[] = live.map((w: Workspace) => ({
+      kind: 'workspace',
+      id: w.id,
+      title: workspaceTitle(w, agents),
+      where: whereIn(w, w.projectRoot),
+      branch: w.branch,
+      at: w.activityAt,
+      status: w.status,
+      worktree: w.kind === 'worktree',
+    }))
     const conversations: Found[] = Object.values(agents)
-      .filter((a) => !a.archived && !a.parentId && a.workspaceId && workspaces[a.workspaceId])
+      .filter((a) => !a.archived && !a.parentId && a.workspaceId && workspaces[a.workspaceId] && !namedBy.has(a.id))
       .map((a) => {
         const w = workspaces[a.workspaceId!]
-        const project = w ? w.projectName || folderName(w.projectRoot) : folderName(a.cwd)
-        const title = w ? workspaceTitle(w) : ''
         return {
           kind: 'agent',
           id: a.id,
           title: a.title,
-          // The workspace too, when it is not named as its project is.
-          where: title && title !== project ? `${project} · ${title}` : project,
+          where: whereIn(w, a.cwd),
           branch: w?.branch,
           at: a.lastUserMessageAt || a.updatedAt,
           status: agentStatus(a),
@@ -84,13 +93,11 @@ export function useArchivedFindable(searching: boolean): Found[] {
         .filter((a) => !agents[a.id])
         .map((a) => {
           const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
-          const project = w ? w.projectName || folderName(w.projectRoot) : folderName(a.cwd)
-          const title = w ? workspaceTitle(w) : ''
           return {
             kind: 'agent' as const,
             id: a.id,
             title: a.title,
-            where: title && title !== project ? `${project} · ${title}` : project,
+            where: whereIn(w, a.cwd),
             branch: w?.branch,
             at: a.lastUserMessageAt || a.updatedAt,
             status: '',
