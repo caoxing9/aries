@@ -2486,19 +2486,11 @@ fn session(
     }
     let access_policy =
         crate::orchestration::access_policy_for(&host.home, &config, &host.state, agent);
-    // The user's own browser, for every agent that may act (`crate::browser`):
-    // not a read-only one, as it runs code in the user's signed-in Chrome.
-    let may_browse = !matches!(access_policy, provider::AccessPolicy::ReadOnly);
-    let browser_uvx = may_browse.then(crate::browser::uvx).flatten();
-    if family == "claude"
-        && may_browse
-        && let Some(dir) = crate::browser::ensure_claude_plugin(&host.home, browser_uvx.as_deref())
-    {
-        plugins.push(dir.display().to_string());
-    }
-    // The apps on this computer (`crate::computer`), while the user has
-    // computer use on: for an agent that may act, as the browser is.
-    let computer = may_browse
+    // The apps on this computer (`crate::computer`), the browser among
+    // them, while the user has computer use on: for an agent that may act,
+    // not a read-only one, as it works in the user's signed-in apps.
+    let may_act = !matches!(access_policy, provider::AccessPolicy::ReadOnly);
+    let computer = may_act
         .then(|| crate::computer::for_session(&host.home, &config))
         .flatten();
     if family == "claude"
@@ -2519,10 +2511,7 @@ fn session(
         .filter(|text| !text.is_empty())
         .map(str::to_owned);
     let orch_hint = if family != "claude" {
-        let orch =
-            crate::orchestration::system_prompt_hint(&host.home, &config, &host.state, agent_id);
-        let browser = crate::browser::hint(&host.home, browser_uvx.as_deref());
-        provider::join_instructions(orch.as_deref(), browser.as_deref())
+        crate::orchestration::system_prompt_hint(&host.home, &config, &host.state, agent_id)
     } else {
         None
     };
@@ -2562,7 +2551,6 @@ fn session(
         memory: memory_on,
         todo: todo_on,
         // Claude has it from its plugin folder instead.
-        browser: browser_uvx.filter(|_| family != "claude"),
         computer: computer.filter(|_| family != "claude"),
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);

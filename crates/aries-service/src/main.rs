@@ -2,7 +2,6 @@ mod account;
 mod agent_env;
 mod agent_usage;
 mod artifacts;
-mod browser;
 mod claude_usage;
 mod computer;
 mod config;
@@ -822,11 +821,14 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
             eprintln!("`aries` is not there for automations: {error}");
         }
     }
+    // What the browser tools of earlier versions left here (Browser Use's
+    // plugin and skill): the browser is one of the apps of computer use now.
+    for left in ["browser-plugin", "skills/aries-browser"] {
+        let _ = fs::remove_dir_all(home.join(left));
+    }
     let host = Rc::new(RefCell::new(host));
     // Notifications to paired phones go from here, the app open or not.
     push::start(&host);
-    // The user's own browser for the agents: what it needs, installed.
-    browser::prepare();
     let mut pushes = interval(Duration::from_secs(1));
     let mut again = false;
     let mut poll = interval(Duration::from_millis(200));
