@@ -7,7 +7,7 @@ vi.mock('electron', () => ({
   shell: { openPath: () => {} },
 }))
 
-const { addBoundedSet, setBoundedMap } = await import('./timeline')
+const { addBoundedSet, setBoundedMap, rootRelative } = await import('./timeline')
 
 describe('main/timeline bounded caches', () => {
   it('evicts oldest entries from bounded Set and refreshes re-added keys', () => {
@@ -27,5 +27,25 @@ describe('main/timeline bounded caches', () => {
     setBoundedMap(map, 's6', 6, 4)
     expect([...map.keys()]).toEqual(['s4', 's5', 's2', 's6'])
     expect(map.get('s2')).toBe(99)
+  })
+})
+
+describe('main/timeline root-relative links of a page', () => {
+  const have = (files: string[]) => async (p: string) => files.includes(p)
+
+  it('takes the page folder, then each folder above it, as the site root', async () => {
+    const exists = have(['/w/proj/css/app.css'])
+    expect(await rootRelative('/css/app.css', ['/w/proj/out/pages'], exists, '/w')).toBe('/w/proj/css/app.css')
+  })
+
+  it('prefers the nearest root and the first page folder', async () => {
+    const exists = have(['/w/a/x.js', '/w/b/x.js', '/w/a/out/x.js'])
+    expect(await rootRelative('/x.js', ['/w/a/out', '/w/b'], exists, '/w')).toBe('/w/a/out/x.js')
+  })
+
+  it('stops at the home folder and finds nothing outside the pages', async () => {
+    const exists = have(['/secret/x.js'])
+    expect(await rootRelative('/x.js', ['/home/me/p'], exists, '/home/me')).toBeNull()
+    expect(await rootRelative('/x.js', [], exists, '/home/me')).toBeNull()
   })
 })
