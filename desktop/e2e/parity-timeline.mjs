@@ -122,8 +122,13 @@ for (const lang of ['en', 'zh']) {
       await page.getByTestId('artifacts-panel').waitFor()
       await page.waitForTimeout(1500)
       await shot('artifacts')
-      // A file's card in the narrow panel: each button's label on one line.
+      // A file pressed in the list opens large, over the window; Escape closes it, and its card stays in the
+      // narrow panel: each button's label on one line.
       await page.getByTestId('artifacts-panel').getByText('README.md').first().click()
+      const viewer = page.getByTestId('artifacts-viewer')
+      await viewer.waitFor()
+      await page.keyboard.press('Escape')
+      await viewer.waitFor({ state: 'detached' })
       const attach = page
         .getByTestId('artifacts-panel')
         .getByRole('button', { name: zh ? '附加到输入框' : 'Attach to message' })
