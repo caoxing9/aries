@@ -223,19 +223,21 @@ describe('sub-agents and background work', () => {
     expect(sortSubagents(list).map((s) => s.id)).toEqual(['b', 'a'])
   })
 
-  it('preserves swarm metadata and title on subagents', () => {
+  it('preserves swarm metadata, model and title on subagents', () => {
     const worker = subagentOf({
       id: 'sw1',
       parentAgentId: 'p1',
       title: '@reviewer',
       subtitle: 'swarm · gemini-3-pro',
       status: 'running',
+      model: 'gemini-3-pro',
       swarm: true,
       swarmTitle: 'Release verification',
     })
     expect(worker).toMatchObject({
       id: 'sw1',
       title: '@reviewer',
+      model: 'gemini-3-pro',
       swarm: true,
       swarmTitle: 'Release verification',
     })
@@ -243,6 +245,7 @@ describe('sub-agents and background work', () => {
     expect(inferred?.swarm).toBe(true)
     const normal = subagentOf({ id: 's1', title: 'Researcher', subtitle: 'research', status: 'completed' })
     expect(normal?.swarm).toBeUndefined()
+    expect(normal?.model).toBeUndefined()
   })
 
   it('reads background work, stoppable or not', () => {

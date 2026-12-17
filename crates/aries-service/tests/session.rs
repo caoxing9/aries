@@ -5883,6 +5883,206 @@ done
 }
 
 #[tokio::test]
+async fn antigravity_resolves_disk_subagents_and_swarm_without_acp_uuids() {
+    const ACP_DISK: &str = r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"$ROOT_CID\",\"update\":$1}}"; }
+ROOT_CID="11111111-1111-4111-8111-111111111111"
+SUB_CID="22222222-2222-4222-8222-222222222222"
+SWARM_CID="33333333-3333-4333-8333-333333333333"
+opened="{\"sessionId\":\"$ROOT_CID\",\"modes\":{\"availableModes\":[{\"id\":\"default\",\"name\":\"Default\"}],\"currentModeId\":\"default\"},\"configOptions\":[{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{\"value\":\"gemini-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"version\":\"1.5.30\"},\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}" ;;
+        *'"method":"authenticate"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$opened}" ;;
+        *'"method":"session/close"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/prompt"'*)
+            brain="$GEMINI_HOME/antigravity-acp/brain"
+            mkdir -p "$brain/$ROOT_CID/.system_generated/subagents" "$brain/$ROOT_CID/.system_generated/swarm"
+            mkdir -p "$brain/$SUB_CID/.system_generated/messages" "$brain/$SUB_CID/.system_generated/logs"
+            mkdir -p "$brain/$SWARM_CID/.system_generated/logs"
+            printf '{"conversationId":"%s","state":"SUBAGENT_STATE_ALIVE","subagentDescriptor":{"typeName":"research","role":"Code Auditor"}}\n' "$SUB_CID" > "$brain/$ROOT_CID/.system_generated/subagents/$SUB_CID.json"
+            printf '{"id":"m1","sender":"%s","content":"Audit code","sourceMetadata":{"tool":{"conversationId":"%s","toolCall":{"id":"call_sub_disk","name":"invoke_subagent"}}}}\n' "$ROOT_CID" "$ROOT_CID" > "$brain/$SUB_CID/.system_generated/messages/m1.json"
+            printf '%s\n' \
+              '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=root content=Audit code\n</SYSTEM_MESSAGE>"}' \
+              '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-xhigh","thinking":"Inspecting modules","content":"Audit complete."}' \
+              > "$brain/$SUB_CID/.system_generated/logs/transcript.jsonl"
+            printf '{"title":"Swarm Audit","members":{"coordinator":{"conversation_id":"%s","role":"coordinator"},"verifier":{"conversation_id":"%s","role":"worker","model":"gemini-3-flash","wake_mode":"working"}}}\n' "$ROOT_CID" "$SWARM_CID" > "$brain/$ROOT_CID/.system_generated/swarm/members.json"
+            printf '%s\n' \
+              '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=root content=Verify build\n</SYSTEM_MESSAGE>"}' \
+              '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3-flash","content":"Build verified."}' \
+              > "$brain/$SWARM_CID/.system_generated/logs/transcript.jsonl"
+            # Real agy 1.5.30 behavior: no UUIDs returned in tool_call_update content/rawOutput.
+            update '{"sessionUpdate":"tool_call","toolCallId":"call_sub_disk","title":"Run invoke_subagent","status":"in_progress","rawInput":{"TypeName":"research","Role":"Code Auditor","Prompt":"Audit code"}}'
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"call_sub_disk","status":"completed"}'
+            # Forwarded child tool call must not pollute the parent timeline.
+            update "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"$SUB_CID:call_child_noise\",\"title\":\"Run read_file\",\"kind\":\"read\",\"status\":\"completed\",\"rawInput\":{\"Path\":\"/w/secret.rs\"}}"
+            update '{"sessionUpdate":"tool_call","toolCallId":"call_sw_disk","title":"Run swarm","status":"in_progress","rawInput":{"action":"add","name":"verifier","brief":"Verify build"}}'
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"call_sw_disk","status":"completed"}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"call_pm_disk","title":"Run post_message","status":"completed","rawInput":{"text":"@verifier run checks"}}'
+            update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Dispatched auditor and swarm verifier."}}'
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+    esac
+done
+"#;
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "agy", ACP_DISK);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"run swarm audit"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    finished(&mut socket).await;
+
+    // 1. Parent timeline filtered out `<child_cid>:call_child_noise` and rendered `Post to swarm board`.
+    let parent_tl = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent,"direction":"tail","limit":100}),
+    )
+    .await;
+    let parent_entries = parent_tl["payload"]["entries"].as_array().unwrap();
+    assert!(
+        !parent_entries.iter().any(|e| {
+            e["item"]["callId"]
+                .as_str()
+                .is_some_and(|c| c.contains("call_child_noise"))
+        }),
+        "forwarded child tool calls must not appear in parent timeline: {parent_tl}"
+    );
+    assert!(
+        parent_entries
+            .iter()
+            .any(|e| e["item"]["name"] == "Post to swarm board"
+                && e["item"]["detail"]["text"] == "@verifier run checks"),
+        "post_message should render cleanly: {parent_tl}"
+    );
+
+    // 2. Both subagent and swarm worker resolved conversationId + model from disk and serve transcripts.
+    let subs = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.list.request","parentAgentId":agent}),
+    )
+    .await;
+    let sub_list = subs["payload"]["subagents"].as_array().unwrap();
+    assert_eq!(sub_list.len(), 2, "{subs}");
+    assert_eq!(sub_list[0]["conversationId"], "22222222-2222-4222-8222-222222222222");
+    assert_eq!(sub_list[0]["model"], "gemini-4-neon-xhigh");
+    assert_eq!(sub_list[1]["conversationId"], "33333333-3333-4333-8333-333333333333");
+    assert_eq!(sub_list[1]["swarmTitle"], "Swarm Audit");
+    assert_eq!(sub_list[1]["model"], "gemini-3-flash");
+
+    let sub_tl = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.timeline.get.request",
+            "parentAgentId":agent,"subagentId":"call_sub_disk","direction":"tail","limit":300}),
+    )
+    .await;
+    let sub_rows = sub_tl["payload"]["rows"].as_array().unwrap();
+    assert_eq!(sub_rows[0]["item"]["text"], "Audit code");
+    assert_eq!(sub_rows[2]["item"]["text"], "Audit complete.");
+
+    let sw_tl = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.timeline.get.request",
+            "parentAgentId":agent,"subagentId":"call_sw_disk","direction":"tail","limit":300}),
+    )
+    .await;
+    let sw_rows = sw_tl["payload"]["rows"].as_array().unwrap();
+    assert_eq!(sw_rows[0]["item"]["text"], "Verify build");
+    assert_eq!(sw_rows[1]["item"]["text"], "Build verified.");
+
+    // 3. Reopening / restarting when `state.json` lacks `conversationId` still resolves from disk,
+    //    and newly added workers in `members.json` are adopted on `list.request`.
+    let extra_cid = "44444444-4444-4444-8444-444444444444";
+    let root_cid = "11111111-1111-4111-8111-111111111111";
+    let brain = folder.join("antigravity-acp/brain");
+    fs::create_dir_all(brain.join(extra_cid).join(".system_generated/logs")).unwrap();
+    fs::write(
+        brain.join(extra_cid).join(".system_generated/logs/transcript.jsonl"),
+        format!(
+            "{}\n{}\n",
+            json!({"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=root content=Watch swarm\n</SYSTEM_MESSAGE>"}),
+            json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3-flash","content":"Swarm healthy."})
+        ),
+    )
+    .unwrap();
+    fs::write(
+        brain.join(root_cid).join(".system_generated/swarm/members.json"),
+        json!({
+            "title": "Swarm Audit",
+            "members": {
+                "coordinator": {"conversation_id": root_cid, "role": "coordinator"},
+                "verifier": {"conversation_id": "33333333-3333-4333-8333-333333333333", "role": "worker", "model": "gemini-3-flash", "killed": true},
+                "monitor": {"conversation_id": extra_cid, "role": "monitor", "model": "gemini-3-flash", "wake_mode": "mentions"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    drop(socket);
+    service.cli("stop");
+    let state_path = service.0.path().join("state.json");
+    let mut persisted: Value = serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+    let agent_id = agent.as_str().unwrap();
+    for entry in persisted["subagents"][agent_id].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().remove("conversationId");
+        if entry["id"] == "call_sw_disk" {
+            // Simulate stale persisted `running` status before worker was killed on disk.
+            entry["status"] = json!("running");
+        }
+    }
+    fs::write(&state_path, serde_json::to_string(&persisted).unwrap()).unwrap();
+
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    // Historical subagent without saved `conversationId` resolves from `subagents/` + child inbox.
+    let hist_tl = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.timeline.get.request",
+            "parentAgentId":agent,"subagentId":"call_sub_disk","direction":"tail","limit":300}),
+    )
+    .await;
+    let hist_rows = hist_tl["payload"]["rows"].as_array().unwrap();
+    assert_eq!(hist_rows[0]["item"]["text"], "Audit code");
+    assert_eq!(hist_rows[2]["item"]["text"], "Audit complete.");
+
+    // `list.request` adopts `@monitor` from `members.json`, backfills `verifier`'s `conversationId`,
+    // and refreshes stale `running` status to `canceled`.
+    let listed_again = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.list.request","parentAgentId":agent}),
+    )
+    .await;
+    let listed_subs = listed_again["payload"]["subagents"].as_array().unwrap();
+    assert_eq!(listed_subs.len(), 3, "{listed_again}");
+    let verifier = listed_subs.iter().find(|s| s["id"] == "call_sw_disk").unwrap();
+    assert_eq!(verifier["conversationId"], "33333333-3333-4333-8333-333333333333");
+    assert_eq!(verifier["status"], "canceled");
+    let monitor = listed_subs.iter().find(|s| s["title"] == "@monitor").unwrap();
+    assert_eq!(monitor["id"], format!("swarm:{extra_cid}"));
+    assert_eq!(monitor["status"], "completed");
+    assert_eq!(monitor["swarm"], true);
+}
+
+#[tokio::test]
 async fn antigravity_imports_sessions_manages_mcp_and_handles_url_elicitation() {
     const ACP_WORKFLOW: &str = r#"#!/bin/sh
 say() { printf '%s\n' "$1"; }
