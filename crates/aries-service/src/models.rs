@@ -393,6 +393,9 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
     if family == "grok" {
         return crate::provider::grok::models(settings);
     }
+    if family == "dsh" {
+        return crate::provider::dsh::models(settings);
+    }
     if family == "antigravity" {
         // Those its account offered the last session it opened.
         return crate::provider::antigravity::models(settings);

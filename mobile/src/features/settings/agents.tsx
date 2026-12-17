@@ -200,7 +200,7 @@ function AgentRow({
 }
 
 /** The CLIs the service installs on its host, each with its own installer. */
-const INSTALLABLE = ['claude', 'codex', 'gemini', 'grok', 'antigravity']
+const INSTALLABLE = ['claude', 'codex', 'gemini', 'grok', 'antigravity', 'dsh']
 
 /** Installs the provider's CLI on the computer; the provider list follows by itself. */
 function InstallButton({ provider }: { provider: string }) {

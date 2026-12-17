@@ -1,4 +1,4 @@
-//! Gemini CLI and Grok Build, through the Agent Client Protocol:
+//! Gemini CLI, Grok Build and DeepSeek Harness, through the Agent Client Protocol:
 //! JSON-RPC over the process's input and output, a session for the
 //! conversation and a prompt request for each turn, which is answered
 //! once the turn is over.
@@ -8,7 +8,7 @@
 //! in this mode, are handed to it, and the way of signing in its
 //! settings name is the one asked for.
 
-use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, diff, grok, tool};
+use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, diff, dsh, grok, tool};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -58,6 +58,11 @@ struct Acp {
     grok_client: String,
     /// The session mode Grok Build is in (`default`, `plan`…).
     grok_mode: String,
+    /// The sandbox DeepSeek Harness was started under: its process's for
+    /// its life, so another mode's starts it again.
+    dsh_sandbox: &'static str,
+    /// Whether the agent takes pictures in a prompt (DeepSeek Harness says).
+    images: bool,
     /// Portable parent context prepended once on the first prompt when the ACP
     /// server lacks both `session/fork` and system-prompt append support (e.g. Gemini CLI).
     pending_context_prefix: Option<String>,
@@ -95,6 +100,8 @@ pub async fn run(
         grok_options: Value::Null,
         grok_client: format!("aries:{}", crate::state::id()),
         grok_mode: String::new(),
+        dsh_sandbox: "",
+        images: true,
         pending_context_prefix: None,
         compaction: Default::default(),
     };
@@ -597,6 +604,9 @@ impl Acp {
         if self.start.family == "grok" {
             return self.open_grok().await;
         }
+        if self.start.family == "dsh" {
+            return self.open_dsh().await;
+        }
         let (process, way) = self.spawn_gemini()?;
         self.process = Some(process);
         let cwd = self.start.cwd.clone();
@@ -843,11 +853,112 @@ impl Acp {
     }
 
     fn cli_name(&self) -> &'static str {
-        if self.start.family == "grok" {
-            "Grok Build"
-        } else {
-            "Gemini CLI"
+        match self.start.family {
+            "grok" => "Grok Build",
+            "dsh" => dsh::NAME,
+            _ => "Gemini CLI",
         }
+    }
+
+    /// Whether the session's model and effort are options of its own, set
+    /// while it runs (Grok Build, DeepSeek Harness).
+    fn has_options(&self) -> bool {
+        matches!(self.start.family, "grok" | "dsh")
+    }
+
+    /// DeepSeek Harness on its `acp` profile: the session it keeps under
+    /// the conversation's id resumed (it says nothing of it again), else
+    /// a new one. It takes no instructions of the host's over the
+    /// protocol: they head the first prompt.
+    async fn open_dsh(&mut self) -> io::Result<()> {
+        let read_only = self.start.access_policy == super::AccessPolicy::ReadOnly;
+        let sandbox = dsh::permission(&self.start.mode, read_only);
+        let mut env: Vec<_> = self
+            .start
+            .env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        env.push(("DSH_PERMISSION_MODE", sandbox));
+        self.process = Some(dsh::spawn(&self.start.settings, &self.start.cwd, &env)?);
+        self.dsh_sandbox = sandbox;
+        let cwd = self.start.cwd.clone();
+        let wanted = self.session.clone();
+        let opening = async {
+            let initialized = self.grok_call("initialize", dsh::initialize()).await?;
+            let images = initialized.pointer("/agentCapabilities/promptCapabilities/image")
+                == Some(&Value::Bool(true));
+            let resumes = initialized
+                .pointer("/agentCapabilities/sessionCapabilities/resume")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+            let mcp_servers = super::acp_orch_mcp_servers(&self.start);
+            let fallback = self.start.fork_fallback_context.clone();
+            let told = if matches!(
+                self.start.access_policy,
+                super::AccessPolicy::ReadOnly | super::AccessPolicy::IsolatedDir { .. }
+            ) || fallback.is_some()
+            {
+                super::join_instructions(
+                    self.start.append_system_prompt.as_deref(),
+                    fallback.as_deref(),
+                )
+            } else {
+                None
+            };
+            let mode = fallback.is_some().then_some("brief");
+            let params = json!({"cwd":cwd,"mcpServers":mcp_servers});
+            if let Some(session) = wanted.filter(|_| resumes) {
+                let mut resume = params.clone();
+                resume["sessionId"] = json!(session);
+                match self.call("session/resume", resume).await? {
+                    Ok(opened) => return Ok((session, opened, None, None, images)),
+                    Err((_, said)) => eprintln!(
+                        "dsh: session {session} could not be resumed ({said}): a new one"
+                    ),
+                }
+                // A session it no longer has: a new one, told what was said
+                // before when a record exists.
+                let earlier = self
+                    .start
+                    .record
+                    .as_deref()
+                    .and_then(|record| super::earlier(record, 60_000))
+                    .map(|earlier| {
+                        format!(
+                            "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
+                        )
+                    });
+                let prefix = super::join_instructions(told.as_deref(), earlier.as_deref());
+                let opened = self.grok_call("session/new", params).await?;
+                let session = opened["sessionId"].as_str().unwrap_or_default().to_owned();
+                return Ok((session, opened, None, prefix, images));
+            }
+            let opened = self.grok_call("session/new", params).await?;
+            let session = opened["sessionId"].as_str().unwrap_or_default().to_owned();
+            Ok::<_, io::Error>((session, opened, mode, told, images))
+        };
+        let (session, opened, context_mode, prefix, images) =
+            tokio::time::timeout(Duration::from_secs(60), opening)
+                .await
+                .map_err(|_| io::Error::other("DeepSeek Harness did not start in time"))??;
+        if session.is_empty() {
+            return Err(io::Error::other("DeepSeek Harness opened no session"));
+        }
+        self.images = images;
+        self.start.fork_from = None;
+        self.start.fork_fallback_context = None;
+        self.pending_context_prefix = prefix;
+        if let Some(mode) = context_mode {
+            (self.emit)(Event::ContextMode(mode.to_owned()));
+        }
+        if self.start.session.as_deref() != Some(session.as_str()) {
+            self.start.session = Some(session.clone());
+            (self.emit)(Event::Session(session.clone()));
+        }
+        self.session = Some(session);
+        self.grok_options = opened;
+        self.publish_grok_models();
+        Ok(())
     }
 
     async fn open_grok(&mut self) -> io::Result<()> {
@@ -977,14 +1088,23 @@ impl Acp {
     async fn grok_call(&mut self, method: &str, params: Value) -> io::Result<Value> {
         match self.call(method, params).await? {
             Ok(value) => Ok(value),
-            Err((-32000, _)) => Err(io::Error::other(grok::SIGN_IN)),
-            Err((_, message)) => Err(io::Error::other(message)),
+            Err((-32000, _)) if self.start.family == "grok" => {
+                Err(io::Error::other(grok::SIGN_IN))
+            }
+            Err((_, message)) => Err(io::Error::other(
+                dsh::explained(&message).map_or(message, str::to_owned),
+            )),
         }
     }
 
     fn publish_grok_models(&mut self) {
-        if !self.outdated.get() && self.process.as_ref().is_some_and(Process::current)
-            && grok::remember(&self.start.settings, &self.grok_options, false)
+        if !self.outdated.get()
+            && self.process.as_ref().is_some_and(Process::current)
+            && if self.start.family == "dsh" {
+                dsh::remember(&self.start.settings, &self.grok_options)
+            } else {
+                grok::remember(&self.start.settings, &self.grok_options, false)
+            }
         {
             (self.emit)(Event::ProviderModels);
         }
@@ -1008,7 +1128,8 @@ impl Acp {
                 let available = grok::values(option).any(|entry| entry["value"] == wanted);
                 if !available && kind == "model" {
                     return Err(io::Error::other(format!(
-                        "Grok Build does not offer model {wanted} in this session"
+                        "{} does not offer model {wanted} in this session",
+                        self.cli_name()
                     )));
                 }
                 if available {
@@ -1117,12 +1238,22 @@ impl Acp {
         {
             parts.insert(0, json!({"type": "text", "text": prefix}));
         }
-        if self.start.family == "grok" {
+        if self.has_options() {
+            let name = self.cli_name();
             tokio::time::timeout(Duration::from_secs(20), self.apply_grok_options())
                 .await
                 .map_err(|_| {
-                    io::Error::other("Grok Build did not apply session settings in time")
+                    io::Error::other(format!("{name} did not apply session settings in time"))
                 })??;
+        }
+        // Pictures it cannot take are said to be left out, not sent to fail.
+        if !self.images
+            && let Some(parts) = prompt.as_array_mut()
+        {
+            for part in parts.iter_mut().filter(|part| part["type"] == "image") {
+                *part = json!({"type":"text",
+                    "text":"[A picture was attached here, but the model this session is on does not take pictures: say so if it matters.]"});
+            }
         }
         self.begin();
         if self.compaction.requested(&prompt) {
@@ -1253,6 +1384,17 @@ impl Acp {
                     self.send(grok::permissions_changed(&self.grok_client, &mode))
                         .await?;
                     self.set_grok_mode().await?;
+                } else if self.process.is_some() && self.start.family == "dsh" {
+                    // Its sandbox is its process's: another one's starts it
+                    // again, on the session it has.
+                    let read_only = self.start.access_policy == super::AccessPolicy::ReadOnly;
+                    if dsh::permission(&mode, read_only) != self.dsh_sandbox {
+                        if self.busy {
+                            self.restart = true;
+                        } else {
+                            self.close();
+                        }
+                    }
                 } else if self.process.is_some() {
                     self.set_mode().await?;
                 }
@@ -1262,7 +1404,7 @@ impl Acp {
             // it again on the session it has.
             Command::Model(model) => {
                 self.start.model = model;
-                if self.start.family == "grok" {
+                if self.has_options() {
                     return Ok(());
                 }
                 if self.busy {
@@ -1336,7 +1478,7 @@ impl Acp {
                     (Some(error), _) if self.start.family == "grok" && code == -32000 => {
                         Outcome::failed_with(FailureKind::Auth, error)
                     }
-                    (Some(error), _) => Outcome::failed(error),
+                    (Some(error), _) => Outcome::failed(dsh::explained(error).unwrap_or(error)),
                     (None, Some("cancelled")) => Outcome::Canceled,
                     (None, Some("refusal")) => Outcome::failed_with(
                         FailureKind::RateLimited,
@@ -1364,7 +1506,7 @@ impl Acp {
                         .await;
                 }
                 // The next of those sent meanwhile, as a turn of its own.
-                if !self.held.is_empty() && (self.process.is_some() || self.start.family == "grok")
+                if !self.held.is_empty() && (self.process.is_some() || self.has_options())
                 {
                     let next = self.held.remove(0);
                     self.prompt(next).await?;
@@ -1455,10 +1597,10 @@ impl Acp {
         }
         // Normalize Grok tool metadata (e.g., `glob`/`list_dir` -> `kind: "search"`)
         // BEFORE running the unified permission policy so searches aren't misclassified.
-        let known = if self.start.family == "grok" {
-            grok::tidy(&known)
-        } else {
-            known
+        let known = match self.start.family {
+            "grok" => grok::tidy(&known),
+            "dsh" => dsh::tidy(&known),
+            _ => known,
         };
         let shown = row(id, &known);
         match super::policy::evaluate_acp(&self.start, &known, &shown, false) {
@@ -1589,6 +1731,15 @@ impl Acp {
                     )
                 } else if self.start.family == "grok" {
                     row(&id, &grok::tidy(call))
+                } else if self.start.family == "dsh" {
+                    // Its todo list, shown as the plan it updates.
+                    if let Some(todo) = dsh::todos(call) {
+                        if kind == "tool_call" {
+                            self.item(todo);
+                        }
+                        return;
+                    }
+                    row(&id, &dsh::tidy(call))
                 } else {
                     row(&id, call)
                 };
@@ -1622,7 +1773,7 @@ impl Acp {
                     self.item(item);
                 }
             }
-            Some("config_option_update") if self.start.family == "grok" => {
+            Some("config_option_update") if self.has_options() => {
                 self.grok_options["configOptions"] = update["configOptions"].clone();
                 self.publish_grok_models();
             }

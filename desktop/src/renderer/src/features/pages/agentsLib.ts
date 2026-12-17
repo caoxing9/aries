@@ -10,7 +10,7 @@ type Json = Record<string, unknown>
 
 export const ARIES_MARK = 'Added by Aries'
 /** Providers the service has built in: their entries are never removed. */
-export const BUILTIN = ['claude', 'codex', 'antigravity', 'grok', 'copilot', 'opencode', 'pi', 'omp']
+export const BUILTIN = ['claude', 'codex', 'antigravity', 'grok', 'dsh', 'copilot', 'opencode', 'pi', 'omp']
 /** Families whose own model ids are `provider/model`. */
 const SLASHED_FAMILIES = ['opencode', 'pi', 'omp']
 const SUBSCRIPTION_PREFIXES = [
@@ -533,4 +533,4 @@ export function newer(installed: string, latest: string): boolean {
 
 /** The CLIs the service installs itself, on its host, each with its own installer. */
 export const installable = (family: string): boolean =>
-  ['claude', 'codex', 'gemini', 'grok', 'antigravity'].includes(family)
+  ['claude', 'codex', 'gemini', 'grok', 'antigravity', 'dsh'].includes(family)

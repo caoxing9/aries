@@ -1048,6 +1048,13 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
     const command = `${home ? `GROK_HOME=${shellQuote(home)} ` : ''}${shellQuote(d.path)} login`
     return { kind: 'app', brand: 'grok', command }
   }
+  // DeepSeek Harness keeps its key itself: saved in its own web app
+  // (Settings → Models), opened from here once it has none.
+  if (family === 'dsh') {
+    if (!d?.path || p.signedIn !== false) return null
+    const home = typeof env.DSH_HOME === 'string' ? `DSH_HOME=${shellQuote(env.DSH_HOME)} ` : ''
+    return { kind: 'command', command: `${home}${shellQuote(d.path)} web` }
+  }
   const signedOut = d?.login ? !d.login.signedIn : mine && !providerAvailable(p)
   if (!signedOut) return null
   const dir = (v: string) => (typeof env[v] === 'string' ? (env[v] as string) : d?.files)

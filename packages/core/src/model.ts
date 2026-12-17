@@ -266,12 +266,12 @@ export function providerDefaultModel(provider: Provider | undefined): Model | un
   return provider.models.find((m) => m.isDefault) ?? provider.models[0]
 }
 
-/** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), preferring snapshot metadata over id prefix. */
+/** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini` | `grok` | `dsh`), preferring snapshot metadata over id prefix. */
 export function providerFamily(provider: string, providers?: readonly Provider[]): string {
   const known = providers?.find((p) => p.id === provider)?.family
   if (known) return known
   const low = provider.toLowerCase()
-  for (const f of ['claude', 'codex', 'antigravity', 'gemini', 'grok'])
+  for (const f of ['claude', 'codex', 'antigravity', 'gemini', 'grok', 'dsh'])
     if (low === f || low.startsWith(`${f}-`) || low.startsWith(`${f}_`)) return f
   return provider
 }

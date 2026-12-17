@@ -1,7 +1,8 @@
 //! Agents: the host's own coding CLIs,
 //! each driven over the protocol its CLI speaks to a program (Claude
 //! Code's stream of JSON with its control requests, Codex's app server,
-//! the Agent Client Protocol of Gemini CLI, Grok Build and Antigravity CLI).
+//! the Agent Client Protocol of Gemini CLI, Grok Build, DeepSeek Harness and
+//! Antigravity CLI).
 //!
 //! An agent here is a session that outlives its process: it is given
 //! commands (a prompt, a stop, an answer to what it asked) and says what
@@ -15,6 +16,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod compaction;
 pub(crate) mod diff;
+pub(crate) mod dsh;
 pub(crate) mod elicitation;
 pub(crate) mod acp;
 pub(crate) mod install;
@@ -214,6 +216,7 @@ pub fn classify_failure(status: Option<u64>, message: &str) -> FailureKind {
             "grok login",
             "claude login",
             "codex login",
+            "no usable api key",
             "access denied",
         ]
         .iter()
@@ -692,7 +695,7 @@ pub fn start(
         }
         if start.family == "codex" {
             codex::run(start, experiments, inbox, emit).await
-        } else if matches!(start.family, "gemini" | "grok") {
+        } else if matches!(start.family, "gemini" | "grok" | "dsh") {
             acp::run(start, experiments, inbox, emit, outdated).await
         } else if start.family == "antigravity" {
             antigravity::run(start, inbox, emit, outdated).await
@@ -734,6 +737,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
         "codex" => "Codex",
         "gemini" => "Gemini CLI",
         "grok" => "Grok Build",
+        "dsh" => dsh::NAME,
         "antigravity" => "Antigravity CLI",
         _ => "Claude Code",
     };
@@ -758,6 +762,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
         "codex" => ("CODEX_HOME", ".codex"),
         "gemini" => ("GEMINI_CLI_HOME", ".gemini"),
         "grok" => ("GROK_HOME", ".grok"),
+        "dsh" => ("DSH_HOME", ".dsh"),
         "antigravity" => (antigravity::HOME_VAR, antigravity::DEFAULT_HOME),
         _ => ("CLAUDE_CONFIG_DIR", ".claude"),
     };
@@ -818,7 +823,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
 }
 
 pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
-    if !matches!(provider, "codex" | "claude" | "gemini" | "antigravity" | "grok") {
+    if !matches!(provider, "codex" | "claude" | "gemini" | "antigravity" | "grok" | "dsh") {
         return None;
     }
     // Antigravity's CLI is `agy` (`antigravity` may be its editor's).
@@ -936,6 +941,7 @@ pub fn family(provider: &str, settings: &Value) -> Option<&'static str> {
         "codex" => Some("codex"),
         "gemini" => Some("gemini"),
         "grok" => Some("grok"),
+        "dsh" => Some("dsh"),
         "antigravity" => Some("antigravity"),
         _ => None,
     }
@@ -966,6 +972,16 @@ pub fn modes(family: &str) -> Value {
             {"id":"plan","label":"Plan Mode","description":"Plans before it changes anything"},
             {"id":"auto","label":"Auto","description":"Antigravity reviews its own requests where the account offers it"},
             {"id":"bypassPermissions","label":"Full Access","description":"Approves every tool without prompting (use with caution)"},
+        ]);
+    }
+    if family == "dsh" {
+        // DeepSeek Harness asks nothing before a tool runs: its file sandbox
+        // is the boundary, and it asks when the model wants one operation
+        // run outside it (`dsh::permission`).
+        return json!([
+            {"id":"auto","label":"Workspace","description":"Edits and runs inside the workspace; asks before reaching outside it"},
+            {"id":"read-only","label":"Read Only","description":"Reads and answers; asks before any change"},
+            {"id":"full-access","label":"Full Access","description":"No sandbox and no prompts (use with caution)"},
         ]);
     }
     if family == "gemini" {
@@ -1016,7 +1032,7 @@ pub fn offered_mode(family: &str) -> &'static str {
 /// reviewers and `/btw` side chats so they never touch files unexpectedly.
 pub fn read_only_mode(family: &str) -> &'static str {
     match family {
-        "codex" => "read-only",
+        "codex" | "dsh" => "read-only",
         "claude" | "antigravity" | "gemini" | "grok" => "plan",
         _ => "default",
     }
@@ -1026,8 +1042,8 @@ pub fn read_only_mode(family: &str) -> &'static str {
 /// delegated child workers never exceed their parent agent's permission level.
 pub fn mode_rank(family: &str, mode_id: &str) -> u8 {
     match (family, mode_id) {
-        ("codex", "read-only") => 0,
-        ("codex", "auto") => 2,
+        ("codex" | "dsh", "read-only") => 0,
+        ("codex" | "dsh", "auto") => 2,
         ("codex", "auto-review") => 3,
         ("codex", "full-access") => 4,
         (_, "plan") => 0,
@@ -1108,14 +1124,14 @@ pub fn capabilities(family: &str) -> Value {
     let ro = read_only_mode(family);
     json!({
         "readOnlyMode": ro,
-        "enforcesReadOnly": matches!(family, "claude" | "codex" | "antigravity" | "gemini" | "grok"),
+        "enforcesReadOnly": matches!(family, "claude" | "codex" | "antigravity" | "gemini" | "grok" | "dsh"),
         "canSteer": matches!(family, "claude" | "codex" | "antigravity"),
         "canRewindConversation": matches!(family, "claude" | "codex"),
         "canRewindFiles": family == "claude",
         "supportsSubagents": matches!(family, "claude" | "codex" | "antigravity"),
-        "supportsMcp": matches!(family, "claude" | "antigravity" | "codex" | "gemini" | "grok"),
+        "supportsMcp": matches!(family, "claude" | "antigravity" | "codex" | "gemini" | "grok" | "dsh"),
         "supportsNativeFork": matches!(family, "claude" | "codex"),
-        "hasReadOnlySandbox": family == "codex",
+        "hasReadOnlySandbox": matches!(family, "codex" | "dsh"),
         "hasNativeToolRestriction": family == "claude",
     })
 }
@@ -1234,13 +1250,14 @@ pub(crate) fn local_signed_in(family: &str, settings: &Value) -> bool {
             };
             holds("auth.json") || holds("credentials.json")
         }
+        "dsh" => dsh::signed_in(settings),
         _ => false,
     }
 }
 
 pub(crate) fn names(config: &Value) -> std::collections::BTreeSet<&str> {
     let mut providers =
-        std::collections::BTreeSet::from(["codex", "claude", "antigravity", "grok"]);
+        std::collections::BTreeSet::from(["codex", "claude", "antigravity", "grok", "dsh"]);
     if let Some(settings) = config["providers"].as_object() {
         providers.extend(settings.keys().map(String::as_str));
     }
@@ -1298,7 +1315,11 @@ pub fn snapshot(config: &Value) -> Value {
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let label = settings["label"].as_str().or_else(|| (provider == "grok").then_some("Grok Build"));
+            let label = settings["label"].as_str().or(match provider {
+                "grok" => Some("Grok Build"),
+                "dsh" => Some(dsh::NAME),
+                _ => None,
+            });
             let caps = family.map(capabilities);
             let mut entry = json!({"provider":provider,"family":family,"label":label,
                 "enabled":settings["enabled"].as_bool().unwrap_or(true),"models":models,

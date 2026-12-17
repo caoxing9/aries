@@ -4573,6 +4573,148 @@ async fn gemini_runs_over_acp_signs_in_as_its_settings_say_and_asks_before_a_com
     assert_eq!(said, ["go", "reply", "again", "reply"], "{timeline}");
 }
 
+/// A `dsh` that serves ACP on its `acp` profile as DeepSeek Harness does:
+/// no modes, the model and effort as options, calls named by their tool
+/// with no kind, and a permission asked only for a call that wants out of
+/// its sandbox. What it was started and told with goes to `dsh-calls`.
+const ACP_DSH: &str = r#"#!/bin/sh
+[ "$*" = "--profile acp" ] || exit 2
+say() { printf '%s\n' "$1"; }
+note() { printf '%s\n' "$1" >> dsh-calls; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"dsh-1\",\"update\":$1}}"; }
+note "sandbox ${DSH_PERMISSION_MODE:-none}"
+options='[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"[\"deepseek-official\",\"deepseek-flash\"]","options":[{"group":"deepseek-official","name":"DeepSeek API","options":[{"value":"[\"deepseek-official\",\"deepseek-flash\"]","name":"DeepSeek-V4.1-Flash"},{"value":"[\"deepseek-official\",\"deepseek-v4-pro\"]","name":"DeepSeek-V4-Pro"}]}]},{"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"off","name":"Off"},{"value":"high","name":"High"},{"value":"max","name":"Max"}]}]'
+turns=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"id":900'*'"result"'*)
+            note "answer $(printf '%s' "$line" | sed -n 's/.*"optionId":"\([a-z-]*\)".*/\1/p')"
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"t2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"(no output)"}}]}'
+            update '{"sessionUpdate":"usage_update","used":7000,"size":1000000}'
+            say "{\"jsonrpc\":\"2.0\",\"id\":$prompt,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+        *'"method":"initialize"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"deepseek-harness-acp\"},\"agentCapabilities\":{\"promptCapabilities\":{\"image\":false},\"sessionCapabilities\":{\"close\":{},\"list\":{},\"resume\":{}}},\"authMethods\":[]}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessionId\":\"dsh-1\",\"configOptions\":$options}}" ;;
+        *'"method":"session/resume"'*)
+            note "resume"
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"configOptions\":$options}}" ;;
+        *'"method":"session/set_config_option"'*)
+            case "$line" in *deepseek-v4-pro*) note "set pro" ;; *) note "set other" ;; esac
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/prompt"'*)
+            prompt=$id
+            turns=$((turns + 1))
+            case "$line" in *'does not take pictures'*) note "picture left out" ;; esac
+            if [ "$turns" = 1 ] && [ ! -f dsh-asked ]; then
+                touch dsh-asked
+                update '{"sessionUpdate":"agent_thought_chunk","messageId":"m1","content":{"type":"text","text":"Thinking."}}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Working."}}'
+                update '{"sessionUpdate":"tool_call","toolCallId":"t0","title":"todo_write","kind":"other","status":"in_progress","rawInput":{"todos":[{"content":"Write it","status":"in_progress"}]}}'
+                update '{"sessionUpdate":"tool_call_update","toolCallId":"t0","status":"completed","content":[]}'
+                update '{"sessionUpdate":"tool_call","toolCallId":"t1","title":"write","kind":"other","status":"in_progress","rawInput":{"file_path":"/w/a.txt","content":"one\n"}}'
+                update '{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Created file"}}]}'
+                update '{"sessionUpdate":"tool_call","toolCallId":"t2","title":"bash","kind":"other","status":"in_progress","rawInput":{"description":"Touch outside","command":"touch /elsewhere","sandbox_permissions":"danger-full-access","justification":"Needs a file outside"}}'
+                say '{"jsonrpc":"2.0","id":900,"method":"session/request_permission","params":{"sessionId":"dsh-1","toolCall":{"toolCallId":"t2"},"options":[{"optionId":"allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"reject-once","name":"Reject","kind":"reject_once"}]}}'
+            else
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"Again."}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            fi ;;
+    esac
+done
+"#;
+
+#[tokio::test]
+async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "dsh", ACP_DSH);
+    let home = service.0.path().join("dsh-home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join(".credentials.yaml"), "DEEPSEEK_API_KEY: sk-test-key\n").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"dsh":{"env":{"DSH_HOME":home}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let listed = ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    let entry = listed["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "dsh")
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(entry["label"], "DeepSeek Harness", "{entry}");
+    assert_eq!((&entry["status"], &entry["signedIn"]), (&json!("ready"), &json!(true)), "{entry}");
+    assert_eq!(entry["defaultModeId"], "auto");
+    let pro = r#"["deepseek-official","deepseek-v4-pro"]"#;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"dsh","modeId":"auto","model":pro},"initialPrompt":"go"}})).await;
+    assert_eq!(created["type"], "workspace.create.response", "{created}");
+    let agent = created["payload"]["agent"].clone();
+    assert_eq!(agent["currentModeId"], "auto");
+    assert_eq!(agent["availableModes"].as_array().unwrap().len(), 3);
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent["id"]],"requestId":"s"}})).await;
+
+    // The write inside its sandbox ran unasked; the command that wants out is asked.
+    let asked = until(&mut socket, "permission_requested").await;
+    assert_eq!(asked["request"]["input"]["command"], "touch /elsewhere", "{asked}");
+    assert_eq!(asked["request"]["input"]["justification"], "Needs a file outside");
+    let waiting = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent["id"]})).await;
+    let permission = waiting["payload"]["agent"]["pendingPermissions"][0].clone();
+    send(
+        &mut socket,
+        json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent["id"],
+        "requestId":permission["id"],"response":{"behavior":"allow"}}}),
+    )
+    .await;
+    finished(&mut socket).await;
+    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]})).await;
+    let rows: Vec<&Value> = timeline["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["item"])
+        .collect();
+    let kinds: Vec<_> = rows
+        .iter()
+        .map(|item| item["detail"]["type"].as_str().or(item["type"].as_str()).unwrap_or_default())
+        .collect();
+    assert_eq!(kinds, ["user_message", "reasoning", "assistant_message", "todo", "write", "shell"], "{timeline}");
+    assert_eq!(rows[3]["items"][0]["text"], "Write it");
+    assert_eq!(rows[4]["detail"]["filePath"], "/w/a.txt");
+    assert_eq!((&rows[5]["status"], &rows[5]["detail"]["command"]), (&json!("completed"), &json!("touch /elsewhere")));
+    let done = &timeline["payload"]["agent"];
+    assert_eq!(done["persistence"]["sessionId"], "dsh-1");
+    assert_eq!(done["lastUsage"]["contextWindowMaxTokens"], 1_000_000);
+    let calls = fs::read_to_string(service.0.path().join("dsh-calls")).unwrap();
+    assert!(calls.contains("sandbox workspace-write"), "{calls}");
+    assert!(calls.contains("set pro") && calls.contains("answer allow-once"), "{calls}");
+    // The models its session offered are now the provider's.
+    let listed = ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    let models = listed["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "dsh")
+        .unwrap()["models"]
+        .clone();
+    assert!(models.as_array().unwrap().iter().any(|model| model["id"] == pro), "{models}");
+
+    // Another mode is another sandbox: started again under it, on the
+    // session it kept.
+    ask(&mut socket, json!({"type":"set_agent_mode_request","agentId":agent["id"],"modeId":"full-access"})).await;
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"})).await;
+    finished(&mut socket).await;
+    let calls = fs::read_to_string(service.0.path().join("dsh-calls")).unwrap();
+    let after = calls.split("answer allow-once").nth(1).unwrap_or_default();
+    assert!(after.contains("sandbox danger-full-access") && after.contains("resume"), "{calls}");
+}
+
 /// An `agy` that is Antigravity's ACP server, as far as Aries drives it:
 /// of the version `agy-version` names (1.5.14 else), signed in when its
 /// folder holds a credentials file, its session offering two models; its
