@@ -5,7 +5,7 @@
 
 import { execFile } from 'node:child_process'
 import { createWriteStream, existsSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -74,6 +74,9 @@ ipcMain.handle('computer:ask', async (_event, which: unknown) => {
  * into `~/.aries/openskydive`, in a dot folder so it is not one more app in
  * /Applications or Spotlight. macOS lists it on its own under Accessibility
  * and Screen Recording, by its bundle id, and in the Dock while it runs.
+ * While it is on, Aries looks for a newer release now and then and puts it
+ * in place of its copy (`updateSkydive`); every release is signed alike, so
+ * the grants carry over.
  */
 const SKYDIVE_SITE = 'https://caoxing9.github.io/openskydive/'
 const SKYDIVE_RELEASES = 'https://github.com/caoxing9/openskydive/releases/latest'
@@ -82,6 +85,11 @@ const SKYDIVE_HOME = join(homedir(), '.aries', 'openskydive')
 const SKYDIVE_COPY = join(SKYDIVE_HOME, 'OpenSkydive.app')
 /** Present while OpenSkydive is on: its star in the sidebar, its capsule, its settings. */
 const SKYDIVE_ON = join(SKYDIVE_HOME, 'enabled')
+/** The release tag the copy came from; none for a copy from before Aries kept it. */
+const SKYDIVE_RELEASE = join(SKYDIVE_HOME, 'release')
+/** What the capsule writes as it works: untouched for a while, it is not in the middle of anything. */
+const SKYDIVE_LOG = join(homedir(), 'Library/Logs/OpenSkydive.log')
+const SKYDIVE_BINARY = join(SKYDIVE_COPY, 'Contents/MacOS/openskydive')
 
 const run = (file: string, args: string[]): Promise<boolean> =>
   new Promise((resolve) => execFile(file, args, (error) => resolve(!error)))
@@ -119,17 +127,31 @@ function skydiveChanged(): void {
     if (!window.isDestroyed()) window.webContents.send('computer:skydiveChanged', skydiveStatus())
 }
 
-/** The newest release's app (`OpenSkydive-<version>.zip`), downloaded and unpacked into `SKYDIVE_HOME`. */
-async function downloadSkydive(): Promise<void> {
+interface SkydiveRelease {
+  tag: string
+  zip: string
+}
+
+/** The newest release: its tag and its app's zip (`OpenSkydive-<version>.zip`). */
+async function latestSkydive(): Promise<SkydiveRelease> {
   const releaseRes = await fetch(SKYDIVE_LATEST, {
     headers: { Accept: 'application/vnd.github+json' },
     signal: AbortSignal.timeout(30_000),
   })
   if (!releaseRes.ok) throw new Error(`HTTP ${releaseRes.status}`)
-  const release = (await releaseRes.json()) as { assets?: { name: string; browser_download_url: string }[] }
+  const release = (await releaseRes.json()) as {
+    tag_name?: string
+    assets?: { name: string; browser_download_url: string }[]
+  }
   const asset = release.assets?.find((a) => /^OpenSkydive.*\.zip$/i.test(a.name))
   if (!asset) throw new Error(t('OpenSkydive has no download yet. Its page has the latest.'))
-  const response = await fetch(asset.browser_download_url, { signal: AbortSignal.timeout(120_000) })
+  return { tag: release.tag_name || asset.browser_download_url, zip: asset.browser_download_url }
+}
+
+/** A release's app (the newest when none is given), downloaded and unpacked in place of the copy in `SKYDIVE_HOME`. */
+async function downloadSkydive(release?: SkydiveRelease): Promise<void> {
+  const { tag, zip: url } = release ?? (await latestSkydive())
+  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   if (!response.body) throw new Error('Empty OpenSkydive download')
   await mkdir(SKYDIVE_HOME, { recursive: true })
@@ -144,6 +166,7 @@ async function downloadSkydive(): Promise<void> {
     if (!existsSync(join(unpacked, 'Contents/MacOS/openskydive'))) throw new Error('Not an OpenSkydive download')
     await rm(SKYDIVE_COPY, { recursive: true, force: true })
     await rename(unpacked, SKYDIVE_COPY)
+    await writeFile(SKYDIVE_RELEASE, tag)
   } finally {
     await rm(zip, { force: true })
     await rm(next, { recursive: true, force: true })
@@ -151,8 +174,54 @@ async function downloadSkydive(): Promise<void> {
 }
 
 /** Ends a running capsule (the app keeps its place on disk). */
-const quitSkydive = (): Promise<boolean> =>
-  run('/usr/bin/pkill', ['-f', join(SKYDIVE_COPY, 'Contents/MacOS/openskydive')])
+const quitSkydive = (): Promise<boolean> => run('/usr/bin/pkill', ['-f', SKYDIVE_BINARY])
+
+const skydiveRunning = (): Promise<boolean> => run('/usr/bin/pgrep', ['-f', SKYDIVE_BINARY])
+
+/** Whether the capsule has written nothing for ten minutes: no conversation to cut off. */
+async function skydiveQuiet(): Promise<boolean> {
+  try {
+    return Date.now() - (await stat(SKYDIVE_LOG)).mtimeMs > 10 * 60_000
+  } catch {
+    return true
+  }
+}
+
+let updating = false
+
+/**
+ * Puts the newest release in place of the copy when it is another than the
+ * one the copy came from. A capsule at work is left alone (asked again
+ * later); a quiet one is quit and started again on the new copy.
+ */
+async function updateSkydive(): Promise<void> {
+  if (updating || downloading || !existsSync(SKYDIVE_ON) || !existsSync(SKYDIVE_BINARY)) return
+  updating = true
+  try {
+    const latest = await latestSkydive()
+    const have = existsSync(SKYDIVE_RELEASE) ? (await readFile(SKYDIVE_RELEASE, 'utf8')).trim() : ''
+    if (latest.tag === have) return
+    const running = await skydiveRunning()
+    if (running && !(await skydiveQuiet())) return
+    await downloadSkydive(latest)
+    if (running) {
+      await quitSkydive()
+      for (let i = 0; i < 30 && (await skydiveRunning()); i++) await new Promise((r) => setTimeout(r, 100))
+      await run('/usr/bin/open', ['-g', '-a', SKYDIVE_COPY])
+    }
+    console.log(`OpenSkydive updated to ${latest.tag}`)
+  } catch (error) {
+    console.warn('Could not update OpenSkydive:', (error as Error).message)
+  } finally {
+    updating = false
+  }
+}
+
+// A while after Aries starts, then every hour.
+if (process.platform === 'darwin') {
+  setTimeout(() => void updateSkydive(), 30_000)
+  setInterval(() => void updateSkydive(), 60 * 60_000)
+}
 
 // A capsule left running by an older Aries (which started it whether or not it
 // was on), or by an Aries that quit, must not outlive the switch being off.
