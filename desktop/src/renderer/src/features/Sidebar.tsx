@@ -178,6 +178,7 @@ import {
 } from './orchestration'
 import { useConversation } from './conversation/store'
 import { StatusMark } from './shell/StatusMark'
+import { focusLists, useFocus } from '@/store/focus'
 
 const NO_SUBS: Subagent[] = []
 const NO_AGENTS: Agent[] = []
@@ -289,9 +290,31 @@ function useCommandHeld(enabled: boolean): boolean {
 export function Sidebar() {
   const view = useApp((s) => s.view)
   const todoEnabled = useTodos((s) => s.enabled)
+  // Focus mode: the project in focus, if it still exists.
+  const focus = useFocus((s) => s.projectId)
+  const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
   useEffect(() => {
     ensureTodoSubscription()
   }, [])
+  if (focused) {
+    return (
+      <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus={focused}>
+        <div className="drag h-10 shrink-0" />
+        <HostLine />
+        <div className="px-2 pb-2">
+          <NavItem
+            icon={<Plus />}
+            label={t('New')}
+            active={view.kind === 'new' && !view.scoped}
+            onClick={() => showNewWorkspace(focused)}
+          />
+          <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
+        </div>
+        <FocusList projectId={focused} />
+        <Footer />
+      </aside>
+    )
+  }
   return (
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
       {/* Where the title bar was: it drags the window; the traffic lights and the toggle sit on it. */}
@@ -329,6 +352,48 @@ export function Sidebar() {
       <ProjectList />
       <Footer />
     </aside>
+  )
+}
+
+const FOCUS_SECTIONS = [
+  ['needs', 'Waiting for you'],
+  ['running', 'Running'],
+  ['done', 'Finished, unread'],
+  ['rest', 'Everything else'],
+] as const
+
+/**
+ * The sidebar in focus mode: the project's conversations only, in one list
+ * by what each asks of you, the rest folded (`@/store/focus`).
+ */
+function FocusList({ projectId }: { projectId: string }) {
+  const agents = useApp((s) => s.agents)
+  const workspaces = useApp((s) => s.workspaces)
+  const lists = useMemo(() => focusLists(projectId, agents, workspaces), [projectId, agents, workspaces])
+  const [restOpen, setRestOpen] = useState(false)
+  const [folded, setFolded] = useState<string[]>([])
+  const empty = !lists.needs.length && !lists.running.length && !lists.done.length && !lists.rest.length
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="focus-list">
+      {empty && (
+        <div className="mx-4 mt-2 text-[12px] text-muted-foreground">{t('No conversations in this project yet')}</div>
+      )}
+      {FOCUS_SECTIONS.map(([key, title]) => {
+        const list = lists[key]
+        if (!list.length) return null
+        const isFolded = key === 'rest' ? !restOpen : folded.includes(key)
+        const toggle = () =>
+          key === 'rest'
+            ? setRestOpen((o) => !o)
+            : setFolded((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key]))
+        return (
+          <div key={key} className="mb-3" data-testid={`focus-section-${key}`}>
+            <SectionHeading title={`${t(title)} · ${list.length}`} folded={isFolded} onToggle={toggle} />
+            {!isFolded && list.map((a) => <ConversationRow key={a.id} agent={a} />)}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
