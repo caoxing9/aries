@@ -681,6 +681,9 @@ pub fn usage_push(host: &str, label: &str, percent: u32, ends: Option<&str>, wan
 /// The type the phone's Live Activity is (`AriesActivityAttributes` in its
 /// widget and in the app's module, which must agree with this).
 pub const ACTIVITY_TYPE: &str = "AriesActivityAttributes";
+/// A Live Activity not heard from this long (seconds) is stale on the
+/// phone: the computer tells it more often than this while it shows.
+pub const STALE_AFTER: i64 = 15 * 60;
 /// The rows a Live Activity shows at most (its push is at most 4 KB).
 pub const ACTIVITY_ROWS: usize = 5;
 
@@ -850,9 +853,9 @@ pub fn activity_push(host: &str, token: &str, event: ActivityEvent, summary: &Su
     let mut activity = json!({
         "event": match event { ActivityEvent::Start => "start", ActivityEvent::Update => "update", ActivityEvent::End => "end" },
         "state": state,
-        // Not heard from in half an hour (the Mac asleep): the phone shows
-        // it as old.
-        "stale": now + 30 * 60,
+        // Not heard from in a quarter of an hour (the Mac off or asleep, the
+        // service stopped): the phone shows it as old and stops its count.
+        "stale": now + STALE_AFTER,
     });
     let alert = match (event, alert) {
         (_, Some(a)) => Some(a),

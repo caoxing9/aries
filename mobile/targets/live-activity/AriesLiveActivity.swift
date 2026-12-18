@@ -73,10 +73,20 @@ private struct IconKey: EnvironmentKey {
   static let defaultValue: String? = nil
 }
 
+/// The computer was not heard from for a while (`context.isStale`): what it
+/// last said may no longer hold, so nothing counts on as if it still ran.
+private struct StaleKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 extension EnvironmentValues {
   var appIcon: String? {
     get { self[IconKey.self] }
     set { self[IconKey.self] = newValue }
+  }
+  var stale: Bool {
+    get { self[StaleKey.self] }
+    set { self[StaleKey.self] = newValue }
   }
 }
 
@@ -199,10 +209,15 @@ private func moment(_ at: Double) -> Date { Date(timeIntervalSince1970: at) }
 
 /// The time beside a row: how long it has run (or waited), counting; how
 /// long ago it ended; when it goes on, for one waiting out the usage limit.
+/// Stale (the computer off, asleep or its service stopped): no count, which
+/// would run on for hours with nothing behind it.
 struct When: View {
   let row: Row
+  @Environment(\.stale) private var stale
   var body: some View {
-    if row.stage == "limited", let until = row.until {
+    if stale && !["done", "failed", "limited"].contains(row.stage) {
+      EmptyView()
+    } else if row.stage == "limited", let until = row.until {
       Text(moment(until), style: .time)
     } else if row.stage == "done" || row.stage == "failed" || row.stage == "limited" {
       Text(moment(row.at), style: .relative)
@@ -359,6 +374,7 @@ struct LockScreen: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
+    .environment(\.stale, stale)
   }
 
   /// The header and the first `rows` rows.
@@ -407,6 +423,7 @@ struct AriesLiveActivity: Widget {
       let shown = context.state
       let top = shown.rows.first
       let host = context.attributes.host
+      let stale = context.isStale
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           if let top {
@@ -427,6 +444,7 @@ struct AriesLiveActivity: Widget {
               .font(.caption)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.stale, stale)
           } else {
             Text(zh ? "都完成了" : "All done").font(.subheadline)
           }
@@ -445,11 +463,15 @@ struct AriesLiveActivity: Widget {
             }
           }
           .padding(.horizontal, 4)
+          .environment(\.stale, stale)
         }
       } compactLeading: {
         StageIcon(stage: top?.stage ?? "done", size: 20).environment(\.appIcon, shown.icon)
       } compactTrailing: {
-        if shown.waiting > 0 {
+        if stale {
+          // Not heard from: what it said ran may have stopped long ago.
+          Image(systemName: "desktopcomputer.trianglebadge.exclamationmark").foregroundStyle(.secondary)
+        } else if shown.waiting > 0 {
           Text("\(shown.waiting)").monospacedDigit().foregroundStyle(stageColor("permission"))
         } else if let top, top.stage == "running" {
           Text(timerInterval: moment(top.at)...Date.distantFuture, countsDown: false)
