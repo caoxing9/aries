@@ -39,12 +39,12 @@ for (const lang of langs) {
     await page.keyboard.press('Meta+k')
     await dialog.getByPlaceholder(tr('Search workspaces, agents and actions…', '搜索对话和操作…')).waitFor()
     for (const word of zh
-      ? ['操作', '新对话', '设置', '历史', '自动化', '用量', '导入项目', '切换侧边栏']
+      ? ['操作', '新对话', '设置', '归档', '自动化', '用量', '导入项目', '切换侧边栏']
       : [
           'Actions',
           'New conversation',
           'Settings',
-          'History',
+          'Archive',
           'Automations',
           'Usage',
           'Import projects',

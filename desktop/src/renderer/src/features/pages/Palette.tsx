@@ -48,7 +48,7 @@ export const PALETTE_ORDER: {
 }[] = [
   { ids: ['workspace.new'], label: 'New conversation', group: 'Actions' },
   { ids: ['settings.open'], label: 'Settings', group: 'Actions' },
-  { ids: ['page.history'], label: 'History', group: 'Actions' },
+  { ids: ['page.history'], label: 'Archive', group: 'Actions' },
   { ids: ['page.schedules'], label: 'Automations', group: 'Actions' },
   { ids: ['page.artifacts'], label: 'Artifacts', group: 'Actions' },
   { ids: ['page.todos'], label: 'Todos', group: 'Actions' },

@@ -4205,8 +4205,17 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             entries.sort_by(|left, right| {
                 right["updatedAt"].as_str().cmp(&left["updatedAt"].as_str())
             });
+            // Where each one ran, archived workspaces too: their project and branch.
+            let workspaces: Vec<_> = entries
+                .iter()
+                .filter_map(|agent| agent["workspaceId"].as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|id| host.state.workspaces.get(id))
+                .cloned()
+                .collect();
             let enriched = enrich_batch(&host.home, &host.state, entries);
-            json!({"entries":enriched})
+            json!({"entries":enriched,"workspaces":workspaces})
         }
         "update_agent_request"
         | "set_agent_model_request"

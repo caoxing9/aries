@@ -29,7 +29,6 @@ import {
   FolderPlus,
   GitFork,
   GitPullRequest,
-  History,
   Layers,
   Link2,
   ListTodo,
@@ -1916,9 +1915,9 @@ function Footer() {
         onClick={() => showPage('usage')}
       />
       <FootButton
-        icon={<History />}
-        label={t('History')}
-        tip={t('History')}
+        icon={<Archive />}
+        label={t('Archive')}
+        tip={t('Archive')}
         on={page === 'history'}
         onClick={() => showPage('history')}
       />

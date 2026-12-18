@@ -232,7 +232,7 @@ function SearchPage() {
               className="text-foreground underline underline-offset-2"
               onClick={() => showPage('history')}
             >
-              {t('History')}
+              {t('Archive')}
             </button>
           </Empty>
         ) : (

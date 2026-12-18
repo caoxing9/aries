@@ -877,6 +877,17 @@ export interface SendExtra {
 
 export async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
   const messageId = extra.messageId ?? crypto.randomUUID()
+  // Archived, and opened as it was: a message brings it back first.
+  const archived = get().agents[agentId]
+  if (archived?.archived) {
+    try {
+      await client.request('refresh_agent_request', { agentId, restore: true })
+    } catch (error) {
+      failed('Could not restore the conversation')(error)
+      return false
+    }
+    upsertAgent({ ...archived, archived: false })
+  }
   patchTimeline(agentId, (t) => ({
     items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }),
   }))

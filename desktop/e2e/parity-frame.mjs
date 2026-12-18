@@ -68,7 +68,7 @@ async function pass(lang) {
     for (const label of [
       T('Settings', '设置'),
       T('Usage', '用量'),
-      T('History', '历史'),
+      T('Archive', '归档'),
       T('More', '更多'),
       T('New', '新建'),
     ]) {
