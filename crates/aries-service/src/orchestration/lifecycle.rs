@@ -880,6 +880,10 @@ pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String
         }
     }
     let agent = host.state.agents.get_mut(agent_id)?;
+    // The user wrote: this one may write to other conversations again.
+    if let Some(fields) = agent.as_object_mut() {
+        fields.remove("peerRounds");
+    }
     if agent["collaborationStopped"] == true {
         agent["collaborationStopped"] = json!(false);
     }
@@ -1088,6 +1092,7 @@ fn compute_tree_stats(root: Option<&Value>, descendants: Vec<&Value>) -> Option<
 
 /// Lifecycle hook invoked from `Host::finished` whenever any agent finishes a turn.
 pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, reply: Option<&str>) {
+    super::followup::on_peer_finished(shared, agent_id, outcome, reply);
     let (notify_parent, parent_id, canceled_by_parent, worktree_info, run_dir_info, worker_summary) = {
         let mut host = shared.borrow_mut();
         // When a notifying worker finishes an intermediate turn while waiting on its own

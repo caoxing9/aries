@@ -186,6 +186,16 @@ while IFS= read -r line; do
             elif printf '%s' "$line" | grep -q "DELEGATE_AND_ASK"; then
                 aries delegate --to codex --label deferred "Edit worker1" >/dev/null
                 say '{{"type":"control_request","request_id":"ask-defer","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"echo ok"}},"tool_use_id":"tool-defer"}}}}'
+            elif printf '%s' "$line" | grep -q "PEER_SEND_TO="; then
+                peer=$(printf '%s' "$line" | sed -n 's/.*PEER_SEND_TO=\([a-zA-Z0-9-]*\).*/\1/p')
+                if aries worker send "$peer" "PEER_NOTE: tighten the opening" 2>>"$LOG.peer"; then
+                    aries worker send "$peer" "PEER_SECOND" 2>>"$LOG.peer" || true
+                    reply="Sent it over."
+                else
+                    reply="PEER_REFUSED"
+                fi
+                say "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"$reply\"}}]}}}}"
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Synthesized coalesced cohort results."}}]}}}}'
                 say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
@@ -7609,4 +7619,100 @@ async fn manual_only_accounts_refuse_agent_tokens_but_serve_user_requests() {
     assert_eq!(manual["type"], "agent.worker.spawn.response", "{manual}");
     assert_eq!(manual["payload"]["agent"]["provider"], "backup-codex");
     wait_turn_done(&mut sock, manual["payload"]["workerId"].as_str().unwrap()).await;
+}
+
+#[tokio::test]
+async fn a_conversation_writes_to_one_the_user_pointed_it_at_and_gets_its_reply_back() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let home = service.0.path();
+    let claude_log = home.join("claude.log");
+    install_mock_claude(home, &claude_log);
+    install_mock_codex(home, &home.join("codex.log"));
+    service.start();
+    let mut sock = service.connect().await;
+    let create = |provider: &str, model: &str, prompt: String| {
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo.path().display().to_string()},
+            "agent": {"config": {"provider": provider, "model": model, "modeId": "auto"}, "initialPrompt": prompt}
+        })
+    };
+    let b = ask(
+        &mut sock,
+        create("codex", "gpt-5.4", "Draft the story".into()),
+    )
+    .await["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &b).await;
+
+    // Not pointed at it: refused.
+    let stray = ask(
+        &mut sock,
+        create("claude", "claude-opus-4-6", format!("PEER_SEND_TO={b}")),
+    )
+    .await["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &stray).await;
+
+    let a = ask(
+        &mut sock,
+        create(
+            "claude",
+            "claude-opus-4-6",
+            format!("PEER_SEND_TO={b}\n\n--- The conversation \"Story\" (codex in /x), which this message refers to:\nAries conversation id: {b}\n---"),
+        ),
+    )
+    .await["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let timeline = |id: &str| json!({"type": "fetch_agent_timeline_request", "agentId": id});
+    let users = |tl: &Value| -> Vec<Value> {
+        tl["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["item"]["type"] == "user_message")
+            .map(|e| e["item"].clone())
+            .collect()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let back = loop {
+        let got = users(&ask(&mut sock, timeline(&a)).await);
+        if let Some(item) = got.iter().find(|i| i["source"] == "peer") {
+            break item.clone();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no reply came back: {got:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(back["from"]["agentId"], b.as_str());
+    assert_eq!(back["text"], "Codex completed.");
+
+    let at_b = users(&ask(&mut sock, timeline(&b)).await);
+    let sent: Vec<_> = at_b.iter().filter(|i| i["source"] == "peer").collect();
+    assert_eq!(sent.len(), 1, "{at_b:?}");
+    assert_eq!(sent[0]["text"], "PEER_NOTE: tighten the opening");
+    assert_eq!(sent[0]["from"]["agentId"], a.as_str());
+    let refused = fs::read_to_string(home.join("claude.log.peer")).unwrap_or_default();
+    // The stray one was refused, and the second message waited on a busy turn.
+    assert!(
+        refused.contains("outside your subordinate subtree"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("BUSY") || refused.contains("REVERSE"),
+        "{refused}"
+    );
+    let said = fs::read_to_string(home.join("codex.log")).unwrap();
+    assert!(said.contains("goes back to it by itself"), "{said}");
 }

@@ -110,6 +110,8 @@ export type Item =
       /** Who said it, when not the owner: `orchestration`, or `limit` (Aries, the usage limit lifted: `continueAt`). */
       source?: string
       orchestration?: OrchestrationDeliveryMeta
+      /** `source: 'peer'`: the other conversation whose agent wrote it. */
+      from?: { agentId: string; title: string; provider?: string }
     }
   | { kind: 'assistant'; text: string; at?: string }
   | { kind: 'reasoning'; text: string }
@@ -235,6 +237,15 @@ export function itemOf(v: unknown): Item | null {
       const images = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
       const source = str(v, 'source')
       const orchestration = orchestrationMetaOf((v as Json).orchestration)
+      const f = (v as Json).from
+      const fromId = f && typeof f === 'object' ? str(f, 'agentId') : undefined
+      const from = fromId
+        ? {
+            agentId: fromId,
+            title: str(f, 'title') ?? '',
+            ...(str(f, 'provider') ? { provider: str(f, 'provider') } : {}),
+          }
+        : undefined
       return {
         kind: 'user',
         text,
@@ -243,6 +254,7 @@ export function itemOf(v: unknown): Item | null {
         ...(images.length ? { images } : {}),
         ...(source ? { source } : {}),
         ...(orchestration ? { orchestration } : {}),
+        ...(from ? { from } : {}),
       }
     }
     case 'assistant_message': {

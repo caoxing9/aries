@@ -184,6 +184,8 @@ export function conversationContext(agentId: string): string | null {
   let out = `--- The conversation "${a.title}" (${a.provider} in ${a.cwd}), which this message refers to:\n`
   out += lines.length ? `${lines.join('\n')}\n` : '(None of its messages are at hand here.)\n'
   if (record) out += `Its whole record: ${record}\n`
+  out += `Aries conversation id: ${agentId}\n`
+  out += `To send that conversation a message when the user asks you to (it arrives there as a new turn, marked as from this conversation, and its reply at the end of that turn comes back here by itself: don't wait or check): the \`aries_orch\` tool with {"action":"send","workerId":"${agentId}","prompt":"…"}, or \`aries worker send ${agentId} <<'EOF'\` … \`EOF\`. Write the message yourself, in your own words: what you think and what you want it to do, with the context it needs. Don't pass the user's words on as they are.\n`
   return `${out}---`
 }
 
