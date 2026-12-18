@@ -8,8 +8,16 @@
 # A push that the public repository refuses (it moved on meanwhile) fails
 # this run instead of overwriting.
 #
+# Then the app is released there: built for both architectures, signed with
+# the Developer ID and notarized, as `OpenSkydive-<version>.zip` on a release
+# of its own (tagged `v<version>-<commit>`, marked latest). Aries downloads
+# the latest release's zip when OpenSkydive is turned on, and replaces its
+# copy when a newer one is out (`desktop/src/main/computer.ts`).
+#
 # Needs OPENSKYDIVE_PUSH_TOKEN: a fine-grained token with Contents: read and
-# write on caoxing9/openskydive. Without it the run says so and stops.
+# write on caoxing9/openskydive. Without it the run says so and stops. The
+# release also needs Aries's own signing secrets (MACOS_CERT_P12,
+# MACOS_CERT_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8).
 name: OpenSkydive sync
 
 on:
@@ -28,6 +36,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.token.outputs.ok }}
     steps:
       - name: Token
         id: token
@@ -73,3 +83,93 @@ jobs:
           git add -A
           git commit --author="$NAME <$EMAIL>" -m "$SUBJECT" -m "From caoxing9/aries@$SHA${PR:+ (caoxing9/aries#$PR)}."
           git push origin HEAD:main
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.ok == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    concurrency:
+      group: openskydive-release
+      cancel-in-progress: true
+    env:
+      HAS_MAC_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.ASC_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.HAS_MAC_SIGNING == 'true'
+      # Its glass needs Xcode 26's SDK.
+      - name: The newest Xcode
+        if: env.HAS_MAC_SIGNING == 'true'
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+      - name: Signing identity
+        if: env.HAS_MAC_SIGNING == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/sign.keychain-db"
+          PASS="$(uuidgen)"
+          security create-keychain -p "$PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASS" "$KEYCHAIN"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$PASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+      - name: Build, sign and notarize
+        if: env.HAS_MAC_SIGNING == 'true'
+        working-directory: openskydive
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          IDENTITY=$(security find-identity -v -p codesigning | grep -m1 -oE '"Developer ID Application[^"]*"' | tr -d '"')
+          test -n "$IDENTITY" || { echo "No Developer ID Application identity" >&2; exit 1; }
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" App/Info.plist)
+          set -- -c release --arch arm64 --arch x86_64
+          swift build "$@"
+          BIN="$(swift build "$@" --show-bin-path)/openskydive"
+          APP=.build/OpenSkydive.app
+          rm -rf "$APP"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp App/Info.plist "$APP/Contents/Info.plist"
+          cp App/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          install -m 755 "$BIN" "$APP/Contents/MacOS/openskydive"
+          # The same identifier and team as every release before: macOS keeps
+          # its Accessibility and Screen Recording grants across updates.
+          codesign --force --options runtime --timestamp --entitlements App/OpenSkydive.entitlements \
+            --sign "$IDENTITY" --identifier dev.openskydive.app "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+          ZIP=".build/OpenSkydive-$VERSION.zip"
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          xcrun notarytool submit "$ZIP" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
+          xcrun stapler staple "$APP"
+          rm "$ZIP"
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          spctl --assess --type execute --verbose "$APP"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "ZIP=$PWD/$ZIP" >> "$GITHUB_ENV"
+      - name: Release
+        if: env.HAS_MAC_SIGNING == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.OPENSKYDIVE_PUSH_TOKEN }}
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          SUBJECT="$(git log -1 --format=%s | sed -E 's/ \(#[0-9]+\)$//')"
+          TAG="v$VERSION-$SHA"
+          if gh release view "$TAG" --repo caoxing9/openskydive >/dev/null 2>&1; then
+            echo "$TAG is out already."
+            exit 0
+          fi
+          gh release create "$TAG" "$ZIP" --repo caoxing9/openskydive --target main --latest \
+            --title "OpenSkydive $VERSION ($SHA)" \
+            --notes "$SUBJECT"$'\n\n'"From caoxing9/aries@$SHA."
+      - name: No signing
+        if: env.HAS_MAC_SIGNING != 'true'
+        run: echo "::notice::No Developer ID secrets; OpenSkydive was not released."
