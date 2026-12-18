@@ -119,6 +119,22 @@ async fn accept_unix(listener: &Option<UnixListener>) -> io::Result<UnixStream> 
     }
 }
 
+/// The system asks the service to end (shutdown, logout, `kill`).
+#[cfg(unix)]
+async fn terminated(signal: &mut Option<tokio::signal::unix::Signal>) {
+    match signal {
+        Some(signal) => {
+            signal.recv().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(not(unix))]
+async fn terminated(_signal: &mut Option<()>) {
+    std::future::pending().await
+}
+
 #[cfg(not(unix))]
 async fn accept_unix(_listener: &Option<()>) -> io::Result<tokio::net::TcpStream> {
     std::future::pending().await
@@ -850,6 +866,10 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     let mut worktree_gc_tick = interval(Duration::from_secs(600));
     worktree_gc_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Periodic follow-up wakeups, pre-checks, and proposal expiry.
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    #[cfg(not(unix))]
+    let mut terminate: Option<()> = None;
     let mut todos_tick = interval(Duration::from_secs(60));
     todos_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -896,6 +916,7 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             },
+            _ = terminated(&mut terminate) => break,
             _ = poll.tick() => {
                 if fs::read_to_string(home.join("stop")).ok().as_deref() == Some(token.as_str()) {
                     break;
@@ -915,6 +936,11 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
         if let Some(mut guard) = unix_guard.take() {
             guard.cleanup();
         }
+    }
+    // Stopped for good (not to start again): the phones' Live Activities
+    // ended, given a moment to go.
+    if !again && host.borrow_mut().push.end_lives() {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     fs::remove_file(home.join("aries.pid"))?;
     fs::remove_file(home.join("local-credential"))?;

@@ -49,8 +49,9 @@ const LIVE_FOR: Duration = Duration::from_secs(7 * 3600 + 30 * 60);
 /// unless it is read.
 const ENDED_SHOWN: i64 = 3600;
 /// A Live Activity with nothing new is told so this often, lest the phone
-/// take it as old (it is stale after half an hour unheard).
-const LIVE_HEARTBEAT: Duration = Duration::from_secs(10 * 60);
+/// take it as old (`aries_push::STALE_AFTER` unheard): a third of it, so one
+/// lost push does not make it stale.
+const LIVE_HEARTBEAT: Duration = Duration::from_secs(aries_push::STALE_AFTER as u64 / 3);
 
 /// A device's Live Activity, as this service knows it.
 #[derive(Debug, Default)]
@@ -251,6 +252,35 @@ impl Pusher {
         if keep {
             self.keep_lives();
         }
+    }
+
+    /// The service stops: each Live Activity showing is ended, lest the
+    /// phone count on for hours what nothing runs any more. Whether any was
+    /// (the pushes then want a moment to go).
+    pub fn end_lives(&mut self) -> bool {
+        let Some(tx) = self.tx.clone() else { return false };
+        let unix = chrono::Utc::now().timestamp();
+        let summary = Summary::new(Vec::new());
+        let mut ended = false;
+        for w in &self.file.devices {
+            let Some(live) = self.lives.get_mut(&live_key(w)) else { continue };
+            if live.token.is_empty() {
+                continue;
+            }
+            let mut end = aries_push::activity_push(&self.file.id, &live.token, ActivityEvent::End, &summary, w, None, unix);
+            // Off at once: what it last showed no longer holds.
+            end["activity"]["dismissal"] = json!(unix);
+            let _ = tx.send(end);
+            live.token.clear();
+            live.started = None;
+            live.since = None;
+            live.shown = None;
+            ended = true;
+        }
+        if ended {
+            self.keep_lives();
+        }
+        ended
     }
 
     /// The app's `push.json`, read again when it changed.
@@ -888,6 +918,28 @@ mod tests {
         assert_eq!(s.rows[0].until, None);
         // Alone, it gives no reason to start or keep a Live Activity.
         assert!(!s.active());
+    }
+
+    #[test]
+    fn the_service_stopping_ends_the_live_activity_at_once() {
+        let (mut p, mut rx, home) = live_pusher();
+        // None showing: nothing to end.
+        assert!(!p.end_lives());
+        assert!(rx.try_recv().is_err());
+
+        let mut state = crate::state::State::default();
+        state.agents.insert("a".into(), agent("running", json!({})));
+        p.live(&state);
+        rx.try_recv().unwrap();
+        p.reported("pair", None, "ab12".into());
+        assert!(p.end_lives());
+        let end = rx.try_recv().unwrap();
+        assert_eq!((end["token"].as_str(), end["activity"]["event"].as_str()), (Some("ab12"), Some("end")));
+        assert!(end["activity"]["dismissal"].as_i64().unwrap() <= chrono::Utc::now().timestamp());
+        // Ended once; and forgotten for the next start, which starts anew.
+        assert!(!p.end_lives());
+        assert!(!std::fs::read_to_string(home.join(LIVES)).unwrap_or_default().contains("ab12"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     fn live_pusher() -> (Pusher, mpsc::UnboundedReceiver<Value>, PathBuf) {

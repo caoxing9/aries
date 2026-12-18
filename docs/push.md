@@ -106,12 +106,16 @@ One per computer (space) on a phone (iOS 17.2+, Settings › Live Activity):
 - **Update:** each second the service works out what it shows; when that
   changed (at most every three seconds; at once for a new approval or
   question, which is said aloud with an alert and lights up the Dynamic
-  Island), or every ten minutes regardless, it pushes an `update`. Each
-  says it is stale after half an hour unheard (the Mac asleep).
+  Island), or every five minutes regardless, it pushes an `update`. Each
+  says it is stale after fifteen minutes unheard (the Mac off or asleep,
+  the service stopped): a stale one counts no time on (the Dynamic Island
+  shows the computer unheard instead), and the app ends it when it opens;
+  the computer starts a new one when it is back.
 - **End:** nothing left running or waiting: an `end` with the last state,
   which stays on the Lock Screen for fifteen minutes. One that has shown
   for seven and a half hours is ended and a new one started (Apple ends
-  them at eight).
+  them at eight). The service stopping (`daemon stop`, SIGTERM at shutdown
+  or logout) ends each at once, not when it only restarts.
 - The phone registers the one showing now (`activity.live`) with every
   registration: one ended on the phone (swiped away) is no longer updated,
   and a new one can start. The service keeps the tokens in

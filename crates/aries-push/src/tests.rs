@@ -186,7 +186,7 @@ fn a_live_activity_starts_with_its_type_and_a_word_and_ends_to_stay_a_while() {
     assert_eq!((a["event"].as_str(), a["type"].as_str()), (Some("start"), Some(ACTIVITY_TYPE)));
     assert_eq!(a["attributes"], json!({ "host": "mac1" }));
     assert_eq!(a["alert"], json!({ "title": "Aries", "body": "1 个对话运行中" }));
-    assert_eq!(a["stale"], 1000 + 1800);
+    assert_eq!(a["stale"], 1000 + 900);
     let update = activity_push("mac1", "ef", ActivityEvent::Update, &s, &wants("en"), None, 1000);
     assert!(update["activity"].get("alert").is_none() && update["activity"].get("type").is_none());
     let end = activity_push("mac1", "ef", ActivityEvent::End, &s, &wants("en"), None, 1000);

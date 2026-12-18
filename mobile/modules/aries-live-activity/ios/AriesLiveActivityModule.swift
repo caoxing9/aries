@@ -1,4 +1,5 @@
 import ActivityKit
+import Foundation
 import ExpoModulesCore
 
 /// The phone's side of the Live Activity (`docs/push.md`): the computer
@@ -7,7 +8,9 @@ import ExpoModulesCore
 /// (also when a push started one while the app was not open: Apple wakes
 /// the app for its token), keeps one activity per computer, and ends them
 /// when asked. An approval answered on it (Allow, Deny: `AnswerIntent` in
-/// the widget's `_shared`) is handed to JavaScript to send.
+/// the widget's `_shared`) is handed to JavaScript to send. One gone stale
+/// (its computer unheard for a while: off, asleep, its service stopped) is
+/// ended when the app opens: the computer starts a new one when it is back.
 public final class AriesLiveActivityModule: Module {
   /// As `LiveAnswers` in the widget's `_shared/AnswerIntent.swift` has them.
   private static let answersKey = "aries.liveActivity.answers"
@@ -28,11 +31,16 @@ public final class AriesLiveActivityModule: Module {
 
     OnCreate {
       self.watch()
+      self.endStale()
       self.answerObserver = NotificationCenter.default.addObserver(
         forName: Self.answerPosted, object: nil, queue: .main
       ) { [weak self] _ in
         self?.sendEvent("onAnswer", [:])
       }
+    }
+
+    OnAppEntersForeground {
+      self.endStale()
     }
 
     OnDestroy {
@@ -86,6 +94,17 @@ public final class AriesLiveActivityModule: Module {
     lock.lock()
     defer { lock.unlock() }
     return body()
+  }
+
+  /// Ends the activities whose computer has not been heard from by their
+  /// stale date, leaving what they last said on the Lock Screen a little.
+  private func endStale() {
+    guard #available(iOS 17.2, *) else { return }
+    Task {
+      for activity in Activity<AriesActivityAttributes>.activities where activity.activityState == .stale {
+        await activity.end(nil, dismissalPolicy: .after(Date().addingTimeInterval(15 * 60)))
+      }
+    }
   }
 
   private func watch() {
