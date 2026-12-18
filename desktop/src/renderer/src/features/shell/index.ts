@@ -19,6 +19,7 @@ import {
   useApp,
 } from '@/store/app'
 import { toggleSidebar } from '@/store/layout'
+import { agentsInFocus, inFocus, toggleFocus, useFocus } from '@/store/focus'
 import { systemSoundHeard, useSettings } from '@/store/settings'
 import { goBack, goForward, startShell } from '@/store/shell'
 import { seenNow, watchPresence } from './presence'
@@ -28,6 +29,14 @@ type AriesBridge = NonNullable<typeof bridge>
 
 registerCommands([
   { id: 'sidebar.toggle', label: 'Toggle Sidebar', group: 'View', shortcut: '⌘B', run: toggleSidebar },
+  {
+    id: 'focus.toggle',
+    label: 'Focus Mode',
+    group: 'View',
+    shortcut: '⌥⌘F',
+    keywords: ['focus', 'zen', 'quiet', 'do not disturb'],
+    run: toggleFocus,
+  },
   { id: 'navigate.back', label: 'Back', group: 'View', shortcut: '⌘[', run: goBack },
   { id: 'navigate.forward', label: 'Forward', group: 'View', shortcut: '⌘]', run: goForward },
   { id: 'workspace.new', label: 'New Workspace', group: 'File', shortcut: '⌘N', run: () => showNewWorkspace() },
@@ -139,13 +148,18 @@ function startAppWide(bridge: AriesBridge): void {
   // Notifications when an agent finishes or asks for something, unless it
   // is the one in front of you; the Dock's badge counts those that ask.
   let badge = 0
-  useApp.subscribe((state, before) => {
-    if (state.agents === before.agents) return
-    const waiting = waitingCount(state.agents)
+  // In focus mode, the badge counts the project in focus only (`@/store/focus`).
+  const setBadge = () => {
+    const waiting = waitingCount(agentsInFocus(useApp.getState().agents))
     if (waiting !== badge) {
       badge = waiting
       bridge.setBadge(waiting)
     }
+  }
+  useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && setBadge())
+  useApp.subscribe((state, before) => {
+    if (state.agents === before.agents) return
+    setBadge()
     const settings = useSettings.getState()
     for (const alert of alertsBetween(before.agents, state.agents)) {
       // Settings › General › Notifications: a finished turn never, only while away, or always; approvals;
@@ -158,6 +172,8 @@ function startAppWide(bridge: AriesBridge): void {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
+      // Focus mode: the other projects' wait, counted in the sidebar, for its recap.
+      if (!inFocus(alert.agent)) continue
       // Unless it is the conversation someone is looking at, in any window
       // (a finished turn: unless always): one finished in another tab, or
       // while no one is here (the window left in front), says so. One the

@@ -95,7 +95,10 @@ describe('notificationText', () => {
   })
 
   it('says when one the usage limit stopped goes on', () => {
-    const waits = agent({ status: 'error', continueAt: new Date(2026, 11, 17, 15, 0).toISOString() })
+    // Today at 15:00, whatever day the tests run on: a fixed date reads "Yesterday" the day after.
+    const at = new Date()
+    at.setHours(15, 0, 0, 0)
+    const waits = agent({ status: 'error', continueAt: at.toISOString() })
     expect(notificationText({ kind: 'limited', agent: waits }, 'aries').body).toMatch(
       /^Usage limit · aries\nContinues by itself at (\w+ \d+, )?15:00$/,
     )

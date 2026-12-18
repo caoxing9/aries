@@ -65,6 +65,7 @@ import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
 import { attachmentsOf, clearAttachments, firstMessage } from './conversation/store'
 import { useHosts } from './hosts/store'
+import { setNewScreenProject, useFocus } from '@/store/focus'
 import { refreshStatus, searchBranches, useReview } from './review/store'
 
 /** The projects in the sidebar's order: the first is the one a new workspace starts in. */
@@ -129,6 +130,15 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   useEffect(() => {
     if (projectId) setProject(projectId)
   }, [projectId])
+  // Focus mode: the project in focus is the one a new conversation goes in; and focus entered here takes this one.
+  const focus = useFocus((s) => s.projectId)
+  useEffect(() => {
+    if (focus && projects[focus]) setProject(focus)
+  }, [focus, projects])
+  useEffect(() => {
+    setNewScreenProject(project)
+    return () => setNewScreenProject(undefined)
+  }, [project])
   useEffect(() => {
     if ((!project || !projects[project]) && list[0]) setProject(list[0].id)
   }, [list, project, projects])
