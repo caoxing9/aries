@@ -529,6 +529,9 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("timeoutBaseAt");
         obj.remove("subtreeStopped");
         obj.remove("limitTries");
+        obj.remove("peerReturn");
+        obj.remove("peerRounds");
+        obj.remove("peerInbox");
     }
 }
 

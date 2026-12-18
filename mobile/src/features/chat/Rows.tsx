@@ -593,6 +593,11 @@ function UserBubble({
   const hasMeta = notes.length > 0 || quotes.length > 0
   return (
     <View className="items-end gap-1.5 py-2">
+      {item.from && (
+        <Text className="max-w-[85%] text-xs text-muted-foreground" numberOfLines={1}>
+          {tf('From 《{}》', item.from.title || t('another conversation'))}
+        </Text>
+      )}
       {hasMeta &&
         (hasBody ? (
           <>

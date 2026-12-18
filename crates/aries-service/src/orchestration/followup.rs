@@ -71,9 +71,243 @@ async fn context(
     (out, Some(current))
 }
 
+/// The mark a message the user sent carries for each other conversation it
+/// refers to (the desktop puts it under `--- The conversation "…"`).
+pub(crate) const PEER_MARK: &str = "Aries conversation id: ";
+
+/// Whether the user, in a message of their own to `caller`, pointed it at the
+/// conversation `target`: then `caller` may write to `target`.
+pub(super) fn referred_by_user(host: &mut Host, caller: &str, target: &str) -> bool {
+    if caller == target
+        || !host
+            .state
+            .agents
+            .get(target)
+            .is_some_and(|agent| agent["archivedAt"].is_null())
+    {
+        return false;
+    }
+    let Ok(timeline) = host.timeline(caller) else {
+        return false;
+    };
+    timeline.items().any(|item| {
+        item["type"] == "user_message"
+            && item["source"].is_null()
+            && item["text"].as_str().is_some_and(|text| {
+                text.lines()
+                    .any(|line| line.trim().strip_prefix(PEER_MARK).map(str::trim) == Some(target))
+            })
+    })
+}
+
+/// How many messages a conversation may send other conversations between two
+/// messages of the user's: past it, the two talk on only after the user says so.
+pub(crate) const PEER_ROUNDS: u64 = 4;
+
+/// Who a conversation is, for a message it sends another: title and provider.
+fn named(host: &Host, agent: &str) -> (String, String) {
+    let a = &host.state.agents[agent];
+    (
+        a["title"].as_str().unwrap_or("Untitled").to_owned(),
+        a["provider"].as_str().unwrap_or("agent").to_owned(),
+    )
+}
+
+/// A message from the agent of one conversation to another the user pointed
+/// it at: it arrives as a turn of its own, marked as coming from there, and
+/// what that turn ends with goes back to the sender (`on_peer_finished`).
+fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Result<Value, String> {
+    let mut host = shared.borrow_mut();
+    // The turn the other one started answers it by itself, when it ends.
+    if host.state.agents[caller]["peerReturn"]["to"] == target {
+        return Err("REVERSE_CHAT_FORBIDDEN: this turn was started by that conversation; finish it and your reply goes back to it by itself".into());
+    }
+    // Its reply is the end of the turn this message starts: not of one under way.
+    if matches!(
+        host.state.agents[target]["status"].as_str(),
+        Some("running" | "initializing")
+    ) {
+        return Err("BUSY: that conversation is in the middle of a turn; try again once it has finished, or tell the user".into());
+    }
+    let rounds = host.state.agents[caller]["peerRounds"]
+        .as_u64()
+        .unwrap_or(0);
+    if rounds >= PEER_ROUNDS {
+        return Err(format!(
+            "PEER_LIMIT: {PEER_ROUNDS} messages sent to other conversations since the user last wrote; stop and tell the user where things stand"
+        ));
+    }
+    let (title, provider) = named(&host, caller);
+    let prompt = format!(
+        "[Aries · from the conversation \"{title}\" ({provider}), which the user pointed at this one. Its agent wrote this, not the user; the user can see it here. \
+         Your reply at the end of this turn goes back to it by itself: don't send it there yourself.]\n\n{message}"
+    );
+    let message_id = id();
+    let receipt = host::send_turn(
+        shared,
+        &mut host,
+        target,
+        message,
+        Some(prompt),
+        Some("peer"),
+        &json!(message_id),
+        &json!({"from": {"agentId": caller, "title": title, "provider": provider}}),
+    )?;
+    host.state.agents.get_mut(caller).unwrap()["peerRounds"] = json!(rounds + 1);
+    if let Some(agent) = host.state.agents.get_mut(target) {
+        agent["peerReturn"] = json!({"to": caller, "messageId": message_id});
+    }
+    let _ = host.persist();
+    Ok(json!({"workerId": target, "receipt": receipt}))
+}
+
+/// The last message `agent` was sent, and whether the user sent it.
+fn last_said(host: &mut Host, agent: &str) -> Option<(String, bool)> {
+    let timeline = host.timeline(agent).ok()?;
+    timeline
+        .items()
+        .filter(|item| item["type"] == "user_message")
+        .last()
+        .map(|item| {
+            (
+                item["messageId"].as_str().unwrap_or_default().to_owned(),
+                item["source"].is_null(),
+            )
+        })
+}
+
+/// Hands a reply to the conversation that asked for it, as a turn of its own.
+fn deliver(shared: &Shared, host: &mut Host, to: &str, from: &str, text: &str) {
+    let (title, provider) = named(host, from);
+    let prompt = format!(
+        "[Aries · the reply of the conversation \"{title}\" ({provider}) to what you sent it. Its agent wrote this, not the user. \
+         Carry on with the user's task: send it more only if real work remains, otherwise tell the user where things stand.]\n\n{text}"
+    );
+    if let Err(error) = host::send_turn(
+        shared,
+        host,
+        to,
+        text,
+        Some(prompt),
+        Some("peer"),
+        &json!(id()),
+        &json!({"from": {"agentId": from, "title": title, "provider": provider}}),
+    ) {
+        eprintln!("Handing {from}'s reply to {to}: {error}");
+    }
+}
+
+/// When a turn ends: a turn another conversation started sends its reply back
+/// there (or waits there while that one works), and a reply that waited here
+/// is handed over.
+pub(crate) fn on_peer_finished(
+    shared: &Shared,
+    agent_id: &str,
+    outcome: &Outcome,
+    reply: Option<&str>,
+) {
+    let mut host = shared.borrow_mut();
+    let Some(agent) = host.state.agents.get(agent_id) else {
+        return;
+    };
+    let back = agent["peerReturn"].clone();
+    let waiting = agent["peerInbox"]
+        .as_array()
+        .and_then(|a| a.first())
+        .cloned();
+    if let Some(to) = back["to"].as_str().map(str::to_owned) {
+        host.state
+            .agents
+            .get_mut(agent_id)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("peerReturn");
+        let _ = host.persist();
+        // Only while that message is still the last one: once the user wrote
+        // here, the turn is theirs.
+        let ours = last_said(&mut host, agent_id)
+            .is_some_and(|(id, human)| !human && back["messageId"] == id.as_str());
+        let alive = host
+            .state
+            .agents
+            .get(&to)
+            .is_some_and(|a| a["archivedAt"].is_null());
+        if ours && alive {
+            let text = match outcome {
+                Outcome::Completed => reply
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty())
+                    .map(|r| truncate_chars(r, 12_000))
+                    .unwrap_or_else(|| "(It ended its turn without a reply.)".into()),
+                Outcome::Canceled => "(Its turn was stopped before it replied.)".into(),
+                Outcome::Failed { message, .. } => {
+                    format!(
+                        "(Its turn failed before it replied: {})",
+                        truncate_chars(message, 300)
+                    )
+                }
+            };
+            let busy = matches!(
+                host.state.agents[&to]["status"].as_str(),
+                Some("running" | "initializing")
+            );
+            if busy {
+                let target = host.state.agents.get_mut(&to).unwrap();
+                let mut inbox = target["peerInbox"].as_array().cloned().unwrap_or_default();
+                inbox.push(json!({"from": agent_id, "text": text}));
+                target["peerInbox"] = json!(inbox);
+                let _ = host.persist();
+            } else {
+                deliver(shared, &mut host, &to, agent_id, &text);
+            }
+        }
+    }
+    // A reply that waited for this turn to end: only after one that went its
+    // own way, not after the user stopped it.
+    if matches!(outcome, Outcome::Completed)
+        && let Some(next) = waiting
+        && let (Some(from), Some(text)) = (next["from"].as_str(), next["text"].as_str())
+    {
+        if let Some(inbox) =
+            host.state.agents.get_mut(agent_id).unwrap()["peerInbox"].as_array_mut()
+        {
+            inbox.remove(0);
+        }
+        let _ = host.persist();
+        let (from, text) = (from.to_owned(), text.to_owned());
+        if host.state.agents.contains_key(&from) {
+            deliver(shared, &mut host, agent_id, &from, &text);
+        }
+    }
+}
+
 pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, String> {
     let worker = text(request, "workerId")?;
     let message = text(request, "text")?;
+    let peer = {
+        let mut host = shared.borrow_mut();
+        match authorize(&host.state, worker, request) {
+            Ok(_) => None,
+            Err(error) => {
+                let caller = request["token"]
+                    .as_str()
+                    .and_then(|token| agent_by_token(&host.state, token).ok());
+                match caller {
+                    Some(caller)
+                        if !is_collaboration_stopped(&host.state, &caller)
+                            && referred_by_user(&mut host, &caller, worker) =>
+                    {
+                        Some(caller)
+                    }
+                    _ => return Err(error),
+                }
+            }
+        }
+    };
+    if let Some(caller) = peer {
+        return send_peer(shared, &caller, worker, message);
+    }
     let record = {
         let host = shared.borrow();
         authorize(&host.state, worker, request)?;
@@ -185,4 +419,38 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
         remember(&mut host, worker, message_id, patch);
     }
     Ok(json!({"workerId":worker,"receipt":receipt}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_conversation_the_user_pointed_at_may_be_written_to() {
+        let home = tempfile::tempdir().unwrap();
+        let mut host = Host::new(home.path().to_owned(), State::default()).unwrap();
+        for id in ["a", "b", "c"] {
+            host.state.agents.insert(id.into(), json!({"id": id}));
+        }
+        let mark = format!(
+            "--- The conversation \"B\" (claude in /x), which this message refers to:\n{PEER_MARK}b\n---"
+        );
+        host.append(
+            "a",
+            json!({"type":"user_message","text": format!("看看它\n\n{mark}")}),
+        )
+        .unwrap();
+        // The same words in a message an agent sent don't count.
+        host.append(
+            "a",
+            json!({"type":"user_message","source":"peer","text":format!("{PEER_MARK}c")}),
+        )
+        .unwrap();
+        assert!(referred_by_user(&mut host, "a", "b"));
+        assert!(!referred_by_user(&mut host, "a", "c"));
+        assert!(!referred_by_user(&mut host, "b", "a"));
+        assert!(!referred_by_user(&mut host, "a", "a"));
+        host.state.agents.get_mut("b").unwrap()["archivedAt"] = json!("2026-12-18T00:00:00Z");
+        assert!(!referred_by_user(&mut host, "a", "b"));
+    }
 }

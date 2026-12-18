@@ -182,6 +182,23 @@ function SentConversationChip({ name }: { name: string }) {
   )
 }
 
+/** Over a message another conversation's agent sent here: where it came from; pressed, that conversation. */
+function SentFrom({ from }: { from: { agentId: string; title: string } }) {
+  const here = useApp((s) => !!s.agents[from.agentId])
+  return (
+    <button
+      type="button"
+      data-testid="sent-from"
+      disabled={!here}
+      onClick={() => openAgent(from.agentId)}
+      className="inline-flex max-w-full items-center gap-1 text-[12px] text-(--fg-faint) enabled:cursor-pointer enabled:hover:text-(--fg)"
+    >
+      <Bot className="size-3 shrink-0" />
+      <span className="truncate">{tf('From 《{}》', from.title || t('another conversation'))}</span>
+    </button>
+  )
+}
+
 /** A subtle inline brand pill for a sent `@Provider:model` mention inside a user bubble. */
 function SentModelChip({ mention }: { mention: DirectModelTarget }) {
   const providers = useApp((s) => s.providers)
@@ -430,6 +447,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   return (
     <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
+        {item.from && <SentFrom from={item.from} />}
         {notes.length > 0 && <SentNotes notes={notes} />}
         {quotes.length > 0 &&
           (body.trim() ? (

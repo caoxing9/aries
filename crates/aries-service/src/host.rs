@@ -2744,6 +2744,9 @@ pub(crate) fn send_turn(
     if input["orchestration"].is_object() {
         said["orchestration"] = input["orchestration"].clone();
     }
+    if input["from"].is_object() {
+        said["from"] = input["from"].clone();
+    }
     if !pictures.is_empty() {
         said["images"] = json!(pictures);
     }

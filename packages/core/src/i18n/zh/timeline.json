@@ -57,5 +57,7 @@
   "Continues by itself at {}": "{} 自动继续",
   "Don't continue": "取消",
   "Could not turn it off": "无法关闭",
-  "Usage limit lifted · continued by itself": "用量限制已解除 · 已自动继续"
+  "Usage limit lifted · continued by itself": "用量限制已解除 · 已自动继续",
+  "From 《{}》": "来自《{}》",
+  "another conversation": "另一个会话"
 }
