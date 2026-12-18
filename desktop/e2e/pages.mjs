@@ -1,6 +1,6 @@
 // The app's pages, each driven in the real app against a service of its
 // own: Search, the palette and shortcuts, projects (new folder, settings,
-// rename), automations, plugins, settings, usage, history and import.
+// rename), automations, plugins, settings, usage, archive and import.
 //   pnpm run build && node e2e/pages.mjs
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -203,11 +203,21 @@ try {
   const agents = await t.request('fetch_agents_request', { page: { limit: 50 } })
   const agentId = agents.entries.map((e) => e.agent ?? e).find((a) => a.title)?.id
   await t.request('archive_agent_request', { agentId })
-  await nav('History')
-  await main.getByText('Archived', { exact: true }).last().waitFor()
-  await t.shot('pages-17-history')
+  await page.getByTestId('sidebar-footer').getByRole('button', { name: 'Archive' }).click()
+  await main.getByTestId('history-row').first().waitFor()
+  await t.shot('pages-17-archive')
+  // Opened as it is, still archived, on the Archive page.
   await main.getByRole('option').first().click()
-  await main.getByPlaceholder(/Search agents, workspaces/).waitFor({ state: 'detached' })
+  const viewing = main.getByTestId('archive-viewing')
+  await viewing.waitFor()
+  const looked = await t.request('fetch_agent_request', { agentId })
+  if (!looked.agent.archivedAt) throw new Error('opening it restored it')
+  await t.shot('pages-17b-archive-open')
+  // A message brings it back, and it opens where it lives.
+  const reply = viewing.getByRole('textbox').last()
+  await reply.fill('One more thing')
+  await reply.press('Enter')
+  await viewing.waitFor({ state: 'detached', timeout: 20_000 })
   const restored = await t.request('fetch_agent_request', { agentId })
   if (restored.agent.archivedAt) throw new Error('the conversation was not restored')
 
@@ -290,9 +300,9 @@ try {
   const all = await t.request('fetch_agents_request', { page: { limit: 50 } })
   const old2 = all.entries.map((e) => e.agent ?? e).find((a) => a.title === 'Why does the build fail on CI?')
   await t.request('archive_agent_request', { agentId: old2.id })
-  await nav('History')
-  await main.getByRole('radio', { name: 'Archived' }).click()
+  await page.getByTestId('sidebar-footer').getByRole('button', { name: 'Archive' }).click()
   const archived = main.getByTestId('history-row').filter({ hasText: 'Why does the build fail on CI?' })
+  await archived.hover()
   await archived.getByRole('checkbox').click()
   await main.getByTestId('history-bar').getByText('1 conversation selected').waitFor()
   await t.shot('pages-19c-archived')

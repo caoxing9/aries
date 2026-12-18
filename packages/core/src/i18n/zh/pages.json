@@ -525,5 +525,12 @@
   "Base URL": "Base URL",
   "Saved. Type a new key to replace it": "已保存，输入新密钥可替换",
   "Leave the base URL empty for DeepSeek’s own API": "Base URL 留空即使用 DeepSeek 官方接口",
-  "Base URL and API key, kept in the service’s config file on that computer": "Base URL 和 API 密钥，保存在那台电脑的服务配置文件里"
+  "Base URL and API key, kept in the service’s config file on that computer": "Base URL 和 API 密钥，保存在那台电脑的服务配置文件里",
+  "Search titles, projects and branches": "搜索标题、项目或分支",
+  "Group by time": "按时间分组",
+  "Group by project": "按项目分组",
+  "Previous 7 days": "最近 7 天",
+  "Earlier": "更早",
+  "No matching archived conversations": "没有找到归档的对话",
+  "Archived · a message brings it back": "已归档 · 发消息就会恢复"
 }
