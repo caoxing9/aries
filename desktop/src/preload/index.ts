@@ -154,6 +154,7 @@ const bridge: AriesBridge = {
     skydiveConfig: () => ipcRenderer.invoke('computer:skydiveConfig'),
     skydiveSet: (name, value) => ipcRenderer.invoke('computer:skydiveSet', name, value),
     skydiveKey: (provider, key) => ipcRenderer.invoke('computer:skydiveKey', provider, key),
+    skydiveModels: (provider) => ipcRenderer.invoke('computer:skydiveModels', provider),
     onChanged: (listener) => on<ComputerPermissions>('computer:permissionsChanged', listener),
   },
   usage: {

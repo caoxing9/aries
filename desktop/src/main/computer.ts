@@ -252,15 +252,15 @@ ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
   return skydiveStatus()
 })
 
-/** Runs `openskydive config …` and reads the settings it prints; null when there is none. */
-function skydiveConfig(args: string[], stdin?: string): Promise<SkydiveConfig | null> {
+/** Runs `openskydive config …` and reads the JSON it prints; null when there is no OpenSkydive. */
+function skydiveRun<T>(args: string[], stdin?: string): Promise<T | null> {
   const binary = skydiveBinary()
   if (!binary) return Promise.resolve(null)
   return new Promise((resolve, reject) => {
     const child = execFile(binary, ['config', ...args], { timeout: 10_000 }, (error, stdout, stderr) => {
-      if (error) return reject(new Error(stderr.trim() || error.message))
+      if (error) return reject(new Error(stderr.trim().replace(/^openskydive: /, '') || error.message))
       try {
-        resolve(JSON.parse(stdout) as SkydiveConfig)
+        resolve(JSON.parse(stdout) as T)
       } catch {
         reject(new Error('OpenSkydive gave no settings'))
       }
@@ -270,8 +270,20 @@ function skydiveConfig(args: string[], stdin?: string): Promise<SkydiveConfig | 
   })
 }
 
-const PROVIDERS = new Set(['gemini', 'openai', 'local'])
-const SETTINGS = new Set(['provider', 'voice', 'model.gemini', 'model.openai', 'model.local', 'endpoint.local'])
+const skydiveConfig = (args: string[], stdin?: string): Promise<SkydiveConfig | null> =>
+  skydiveRun<SkydiveConfig>(args, stdin)
+
+const PROVIDERS = new Set(['gemini', 'openai', 'custom'])
+const SETTINGS = new Set([
+  'provider',
+  'voice',
+  'model.gemini',
+  'model.openai',
+  'model.local',
+  'model.custom',
+  'endpoint.local',
+  'endpoint.custom',
+])
 
 // Settings › Computer use › OpenSkydive: its model, key and voice, kept by
 // OpenSkydive itself (its defaults and the login keychain).
@@ -284,6 +296,11 @@ ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) 
   if (typeof provider !== 'string' || !PROVIDERS.has(provider) || typeof key !== 'string')
     throw new Error('Unknown model')
   return skydiveConfig(['key', provider], key)
+})
+// What the local or custom server offers, asked by OpenSkydive (it holds the key).
+ipcMain.handle('computer:skydiveModels', async (_event, provider: unknown) => {
+  if (provider !== 'local' && provider !== 'custom') throw new Error('Unknown model')
+  return (await skydiveRun<{ models: string[] }>(['models', provider]))?.models ?? []
 })
 
 // The sidebar's capsule button: brings up or puts away OpenSkydive's capsule
