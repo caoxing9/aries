@@ -159,6 +159,30 @@ async function pass(lang) {
     await page.getByRole('dialog').getByRole('textbox').waitFor()
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
+    // A double-click on a row's title: a field in its place; Return keeps the name, Escape leaves it.
+    const titled = (name) => sidebar.getByTestId('workspace-row').filter({ hasText: name })
+    const field = sidebar.getByTestId('row-title-field')
+    await titled('List the files of the login flow').getByText('List the files of the login flow').dblclick()
+    await field.waitFor()
+    check(
+      (await field.evaluate((f) => f.value.slice(f.selectionStart, f.selectionEnd))) ===
+        'List the files of the login flow',
+      'a double-click on a row opens its title, all of it chosen, to be typed over',
+    )
+    await field.fill('Renamed from the sidebar')
+    await shot('07c-row-rename')
+    await field.press('Enter')
+    await titled('Renamed from the sidebar').waitFor()
+    await titled('Renamed from the sidebar').getByText('Renamed from the sidebar').dblclick()
+    await field.fill('Left as it was')
+    await field.press('Escape')
+    await field.waitFor({ state: 'detached' })
+    check((await titled('Left as it was').count()) === 0, 'Escape leaves the title as it was')
+    // Its name back, for the steps that look for it.
+    await titled('Renamed from the sidebar').getByText('Renamed from the sidebar').dblclick()
+    await field.fill('List the files of the login flow')
+    await field.press('Enter')
+    await titled('List the files of the login flow').waitFor()
     // A conversation's own row (its workspace has several) has it too.
     await sidebar.getByTestId('conversation-row').first().click({ button: 'right' })
     await page.getByRole('menuitem', { name: T('Archive', '归档'), exact: true }).waitFor()

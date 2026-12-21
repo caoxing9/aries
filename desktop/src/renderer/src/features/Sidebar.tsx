@@ -73,6 +73,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -141,6 +142,8 @@ import {
   pinAgent,
   pinWorkspace,
   recoverWorkspace,
+  renameAgent,
+  renameWorkspace,
   setSidebarRows,
   showNewWorkspace,
   showPage,
@@ -1437,6 +1440,7 @@ function Row({
   menu,
   testId,
   dragId,
+  onRename,
 }: {
   selected: boolean
   /** True when a supervised child worker of this conversation is currently selected. */
@@ -1458,15 +1462,18 @@ function Row({
   testId: string
   /** A conversation's id, to be dragged into a group of the user's. */
   dragId?: string
+  /** Given, a double-click on the title renames the row in place. */
+  onRename?: (name: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
   return (
     <div
       className={cn('mx-2 mb-0.5 rounded-lg transition-colors', selected && 'bg-sidebar-accent')}
       data-testid={testId}
-      draggable={!!dragId || undefined}
+      draggable={(!!dragId && !editing) || undefined}
       onDragStart={
-        dragId
+        dragId && !editing
           ? (e) => {
               e.dataTransfer.setData(DRAGGED, dragId)
               e.dataTransfer.effectAllowed = 'move'
@@ -1480,22 +1487,39 @@ function Row({
         <ContextMenuTrigger asChild>
           <div className="group flex h-8 items-center rounded-lg pr-1 pl-2 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60">
             {leadingAction}
-            <button
-              type="button"
-              onClick={onOpen}
-              className={cn(
-                'flex h-full min-w-0 flex-1 items-center gap-2 text-left',
-                status === 'idle' && !badge && !extra && !collapsedBadge && 'pr-1',
-              )}
-            >
-              {!leadingAction && leading}
-              <span className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}>
-                {title}
-              </span>
-              <NumberBadge n={badge} />
-            </button>
+            {editing && onRename ? (
+              <div className="flex h-full min-w-0 flex-1 items-center gap-2">
+                {!leadingAction && leading}
+                <RowTitleField
+                  title={title}
+                  onDone={(name) => {
+                    setEditing(false)
+                    if (name) onRename(name)
+                  }}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpen}
+                onDoubleClick={onRename ? () => setEditing(true) : undefined}
+                className={cn(
+                  'flex h-full min-w-0 flex-1 items-center gap-2 text-left',
+                  status === 'idle' && !badge && !extra && !collapsedBadge && 'pr-1',
+                )}
+              >
+                {!leadingAction && leading}
+                <span
+                  className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}
+                >
+                  {title}
+                </span>
+                <NumberBadge n={badge} />
+              </button>
+            )}
             {extra}
-            {!badge && (
+            {/* While its title is typed in, the field has the row: none of its actions beside it. */}
+            {!badge && !editing && (
               <div
                 className={cn(
                   'flex shrink-0 items-center overflow-hidden transition-opacity',
@@ -1548,6 +1572,43 @@ function Row({
         </ContextMenuContent>
       </ContextMenu>
     </div>
+  )
+}
+
+/**
+ * A row's title as a field, from a double-click on it: Return or a click away keeps the name (`onDone` with it,
+ * or with nothing when unchanged or left blank), Escape leaves it.
+ */
+function RowTitleField({ title, onDone }: { title: string; onDone: (name: string | null) => void }) {
+  const [typed, setTyped] = useState(title)
+  const field = useRef<HTMLInputElement>(null)
+  // Return, then the blur of the field going away: one rename.
+  const done = useRef(false)
+  const finish = (keep: boolean) => {
+    if (done.current) return
+    done.current = true
+    const name = typed.trim()
+    onDone(keep && name && name !== title ? name : null)
+  }
+  useEffect(() => field.current?.select(), [])
+  return (
+    <input
+      ref={field}
+      autoFocus
+      value={typed}
+      aria-label={t('Rename')}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        // The row's own keys (and the sidebar's) stay out of the field.
+        e.stopPropagation()
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter') finish(true)
+        else if (e.key === 'Escape') finish(false)
+      }}
+      className="-ml-1 h-6 min-w-0 flex-1 rounded-md border border-ring/60 bg-background px-1 text-[14px] text-foreground outline-none ring-[3px] ring-ring/20"
+      data-testid="row-title-field"
+    />
   )
 }
 
@@ -1716,6 +1777,7 @@ const ConversationRow = memo(function ConversationRow({
           ) : undefined
         }
         title={title}
+        onRename={(name) => renameAgent(agent.id, name)}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(agent) : undefined}
         badge={badge}
@@ -1825,6 +1887,8 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
           ) : undefined
         }
         title={title}
+        // The row shows its newest conversation, by that one's title: a rename names it.
+        onRename={(name) => (shown ? renameAgent(shown.id, name) : renameWorkspace(w.id, name))}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(shown) : undefined}
         badge={badge}
