@@ -248,10 +248,12 @@ export interface AriesBridge {
     onSkydiveChanged?(listener: (status: SkydiveStatus) => void): () => void
     /** OpenSkydive's settings (`openskydive config`); null where there is no OpenSkydive. */
     skydiveConfig?(): Promise<SkydiveConfig | null>
-    /** Sets one: provider, voice, model.<provider>, endpoint.local. */
+    /** Sets one: provider, voice, model.<provider>, endpoint.<local|custom>. */
     skydiveSet?(name: string, value: string): Promise<SkydiveConfig | null>
     /** Stores a model's key in the login keychain; an empty one removes it. */
-    skydiveKey?(provider: 'gemini' | 'openai', key: string): Promise<SkydiveConfig | null>
+    skydiveKey?(provider: SkydiveKeyed, key: string): Promise<SkydiveConfig | null>
+    /** The model ids the server of `local` or `custom` offers; rejects with why it could not be asked. */
+    skydiveModels?(provider: 'local' | 'custom'): Promise<string[]>
     /** Called with the grants when one comes while Aries is behind System Settings; returns an unsubscribe. */
     onChanged?(listener: (grants: ComputerPermissions) => void): () => void
   }
@@ -315,14 +317,23 @@ export interface SkydiveStatus {
 
 /** OpenSkydive's settings, as `openskydive config` prints them. */
 export interface SkydiveConfig {
-  provider: 'gemini' | 'openai' | 'local'
+  /** `custom`: any other OpenAI-compatible server (OpenRouter, DeepSeek, Anthropic…). */
+  provider: 'gemini' | 'openai' | 'local' | 'custom'
+  /** The providers this OpenSkydive knows; absent from one before `custom` came. */
+  providers?: SkydiveConfig['provider'][]
   voice: boolean
   /** Whether each model has a key (never the key itself). */
-  keys: { gemini: boolean; openai: boolean }
-  models: Partial<Record<'gemini' | 'openai' | 'local', string>>
+  keys: Partial<Record<SkydiveKeyed, boolean>>
+  models: Partial<Record<SkydiveConfig['provider'], string>>
+  /** The local server's address; empty for the default. */
   endpoint: string
+  /** The servers of `local` and `custom`; absent from an older OpenSkydive. */
+  endpoints?: { local: string; custom: string }
   version: string
 }
+
+/** The providers that take a key. */
+export type SkydiveKeyed = 'gemini' | 'openai' | 'custom'
 
 /** Whether computer use may act on this computer: a Mac asks for both grants. */
 export interface ComputerPermissions {
