@@ -228,6 +228,8 @@ function createIsland(): void {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
+    // Part of the screen's top, not a window to pick: Mission Control leaves it out.
+    hiddenInMissionControl: true,
     // A non-activating panel: pressed, it does not bring Aries forward or take the keyboard.
     type: 'panel',
     alwaysOnTop: true,
