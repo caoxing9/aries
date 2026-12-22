@@ -8,6 +8,7 @@ import {
   itemOf,
   type Item,
   joinLive,
+  mergeTimelineTail,
   pageOf,
   settled,
   visibleInlineTodos,
@@ -276,6 +277,86 @@ describe('pageOf', () => {
     expect(page.startCursor).toEqual({ epoch: 'e1', seq: 4 })
     expect(page.endCursor).toEqual({ epoch: 'e1', seq: 9 })
     expect(page.hasOlder).toBe(true)
+  })
+
+  it('prefers service cursors when a page carries them', () => {
+    const page = pageOf({
+      epoch: 'e1',
+      hasOlder: true,
+      startCursor: { epoch: 'e1', seq: 2 },
+      endCursor: { epoch: 'e1', seq: 20 },
+      entries: [{ item: { type: 'assistant_message', text: 'tail' }, seqStart: 2, seqEnd: 3 }],
+    })
+    expect(page.startCursor).toEqual({ epoch: 'e1', seq: 2 })
+    expect(page.endCursor).toEqual({ epoch: 'e1', seq: 20 })
+  })
+})
+
+describe('mergeTimelineTail', () => {
+  const keep = (_shown: Item[], record: Item[]) => record
+  const user = (text: string, messageId: string): Item => ({ kind: 'user', text, messageId })
+  const assistant = (text: string): Item => ({ kind: 'assistant', text })
+
+  it('stitches a tail that starts in the middle of a turn without duplicating its prefix', () => {
+    const current = {
+      items: [user('old', 'm1'), assistant('work'), user('next', 'm2'), assistant('done')],
+      hasOlder: true,
+      startCursor: { epoch: 'e', seq: 1 },
+      endCursor: { epoch: 'e', seq: 4 },
+    }
+    const page = pageOf({
+      epoch: 'e',
+      hasOlder: true,
+      startCursor: { epoch: 'e', seq: 2 },
+      endCursor: { epoch: 'e', seq: 4 },
+      entries: [
+        { item: { type: 'assistant_message', text: 'work' }, seqStart: 2, seqEnd: 2 },
+        { item: { type: 'user_message', text: 'next', messageId: 'm2' }, seqStart: 3, seqEnd: 3 },
+        { item: { type: 'assistant_message', text: 'done' }, seqStart: 4, seqEnd: 4 },
+      ],
+    })
+    const merged = mergeTimelineTail(current, page, [], keep)
+    expect(merged.items).toEqual(current.items)
+    expect(merged.startCursor).toEqual(current.startCursor)
+  })
+
+  it('keeps a fully loaded history when a tail page has no user message', () => {
+    const current = {
+      items: [user('old', 'm1'), assistant('work'), assistant('done')],
+      hasOlder: false,
+      startCursor: { epoch: 'e', seq: 1 },
+      endCursor: { epoch: 'e', seq: 3 },
+    }
+    const page = pageOf({
+      epoch: 'e',
+      hasOlder: true,
+      entries: [
+        { item: { type: 'assistant_message', text: 'work' }, seqStart: 2, seqEnd: 2 },
+        { item: { type: 'assistant_message', text: 'done' }, seqStart: 3, seqEnd: 3 },
+      ],
+    })
+    const merged = mergeTimelineTail(current, page, [], keep)
+    expect(merged.items).toEqual(current.items)
+    expect(merged.hasOlder).toBe(false)
+  })
+
+  it('does not use duplicate user text as an anchor when message ids differ', () => {
+    const current = {
+      items: [user('ok', 'old'), user('later', 'later'), assistant('reply')],
+      hasOlder: true,
+      startCursor: { epoch: 'e', seq: 1 },
+      endCursor: { epoch: 'e', seq: 3 },
+    }
+    const page = pageOf({
+      epoch: 'e',
+      hasOlder: true,
+      entries: [
+        { item: { type: 'user_message', text: 'ok', messageId: 'new' }, seqStart: 2, seqEnd: 2 },
+        { item: { type: 'assistant_message', text: 'reply' }, seqStart: 3, seqEnd: 3 },
+      ],
+    })
+    const merged = mergeTimelineTail(current, page, [], keep)
+    expect(merged.items).toEqual(current.items)
   })
 })
 
