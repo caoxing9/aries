@@ -351,8 +351,10 @@ fn save_kept(keep: Option<u64>) {
 /// The login Keychain's items: one keeps values read from 1Password
 /// between restarts (as JSON), one a service account's token. Each a
 /// generic password owned by this program: no other app reads it without
-/// asking the user.
-#[cfg(all(target_os = "macos", not(test)))]
+/// asking the user. Only in a release build: a debug one is signed anew by
+/// every compile, so macOS takes each for another program and asks for the
+/// login password over what the last one kept.
+#[cfg(all(target_os = "macos", not(debug_assertions), not(test)))]
 mod keychain {
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
@@ -376,8 +378,9 @@ mod keychain {
 }
 
 /// Elsewhere, no Keychain: values last until the service restarts, and a
-/// service account cannot be set. In tests, a stand-in in memory.
-#[cfg(not(all(target_os = "macos", not(test))))]
+/// service account cannot be set. In tests and a Mac's debug build, a
+/// stand-in in memory.
+#[cfg(not(all(target_os = "macos", not(debug_assertions), not(test))))]
 mod keychain {
     use std::{cell::RefCell, collections::HashMap};
 
@@ -393,7 +396,7 @@ mod keychain {
     }
 
     pub fn save(item: &str, bytes: &[u8]) -> Result<(), String> {
-        if !cfg!(test) {
+        if !cfg!(any(test, all(target_os = "macos", debug_assertions))) {
             return Err("There is no Keychain here".into());
         }
         KEPT.with(|kept| kept.borrow_mut().insert(item.to_owned(), bytes.to_vec()));
