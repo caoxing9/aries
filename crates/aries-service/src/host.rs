@@ -473,7 +473,8 @@ impl Host {
         for (agent_id, agent) in state.agents.iter_mut() {
             if let Some(items) = agent["peerInbox"].take().as_array().cloned() {
                 for item in items {
-                    if let (Some(from), Some(text)) = (item["from"].as_str(), item["text"].as_str()) {
+                    if let (Some(from), Some(text)) = (item["from"].as_str(), item["text"].as_str())
+                    {
                         legacy_peer_deliveries.push((
                             agent_id.clone(),
                             json!({

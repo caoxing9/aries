@@ -140,9 +140,7 @@ pub(crate) fn peer_delivery(item: &Value) -> Option<(&str, &str)> {
 fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Result<Value, String> {
     let mut host = shared.borrow_mut();
     // The turn the other one started answers it by itself, when it ends.
-    if execution::return_route(&host.state.agents[caller])
-        .is_some_and(|route| route.to == target)
-    {
+    if execution::return_route(&host.state.agents[caller]).is_some_and(|route| route.to == target) {
         return Err("REVERSE_CHAT_FORBIDDEN: this turn was started by that conversation; finish it and your reply goes back to it by itself".into());
     }
     // Its reply is the end of the turn this message starts: not of one under way.
@@ -220,11 +218,7 @@ fn deliver(shared: &Shared, host: &mut Host, to: &str, from: &str, text: &str) {
     }
 }
 
-pub(crate) fn deliver_queued_peer(
-    shared: &Shared,
-    to: &str,
-    item: &Value,
-) -> Result<(), String> {
+pub(crate) fn deliver_queued_peer(shared: &Shared, to: &str, item: &Value) -> Result<(), String> {
     let (from, text) = peer_delivery(item).ok_or("Invalid peer delivery")?;
     let mut host = shared.borrow_mut();
     if !host.state.agents.contains_key(from) {
@@ -531,10 +525,13 @@ mod tests {
             }),
         );
         let host = Host::new(home.path().to_owned(), state).unwrap();
-        assert_eq!(execution::return_route(&host.state.agents["target"]), Some(execution::ReturnRoute {
-            to: "source".into(),
-            message_id: "m1".into(),
-        }));
+        assert_eq!(
+            execution::return_route(&host.state.agents["target"]),
+            Some(execution::ReturnRoute {
+                to: "source".into(),
+                message_id: "m1".into(),
+            })
+        );
         assert!(host.state.agents["target"]["peerReturn"].is_null());
     }
 }

@@ -835,9 +835,12 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
                 && agent["status"] == "idle"
                 && agent.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
             {
-                let delivered = host.state.inbox.values().flatten().any(|delivery| {
-                    delivery["workerId"].as_str() == Some(id.as_str())
-                });
+                let delivered = host
+                    .state
+                    .inbox
+                    .values()
+                    .flatten()
+                    .any(|delivery| delivery["workerId"].as_str() == Some(id.as_str()));
                 if delivered {
                     already_delivered.push(id.clone());
                 } else {
@@ -905,7 +908,8 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
             };
             let outcome = match worker.pointer("/lineage/outcome").and_then(Value::as_str) {
                 Some("failed") => Outcome::failed(
-                    worker.pointer("/lineage/interruptedReason")
+                    worker
+                        .pointer("/lineage/interruptedReason")
                         .and_then(Value::as_str)
                         .unwrap_or("Worker failed while settling")
                         .to_owned(),
@@ -1283,7 +1287,11 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             .state
             .agents
             .get(agent_id)
-            .and_then(|worker| worker.pointer("/lineage/parentAgentId").and_then(Value::as_str))
+            .and_then(|worker| {
+                worker
+                    .pointer("/lineage/parentAgentId")
+                    .and_then(Value::as_str)
+            })
             .and_then(|parent_id| host.state.agents.get(parent_id))
             .map(|parent| {
                 parent["collaborationStopped"] == true
@@ -1816,7 +1824,10 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             return;
         }
 
-        if let Some(peer) = queued.iter().find(|item| followup::peer_delivery(item).is_some()) {
+        if let Some(peer) = queued
+            .iter()
+            .find(|item| followup::peer_delivery(item).is_some())
+        {
             let peer = peer.clone();
             let Some(index) = queued.iter().position(|item| item == &peer) else {
                 return;

@@ -7,7 +7,10 @@
 //! contract through the helpers below instead of inferring state from several
 //! unrelated strings.
 
-use crate::{provider::Outcome, timeline::{InterruptionKind, TurnInterruption}};
+use crate::{
+    provider::Outcome,
+    timeline::{InterruptionKind, TurnInterruption},
+};
 use serde_json::{Value, json};
 
 pub(crate) const SCHEMA_VERSION: u64 = 1;
@@ -201,7 +204,11 @@ pub(crate) struct ExecutionState {
 }
 
 impl ExecutionState {
-    pub(crate) fn for_role(role: Option<&str>, isolation: Option<&str>, status: Option<&str>) -> Self {
+    pub(crate) fn for_role(
+        role: Option<&str>,
+        isolation: Option<&str>,
+        status: Option<&str>,
+    ) -> Self {
         let intent = match role {
             Some("reviewer") => TaskIntent::Review,
             Some("side") => TaskIntent::Consult,
@@ -315,7 +322,9 @@ impl ExecutionState {
                 "canceled" => Some(ExecutionReason::Canceled),
                 _ => None,
             };
-            state.detail = lineage.and_then(|v| v["interruptedReason"].as_str()).map(str::to_owned);
+            state.detail = lineage
+                .and_then(|v| v["interruptedReason"].as_str())
+                .map(str::to_owned);
         }
         state
     }
@@ -463,12 +472,13 @@ pub(crate) fn worker_projection_with_parent_state(
             | ExecutionPhase::Failed
             | ExecutionPhase::Canceled
     );
-    let actionable = terminal
-        && !settled
-        && kind != "none"
-        && (owner == "user" || parent_stranded);
+    let actionable = terminal && !settled && kind != "none" && (owner == "user" || parent_stranded);
     let interruption = execution.reason.and_then(|reason| {
-        matches!(reason, ExecutionReason::PolicyDenied | ExecutionReason::ToolFailed).then(|| {
+        matches!(
+            reason,
+            ExecutionReason::PolicyDenied | ExecutionReason::ToolFailed
+        )
+        .then(|| {
             json!({
                 "code": reason.as_str(),
                 "message": execution.detail,
@@ -533,7 +543,11 @@ pub(crate) fn finish_turn(
             _ => return state,
         };
         lineage.insert("outcome".into(), json!(outcome_name));
-        if let Some(detail) = state.detail.as_deref().filter(|_| state.phase == ExecutionPhase::Interrupted) {
+        if let Some(detail) = state
+            .detail
+            .as_deref()
+            .filter(|_| state.phase == ExecutionPhase::Interrupted)
+        {
             lineage.insert("interruptedReason".into(), json!(detail));
             agent["attentionReason"] = json!("interrupted");
         } else {
@@ -692,16 +706,18 @@ mod tests {
         finish_turn(&mut agent, &Outcome::Completed, Some(&interruption));
         assert_eq!(agent["execution"]["phase"], "interrupted");
         assert_eq!(agent["lineage"]["outcome"], "interrupted");
-        assert_eq!(agent["lineage"]["interruptedReason"], "permission check failed for shell");
+        assert_eq!(
+            agent["lineage"]["interruptedReason"],
+            "permission check failed for shell"
+        );
     }
 
     #[test]
     fn worker_projection_is_the_single_owner_and_actionability_view() {
         let mut state = crate::state::State::default();
-        state.agents.insert(
-            "parent".into(),
-            json!({"id":"parent", "status":"idle"}),
-        );
+        state
+            .agents
+            .insert("parent".into(), json!({"id":"parent", "status":"idle"}));
         let worker = json!({
             "id": "worker",
             "status": "idle",

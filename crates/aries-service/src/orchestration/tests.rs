@@ -1249,7 +1249,10 @@ fn structured_policy_denial_is_primary_over_provider_error_wording() {
         .last_turn_interruption_detail()
         .expect("structured denial should classify the turn");
     assert_eq!(detail.kind, crate::timeline::InterruptionKind::PolicyDenied);
-    assert_eq!(detail.message, "The assigned read-only profile rejected this request");
+    assert_eq!(
+        detail.message,
+        "The assigned read-only profile rejected this request"
+    );
 }
 
 #[tokio::test]

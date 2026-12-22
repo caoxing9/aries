@@ -1149,8 +1149,7 @@ fn bmc7_production_wired_lifecycle_gc_and_isolated_copy_invariants() {
             "Host::new startup must clear stale lineage.cleaning left by an interrupted apply/GC"
         );
         assert_eq!(
-            host.state.agents["stale-cleaning"]["lineage"]["settling"],
-            true,
+            host.state.agents["stale-cleaning"]["lineage"]["settling"], true,
             "Host::new must preserve settlement markers for replay after a restart"
         );
 

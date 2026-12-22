@@ -1479,7 +1479,9 @@ fn literal_shell_assignment(entry: &str) -> Option<(String, String)> {
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         || value.is_empty()
-        || value.chars().any(|c| c.is_ascii_whitespace() || matches!(c, '$' | '`' | ';' | '|' | '&'))
+        || value
+            .chars()
+            .any(|c| c.is_ascii_whitespace() || matches!(c, '$' | '`' | ';' | '|' | '&'))
     {
         return None;
     }
@@ -1527,7 +1529,10 @@ fn expand_literal_shell_word(word: &str, vars: &HashMap<String, String>) -> Opti
     Some(out)
 }
 
-fn expand_literal_shell_argv(argv: &[String], vars: &HashMap<String, String>) -> Option<Vec<String>> {
+fn expand_literal_shell_argv(
+    argv: &[String],
+    vars: &HashMap<String, String>,
+) -> Option<Vec<String>> {
     argv.iter()
         .map(|word| expand_literal_shell_word(word, vars))
         .collect()
@@ -1541,8 +1546,8 @@ fn is_safe_readonly_segment(argv: &[String]) -> bool {
     match binary_basename(first) {
         "git" => is_safe_readonly_git(rest, false),
         "ls" | "cat" | "head" | "tail" | "wc" | "pwd" | "which" | "stat" | "file" | "tree"
-        | "grep" | "ag" | "nl" | "cut" | "uniq" | "tr" | "basename" | "dirname"
-        | "realpath" | "uname" | "date" | "true" | "false" | "echo" | "printf" => true,
+        | "grep" | "ag" | "nl" | "cut" | "uniq" | "tr" | "basename" | "dirname" | "realpath"
+        | "uname" | "date" | "true" | "false" | "echo" | "printf" => true,
         "diff" => !rest.iter().any(|arg| {
             *arg == "--output"
                 || arg.starts_with("--output=")
@@ -2677,7 +2682,9 @@ mod tests {
         assert!(!is_safe_readonly_shell("F=$(touch /tmp/pwn); ls $F"));
         assert!(!is_safe_readonly_shell("F=--pre; rg $F evil src/"));
         assert!(!is_safe_readonly_shell("ls $UNKNOWN"));
-        assert!(!is_safe_readonly_shell("diff --output=/tmp/out a.txt b.txt"));
+        assert!(!is_safe_readonly_shell(
+            "diff --output=/tmp/out a.txt b.txt"
+        ));
     }
 
     #[test]
