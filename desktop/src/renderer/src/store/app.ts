@@ -19,7 +19,18 @@ import {
   workspaceOf,
 } from '@aries/core/model'
 import { type UserGroup, userGroupsOf } from '@aries/core/sidebar'
-import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
+import {
+  applyLive,
+  type Cursor,
+  cutBefore,
+  type Item,
+  itemOf,
+  joinLive,
+  mergeTimelineTail,
+  pageOf,
+  settled,
+  type TimelineTailEvent,
+} from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 import { share } from './share'
 
@@ -230,6 +241,12 @@ export function loadBoards(): void {
 
 const timelineOrder = new Set<string>()
 const pendingStreams = new Map<string, Timeline>()
+// Opening, reconnecting, and provider replacement can all refresh one
+// conversation at once. Long timelines make an older request slow enough to
+// finish after the newer one, so only the latest tail request may commit.
+const timelineTailRequests = new Map<string, number>()
+const timelineTailEvents = new Map<string, { request: number; events: TimelineTailEvent[] }>()
+let nextTimelineTailRequest = 0
 let streamFlushRaf: number | null = null
 let streamFlushTimeout: ReturnType<typeof setTimeout> | null = null
 
@@ -600,6 +617,12 @@ function onEvent(type: string, payload: Json): void {
       switch (event.type) {
         case 'timeline': {
           const item = itemOf(event.item)
+          const tail = timelineTailEvents.get(agentId)
+          if (item && tail && tail.request === timelineTailRequests.get(agentId)) {
+            const epoch = typeof payload.epoch === 'string' ? payload.epoch : ''
+            const seq = typeof payload.seq === 'number' ? payload.seq : undefined
+            if (epoch && seq !== undefined) tail.events.push({ epoch, seq, item })
+          }
           const base =
             pendingStreams.get(agentId) ??
             get().timelines[agentId] ??
@@ -687,6 +710,9 @@ function syncTimelineSubscription(extraId?: string): void {
 }
 
 async function fetchTimelineTail(agentId: string): Promise<void> {
+  const request = ++nextTimelineTailRequest
+  timelineTailRequests.set(agentId, request)
+  timelineTailEvents.set(agentId, { request, events: [] })
   try {
     const payload = await client.request('fetch_agent_timeline_request', {
       agentId,
@@ -695,16 +721,25 @@ async function fetchTimelineTail(agentId: string): Promise<void> {
       projection: 'projected',
     })
     const page = pageOf(payload)
-    patchTimeline(agentId, (t) => ({
-      items: keepUnconfirmed(t.items, page.items),
-      hasOlder: page.hasOlder,
-      startCursor: page.startCursor,
-      endCursor: page.endCursor,
-      loading: false,
-    }))
+    if (timelineTailRequests.get(agentId) !== request) return
+    const buffered = timelineTailEvents.get(agentId)
+    if (buffered?.request === request) timelineTailEvents.delete(agentId)
+    const events = buffered?.events ?? []
+    patchTimeline(agentId, (t) => {
+      const merged = mergeTimelineTail(t, page, events, keepUnconfirmed)
+      const retained = merged.items === t.items
+      return {
+        items: merged.items,
+        hasOlder: retained ? t.hasOlder || page.hasOlder : page.hasOlder,
+        startCursor: retained ? t.startCursor : page.startCursor,
+        endCursor: merged.endCursor,
+        loading: false,
+      }
+    })
     const agent = agentOf(payload.agent)
     if (agent) upsertAgent(agent)
   } catch {
+    if (timelineTailRequests.get(agentId) === request) timelineTailEvents.delete(agentId)
     // Background worker tail prefetch is best-effort.
   }
 }
@@ -715,6 +750,9 @@ export function cutTimeline(agentId: string, messageId: string): void {
 }
 
 export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
+  const request = ++nextTimelineTailRequest
+  timelineTailRequests.set(agentId, request)
+  timelineTailEvents.set(agentId, { request, events: [] })
   if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
   syncTimelineSubscription(agentId)
   try {
@@ -725,17 +763,27 @@ export async function loadTimeline(agentId: string, { quiet = false } = {}): Pro
       projection: 'projected',
     })
     const page = pageOf(payload)
-    patchTimeline(agentId, (t) => ({
+    if (timelineTailRequests.get(agentId) !== request) return
+    const buffered = timelineTailEvents.get(agentId)
+    if (buffered?.request === request) timelineTailEvents.delete(agentId)
+    const events = buffered?.events ?? []
+    patchTimeline(agentId, (t) => {
       // Rows sent from here that the record does not have yet stay.
-      items: keepUnconfirmed(t.items, page.items),
-      hasOlder: page.hasOlder,
-      startCursor: page.startCursor,
-      endCursor: page.endCursor,
-      loading: false,
-    }))
+      const merged = mergeTimelineTail(t, page, events, keepUnconfirmed)
+      const retained = merged.items === t.items
+      return {
+        items: merged.items,
+        hasOlder: retained ? t.hasOlder || page.hasOlder : page.hasOlder,
+        startCursor: retained ? t.startCursor : page.startCursor,
+        endCursor: merged.endCursor,
+        loading: false,
+      }
+    })
     const agent = agentOf(payload.agent)
     if (agent) upsertAgent(agent)
   } catch (error) {
+    if (timelineTailRequests.get(agentId) !== request) return
+    timelineTailEvents.delete(agentId)
     patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
   }
 }

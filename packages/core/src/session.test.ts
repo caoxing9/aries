@@ -38,6 +38,18 @@ function fakeLink() {
       for (const ask of timelineAsks.splice(0))
         say({ type: 'fetch_agent_timeline_response', payload: { requestId: ask.requestId, entries: [] } })
     },
+    answerTimeline(index: number, payload: Record<string, unknown> = {}) {
+      const ask = timelineAsks[index]
+      if (!ask) throw new Error(`No timeline request at index ${index}`)
+      timelineAsks.splice(index, 1)
+      say({
+        type: 'fetch_agent_timeline_response',
+        payload: { requestId: ask.requestId, entries: [], ...payload },
+      })
+    },
+    emitEvent(type: string, payload: Record<string, unknown>) {
+      say({ type, payload })
+    },
   }
 }
 
@@ -91,6 +103,70 @@ describe('a conversation opened', () => {
     fake.answerTimelines()
     await settle()
     expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: false })
+    client.stop()
+  })
+
+  it('does not let an older refresh overwrite the newest page', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+
+    // Two opens for the same long conversation overlap. Answer the second
+    // request first with the page that should remain visible, then answer the
+    // older request with an empty/stale result.
+    const first = session.loadTimeline('a')
+    await settle()
+    const second = session.loadTimeline('a', { quiet: true })
+    await settle()
+    expect(fake.timelineAsks).toHaveLength(2)
+    fake.answerTimeline(1, {
+      epoch: 'a',
+      entries: [{ seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'new page' } }],
+    })
+    await settle()
+    expect(session.store.getState().timelines.a?.items).toEqual([{ kind: 'user', text: 'new page' }])
+    fake.answerTimeline(0)
+    await Promise.all([first, second])
+    expect(session.store.getState().timelines.a?.items).toEqual([{ kind: 'user', text: 'new page' }])
+    client.stop()
+  })
+
+  it('replays streamed rows after the page cursor without dropping the page history', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+
+    const load = session.loadTimeline('a')
+    await settle()
+    fake.emitEvent('agent_stream', {
+      agentId: 'a',
+      epoch: 'a',
+      seq: 2,
+      event: { type: 'timeline', item: { type: 'assistant_message', text: 'live reply' } },
+    })
+    await settle()
+    fake.answerTimeline(0, {
+      epoch: 'a',
+      entries: [{ seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'prompt' } }],
+    })
+    await load
+    expect(session.store.getState().timelines.a?.items).toEqual([
+      { kind: 'user', text: 'prompt' },
+      { kind: 'assistant', text: 'live reply' },
+    ])
+    expect(session.store.getState().timelines.a?.endCursor).toEqual({ epoch: 'a', seq: 2 })
     client.stop()
   })
 })

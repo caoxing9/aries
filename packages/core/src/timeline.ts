@@ -523,6 +523,54 @@ export interface TimelinePage {
   hasOlder: boolean
 }
 
+export interface TimelineTailEvent {
+  epoch: string
+  seq: number
+  item: Item
+}
+
+export interface TimelineTailState {
+  items: Item[]
+  endCursor?: Cursor
+}
+
+/** Reconciles a fetched tail with rows streamed while that fetch was in flight. */
+export function mergeTimelineTail(
+  current: TimelineTailState,
+  page: TimelinePage,
+  events: readonly TimelineTailEvent[],
+  keepUnconfirmed: (shown: Item[], record: Item[]) => Item[],
+): TimelineTailState {
+  const newer = !!(
+    current.endCursor &&
+    page.endCursor &&
+    current.endCursor.epoch === page.endCursor.epoch &&
+    current.endCursor.seq > page.endCursor.seq
+  )
+  const lastUser = [...page.items].reverse().find((item) => item.kind === 'user')
+  const anchored = !!(
+    lastUser &&
+    current.items.some(
+      (item) =>
+        item.kind === 'user' &&
+        ((lastUser.messageId !== undefined && item.messageId === lastUser.messageId) || item.text === lastUser.text),
+    )
+  )
+  if (newer && anchored) return current
+
+  const epoch = page.endCursor?.epoch ?? current.endCursor?.epoch
+  const replay = events
+    .filter((event) => (!epoch || event.epoch === epoch) && (!page.endCursor || event.seq > page.endCursor.seq))
+    .slice()
+    .sort((a, b) => a.seq - b.seq)
+  const items = keepUnconfirmed(current.items, page.items)
+  if (replay.length === 0) return { items, endCursor: page.endCursor }
+  return {
+    items: replay.reduce((rows, event) => applyLive(rows, event.item), items),
+    endCursor: { epoch: replay[replay.length - 1].epoch, seq: replay[replay.length - 1].seq },
+  }
+}
+
 function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined {
   if (!v || typeof v !== 'object') return undefined
   const raw = (v as Json).workers
