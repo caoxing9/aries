@@ -8,12 +8,12 @@
     {
       "name": "approve",
       "type": "switch",
-      "label": "没有 🔴 阻塞、🟠 重要、❓ 疑问且 CI 通过时直接 approve",
-      "hint": "只有 🟡 建议和 ⚪ nit 也会 approve；风险等级只供参考，不影响。关闭时一律只评论，评级写在总评里",
+      "label": "没有 🔴 阻塞且 CI 通过时直接 approve",
+      "hint": "有 🟠 重要、❓ 疑问也会 approve，并提醒作者合并前处理；风险等级只供参考，不影响。关闭时一律只评论，评级写在总评里",
       "value": false,
       "var": "rule",
       "prompt": {
-        "yes": "没有 🔴 阻塞、🟠 重要、❓ 疑问，并且 CI 全部通过（没有失败也没有未完成）时，review 的 event 用 APPROVE；否则用 COMMENT。只看这两条：风险等级只写在总评里给人参考，风险为中或高也照样 APPROVE，不要留给我本人确认。不要用 REQUEST_CHANGES。",
+        "yes": "没有 🔴 阻塞，并且 CI 全部通过（没有失败也没有未完成）时，review 的 event 用 APPROVE；否则用 COMMENT。只看这两条，其他地方关于要不要 approve 的说法与此不同时以这里为准：有 🟠 重要、❓ 疑问，或风险为中、高，都照样 APPROVE，不要留给我本人确认。带着 🟠 或 ❓ approve 时，照常写成行内评论，评级不变，并在总评和给作者的 aries reply 里写明「已 approve，但还有 N 处重要问题/疑问，建议合并前处理」。不要为了能 approve 而降低问题的级别。不要用 REQUEST_CHANGES。",
         "no": "review 的 event 一律用 COMMENT，不要 approve，也不要 request changes。"
       }
     },
