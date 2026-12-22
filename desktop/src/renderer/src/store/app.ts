@@ -730,8 +730,8 @@ async function fetchTimelineTail(agentId: string): Promise<void> {
       const retained = merged.items === t.items
       return {
         items: merged.items,
-        hasOlder: retained ? t.hasOlder || page.hasOlder : page.hasOlder,
-        startCursor: retained ? t.startCursor : page.startCursor,
+        hasOlder: merged.hasOlder ?? (retained ? t.hasOlder || page.hasOlder : page.hasOlder),
+        startCursor: merged.startCursor ?? (retained ? t.startCursor : page.startCursor),
         endCursor: merged.endCursor,
         loading: false,
       }
@@ -773,8 +773,8 @@ export async function loadTimeline(agentId: string, { quiet = false } = {}): Pro
       const retained = merged.items === t.items
       return {
         items: merged.items,
-        hasOlder: retained ? t.hasOlder || page.hasOlder : page.hasOlder,
-        startCursor: retained ? t.startCursor : page.startCursor,
+        hasOlder: merged.hasOlder ?? (retained ? t.hasOlder || page.hasOlder : page.hasOlder),
+        startCursor: merged.startCursor ?? (retained ? t.startCursor : page.startCursor),
         endCursor: merged.endCursor,
         loading: false,
       }

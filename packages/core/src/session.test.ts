@@ -169,6 +169,53 @@ describe('a conversation opened', () => {
     expect(session.store.getState().timelines.a?.endCursor).toEqual({ epoch: 'a', seq: 2 })
     client.stop()
   })
+
+  it('keeps older pages already loaded when refreshing the tail', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        timelines: {
+          a: {
+            items: [
+              { kind: 'user', text: 'older', messageId: 'm1' },
+              { kind: 'user', text: 'middle', messageId: 'm2' },
+              { kind: 'user', text: 'latest', messageId: 'm3' },
+            ],
+            hasOlder: true,
+            startCursor: { epoch: 'a', seq: 1 },
+            endCursor: { epoch: 'a', seq: 3 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+    session.start()
+    await settle()
+
+    const load = session.loadTimeline('a', { quiet: true })
+    await settle()
+    fake.answerTimeline(0, {
+      epoch: 'a',
+      hasOlder: true,
+      entries: [
+        { seqStart: 2, seqEnd: 2, item: { type: 'user_message', text: 'middle', messageId: 'm2' } },
+        { seqStart: 3, seqEnd: 3, item: { type: 'user_message', text: 'latest', messageId: 'm3' } },
+      ],
+    })
+    await load
+    const timeline = session.store.getState().timelines.a
+    expect(timeline?.items.map((item) => item.kind === 'user' && item.text)).toEqual(['older', 'middle', 'latest'])
+    expect(timeline?.startCursor).toEqual({ epoch: 'a', seq: 1 })
+    client.stop()
+  })
 })
 
 describe('timeline watch ref-counting and LRU eviction', () => {

@@ -531,6 +531,8 @@ export interface TimelineTailEvent {
 
 export interface TimelineTailState {
   items: Item[]
+  hasOlder?: boolean
+  startCursor?: Cursor
   endCursor?: Cursor
 }
 
@@ -558,15 +560,44 @@ export function mergeTimelineTail(
   )
   if (newer && anchored) return current
 
+  const sameEpoch = !!(current.endCursor && page.endCursor && current.endCursor.epoch === page.endCursor.epoch)
+  const firstPageUser = page.items.find((item) => item.kind === 'user')
+  const pageStartInCurrent = firstPageUser
+    ? current.items.findIndex(
+        (item) =>
+          item.kind === 'user' &&
+          ((firstPageUser.messageId !== undefined && item.messageId === firstPageUser.messageId) ||
+            item.text === firstPageUser.text),
+      )
+    : -1
+  const preserveOlder =
+    sameEpoch &&
+    current.hasOlder === true &&
+    current.items.length > page.items.length &&
+    (pageStartInCurrent > 0 || !firstPageUser)
+
   const epoch = page.endCursor?.epoch ?? current.endCursor?.epoch
   const replay = events
     .filter((event) => (!epoch || event.epoch === epoch) && (!page.endCursor || event.seq > page.endCursor.seq))
     .slice()
     .sort((a, b) => a.seq - b.seq)
-  const items = keepUnconfirmed(current.items, page.items)
-  if (replay.length === 0) return { items, endCursor: page.endCursor }
+  const base = preserveOlder
+    ? pageStartInCurrent > 0
+      ? [...current.items.slice(0, pageStartInCurrent), ...page.items]
+      : current.items
+    : page.items
+  const items = keepUnconfirmed(current.items, base)
+  if (replay.length === 0)
+    return {
+      items,
+      hasOlder: preserveOlder ? current.hasOlder || page.hasOlder : page.hasOlder,
+      startCursor: preserveOlder ? current.startCursor : page.startCursor,
+      endCursor: page.endCursor,
+    }
   return {
     items: replay.reduce((rows, event) => applyLive(rows, event.item), items),
+    hasOlder: preserveOlder ? current.hasOlder || page.hasOlder : page.hasOlder,
+    startCursor: preserveOlder ? current.startCursor : page.startCursor,
     endCursor: { epoch: replay[replay.length - 1].epoch, seq: replay[replay.length - 1].seq },
   }
 }

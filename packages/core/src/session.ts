@@ -651,8 +651,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         // keeps the page's history as well as the live reply.
         return {
           items: merged.items,
-          hasOlder: retained ? t.hasOlder || page.hasOlder : page.hasOlder,
-          startCursor: retained ? t.startCursor : page.startCursor,
+          hasOlder: merged.hasOlder ?? (retained ? t.hasOlder || page.hasOlder : page.hasOlder),
+          startCursor: merged.startCursor ?? (retained ? t.startCursor : page.startCursor),
           endCursor: merged.endCursor,
           loading: false,
           refreshing: false,
