@@ -3248,6 +3248,17 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             ))
         }
         .await,
+        // A model picker opened: what is listed stands, and newer models
+        // follow as a snapshot.
+        "provider.models.freshen.request" => {
+            let mut host = shared.borrow_mut();
+            crate::config::read(&host.home)
+                .map_err(|error| error.to_string())
+                .map(|config| {
+                    crate::models::watch::freshen(shared, &mut host, &config);
+                    reply(json!({}))
+                })
+        }
         "refresh_providers_snapshot_request" => async {
             let single = request["provider"]
                 .as_str()
@@ -3255,7 +3266,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 .filter(|s| !s.is_empty());
             if let Some(name) = single {
                 let (settings, family) = provider_of(name)?;
-                if let Some(family @ ("antigravity" | "grok" | "dsh")) = family {
+                if let Some(family @ ("antigravity" | "claude" | "grok" | "dsh")) = family {
                     crate::models::watch::refresh(shared, name, family, settings).await?;
                 }
             } else {
@@ -3264,11 +3275,13 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 let mut tasks = Vec::new();
                 for name in provider::names(&config) {
                     let settings = &config["providers"][name];
-                    let Some(family @ ("antigravity" | "grok" | "dsh")) = provider::family(name, settings) else {
+                    let Some(family @ ("antigravity" | "claude" | "grok" | "dsh")) = provider::family(name, settings)
+                    else {
                         continue;
                     };
                     if settings["enabled"] == false || provider::executable(family, settings).is_none()
-                        || (family == "antigravity" && !provider::local_signed_in(family, settings))
+                        || (matches!(family, "antigravity" | "claude")
+                            && !provider::local_signed_in(family, settings))
                     {
                         continue;
                     }

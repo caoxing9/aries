@@ -1,13 +1,14 @@
 // A new conversation's run settings, a row each: the agent, its model (a
 // model its list lacks, by its ID), the model's thinking level, the mode.
 
+import { useEffect } from 'react'
 import { ScrollView } from 'react-native'
 import { providerAvailable } from '@aries/core/model'
 import { defaultsFor, modelLabel, pickableModels, thinkingOptions } from '@aries/core/models'
 import type { NewAgentChoice } from '@aries/core/session'
 import { OtherModel } from '@/components/OtherModel'
 import { type Setting, SettingRows } from '@/components/SettingRows'
-import { useApp } from '@/lib/app'
+import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { chooseForDraft, useDraftChoice } from '@/features/projects/store'
 
@@ -15,6 +16,7 @@ export default function NewOptions() {
   useZh()
   const providers = useApp((s) => s.providers)
   const choice = useDraftChoice((s) => s.choice)
+  useEffect(() => session()?.freshenModels(), [])
   const usable = providers.filter(providerAvailable)
   const provider = providers.find((p) => p.id === choice.provider)
 

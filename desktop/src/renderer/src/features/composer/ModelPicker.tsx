@@ -47,7 +47,7 @@ import {
   isSpeed,
   speedFor,
   speedOptions,
-  loadLocalModels,
+  freshenModels,
   localModels,
   modelLabel,
   thinkingOptions,
@@ -153,16 +153,13 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
     window.addEventListener(OPEN_MODEL_PICKER, onOpen)
     return () => window.removeEventListener(OPEN_MODEL_PICKER, onOpen)
   }, [])
+  // However it opened: a provider switcher may have rewritten the agents' configs since, or new models come out.
+  useEffect(() => {
+    if (open) freshenModels()
+  }, [open])
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        // A provider switcher may have rewritten the agents' configs since.
-        if (next) loadLocalModels()
-        setOpen(next)
-      }}
-    >
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"

@@ -937,7 +937,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
         <span className="text-[12px] font-medium">{t('Models')}</span>
         <span className="text-[11px] text-muted-foreground">{stats.join(' · ')}</span>
         <span className="flex-1" />
-        {(family === 'antigravity' || family === 'grok') && providerAvailable(p) && (
+        {(family === 'antigravity' || family === 'claude' || family === 'grok') && providerAvailable(p) && (
           <button
             type="button"
             disabled={refreshing}
