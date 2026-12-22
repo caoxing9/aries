@@ -6,6 +6,61 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 
 > The primary conversation is the single human narrative axis; multi-agent orchestration is an execution capability inside a human turn. Persistent UI space belongs only to live work and items genuinely awaiting human action. Completed orchestration work settles into phased, drill-down summaries.
 
+## 0. Execution Contract
+
+Every supervised agent now carries an `execution` object with schema version `1`.
+It is the canonical projection for task intent, execution profile, lifecycle phase,
+attempt counters, and the latest recovery reason.
+
+```json
+{
+  "version": 1,
+  "intent": "review",
+  "profile": "read_only",
+  "phase": "recovering",
+  "attempt": 1,
+  "recoveryAttempts": 1,
+  "recoveryLimit": 1,
+  "reason": "policy_denied",
+  "detail": "permission check failed ..."
+}
+```
+
+The service owns transitions through `orchestration::execution`. `lineage.outcome`
+and `lineage.interruptedReason` remain compatibility projections for existing
+clients and worktree tooling. New code reads `execution.phase` and
+`execution.detail` first.
+
+For supervised workers the service also emits a `workerState` projection. It
+contains the interruption code, deliverable owner, apply actionability, and
+capabilities relevant to the current phase. Clients consume this projection
+before applying legacy lineage fallbacks.
+
+The lifecycle is explicit. A worker moves through `planned`, `starting`,
+`running`, `waiting`, `recovering`, and one terminal phase. A read-only review
+or side task receives one bounded continuation after a policy denial. The
+continuation carries a new orchestration turn and an instruction to use allowed
+read/search capabilities. Tool failures, provider failures, quota events, and
+user cancellations follow their own terminal paths.
+
+Provider adapters remain responsible for translating an execution profile into
+native sandbox and approval settings. The orchestration layer owns intent,
+phase transitions, recovery budgets, and parent delivery. The desktop and
+mobile clients consume the same execution projection, while legacy fields are
+kept during the migration window.
+
+All pending cross-conversation deliveries now use `State::inbox`. Worker
+deliveries carry the default worker kind, and peer replies carry `kind: "peer"`.
+The service migrates legacy `peerInbox` entries during startup and then uses the
+same persistence, pause, restart, and retry path for both delivery types.
+Peer return routing is stored in the execution contract as `returnRoute` and
+legacy `peerReturn` records are migrated at startup.
+
+Ownership handoff is also persisted through the execution contract. When a
+parent is canceled, archived, times out, or trips its circuit breaker, affected
+agent-managed descendants move to user ownership with a handoff reason. The
+legacy `lineage.managedBy` field is updated from the same transition.
+
 ---
 
 ## 1. Backend Protocol & Honest Lifecycle (`crates/aries-service`)
@@ -32,7 +87,8 @@ UI never trusts a static `appliedAt` flag alone.
 
 ### 1.4 Honest Terminal Status (`interrupted`)
 - When a worker finishes with `Outcome::Completed` **and** an empty assistant reply **and** its last tool calls had permission/policy denials (or zero text output after a failed tool call), the worker records `lineage.outcome = "interrupted"` (and `status = "interrupted"` in its delivery payload + `attentionReason = "interrupted"`) instead of falsely reporting `"completed"`.
-- Read-only shell policy (`provider/policy.rs`): allow `echo` and safe read-only `sed -n '/pattern/...'` regex address ranges (still rejecting `-i`, `-f`, `w`, `W`, `e`, and any write/exec flags).
+- Provider adapters emit a structured `Event::PolicyDenied` timeline item. The service uses it as the primary interruption signal and keeps the older provider-error text classifier only for timelines written by older service versions.
+- Read-only shell policy (`provider/policy.rs`): allow `echo`, safe read-only `sed -n '/pattern/...'` regex address ranges, and literal variable dataflow for inspection pipelines. The parser still rejects command substitutions, unknown variables, `-i`, `-f`, `w`, `W`, `e`, and write/exec flags.
 - Clean up temporary `<home>/review-diffs/<worker_id>.diff` automatically when a read-only reviewer finishes its turn (kept only if a follow-up turn is actively running).
 
 ### 1.5 Read-Receipt Deduplication (Lody-style)

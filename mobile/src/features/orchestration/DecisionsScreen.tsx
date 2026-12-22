@@ -13,6 +13,7 @@ import {
   isSupervisedWorker,
   isWorkerActionableForApply,
   providerFamily,
+  workerExecutionReason,
   workerOutcome,
 } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
@@ -181,7 +182,7 @@ export function DecisionsScreen() {
                   ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
                   : t('Worker orchestration paused — click Resume to deliver queued results')
                 : interrupted
-                  ? a.lineage?.interruptedReason || t('Interrupted')
+                  ? workerExecutionReason(a) || t('Interrupted')
                   : t('Last turn failed')
               const handleDismiss = () => {
                 if (paused && pendingInbox > 0) {

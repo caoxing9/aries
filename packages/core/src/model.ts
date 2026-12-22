@@ -160,6 +160,10 @@ export interface Model {
 export interface ProviderCapabilities {
   readOnlyMode?: string
   enforcesReadOnly?: boolean
+  /** `sandbox` | `tool_strip` | `host_intercept` */
+  readOnlyEnforcement?: string
+  supportsDenialMessage?: boolean
+  modeRanks?: Record<string, number>
   canSteer?: boolean
   canRewindConversation?: boolean
   canRewindFiles?: boolean
@@ -201,6 +205,15 @@ function capabilitiesOf(v: unknown): ProviderCapabilities | undefined {
   return {
     readOnlyMode: str(c, 'readOnlyMode'),
     enforcesReadOnly: bool(c, 'enforcesReadOnly'),
+    readOnlyEnforcement: str(c, 'readOnlyEnforcement'),
+    supportsDenialMessage: bool(c, 'supportsDenialMessage'),
+    modeRanks: obj(c, 'modeRanks')
+      ? Object.fromEntries(
+          Object.entries(obj(c, 'modeRanks')!).flatMap(([id, rank]) =>
+            typeof rank === 'number' ? [[id, rank] as [string, number]] : [],
+          ),
+        )
+      : undefined,
     canSteer: bool(c, 'canSteer'),
     canRewindConversation: bool(c, 'canRewindConversation'),
     canRewindFiles: bool(c, 'canRewindFiles'),
@@ -651,6 +664,35 @@ export interface AgentOrchStats {
   totalDurationMs?: number
 }
 
+/** Provider-neutral lifecycle contract emitted by the service for supervised work. */
+export interface AgentExecution {
+  version?: number
+  /** `conversation` | `review` | `consult` | `research` | `implement` | `handoff` */
+  intent?: string
+  /** `interactive` | `read_only` | `isolated_write` | `shared_write` */
+  profile?: string
+  /** `idle` | `planned` | `starting` | `running` | `waiting` | `recovering` | terminal */
+  phase?: string
+  attempt?: number
+  recoveryAttempts?: number
+  recoveryLimit?: number
+  reason?: string
+  detail?: string
+}
+
+/** Backend-owned worker projection. Clients consume it before legacy lineage fallbacks. */
+export interface AgentWorkerState {
+  phase?: string
+  interruption?: { code?: string; message?: string }
+  deliverable?: {
+    kind?: string
+    owner?: string
+    actionable?: boolean
+    settledReason?: string
+  }
+  capabilities?: { canRetrySamePolicy?: boolean; canChangeModeLive?: boolean }
+}
+
 export interface Agent {
   id: string
   workspaceId?: string
@@ -706,6 +748,10 @@ export interface Agent {
   continueAt?: string
   /** Rolled-up orchestration tree stats when this conversation has supervised workers. */
   orchStats?: AgentOrchStats
+  /** Canonical execution state. Legacy lineage outcome fields remain as a compatibility projection. */
+  execution?: AgentExecution
+  /** Canonical supervised-worker view. Absent on older service snapshots. */
+  workerState?: AgentWorkerState
 }
 
 function lineageOf(v: unknown): AgentLineage | undefined {
@@ -795,6 +841,58 @@ function orchStatsOf(v: unknown): AgentOrchStats | undefined {
   }
 }
 
+function executionOf(v: unknown): AgentExecution | undefined {
+  const e = obj(v, 'execution')
+  if (!e) return undefined
+  const version = num(e, 'version')
+  const attempt = num(e, 'attempt')
+  const recoveryAttempts = num(e, 'recoveryAttempts')
+  const recoveryLimit = num(e, 'recoveryLimit')
+  return {
+    ...(version !== undefined ? { version } : {}),
+    intent: str(e, 'intent'),
+    profile: str(e, 'profile'),
+    phase: str(e, 'phase'),
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(recoveryAttempts !== undefined ? { recoveryAttempts } : {}),
+    ...(recoveryLimit !== undefined ? { recoveryLimit } : {}),
+    reason: str(e, 'reason'),
+    detail: str(e, 'detail'),
+  }
+}
+
+function workerStateOf(v: unknown): AgentWorkerState | undefined {
+  const w = obj(v, 'workerState')
+  if (!w) return undefined
+  const interruption = obj(w, 'interruption')
+  const deliverable = obj(w, 'deliverable')
+  const capabilities = obj(w, 'capabilities')
+  return {
+    phase: str(w, 'phase'),
+    ...(interruption
+      ? { interruption: { code: str(interruption, 'code'), message: str(interruption, 'message') } }
+      : {}),
+    ...(deliverable
+      ? {
+          deliverable: {
+            kind: str(deliverable, 'kind'),
+            owner: str(deliverable, 'owner'),
+            actionable: bool(deliverable, 'actionable'),
+            settledReason: str(deliverable, 'settledReason'),
+          },
+        }
+      : {}),
+    ...(capabilities
+      ? {
+          capabilities: {
+            canRetrySamePolicy: bool(capabilities, 'canRetrySamePolicy'),
+            canChangeModeLive: bool(capabilities, 'canChangeModeLive'),
+          },
+        }
+      : {}),
+  }
+}
+
 export function agentOf(v: unknown): Agent | null {
   const id = str(v, 'id')
   if (!id) return null
@@ -810,6 +908,8 @@ export function agentOf(v: unknown): Agent | null {
   const pendingInboxCount = num(v, 'pendingInboxCount')
   const waitingOnWorkers = num(v, 'waitingOnWorkers')
   const orchStats = orchStatsOf(v)
+  const execution = executionOf(v)
+  const workerState = workerStateOf(v)
   return {
     id,
     workspaceId: str(v, 'workspaceId'),
@@ -851,6 +951,8 @@ export function agentOf(v: unknown): Agent | null {
     ...(waitingOnWorkers ? { waitingOnWorkers } : {}),
     ...(str(v, 'continueAt') ? { continueAt: str(v, 'continueAt') } : {}),
     ...(orchStats ? { orchStats } : {}),
+    ...(execution ? { execution } : {}),
+    ...(workerState ? { workerState } : {}),
   }
 }
 
@@ -862,10 +964,56 @@ export type WorkerOutcome = 'running' | 'waiting' | 'interrupted' | 'failed' | '
 export function workerOutcome(a: Agent): WorkerOutcome {
   if (a.pending.length > 0) return 'waiting'
   if (isRunning(a)) return 'running'
+  switch (a.workerState?.phase) {
+    case 'failed':
+      return 'failed'
+    case 'interrupted':
+      return 'interrupted'
+    case 'canceled':
+      return 'canceled'
+    case 'completed':
+      return 'completed'
+    case 'recovering':
+    case 'starting':
+    case 'running':
+      return 'running'
+    case 'waiting':
+      return 'waiting'
+    default:
+      break
+  }
+  switch (a.execution?.phase) {
+    case 'failed':
+      return 'failed'
+    case 'interrupted':
+      return 'interrupted'
+    case 'canceled':
+      return 'canceled'
+    case 'completed':
+      return 'completed'
+    case 'recovering':
+    case 'starting':
+    case 'running':
+      return 'running'
+    case 'waiting':
+      return 'waiting'
+    default:
+      break
+  }
   if (a.status === 'error' || a.lineage?.outcome === 'failed') return 'failed'
   if (a.lineage?.outcome === 'interrupted' || a.attentionReason === 'interrupted') return 'interrupted'
   if (a.lineage?.outcome === 'canceled') return 'canceled'
   return 'completed'
+}
+
+/** Canonical human-readable reason for an interrupted execution, with legacy fallback. */
+export function workerExecutionReason(a: Agent): string | undefined {
+  return (
+    a.workerState?.interruption?.message?.trim() ||
+    a.execution?.detail?.trim() ||
+    a.lineage?.interruptedReason?.trim() ||
+    undefined
+  )
 }
 
 /** True when a worker's isolated output has already been applied, merged, emptied, or removed. */
@@ -889,6 +1037,7 @@ export function hasWorkerWorktreeDiff(a: Agent): boolean {
  */
 export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
   if (a.archived || isRunning(a) || isWorkerSettled(a)) return false
+  if (a.workerState?.deliverable) return a.workerState.deliverable.actionable === true
   const l = a.lineage
   if (!l) return false
   const hasOutput =

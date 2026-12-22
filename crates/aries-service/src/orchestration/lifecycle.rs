@@ -29,7 +29,7 @@ fn return_mentions_to_user(host: &mut Host, batch: &mut [Value]) {
         if let Some(worker_id) = delivery["workerId"].as_str()
             && let Some(worker) = host.state.agents.get_mut(worker_id)
         {
-            worker["lineage"]["managedBy"] = json!("user");
+            execution::promote_to_user(worker, "mention_delivery_failed");
             host.update_agent(worker_id);
         }
     }
@@ -46,6 +46,10 @@ pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
             .pointer("/lineage/parentAgentId")
             .and_then(Value::as_str)
             .is_some_and(|p| !p.is_empty())
+}
+
+fn has_pending_worker_delivery(queue: &[Value]) -> bool {
+    queue.iter().any(|item| item["kind"] != "peer")
 }
 
 /// Returns `true` if `agent_id` can still be automatically woken by deliveries
@@ -104,7 +108,11 @@ pub(super) fn has_active_notifying_subtree_inner(
     if !can_auto_wake_from_workers(state, agent_id) {
         return false;
     }
-    if state.inbox.get(agent_id).is_some_and(|q| !q.is_empty()) {
+    if state
+        .inbox
+        .get(agent_id)
+        .is_some_and(|q| has_pending_worker_delivery(q))
+    {
         return true;
     }
     for (child_id, child) in &state.agents {
@@ -216,7 +224,11 @@ impl<'a> AgentIndex<'a> {
         {
             return false;
         }
-        if state.inbox.get(agent_id).is_some_and(|q| !q.is_empty()) {
+        if state
+            .inbox
+            .get(agent_id)
+            .is_some_and(|q| has_pending_worker_delivery(q))
+        {
             return true;
         }
         if let Some(children) = self.by_lineage_parent.get(agent_id) {
@@ -496,12 +508,7 @@ pub(crate) fn teardown_automation_children(
         let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
             let active = matches!(child["status"].as_str(), Some("running" | "initializing"));
             if active {
-                if !child["lineage"].is_object() {
-                    child["lineage"] = json!({});
-                }
-                if let Some(lineage) = child["lineage"].as_object_mut() {
-                    lineage.insert("canceledByParent".into(), json!(true));
-                }
+                execution::mark_canceled_by_parent(child);
             }
             active
         } else {
@@ -564,6 +571,27 @@ pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
         cur = parent;
     }
     false
+}
+
+fn promote_subtree_ownership(host: &mut Host, root_id: &str, reason: &str) {
+    let ids: Vec<String> = host
+        .state
+        .agents
+        .iter()
+        .filter(|(id, agent)| {
+            agent["archivedAt"].is_null()
+                && agent.pointer("/lineage/visibility").and_then(Value::as_str)
+                    == Some("supervised")
+                && (id.as_str() == root_id || is_ancestor(&host.state, id, root_id))
+                && agent.pointer("/lineage/managedBy").and_then(Value::as_str) == Some("agent")
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in ids {
+        if let Some(agent) = host.state.agents.get_mut(&id) {
+            execution::promote_to_user(agent, reason);
+        }
+    }
 }
 
 /// Cleans up queued deliveries and deferred parent-notification markers when the user
@@ -638,6 +666,7 @@ pub(crate) fn on_dismiss_collaboration(
 /// - marks `lineage.canceledByParent = true` on active descendants, drops their sessions
 ///   immediately, and finishes them with `Outcome::Canceled`.
 pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<String> {
+    promote_subtree_ownership(host, worker_id, "worker_timeout");
     let descendants: Vec<String> = host
         .state
         .agents
@@ -665,12 +694,7 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
             child["subtreeStopped"] = json!(true);
             let active = matches!(child["status"].as_str(), Some("running" | "initializing"));
             if active {
-                if !child["lineage"].is_object() {
-                    child["lineage"] = json!({});
-                }
-                if let Some(lineage) = child["lineage"].as_object_mut() {
-                    lineage.insert("canceledByParent".into(), json!(true));
-                }
+                execution::mark_canceled_by_parent(child);
             }
             active
         } else {
@@ -711,6 +735,12 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
                 continue;
             }
             if !matches!(agent["status"].as_str(), Some("running" | "initializing")) {
+                continue;
+            }
+            // Network recovery has its own bounded window and backoff. Its
+            // inactivity clock is intentionally paused by Host, so the worker
+            // timeout must not terminate the same turn from a second policy.
+            if host.is_recovering(agent_id) {
                 continue;
             }
             // Never time out a worker politely waiting for human approval.
@@ -795,9 +825,40 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
     crate::schedule::enforce_run_timeouts(shared);
     enforce_worker_timeouts(shared);
     crate::limits::tick(shared);
-    let (deferred_workers, due_parents): (Vec<String>, Vec<String>) = {
+    let (deferred_workers, settling_workers, due_parents): (Vec<String>, Vec<String>, Vec<String>) = {
         let mut host = shared.borrow_mut();
         host.keepalive_waiting_parents();
+        let mut settling = Vec::new();
+        let mut already_delivered = Vec::new();
+        for (id, agent) in &host.state.agents {
+            if agent["archivedAt"].is_null()
+                && agent["status"] == "idle"
+                && agent.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+            {
+                let delivered = host.state.inbox.values().flatten().any(|delivery| {
+                    delivery["workerId"].as_str() == Some(id.as_str())
+                });
+                if delivered {
+                    already_delivered.push(id.clone());
+                } else {
+                    settling.push(id.clone());
+                }
+            }
+        }
+        let had_already_delivered = !already_delivered.is_empty();
+        for id in already_delivered {
+            if let Some(lineage) = host
+                .state
+                .agents
+                .get_mut(&id)
+                .and_then(|agent| agent["lineage"].as_object_mut())
+            {
+                lineage.remove("settling");
+            }
+        }
+        if had_already_delivered {
+            let _ = host.persist();
+        }
         // Always check idle workers with a persisted `deferredParentNotification` marker
         // even when `state.inbox` is empty (e.g., after a service restart mid-settling).
         let deferred: Vec<String> = host
@@ -834,8 +895,32 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
                 .map(|(parent_id, _)| parent_id.clone())
                 .collect()
         };
-        (deferred, parents)
+        (deferred, settling, parents)
     };
+    for worker_id in settling_workers {
+        let (outcome, reply) = {
+            let mut host = shared.borrow_mut();
+            let Some(worker) = host.state.agents.get(&worker_id).cloned() else {
+                continue;
+            };
+            let outcome = match worker.pointer("/lineage/outcome").and_then(Value::as_str) {
+                Some("failed") => Outcome::failed(
+                    worker.pointer("/lineage/interruptedReason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Worker failed while settling")
+                        .to_owned(),
+                ),
+                Some("canceled") => Outcome::Canceled,
+                _ => Outcome::Completed,
+            };
+            let reply = host
+                .timeline(&worker_id)
+                .ok()
+                .and_then(|timeline| timeline.last_turn_reply());
+            (outcome, reply)
+        };
+        on_finished(shared, &worker_id, &outcome, reply.as_deref());
+    }
     for worker_id in deferred_workers {
         maybe_release_deferred_parent_notification(shared, &worker_id);
     }
@@ -912,6 +997,7 @@ pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String
 /// can fire `on_finished` outside the `Host` borrow.
 pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) -> Vec<String> {
     let root = root_of(&host.state, agent_id);
+    promote_subtree_ownership(host, agent_id, "parent_canceled");
     // Only engage the whole-tree stop barrier when the root conversation itself
     // is canceled and actually has non-archived supervised workers.
     if agent_id == root {
@@ -993,6 +1079,7 @@ pub(super) fn remove_review_diff_artifact(home: &Path, worker_id: &str) {
 /// When a parent agent is archived, stop and archive its supervised descendants
 /// (without deleting dirty worktree folders). Returns the ids of archived children.
 pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) -> Vec<String> {
+    promote_subtree_ownership(host, agent_id, "parent_archived");
     let children: Vec<String> = host
         .state
         .agents
@@ -1090,8 +1177,92 @@ fn compute_tree_stats(root: Option<&Value>, descendants: Vec<&Value>) -> Option<
     Some(stats)
 }
 
+/// Gives a read-only review or side task one bounded continuation after a
+/// provider rejected a tool request.  The continuation is an execution-state
+/// transition, rather than a generic retry, so ordinary tool failures and
+/// provider failures remain terminal until a caller chooses the next action.
+fn try_recover_policy_interruption(shared: &Shared, agent_id: &str) -> bool {
+    let interruption = {
+        let mut host = shared.borrow_mut();
+        let Some(agent) = host.state.agents.get(agent_id) else {
+            return false;
+        };
+        if agent.pointer("/lineage/visibility").and_then(Value::as_str) != Some("supervised")
+            || !matches!(
+                agent.pointer("/lineage/role").and_then(Value::as_str),
+                Some("reviewer" | "side")
+            )
+            || is_collaboration_stopped(&host.state, agent_id)
+            || has_active_notifying_subtree(&host.state, agent_id)
+        {
+            return false;
+        }
+        host.timeline(agent_id)
+            .ok()
+            .and_then(|timeline| timeline.last_turn_interruption_detail())
+    };
+    let Some(interruption) = interruption else {
+        return false;
+    };
+
+    let mut host = shared.borrow_mut();
+    let attempt = {
+        let Some(agent) = host.state.agents.get_mut(agent_id) else {
+            return false;
+        };
+        if !execution::begin_recovery(agent, &interruption) {
+            return false;
+        }
+        agent["execution"]["recoveryAttempts"].clone()
+    };
+    let _ = host.persist();
+    let message_id = id();
+    let prompt = execution::recovery_prompt(&interruption);
+    let input = json!({
+        "orchestration": {
+            "kind": "execution_recovery",
+            "reason": "policy_denied",
+            "attempt": attempt,
+        }
+    });
+    match crate::host::send_turn(
+        shared,
+        &mut host,
+        agent_id,
+        &prompt,
+        None,
+        Some("orchestration"),
+        &json!(message_id),
+        &input,
+    ) {
+        Ok(_) => true,
+        Err(error) => {
+            if let Some(agent) = host.state.agents.get_mut(agent_id) {
+                execution::finish_turn(agent, &Outcome::failed(error), None);
+            }
+            let _ = host.persist();
+            false
+        }
+    }
+}
+
 /// Lifecycle hook invoked from `Host::finished` whenever any agent finishes a turn.
 pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, reply: Option<&str>) {
+    if try_recover_policy_interruption(shared, agent_id) {
+        return;
+    }
+    if matches!(outcome, Outcome::Failed { .. }) {
+        let mut host = shared.borrow_mut();
+        let stranded = host
+            .state
+            .agents
+            .get(agent_id)
+            .is_some_and(|agent| agent["continueAt"].is_null());
+        if stranded {
+            promote_subtree_ownership(&mut host, agent_id, "parent_failed");
+        }
+        let _ = host.persist();
+    }
     super::followup::on_peer_finished(shared, agent_id, outcome, reply);
     let (notify_parent, parent_id, canceled_by_parent, worktree_info, run_dir_info, worker_summary) = {
         let mut host = shared.borrow_mut();
@@ -1104,10 +1275,21 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         let interruption = if matches!(outcome, Outcome::Completed) && !defer_to_own_subtree {
             host.timeline(agent_id)
                 .ok()
-                .and_then(|tl| tl.last_turn_interruption())
+                .and_then(|tl| tl.last_turn_interruption_detail())
         } else {
             None
         };
+        let parent_stranded = host
+            .state
+            .agents
+            .get(agent_id)
+            .and_then(|worker| worker.pointer("/lineage/parentAgentId").and_then(Value::as_str))
+            .and_then(|parent_id| host.state.agents.get(parent_id))
+            .map(|parent| {
+                parent["collaborationStopped"] == true
+                    || (parent["status"] == "error" && parent["continueAt"].is_null())
+            })
+            .unwrap_or(false);
         let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return;
         };
@@ -1118,14 +1300,11 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         let notify_parent = is_notifying_worker(agent) && !defer_to_own_subtree;
         let mut persisted_defer = false;
         if defer_to_own_subtree && is_notifying_worker(agent) {
-            if let Some(lineage) = agent["lineage"].as_object_mut() {
-                lineage.insert("deferredParentNotification".into(), json!(true));
-                lineage.insert(
-                    "deferredReply".into(),
-                    json!(truncate_chars(reply.unwrap_or_default().trim(), 6000)),
-                );
-                persisted_defer = true;
-            }
+            execution::mark_deferred_parent(
+                agent,
+                &truncate_chars(reply.unwrap_or_default().trim(), 6000),
+            );
+            persisted_defer = true;
         }
         let canceled_by_parent = agent
             .pointer("/lineage/canceledByParent")
@@ -1168,19 +1347,17 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             Outcome::Failed { .. } => "failed",
         };
         let error = interruption
-            .clone()
+            .as_ref()
+            .map(|detail| detail.message.clone())
             .or_else(|| outcome.failure_message().map(str::to_owned));
-        if !defer_to_own_subtree && agent["lineage"].is_object() {
-            agent["lineage"]["outcome"] = json!(status);
-            if let Some(ref err_msg) = interruption {
-                agent["lineage"]["interruptedReason"] = json!(err_msg);
-                agent["attentionReason"] = json!("interrupted");
-            } else if let Some(lineage) = agent["lineage"].as_object_mut() {
-                lineage.remove("interruptedReason");
-            }
+        if defer_to_own_subtree {
+            execution::mark_waiting(agent);
+        } else {
+            execution::finish_turn(agent, outcome, interruption.as_ref());
         }
         let summary = json!({
             "id": id(),
+            "kind": "worker",
             "workerId": agent_id,
             "provider": agent["provider"],
             "model": agent["model"],
@@ -1195,6 +1372,8 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             "runDir": agent.pointer("/lineage/runDir").cloned().unwrap_or(Value::Null),
             "status": status,
             "error": error,
+            "execution": agent["execution"],
+            "workerState": execution::worker_projection_with_parent_state(agent, parent_stranded),
             "reply": truncate_chars(reply.unwrap_or_default().trim(), 6000),
             "at": now(),
         });
@@ -1225,10 +1404,8 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
     if let Some((wt_dir, base_sha)) = worktree_info {
         if notify_parent {
             let mut host = shared.borrow_mut();
-            if let Some(worker) = host.state.agents.get_mut(agent_id)
-                && worker["lineage"].is_object()
-            {
-                worker["lineage"]["settling"] = json!(true);
+            if let Some(worker) = host.state.agents.get_mut(agent_id) {
+                execution::mark_settling(worker);
             }
         }
         let shared = shared.clone();
@@ -1240,17 +1417,14 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             {
                 let mut host = shared.borrow_mut();
                 if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                    if let Some(obj) = worker["lineage"].as_object_mut() {
-                        obj.remove("settling");
-                    }
+                    execution::clear_settling(worker);
                     if let Some(diff) = diff.clone() {
-                        worker["lineage"]["diffStat"] = diff.clone();
+                        delivery::set_diff_stat(worker, diff.clone());
                         let empty = diff["files"].as_array().is_none_or(Vec::is_empty)
                             && diff["additions"].as_u64().unwrap_or(0) == 0
                             && diff["deletions"].as_u64().unwrap_or(0) == 0;
                         if empty && worker["lineage"]["appliedAt"].is_null() {
-                            worker["lineage"]["settledAt"] = now();
-                            worker["lineage"]["settledReason"] = json!("empty");
+                            delivery::mark_settled(worker, "empty", false);
                             if delivery["status"] == "completed"
                                 && worker.pointer("/lineage/managedBy").and_then(Value::as_str)
                                     == Some("agent")
@@ -1258,10 +1432,7 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
                                 auto_clean_empty = true;
                             }
                         } else if !empty && worker["lineage"]["settledReason"] == "empty" {
-                            if let Some(obj) = worker["lineage"].as_object_mut() {
-                                obj.remove("settledAt");
-                                obj.remove("settledReason");
-                            }
+                            delivery::undo_settlement(worker);
                         }
                     }
                     let _ = host.persist();
@@ -1290,10 +1461,8 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
     } else if let Some(run_dir) = run_dir_info {
         if notify_parent {
             let mut host = shared.borrow_mut();
-            if let Some(worker) = host.state.agents.get_mut(agent_id)
-                && worker["lineage"].is_object()
-            {
-                worker["lineage"]["settling"] = json!(true);
+            if let Some(worker) = host.state.agents.get_mut(agent_id) {
+                execution::mark_settling(worker);
             }
         }
         let shared = shared.clone();
@@ -1307,10 +1476,8 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             {
                 let mut host = shared.borrow_mut();
                 if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                    if let Some(obj) = worker["lineage"].as_object_mut() {
-                        obj.remove("settling");
-                    }
-                    worker["lineage"]["artifacts"] = json!(artifacts);
+                    execution::clear_settling(worker);
+                    delivery::set_artifacts(worker, json!(artifacts));
                     let _ = host.persist();
                 }
                 host.update_agent(&worker_id);
@@ -1415,6 +1582,7 @@ pub(super) fn finish_worker_delivery(
             let mut canceled_children: Vec<String> = Vec::new();
             let mut nested_escalation: Option<(String, Value)> = None;
             if just_tripped {
+                promote_subtree_ownership(&mut host, &parent_id, "circuit_breaker");
                 let msg = format!(
                     "Worker circuit breaker paused automatic wakeups after {MAX_CONSECUTIVE_FAILURES} consecutive failures. Review worker logs or resume collaboration."
                 );
@@ -1645,6 +1813,30 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         if queued.is_empty() {
             drop(host);
             maybe_release_deferred_parent_notification(shared, parent_id);
+            return;
+        }
+
+        if let Some(peer) = queued.iter().find(|item| followup::peer_delivery(item).is_some()) {
+            let peer = peer.clone();
+            let Some(index) = queued.iter().position(|item| item == &peer) else {
+                return;
+            };
+            let mut remaining = queued.clone();
+            remaining.remove(index);
+            if remaining.is_empty() {
+                host.state.inbox.remove(parent_id);
+            } else {
+                host.state.inbox.insert(parent_id.to_owned(), remaining);
+            }
+            let _ = host.persist();
+            drop(host);
+            if let Err(error) = followup::deliver_queued_peer(shared, parent_id, &peer) {
+                let mut host = shared.borrow_mut();
+                let queue = host.state.inbox.entry(parent_id.to_owned()).or_default();
+                queue.insert(0, peer);
+                let _ = host.persist();
+                eprintln!("Could not deliver queued peer message to {parent_id}: {error}");
+            }
             return;
         }
 

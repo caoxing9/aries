@@ -1536,6 +1536,11 @@ impl Codex {
                         .await;
                 }
                 super::policy::Decision::Deny { .. } => {
+                    (self.emit)(Event::PolicyDenied {
+                        tool: name.to_owned(),
+                        reason: "policy_denied".to_owned(),
+                        message: "The execution policy denied this tool request".to_owned(),
+                    });
                     return self
                         .send(json!({"id":request,"result":{"decision":"decline"}}))
                         .await;
@@ -1573,6 +1578,11 @@ impl Codex {
                 return self.send(json!({"id":request,"result":result})).await;
             }
             super::policy::Decision::Deny { .. } => {
+                (self.emit)(Event::PolicyDenied {
+                    tool: format!("mcp__{server}"),
+                    reason: "policy_denied".to_owned(),
+                    message: "The execution policy denied this tool request".to_owned(),
+                });
                 return self
                     .send(json!({"id":request,"result":elicitation::response(params, None)}))
                     .await;

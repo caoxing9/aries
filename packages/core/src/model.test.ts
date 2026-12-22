@@ -14,6 +14,9 @@ import {
   providerSignedIn,
   providerTrailOf,
   supervisedWorkersOf,
+  isWorkerActionableForApply,
+  workerExecutionReason,
+  workerOutcome,
 } from './model'
 
 describe('providerOf and providerFamily', () => {
@@ -318,6 +321,33 @@ describe('agentOf', () => {
     expect(a?.lineage?.appliedPaths).toEqual(['src/a.ts', 'src/b.ts'])
     expect(a?.lineage?.appliedAt).toBeUndefined()
     expect(a?.lineage?.routeReason).toBe('different_family · highest remaining quota (82%)')
+  })
+
+  it('consumes the backend workerState projection before legacy lineage fallbacks', () => {
+    const worker = agentOf({
+      id: 'w-state',
+      provider: 'codex',
+      cwd: '/tmp/wt',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'root-1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        outcome: 'completed',
+        diffStat: { files: ['src/a.ts'], additions: 1, deletions: 0 },
+      },
+      workerState: {
+        phase: 'interrupted',
+        interruption: { code: 'policy_denied', message: 'Use permitted read tools' },
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
+        capabilities: { canRetrySamePolicy: false, canChangeModeLive: false },
+      },
+    })
+    expect(worker).toBeTruthy()
+    expect(workerOutcome(worker!)).toBe('interrupted')
+    expect(workerExecutionReason(worker!)).toBe('Use permitted read tools')
+    expect(isWorkerActionableForApply(worker!)).toBe(true)
   })
 })
 

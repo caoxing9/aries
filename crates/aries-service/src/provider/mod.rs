@@ -137,6 +137,14 @@ pub enum Event {
     /// Live forward progress (e.g. streaming command output or native subagent
     /// deltas) that does not produce a timeline item of its own.
     Activity,
+    /// A provider adapter rejected a tool request under the compiled execution
+    /// policy. This structured signal lets orchestration classify the turn
+    /// without parsing provider-specific English error strings.
+    PolicyDenied {
+        tool: String,
+        reason: String,
+        message: String,
+    },
     /// Nothing is; how what was underway ended.
     Idle(Outcome),
 }
@@ -1037,6 +1045,13 @@ pub fn read_only_mode(family: &str) -> &'static str {
     }
 }
 
+/// Families whose permission requests arrive through the Agent Client
+/// Protocol. Keeping this capability boundary in the provider layer prevents
+/// orchestration and clients from maintaining drifting family lists.
+pub fn uses_acp_permission_protocol(family: &str) -> bool {
+    matches!(family, "antigravity" | "gemini" | "grok" | "dsh")
+}
+
 /// Relative permissiveness of a mode (0 = read-only, 4 = full bypass), so
 /// delegated child workers never exceed their parent agent's permission level.
 pub fn mode_rank(family: &str, mode_id: &str) -> u8 {
@@ -1121,9 +1136,28 @@ pub fn inherit_handoff_mode(
 /// never branch on vendor names or fake missing guarantees.
 pub fn capabilities(family: &str) -> Value {
     let ro = read_only_mode(family);
+    let enforcement = if matches!(family, "codex" | "dsh") {
+        "sandbox"
+    } else if family == "claude" {
+        "tool_strip"
+    } else if uses_acp_permission_protocol(family) {
+        "host_intercept"
+    } else {
+        "unknown"
+    };
+    let mode_ranks = modes(family)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mode| mode["id"].as_str())
+        .map(|id| (id.to_owned(), json!(mode_rank(family, id))))
+        .collect::<serde_json::Map<_, _>>();
     json!({
         "readOnlyMode": ro,
         "enforcesReadOnly": matches!(family, "claude" | "codex" | "antigravity" | "gemini" | "grok" | "dsh"),
+        "readOnlyEnforcement": enforcement,
+        "supportsDenialMessage": family == "claude",
+        "modeRanks": mode_ranks,
         "canSteer": matches!(family, "claude" | "codex" | "antigravity"),
         "canRewindConversation": matches!(family, "claude" | "codex"),
         "canRewindFiles": family == "claude",
