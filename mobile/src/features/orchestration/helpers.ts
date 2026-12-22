@@ -142,12 +142,7 @@ export function defaultOtherProvider(
 /** True when a worktree worker still has unapplied, unsettled file changes worth surfacing to the user. */
 export function workerHasUnappliedDiff(w: Agent): boolean {
   const lineage = w.lineage
-  if (
-    lineage?.isolation !== 'worktree' ||
-    lineage.appliedAt ||
-    lineage.settledAt ||
-    lineage.worktreeRemoved
-  ) {
+  if (lineage?.isolation !== 'worktree' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
     return false
   }
   if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
@@ -158,12 +153,7 @@ export function workerHasUnappliedDiff(w: Agent): boolean {
 /** True when an isolated-dir worker still has uncopied, unsettled artifacts worth surfacing to the user. */
 export function workerHasUnappliedArtifacts(w: Agent): boolean {
   const lineage = w.lineage
-  if (
-    lineage?.isolation !== 'isolated-dir' ||
-    lineage.appliedAt ||
-    lineage.settledAt ||
-    lineage.worktreeRemoved
-  ) {
+  if (lineage?.isolation !== 'isolated-dir' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
     return false
   }
   if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
@@ -556,11 +546,7 @@ export function resolveWorkerPrimaryAction(
   if (isWorktree && hasDiff && canApply) {
     return { kind: 'diff', fileCount: diff.files.length, emphasized: true }
   }
-  if (
-    isIsoDir &&
-    artifacts.length > 0 &&
-    canApply
-  ) {
+  if (isIsoDir && artifacts.length > 0 && canApply) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: true }
   }
   if (isWorktree && hasDiff && canApply) {
