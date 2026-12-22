@@ -2120,11 +2120,18 @@ function useSkydiveOn(): boolean {
   return on
 }
 
-/** Brings up OpenSkydive's capsule; before it has a key, its settings instead. */
+/** Brings up OpenSkydive's capsule; before its model is set up (a key, a server, Codex), its settings instead. */
 async function openSkydive(): Promise<void> {
   const computer = window.aries?.computer
   const config = await computer?.skydiveConfig?.().catch(() => null)
-  if (config && config.provider !== 'local' && !config.keys[config.provider]) {
+  const p = config?.provider
+  const ready =
+    !config ||
+    p === 'local' ||
+    (p === 'codex' && config.codex !== false) ||
+    (p === 'custom' && !!config.endpoints?.custom && !!config.models.custom) ||
+    ((p === 'gemini' || p === 'openai') && !!config.keys[p])
+  if (!ready) {
     showPage('settings', { tab: 'computer' })
     return
   }

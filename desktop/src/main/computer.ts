@@ -268,11 +268,11 @@ ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
 })
 
 /** Runs `openskydive config …` and reads the JSON it prints; null when there is no OpenSkydive. */
-function skydiveRun<T>(args: string[], stdin?: string): Promise<T | null> {
+function skydiveRun<T>(args: string[], stdin?: string, timeout = 10_000): Promise<T | null> {
   const binary = skydiveBinary()
   if (!binary) return Promise.resolve(null)
   return new Promise((resolve, reject) => {
-    const child = execFile(binary, ['config', ...args], { timeout: 10_000 }, (error, stdout, stderr) => {
+    const child = execFile(binary, ['config', ...args], { timeout }, (error, stdout, stderr) => {
       if (error) return reject(new Error(stderr.trim().replace(/^openskydive: /, '') || error.message))
       try {
         resolve(JSON.parse(stdout) as T)
@@ -296,6 +296,7 @@ const SETTINGS = new Set([
   'model.openai',
   'model.local',
   'model.custom',
+  'model.codex',
   'endpoint.local',
   'endpoint.custom',
 ])
@@ -312,10 +313,12 @@ ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) 
     throw new Error('Unknown model')
   return skydiveConfig(['key', provider], key)
 })
-// What the local or custom server offers, asked by OpenSkydive (it holds the key).
+// What the local or custom server offers, asked by OpenSkydive (it holds the
+// key), or what the ChatGPT plan offers through the person's Codex CLI.
 ipcMain.handle('computer:skydiveModels', async (_event, provider: unknown) => {
-  if (provider !== 'local' && provider !== 'custom') throw new Error('Unknown model')
-  return (await skydiveRun<{ models: string[] }>(['models', provider]))?.models ?? []
+  if (provider !== 'local' && provider !== 'custom' && provider !== 'codex') throw new Error('Unknown model')
+  // Codex starts once to answer: give it longer.
+  return (await skydiveRun<{ models: string[] }>(['models', provider], undefined, 45_000))?.models ?? []
 })
 
 // The sidebar's capsule button: brings up or puts away OpenSkydive's capsule

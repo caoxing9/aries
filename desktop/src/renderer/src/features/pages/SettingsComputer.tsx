@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, failed } from '@/store/app'
-import type { ComputerPermissions, SkydiveConfig, SkydiveStatus } from '../../../../shared/bridge'
+import type { ComputerPermissions, SkydiveConfig, SkydiveListed, SkydiveStatus } from '../../../../shared/bridge'
 import { SCard, SRow, SSectionAbout, Select } from './settingsKit'
 import { isThisMac, loadConfig } from './store'
 
@@ -163,6 +163,7 @@ const SKYDIVE_MODELS: { id: SkydiveConfig['provider']; label: string }[] = [
   { id: 'openai', label: 'OpenAI Realtime' },
   { id: 'local', label: 'Local model' },
   { id: 'custom', label: 'OpenAI-compatible server' },
+  { id: 'codex', label: 'Codex (ChatGPT account)' },
 ]
 
 const KEY_PAGES: Record<'gemini' | 'openai', string> = {
@@ -255,7 +256,8 @@ function SkydiveSection() {
       })
       .catch((e: Error) => setError(e.message))
   }
-  const old = !!config && !config.providers
+  // (Before Codex could be chosen counts as too old as well.)
+  const old = !!config && !config.providers?.includes('codex')
   useEffect(() => {
     if (old && !updated && computer?.skydiveUpdate) update()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -292,7 +294,7 @@ function SkydiveSection() {
     )
   }
   const provider = config.provider
-  const keyed = provider === 'local' ? null : provider
+  const keyed = provider === 'gemini' || provider === 'openai' || provider === 'custom' ? provider : null
   // An OpenSkydive from before `custom` has neither the server settings nor a model list.
   const servers = !!config.providers
   const turnBased = servers && (provider === 'local' || provider === 'custom') ? provider : null
@@ -321,7 +323,9 @@ function SkydiveSection() {
             ariaLabel={t('Live model')}
             groups={[
               {
-                items: SKYDIVE_MODELS.filter((m) => m.id !== 'custom' || servers).map((m) => ({
+                items: SKYDIVE_MODELS.filter(
+                  (m) => m.id === provider || (config.providers ?? ['gemini', 'openai', 'local']).includes(m.id),
+                ).map((m) => ({
                   id: m.id,
                   label: t(m.label),
                   checked: m.id === provider,
@@ -415,6 +419,15 @@ function SkydiveSection() {
               )}
             </div>
           </SRow>
+        )}
+        {servers && provider === 'codex' && (
+          <SkydiveModel
+            provider="codex"
+            model={config.models.codex ?? ''}
+            example=""
+            ask={String(config.codex)}
+            onSave={(id) => apply(computer?.skydiveSet?.('model.codex', id))}
+          />
         )}
         {turnBased && (
           <SkydiveModel
@@ -511,7 +524,7 @@ function SkydiveModel({
   ask,
   onSave,
 }: {
-  provider: 'local' | 'custom'
+  provider: SkydiveListed
   model: string
   example: string
   ask: string
@@ -548,17 +561,24 @@ function SkydiveModel({
     if (next !== model) onSave(next)
   }
   const current = model || (provider === 'local' ? LOCAL_MODEL : '')
+  const codex = provider === 'codex'
   const hint = loading
-    ? t('Asking the server for its models…')
+    ? codex
+      ? t('Asking Codex for the models of your ChatGPT plan…')
+      : t('Asking the server for its models…')
     : problem
       ? problem
-      : models && models.length === 0
-        ? provider === 'local'
-          ? tf('The server has no models yet. With Ollama: ollama pull {}', LOCAL_MODEL)
-          : t('The server lists no models. Type the id.')
-        : provider === 'local'
-          ? t('It needs to see images and call tools.')
-          : t('It needs to call tools. Without image input it gets the outline alone.')
+      : codex
+        ? t(
+            'Uses the ChatGPT account signed in to Codex on this Mac: no API key. Turn by turn, a second or two a step.',
+          )
+        : models && models.length === 0
+          ? provider === 'local'
+            ? tf('The server has no models yet. With Ollama: ollama pull {}', LOCAL_MODEL)
+            : t('The server lists no models. Type the id.')
+          : provider === 'local'
+            ? t('It needs to see images and call tools.')
+            : t('It needs to call tools. Without image input it gets the outline alone.')
   return (
     <SRow id="skydive-server-model" title={t('Model')} hint={hint}>
       <div className="flex items-center gap-2">
@@ -570,9 +590,18 @@ function SkydiveModel({
         {models && models.length > 0 && !typing ? (
           <Select
             icon={<Cpu />}
-            label={current || t('Pick a model')}
+            label={current || (codex ? t("Codex's default") : t('Pick a model'))}
             ariaLabel={t('Model')}
             groups={[
+              ...(codex
+                ? [
+                    {
+                      items: [
+                        { id: 'default', label: t("Codex's default"), checked: !model, onSelect: () => onSave('') },
+                      ],
+                    },
+                  ]
+                : []),
               {
                 items: models.map((id) => ({
                   id,
