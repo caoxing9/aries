@@ -807,6 +807,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       .request('set_agent_thinking_request', { agentId, thinkingOptionId })
       .catch(failed('Could not change the thinking level'))
 
+  /** A model picker opened: newer models, if any came out, follow as a snapshot. An older service has no such request. */
+  const freshenModels = (): void => {
+    client.request('provider.models.freshen.request').catch(() => {})
+  }
+
   /**
    * The conversation continued by another agent, in place (the service's structured handoff): its timeline
    * kept, a brief of it handed to `provider`. The model, else that agent's default; the permission level
@@ -921,6 +926,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     setAgentModel,
     setAgentMode,
     setAgentThinking,
+    freshenModels,
     handoffAgent,
     renameAgent,
     pinAgent,

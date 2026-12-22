@@ -68,6 +68,13 @@ export function loadLocalModels(): void {
     .catch(() => {})
 }
 
+/** A model picker opened: its lists read again, and the service has the CLIs fetch theirs where they are old. */
+export function freshenModels(): void {
+  loadLocalModels()
+  // Newer models come as a `providers_snapshot_update`. A service from before this knows no such request.
+  client.request('provider.models.freshen.request').catch(() => {})
+}
+
 /** `provider`'s models as the agent itself lists them, while the service is this Mac's. */
 export function localModels(provider: string, local = useLocal.getState().models): LocalModel[] | null {
   if (!onThisMac()) return null

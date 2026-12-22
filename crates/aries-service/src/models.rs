@@ -258,6 +258,39 @@ fn claude_catalogs(dir: &Path) -> impl Iterator<Item = PathBuf> {
         .map(|entry| entry.path())
 }
 
+/// The catalog fetched last, of those kept.
+fn claude_catalog(dir: &Path) -> Value {
+    claude_catalogs(dir)
+        .map(read)
+        .max_by_key(|catalog| catalog["fetchedAt"].as_u64().unwrap_or(0))
+        .unwrap_or(Value::Null)
+}
+
+/// When Claude Code last fetched its catalog, in milliseconds since the
+/// epoch (0: it has none).
+pub(crate) fn claude_fetched(settings: &Value) -> u64 {
+    let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
+    claude_catalog(&dir)["fetchedAt"].as_u64().unwrap_or(0)
+}
+
+/// Marks Claude Code's catalogs as gone stale, so the next process of it
+/// fetches them anew: it keeps one for about an hour, whatever came out
+/// since. The models stay listed till then. One without the mark (another
+/// version's format) is left as it is.
+pub(crate) fn expire_claude(settings: &Value) {
+    let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
+    for path in claude_catalogs(&dir) {
+        let mut catalog = read(path.clone());
+        if !catalog["staleAt"].is_number() {
+            continue;
+        }
+        catalog["staleAt"] = json!(0);
+        if let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) {
+            let _ = crate::state::write(folder, name, catalog.to_string().as_bytes());
+        }
+    }
+}
+
 fn read(path: PathBuf) -> Value {
     fs::read(path)
         .ok()
@@ -410,12 +443,7 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
         return codex(&cached.catalog, &cached.config);
     }
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
-    // The catalog fetched last, of those kept.
-    let catalog = claude_catalogs(&dir)
-        .map(read)
-        .max_by_key(|catalog| catalog["fetchedAt"].as_u64().unwrap_or(0))
-        .unwrap_or(Value::Null);
-    claude(&catalog, &read(dir.join("settings.json")))
+    claude(&claude_catalog(&dir), &read(dir.join("settings.json")))
 }
 
 /// Gemini CLI's models, as its sessions offer them (it lists them only to
