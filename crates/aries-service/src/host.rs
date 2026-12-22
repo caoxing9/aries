@@ -203,6 +203,10 @@ pub struct Host {
     /// Serializes `maxWorkers` across async Step 2 `.await` boundaries and lets cancellation
     /// detect in-flight worker spawns before the child record is inserted.
     pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
+    /// Workers whose deliverable metadata is being scanned before their parent
+    /// inbox entry is durably enqueued. This prevents the periodic reconciler
+    /// from replaying a live settlement in the same process.
+    pub(crate) settling_workers: HashSet<String>,
     pub(crate) review_patches:
         std::collections::VecDeque<(String, String, crate::git::ReviewPatch)>,
     /// Last time waiting parent sessions were sent `Command::KeepAlive`.
@@ -497,7 +501,10 @@ impl Host {
         let mut interrupted_deliveries: Vec<(String, Value)> = Vec::new();
         let mut legacy_peer_deliveries: Vec<(String, Value)> = Vec::new();
         for (agent_id, agent) in state.agents.iter_mut() {
-            if let Some(items) = agent["peerInbox"].take().as_array().cloned() {
+            let legacy_inbox = agent
+                .as_object_mut()
+                .and_then(|record| record.remove("peerInbox"));
+            if let Some(items) = legacy_inbox.as_ref().and_then(Value::as_array).cloned() {
                 for item in items {
                     if let (Some(from), Some(text)) = (item["from"].as_str(), item["text"].as_str())
                     {
@@ -521,15 +528,22 @@ impl Host {
                     &route.message_id,
                 );
             }
+            if let Some(record) = agent.as_object_mut() {
+                record.remove("peerReturn");
+            }
             let cut_short = agent["status"] == "running" || agent["status"] == "initializing";
             let is_active_notifying = cut_short
                 && agent["archivedAt"].is_null()
                 && crate::orchestration::is_notifying_worker(agent);
             if cut_short {
+                let restart_failure = crate::provider::Outcome::failed(
+                    "The Aries service restarted while this agent was running",
+                );
                 if is_active_notifying {
                     agent["status"] = json!("error");
                     agent["requiresAttention"] = json!(true);
                     agent["attentionReason"] = json!("error");
+                    crate::orchestration::execution::finish_turn(agent, &restart_failure, None);
                     if let Some(parent_id) = agent
                         .pointer("/lineage/parentAgentId")
                         .and_then(Value::as_str)
@@ -556,6 +570,7 @@ impl Host {
                     }
                 } else {
                     agent["status"] = json!("idle");
+                    crate::orchestration::execution::finish_turn(agent, &restart_failure, None);
                 }
             }
             if let Some(lineage) = agent["lineage"].as_object_mut() {
@@ -640,6 +655,7 @@ impl Host {
             push: crate::push::Pusher::new(home_for_push),
             inbox_retry: HashMap::new(),
             pending_worker_spawns: HashMap::new(),
+            settling_workers: HashSet::new(),
             review_patches: Default::default(),
             last_keepalive: Instant::now(),
             worktree_sweep_running: false,
@@ -1567,6 +1583,12 @@ impl Host {
             let pending = self.state.inbox.get(agent).map_or(0, Vec::len);
             if pending > 0 {
                 out["pendingInboxCount"] = json!(pending);
+            }
+            crate::orchestration::execution::project(&mut out);
+            if let Some(worker_state) =
+                crate::orchestration::execution::worker_projection(&out, &self.state)
+            {
+                out["workerState"] = worker_state;
             }
             if meta.waiting > 0 {
                 out["waitingOnWorkers"] = json!(meta.waiting);
@@ -4044,9 +4066,11 @@ fn archive_workspace_agents(
             .is_some_and(|id| workspace_ids.contains(id))
             && agent["archivedAt"].is_null()
     }) {
+        host.settling_workers.remove(agent_id);
         agent["archivedAt"] = at.clone();
         agent["status"] = json!("idle");
         agent["pendingPermissions"] = json!([]);
+        crate::orchestration::execution::mark_archived(agent);
         changed.push(agent_id.clone());
     }
     let mut archived_children = Vec::new();
@@ -4477,12 +4501,12 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                         .and_then(Value::as_str)
                         .filter(|p| !p.is_empty())
                         .map(str::to_owned);
-                    if let Some(lineage) = agent["lineage"].as_object_mut() {
-                        lineage.remove("settling");
-                    }
+                    host.settling_workers.remove(agent_id);
+                    crate::orchestration::execution::clear_settling(agent);
                     agent["archivedAt"] = now();
                     agent["status"] = json!("idle");
                     agent["pendingPermissions"] = json!([]);
+                    crate::orchestration::execution::mark_archived(agent);
                     crate::limits::forget(agent);
                     archived = true;
                 }

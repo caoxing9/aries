@@ -1578,11 +1578,11 @@ impl Codex {
                         .send(json!({"id":request,"result":{"decision":"accept"}}))
                         .await;
                 }
-                super::policy::Decision::Deny { .. } => {
+                super::policy::Decision::Deny { message } => {
                     (self.emit)(Event::PolicyDenied {
                         tool: name.to_owned(),
                         reason: "policy_denied".to_owned(),
-                        message: "The execution policy denied this tool request".to_owned(),
+                        message,
                     });
                     return self
                         .send(json!({"id":request,"result":{"decision":"decline"}}))
@@ -1620,11 +1620,11 @@ impl Codex {
                 let result = elicitation::response(params, Some(elicitation::Grant::Once));
                 return self.send(json!({"id":request,"result":result})).await;
             }
-            super::policy::Decision::Deny { .. } => {
+            super::policy::Decision::Deny { message } => {
                 (self.emit)(Event::PolicyDenied {
                     tool: format!("mcp__{server}"),
                     reason: "policy_denied".to_owned(),
-                    message: "The execution policy denied this tool request".to_owned(),
+                    message,
                 });
                 return self
                     .send(json!({"id":request,"result":elicitation::response(params, None)}))

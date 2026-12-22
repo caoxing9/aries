@@ -1631,7 +1631,7 @@ impl Acp {
                     .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
                     .await;
             }
-            super::policy::Decision::Deny { .. } => {
+            super::policy::Decision::Deny { message } => {
                 (self.emit)(Event::PolicyDenied {
                     tool: shown["name"]
                         .as_str()
@@ -1639,7 +1639,7 @@ impl Acp {
                         .unwrap_or("unknown")
                         .to_owned(),
                     reason: "policy_denied".to_owned(),
-                    message: "The execution policy denied this tool request".to_owned(),
+                    message,
                 });
                 let pick = ["reject_once", "reject_always"].iter().find_map(|kind| {
                     params["options"]

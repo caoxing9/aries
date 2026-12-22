@@ -10,6 +10,7 @@ import {
   type BoardItem,
   bubbledPendingOf,
   isRunning,
+  isWorkerActionableForApply,
   isSupervisedWorker,
   type Permission,
   type Provider,
@@ -141,15 +142,10 @@ export function defaultOtherProvider(
 /** True when a worktree worker still has unapplied, unsettled file changes worth surfacing to the user. */
 export function workerHasUnappliedDiff(w: Agent): boolean {
   const lineage = w.lineage
-  if (
-    lineage?.isolation !== 'worktree' ||
-    lineage.appliedAt ||
-    lineage.settledAt ||
-    lineage.worktreeRemoved ||
-    lineage.managedBy === 'agent'
-  ) {
+  if (lineage?.isolation !== 'worktree' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
     return false
   }
+  if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
   const diff = lineage.diffStat
   return !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
 }
@@ -157,15 +153,10 @@ export function workerHasUnappliedDiff(w: Agent): boolean {
 /** True when an isolated-dir worker still has uncopied, unsettled artifacts worth surfacing to the user. */
 export function workerHasUnappliedArtifacts(w: Agent): boolean {
   const lineage = w.lineage
-  if (
-    lineage?.isolation !== 'isolated-dir' ||
-    lineage.appliedAt ||
-    lineage.settledAt ||
-    lineage.worktreeRemoved ||
-    lineage.managedBy === 'agent'
-  ) {
+  if (lineage?.isolation !== 'isolated-dir' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
     return false
   }
+  if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
   return (lineage.artifacts?.length ?? 0) > 0
 }
 
@@ -550,17 +541,12 @@ export function resolveWorkerPrimaryAction(
   const diff = lineage?.diffStat
   const hasDiff = !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
   const artifacts = lineage?.artifacts ?? []
+  const canApply = isWorkerActionableForApply(worker)
 
-  if (isWorktree && hasDiff && !lineage?.appliedAt && !lineage?.settledAt && lineage?.managedBy !== 'agent') {
+  if (isWorktree && hasDiff && canApply) {
     return { kind: 'diff', fileCount: diff.files.length, emphasized: true }
   }
-  if (
-    isIsoDir &&
-    artifacts.length > 0 &&
-    !lineage?.appliedAt &&
-    !lineage?.settledAt &&
-    lineage?.managedBy !== 'agent'
-  ) {
+  if (isIsoDir && artifacts.length > 0 && canApply) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: true }
   }
   if (isWorktree && hasDiff) {

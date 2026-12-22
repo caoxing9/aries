@@ -2,7 +2,7 @@
 // shared by Desktop and Mobile.
 
 import { t, tf } from './i18n'
-import { type Agent, isRunning, workerExecutionReason } from './model'
+import { type Agent, isRunning, workerExecutionReason, workerOutcome } from './model'
 import type { Item } from './timeline'
 
 /** Extracts the last non-empty line of `text` in O(tail) without splitting the entire string. */
@@ -88,6 +88,17 @@ export function workerActivitySummary(
       }
     }
     return t('Working…')
+  }
+  const outcome = workerOutcome(worker)
+  if (outcome === 'failed') {
+    return t('Failed')
+  }
+  if (outcome === 'canceled') {
+    return t('Stopped')
+  }
+  if (outcome === 'interrupted') {
+    const reason = workerExecutionReason(worker)
+    return reason ? clampLine(reason, maxError) : t('Interrupted')
   }
   if (worker.status === 'error') {
     if (items) {

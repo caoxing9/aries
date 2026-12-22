@@ -1485,29 +1485,48 @@ pub fn is_safe_readonly_shell(cmd: &str) -> bool {
     // could change the meaning of a guarded command.
     let mut vars = HashMap::<String, String>::new();
     for stmt in &stmts {
+        // Variable assignments are only accepted as their own single-segment
+        // statement.  Prefix assignments inherit the shell's command context
+        // and make it impossible to prove which executable or redirect will
+        // run after a branch or pipeline is taken.
+        if stmt.pipeline.len() > 1 && stmt.pipeline.iter().any(|seg| !seg.env_vars.is_empty()) {
+            return false;
+        }
         for seg in &stmt.pipeline {
             if seg.has_unsafe_expansion || !is_safe_env_assignments(&seg.env_vars) {
                 return false;
             }
-            for assignment in &seg.env_vars {
-                let Some((key, value)) = literal_shell_assignment(assignment) else {
-                    return false;
-                };
-                vars.insert(key, value);
-            }
-            let redirects = seg.redirects.iter().all(|(op, target)| {
-                let expanded = if seg.has_var_expansion {
-                    expand_literal_shell_word(target, &vars)
-                } else {
-                    Some(target.clone())
-                };
-                expanded.is_some_and(|target| is_benign_devnull_redirect(op, &target))
-            });
-            if !redirects {
+            if !seg
+                .redirects
+                .iter()
+                .all(|(op, target)| !target.contains('$') && is_benign_devnull_redirect(op, target))
+            {
                 return false;
+            }
+            if !seg.env_vars.is_empty() {
+                if !seg.argv.is_empty() || !seg.redirects.is_empty() {
+                    return false;
+                }
+                for assignment in &seg.env_vars {
+                    let Some((key, value)) = literal_shell_assignment(assignment) else {
+                        return false;
+                    };
+                    // Rebinding is deliberately rejected.  It prevents an
+                    // assignment hidden behind `&&`/`||` from changing the
+                    // meaning of a later command after the parser flattens
+                    // shell separators into statements.
+                    if vars.contains_key(&key) {
+                        return false;
+                    }
+                    vars.insert(key, value);
+                }
+                continue;
             }
             if seg.argv.is_empty() {
                 continue;
+            }
+            if seg.has_var_expansion && seg.argv.first().is_some_and(|word| word.contains('$')) {
+                return false;
             }
             let argv = if seg.has_var_expansion {
                 let Some(argv) = expand_literal_shell_argv(&seg.argv, &vars) else {
@@ -2762,13 +2781,26 @@ mod tests {
         assert!(is_safe_readonly_shell(
             "F=node_modules/.bun/@teable+im-feishu@0.1.3/node_modules/@teable/im-feishu/dist; ls $F; wc -l $F/*.js"
         ));
-        assert!(is_safe_readonly_shell("OUT=/dev/null; git status >$OUT"));
+        assert!(!is_safe_readonly_shell("OUT=/dev/null; git status >$OUT"));
         assert!(!is_safe_readonly_shell("F=$(touch /tmp/pwn); ls $F"));
         assert!(!is_safe_readonly_shell("F=--pre; rg $F evil src/"));
         assert!(!is_safe_readonly_shell("ls $UNKNOWN"));
         assert!(!is_safe_readonly_shell(
             "diff --output=/tmp/out a.txt b.txt"
         ));
+        for bypass in [
+            "CMD=rm; CMD=ls true; $CMD -rf target",
+            "CMD=rm; false && CMD=ls; $CMD -rf target",
+            "CMD=rm; CMD=ls $CMD -rf target",
+            "OUT=/tmp/pwn; OUT=/dev/null true; echo x >$OUT",
+            "CMD=rm; $CMD -rf target",
+            "CMD=rm | ls; $CMD -rf target",
+        ] {
+            assert!(
+                !is_safe_readonly_shell(bypass),
+                "unsafe variable flow allowed: {bypass}"
+            );
+        }
     }
 
     #[test]

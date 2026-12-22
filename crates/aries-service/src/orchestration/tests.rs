@@ -1258,6 +1258,15 @@ fn structured_policy_denial_is_primary_over_provider_error_wording() {
         detail.message,
         "The assigned read-only profile rejected this request"
     );
+
+    // A provider may deny one tool and then complete the same turn with a
+    // compliant answer. That is a successful turn, not an interruption to
+    // recover again.
+    tl.push(&json!({
+        "type": "assistant_message",
+        "text": "I inspected the available metadata without running that command."
+    }));
+    assert!(tl.last_turn_interruption_detail().is_none());
 }
 
 #[tokio::test]

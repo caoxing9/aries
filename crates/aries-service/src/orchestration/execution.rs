@@ -412,6 +412,13 @@ pub(crate) fn ensure(agent: &mut Value) {
 /// Adds a compatibility projection to a cloned record sent to clients.
 pub(crate) fn project(agent: &mut Value) {
     ensure(agent);
+    if let Some(execution) = agent
+        .as_object_mut()
+        .and_then(|record| record.get_mut("execution"))
+        .and_then(Value::as_object_mut)
+    {
+        execution.remove("returnRoute");
+    }
 }
 
 /// Builds the read-only worker projection consumed by clients. It deliberately
@@ -429,19 +436,49 @@ pub(crate) fn worker_projection(agent: &Value, state: &crate::state::State) -> O
         parent["collaborationStopped"] == true
             || (parent["status"] == "error" && parent["continueAt"].is_null())
     });
-    worker_projection_with_parent_state(agent, parent_stranded)
+    let user_mention_escalated = user_mention_escalated(agent, state);
+    worker_projection_with_context(agent, parent_stranded, user_mention_escalated)
 }
 
-pub(crate) fn worker_projection_with_parent_state(
+pub(crate) fn user_mention_escalated(agent: &Value, state: &crate::state::State) -> bool {
+    let lineage = agent.get("lineage").filter(|value| value.is_object());
+    let Some(lineage) = lineage else {
+        return false;
+    };
+    let parent_id = lineage["parentAgentId"].as_str().unwrap_or_default();
+    let parent = state.agents.get(parent_id);
+    let user_mention_escalated = lineage["userMention"] == true
+        && (lineage["managedBy"] == "agent"
+            || ExecutionState::from_agent(agent).owner == Ownership::Agent)
+        && parent.is_none_or(|parent| {
+            parent["archivedAt"].is_string()
+                || lineage["notifyParent"] != true
+                || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= 3
+                || (!matches!(parent["status"].as_str(), Some("running" | "initializing"))
+                    && state.inbox.get(parent_id).is_none_or(Vec::is_empty)
+                    && !state.agents.iter().any(|(_, child)| {
+                        child["archivedAt"].is_null()
+                            && child
+                                .pointer("/lineage/parentAgentId")
+                                .and_then(Value::as_str)
+                                == Some(parent_id)
+                            && matches!(child["status"].as_str(), Some("running" | "initializing"))
+                    }))
+        });
+    user_mention_escalated
+}
+
+pub(crate) fn worker_projection_with_context(
     agent: &Value,
     parent_stranded: bool,
+    user_mention_escalated: bool,
 ) -> Option<Value> {
     let lineage = agent.get("lineage").filter(|value| value.is_object())?;
     if lineage["visibility"].as_str() != Some("supervised") {
         return None;
     }
     let execution = ExecutionState::from_agent(agent);
-    let owner = if parent_stranded {
+    let owner = if parent_stranded || user_mention_escalated {
         "user"
     } else {
         execution.owner.as_str()
@@ -472,7 +509,10 @@ pub(crate) fn worker_projection_with_parent_state(
             | ExecutionPhase::Failed
             | ExecutionPhase::Canceled
     );
-    let actionable = terminal && !settled && kind != "none" && (owner == "user" || parent_stranded);
+    let actionable = terminal
+        && !settled
+        && kind != "none"
+        && (owner == "user" || parent_stranded || user_mention_escalated);
     let interruption = execution.reason.and_then(|reason| {
         matches!(
             reason,
@@ -524,6 +564,42 @@ pub(crate) fn mark_waiting(agent: &mut Value) {
     let mut state = ExecutionState::from_agent(agent);
     state.phase = ExecutionPhase::Waiting;
     agent["execution"] = state.to_value();
+}
+
+/// Reopens a stopped agent for a user-directed resume without leaving the
+/// previous failed/interrupted phase visible to clients.
+pub(crate) fn mark_resumed(agent: &mut Value) {
+    let mut state = ExecutionState::from_agent(agent);
+    state.phase = if agent
+        .pointer("/lineage/role")
+        .and_then(Value::as_str)
+        .is_some()
+    {
+        ExecutionPhase::Planned
+    } else {
+        ExecutionPhase::Idle
+    };
+    state.reason = None;
+    state.detail = None;
+    agent["execution"] = state.to_value();
+    if let Some(lineage) = agent["lineage"].as_object_mut() {
+        lineage.remove("outcome");
+        lineage.remove("interruptedReason");
+    }
+}
+
+/// Marks an archived worker as terminal so its persisted execution contract
+/// cannot continue advertising a running or waiting phase.
+pub(crate) fn mark_archived(agent: &mut Value) {
+    let mut state = ExecutionState::from_agent(agent);
+    state.phase = ExecutionPhase::Canceled;
+    state.reason = Some(ExecutionReason::Canceled);
+    state.detail = Some("archived".to_owned());
+    agent["execution"] = state.to_value();
+    if let Some(lineage) = agent["lineage"].as_object_mut() {
+        lineage.insert("outcome".into(), json!("canceled"));
+        lineage.insert("interruptedReason".into(), Value::Null);
+    }
 }
 
 pub(crate) fn finish_turn(
@@ -748,6 +824,43 @@ mod tests {
         let stranded = worker_projection(&worker, &state).expect("stranded projection");
         assert_eq!(stranded["deliverable"]["owner"], "user");
         assert_eq!(stranded["deliverable"]["actionable"], true);
+    }
+
+    #[test]
+    fn user_mention_deliverable_escalates_when_parent_is_done() {
+        let mut state = crate::state::State::default();
+        state.agents.insert(
+            "parent".into(),
+            json!({"id":"parent", "status":"idle", "archivedAt": null}),
+        );
+        let worker = json!({
+            "id": "worker",
+            "status": "idle",
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "supervised",
+                "role": "worker",
+                "isolation": "worktree",
+                "managedBy": "agent",
+                "userMention": true,
+                "notifyParent": true,
+                "diffStat": {"files": ["src/lib.rs"], "additions": 1, "deletions": 0}
+            },
+            "execution": {
+                "version": 1,
+                "intent": "implement",
+                "profile": "isolated_write",
+                "phase": "completed",
+                "attempt": 1,
+                "recoveryAttempts": 0,
+                "recoveryLimit": 0,
+                "reason": "completed",
+                "owner": "agent"
+            }
+        });
+        let view = worker_projection(&worker, &state).expect("worker projection");
+        assert_eq!(view["deliverable"]["owner"], "user");
+        assert_eq!(view["deliverable"]["actionable"], true);
     }
 
     #[test]
