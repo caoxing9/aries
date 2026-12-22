@@ -1,0 +1,6 @@
+# Commits `git blame` skips: they changed how code is laid out, not what it
+# does. GitHub reads this file by itself; locally, once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format Rust with rustfmt (#547)
+414bee315d33cb70d0f83381e2d2cfb579ec8093
