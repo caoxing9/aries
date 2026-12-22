@@ -1,8 +1,11 @@
+import type { Agent } from './model'
+import type { Item } from './timeline'
 import { describe, expect, it } from 'vitest'
 import {
   chatTime,
   compactionLabels,
   CONTEXT_MARK,
+  conversationContext,
   referredNames,
   splitConversationMentions,
   elapsed,
@@ -238,5 +241,22 @@ describe('conversation mentions', () => {
       { text: ' 阅读后面的会话，《不是它》' },
     ])
     expect(splitConversationMentions('《a》', new Set())).toEqual([{ text: '《a》' }])
+  })
+  it('gives the last messages of the conversation, its record and its id', () => {
+    const agent = { id: 'a1', title: 'Disk Space', provider: 'claude', cwd: '/x/y', sessionId: 's1' } as Agent
+    const items = [
+      { kind: 'user', text: 'old' },
+      ...Array.from({ length: 11 }, (_, i) => ({ kind: 'assistant', text: `r${i}` })),
+      { kind: 'user', text: 'x'.repeat(1300) },
+      { kind: 'user', text: '  ' },
+    ] as unknown as Item[]
+    const out = conversationContext(agent, items)
+    expect([...referredNames(`《Disk Space》\n\n${out}`)]).toEqual(['Disk Space'])
+    expect(out).not.toContain('[user] old')
+    expect(out).toContain('[assistant] r0\n')
+    expect(out).toContain(`[user] ${'x'.repeat(1200)}…\n`)
+    expect(out).toContain('~/.claude/projects/-x-y/s1.jsonl')
+    expect(out).toContain('\nAries conversation id: a1\n')
+    expect(conversationContext(agent, [])).toContain('(None of its messages are at hand here.)')
   })
 })

@@ -19,6 +19,11 @@ const {
   insertText,
   insertSaid,
   pickMention,
+  pickConversation,
+  conversationsComing,
+  editQueued,
+  firstMessage,
+  queuedWords,
   messageOf,
   chipsFromNames,
   addImage,
@@ -264,6 +269,114 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     expect(keys).toContain(`closed-${MAX_SUB_TIMELINES + 3}`)
 
     unwatchProtected()
+    bindSession(null)
+  })
+})
+
+describe('another conversation mentioned', () => {
+  const agent = (id: string, title: string, status = 'idle') =>
+    ({ id, title, status, provider: 'claude', cwd: '/w', pending: [], updatedAt: '1' }) as unknown as Agent
+
+  /** A session with the conversations `K` and `other`; `other`'s words come when `arrive` is called. */
+  function bind(status = 'idle') {
+    const state = {
+      agents: { [K]: agent(K, 'Here', status), other: agent('other', 'Fix login') } as Record<string, Agent>,
+      timelines: {} as Record<string, unknown>,
+    }
+    let arrive = () => {}
+    const loadTimeline = vi.fn(
+      (id: string) =>
+        new Promise<void>((resolve) => {
+          arrive = () => {
+            state.timelines[id] = { items: [{ kind: 'user', text: 'the button is dead' }] }
+            resolve()
+          }
+        }),
+    )
+    const sendMessage = vi.fn(async (_id: string, _text: string) => true)
+    bindSession({
+      client: { request: vi.fn(async () => ({})) },
+      onServiceEvent: () => () => {},
+      store: { subscribe: () => () => {}, getState: () => state },
+      loadTimeline,
+      sendMessage,
+    } as unknown as Session)
+    return { state, loadTimeline, sendMessage, arrive: () => arrive() }
+  }
+
+  it('is a chip, sent as its name with its words after the message', async () => {
+    const s = bind()
+    setDraft(K, 'see @fix')
+    pickConversation(K, 4, 8, 'other')
+    expect(useChat.getState().chips[K]).toEqual(['c:other'])
+    expect(messageOf(K)).toBe('see 《Fix login》 ')
+    expect(s.loadTimeline).toHaveBeenCalledWith('other', { quiet: true })
+
+    const coming = conversationsComing(K)
+    expect(coming).not.toBeNull()
+    s.arrive()
+    await coming
+    expect(conversationsComing(K)).toBeNull()
+    expect(s.loadTimeline).toHaveBeenCalledTimes(1)
+
+    expect(sendFromComposer(s.state.agents[K])).toBe(true)
+    const text = s.sendMessage.mock.calls[0][1]
+    expect(text.startsWith('see 《Fix login》\n\n--- The conversation "Fix login" (claude in /w)')).toBe(true)
+    expect(text).toContain('[user] the button is dead')
+    expect(text).toContain('Aries conversation id: other')
+    expect(useChat.getState().chips[K]).toEqual([])
+    bindSession(null)
+  })
+
+  it('does not hold a message for long when the words do not come', async () => {
+    vi.useFakeTimers()
+    try {
+      const s = bind()
+      setDraft(K, '@')
+      pickConversation(K, 0, 1, 'other')
+      const coming = conversationsComing(K)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await coming
+      sendFromComposer(s.state.agents[K])
+      expect(s.sendMessage.mock.calls[0][1]).toContain('(None of its messages are at hand here.)')
+    } finally {
+      vi.useRealTimers()
+      bindSession(null)
+    }
+  })
+
+  it('goes with the first message of a new conversation', async () => {
+    const s = bind()
+    setDraft(K, '@')
+    pickConversation(K, 0, 1, 'other')
+    s.arrive()
+    await conversationsComing(K)
+    expect(firstMessage(K)?.prompt).toMatch(/^《Fix login》\n\n--- The conversation "Fix login"/)
+    bindSession(null)
+  })
+
+  it('comes back as a chip when a queued message is edited, without its words', async () => {
+    const s = bind('running')
+    useChat.setState({ sendNextAs: 'queue', queues: {} })
+    setDraft(K, 'as in @')
+    pickConversation(K, 6, 7, 'other')
+    s.arrive()
+    await conversationsComing(K)
+    sendFromComposer(s.state.agents[K])
+    const [item] = useChat.getState().queues[K]
+    expect(item.text).toContain('the button is dead')
+    expect(queuedWords(item)).toBe('as in 《Fix login》')
+    editQueued(K, item.id)
+    expect(useChat.getState().drafts[K]).toBe(`as in ${OBJECT}`)
+    expect(useChat.getState().chips[K]).toEqual(['c:other'])
+    bindSession(null)
+  })
+
+  it('is left out when it is not on this computer', () => {
+    bind()
+    draftTyped(K, `see ${OBJECT}`, ['c:elsewhere'])
+    expect(messageOf(K)).toBe('see ')
+    expect(conversationsComing(K)).toBeNull()
     bindSession(null)
   })
 })

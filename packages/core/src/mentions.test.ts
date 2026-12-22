@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { type Model, type Provider, providerDefaultModel } from './model'
+import { type Agent, type Model, type Provider, providerDefaultModel } from './model'
 import {
   filterMentionableProviders,
   formatModelDisplay,
   inferMentionIsolation,
   mentionChoice,
+  mentionableConversations,
   mentionIssue,
   modelDisplayParts,
   modelMentionPath,
@@ -309,5 +310,27 @@ describe('splitModelMentions', () => {
       targets: [{ provider: 'codex-alt', model: 'o3' }],
       prompt: 'check auth',
     })
+  })
+})
+
+describe('mentionableConversations', () => {
+  const agents = Object.fromEntries(
+    [
+      { id: 'here', title: 'Here', updatedAt: '9' },
+      { id: 'a', title: 'Fix login', updatedAt: '1' },
+      { id: 'b', title: 'Login page', updatedAt: '3' },
+      { id: 'c', title: 'Docs', updatedAt: '2' },
+      { id: 'd', title: 'Old', updatedAt: '0' },
+      { id: 'gone', title: 'Login, archived', updatedAt: '8', archived: true },
+      { id: 'worker', title: 'Login worker', updatedAt: '7', parentId: 'a' },
+    ].map((a) => [a.id, a as unknown as Agent]),
+  )
+  const ids = (query: string) => mentionableConversations(agents, 'here', query).map((a) => a.id)
+  it('lists the latest three, without the one typed in, archived ones and workers', () => {
+    expect(ids('')).toEqual(['b', 'c', 'a'])
+  })
+  it('finds by name', () => {
+    expect(ids('LOGIN')).toEqual(['b', 'a'])
+    expect(ids('nothing')).toEqual([])
   })
 })

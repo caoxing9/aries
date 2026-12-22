@@ -7,6 +7,7 @@
 
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
+import { conversationContext as contextOf } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { useRegistry } from '@/lib/registry'
 import { client, draftAgent, notify, setDraft, showPage, stopAgent, useApp } from '@/store/app'
@@ -156,37 +157,11 @@ export async function runNative(
 // ---------------------------------------------------------------------------
 // Other conversations, mentioned
 
-/** Another conversation's words, for a message that mentions it: its last messages, and where its record is. */
+/** Another conversation's words, for a message that mentions it, as far as they are at hand here. */
 export function conversationContext(agentId: string): string | null {
-  const a = useApp.getState().agents[agentId]
-  if (!a) return null
-  const items = useApp.getState().timelines[agentId]?.items ?? []
-  const lines = items
-    .filter(
-      (i): i is Extract<Item, { kind: 'user' | 'assistant' }> =>
-        (i.kind === 'user' || i.kind === 'assistant') && !!i.text.trim(),
-    )
-    .slice(-12)
-    .map((i) => {
-      const text = i.text.trim()
-      const cut = Array.from(text).slice(0, 1200).join('')
-      return `[${i.kind}] ${cut}${cut.length < text.length ? '…' : ''}`
-    })
-  let record: string | null = null
-  if (a.sessionId) {
-    if (a.provider === 'claude') {
-      const folder = a.cwd.replace(/[^A-Za-z0-9]/g, '-')
-      record = `~/.claude/projects/${folder}/${a.sessionId}.jsonl (Claude Code's record, one JSON object a line)`
-    } else if (a.provider === 'codex')
-      record = `the file under ~/.codex/sessions whose name ends in ${a.sessionId}.jsonl (Codex's record)`
-    else record = `session ${a.sessionId} of ${a.provider}`
-  }
-  let out = `--- The conversation "${a.title}" (${a.provider} in ${a.cwd}), which this message refers to:\n`
-  out += lines.length ? `${lines.join('\n')}\n` : '(None of its messages are at hand here.)\n'
-  if (record) out += `Its whole record: ${record}\n`
-  out += `Aries conversation id: ${agentId}\n`
-  out += `To send that conversation a message when the user asks you to (it arrives there as a new turn, marked as from this conversation, and its reply at the end of that turn comes back here by itself: don't wait or check): the \`aries_orch\` tool with {"action":"send","workerId":"${agentId}","prompt":"…"}, or \`aries worker send ${agentId} <<'EOF'\` … \`EOF\`. Write the message yourself, in your own words: what you think and what you want it to do, with the context it needs. Don't pass the user's words on as they are.\n`
-  return `${out}---`
+  const { agents, timelines } = useApp.getState()
+  const a = agents[agentId]
+  return a ? contextOf(a, timelines[agentId]?.items ?? []) : null
 }
 
 /** The mention path of another conversation. */

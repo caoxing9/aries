@@ -31,6 +31,7 @@ import { spaced } from '@aries/core/dictation'
 import { type Agent, isRunning } from '@aries/core/model'
 import type { Session } from '@aries/core/session'
 import { uuid } from '@aries/core/session'
+import { CONTEXT_MARK, conversationContext } from '@aries/core/text'
 import { applyLive, type Item, itemOf, settled } from '@aries/core/timeline'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
@@ -66,7 +67,7 @@ interface ChatState {
   attachments: Record<string, Attachment[]>
   /** What is typed and not sent, by the same key: each chip in it an object character (`OBJECT`). */
   drafts: Record<string, string>
-  /** The chips of each draft, in order, one for each object character: `a:<attachment id>`, `m:d:<path>` or `m:f:<path>`. */
+  /** The chips of each draft, in order, one for each object character: `a:<attachment id>`, `m:d:<path>`, `m:f:<path>` or `c:<agent id>`. */
   chips: Record<string, string[]>
   /** Where a change made here (not typed) leaves the caret, by key. */
   carets: Record<string, number>
@@ -137,10 +138,17 @@ const objects = (text: string): number => text.split(OBJECT).length - 1
 export const attachmentChip = (id: string) => `a:${id}`
 /** A chip's key: an `@` path's. */
 export const mentionChip = (path: string, dir: boolean) => `m:${dir ? 'd' : 'f'}:${path}`
+/** A chip's key: another conversation's. */
+export const conversationChip = (agentId: string) => `c:${agentId}`
 /** What a chip's key says. */
 export function chipOf(
   key: string,
-): { kind: 'attachment'; id: string } | { kind: 'mention'; path: string; dir: boolean } | null {
+):
+  | { kind: 'attachment'; id: string }
+  | { kind: 'mention'; path: string; dir: boolean }
+  | { kind: 'conversation'; id: string }
+  | null {
+  if (key.startsWith('c:')) return { kind: 'conversation', id: key.slice(2) }
   if (key.startsWith('a:')) return { kind: 'attachment', id: key.slice(2) }
   if (key.startsWith('m:d:') || key.startsWith('m:f:'))
     return { kind: 'mention', path: key.slice(4), dir: key[2] === 'd' }
@@ -247,8 +255,8 @@ export function insertSaid(key: string, words: string): void {
   insertText(key, spaced(text.slice(Math.max(0, pos - 1), pos), words))
 }
 
-/** `from..to` of the draft (an `@` and what follows it) replaced by a path's chip and a space. */
-export function pickMention(key: string, from: number, to: number, path: string, dir: boolean): void {
+/** `from..to` of the draft (an `@` and what follows it) replaced by a chip and a space. */
+function pickChip(key: string, from: number, to: number, chip: string): void {
   const text = get().drafts[key] ?? ''
   const list = get().chips[key] ?? []
   const index = objects(text.slice(0, from))
@@ -258,13 +266,24 @@ export function pickMention(key: string, from: number, to: number, path: string,
   lastCarets.set(key, caret)
   set((s) => ({
     drafts: { ...s.drafts, [key]: `${text.slice(0, from)}${OBJECT} ${after}` },
-    chips: { ...s.chips, [key]: [...list.slice(0, index), mentionChip(path, dir), ...list.slice(index + gone)] },
+    chips: { ...s.chips, [key]: [...list.slice(0, index), chip, ...list.slice(index + gone)] },
     carets: { ...s.carets, [key]: caret },
   }))
   syncAttachments(key)
 }
 
-/** The message draft `key` makes: each attachment a `[name]` where it stood, each path `@path`. */
+/** What was typed after an `@` replaced by a path's chip. */
+export const pickMention = (key: string, from: number, to: number, path: string, dir: boolean): void =>
+  pickChip(key, from, to, mentionChip(path, dir))
+
+/** What was typed after an `@` replaced by another conversation's chip; its words are asked for, to go with the message. */
+export function pickConversation(key: string, from: number, to: number, agentId: string): void {
+  pickChip(key, from, to, conversationChip(agentId))
+  reads.delete(agentId)
+  readConversation(agentId)
+}
+
+/** The message draft `key` makes: each attachment a `[name]` where it stood, each path `@path`, another conversation `《its name》`. */
 export function messageOf(key: string): string {
   const text = get().drafts[key] ?? ''
   const keys = get().chips[key] ?? []
@@ -282,16 +301,33 @@ export function messageOf(key: string): string {
       if (a) out += `[${bracketName(a.name)}]`
     } else if (chip?.kind === 'mention') {
       out += `@${chip.path}`
+    } else if (chip?.kind === 'conversation') {
+      const title = agentNamed(chip.id)?.title
+      if (title) out += `《${title}》`
     }
   }
   return out
 }
 
-/** A sent message's text back in a draft: each `[name]` of `list` its chip again (those it does not name, at the end). */
-export function chipsFromNames(text: string, list: { id: string; name: string }[]): { text: string; keys: string[] } {
+/**
+ * A sent message's text back in a draft: each `[name]` of `list` its chip again (those it does not name, at the end),
+ * and each `《name》` of `conversations`.
+ */
+export function chipsFromNames(
+  text: string,
+  list: { id: string; name: string }[],
+  conversations: { id: string; name: string }[] = [],
+): { text: string; keys: string[] } {
   const free = [...list]
   const keys: string[] = []
-  const out = text.replaceAll(OBJECT, '').replace(/\[([^[\]\n]{1,160})\]/g, (whole, name: string) => {
+  const names = /\[([^[\]\n]{1,160})\]|《([^《》\n]{1,200})》/g
+  const out = text.replaceAll(OBJECT, '').replace(names, (whole, name?: string, title?: string) => {
+    if (title !== undefined) {
+      const named = conversations.find((c) => c.name === title)
+      if (!named) return whole
+      keys.push(conversationChip(named.id))
+      return OBJECT
+    }
     const at = free.findIndex((a) => bracketName(a.name) === name)
     if (at < 0) return whole
     keys.push(attachmentChip(free[at].id))
@@ -397,6 +433,63 @@ export const imagesJson = (images: ImageInput[]): Json[] =>
   images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
 
 // ---------------------------------------------------------------------------
+// Other conversations, mentioned
+
+const agentNamed = (id: string): Agent | undefined => session?.store.getState().agents[id]
+
+/** The conversations draft `key` mentions, each once (those not on this computer left out). */
+export function conversationsOf(key: string): { id: string; name: string }[] {
+  const ids = new Set((get().chips[key] ?? []).flatMap((k) => (k.startsWith('c:') ? [k.slice(2)] : [])))
+  return [...ids].flatMap((id) => {
+    const a = agentNamed(id)
+    return a ? [{ id, name: a.title }] : []
+  })
+}
+
+/** How long a message waits for the words of the conversations it mentions; then it goes with those at hand. */
+const READ_WAIT = 5_000
+
+/** The mentioned conversations' last pages, asked for since they were picked: most were never opened on this phone. */
+const reads = new Map<string, { done: boolean; promise: Promise<void> }>()
+
+function readConversation(id: string): { done: boolean; promise: Promise<void> } {
+  const known = reads.get(id)
+  if (known) return known
+  const read = { done: false, promise: Promise.resolve() }
+  read.promise = (session?.loadTimeline(id, { quiet: true }) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => {
+      read.done = true
+    })
+  reads.set(id, read)
+  return read
+}
+
+/** The words of the conversations draft `key` mentions, still on their way: to be waited for before it is sent. Null when they are here. */
+export function conversationsComing(key: string): Promise<void> | null {
+  const coming = conversationsOf(key)
+    .map((c) => readConversation(c.id))
+    .filter((r) => !r.done)
+  if (!coming.length) return null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    Promise.all(coming.map((r) => r.promise)).then(() => {}),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, READ_WAIT)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+/** `text` with the words of the conversations draft `key` mentions after it, as the Mac sends them. */
+export function withConversations(key: string, text: string): string {
+  const state = session?.store.getState()
+  const contexts = conversationsOf(key).map((c) =>
+    conversationContext(state!.agents[c.id], state!.timelines[c.id]?.items ?? []),
+  )
+  return [text.trimEnd(), ...contexts].filter(Boolean).join('\n\n')
+}
+
+// ---------------------------------------------------------------------------
 // Sending
 
 /** Sends to a conversation now, carrying what it carries. */
@@ -429,14 +522,16 @@ export const nextSendBehavior = () => get().sendNextAs ?? defaultBehavior()
  */
 export function sendFromComposer(agent: Agent): boolean {
   const key = agent.id
-  const text = messageOf(key)
+  const words = messageOf(key)
   const list = attachmentsOf(key)
-  if (!text.trim() && list.length === 0) return false
+  if (!words.trim() && list.length === 0) return false
   if (uploading(key)) {
     notify('Wait for the files to finish uploading')
     return false
   }
   const { images, attachments } = payloadOf(list)
+  const conversations = conversationsOf(key)
+  const text = conversations.length ? withConversations(key, words) : words
   const behavior = nextSendBehavior()
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
   // Drop sent attachments before resetting the draft so `syncAttachments` never stashes sent base64 payloads into `kept`.
@@ -447,7 +542,10 @@ export function sendFromComposer(agent: Agent): boolean {
   // One waiting on a permission would never end its turn: it is not queued.
   if (running && behavior === 'queue' && agent.pending.length === 0) {
     set((s) => ({
-      queues: { ...s.queues, [key]: enqueue(s.queues[key], { id: uuid(), text: text.trim(), images, attachments }) },
+      queues: {
+        ...s.queues,
+        [key]: enqueue(s.queues[key], { id: uuid(), text: text.trim(), images, attachments, conversations }),
+      },
     }))
     return true
   }
@@ -479,7 +577,7 @@ export function firstMessage(
   }
   const { images, attachments } = payloadOf(list)
   const prompt =
-    textToSend(text, images) ||
+    textToSend(withConversations(key, text), images) ||
     (attachments.length ? 'Read the attached file first, then wait for what I ask next.' : '')
   return { prompt, images: imagesJson(images), attachments }
 }
@@ -488,6 +586,12 @@ export const setSendNextAs = (behavior: SendBehavior | null) => set({ sendNextAs
 
 export const removeFromQueue = (agentId: string, id: string) =>
   set((s) => ({ queues: { ...s.queues, [agentId]: removeQueued(s.queues[agentId], id) } }))
+
+/** A queued message's own words, without those of the conversations it mentions. */
+export function queuedWords(item: Queued): string {
+  const at = item.conversations?.length ? item.text.indexOf(CONTEXT_MARK) : -1
+  return at < 0 ? item.text : item.text.slice(0, at)
+}
 
 /** A queued message back in the composer, to be changed and sent again; its text. */
 export function editQueued(agentId: string, id: string): string | undefined {
@@ -515,7 +619,7 @@ export function editQueued(agentId: string, id: string): string | undefined {
   ]
   patchAttachments(agentId, (list) => [...list, ...back])
   // Its words with its pictures and files as chips again where it named them, before what was typed since.
-  const draft = chipsFromNames(item.text, back)
+  const draft = chipsFromNames(queuedWords(item), back, item.conversations)
   const typed = get().drafts[agentId] ?? ''
   const text = typed ? `${draft.text}\n\n${typed}` : draft.text
   set((s) => ({
@@ -793,6 +897,7 @@ export function bindSession(next: Session | null): void {
   unbindSession = null
   session = next
   kept.clear()
+  reads.clear()
   subWatchCounts.clear()
   subTimelineOrder.clear()
   for (const fn of sessionBindListeners) {

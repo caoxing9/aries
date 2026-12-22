@@ -41,9 +41,11 @@ import {
   useCanSend,
 } from '@/features/chat/Composer'
 import { MicButton } from '@/features/chat/DictationBar'
+import { Suggestions } from '@/features/chat/Suggestions'
 import {
   attachmentsOf,
   clearAttachments,
+  conversationsComing,
   firstMessage,
   messageOf,
   NEW_DRAFT,
@@ -99,6 +101,7 @@ export function Draft({
   const choice = useDraftChoice((s) => s.choice)
   const touched = useDraftChoice((s) => s.touched)
   const [busy, setBusy] = useState(false)
+  const [caret, setCaret] = useState(0)
   // What was sent, shown while the agent starts.
   const [pending, setPending] = useState<string | null>(null)
   const many = useHosts((s) => s.hosts.length > 1)
@@ -177,12 +180,14 @@ export function Draft({
     }
     setBusy(true)
     rememberChoice(selected)
+    // A conversation mentioned a moment ago: its words are on their way, and go with the message.
+    await conversationsComing(NEW_DRAFT)
     const first = firstMessage(NEW_DRAFT, contextKey, direct?.prompt)
     if (!first) {
       setBusy(false)
       return
     }
-    setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
+    setPending(messageOf(NEW_DRAFT).trim() || first.prompt)
     sent()
     void KeyboardController.dismiss()
     const input = { ...selected, ...first }
@@ -270,40 +275,51 @@ export function Draft({
             </ScrollView>
             <Chips chatKey={contextKey} className="mx-4" />
           </View>
-          <RecentPhoto chatKey={NEW_DRAFT}>
-            <ComposerBar
+          <View>
+            <Suggestions
               chatKey={NEW_DRAFT}
-              attach={<AttachButton chatKey={NEW_DRAFT} />}
-              field={
-                <ChipInput
-                  chatKey={NEW_DRAFT}
-                  placeholder={t('What should the agent do?')}
-                  minHeight={FIELD}
-                  maxHeight={192}
-                  insetX={8}
-                  insetY={(FIELD - 22) / 2}
-                  autoFocus
-                  workspaceId={workspace?.id}
-                  cwd={workspace?.directory}
-                />
-              }
-              trailing={
-                <>
-                  <ModelChip
-                    family={providerFamily(choice.provider, providers)}
-                    provider={choice.provider}
-                    label={modelChip(providers, choice)}
-                    onPress={() => {
-                      void KeyboardController.dismiss()
-                      router.push('/new-options')
-                    }}
-                  />
-                  <MicButton chatKey={NEW_DRAFT} />
-                  <SendButton onPress={send} enabled={canSend} busy={busy} />
-                </>
-              }
+              caret={caret}
+              onCaret={setCaret}
+              provider={choice.provider}
+              family={providerFamily(choice.provider, providers)}
+              cwd={workspace?.directory ?? project?.rootPath}
             />
-          </RecentPhoto>
+            <RecentPhoto chatKey={NEW_DRAFT}>
+              <ComposerBar
+                chatKey={NEW_DRAFT}
+                attach={<AttachButton chatKey={NEW_DRAFT} />}
+                field={
+                  <ChipInput
+                    chatKey={NEW_DRAFT}
+                    placeholder={t('What should the agent do?')}
+                    minHeight={FIELD}
+                    maxHeight={192}
+                    insetX={8}
+                    insetY={(FIELD - 22) / 2}
+                    autoFocus
+                    onCaret={setCaret}
+                    workspaceId={workspace?.id}
+                    cwd={workspace?.directory}
+                  />
+                }
+                trailing={
+                  <>
+                    <ModelChip
+                      family={providerFamily(choice.provider, providers)}
+                      provider={choice.provider}
+                      label={modelChip(providers, choice)}
+                      onPress={() => {
+                        void KeyboardController.dismiss()
+                        router.push('/new-options')
+                      }}
+                    />
+                    <MicButton chatKey={NEW_DRAFT} />
+                    <SendButton onPress={send} enabled={canSend} busy={busy} />
+                  </>
+                }
+              />
+            </RecentPhoto>
+          </View>
         </View>
       </KeyboardStickyView>
     </View>

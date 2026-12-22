@@ -154,6 +154,8 @@ export interface Queued {
   images: ImageInput[]
   /** Files already on the host (`file.upload.response`'s `file`). */
   attachments: Json[]
+  /** The other conversations its words name (`《name》`), whose own words follow them in `text`. */
+  conversations?: { id: string; name: string }[]
 }
 
 /**
