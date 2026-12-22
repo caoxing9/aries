@@ -647,6 +647,7 @@ fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
         ("aries_memory", super::memory_mcp_spec(start)),
         ("aries_todo", super::todo_mcp_spec(start)),
         (crate::computer::SERVER, super::computer_mcp_spec(start)),
+        (crate::computer::SKYDIVE, super::skydive_mcp_spec(start)),
     ];
     if servers.iter().any(|(_, spec)| spec.is_some()) {
         let app_server = args.pop().unwrap_or_else(|| "app-server".to_owned());
@@ -2367,6 +2368,7 @@ mod tests {
                 memory: false,
                 todo: false,
                 computer: None,
+                skydive: None,
             },
         };
         assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);
@@ -2392,5 +2394,12 @@ mod tests {
         );
         assert!(args.contains(&expected));
         assert!(args.iter().any(|a| a == r#"mcp_servers.cua-driver.env_vars=["CUA_DRIVER_RS_TELEMETRY_ENABLED","CUA_TELEMETRY_ENABLED"]"#));
+        assert!(!args.iter().any(|a| a.contains("openskydive")));
+
+        // Web pages through OpenSkydive: its server too.
+        start.orchestration.skydive = Some(std::path::PathBuf::from("/opt/aries/openskydive"));
+        let args = server_args_for(&start).unwrap();
+        assert!(args.iter().any(|a| a == r#"mcp_servers.openskydive.command="/opt/aries/openskydive""#));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.openskydive.args=["mcp"]"#));
     }
 }

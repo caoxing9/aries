@@ -1188,6 +1188,11 @@ fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: boo
     {
         out.push(computer);
     }
+    if let Some(skydive) = super::acp_skydive_mcp_server(start)
+        && !out.iter().any(|s| s["name"] == crate::computer::SKYDIVE)
+    {
+        out.push(skydive);
+    }
     out
 }
 
@@ -7596,6 +7601,7 @@ mod tests {
                 memory: false,
                 todo: false,
                 computer: None,
+                skydive: None,
             },
         };
         let without_orch = session_mcp_servers_for(&start, false, false);
@@ -7613,7 +7619,18 @@ mod tests {
             computer["env"][0],
             json!({"name": "CUA_DRIVER_RS_TELEMETRY_ENABLED", "value": "false"})
         );
+        assert!(!with_computer.iter().any(|s| s["name"] == "openskydive"));
+        start.orchestration.skydive = Some(PathBuf::from("/opt/aries/openskydive"));
+        assert!(
+            session_mcp_servers_for(&start, false, false).contains(&json!({
+                "name": "openskydive",
+                "command": "/opt/aries/openskydive",
+                "args": ["mcp"],
+                "env": [],
+            }))
+        );
         start.orchestration.computer = None;
+        start.orchestration.skydive = None;
 
         start.orchestration.can_orchestrate = true;
         let with_orch = session_mcp_servers_for(&start, false, false);

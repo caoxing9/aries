@@ -88,6 +88,9 @@ pub struct OrchestrationContext {
     /// see [`crate::computer`]); `None` while computer use is off or the
     /// driver is not here yet.
     pub computer: Option<PathBuf>,
+    /// The OpenSkydive program that runs the `openskydive` MCP server;
+    /// `None` unless web pages go through it.
+    pub skydive: Option<PathBuf>,
 }
 
 /// Deterministic outcome of evaluating a tool or plan permission request.
@@ -2766,6 +2769,7 @@ mod tests {
             memory: false,
             todo: false,
             computer: None,
+            skydive: None,
         };
 
         assert_eq!(
@@ -2826,6 +2830,7 @@ mod tests {
             memory: false,
             todo: false,
             computer: None,
+            skydive: None,
         };
         assert!(matches!(
             evaluate_asked(
@@ -2843,6 +2848,7 @@ mod tests {
             memory: false,
             todo: false,
             computer: None,
+            skydive: None,
         };
         assert_eq!(
             evaluate_asked(

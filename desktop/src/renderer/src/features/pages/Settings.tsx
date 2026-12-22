@@ -336,6 +336,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     keywords: 'computer use apps desktop click type screen accessibility cua 操作电脑 电脑 应用 屏幕 辅助功能',
   },
   {
+    id: 'computer-browser',
+    tab: 'computer',
+    label: 'Web pages through OpenSkydive',
+    keywords: 'browser chrome allow debugging openskydive web page 浏览器 网页 允许 调试',
+  },
+  {
     id: 'mcp-servers',
     tab: 'mcp',
     label: 'MCP servers',

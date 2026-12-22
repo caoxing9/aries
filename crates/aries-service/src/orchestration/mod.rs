@@ -320,6 +320,7 @@ fn auto_answer_permission_in(
             todo: crate::todo::enabled(&config),
             // Asking about a tool: no server is started from here.
             computer: None,
+            skydive: None,
         },
     };
     let is_acp = matches!(family, "antigravity" | "grok" | "gemini");
