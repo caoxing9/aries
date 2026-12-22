@@ -34,6 +34,27 @@ pub(crate) fn mcp_tool_schema() -> Value {
     })
 }
 
+/// `aries mcp-orch` flag: only messages to the conversations the user
+/// mentions, for a session without cross-provider collaboration.
+pub const MESSAGES_ONLY: &str = "--messages-only";
+
+/// The same tool with nothing but `send`, for `MESSAGES_ONLY`.
+pub(crate) fn mcp_messages_schema() -> Value {
+    json!({
+        "name": "aries_orch",
+        "description": "Send a message to another conversation the user mentioned",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["send"]},
+                "workerId": {"type": "string", "description": "That conversation's Aries id"},
+                "prompt": {"type": "string", "description": "The message"}
+            },
+            "required": ["action", "workerId", "prompt"]
+        }
+    })
+}
+
 /// Maps one `aries_orch` `tools/call` argument object onto the Aries service
 /// request it stands for (pure, so the forwarding is testable).
 pub(crate) fn mcp_call_request(token: &str, args: &Value) -> Result<Value, String> {
@@ -231,13 +252,20 @@ fn mcp_delegate_context(args: &Value) -> Value {
 /// Ultra-compact stdio MCP server (`aries mcp-orch`) exposing ONE single tool
 /// (`aries_orch`, JSON schema < 1KB) for strict no-network sandboxes and
 /// ACP hosts that silently drop large MCP tool schemas (e.g. Antigravity >1KB).
-pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_mcp_stdio(
+    home: &Path,
+    messages_only: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{BufRead, Write};
     let token = std::env::var("ARIES_AGENT_TOKEN").unwrap_or_default();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
 
-    let schema = mcp_tool_schema();
+    let schema = if messages_only {
+        mcp_messages_schema()
+    } else {
+        mcp_tool_schema()
+    };
 
     for line in stdin.lock().lines() {
         let line = line?;
@@ -275,7 +303,12 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                 "result": {"tools": [schema]}
             }),
             "tools/call" => {
-                let rpc = mcp_call_request(&token, &msg["params"]["arguments"]);
+                let args = &msg["params"]["arguments"];
+                let rpc = if messages_only && args["action"] != "send" {
+                    Err("Cross-provider collaboration is off in settings: only `send` to a conversation the user mentioned works".into())
+                } else {
+                    mcp_call_request(&token, args)
+                };
                 match rpc {
                     Ok(req) => match crate::request_service(home, req).await {
                         Ok(answer) => json!({

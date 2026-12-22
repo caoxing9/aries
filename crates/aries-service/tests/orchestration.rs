@@ -7623,6 +7623,15 @@ async fn manual_only_accounts_refuse_agent_tokens_but_serve_user_requests() {
 
 #[tokio::test]
 async fn a_conversation_writes_to_one_the_user_pointed_it_at_and_gets_its_reply_back() {
+    writes_to_a_mentioned_conversation(true).await;
+}
+
+#[tokio::test]
+async fn a_conversation_writes_to_a_mentioned_one_with_collaboration_off() {
+    writes_to_a_mentioned_conversation(false).await;
+}
+
+async fn writes_to_a_mentioned_conversation(collaboration: bool) {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();
     init_git_repo(repo.path());
@@ -7632,6 +7641,15 @@ async fn a_conversation_writes_to_one_the_user_pointed_it_at_and_gets_its_reply_
     install_mock_codex(home, &home.join("codex.log"));
     service.start();
     let mut sock = service.connect().await;
+    if !collaboration {
+        let path = home.join("config.json");
+        let mut config: Value = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_else(|| json!({}));
+        config["orchestration"] = json!({"enabled": false});
+        fs::write(&path, config.to_string()).unwrap();
+    }
     let create = |provider: &str, model: &str, prompt: String| {
         json!({
             "type": "workspace.create.request",

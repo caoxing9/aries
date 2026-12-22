@@ -2364,6 +2364,7 @@ mod tests {
             access_policy: super::super::AccessPolicy::Standard,
             orchestration: super::super::OrchestrationContext {
                 can_orchestrate: false,
+                can_message: false,
                 aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
                 memory: false,
                 todo: false,

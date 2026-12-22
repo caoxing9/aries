@@ -1520,6 +1520,11 @@ fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
     assert!(system_prompt_hint(dir.path(), &off_cfg, &state, "root").is_none());
     crate::config::update(dir.path(), &json!({"orchestration": {"enabled": false}})).unwrap();
     assert!(!can_orchestrate_in(Some(dir.path()), &state, "root"));
+    assert!(can_message_in(Some(dir.path()), &state, "root"));
+    let plugin = ensure_claude_messages_plugin(dir.path()).unwrap();
+    assert!(!plugin.join("skills").exists());
+    let mcp = fs::read_to_string(plugin.join(".mcp.json")).unwrap();
+    assert!(mcp.contains(MESSAGES_ONLY), "{mcp}");
 }
 
 #[test]

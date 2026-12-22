@@ -576,6 +576,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
         },
         OrchestrationContext {
             can_orchestrate: true,
+            can_message: false,
             aries_home: Some(aries_home.clone()),
             memory: false,
             todo: false,
@@ -591,6 +592,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
         AccessPolicy::ReadOnly,
         OrchestrationContext {
             can_orchestrate: false,
+            can_message: false,
             aries_home: Some(aries_home.clone()),
             memory: false,
             todo: false,
@@ -687,6 +689,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
         },
         OrchestrationContext {
             can_orchestrate: true,
+            can_message: false,
             aries_home: Some(tmp_aries_root.clone()),
             memory: false,
             todo: false,

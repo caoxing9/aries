@@ -2218,7 +2218,11 @@ async fn run() -> Result<(), Error> {
         return cli_board(&home, &args[1..]).await;
     }
     if args.first().is_some_and(|action| action == "mcp-orch") {
-        return orchestration::run_mcp_stdio(&home).await;
+        return orchestration::run_mcp_stdio(
+            &home,
+            args.iter().any(|arg| arg == orchestration::MESSAGES_ONLY),
+        )
+        .await;
     }
     if args.first().is_some_and(|action| action == "mcp-memory") {
         return memory::run_mcp_stdio(&home).await;
