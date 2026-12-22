@@ -131,7 +131,13 @@ export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: st
 function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
   const last = shown[shown.length - 1]
   if (last?.kind !== 'user' || !last.messageId) return record
-  const known = record.some((i) => i.kind === 'user' && (i.messageId === last.messageId || i.text === last.text))
+  const known = record.some(
+    (i) =>
+      i.kind === 'user' &&
+      (i.messageId !== undefined || last.messageId !== undefined
+        ? i.messageId === last.messageId
+        : i.text === last.text),
+  )
   return known ? record : [...record, last]
 }
 

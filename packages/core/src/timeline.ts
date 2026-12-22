@@ -543,6 +543,11 @@ export function mergeTimelineTail(
   events: readonly TimelineTailEvent[],
   keepUnconfirmed: (shown: Item[], record: Item[]) => Item[],
 ): TimelineTailState {
+  const sameUser = (a: Extract<Item, { kind: 'user' }>, b: Extract<Item, { kind: 'user' }>): boolean => {
+    if (a.messageId !== undefined || b.messageId !== undefined)
+      return a.messageId !== undefined && a.messageId === b.messageId
+    return a.text === b.text
+  }
   const newer = !!(
     current.endCursor &&
     page.endCursor &&
@@ -550,54 +555,50 @@ export function mergeTimelineTail(
     current.endCursor.seq > page.endCursor.seq
   )
   const lastUser = [...page.items].reverse().find((item) => item.kind === 'user')
-  const anchored = !!(
-    lastUser &&
-    current.items.some(
-      (item) =>
-        item.kind === 'user' &&
-        ((lastUser.messageId !== undefined && item.messageId === lastUser.messageId) || item.text === lastUser.text),
-    )
-  )
+  const anchored = !!(lastUser && current.items.some((item) => item.kind === 'user' && sameUser(item, lastUser)))
   if (newer && anchored) return current
 
   const sameEpoch = !!(current.endCursor && page.endCursor && current.endCursor.epoch === page.endCursor.epoch)
   const firstPageUser = page.items.find((item) => item.kind === 'user')
   const pageStartInCurrent = firstPageUser
-    ? current.items.findIndex(
-        (item) =>
-          item.kind === 'user' &&
-          ((firstPageUser.messageId !== undefined && item.messageId === firstPageUser.messageId) ||
-            item.text === firstPageUser.text),
-      )
+    ? current.items.findIndex((item) => item.kind === 'user' && sameUser(item, firstPageUser))
     : -1
-  const preserveOlder =
-    sameEpoch &&
-    current.hasOlder === true &&
-    current.items.length > page.items.length &&
-    (pageStartInCurrent > 0 || !firstPageUser)
+  const moreLoaded = sameEpoch && current.items.length > page.items.length
+  const retainWhole =
+    moreLoaded &&
+    (!firstPageUser || pageStartInCurrent < 0 || current.hasOlder === false) &&
+    (!current.endCursor || !page.endCursor || current.endCursor.seq >= page.endCursor.seq)
+  const stitchTail = moreLoaded && !retainWhole && firstPageUser && pageStartInCurrent > 0
 
   const epoch = page.endCursor?.epoch ?? current.endCursor?.epoch
   const replay = events
     .filter((event) => (!epoch || event.epoch === epoch) && (!page.endCursor || event.seq > page.endCursor.seq))
     .slice()
     .sort((a, b) => a.seq - b.seq)
-  const base = preserveOlder
-    ? pageStartInCurrent > 0
-      ? [...current.items.slice(0, pageStartInCurrent), ...page.items]
-      : current.items
-    : page.items
-  const items = keepUnconfirmed(current.items, base)
+  const base = retainWhole
+    ? current.items
+    : stitchTail
+      ? [...current.items.slice(0, pageStartInCurrent), ...page.items.slice(page.items.indexOf(firstPageUser))]
+      : page.items
+  const items = retainWhole ? base : keepUnconfirmed(current.items, base)
+  if (retainWhole)
+    return {
+      items,
+      hasOlder: current.hasOlder,
+      startCursor: current.startCursor,
+      endCursor: current.endCursor ?? page.endCursor,
+    }
   if (replay.length === 0)
     return {
       items,
-      hasOlder: preserveOlder ? current.hasOlder || page.hasOlder : page.hasOlder,
-      startCursor: preserveOlder ? current.startCursor : page.startCursor,
+      hasOlder: stitchTail ? current.hasOlder : page.hasOlder,
+      startCursor: stitchTail ? current.startCursor : page.startCursor,
       endCursor: page.endCursor,
     }
   return {
     items: replay.reduce((rows, event) => applyLive(rows, event.item), items),
-    hasOlder: preserveOlder ? current.hasOlder || page.hasOlder : page.hasOlder,
-    startCursor: preserveOlder ? current.startCursor : page.startCursor,
+    hasOlder: stitchTail ? current.hasOlder : page.hasOlder,
+    startCursor: stitchTail ? current.startCursor : page.startCursor,
     endCursor: { epoch: replay[replay.length - 1].epoch, seq: replay[replay.length - 1].seq },
   }
 }
@@ -698,10 +699,13 @@ export function pageOf(payload: Json): TimelinePage {
   const epoch = str(payload, 'epoch')
   const first = entries[0]
   const last = entries[entries.length - 1]
+  const startCursor =
+    payload.startCursor && typeof payload.startCursor === 'object' ? (payload.startCursor as Json) : null
+  const endCursor = payload.endCursor && typeof payload.endCursor === 'object' ? (payload.endCursor as Json) : null
   const seqOf = (e: Json | undefined, key: 'seqStart' | 'seqEnd') =>
     typeof e?.[key] === 'number' ? (e[key] as number) : typeof e?.seq === 'number' ? (e.seq as number) : undefined
-  const start = seqOf(first, 'seqStart')
-  const end = seqOf(last, 'seqEnd')
+  const start = typeof startCursor?.seq === 'number' ? startCursor.seq : seqOf(first, 'seqStart')
+  const end = typeof endCursor?.seq === 'number' ? endCursor.seq : seqOf(last, 'seqEnd')
   return {
     items: settled(entries.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)),
     startCursor: epoch && start !== undefined ? { epoch, seq: start } : undefined,
