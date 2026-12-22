@@ -2486,9 +2486,15 @@ fn session(
         Vec::new()
     };
     let can_orch = crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
+    let can_message = crate::orchestration::can_message_in(Some(&host.home), &host.state, agent_id);
     if family == "claude"
-        && can_orch
-        && let Some(dir) = crate::orchestration::ensure_claude_plugin(&host.home)
+        && let Some(dir) = if can_orch {
+            crate::orchestration::ensure_claude_plugin(&host.home)
+        } else if can_message {
+            crate::orchestration::ensure_claude_messages_plugin(&host.home)
+        } else {
+            None
+        }
     {
         plugins.push(dir.display().to_string());
     }
@@ -2567,6 +2573,7 @@ fn session(
         .flatten();
     let orchestration = provider::OrchestrationContext {
         can_orchestrate: can_orch,
+        can_message,
         aries_home: Some(host.home.clone()),
         memory: memory_on,
         todo: todo_on,

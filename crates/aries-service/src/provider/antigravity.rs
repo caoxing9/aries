@@ -7592,6 +7592,7 @@ mod tests {
             access_policy: super::super::AccessPolicy::Standard,
             orchestration: super::super::OrchestrationContext {
                 can_orchestrate: false,
+                can_message: false,
                 aries_home: Some(PathBuf::from("/tmp/aries-svc")),
                 memory: false,
                 todo: false,
@@ -7614,6 +7615,14 @@ mod tests {
             json!({"name": "CUA_DRIVER_RS_TELEMETRY_ENABLED", "value": "false"})
         );
         start.orchestration.computer = None;
+
+        start.orchestration.can_message = true;
+        let messages = session_mcp_servers_for(&start, false, false);
+        let messages = messages.iter().find(|s| s["name"] == "aries_orch").unwrap();
+        assert_eq!(
+            messages["args"],
+            json!(["mcp-orch", "--home", "/tmp/aries-svc", "--messages-only"])
+        );
 
         start.orchestration.can_orchestrate = true;
         let with_orch = session_mcp_servers_for(&start, false, false);

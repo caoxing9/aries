@@ -288,7 +288,17 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
     let peer = {
         let mut host = shared.borrow_mut();
         match authorize(&host.state, worker, request) {
-            Ok(_) => None,
+            Ok(None) => None,
+            Ok(Some(caller)) => {
+                // Its own worker: that is collaboration, unless the user
+                // pointed it there.
+                let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
+                if !orchestration_enabled(&config) && !referred_by_user(&mut host, &caller, worker)
+                {
+                    return Err("Cross-provider orchestration is disabled in settings".into());
+                }
+                None
+            }
             Err(error) => {
                 let caller = request["token"]
                     .as_str()

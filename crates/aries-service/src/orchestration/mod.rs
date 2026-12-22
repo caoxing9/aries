@@ -98,6 +98,13 @@ const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
 }
 "#;
 
+const CLAUDE_MESSAGES_MANIFEST: &str = r#"{
+  "name": "aries-messages",
+  "description": "Messages to the other Aries conversations the user mentions.",
+  "version": "1.0.0"
+}
+"#;
+
 fn now() -> Value {
     json!(chrono::Utc::now().to_rfc3339())
 }
@@ -154,7 +161,7 @@ pub(crate) use lifecycle::{
     on_parent_cancel, on_permission_settled, reconcile_inboxes, teardown_automation_children,
     workers_under,
 };
-pub use mcp::run_mcp_stdio;
+pub use mcp::{MESSAGES_ONLY, run_mcp_stdio};
 pub(crate) use router::{list_targets, resolve_route, resolve_target};
 
 #[allow(unused_imports)]
@@ -315,6 +322,7 @@ fn auto_answer_permission_in(
         access_policy: access_policy_for(home, &config, state, agent),
         orchestration: provider::OrchestrationContext {
             can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
+            can_message: can_message_in(Some(home), state, agent_id),
             aries_home: Some(home.to_path_buf()),
             memory: crate::memory::enabled(&config),
             todo: crate::todo::enabled(&config),
@@ -348,7 +356,6 @@ pub(crate) fn ensure_claude_plugin(home: &Path) -> Option<std::path::PathBuf> {
     let manifest_file = manifest_dir.join("plugin.json");
     let skill_dir = root.join("skills").join("aries-orchestration");
     let skill_file = skill_dir.join("SKILL.md");
-    let mcp_file = root.join(".mcp.json");
     if fs::read_to_string(&manifest_file).ok().as_deref() != Some(CLAUDE_PLUGIN_MANIFEST) {
         fs::create_dir_all(&manifest_dir).ok()?;
         fs::write(&manifest_file, CLAUDE_PLUGIN_MANIFEST).ok()?;
@@ -357,38 +364,47 @@ pub(crate) fn ensure_claude_plugin(home: &Path) -> Option<std::path::PathBuf> {
         fs::create_dir_all(&skill_dir).ok()?;
         fs::write(&skill_file, SKILL_CONTENT).ok()?;
     }
-    let aries_bin = {
-        let candidate = home.join("bin").join("aries");
-        #[cfg(unix)]
-        {
-            candidate
-        }
-        #[cfg(not(unix))]
-        {
-            if candidate.is_file() {
-                candidate
-            } else {
-                std::env::current_exe().unwrap_or(candidate)
-            }
-        }
-    };
-    let mcp_content = format!(
+    write_plugin_mcp(home, &root, &[])?;
+    Some(root)
+}
+
+/// The bundle a Claude session gets instead while cross-provider collaboration
+/// is off: the tool for messages to mentioned conversations, and no skill.
+pub(crate) fn ensure_claude_messages_plugin(home: &Path) -> Option<std::path::PathBuf> {
+    let root = home.join("messages-plugin");
+    let manifest_dir = root.join(".claude-plugin");
+    let manifest_file = manifest_dir.join("plugin.json");
+    if fs::read_to_string(&manifest_file).ok().as_deref() != Some(CLAUDE_MESSAGES_MANIFEST) {
+        fs::create_dir_all(&manifest_dir).ok()?;
+        fs::write(&manifest_file, CLAUDE_MESSAGES_MANIFEST).ok()?;
+    }
+    write_plugin_mcp(home, &root, &[MESSAGES_ONLY])?;
+    Some(root)
+}
+
+/// Writes a plugin's `.mcp.json` with the `aries_orch` server, run with `flags`.
+fn write_plugin_mcp(home: &Path, root: &Path, flags: &[&str]) -> Option<()> {
+    let home_str = home.display().to_string();
+    let mut args = vec!["mcp-orch", "--home", home_str.as_str()];
+    args.extend(flags);
+    let content = format!(
         "{}\n",
         serde_json::to_string_pretty(&json!({
             "mcpServers": {
                 "aries_orch": {
-                    "command": aries_bin.display().to_string(),
-                    "args": ["mcp-orch", "--home", home.display().to_string()],
+                    "command": provider::aries_bin(home).display().to_string(),
+                    "args": args,
                 }
             }
         }))
         .ok()?
     );
-    if fs::read_to_string(&mcp_file).ok().as_deref() != Some(mcp_content.as_str()) {
-        fs::create_dir_all(&root).ok()?;
-        fs::write(&mcp_file, &mcp_content).ok()?;
+    let file = root.join(".mcp.json");
+    if fs::read_to_string(&file).ok().as_deref() != Some(content.as_str()) {
+        fs::create_dir_all(root).ok()?;
+        fs::write(&file, &content).ok()?;
     }
-    Some(root)
+    Some(())
 }
 
 /// Whether cross-provider orchestration is enabled globally in `config.json`.
@@ -409,6 +425,12 @@ pub(crate) fn can_orchestrate_in(home: Option<&Path>, state: &State, agent_id: &
     {
         return false;
     }
+    can_message_in(home, state, agent_id)
+}
+
+/// Whether `agent_id` may write to the conversations the user mentions to it:
+/// as `can_orchestrate_in`, whether or not cross-provider collaboration is on.
+pub(crate) fn can_message_in(home: Option<&Path>, state: &State, agent_id: &str) -> bool {
     let max_depth = match crate::schedule::orchestration_policy_in(home, state, agent_id) {
         Some(policy) => {
             if !policy.allow_orchestration || policy.max_workers == 0 {
@@ -553,7 +575,9 @@ pub(crate) fn environment(host: &mut Host, agent_id: &str) -> Vec<(String, Strin
         };
         crate::schedule::environment(host, agent)
     };
-    if orch_disabled {
+    // The token also carries messages to mentioned conversations, which work
+    // with cross-provider collaboration off.
+    if orch_disabled && !can_message_in(Some(&host.home), &host.state, agent_id) {
         return env;
     }
     let token = {
@@ -581,7 +605,9 @@ pub(crate) fn environment(host: &mut Host, agent_id: &str) -> Vec<(String, Strin
         "ARIES_SERVICE_HOME",
         host.home.display().to_string(),
     );
-    if let Ok(cfg) = crate::config::read(&host.home) {
+    if !orch_disabled
+        && let Ok(cfg) = crate::config::read(&host.home)
+    {
         let ready = ready_provider_ids(&cfg);
         if !ready.is_empty() {
             set_var(&mut env, "ARIES_READY_PROVIDERS", ready.join(","));

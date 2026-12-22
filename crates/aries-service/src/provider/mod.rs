@@ -425,10 +425,11 @@ pub(crate) struct OrchMcpSpec {
 }
 
 /// Resolves the host-managed `aries mcp-orch` stdio MCP server config for an
-/// eligible session (`can_orchestrate == true`). Returns `None` for read-only
+/// eligible session: the whole tool with `can_orchestrate`, only messages to
+/// mentioned conversations with `can_message` alone. Returns `None` for read-only
 /// workers, side chats, or agents at `MAX_DEPTH`.
 pub(crate) fn orch_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
-    if !start.orchestration.can_orchestrate {
+    if !start.orchestration.can_orchestrate && !start.orchestration.can_message {
         return None;
     }
     let home = start.orchestration.aries_home.as_deref()?;
@@ -442,9 +443,13 @@ pub(crate) fn orch_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
             env.push((key.to_owned(), home_str.clone()));
         }
     }
+    let mut args = vec!["mcp-orch".to_owned(), "--home".to_owned(), home_str];
+    if !start.orchestration.can_orchestrate {
+        args.push(crate::orchestration::MESSAGES_ONLY.to_owned());
+    }
     Some(OrchMcpSpec {
         command: bin.display().to_string(),
-        args: vec!["mcp-orch".to_owned(), "--home".to_owned(), home_str],
+        args,
         env,
     })
 }

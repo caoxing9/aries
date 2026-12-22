@@ -74,6 +74,9 @@ pub struct OrchestrationContext {
     /// True when this agent is eligible to spawn/manage workers (not read-only
     /// and below `MAX_DEPTH`).
     pub can_orchestrate: bool,
+    /// True when it may write to the conversations the user mentions, which
+    /// holds with cross-provider collaboration off too.
+    pub can_message: bool,
     /// Service home directory (`~/.aries/service`), used to recognize Aries's
     /// own orchestration skill file (`<home>/skills/aries-orchestration/SKILL.md`).
     pub aries_home: Option<PathBuf>,
@@ -318,6 +321,15 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
         {
             return Decision::Allow;
         }
+    }
+
+    // Messages to mentioned conversations only: the service checks the user
+    // pointed it there.
+    if start.orchestration.can_message
+        && (is_aries_orch_mcp_tool(req.name)
+            || (is_shell_tool(req) && req.command.as_deref().is_some_and(is_safe_aries_send_cli)))
+    {
+        return Decision::Allow;
     }
 
     // Aries's shared memory: the service checks what each conversation may
@@ -1331,6 +1343,17 @@ fn is_benign_devnull_redirect(op: &str, target: &str) -> bool {
 /// - safe stdin piping (`cat <<'EOF' | aries delegate ...` or `printf ... | aries delegate ...`)
 /// while strictly rejecting shell injection, arbitrary chained commands, and file redirects.
 pub fn is_safe_aries_orch_cli(cmd: &str) -> bool {
+    is_safe_aries_cli(cmd, is_aries_orch_argv)
+}
+
+/// The same, for `aries worker send` alone.
+fn is_safe_aries_send_cli(cmd: &str) -> bool {
+    is_safe_aries_cli(cmd, |argv| {
+        is_aries_orch_argv(argv) && argv[1..].starts_with(&["worker".to_owned(), "send".to_owned()])
+    })
+}
+
+fn is_safe_aries_cli(cmd: &str, ours: fn(&[String]) -> bool) -> bool {
     let Some(stmts) = parse_shell_statements(cmd) else {
         return false;
     };
@@ -1352,7 +1375,7 @@ pub fn is_safe_aries_orch_cli(cmd: &str) -> bool {
                 if bin == Some("cd") && seg.argv.len() == 2 && seg.redirects.is_empty() {
                     continue;
                 }
-                if is_aries_orch_argv(&seg.argv) {
+                if ours(&seg.argv) {
                     saw_aries = true;
                 } else {
                     return false;
@@ -1379,7 +1402,7 @@ pub fn is_safe_aries_orch_cli(cmd: &str) -> bool {
                     Some("printf" | "echo") => true,
                     _ => false,
                 };
-                if ok_producer && is_aries_orch_argv(&consumer.argv) {
+                if ok_producer && ours(&consumer.argv) {
                     saw_aries = true;
                 } else {
                     return false;
@@ -2762,6 +2785,7 @@ mod tests {
         let mut start = make_start("codex", "auto", AccessPolicy::Standard);
         start.orchestration = OrchestrationContext {
             can_orchestrate: true,
+            can_message: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             todo: false,
@@ -2822,6 +2846,7 @@ mod tests {
         let mut ro_start = make_start("codex", "read-only", AccessPolicy::ReadOnly);
         ro_start.orchestration = OrchestrationContext {
             can_orchestrate: false,
+            can_message: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             todo: false,
@@ -2839,6 +2864,7 @@ mod tests {
         let mut deep_start = make_start("codex", "auto", AccessPolicy::Standard);
         deep_start.orchestration = OrchestrationContext {
             can_orchestrate: false,
+            can_message: false,
             aries_home: Some(dir.path().to_path_buf()),
             memory: false,
             todo: false,
@@ -2852,6 +2878,23 @@ mod tests {
             ),
             Decision::Ask
         );
+        // Collaboration off: messages go through, delegation does not.
+        deep_start.orchestration.can_message = true;
+        for (command, decision) in [
+            ("aries worker send c1 hi", Decision::Allow),
+            ("aries delegate --to codex hi", Decision::Ask),
+            ("aries worker send c1 hi && aries worker apply w1", Decision::Ask),
+        ] {
+            assert_eq!(
+                evaluate_asked(
+                    &deep_start,
+                    &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":command}}),
+                    false
+                ),
+                decision,
+                "{command}"
+            );
+        }
         // Unrelated file read outside workspace still asks on non-ACP Standard
         assert_eq!(
             evaluate_asked(
