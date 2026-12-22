@@ -192,9 +192,10 @@ let updating = false
 /**
  * Puts the newest release in place of the copy when it is another than the
  * one the copy came from. A capsule at work is left alone (asked again
- * later); a quiet one is quit and started again on the new copy.
+ * later); a quiet one is quit and started again on the new copy. `now`:
+ * asked for in Settings (a copy too old for them), so even one at work.
  */
-async function updateSkydive(): Promise<void> {
+async function updateSkydive(now = false): Promise<void> {
   if (updating || downloading || !existsSync(SKYDIVE_ON) || !existsSync(SKYDIVE_BINARY)) return
   updating = true
   try {
@@ -202,7 +203,11 @@ async function updateSkydive(): Promise<void> {
     const have = existsSync(SKYDIVE_RELEASE) ? (await readFile(SKYDIVE_RELEASE, 'utf8')).trim() : ''
     if (latest.tag === have) return
     const running = await skydiveRunning()
-    if (running && !(await skydiveQuiet())) return
+    if (running && !now && !(await skydiveQuiet())) return
+    if (now) {
+      downloading = true
+      skydiveChanged()
+    }
     await downloadSkydive(latest)
     if (running) {
       await quitSkydive()
@@ -212,8 +217,13 @@ async function updateSkydive(): Promise<void> {
     console.log(`OpenSkydive updated to ${latest.tag}`)
   } catch (error) {
     console.warn('Could not update OpenSkydive:', (error as Error).message)
+    if (now) throw error
   } finally {
     updating = false
+    if (now) {
+      downloading = false
+      skydiveChanged()
+    }
   }
 }
 
@@ -228,6 +238,11 @@ if (process.platform === 'darwin') {
 if (process.platform === 'darwin' && !existsSync(SKYDIVE_ON)) void quitSkydive()
 
 ipcMain.handle('computer:skydiveStatus', () => skydiveStatus())
+// Settings found the copy too old for what they show: the newest, now.
+ipcMain.handle('computer:skydiveUpdate', async () => {
+  if (process.platform === 'darwin') await updateSkydive(true)
+  return skydiveStatus()
+})
 ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
   if (process.platform !== 'darwin') return skydiveStatus()
   if (on) {

@@ -244,6 +244,8 @@ export interface AriesBridge {
     skydiveStatus?(): Promise<SkydiveStatus>
     /** Turns it on, downloading its app first when it is not here, or off (its capsule quits); rejects when the download fails. */
     skydiveEnable?(on: boolean): Promise<SkydiveStatus>
+    /** Puts the newest release in place of the copy now, even mid-conversation; rejects when the download fails. */
+    skydiveUpdate?(): Promise<SkydiveStatus>
     /** Called when it is turned on or off, or its download starts or ends; returns an unsubscribe. */
     onSkydiveChanged?(listener: (status: SkydiveStatus) => void): () => void
     /** OpenSkydive's settings (`openskydive config`); null where there is no OpenSkydive. */

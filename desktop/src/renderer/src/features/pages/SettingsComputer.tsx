@@ -241,6 +241,25 @@ function SkydiveSection() {
     if (on) apply(computer?.skydiveConfig?.())
     else setConfig(null)
   }, [computer, on])
+  // A copy from before servers and models could be chosen: the newest one,
+  // once, as soon as these settings show it.
+  const [updated, setUpdated] = useState(false)
+  const update = (): void => {
+    setUpdated(true)
+    setError(undefined)
+    void computer
+      ?.skydiveUpdate?.()
+      .then((s) => {
+        setStatus(s)
+        apply(computer?.skydiveConfig?.())
+      })
+      .catch((e: Error) => setError(e.message))
+  }
+  const old = !!config && !config.providers
+  useEffect(() => {
+    if (old && !updated && computer?.skydiveUpdate) update()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [old])
   if (!status) return null
   const switchCard = (
     <SCard>
@@ -312,6 +331,25 @@ function SkydiveSection() {
             ]}
           />
         </SRow>
+        {old && (
+          <SRow
+            id="skydive-update"
+            title={t('Server and model')}
+            hint={
+              status.downloading
+                ? t('Updating OpenSkydive to choose them…')
+                : t('This OpenSkydive is too old to choose them. Update it.')
+            }
+          >
+            {status.downloading ? (
+              <Spinner />
+            ) : (
+              <Button size="sm" onClick={update}>
+                {t('Update')}
+              </Button>
+            )}
+          </SRow>
+        )}
         {turnBased && (
           <SkydiveServer
             provider={turnBased}

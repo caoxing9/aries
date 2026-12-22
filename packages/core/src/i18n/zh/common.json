@@ -1790,5 +1790,8 @@
   "It needs to see images and call tools.": "模型需要能看图并调用工具。",
   "It needs to call tools. Without image input it gets the outline alone.": "模型需要能调用工具；不支持图片的模型只会拿到界面结构文本。",
   "Pick a model": "选择模型",
-  "Type an id…": "手动填写 ID…"
+  "Type an id…": "手动填写 ID…",
+  "Server and model": "服务器和模型",
+  "Updating OpenSkydive to choose them…": "正在更新 OpenSkydive，更新后即可选择…",
+  "This OpenSkydive is too old to choose them. Update it.": "当前 OpenSkydive 版本太旧，无法选择，请更新。"
 }
