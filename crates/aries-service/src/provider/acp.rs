@@ -1632,6 +1632,15 @@ impl Acp {
                     .await;
             }
             super::policy::Decision::Deny { .. } => {
+                (self.emit)(Event::PolicyDenied {
+                    tool: shown["name"]
+                        .as_str()
+                        .or_else(|| known["title"].as_str())
+                        .unwrap_or("unknown")
+                        .to_owned(),
+                    reason: "policy_denied".to_owned(),
+                    message: "The execution policy denied this tool request".to_owned(),
+                });
                 let pick = ["reject_once", "reject_always"].iter().find_map(|kind| {
                     params["options"]
                         .as_array()?

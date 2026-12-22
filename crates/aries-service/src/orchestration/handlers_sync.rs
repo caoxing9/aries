@@ -436,9 +436,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 }
                 if from_token.is_some()
                     && let Some(worker) = host.state.agents.get_mut(&worker_id)
-                    && let Some(lineage) = worker["lineage"].as_object_mut()
                 {
-                    lineage.insert("canceledByParent".into(), json!(true));
+                    crate::orchestration::execution::mark_canceled_by_parent(worker);
                 }
                 host.cancel_single(&worker_id)
             };

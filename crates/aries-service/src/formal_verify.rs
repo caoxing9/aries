@@ -1154,7 +1154,8 @@ fn bmc7_production_wired_lifecycle_gc_and_isolated_copy_invariants() {
         fs::create_dir_all(&sub_ws_app).unwrap();
 
         let mut init_state = crate::state::State::default();
-        // R3 P1-1: Startup reconciliation MUST clear stale `lineage.cleaning` alongside `settling`
+        // R3 P1-1: startup clears interrupted cleanup while preserving a
+        // settlement marker for the orchestration reconciler to replay.
         init_state.agents.insert(
             "stale-cleaning".into(),
             json!({
@@ -1174,11 +1175,9 @@ fn bmc7_production_wired_lifecycle_gc_and_isolated_copy_invariants() {
                 .is_none(),
             "Host::new startup must clear stale lineage.cleaning left by an interrupted apply/GC"
         );
-        assert!(
-            host.state.agents["stale-cleaning"]["lineage"]
-                .get("settling")
-                .is_none(),
-            "Host::new startup must clear stale lineage.settling"
+        assert_eq!(
+            host.state.agents["stale-cleaning"]["lineage"]["settling"], true,
+            "Host::new must preserve settlement markers for replay after a restart"
         );
 
         // P1-2: Workspace opened at `<managed-worktree>/packages/app` MUST protect `<managed-worktree>`!

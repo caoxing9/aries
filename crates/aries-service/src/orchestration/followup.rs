@@ -113,13 +113,34 @@ fn named(host: &Host, agent: &str) -> (String, String) {
     )
 }
 
+pub(crate) fn enqueue_peer_delivery(host: &mut Host, to: &str, from: &str, text: &str) {
+    let queue = host.state.inbox.entry(to.to_owned()).or_default();
+    queue.push(json!({
+        "kind": "peer",
+        "from": from,
+        "text": truncate_chars(text, 12_000),
+        "at": now(),
+    }));
+    if queue.len() > MAX_INBOX_PER_PARENT {
+        let excess = queue.len() - MAX_INBOX_PER_PARENT;
+        queue.drain(0..excess);
+    }
+}
+
+pub(crate) fn peer_delivery(item: &Value) -> Option<(&str, &str)> {
+    if item["kind"] != "peer" {
+        return None;
+    }
+    Some((item["from"].as_str()?, item["text"].as_str()?))
+}
+
 /// A message from the agent of one conversation to another the user pointed
 /// it at: it arrives as a turn of its own, marked as coming from there, and
 /// what that turn ends with goes back to the sender (`on_peer_finished`).
 fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Result<Value, String> {
     let mut host = shared.borrow_mut();
     // The turn the other one started answers it by itself, when it ends.
-    if host.state.agents[caller]["peerReturn"]["to"] == target {
+    if execution::return_route(&host.state.agents[caller]).is_some_and(|route| route.to == target) {
         return Err("REVERSE_CHAT_FORBIDDEN: this turn was started by that conversation; finish it and your reply goes back to it by itself".into());
     }
     // Its reply is the end of the turn this message starts: not of one under way.
@@ -155,7 +176,7 @@ fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Resu
     )?;
     host.state.agents.get_mut(caller).unwrap()["peerRounds"] = json!(rounds + 1);
     if let Some(agent) = host.state.agents.get_mut(target) {
-        agent["peerReturn"] = json!({"to": caller, "messageId": message_id});
+        execution::set_return_route(agent, caller, &message_id);
     }
     let _ = host.persist();
     Ok(json!({"workerId": target, "receipt": receipt}))
@@ -197,6 +218,29 @@ fn deliver(shared: &Shared, host: &mut Host, to: &str, from: &str, text: &str) {
     }
 }
 
+pub(crate) fn deliver_queued_peer(shared: &Shared, to: &str, item: &Value) -> Result<(), String> {
+    let (from, text) = peer_delivery(item).ok_or("Invalid peer delivery")?;
+    let mut host = shared.borrow_mut();
+    if !host.state.agents.contains_key(from) {
+        return Ok(());
+    }
+    let (title, provider) = named(&host, from);
+    let prompt = format!(
+        "[Aries · the reply of the conversation \"{title}\" ({provider}) to what you sent it. Its agent wrote this, not the user. Carry on with the user's task: send it more only if real work remains, otherwise tell the user where things stand.]\n\n{text}"
+    );
+    host::send_turn(
+        shared,
+        &mut host,
+        to,
+        text,
+        Some(prompt),
+        Some("peer"),
+        &json!(id()),
+        &json!({"from": {"agentId": from, "title": title, "provider": provider}}),
+    )?;
+    Ok(())
+}
+
 /// When a turn ends: a turn another conversation started sends its reply back
 /// there (or waits there while that one works), and a reply that waited here
 /// is handed over.
@@ -210,24 +254,17 @@ pub(crate) fn on_peer_finished(
     let Some(agent) = host.state.agents.get(agent_id) else {
         return;
     };
-    let back = agent["peerReturn"].clone();
-    let waiting = agent["peerInbox"]
-        .as_array()
-        .and_then(|a| a.first())
-        .cloned();
-    if let Some(to) = back["to"].as_str().map(str::to_owned) {
-        host.state
-            .agents
-            .get_mut(agent_id)
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .remove("peerReturn");
+    let back = execution::return_route(agent);
+    if let Some(route) = back {
+        let to = route.to;
+        if let Some(agent) = host.state.agents.get_mut(agent_id) {
+            execution::take_return_route(agent);
+        }
         let _ = host.persist();
         // Only while that message is still the last one: once the user wrote
         // here, the turn is theirs.
         let ours = last_said(&mut host, agent_id)
-            .is_some_and(|(id, human)| !human && back["messageId"] == id.as_str());
+            .is_some_and(|(id, human)| !human && route.message_id == id);
         let alive = host
             .state
             .agents
@@ -253,31 +290,11 @@ pub(crate) fn on_peer_finished(
                 Some("running" | "initializing")
             );
             if busy {
-                let target = host.state.agents.get_mut(&to).unwrap();
-                let mut inbox = target["peerInbox"].as_array().cloned().unwrap_or_default();
-                inbox.push(json!({"from": agent_id, "text": text}));
-                target["peerInbox"] = json!(inbox);
+                enqueue_peer_delivery(&mut host, &to, agent_id, &text);
                 let _ = host.persist();
             } else {
                 deliver(shared, &mut host, &to, agent_id, &text);
             }
-        }
-    }
-    // A reply that waited for this turn to end: only after one that went its
-    // own way, not after the user stopped it.
-    if matches!(outcome, Outcome::Completed)
-        && let Some(next) = waiting
-        && let (Some(from), Some(text)) = (next["from"].as_str(), next["text"].as_str())
-    {
-        if let Some(inbox) =
-            host.state.agents.get_mut(agent_id).unwrap()["peerInbox"].as_array_mut()
-        {
-            inbox.remove(0);
-        }
-        let _ = host.persist();
-        let (from, text) = (from.to_owned(), text.to_owned());
-        if host.state.agents.contains_key(&from) {
-            deliver(shared, &mut host, agent_id, &from, &text);
         }
     }
 }
@@ -462,5 +479,69 @@ mod tests {
         assert!(!referred_by_user(&mut host, "a", "a"));
         host.state.agents.get_mut("b").unwrap()["archivedAt"] = json!("2026-12-18T00:00:00Z");
         assert!(!referred_by_user(&mut host, "a", "b"));
+    }
+
+    #[test]
+    fn peer_replies_use_the_persistent_delivery_inbox() {
+        let home = tempfile::tempdir().unwrap();
+        let mut host = Host::new(home.path().to_owned(), State::default()).unwrap();
+        host.state.agents.insert(
+            "source".into(),
+            json!({"id":"source", "status":"idle", "title":"Source", "provider":"codex"}),
+        );
+        host.state.agents.insert(
+            "target".into(),
+            json!({"id":"target", "status":"running", "title":"Target", "provider":"claude"}),
+        );
+        enqueue_peer_delivery(&mut host, "source", "target", "A queued reply");
+        let item = host.state.inbox["source"].first().unwrap();
+        assert_eq!(item["kind"], "peer");
+        assert_eq!(peer_delivery(item), Some(("target", "A queued reply")));
+        assert!(host.state.agents["source"]["peerInbox"].is_null());
+    }
+
+    #[test]
+    fn legacy_peer_inbox_is_migrated_on_startup() {
+        let home = tempfile::tempdir().unwrap();
+        let mut state = State::default();
+        state.agents.insert(
+            "target".into(),
+            json!({
+                "id": "target",
+                "status": "idle",
+                "title": "Target",
+                "provider": "claude",
+                "peerInbox": [{"from":"source", "text":"old reply"}]
+            }),
+        );
+        let host = Host::new(home.path().to_owned(), state).unwrap();
+        assert_eq!(host.state.inbox["target"][0]["kind"], "peer");
+        assert_eq!(host.state.inbox["target"][0]["from"], "source");
+        assert!(host.state.agents["target"]["peerInbox"].is_null());
+    }
+
+    #[test]
+    fn peer_return_route_is_migrated_into_execution_state() {
+        let home = tempfile::tempdir().unwrap();
+        let mut state = State::default();
+        state.agents.insert(
+            "target".into(),
+            json!({
+                "id": "target",
+                "status": "idle",
+                "title": "Target",
+                "provider": "claude",
+                "peerReturn": {"to":"source", "messageId":"m1"}
+            }),
+        );
+        let host = Host::new(home.path().to_owned(), state).unwrap();
+        assert_eq!(
+            execution::return_route(&host.state.agents["target"]),
+            Some(execution::ReturnRoute {
+                to: "source".into(),
+                message_id: "m1".into(),
+            })
+        );
+        assert!(host.state.agents["target"]["peerReturn"].is_null());
     }
 }

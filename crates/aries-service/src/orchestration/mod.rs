@@ -134,6 +134,8 @@ fn is_safe_id(s: &str) -> bool {
 
 mod board;
 mod context;
+pub(crate) mod delivery;
+pub(crate) mod execution;
 mod followup;
 mod handlers_async;
 pub(crate) mod handlers_sync;
@@ -331,7 +333,7 @@ fn auto_answer_permission_in(
             skydive: None,
         },
     };
-    let is_acp = matches!(family, "antigravity" | "grok" | "gemini");
+    let is_acp = provider::uses_acp_permission_protocol(family);
     provider::policy::evaluate_asked(&start, request, is_acp).to_response()
 }
 

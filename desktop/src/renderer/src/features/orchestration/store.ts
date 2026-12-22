@@ -217,9 +217,11 @@ export function defaultOtherProvider(currentProvider: string): { provider: strin
 }
 
 /** Mirrors service `provider::mode_rank` so UI permission previews match backend defaults 1:1. */
-export function modeRank(family: string, modeId?: string): number {
+export function modeRank(family: string, modeId?: string, provider?: Provider): number {
   if (!modeId) return 1
-  if (family === 'codex') {
+  const declared = provider?.capabilities?.modeRanks?.[modeId]
+  if (declared !== undefined) return declared
+  if (family === 'codex' || family === 'dsh') {
     if (modeId === 'read-only' || modeId === 'plan') return 0
     if (modeId === 'auto') return 2
     if (modeId === 'auto-review') return 3
@@ -240,7 +242,7 @@ export function modeForRank(provider: Provider | undefined, maxRank: number): st
   const fam = providerFamily(provider.id, [provider])
   let best: { rank: number; id: string } | undefined
   for (const m of provider.modes) {
-    const rank = modeRank(fam, m.id)
+    const rank = modeRank(fam, m.id, provider)
     if (rank <= maxRank && (!best || rank > best.rank)) {
       best = { rank, id: m.id }
     }
@@ -256,7 +258,8 @@ export function defaultWorktreeMode(
 ): string | undefined {
   if (!target?.modes.length) return undefined
   const parentFam = providerFamily(parent.provider, providers)
-  const parentRank = modeRank(parentFam, parent.modeId)
+  const parentProvider = providers.find((p) => p.id === parent.provider)
+  const parentRank = modeRank(parentFam, parent.modeId, parentProvider)
   return modeForRank(target, Math.max(parentRank, 2))
 }
 
@@ -269,7 +272,8 @@ export function defaultHandoffMode(
 ): string | undefined {
   if (!target?.modes.length) return undefined
   const sourceFam = providerFamily(source.provider, providers)
-  const sourceRank = modeRank(sourceFam, source.modeId)
+  const sourceProvider = providers.find((p) => p.id === source.provider)
+  const sourceRank = modeRank(sourceFam, source.modeId, sourceProvider)
   if (sourceRank >= 2) return modeForRank(target, sourceRank)
   if (sourceRank === 0 && handoffMode === 'in_place') {
     const ro = target.capabilities?.readOnlyMode

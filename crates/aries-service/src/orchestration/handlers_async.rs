@@ -217,6 +217,7 @@ pub(crate) async fn handle_async(
                 if initial_prompt.is_none() {
                     agent["pendingHandoff"] = json!(handoff_context.clone());
                 }
+                crate::orchestration::execution::ensure(&mut agent);
                 host.state.agents.insert(new_id.clone(), agent);
                 host.append(&new_id, handoff_item)?;
                 host.persist().map_err(|e| e.to_string())?;
@@ -1226,6 +1227,7 @@ pub(crate) async fn handle_async(
                 if let Some(ref instructions) = worker_instructions {
                     child["workerInstructions"] = json!(instructions);
                 }
+                crate::orchestration::execution::ensure(&mut child);
                 host.state.agents.insert(worker_id.clone(), child);
                 spawn_reservation.release_with(&mut host);
                 if let Err(err) = host.persist() {
@@ -1565,7 +1567,7 @@ pub(crate) async fn handle_async(
                     && worker["lineage"].is_object()
                     && worker["lineage"]["artifacts"] != json!(artifacts)
                 {
-                    worker["lineage"]["artifacts"] = json!(artifacts);
+                    delivery::set_artifacts(worker, json!(artifacts));
                     let _ = host.persist();
                     host.update_agent(&worker_id);
                 }
@@ -1727,10 +1729,8 @@ pub(crate) async fn handle_async(
                     }
                 };
                 // Reserve worker across async copy/git/removal so concurrent follow-ups or GC cannot race.
-                if let Some(w) = host.state.agents.get_mut(&worker_id)
-                    && w["lineage"].is_object()
-                {
-                    w["lineage"]["cleaning"] = json!(true);
+                if let Some(w) = host.state.agents.get_mut(&worker_id) {
+                    crate::orchestration::execution::mark_cleaning(w);
                 }
                 target
             };
@@ -1790,18 +1790,11 @@ pub(crate) async fn handle_async(
                     }
                     let mut host = shared.borrow_mut();
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                        if let Some(lineage) = worker["lineage"].as_object_mut() {
-                            lineage.remove("cleaning");
-                        }
-                        worker["lineage"]["appliedPaths"] = json!(merged_applied);
+                        delivery::clear_cleaning(worker);
                         if fully_applied {
-                            let ts = now();
-                            worker["lineage"]["appliedAt"] = ts.clone();
-                            worker["lineage"]["settledAt"] = ts;
-                            worker["lineage"]["settledReason"] = json!("applied");
-                            if removed_dir {
-                                worker["lineage"]["worktreeRemoved"] = json!(true);
-                            }
+                            delivery::mark_applied(worker, json!(merged_applied), None, removed_dir);
+                        } else {
+                            delivery::set_applied_paths(worker, json!(merged_applied));
                         }
                     }
                     if fully_applied
@@ -1910,21 +1903,14 @@ pub(crate) async fn handle_async(
                     }
                     let mut host = shared.borrow_mut();
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                        if let Some(lineage) = worker["lineage"].as_object_mut() {
-                            lineage.remove("cleaning");
-                        }
-                        worker["lineage"]["appliedPaths"] = json!(merged_applied);
+                        delivery::clear_cleaning(worker);
                         if selected_paths.is_none() || worker["lineage"]["diffStat"].is_null() {
-                            worker["lineage"]["diffStat"] = diff_stat_clean.clone();
+                            delivery::set_diff_stat(worker, diff_stat_clean.clone());
                         }
                         if fully_applied {
-                            let ts = now();
-                            worker["lineage"]["appliedAt"] = ts.clone();
-                            worker["lineage"]["settledAt"] = ts;
-                            worker["lineage"]["settledReason"] = json!("applied");
-                            if removed_wt {
-                                worker["lineage"]["worktreeRemoved"] = json!(true);
-                            }
+                            delivery::mark_applied(worker, json!(merged_applied), None, removed_wt);
+                        } else {
+                            delivery::set_applied_paths(worker, json!(merged_applied));
                         }
                     }
                     if fully_applied
@@ -2015,10 +2001,8 @@ pub(crate) async fn handle_async(
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
-                if let Some(w) = host.state.agents.get_mut(&worker_id)
-                    && let Some(lineage) = w["lineage"].as_object_mut()
-                {
-                    lineage.insert("cleaning".into(), json!(true));
+                if let Some(w) = host.state.agents.get_mut(&worker_id) {
+                    crate::orchestration::execution::mark_cleaning(w);
                 }
                 (host.home.clone(), wt, run_dir, applied)
             };
@@ -2075,20 +2059,10 @@ pub(crate) async fn handle_async(
                         obj.remove("turnStartedAt");
                         obj.remove("timeoutBaseAt");
                     }
-                    if let Some(lineage) = worker["lineage"].as_object_mut() {
-                        lineage.remove("cleaning");
-                        lineage.remove("settling");
-                        lineage.insert("worktreeRemoved".into(), json!(true));
-                        if lineage.get("settledAt").is_none_or(Value::is_null) {
-                            lineage.insert("settledAt".into(), now());
-                        }
-                        if lineage.get("settledReason").is_none_or(Value::is_null) {
-                            lineage.insert(
-                                "settledReason".into(),
-                                json!(if already_applied { "applied" } else { "cleaned" }),
-                            );
-                        }
-                    }
+                    delivery::mark_removed(
+                        worker,
+                        if already_applied { "applied" } else { "cleaned" },
+                    );
                 }
                 host.drop_session(&worker_id);
                 remove_review_diff_artifact(&host.home, &worker_id);
@@ -2234,13 +2208,7 @@ pub(crate) async fn handle_async(
                         continue;
                     }
                     if let Some(worker) = host.state.agents.get_mut(&wid) {
-                        if let Some(lineage) = worker["lineage"].as_object_mut() {
-                            lineage.insert("settledAt".into(), now());
-                            lineage.insert("settledReason".into(), json!(reason));
-                            if reason == "removed" {
-                                lineage.insert("worktreeRemoved".into(), json!(true));
-                            }
-                        }
+                        delivery::mark_settled(worker, reason, reason == "removed");
                         let _ = host.persist();
                         host.update_agent(&wid);
                         if reason == "merged" {
@@ -2359,10 +2327,8 @@ pub(crate) async fn handle_async(
                     if wt.is_none() && run_dir.is_none() {
                         continue;
                     }
-                    if let Some(worker) = host.state.agents.get_mut(&wid)
-                        && let Some(lineage) = worker["lineage"].as_object_mut()
-                    {
-                        lineage.insert("cleaning".into(), json!(true));
+                    if let Some(worker) = host.state.agents.get_mut(&wid) {
+                        crate::orchestration::execution::mark_cleaning(worker);
                     }
                     (wt, run_dir)
                 };
@@ -2409,16 +2375,12 @@ pub(crate) async fn handle_async(
                 }
 
                 let mut host = shared.borrow_mut();
-                if let Some(worker) = host.state.agents.get_mut(&wid)
-                    && let Some(lineage) = worker["lineage"].as_object_mut()
-                {
-                    lineage.remove("cleaning");
+                if let Some(worker) = host.state.agents.get_mut(&wid) {
+                    delivery::clear_cleaning(worker);
                     if err_msg.is_none() {
-                        lineage.insert("worktreeRemoved".into(), json!(true));
+                        delivery::mark_settled(worker, "cleaned", true);
                     } else if had_new_changes {
-                        lineage.remove("appliedAt");
-                        lineage.remove("settledAt");
-                        lineage.remove("settledReason");
+                        delivery::undo_settlement(worker);
                     }
                 }
                 if let Some(e) = err_msg {

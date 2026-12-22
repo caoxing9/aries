@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isZh, t, tf } from '@/i18n'
-import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
+import { type Agent, isRunning, supervisedWorkersOf, workerExecutionReason } from '@aries/core/model'
 import {
   type Compaction,
   type Item,
@@ -285,10 +285,13 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
       {workers.map((w, idx) => {
         const targetId = resolveDeliveredWorkerId(agentId, w, agents)
         const liveAgent = targetId ? agents[targetId] : undefined
+        const workerPhase = liveAgent?.workerState?.phase || w.workerState?.phase
         const effectiveStatus =
-          liveAgent?.lineage?.outcome === 'interrupted' || liveAgent?.attentionReason === 'interrupted'
+          workerPhase === 'interrupted' ||
+          liveAgent?.lineage?.outcome === 'interrupted' ||
+          liveAgent?.attentionReason === 'interrupted'
             ? 'interrupted'
-            : w.status
+            : workerPhase || w.status
         const meta = deliveryStatusMeta(effectiveStatus)
         const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
         const provDisplay =
@@ -302,7 +305,11 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
         )
         const diff = liveAgent?.lineage?.diffStat ?? w.diffStat
         const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0)
-        const errorText = w.error || liveAgent?.lineage?.interruptedReason
+        const errorText =
+          w.error ||
+          liveAgent?.workerState?.interruption?.message ||
+          w.workerState?.interruption?.message ||
+          (liveAgent ? workerExecutionReason(liveAgent) : undefined)
         const inner = (
           <>
             <span className="flex size-4 shrink-0 items-center justify-center">

@@ -1553,6 +1553,11 @@ impl Claude {
                     .await;
             }
             super::policy::Decision::Deny { message } => {
+                (self.emit)(Event::PolicyDenied {
+                    tool: tool.clone(),
+                    reason: "policy_denied".to_owned(),
+                    message: message.clone(),
+                });
                 return self
                     .send(json!({"type":"control_response",
                         "response":{"subtype":"success","request_id":request,

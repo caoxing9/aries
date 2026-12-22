@@ -35,6 +35,7 @@ import {
   isRunning,
   isWorkerActionableForApply,
   type WorkerArtifact,
+  workerExecutionReason,
   workerOutcome,
 } from '@aries/core/model'
 import { workerOrigin } from '@aries/core/subagents'
@@ -374,7 +375,12 @@ export function WorkerView({
   const canPreviewDiff = isWorktree && !lineage?.worktreeRemoved && hasDiff
   const canApply = isWorktree && isWorkerActionableForApply(worker, parent)
   const outcome = workerOutcome(worker)
-  const canRetry = !running && (outcome === 'interrupted' || outcome === 'failed')
+  const canChangeModeLive = worker.workerState?.capabilities?.canChangeModeLive ?? !isReadOnly
+  const canRetry =
+    !running &&
+    (outcome === 'failed' ||
+      (outcome === 'interrupted' && worker.workerState?.capabilities?.canRetrySamePolicy === true))
+  const executionReason = workerExecutionReason(worker)
   const showFollowUpComposer = composerOpen || lineage?.role === 'side' || replyText.length > 0
   const canSendBack =
     !running &&
@@ -382,7 +388,7 @@ export function WorkerView({
     outcome !== 'failed' &&
     (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
   const showActionBar = canApply || canPreviewDiff || canRetry || (!canApply && canSendBack) || !!lineage?.appliedAt
-  const hasMoreMenuItems = (canSendBack && canApply) || (!isReadOnly && workerModes.length > 0) || !running
+  const hasMoreMenuItems = (canSendBack && canApply) || (canChangeModeLive && workerModes.length > 0) || !running
   const pickMode = (id: string) => {
     const existing = useApp.getState().agents[worker.id]
     if (existing) upsertAgent({ ...existing, modeId: id })
@@ -483,7 +489,7 @@ export function WorkerView({
                       <span>{lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}</span>
                     </DropdownMenuItem>
                   )}
-                  {!isReadOnly && workerModes.length > 0 && (
+                  {canChangeModeLive && workerModes.length > 0 && (
                     <>
                       <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
                         {t('Permissions')}
@@ -700,7 +706,7 @@ export function WorkerView({
                 : outcome === 'waiting'
                   ? t('Waiting approval')
                   : outcome === 'interrupted'
-                    ? t('Interrupted')
+                    ? executionReason || t('Interrupted')
                     : outcome === 'failed'
                       ? t('Failed')
                       : lineage?.appliedAt

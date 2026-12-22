@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button'
 import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { isSupervisedWorker, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
+import { isSupervisedWorker, isWorkerActionableForApply, workerExecutionReason, workerOutcome } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
 import { PermissionCard } from '../agent/PermissionCard'
@@ -186,7 +186,7 @@ function DecisionsPage() {
                     ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
                     : t('Worker orchestration paused — click Resume to deliver queued results')
                   : interrupted
-                    ? a.lineage?.interruptedReason || t('Interrupted')
+                    ? workerExecutionReason(a) || t('Interrupted')
                     : t('Last turn failed')
                 const dismissLabel = paused && pendingInbox > 0 ? t('Dismiss and discard queued results') : t('Dismiss')
                 return (

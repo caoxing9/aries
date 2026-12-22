@@ -1219,6 +1219,10 @@ fn last_turn_interruption_detects_policy_denial_and_ignores_recovered_turns() {
         .last_turn_interruption()
         .expect("should detect interruption");
     assert!(err.contains("permission check failed"));
+    let detail = tl
+        .last_turn_interruption_detail()
+        .expect("should preserve interruption classification");
+    assert_eq!(detail.kind, crate::timeline::InterruptionKind::PolicyDenied);
 
     // Once a subsequent assistant message follows, the turn recovered cleanly.
     tl.push(&json!({"type": "assistant_message", "text": "Review complete: 0 P0, 1 P2."}));
@@ -1233,6 +1237,27 @@ fn last_turn_interruption_detects_policy_denial_and_ignores_recovered_turns() {
         "detail": {"output": "assert!(err.contains(\"permission check failed\"));"}
     }));
     assert!(tl.last_turn_interruption().is_none());
+}
+
+#[test]
+fn structured_policy_denial_is_primary_over_provider_error_wording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tl = crate::timeline::Timeline::load(dir.path().join("tl.jsonl")).unwrap();
+    tl.push(&json!({"type": "user_message", "text": "Inspect the diff"}));
+    tl.push(&json!({
+        "type": "policy_denied",
+        "tool": "run_command",
+        "reason": "policy_denied",
+        "message": "The assigned read-only profile rejected this request"
+    }));
+    let detail = tl
+        .last_turn_interruption_detail()
+        .expect("structured denial should classify the turn");
+    assert_eq!(detail.kind, crate::timeline::InterruptionKind::PolicyDenied);
+    assert_eq!(
+        detail.message,
+        "The assigned read-only profile rejected this request"
+    );
 }
 
 #[tokio::test]

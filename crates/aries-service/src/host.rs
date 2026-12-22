@@ -495,7 +495,32 @@ impl Host {
         state.reconcile();
         let config = crate::config::read(&home)?;
         let mut interrupted_deliveries: Vec<(String, Value)> = Vec::new();
+        let mut legacy_peer_deliveries: Vec<(String, Value)> = Vec::new();
         for (agent_id, agent) in state.agents.iter_mut() {
+            if let Some(items) = agent["peerInbox"].take().as_array().cloned() {
+                for item in items {
+                    if let (Some(from), Some(text)) = (item["from"].as_str(), item["text"].as_str())
+                    {
+                        legacy_peer_deliveries.push((
+                            agent_id.clone(),
+                            json!({
+                                "kind": "peer",
+                                "from": from,
+                                "text": text,
+                                "at": now(),
+                            }),
+                        ));
+                    }
+                }
+            }
+            crate::orchestration::execution::ensure(agent);
+            if let Some(route) = crate::orchestration::execution::return_route(agent) {
+                crate::orchestration::execution::set_return_route(
+                    agent,
+                    &route.to,
+                    &route.message_id,
+                );
+            }
             let cut_short = agent["status"] == "running" || agent["status"] == "initializing";
             let is_active_notifying = cut_short
                 && agent["archivedAt"].is_null()
@@ -534,7 +559,10 @@ impl Host {
                 }
             }
             if let Some(lineage) = agent["lineage"].as_object_mut() {
-                lineage.remove("settling");
+                // A worker may have been persisted after entering settlement
+                // and before its diff/artifact delivery reached the parent.
+                // Keep the marker so the orchestration reconciler can replay
+                // the standard settlement path after a daemon restart.
                 lineage.remove("cleaning");
             }
             if let Some(obj) = agent.as_object_mut() {
@@ -576,6 +604,15 @@ impl Host {
                     let excess = queue.len() - crate::orchestration::MAX_INBOX_PER_PARENT;
                     queue.drain(0..excess);
                 }
+            }
+        }
+        for (parent_id, delivery) in legacy_peer_deliveries {
+            if state
+                .agents
+                .get(&parent_id)
+                .is_some_and(|parent| parent["archivedAt"].is_null())
+            {
+                state.inbox.entry(parent_id).or_default().push(delivery);
             }
         }
         let home_for_push = home.clone();
@@ -1672,6 +1709,14 @@ impl Host {
                 .set(ended == "completed" && !waiting_workers);
         }
         let record = self.state.agents.get_mut(agent).unwrap();
+        // Keep the provider-neutral execution contract in sync with the host
+        // lifecycle.  Supervised workers may refine a completed turn to an
+        // interruption after inspecting the timeline in orchestration hooks.
+        if waiting_workers {
+            crate::orchestration::execution::mark_waiting(record);
+        } else {
+            crate::orchestration::execution::finish_turn(record, outcome, None);
+        }
         let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
         if let Some(started) = record["turnStartedAt"]
             .as_str()
@@ -1819,6 +1864,12 @@ impl Host {
             .map(|active| active.last_activity)
     }
 
+    pub(crate) fn is_recovering(&self, agent: &str) -> bool {
+        self.active_turns
+            .get(agent)
+            .is_some_and(|active| active.recovering)
+    }
+
     /// Records live forward progress for inactivity timeout tracking: updates the
     /// exact monotonic `last_activity` on every qualifying event and throttles
     /// RFC3339 formatting into `record["timeoutBaseAt"]` so high-frequency
@@ -1877,6 +1928,24 @@ impl Host {
                 if let Err(error) = self.append(agent, item) {
                     eprintln!("Saving a timeline item: {error}");
                 }
+                return;
+            }
+            Event::PolicyDenied {
+                tool,
+                reason,
+                message,
+            } => {
+                self.append(
+                    agent,
+                    json!({
+                        "type": "policy_denied",
+                        "tool": tool,
+                        "reason": reason,
+                        "message": message,
+                        "status": "failed",
+                    }),
+                )
+                .ok();
                 return;
             }
             Event::Idle(outcome) => {
@@ -2003,6 +2072,7 @@ impl Host {
                 }
                 let started_at = now();
                 record["status"] = json!("running");
+                crate::orchestration::execution::begin_turn(record);
                 record["turnStartedAt"] = started_at.clone();
                 record["timeoutBaseAt"] = started_at;
                 record["readTo"] = Value::Null;
@@ -2287,6 +2357,10 @@ fn enrich_agent_with_meta(
 ) -> (Value, CachedUsageMeta) {
     let mut out = agent.clone();
     crate::orchestration::strip_internal_fields(&mut out);
+    crate::orchestration::execution::project(&mut out);
+    if let Some(worker_state) = crate::orchestration::execution::worker_projection(&out, state) {
+        out["workerState"] = worker_state;
+    }
     let mut waiting = 0usize;
     let mut orch_stats = None;
     if let Some(id) = out["id"].as_str().map(str::to_owned) {
@@ -2336,6 +2410,10 @@ fn enrich_agent_with(
 ) -> Value {
     let mut out = agent.clone();
     crate::orchestration::strip_internal_fields(&mut out);
+    crate::orchestration::execution::project(&mut out);
+    if let Some(worker_state) = crate::orchestration::execution::worker_projection(&out, state) {
+        out["workerState"] = worker_state;
+    }
     if let Some(id) = out["id"].as_str().map(str::to_owned) {
         let pending = state.inbox.get(&id).map_or(0, Vec::len);
         if pending > 0 {
@@ -2412,6 +2490,19 @@ fn handle_event(shared: &Shared, agent: &str, generation: u64, event: Event) {
                 )
             };
             if let Some((commands, response)) = auto {
+                if response["behavior"] == "deny" {
+                    shared.borrow_mut().heard(
+                        agent,
+                        Event::PolicyDenied {
+                            tool: request["name"].as_str().unwrap_or("unknown").to_owned(),
+                            reason: "policy_denied".to_owned(),
+                            message: response["message"]
+                                .as_str()
+                                .unwrap_or("The execution policy denied this tool request")
+                                .to_owned(),
+                        },
+                    );
+                }
                 let id = request["id"].as_str().unwrap_or_default().to_owned();
                 if commands.send(Command::Answer { id, response }).is_ok() {
                     return;
@@ -2848,19 +2939,6 @@ pub(crate) fn send_turn(
         said["images"] = json!(pictures);
     }
     let seq = host.append(agent_id, said)?;
-    if let Some(worker) = host.state.agents.get_mut(agent_id)
-        && let Some(lineage) = worker["lineage"].as_object_mut()
-    {
-        lineage.remove("appliedAt");
-        lineage.remove("appliedPaths");
-        lineage.remove("settledAt");
-        lineage.remove("settledReason");
-        lineage.remove("deferredParentNotification");
-        lineage.remove("deferredReply");
-        if lineage.get("role").and_then(Value::as_str) == Some("reviewer") {
-            lineage.remove("outcome");
-        }
-    }
     host.stopping.remove(agent_id);
     // Track this turn for transient network recovery; any prior waiting recovery
     // is cancelled cleanly by bumping `recovery_gen` and waking its timer.
@@ -2892,6 +2970,7 @@ pub(crate) fn send_turn(
     // The last turn's end is no news now.
     host.push.began(agent_id);
     let record = host.state.agents.get_mut(agent_id).unwrap();
+    crate::orchestration::execution::begin_turn(record);
     // A conversation begun with nothing said is named by what is
     // first said in it.
     if record["title"].as_str().is_none_or(str::is_empty) {

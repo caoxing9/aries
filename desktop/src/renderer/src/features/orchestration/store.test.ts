@@ -236,6 +236,7 @@ describe('cross-provider permission inheritance helpers', () => {
   it('never drops worktree workers below rank 2 when delegating from Always Ask providers', () => {
     const agyDefault = makeAgent({ provider: 'antigravity', modeId: 'default' })
     expect(modeRank('antigravity', 'default')).toBe(1)
+    expect(modeRank('dsh', 'read-only')).toBe(0)
     expect(defaultWorktreeMode(agyDefault, providers[1], providers)).toBe('auto')
     expect(defaultWorktreeMode(agyDefault, providers[0], providers)).toBe('acceptEdits')
     expect(defaultWorktreeMode(agyDefault, providers[4], providers)).toBe('autoEdit')

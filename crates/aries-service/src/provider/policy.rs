@@ -23,6 +23,7 @@ use super::{Start, mode_rank};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
+    collections::HashMap,
     path::{Component, Path, PathBuf},
 };
 
@@ -1477,27 +1478,119 @@ pub fn is_safe_readonly_shell(cmd: &str) -> bool {
     let Some(stmts) = parse_shell_statements(cmd) else {
         return false;
     };
+    // A read-only command may use a small literal shell-variable dataflow.
+    // This keeps useful inspection pipelines such as
+    // `F=path; ls $F; wc -l $F/*.js` inside the same proof boundary while
+    // rejecting command substitutions, unknown variables, and values that
+    // could change the meaning of a guarded command.
+    let mut vars = HashMap::<String, String>::new();
     for stmt in &stmts {
         for seg in &stmt.pipeline {
-            if seg.has_unsafe_expansion
-                || seg.has_var_expansion
-                || !is_safe_env_assignments(&seg.env_vars)
-            {
+            if seg.has_unsafe_expansion || !is_safe_env_assignments(&seg.env_vars) {
                 return false;
             }
-            if !seg
-                .redirects
-                .iter()
-                .all(|(op, t)| is_benign_devnull_redirect(op, t))
-            {
+            for assignment in &seg.env_vars {
+                let Some((key, value)) = literal_shell_assignment(assignment) else {
+                    return false;
+                };
+                vars.insert(key, value);
+            }
+            let redirects = seg.redirects.iter().all(|(op, target)| {
+                let expanded = if seg.has_var_expansion {
+                    expand_literal_shell_word(target, &vars)
+                } else {
+                    Some(target.clone())
+                };
+                expanded.is_some_and(|target| is_benign_devnull_redirect(op, &target))
+            });
+            if !redirects {
                 return false;
             }
-            if !is_safe_readonly_segment(&seg.argv) {
+            if seg.argv.is_empty() {
+                continue;
+            }
+            let argv = if seg.has_var_expansion {
+                let Some(argv) = expand_literal_shell_argv(&seg.argv, &vars) else {
+                    return false;
+                };
+                argv
+            } else {
+                seg.argv.clone()
+            };
+            if !is_safe_readonly_segment(&argv) {
                 return false;
             }
         }
     }
     true
+}
+
+fn literal_shell_assignment(entry: &str) -> Option<(String, String)> {
+    let (key, value) = entry.split_once('=')?;
+    if key.is_empty()
+        || !key
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || value.is_empty()
+        || value
+            .chars()
+            .any(|c| c.is_ascii_whitespace() || matches!(c, '$' | '`' | ';' | '|' | '&'))
+    {
+        return None;
+    }
+    Some((key.to_owned(), value.to_owned()))
+}
+
+fn expand_literal_shell_word(word: &str, vars: &HashMap<String, String>) -> Option<String> {
+    if !word.contains('$') {
+        return Some(word.to_owned());
+    }
+    let chars: Vec<char> = word.chars().collect();
+    let mut out = String::with_capacity(word.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '$' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let (name, next) = if chars.get(i) == Some(&'{') {
+            i += 1;
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            if i == start || chars.get(i) != Some(&'}') {
+                return None;
+            }
+            (chars[start..i].iter().collect::<String>(), i + 1)
+        } else {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            if i == start {
+                return None;
+            }
+            (chars[start..i].iter().collect::<String>(), i)
+        };
+        let value = vars.get(&name)?;
+        out.push_str(value);
+        i = next;
+    }
+    Some(out)
+}
+
+fn expand_literal_shell_argv(
+    argv: &[String],
+    vars: &HashMap<String, String>,
+) -> Option<Vec<String>> {
+    argv.iter()
+        .map(|word| expand_literal_shell_word(word, vars))
+        .collect()
 }
 
 fn is_safe_readonly_segment(argv: &[String]) -> bool {
@@ -1508,8 +1601,14 @@ fn is_safe_readonly_segment(argv: &[String]) -> bool {
     match binary_basename(first) {
         "git" => is_safe_readonly_git(rest, false),
         "ls" | "cat" | "head" | "tail" | "wc" | "pwd" | "which" | "stat" | "file" | "tree"
-        | "grep" | "ag" | "nl" | "cut" | "uniq" | "tr" | "diff" | "basename" | "dirname"
-        | "realpath" | "uname" | "date" | "true" | "false" | "echo" | "printf" => true,
+        | "grep" | "ag" | "nl" | "cut" | "uniq" | "tr" | "basename" | "dirname" | "realpath"
+        | "uname" | "date" | "true" | "false" | "echo" | "printf" => true,
+        "diff" => !rest.iter().any(|arg| {
+            *arg == "--output"
+                || arg.starts_with("--output=")
+                || *arg == "-o"
+                || arg.starts_with("-o")
+        }),
         "rg" => !rest
             .iter()
             .any(|a| *a == "--pre" || a.starts_with("--pre=")),
@@ -2548,10 +2647,10 @@ mod tests {
     }
 
     #[test]
-    fn readonly_policy_enforces_zero_popups_across_all_five_providers() {
-        for family in ["claude", "codex", "antigravity", "grok", "gemini"] {
+    fn readonly_policy_enforces_zero_popups_across_all_provider_families() {
+        for family in ["claude", "codex", "antigravity", "grok", "gemini", "dsh"] {
             let start = make_start(family, "plan", AccessPolicy::ReadOnly);
-            let is_acp = matches!(family, "antigravity" | "grok" | "gemini");
+            let is_acp = super::super::uses_acp_permission_protocol(family);
 
             // Reads auto-allow
             assert_eq!(
@@ -2656,6 +2755,20 @@ mod tests {
                 "family={family}"
             );
         }
+    }
+
+    #[test]
+    fn readonly_shell_allows_proven_literal_variables_without_opening_command_escapes() {
+        assert!(is_safe_readonly_shell(
+            "F=node_modules/.bun/@teable+im-feishu@0.1.3/node_modules/@teable/im-feishu/dist; ls $F; wc -l $F/*.js"
+        ));
+        assert!(is_safe_readonly_shell("OUT=/dev/null; git status >$OUT"));
+        assert!(!is_safe_readonly_shell("F=$(touch /tmp/pwn); ls $F"));
+        assert!(!is_safe_readonly_shell("F=--pre; rg $F evil src/"));
+        assert!(!is_safe_readonly_shell("ls $UNKNOWN"));
+        assert!(!is_safe_readonly_shell(
+            "diff --output=/tmp/out a.txt b.txt"
+        ));
     }
 
     #[test]

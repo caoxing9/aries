@@ -82,6 +82,12 @@ export interface OrchestrationDeliveryWorker {
   isolation?: string
   diffStat?: { additions: number; deletions: number; files: string[] }
   error?: string
+  execution?: { phase?: string; reason?: string; detail?: string }
+  workerState?: {
+    phase?: string
+    interruption?: { code?: string; message?: string }
+    deliverable?: { owner?: string; actionable?: boolean; settledReason?: string }
+  }
 }
 
 export interface OrchestrationDeliveryMeta {

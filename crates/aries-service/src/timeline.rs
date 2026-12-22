@@ -28,6 +28,22 @@ pub struct Row {
     pub item: Value,
 }
 
+/// The two interruption classes that can be inferred from provider timeline
+/// events. Policy denials are eligible for the execution contract's bounded
+/// read-only continuation. Ordinary tool failures remain terminal until a
+/// human or the owning agent decides what to do next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptionKind {
+    PolicyDenied,
+    ToolFailed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnInterruption {
+    pub message: String,
+    pub kind: InterruptionKind,
+}
+
 pub struct Timeline {
     rows: Vec<Row>,
     /// Index of the most recent `tool_call` row per non-empty `callId` for O(1) updates.
@@ -349,13 +365,30 @@ impl Timeline {
     /// zero assistant output after a failed tool call) without any follow-up
     /// assistant reply, so orchestration can report `interrupted` instead of
     /// falsely marking the worker `completed`.
-    pub fn last_turn_interruption(&self) -> Option<String> {
+    pub fn last_turn_interruption_detail(&self) -> Option<TurnInterruption> {
         let start = self
             .rows
             .iter()
             .rposition(|row| row.item["type"] == "user_message")
             .map_or(0, |idx| idx + 1);
         let slice = &self.rows[start..];
+        // Provider adapters report policy denials as a typed timeline item.
+        // This is the primary path. The string classifier below remains only
+        // for records written by older service versions.
+        if let Some(item) = slice
+            .iter()
+            .rev()
+            .find_map(|row| (row.item["type"] == "policy_denied").then_some(&row.item))
+        {
+            let message = item["message"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or("The execution policy denied a tool request");
+            return Some(TurnInterruption {
+                message: message.chars().take(180).collect(),
+                kind: InterruptionKind::PolicyDenied,
+            });
+        }
         let mut last_assistant_idx: Option<usize> = None;
         let mut last_failed_tool: Option<(usize, String, bool)> = None;
         for (idx, row) in slice.iter().enumerate() {
@@ -397,13 +430,27 @@ impl Timeline {
         if is_policy_denial || last_assistant_idx.is_none() {
             let first_line = msg.lines().next().unwrap_or(&msg).trim();
             let capped: String = first_line.chars().take(180).collect();
-            return Some(if capped.is_empty() {
-                "Interrupted before completing response".to_owned()
-            } else {
-                capped
+            return Some(TurnInterruption {
+                message: if capped.is_empty() {
+                    "Interrupted before completing response".to_owned()
+                } else {
+                    capped
+                },
+                kind: if is_policy_denial {
+                    InterruptionKind::PolicyDenied
+                } else {
+                    InterruptionKind::ToolFailed
+                },
             });
         }
         None
+    }
+
+    /// Backwards-compatible text projection used by older callers and clients.
+    #[allow(dead_code)]
+    pub fn last_turn_interruption(&self) -> Option<String> {
+        self.last_turn_interruption_detail()
+            .map(|detail| detail.message)
     }
 
     /// Calls still shown as running, which nothing is running any more
