@@ -275,49 +275,51 @@ export function Draft({
             </ScrollView>
             <Chips chatKey={contextKey} className="mx-4" />
           </View>
-          <Suggestions
-            chatKey={NEW_DRAFT}
-            caret={caret}
-            onCaret={setCaret}
-            provider={choice.provider}
-            family={providerFamily(choice.provider, providers)}
-            cwd={workspace?.directory ?? project?.rootPath}
-          />
-          <RecentPhoto chatKey={NEW_DRAFT}>
-            <ComposerBar
+          <View>
+            <Suggestions
               chatKey={NEW_DRAFT}
-              attach={<AttachButton chatKey={NEW_DRAFT} />}
-              field={
-                <ChipInput
-                  chatKey={NEW_DRAFT}
-                  placeholder={t('What should the agent do?')}
-                  minHeight={FIELD}
-                  maxHeight={192}
-                  insetX={8}
-                  insetY={(FIELD - 22) / 2}
-                  autoFocus
-                  onCaret={setCaret}
-                  workspaceId={workspace?.id}
-                  cwd={workspace?.directory}
-                />
-              }
-              trailing={
-                <>
-                  <ModelChip
-                    family={providerFamily(choice.provider, providers)}
-                    provider={choice.provider}
-                    label={modelChip(providers, choice)}
-                    onPress={() => {
-                      void KeyboardController.dismiss()
-                      router.push('/new-options')
-                    }}
-                  />
-                  <MicButton chatKey={NEW_DRAFT} />
-                  <SendButton onPress={send} enabled={canSend} busy={busy} />
-                </>
-              }
+              caret={caret}
+              onCaret={setCaret}
+              provider={choice.provider}
+              family={providerFamily(choice.provider, providers)}
+              cwd={workspace?.directory ?? project?.rootPath}
             />
-          </RecentPhoto>
+            <RecentPhoto chatKey={NEW_DRAFT}>
+              <ComposerBar
+                chatKey={NEW_DRAFT}
+                attach={<AttachButton chatKey={NEW_DRAFT} />}
+                field={
+                  <ChipInput
+                    chatKey={NEW_DRAFT}
+                    placeholder={t('What should the agent do?')}
+                    minHeight={FIELD}
+                    maxHeight={192}
+                    insetX={8}
+                    insetY={(FIELD - 22) / 2}
+                    autoFocus
+                    onCaret={setCaret}
+                    workspaceId={workspace?.id}
+                    cwd={workspace?.directory}
+                  />
+                }
+                trailing={
+                  <>
+                    <ModelChip
+                      family={providerFamily(choice.provider, providers)}
+                      provider={choice.provider}
+                      label={modelChip(providers, choice)}
+                      onPress={() => {
+                        void KeyboardController.dismiss()
+                        router.push('/new-options')
+                      }}
+                    />
+                    <MicButton chatKey={NEW_DRAFT} />
+                    <SendButton onPress={send} enabled={canSend} busy={busy} />
+                  </>
+                }
+              />
+            </RecentPhoto>
+          </View>
         </View>
       </KeyboardStickyView>
     </View>
