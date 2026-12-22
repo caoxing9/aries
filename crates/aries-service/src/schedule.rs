@@ -441,6 +441,44 @@ fn chosen(
     }
 }
 
+/// What a trigger's choices have to say to whatever prompt runs on it,
+/// by the name each goes by there: only those whose manifest gives words
+/// for a value, and has some for the one chosen.
+fn asides(params: &Value, said: &Map<String, Value>) -> Value {
+    params
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|param| param["prompt"].is_object())
+        .filter_map(|param| {
+            let name = param["var"].as_str().or(param["name"].as_str())?;
+            let words = said.get(name)?.as_str()?;
+            (!words.is_empty()).then(|| json!({"name":name,"words":words}))
+        })
+        .collect()
+}
+
+/// `prompt` with each of `asides` it does not put anywhere itself after
+/// it. The prompt of an automation on a trigger is the user's own, written
+/// perhaps before the trigger had the choice: what is chosen holds all the
+/// same.
+fn with_asides(prompt: &str, asides: &Value) -> String {
+    let names = |name: &str| {
+        prompt.split("{{").skip(1).any(|rest| {
+            rest.split_once("}}")
+                .is_some_and(|(named, _)| named.trim() == name)
+        })
+    };
+    let mut whole = prompt.to_owned();
+    for aside in asides.as_array().into_iter().flatten() {
+        if !names(aside["name"].as_str().unwrap_or_default()) {
+            whole.push_str("\n\n");
+            whole.push_str(aside["words"].as_str().unwrap_or_default());
+        }
+    }
+    whole
+}
+
 /// `schedule` as it runs. What starts it is its integration's: the
 /// trigger's probe, run in the integration's folder. What it does is
 /// its plugin's, if it was made from one: how it answers, how many at
@@ -505,6 +543,7 @@ fn plugged(home: &std::path::Path, schedule: &Value) -> Value {
                     &mut told,
                     &mut said,
                 );
+                view["asides"] = asides(&trigger["params"], &said);
                 view["probeDir"] = integration["dir"].clone();
                 view["probeEnv"] = told.into();
                 view["replyDir"] = view["probeDir"].clone();
@@ -1043,7 +1082,7 @@ fn run(
         _ => schedule["prompt"].as_str().unwrap_or_default(),
     };
     let mut prompt = fill(
-        template,
+        &with_asides(template, &schedule["asides"]),
         event.as_ref().unwrap_or(&Value::Null),
         &schedule["said"],
     );
@@ -2036,7 +2075,7 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{adopt, backoff, events, fill, plugged, skills_note};
+    use super::{adopt, backoff, events, fill, plugged, skills_note, with_asides};
     use chrono::{DateTime, Utc};
     use serde_json::{Value, json};
     use std::fs;
@@ -2137,6 +2176,52 @@ mod tests {
                 "params":[{"name":"approve","var":"rule","type":"switch","value":false,"prompt":{"yes":"Approve it.","no":"Only comment."}}]}"#,
         );
         home
+    }
+
+    #[test]
+    fn what_a_trigger_s_choice_says_reaches_a_prompt_that_does_not_name_it() {
+        let home = tempfile::tempdir().unwrap();
+        // The GitHub integration as it ships.
+        let manifest = home
+            .path()
+            .join("plugins/github")
+            .join(crate::plugin::INTEGRATION);
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../plugins/github")
+                .join(crate::plugin::INTEGRATION),
+            manifest,
+        )
+        .unwrap();
+        let told = |options: Value, prompt: &str| {
+            let view = plugged(
+                home.path(),
+                &json!({"id":"a","integration":"github","trigger":"issue-opened","triggerOptions":options}),
+            );
+            fill(
+                &with_asides(prompt, &view["asides"]),
+                &json!({"id":"1","vars":{"url":"https://x/1"}}),
+                &view["said"],
+            )
+        };
+        // Off, as it is until turned on (and for one kept before the switch
+        // was there): the prompt alone.
+        assert_eq!(
+            told(json!({"repos":""}), "Fix {{url}}."),
+            "Fix https://x/1."
+        );
+        assert_eq!(
+            told(json!({"merge":"no"}), "Fix {{url}}."),
+            "Fix https://x/1."
+        );
+        let on = told(json!({"merge":"yes"}), "Fix {{url}}.");
+        assert!(on.starts_with("Fix https://x/1.\n\n## "), "{on}");
+        assert!(on.contains("gh pr merge"), "{on}");
+        // Put somewhere by the prompt itself: there, and only there.
+        let placed = told(json!({"merge":"yes"}), "Fix. {{ merging }} Done.");
+        assert!(placed.ends_with(" Done."), "{placed}");
+        assert_eq!(placed.matches("--match-head-commit").count(), 1);
     }
 
     #[test]
