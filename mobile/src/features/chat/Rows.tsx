@@ -713,7 +713,7 @@ function UserBubble({
  * Another conversation a sent message refers to, as the Mac's bubble shows it: a chip with its name; pressed, that
  * conversation (the latest by that name, while it is here).
  */
-function SentConversationChip({ name, scale }: { name: string; scale: number }) {
+export function SentConversationChip({ name, scale }: { name: string; scale: number }) {
   const agentId = useApp((s) => cachedLatestAgentIdByTitle(s.agents, name))
   const chip = (
     <View

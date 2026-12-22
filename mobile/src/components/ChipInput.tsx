@@ -1,9 +1,9 @@
 // The message box of a composer: what is typed, with its pictures, files
-// and `@` paths as chips in the text where they were put, as the Mac's
+// `@` paths and other conversations as chips in the text where they were put, as the Mac's
 // composer has them. Drawn natively (modules/aries-composer); the draft and
 // its chips are the chat store's (`drafts`, `chips`). A chip tapped opens
 // what it stands for: a picture full screen, an `@` file or folder in the
-// workspace's files (an uploaded file has nothing here to open yet).
+// workspace's files, a conversation (an uploaded file has nothing here to open yet).
 
 import { File, Paths } from 'expo-file-system'
 import { router } from 'expo-router'
@@ -19,6 +19,8 @@ import {
   noteCaret,
   useChat,
 } from '@/features/chat/store'
+import { useApp } from '@/lib/app'
+import { t } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
 import { type ChipSpec, NativeComposer, type NativeComposerRef } from '../../modules/aries-composer'
 
@@ -48,8 +50,12 @@ function thumbOf(a: Extract<Attachment, { kind: 'image' }>): string | undefined 
   }
 }
 
-function specOf(key: string, byId: Map<string, Attachment>): ChipSpec {
+function specOf(key: string, byId: Map<string, Attachment>, title?: string): ChipSpec {
   const chip = chipOf(key)
+  if (chip?.kind === 'conversation') {
+    const name = title || t('Conversation')
+    return { key, label: chipName(name), icon: 'bot', mention: true, copy: `《${name}》` }
+  }
   if (chip?.kind === 'mention') {
     const tail = chip.path.replace(/\/+$/, '').split('/').pop() || chip.path
     return {
@@ -104,6 +110,10 @@ export const ChipInput = forwardRef<
   const keys = useChat((s) => s.chips[chatKey] ?? NO_KEYS)
   const caret = useChat((s) => s.carets[chatKey])
   const attachments = useChat((s) => s.attachments[chatKey] ?? NO_LIST)
+  // The names of the conversations its chips stand for, one a chip (as text: the same names, no new render).
+  const names = useApp((s) =>
+    JSON.stringify(keys.map((k) => (k.startsWith('c:') ? (s.agents[k.slice(2)]?.title ?? '') : ''))),
+  )
   const c = useColors()
   const native = useRef<NativeComposerRef>(null)
   // The native box's edits, counted: what is sent back older than its last edit, it leaves alone.
@@ -118,12 +128,18 @@ export const ChipInput = forwardRef<
 
   const chips = useMemo(() => {
     const byId = new Map(attachments.map((a) => [a.id, a]))
-    return keys.map((k) => specOf(k, byId))
-  }, [keys, attachments])
+    const titles = JSON.parse(names) as string[]
+    return keys.map((k, i) => specOf(k, byId, titles[i]))
+  }, [keys, attachments, names])
 
   // The keyboard goes down first: it would stay over the picture, and over the screen pushed.
   const open = (key: string) => {
     const chip = chipOf(key)
+    if (chip?.kind === 'conversation') {
+      void native.current?.blur()
+      router.push({ pathname: '/chat/[agentId]', params: { agentId: chip.id } })
+      return
+    }
     if (chip?.kind === 'mention') {
       if (!workspaceId) return
       void native.current?.blur()

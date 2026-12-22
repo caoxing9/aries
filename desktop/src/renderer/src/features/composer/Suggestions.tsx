@@ -14,6 +14,7 @@ import { useApp } from '@/store/app'
 import { filterCommands, relativeTo, type SlashCommand, uniqueBy } from '@aries/core/conversation'
 import {
   filterMentionableProviders,
+  mentionableConversations,
   modelMentionPath,
   modelShortLabel,
   orderedModelsOf,
@@ -229,7 +230,6 @@ export function useSuggestions(
         live && triggerStart,
       )
     }
-    const q = triggerQuery.toLowerCase()
     const providerRows: Row[] = filterMentionableProviders(providers, ctx.provider, triggerQuery).map((mp): Row => {
       const firstModel = mp.models[0]
       return {
@@ -247,25 +247,20 @@ export function useSuggestions(
         },
       }
     })
-    const found = Object.values(agents)
-      .filter((a) => a.id !== ctx.agentId && !a.archived && !a.parentId)
-      .filter((a) => !q || a.title.toLowerCase().includes(q))
-      .sort((x, y) => (y.updatedAt > x.updatedAt ? 1 : y.updatedAt < x.updatedAt ? -1 : 0))
-      .slice(0, q ? 4 : 3)
-      .map((a): Row => {
-        const ws = a.workspaceId ? workspaces[a.workspaceId] : undefined
-        const place = ws?.projectName || a.cwd.split('/').filter(Boolean).pop() || ''
-        const when = ago(a.updatedAt)
-        return {
-          id: a.id,
-          group: 'context',
-          icon: 'bot',
-          label: a.title,
-          detail: when ? `${place} · ${when === 'now' ? t('now') : when}` : place,
-          code: false,
-          pick: { kind: 'mention', path: `${CONVERSATION}${a.id}`, dir: false },
-        }
-      })
+    const found = mentionableConversations(agents, ctx.agentId, triggerQuery).map((a): Row => {
+      const ws = a.workspaceId ? workspaces[a.workspaceId] : undefined
+      const place = ws?.projectName || a.cwd.split('/').filter(Boolean).pop() || ''
+      const when = ago(a.updatedAt)
+      return {
+        id: a.id,
+        group: 'context',
+        icon: 'bot',
+        label: a.title,
+        detail: when ? `${place} · ${when === 'now' ? t('now') : when}` : place,
+        code: false,
+        pick: { kind: 'mention', path: `${CONVERSATION}${a.id}`, dir: false },
+      }
+    })
     const out = [...providerRows, ...found]
     if (ctx.cwd && files && files.cwd === ctx.cwd) {
       for (const e of files.entries.slice(0, Math.max(0, 10 - out.length))) {

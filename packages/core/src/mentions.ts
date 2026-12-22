@@ -195,6 +195,20 @@ export function filterMentionableProviders(
   return out
 }
 
+/** The conversations the `@` popup lists: the latest whose name has `query`, without the one it is typed in, archived ones and workers. */
+export function mentionableConversations(
+  agents: Readonly<Record<string, Agent>>,
+  currentAgentId: string | undefined,
+  query: string,
+): Agent[] {
+  const q = query.trim().toLowerCase()
+  return Object.values(agents)
+    .filter((a) => a.id !== currentAgentId && !a.archived && !a.parentId)
+    .filter((a) => !q || a.title.toLowerCase().includes(q))
+    .sort((x, y) => (y.updatedAt > x.updatedAt ? 1 : y.updatedAt < x.updatedAt ? -1 : 0))
+    .slice(0, q ? 4 : 3)
+}
+
 function isBoundary(ch: string | undefined): boolean {
   return ch === undefined || !/[A-Za-z0-9._/-]/.test(ch)
 }

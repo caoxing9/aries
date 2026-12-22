@@ -4,6 +4,7 @@
 // own.
 
 import { isZh, t, tf } from './i18n'
+import type { Agent } from './model'
 import type { Compaction, Item } from './timeline'
 
 // ---------------------------------------------------------------------------
@@ -382,6 +383,36 @@ export const bodyOf = (text: string): string => {
 
 /** Where another conversation's words begin in a message that refers to it. */
 export const CONTEXT_MARK = '\n\n--- The conversation "'
+
+/** Another conversation's words, for a message that mentions it: the last of its messages in `items`, and where its record is. */
+export function conversationContext(a: Agent, items: readonly Item[]): string {
+  const lines = items
+    .filter(
+      (i): i is Extract<Item, { kind: 'user' | 'assistant' }> =>
+        (i.kind === 'user' || i.kind === 'assistant') && !!i.text.trim(),
+    )
+    .slice(-12)
+    .map((i) => {
+      const text = i.text.trim()
+      const cut = Array.from(text).slice(0, 1200).join('')
+      return `[${i.kind}] ${cut}${cut.length < text.length ? '…' : ''}`
+    })
+  let record: string | null = null
+  if (a.sessionId) {
+    if (a.provider === 'claude') {
+      const folder = a.cwd.replace(/[^A-Za-z0-9]/g, '-')
+      record = `~/.claude/projects/${folder}/${a.sessionId}.jsonl (Claude Code's record, one JSON object a line)`
+    } else if (a.provider === 'codex')
+      record = `the file under ~/.codex/sessions whose name ends in ${a.sessionId}.jsonl (Codex's record)`
+    else record = `session ${a.sessionId} of ${a.provider}`
+  }
+  let out = `--- The conversation "${a.title}" (${a.provider} in ${a.cwd}), which this message refers to:\n`
+  out += lines.length ? `${lines.join('\n')}\n` : '(None of its messages are at hand here.)\n'
+  if (record) out += `Its whole record: ${record}\n`
+  out += `Aries conversation id: ${a.id}\n`
+  out += `To send that conversation a message when the user asks you to (it arrives there as a new turn, marked as from this conversation, and its reply at the end of that turn comes back here by itself: don't wait or check): the \`aries_orch\` tool with {"action":"send","workerId":"${a.id}","prompt":"…"}, or \`aries worker send ${a.id} <<'EOF'\` … \`EOF\`. Write the message yourself, in your own words: what you think and what you want it to do, with the context it needs. Don't pass the user's words on as they are.\n`
+  return `${out}---`
+}
 
 /** The conversations a sent message refers to, by the names their words after it carry (`--- The conversation "…"`). */
 export function referredNames(text: string): Set<string> {

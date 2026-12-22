@@ -1,6 +1,6 @@
 // The message box at a conversation's foot: what is typed with what it
 // carries (pictures, files, `@` paths) as chips in the text, as the Mac's
-// composer has them; `/` commands and `@` paths as they are typed, the agent's model,
+// composer has them; what a `/` or an `@` lists as it is typed (Suggestions), the agent's model,
 // and send / stop. Over it, the messages queued for the turn's end.
 
 import { MenuView } from '@react-native-menu/menu'
@@ -12,11 +12,12 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
-import { filterMentionableProviders, mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
-import { type Agent, isRunning, type Model, type Provider, providerFamily } from '@aries/core/model'
+import { type Queued, sentSegments } from '@aries/core/conversation'
+import { mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
+import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
-import { hidden, hint, native, type Native } from '@aries/core/slash'
+import { native, type Native } from '@aries/core/slash'
+import { splitConversationMentions } from '@aries/core/text'
 import { ChipInput } from '@/components/ChipInput'
 import { PictureViewer } from '@/components/PictureViewer'
 import { Glass } from '@/components/Glass'
@@ -31,27 +32,28 @@ import {
   addImage,
   bracketName,
   clearAttachments,
+  conversationsComing,
   editQueued,
   imagesJson,
-  loadCommands,
   messageOf,
   nextSendBehavior,
   OBJECT,
   payloadOf,
-  pickMention,
+  queuedWords,
   removeAttachment,
   removeFromQueue,
   sendFromComposer,
   setDraft,
   setSendNextAs,
   steerNow,
-  suggestFiles,
   useChat,
+  withConversations,
 } from './store'
 import { planPicked } from './picked'
 import { cancelDictation, useDictation } from './dictation'
 import { DictationBar, DictationWords, MicButton, useDictating } from './DictationBar'
-import { SentChip } from './Rows'
+import { SentChip, SentConversationChip } from './Rows'
+import { Suggestions } from './Suggestions'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
 import { dispatchMentionedModels } from '@/features/orchestration/store'
@@ -235,13 +237,20 @@ function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => v
     [item.images],
   )
   const free = [...pictures]
-  const parts = sentSegments(item.text.replace(/\n/g, ' '))
+  const names = new Set(item.conversations?.map((c) => c.name))
+  const parts = sentSegments(queuedWords(item).replace(/\n/g, ' '))
   const chip = (name: string, key: string | number) => {
     const at = free.findIndex((p) => p.name === name)
     const thumb = at >= 0 ? free.splice(at, 1)[0].uri : undefined
     return <SentChip key={key} name={name} thumb={thumb} scale={1} onOpen={() => thumb && onOpen(thumb)} />
   }
-  const line = parts.map((p, i) => ('text' in p ? p.text : chip(p.chip, i)))
+  const line = parts.map((p, i) =>
+    'text' in p
+      ? splitConversationMentions(p.text, names).map((c, j) =>
+          'text' in c ? c.text : <SentConversationChip key={`${i}-${j}`} name={c.conversation} scale={1} />,
+        )
+      : chip(p.chip, i),
+  )
   const rest = [...free].map((p) => chip(p.name, `rest-${p.name}`))
   return (
     // A chip opening the line: a zero-width space before it carries the text's line height (as a sent bubble's).
@@ -478,8 +487,6 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   useZh()
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
-  const commands = useChat((s) => s.commands[key])
-  const suggestions = useChat((s) => s.suggestions)
   const providers = useApp((s) => s.providers)
   const provider = providers.find((p) => p.id === agent.provider)
   const fam = providerFamily(agent.provider, providers)
@@ -487,73 +494,24 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const [caret, setCaret] = useState(0)
   const [dispatching, setDispatching] = useState(false)
   const running = isRunning(agent)
-  const trigger = triggerAt(text, caret)
-
-  // The commands are asked for once each time the list opens, not for
-  // each letter typed after the `/`.
-  const slash = trigger?.kind === 'slash'
-  useEffect(() => {
-    if (slash) loadCommands(key)
-  }, [slash, key])
-  const mention = trigger?.kind === 'mention' ? trigger.query : null
-  useEffect(() => {
-    if (mention !== null && cwd) suggestFiles(cwd, mention)
-  }, [mention, cwd])
-
-  const picks = useMemo(() => {
-    if (trigger?.kind === 'slash' && Array.isArray(commands))
-      return filterCommands(
-        commands.filter((c) => !hidden(c.name)),
-        trigger.query,
-        8,
-      ).map((c) => {
-        const h = hint(c.name, fam)
-        const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
-        return {
-          id: c.name,
-          kind: 'slash' as const,
-          label: `/${c.name}`,
-          argHint: c.hint || undefined,
-          detail,
-          providerLabel: undefined as string | undefined,
-          models: undefined as Model[] | undefined,
-          insert: undefined as string | undefined,
-        }
-      })
-    if (trigger?.kind === 'mention') {
-      const modelPicks = filterMentionableProviders(providers, agent.provider, trigger.query).map((mp) => {
-        const firstModel = mp.models[0]
-        return {
-          id: `model:${mp.provider.id}`,
-          kind: 'model' as const,
-          label: `@${mp.provider.label}`,
-          argHint: undefined,
-          detail: firstModel ? firstModel.label : '',
-          providerId: mp.provider.id,
-          providerLabel: mp.provider.label,
-          models: mp.models,
-          // Always insert the unambiguous provider id so accounts with identical labels dispatch accurately.
-          insert: firstModel ? `@${mp.provider.id}:${firstModel.id} ` : `@${mp.provider.id} `,
-        }
-      })
-      const filePicks = (suggestions?.entries ?? []).slice(0, Math.max(0, 8 - modelPicks.length)).map((s) => ({
-        id: relativeTo(s.path, cwd),
-        kind: 'file' as const,
-        label: relativeTo(s.path, cwd) + (s.directory ? '/' : ''),
-        argHint: undefined,
-        detail: '',
-        providerId: undefined as string | undefined,
-        providerLabel: undefined as string | undefined,
-        models: undefined as Model[] | undefined,
-        insert: undefined as string | undefined,
-      }))
-      return [...modelPicks, ...filePicks]
-    }
-    return []
-  }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam, providers, agent.provider])
 
   const send = () => {
     if (dispatching) return
+    // A conversation mentioned a moment ago: its words are on their way, and go with the message.
+    const coming = conversationsComing(key)
+    if (coming) {
+      setDispatching(true)
+      void coming.finally(() => {
+        setDispatching(false)
+        submit(session()?.store.getState().agents[key] ?? agent)
+      })
+      return
+    }
+    submit(agent)
+  }
+  const submit = (agent: Agent) => {
+    const running = isRunning(agent)
+    const text = useChat.getState().drafts[key] ?? ''
     const attached = useChat.getState().attachments[key] ?? NO_LIST
     const rawMsg = messageOf(key)
     const cmd = attached.length ? null : native(rawMsg, fam)
@@ -583,7 +541,11 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
       const submittedChips = useChat.getState().chips[key]
       const { images, attachments } = payloadOf(attached)
       setDispatching(true)
-      void dispatchMentionedModels(agent, direct.targets, direct.prompt, { images: imagesJson(images), attachments })
+      void dispatchMentionedModels(agent, direct.targets, withConversations(key, direct.prompt), {
+        task: direct.prompt,
+        images: imagesJson(images),
+        attachments,
+      })
         .then(({ created, failedTargets }) => {
           if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
           if (useChat.getState().chips[key] !== submittedChips) return
@@ -631,77 +593,15 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
           <Icon sf="arrow.down.left" md="south-west" size={14} color="muted-foreground" />
         </Pressable>
       ) : null}
-      {picks.length > 0 && (
-        <View className="mx-4 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
-          {picks.map((p, i) => (
-            <Pressable
-              key={p.id}
-              onPress={() => {
-                if (!trigger) return
-                if (p.kind === 'model' && p.insert) {
-                  const nextText = text.slice(0, trigger.from) + p.insert + text.slice(trigger.to)
-                  const nextCaret = trigger.from + p.insert.length
-                  setDraft(key, nextText, nextCaret)
-                  setCaret(nextCaret)
-                  return
-                }
-                if (trigger.kind === 'mention') {
-                  pickMention(key, trigger.from, trigger.to, p.id, p.label.endsWith('/'))
-                  setCaret(trigger.from + 2)
-                  return
-                }
-                const next = applyPick(text, trigger, p.id)
-                setDraft(key, next.text, next.caret)
-                setCaret(next.caret)
-              }}
-              className={`gap-0.5 px-3 py-2 active:bg-accent ${i ? 'border-t border-border' : ''}`}
-            >
-              <View className="flex-row items-center gap-1.5">
-                <Text className="font-mono text-sm text-foreground" numberOfLines={1}>
-                  {p.label}
-                </Text>
-                {!!p.argHint && (
-                  <Text className="shrink font-mono text-xs text-muted-foreground" numberOfLines={1}>
-                    {p.argHint}
-                  </Text>
-                )}
-              </View>
-              {!!p.detail && !(p.kind === 'model' && p.models && p.models.length > 1) && (
-                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                  {p.detail}
-                </Text>
-              )}
-              {p.kind === 'model' && p.providerId && p.models && p.models.length > 1 && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  className="mt-1"
-                  contentContainerClassName="flex-row gap-1.5"
-                >
-                  {p.models.slice(0, 6).map((m) => (
-                    <Pressable
-                      key={m.id}
-                      onPress={(e) => {
-                        e.stopPropagation()
-                        if (!trigger) return
-                        const inserted = `@${p.providerId}:${m.id} `
-                        const nextText = text.slice(0, trigger.from) + inserted + text.slice(trigger.to)
-                        const nextCaret = trigger.from + inserted.length
-                        setDraft(key, nextText, nextCaret)
-                        setCaret(nextCaret)
-                      }}
-                      className="rounded-lg bg-secondary px-2 py-1 active:bg-primary/15"
-                    >
-                      <Text className="text-[11px] font-medium text-foreground">{m.label}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              )}
-            </Pressable>
-          ))}
-        </View>
-      )}
+      <Suggestions
+        chatKey={key}
+        caret={caret}
+        onCaret={setCaret}
+        agentId={agent.id}
+        provider={agent.provider}
+        family={fam}
+        cwd={cwd}
+      />
       <RecentPhoto chatKey={key}>
         <ComposerBar
           chatKey={key}
