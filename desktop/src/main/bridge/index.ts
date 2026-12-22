@@ -415,6 +415,7 @@ export function startHosts(): void {
   handle('hosts:disconnect', (conn: number) => bridge?.disconnect(conn))
   handle('hosts:revoke', (id: string) => bridge?.revoke(id))
   handle('hosts:revokeAll', () => bridge?.revokeAll())
+  handle('hosts:renameDevice', (id: string, name: string) => bridge?.renameDevice(id, String(name ?? '')))
   handle('hosts:setFolder', (id: string, folder: string | null) => bridge?.setFolder(id, folder))
   handle('hosts:relay', () => relayEndpoint() ?? '')
   handle('hosts:setRelay', (value: string) => {

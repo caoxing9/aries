@@ -1623,6 +1623,48 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
         .map_err(|_| io::Error::other("Claude Code did not answer in time"))?
 }
 
+/// How long Claude Code has to fetch its models (it takes under a second).
+const MODELS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Has Claude Code fetch its model catalog now. Only a process of its own
+/// does, in the background, once it finds the one it keeps gone stale: so
+/// that is marked stale, and a process started, with none of the user's MCP
+/// servers or hooks, and stopped once the new one is written. Nothing is
+/// sent to a model.
+pub(crate) async fn refresh_models(settings: &Value) -> Result<(), String> {
+    let before = crate::models::claude_fetched(settings);
+    crate::models::expire_claude(settings);
+    let args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ]
+    .map(str::to_owned);
+    let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
+    let mut process =
+        Process::spawn("claude", settings, &cwd, &args, &[]).map_err(|error| error.to_string())?;
+    let fetched = async {
+        loop {
+            if crate::models::claude_fetched(settings) > before {
+                return Ok(());
+            }
+            if let Ok(Some(status)) = process.child.try_wait() {
+                return Err(format!("Claude Code stopped before it had its models: {status}"));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(MODELS_WAIT, fetched)
+        .await
+        .map_err(|_| "Claude Code did not fetch its models in time".to_owned())?
+}
+
 /// Claude Code's commands with its skills marked as Codex's are (`"kind":"skill"`), so a slash further in a message,
 /// where only a skill is offered, finds them: a skill is anything not built in (the user's, a project's, a plugin's), or
 /// a built-in one Claude Code describes for its menu (its bundled skills: `dataviz`, `simplify`, …). A version that
@@ -1784,6 +1826,58 @@ fn build_cli_args(start: &Start) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Claude Code keeping its files in `dir`, a catalog of `old` in them
+    /// good for an hour yet, whose CLI is `script`.
+    #[cfg(unix)]
+    fn keeping_a_catalog(dir: &std::path::Path, script: &str) -> Value {
+        use std::os::unix::fs::PermissionsExt;
+        let catalogs = dir.join("cache/model-catalog");
+        std::fs::create_dir_all(&catalogs).unwrap();
+        std::fs::write(
+            catalogs.join("me-cc.json"),
+            json!({"version":2,"fetchedAt":1000,"staleAt":u32::MAX,
+                "catalog":{"config":{"models":[{"id":"old","name":"Old"}]}}})
+            .to_string(),
+        )
+        .unwrap();
+        let cli = dir.join("claude-cli");
+        std::fs::write(&cli, format!("#!/bin/sh\ncd '{}'\n{script}\n", catalogs.display())).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        json!({"command":[cli],"env":{"CLAUDE_CONFIG_DIR":dir}})
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn models_are_fetched_anew_though_the_catalog_is_not_stale_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        // As Claude Code does: only one gone stale is fetched again, and it
+        // stays until it is stopped.
+        let settings = keeping_a_catalog(
+            dir.path(),
+            r#"grep -q '"staleAt":0' me-cc.json || exec sleep 30
+echo '{"fetchedAt":2000,"staleAt":9000,"catalog":{"config":{"models":[{"id":"new","name":"New"}]}}}' > new
+mv new me-cc.json
+exec sleep 30"#,
+        );
+        let ids = || crate::models::list("claude", &settings)[0]["id"].clone();
+        assert_eq!(ids(), "old");
+        let refreshed = tokio::task::LocalSet::new().run_until(refresh_models(&settings)).await;
+        assert_eq!(refreshed, Ok(()));
+        assert_eq!(ids(), "new");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn models_stay_listed_when_they_cannot_be_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = keeping_a_catalog(dir.path(), "exit 3");
+        let started = std::time::Instant::now();
+        let refreshed = tokio::task::LocalSet::new().run_until(refresh_models(&settings)).await;
+        assert!(refreshed.unwrap_err().contains("stopped before"));
+        assert!(started.elapsed() < MODELS_WAIT);
+        assert_eq!(crate::models::list("claude", &settings)[0]["id"], "old");
+    }
 
     #[test]
     fn skills_are_marked_among_claude_commands() {

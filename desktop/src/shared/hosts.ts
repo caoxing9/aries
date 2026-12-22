@@ -123,6 +123,8 @@ export interface HostsBridge {
   disconnect(conn: number): Promise<void>
   revoke(deviceId: string): Promise<void>
   revokeAll(): Promise<void>
+  /** Names a paired device on this Mac; it stays connected. */
+  renameDevice(deviceId: string, name: string): Promise<void>
   /** Keeps a device to one folder of this Mac (`null`: all of it). */
   setFolder(deviceId: string, folder: string | null): Promise<void>
 

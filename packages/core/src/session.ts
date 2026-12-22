@@ -19,7 +19,17 @@ import {
   type Workspace,
   workspaceOf,
 } from './model'
-import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf } from './timeline'
+import {
+  applyLive,
+  type Cursor,
+  cutBefore,
+  type Item,
+  itemOf,
+  joinLive,
+  mergeTimelineTail,
+  pageOf,
+  type TimelineTailEvent,
+} from './timeline'
 import { messagePictures } from './conversation'
 import { type UserGroup, userGroupsOf } from './sidebar'
 
@@ -121,7 +131,13 @@ export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: st
 function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
   const last = shown[shown.length - 1]
   if (last?.kind !== 'user' || !last.messageId) return record
-  const known = record.some((i) => i.kind === 'user' && (i.messageId === last.messageId || i.text === last.text))
+  const known = record.some(
+    (i) =>
+      i.kind === 'user' &&
+      (i.messageId !== undefined || last.messageId !== undefined
+        ? i.messageId === last.messageId
+        : i.text === last.text),
+  )
   return known ? record : [...record, last]
 }
 
@@ -191,6 +207,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   const watchCounts = new Map<string, number>()
   const peekCounts = new Map<string, number>()
   const timelineOrder = new Set<string>(Object.keys(initial.timelines ?? {}))
+  // A conversation can be refreshed by opening it, reconnecting, finishing a
+  // turn, and a provider replacement at the same time. Keep the newest tail
+  // request authoritative. Long histories make an older request slow enough
+  // that without this guard it can overwrite the page that arrived later.
+  const timelineTailRequests = new Map<string, number>()
+  const timelineTailEvents = new Map<string, { request: number; events: TimelineTailEvent[] }>()
+  let nextTimelineTailRequest = 0
   let lastSubscribedKey: string | null = null
 
   const isActiveTimeline = (agentId: string): boolean =>
@@ -548,6 +571,12 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         switch (event.type) {
           case 'timeline': {
             const item = itemOf(event.item)
+            const tail = timelineTailEvents.get(agentId)
+            if (item && tail && tail.request === timelineTailRequests.get(agentId)) {
+              const epoch = typeof payload.epoch === 'string' ? payload.epoch : ''
+              const seq = typeof payload.seq === 'number' ? payload.seq : undefined
+              if (epoch && seq !== undefined) tail.events.push({ epoch, seq, item })
+            }
             const t = pendingStream.get(agentId) ?? get().timelines[agentId]
             const next = item && t ? joinLive(t, item, payload) : null
             if (next) queueStreamTimeline(agentId, { ...t, ...next })
@@ -594,6 +623,9 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   /** `refreshing`: a quiet fetch that says so, for a conversation opened (or reconnected to) with rows kept from before. */
   async function fetchTimelineTail(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
+    const request = ++nextTimelineTailRequest
+    timelineTailRequests.set(agentId, request)
+    timelineTailEvents.set(agentId, { request, events: [] })
     touchTimeline(agentId)
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
     else if (refreshing && get().timelines[agentId]) patchTimeline(agentId, () => ({ refreshing: true }))
@@ -608,18 +640,35 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         syncSubscription(agentId),
       ])
       const page = pageOf(payload)
-      patchTimeline(agentId, (t) => ({
-        // Rows sent from here that the record does not have yet stay.
-        items: keepUnconfirmed(t.items, page.items),
-        hasOlder: page.hasOlder,
-        startCursor: page.startCursor,
-        endCursor: page.endCursor,
-        loading: false,
-        refreshing: false,
-      }))
+      // A newer refresh for this conversation won the race while this one
+      // was reading the service. Its result is stale and must not clear or
+      // replace the visible history.
+      if (timelineTailRequests.get(agentId) !== request) return
+      const buffered = timelineTailEvents.get(agentId)
+      if (buffered?.request === request) timelineTailEvents.delete(agentId)
+      const events = buffered?.events ?? []
+      patchTimeline(agentId, (t) => {
+        const merged = mergeTimelineTail(t, page, events, keepUnconfirmed)
+        const retained = merged.items === t.items
+        // Rows sent from here that the record does not have yet stay. A
+        // stream event may have arrived before this page response. Retain a
+        // newer cached tail when it already contains the page's user-message
+        // anchor. On a first load, replaying the buffered events onto the page
+        // keeps the page's history as well as the live reply.
+        return {
+          items: merged.items,
+          hasOlder: merged.hasOlder ?? (retained ? t.hasOlder || page.hasOlder : page.hasOlder),
+          startCursor: merged.startCursor ?? (retained ? t.startCursor : page.startCursor),
+          endCursor: merged.endCursor,
+          loading: false,
+          refreshing: false,
+        }
+      })
       const agent = agentOf(payload.agent)
       if (agent) upsertAgent(agent)
     } catch (error) {
+      if (timelineTailRequests.get(agentId) !== request) return
+      timelineTailEvents.delete(agentId)
       patchTimeline(agentId, () => ({ loading: false, refreshing: false, error: (error as Error).message }))
     }
   }
@@ -807,6 +856,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       .request('set_agent_thinking_request', { agentId, thinkingOptionId })
       .catch(failed('Could not change the thinking level'))
 
+  /** A model picker opened: newer models, if any came out, follow as a snapshot. An older service has no such request. */
+  const freshenModels = (): void => {
+    client.request('provider.models.freshen.request').catch(() => {})
+  }
+
   /**
    * The conversation continued by another agent, in place (the service's structured handoff): its timeline
    * kept, a brief of it handed to `provider`. The model, else that agent's default; the permission level
@@ -921,6 +975,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     setAgentModel,
     setAgentMode,
     setAgentThinking,
+    freshenModels,
     handoffAgent,
     renameAgent,
     pinAgent,

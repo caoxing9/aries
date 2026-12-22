@@ -2519,9 +2519,14 @@ fn session(
     let computer = may_act
         .then(|| crate::computer::for_session(&host.home, &config))
         .flatten();
+    // Web pages through OpenSkydive, where the user chose that.
+    let skydive = computer
+        .as_ref()
+        .and_then(|_| crate::computer::skydive_for_session(&host.home, &config));
     if family == "claude"
         && let Some(driver) = computer.as_deref()
-        && let Some(dir) = crate::computer::ensure_claude_plugin(&host.home, driver)
+        && let Some(dir) =
+            crate::computer::ensure_claude_plugin(&host.home, driver, skydive.as_deref())
     {
         plugins.push(dir.display().to_string());
     }
@@ -2544,10 +2549,11 @@ fn session(
     let worker_instructions = field("workerInstructions");
     let base_prompt =
         provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
-    let base_prompt = provider::join_instructions(
-        base_prompt.as_deref(),
-        computer.is_some().then(crate::computer::hint),
-    );
+    let computer_hint = computer
+        .is_some()
+        .then(|| crate::computer::hint(skydive.is_some()));
+    let base_prompt =
+        provider::join_instructions(base_prompt.as_deref(), computer_hint.as_deref());
     let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
     let vars_hint = crate::vars::hint(&names);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
@@ -2579,6 +2585,7 @@ fn session(
         todo: todo_on,
         // Claude has it from its plugin folder instead.
         computer: computer.filter(|_| family != "claude"),
+        skydive: skydive.filter(|_| family != "claude"),
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
     if let Some(board_shared) =
@@ -3255,6 +3262,17 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             ))
         }
         .await,
+        // A model picker opened: what is listed stands, and newer models
+        // follow as a snapshot.
+        "provider.models.freshen.request" => {
+            let mut host = shared.borrow_mut();
+            crate::config::read(&host.home)
+                .map_err(|error| error.to_string())
+                .map(|config| {
+                    crate::models::watch::freshen(shared, &mut host, &config);
+                    reply(json!({}))
+                })
+        }
         "refresh_providers_snapshot_request" => async {
             let single = request["provider"]
                 .as_str()
@@ -3262,7 +3280,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 .filter(|s| !s.is_empty());
             if let Some(name) = single {
                 let (settings, family) = provider_of(name)?;
-                if let Some(family @ ("antigravity" | "grok" | "dsh")) = family {
+                if let Some(family @ ("antigravity" | "claude" | "grok" | "dsh")) = family {
                     crate::models::watch::refresh(shared, name, family, settings).await?;
                 }
             } else {
@@ -3271,11 +3289,13 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 let mut tasks = Vec::new();
                 for name in provider::names(&config) {
                     let settings = &config["providers"][name];
-                    let Some(family @ ("antigravity" | "grok" | "dsh")) = provider::family(name, settings) else {
+                    let Some(family @ ("antigravity" | "claude" | "grok" | "dsh")) = provider::family(name, settings)
+                    else {
                         continue;
                     };
                     if settings["enabled"] == false || provider::executable(family, settings).is_none()
-                        || (family == "antigravity" && !provider::local_signed_in(family, settings))
+                        || (matches!(family, "antigravity" | "claude")
+                            && !provider::local_signed_in(family, settings))
                     {
                         continue;
                     }

@@ -521,6 +521,28 @@ pub(crate) fn computer_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
     })
 }
 
+/// OpenSkydive's stdio MCP server, given a session while web pages go
+/// through it ([`crate::computer::skydive_for_session`]).
+pub(crate) fn skydive_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
+    let program = start.orchestration.skydive.as_deref()?;
+    Some(OrchMcpSpec {
+        command: program.display().to_string(),
+        args: crate::computer::SKYDIVE_ARGS.map(str::to_owned).to_vec(),
+        env: Vec::new(),
+    })
+}
+
+/// `skydive_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
+pub(crate) fn acp_skydive_mcp_server(start: &Start) -> Option<Value> {
+    let spec = skydive_mcp_spec(start)?;
+    Some(json!({
+        "name": crate::computer::SKYDIVE,
+        "command": spec.command,
+        "args": spec.args,
+        "env": [],
+    }))
+}
+
 /// `computer_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
 pub(crate) fn acp_computer_mcp_server(start: &Start) -> Option<Value> {
     let spec = computer_mcp_spec(start)?;
@@ -586,13 +608,15 @@ pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
 }
 
 /// ACP `mcpServers` list: `aries_orch` if eligible, `aries_memory` while
-/// memory is on, and `cua-driver` while computer use is on.
+/// memory is on, and `cua-driver` while computer use is on (`openskydive`
+/// with it, while web pages go through that).
 pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
     acp_orch_mcp_server(start)
         .into_iter()
         .chain(acp_memory_mcp_server(start))
         .chain(acp_todo_mcp_server(start))
         .chain(acp_computer_mcp_server(start))
+        .chain(acp_skydive_mcp_server(start))
         .collect()
 }
 

@@ -1,5 +1,6 @@
 // Computer use: a call to Cua Driver (the `cua-driver` MCP server the
-// service gives every session while computer use is on), as the
+// service gives every session while computer use is on) or to OpenSkydive
+// (`openskydive`, for web pages where the user chose it), as the
 // conversation shows it: what it did, and in which app.
 
 import { t } from './i18n'
@@ -12,7 +13,7 @@ type Json = Record<string, unknown>
  * of the user's own (`mcp__cua-driver__click`), Codex's `cua-driver.click`.
  */
 export function computerTool(name: string): string | null {
-  const m = /(?:^|__|_)cua-driver(?:__|\.)([a-z_]+)$/.exec(name)
+  const m = /(?:^|__|_)(?:cua-driver|openskydive)(?:__|\.)([a-z_]+)$/.exec(name)
   return m ? m[1] : null
 }
 
@@ -36,17 +37,20 @@ export function computerVerb(tool: string): string {
     case 'browser_click':
       return t('Click')
     case 'type_text':
+    case 'type':
     case 'set_value':
     case 'browser_type':
       return t('Type text')
     case 'press_key':
     case 'hotkey':
+    case 'key':
       return t('Press keys')
     case 'scroll':
       return t('Scroll')
     case 'drag':
       return t('Drag')
     case 'launch_app':
+    case 'open':
       return t('Open app')
     case 'list_apps':
       return t('List apps')
@@ -58,6 +62,8 @@ export function computerVerb(tool: string): string {
     case 'get_browser_state':
     case 'zoom':
     case 'verify_state':
+    case 'observe':
+    case 'find':
       return t('Look at screen')
     case 'browser_navigate':
       return t('Open page')

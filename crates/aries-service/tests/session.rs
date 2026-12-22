@@ -4968,6 +4968,61 @@ async fn replacing_the_cli_path_during_a_turn_retires_the_old_catalog_writer() {
     assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "high");
 }
 
+/// Claude Code as it keeps its catalog: fetched again only once stale, with
+/// a model more each time (`m1`, `m2`, …), all of them long ago.
+const CLAUDE_WITH_A_CATALOG: &str = r#"#!/bin/sh
+case "$*" in *--strict-mcp-config*) ;; *) exit 0 ;; esac
+cd "$CLAUDE_CONFIG_DIR/cache/model-catalog" || exit 1
+grep -q '"staleAt":0' me-cc.json || exec sleep 30
+n=$(($(cat fetches) + 1))
+echo $n > fetches
+echo '{"fetchedAt":'$n'000,"staleAt":9999999999999,"catalog":{"config":{"models":[{"id":"m'$n'","name":"M"}]}}}' > new
+mv new me-cc.json
+exec sleep 30
+"#;
+
+#[tokio::test]
+async fn claude_s_new_models_are_listed_after_an_update_when_a_picker_opens_and_on_refresh() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    let profile = home.join("claude-home");
+    let catalogs = profile.join("cache/model-catalog");
+    fs::create_dir_all(&catalogs).unwrap();
+    fs::write(catalogs.join("fetches"), "0").unwrap();
+    fs::write(
+        catalogs.join("me-cc.json"),
+        r#"{"fetchedAt":1,"staleAt":9999999999999,"catalog":{"config":{"models":[{"id":"m0","name":"M"}]}}}"#,
+    )
+    .unwrap();
+    install(home, "claude", CLAUDE_WITH_A_CATALOG);
+    let settings = json!({"env":{"CLAUDE_CONFIG_DIR":profile,"ANTHROPIC_API_KEY":"key"}});
+    fs::write(home.join("config.json"), json!({"providers":{"claude":settings}}).to_string()).unwrap();
+    service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
+    let mut socket = service.connect(true).await;
+    let model = |message: &Value| {
+        message["payload"]["entries"].as_array().unwrap().iter()
+            .find(|entry| entry["provider"] == "claude").unwrap()["models"][0]["id"].clone()
+    };
+    async fn told(socket: &mut Socket, wanted: &str, model: impl Fn(&Value) -> Value) {
+        loop {
+            let message = read(socket).await["message"].clone();
+            if message["type"] == "providers_snapshot_update" && model(&message) == wanted {
+                return;
+            }
+        }
+    }
+    let listed = ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    assert_eq!(model(&listed), "m0", "what is kept is listed at once");
+    // A CLI not seen before (installed, or updated since).
+    told(&mut socket, "m1", model).await;
+    let opened = ask(&mut socket, json!({"type":"provider.models.freshen.request"})).await;
+    assert_eq!(opened["type"], "provider.models.freshen.response", "{opened}");
+    told(&mut socket, "m2", model).await;
+    let refreshed = ask(&mut socket,
+        json!({"type":"refresh_providers_snapshot_request","provider":"claude"})).await;
+    assert_eq!(model(&refreshed), "m3");
+}
+
 #[tokio::test]
 async fn upgrading_a_cli_refreshes_the_thinking_levels_of_each_signed_in_profile() {
     let service = Service(tempfile::tempdir().unwrap());

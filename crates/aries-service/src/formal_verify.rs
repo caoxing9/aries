@@ -581,6 +581,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             memory: false,
             todo: false,
             computer: None,
+            skydive: None,
         },
     );
 
@@ -596,6 +597,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             memory: false,
             todo: false,
             computer: None,
+            skydive: None,
         },
     );
 
@@ -692,6 +694,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             memory: false,
             todo: false,
             computer: None,
+            skydive: None,
         },
     );
 

@@ -5,6 +5,7 @@
 // agent's default model, the permission level carried over.
 
 import { router, useLocalSearchParams } from 'expo-router'
+import { useEffect } from 'react'
 import { Alert, ScrollView } from 'react-native'
 import { isRunning, providerAvailable } from '@aries/core/model'
 import { modelLabel, modesOf, pickableModels, thinkingOptions } from '@aries/core/models'
@@ -20,6 +21,7 @@ export default function AgentOptions() {
   const agent = useApp((s) => s.agents[agentId])
   const providers = useApp((s) => s.providers)
   const provider = agent ? providers.find((p) => p.id === agent.provider) : undefined
+  useEffect(() => session()?.freshenModels(), [])
   if (!agent) return null
   const s = session()
   const patch = (fields: Partial<typeof agent>) => s?.upsertAgent({ ...agent, ...fields })

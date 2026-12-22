@@ -16,6 +16,12 @@
 //! desktop app asks for those grants. Elsewhere `cua-driver mcp` owns its
 //! runtime directly and ends with the session.
 //!
+//! Web pages can go through OpenSkydive instead (`computerUse.browser`:
+//! `"openskydive"`, [`skydive_for_session`]), on a Mac where the desktop app
+//! has it on: it reads and works them through Accessibility, as any app, so
+//! Chrome never asks the user to allow debugging, as it does when the driver
+//! attaches to it. The page is in front meanwhile.
+//!
 //! What a session may do with it is the provider's to ask, like any MCP
 //! tool. The driver's telemetry is off: what happens on this computer stays
 //! on it.
@@ -33,6 +39,11 @@ use std::{
 
 /// The MCP server's name in every agent.
 pub const SERVER: &str = "cua-driver";
+/// OpenSkydive's MCP server's name in every agent, and its choice in
+/// `computerUse.browser`.
+pub const SKYDIVE: &str = "openskydive";
+/// OpenSkydive's arguments as an MCP server (with none it may start as the app).
+pub const SKYDIVE_ARGS: [&str; 1] = ["mcp"];
 /// The Cua Driver release Aries runs.
 pub const VERSION: &str = "0.73.7";
 /// Aries's bundle id, which an embedded driver reports its grants under.
@@ -53,8 +64,14 @@ const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
 }
 "#;
 
-/// What a session is told while it has the driver.
-const HINT: &str = "<computer_use>\nYou can use the apps on this computer through the `cua-driver` MCP tools. Prefer a CLI, an API or the files when they can do the task; use the apps when the task is in their interface or the user asks for it. A web page that needs the user's logins is such a task: work in their own browser, in a tab you open, with the driver's browser tools (`get_browser_state`, then `browser_navigate`, `browser_click`, `browser_type`), not a browser of your own, which has no logins and meets bot checks. Do not sign in, buy, send, delete or post for the user without their say-so. Work in the background: act on an app's window without bringing it forward or moving the user's pointer, and bring it forward only when a background action did not take. Never touch password managers, Keychain Access or Aries itself. Leave the desktop as you found it.\n</computer_use>";
+/// What a session is told while it has the driver: around how it works in
+/// web pages, [`WEB`] or [`WEB_SKYDIVE`].
+const HINT: [&str; 2] = [
+    "<computer_use>\nYou can use the apps on this computer through the `cua-driver` MCP tools. Prefer a CLI, an API or the files when they can do the task; use the apps when the task is in their interface or the user asks for it.",
+    " Do not sign in, buy, send, delete or post for the user without their say-so. Work in the background: act on an app's window without bringing it forward or moving the user's pointer, and bring it forward only when a background action did not take. Never touch password managers, Keychain Access or Aries itself. Leave the desktop as you found it.\n</computer_use>",
+];
+const WEB: &str = " A web page that needs the user's logins is such a task: work in their own browser, in a tab you open, with the driver's browser tools (`get_browser_state`, then `browser_navigate`, `browser_click`, `browser_type`), not a browser of your own, which has no logins and meets bot checks.";
+const WEB_SKYDIVE: &str = " A web page that needs the user's logins is such a task: work in their own browser through the `openskydive` MCP tools, not a browser of your own, which has no logins and meets bot checks. `open` the page's URL (it comes to the front, the one exception to working in the background below), then `observe` and `act`; `openskydive` sees only the app in front, so `open` the browser again if another app came forward. The user chose this so that Chrome does not ask them to allow debugging: use the driver's `browser_*` tools, or anything else that attaches to Chrome's debugging port, only when `openskydive` cannot do the task. If a call says the user pressed Esc, stop and ask them.";
 
 /// One platform's release archive: its file name, SHA-256 and the program
 /// in it.
@@ -129,6 +146,65 @@ pub fn enabled(config: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the user has web pages go through OpenSkydive.
+fn browser_skydive(config: &Value) -> bool {
+    config
+        .pointer("/computerUse/browser")
+        .and_then(Value::as_str)
+        == Some(SKYDIVE)
+}
+
+/// The OpenSkydive program, while the desktop app has it on (`enabled` in
+/// `~/.aries/openskydive`, see `desktop/src/main/computer.ts`): that of the
+/// app it downloaded, or of one installed on its own.
+fn skydive_program(user: &Path) -> Option<PathBuf> {
+    let own = user.join(".aries/openskydive");
+    if !cfg!(target_os = "macos") || !own.join("enabled").is_file() {
+        return None;
+    }
+    [
+        own.join("OpenSkydive.app"),
+        PathBuf::from("/Applications/OpenSkydive.app"),
+        user.join("Applications/OpenSkydive.app"),
+    ]
+    .into_iter()
+    .map(|app| app.join("Contents/MacOS/openskydive"))
+    .find(|program| program.is_file())
+}
+
+fn user_home() -> PathBuf {
+    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
+/// OpenSkydive for a session that has the driver, while web pages go through
+/// it and it is on; `None` otherwise.
+pub fn skydive_for_session(home: &Path, config: &Value) -> Option<PathBuf> {
+    if !browser_skydive(config) {
+        return None;
+    }
+    skydive_link(home, &skydive_program(&user_home())?)
+}
+
+/// `program` by a link of ours, `<home>/openskydive/openskydive`. Run by its
+/// path in the app, macOS would take a session's server for the app itself:
+/// the capsule's link would go to it, and Aries would end it with the
+/// capsule. (A copy does not run: its signature is bound to the app.)
+#[cfg(unix)]
+fn skydive_link(home: &Path, program: &Path) -> Option<PathBuf> {
+    let link = home.join(SKYDIVE).join(SKYDIVE);
+    if fs::read_link(&link).ok().as_deref() != Some(program) {
+        fs::create_dir_all(link.parent()?).ok()?;
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(program, &link).ok()?;
+    }
+    Some(link)
+}
+
+#[cfg(not(unix))]
+fn skydive_link(_home: &Path, _program: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// The driver named by `ARIES_CUA_DRIVER_PATH`, or the one beside the
 /// service, as the Mac app carries it.
 fn bundled() -> Option<PathBuf> {
@@ -169,9 +245,10 @@ pub fn args() -> Vec<String> {
     }
 }
 
-/// What a session is told while it has the driver.
-pub fn hint() -> &'static str {
-    HINT
+/// What a session is told while it has the driver, and OpenSkydive for web
+/// pages (`skydive`) or not.
+pub fn hint(skydive: bool) -> String {
+    HINT.join(if skydive { WEB_SKYDIVE } else { WEB })
 }
 
 /// The driver for a session that may act, while computer use is on and
@@ -188,8 +265,9 @@ pub fn for_session(home: &Path, config: &Value) -> Option<PathBuf> {
 }
 
 /// A Claude Code plugin folder (`--plugin-dir`) under
-/// `<home>/computer-plugin`, whose `.mcp.json` starts the driver.
-pub fn ensure_claude_plugin(home: &Path, driver: &Path) -> Option<PathBuf> {
+/// `<home>/computer-plugin`, whose `.mcp.json` starts the driver, and
+/// OpenSkydive where the session has it.
+pub fn ensure_claude_plugin(home: &Path, driver: &Path, skydive: Option<&Path>) -> Option<PathBuf> {
     let root = home.join("computer-plugin");
     write(
         &root.join(".claude-plugin").join("plugin.json"),
@@ -199,11 +277,17 @@ pub fn ensure_claude_plugin(home: &Path, driver: &Path) -> Option<PathBuf> {
         .iter()
         .map(|(name, value)| ((*name).to_owned(), json!(value)))
         .collect();
-    let said = json!({"mcpServers": {SERVER: {
+    let mut said = json!({"mcpServers": {SERVER: {
         "command": driver.display().to_string(),
         "args": args(),
         "env": env,
     }}});
+    if let Some(skydive) = skydive {
+        said["mcpServers"][SKYDIVE] = json!({
+            "command": skydive.display().to_string(),
+            "args": SKYDIVE_ARGS,
+        });
+    }
     write(
         &root.join(".mcp.json"),
         &format!("{}\n", serde_json::to_string_pretty(&said).ok()?),
@@ -448,21 +532,36 @@ pub fn status(home: &Path) -> Value {
         },
         // Embedded on a Mac: the grants are Aries's own, which the app asks for.
         "embedded": cfg!(target_os = "macos"),
+        // What web pages go through, and whether OpenSkydive is on to be it.
+        "browser": if browser_skydive(&config) { SKYDIVE } else { SERVER },
+        "skydive": skydive_program(&user_home()).is_some(),
     })
 }
 
-/// `computer/status`, `computer/set` (`enabled`) and `computer/install`.
+/// `computer/status`, `computer/set` (`enabled`, `browser`) and `computer/install`.
 pub fn handle(home: &Path, request: &Value) -> Result<Value, String> {
     let kind = request["type"].as_str().unwrap_or_default();
     match kind {
         "computer/status" => {}
         "computer/set" => {
-            let on = request["enabled"]
-                .as_bool()
-                .ok_or("computer/set needs enabled")?;
-            crate::config::update(home, &json!({"computerUse": {"enabled": on}}))
+            let on = request["enabled"].as_bool();
+            let browser = request["browser"].as_str();
+            if on.is_none() && browser.is_none() {
+                return Err("computer/set needs enabled or browser".into());
+            }
+            let mut changes = json!({});
+            if let Some(on) = on {
+                changes["enabled"] = json!(on);
+            }
+            if let Some(browser) = browser {
+                if ![SERVER, SKYDIVE].contains(&browser) {
+                    return Err(format!("Unknown browser {browser}"));
+                }
+                changes["browser"] = json!(browser);
+            }
+            crate::config::update(home, &json!({"computerUse": changes}))
                 .map_err(|error| error.to_string())?;
-            if on {
+            if on == Some(true) {
                 prepare(home);
             }
         }
@@ -531,7 +630,7 @@ mod tests {
     fn claude_starts_the_driver_from_its_plugin_with_telemetry_off() {
         let home = tempfile::tempdir().unwrap();
         let driver = Path::new("/Applications/Aries.app/Contents/Resources/service/cua-driver");
-        let root = ensure_claude_plugin(home.path(), driver).unwrap();
+        let root = ensure_claude_plugin(home.path(), driver, None).unwrap();
         assert!(root.join(".claude-plugin/plugin.json").is_file());
         let servers: Value =
             serde_json::from_slice(&fs::read(root.join(".mcp.json")).unwrap()).unwrap();
@@ -539,6 +638,71 @@ mod tests {
         assert_eq!(server["command"], driver.display().to_string());
         assert_eq!(server["args"], json!(args()));
         assert_eq!(server["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"], "false");
+        assert!(servers["mcpServers"].get(SKYDIVE).is_none());
+
+        let skydive = Path::new("/tmp/aries/openskydive/openskydive");
+        ensure_claude_plugin(home.path(), driver, Some(skydive)).unwrap();
+        let servers: Value =
+            serde_json::from_slice(&fs::read(root.join(".mcp.json")).unwrap()).unwrap();
+        assert!(servers["mcpServers"].get(SERVER).is_some());
+        assert_eq!(
+            servers["mcpServers"][SKYDIVE],
+            json!({"command": "/tmp/aries/openskydive/openskydive", "args": ["mcp"]})
+        );
+    }
+
+    #[test]
+    fn the_hint_names_what_web_pages_go_through() {
+        let driver = hint(false);
+        assert!(driver.contains("`browser_navigate`") && !driver.contains(SKYDIVE));
+        let skydive = hint(true);
+        assert!(skydive.contains("`openskydive`") && !skydive.contains("`browser_navigate`"));
+        for hint in [driver, skydive] {
+            assert!(hint.starts_with("<computer_use>") && hint.ends_with("</computer_use>"));
+            assert!(hint.contains("Do not sign in, buy, send, delete or post"));
+        }
+    }
+
+    #[test]
+    fn the_browser_is_set_without_touching_the_switch() {
+        let home = tempfile::tempdir().unwrap();
+        let set = |body: Value| {
+            let mut request = json!({"type": "computer/set", "requestId": "r"});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(body.as_object().unwrap().clone());
+            handle(home.path(), &request)
+        };
+        let reply = set(json!({"browser": "openskydive"})).unwrap();
+        let payload = &reply["message"]["payload"];
+        assert_eq!(payload["browser"], "openskydive");
+        assert_eq!(payload["enabled"], false);
+        assert!(browser_skydive(&crate::config::read(home.path()).unwrap()));
+        let reply = set(json!({"browser": "cua-driver"})).unwrap();
+        assert_eq!(reply["message"]["payload"]["browser"], "cua-driver");
+        assert!(set(json!({"browser": "netscape"})).is_err());
+        assert!(set(json!({})).is_err());
+        assert_eq!(skydive_for_session(home.path(), &json!({})), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn openskydive_is_run_by_our_link_only_while_it_is_on() {
+        let user = tempfile::tempdir().unwrap();
+        let own = user.path().join(".aries/openskydive");
+        let program = own.join("OpenSkydive.app/Contents/MacOS/openskydive");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "").unwrap();
+        assert_eq!(skydive_program(user.path()), None);
+        fs::write(own.join("enabled"), "").unwrap();
+        assert_eq!(skydive_program(user.path()), Some(program.clone()));
+
+        let home = tempfile::tempdir().unwrap();
+        skydive_link(home.path(), Path::new("/gone/openskydive")).unwrap();
+        let link = skydive_link(home.path(), &program).unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), program);
+        assert!(!link.display().to_string().contains(".app/"));
     }
 
     #[test]

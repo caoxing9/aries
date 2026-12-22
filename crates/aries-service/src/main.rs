@@ -571,7 +571,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 continue;
                             }
                             "subscribe_terminals_request" | "create_terminal_request" | "kill_terminal_request" | "terminal_input" => terminal::dispatch(&shared,request),
-                            "provider_diagnostic_request" | "provider.install.request" | "provider.installs.request" | "provider.install.cancel.request" | "refresh_providers_snapshot_request" | "fetch_recent_provider_sessions_request" | "workspace.recovery.restore.request" | "import.projects.request" | "import_agent_request" | "refresh_agent_request"
+                            "provider_diagnostic_request" | "provider.install.request" | "provider.installs.request" | "provider.install.cancel.request" | "provider.models.freshen.request" | "refresh_providers_snapshot_request" | "fetch_recent_provider_sessions_request" | "workspace.recovery.restore.request" | "import.projects.request" | "import_agent_request" | "refresh_agent_request"
                             | "provider.login.start.request" | "provider.login.wait.request" | "provider.login.cancel.request"
                             | "provider.login.callback.request" | "provider.logout.request" | "delete_agents_request"
                             | "worktrees.storage.request" | "worktrees.cleanup.request" => {

@@ -73,6 +73,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -141,6 +142,8 @@ import {
   pinAgent,
   pinWorkspace,
   recoverWorkspace,
+  renameAgent,
+  renameWorkspace,
   setSidebarRows,
   showNewWorkspace,
   showPage,
@@ -178,6 +181,7 @@ import {
 } from './orchestration'
 import { useConversation } from './conversation/store'
 import { StatusMark } from './shell/StatusMark'
+import { focusLists, useFocus } from '@/store/focus'
 
 const NO_SUBS: Subagent[] = []
 const NO_AGENTS: Agent[] = []
@@ -289,9 +293,31 @@ function useCommandHeld(enabled: boolean): boolean {
 export function Sidebar() {
   const view = useApp((s) => s.view)
   const todoEnabled = useTodos((s) => s.enabled)
+  // Focus mode: the project in focus, if it still exists.
+  const focus = useFocus((s) => s.projectId)
+  const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
   useEffect(() => {
     ensureTodoSubscription()
   }, [])
+  if (focused) {
+    return (
+      <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus={focused}>
+        <div className="drag h-10 shrink-0" />
+        <HostLine />
+        <div className="px-2 pb-2">
+          <NavItem
+            icon={<Plus />}
+            label={t('New')}
+            active={view.kind === 'new' && !view.scoped}
+            onClick={() => showNewWorkspace(focused)}
+          />
+          <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
+        </div>
+        <FocusList projectId={focused} />
+        <Footer />
+      </aside>
+    )
+  }
   return (
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
       {/* Where the title bar was: it drags the window; the traffic lights and the toggle sit on it. */}
@@ -329,6 +355,48 @@ export function Sidebar() {
       <ProjectList />
       <Footer />
     </aside>
+  )
+}
+
+const FOCUS_SECTIONS = [
+  ['needs', 'Waiting for you'],
+  ['running', 'Running'],
+  ['done', 'Finished, unread'],
+  ['rest', 'Everything else'],
+] as const
+
+/**
+ * The sidebar in focus mode: the project's conversations only, in one list
+ * by what each asks of you, the rest folded (`@/store/focus`).
+ */
+function FocusList({ projectId }: { projectId: string }) {
+  const agents = useApp((s) => s.agents)
+  const workspaces = useApp((s) => s.workspaces)
+  const lists = useMemo(() => focusLists(projectId, agents, workspaces), [projectId, agents, workspaces])
+  const [restOpen, setRestOpen] = useState(false)
+  const [folded, setFolded] = useState<string[]>([])
+  const empty = !lists.needs.length && !lists.running.length && !lists.done.length && !lists.rest.length
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="focus-list">
+      {empty && (
+        <div className="mx-4 mt-2 text-[12px] text-muted-foreground">{t('No conversations in this project yet')}</div>
+      )}
+      {FOCUS_SECTIONS.map(([key, title]) => {
+        const list = lists[key]
+        if (!list.length) return null
+        const isFolded = key === 'rest' ? !restOpen : folded.includes(key)
+        const toggle = () =>
+          key === 'rest'
+            ? setRestOpen((o) => !o)
+            : setFolded((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key]))
+        return (
+          <div key={key} className="mb-3" data-testid={`focus-section-${key}`}>
+            <SectionHeading title={`${t(title)} · ${list.length}`} folded={isFolded} onToggle={toggle} />
+            {!isFolded && list.map((a) => <ConversationRow key={a.id} agent={a} />)}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -1372,6 +1440,7 @@ function Row({
   menu,
   testId,
   dragId,
+  onRename,
 }: {
   selected: boolean
   /** True when a supervised child worker of this conversation is currently selected. */
@@ -1393,15 +1462,18 @@ function Row({
   testId: string
   /** A conversation's id, to be dragged into a group of the user's. */
   dragId?: string
+  /** Given, a double-click on the title renames the row in place. */
+  onRename?: (name: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
   return (
     <div
       className={cn('mx-2 mb-0.5 rounded-lg transition-colors', selected && 'bg-sidebar-accent')}
       data-testid={testId}
-      draggable={!!dragId || undefined}
+      draggable={(!!dragId && !editing) || undefined}
       onDragStart={
-        dragId
+        dragId && !editing
           ? (e) => {
               e.dataTransfer.setData(DRAGGED, dragId)
               e.dataTransfer.effectAllowed = 'move'
@@ -1415,22 +1487,39 @@ function Row({
         <ContextMenuTrigger asChild>
           <div className="group flex h-8 items-center rounded-lg pr-1 pl-2 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60">
             {leadingAction}
-            <button
-              type="button"
-              onClick={onOpen}
-              className={cn(
-                'flex h-full min-w-0 flex-1 items-center gap-2 text-left',
-                status === 'idle' && !badge && !extra && !collapsedBadge && 'pr-1',
-              )}
-            >
-              {!leadingAction && leading}
-              <span className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}>
-                {title}
-              </span>
-              <NumberBadge n={badge} />
-            </button>
+            {editing && onRename ? (
+              <div className="flex h-full min-w-0 flex-1 items-center gap-2">
+                {!leadingAction && leading}
+                <RowTitleField
+                  title={title}
+                  onDone={(name) => {
+                    setEditing(false)
+                    if (name) onRename(name)
+                  }}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpen}
+                onDoubleClick={onRename ? () => setEditing(true) : undefined}
+                className={cn(
+                  'flex h-full min-w-0 flex-1 items-center gap-2 text-left',
+                  status === 'idle' && !badge && !extra && !collapsedBadge && 'pr-1',
+                )}
+              >
+                {!leadingAction && leading}
+                <span
+                  className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}
+                >
+                  {title}
+                </span>
+                <NumberBadge n={badge} />
+              </button>
+            )}
             {extra}
-            {!badge && (
+            {/* While its title is typed in, the field has the row: none of its actions beside it. */}
+            {!badge && !editing && (
               <div
                 className={cn(
                   'flex shrink-0 items-center overflow-hidden transition-opacity',
@@ -1483,6 +1572,43 @@ function Row({
         </ContextMenuContent>
       </ContextMenu>
     </div>
+  )
+}
+
+/**
+ * A row's title as a field, from a double-click on it: Return or a click away keeps the name (`onDone` with it,
+ * or with nothing when unchanged or left blank), Escape leaves it.
+ */
+function RowTitleField({ title, onDone }: { title: string; onDone: (name: string | null) => void }) {
+  const [typed, setTyped] = useState(title)
+  const field = useRef<HTMLInputElement>(null)
+  // Return, then the blur of the field going away: one rename.
+  const done = useRef(false)
+  const finish = (keep: boolean) => {
+    if (done.current) return
+    done.current = true
+    const name = typed.trim()
+    onDone(keep && name && name !== title ? name : null)
+  }
+  useEffect(() => field.current?.select(), [])
+  return (
+    <input
+      ref={field}
+      autoFocus
+      value={typed}
+      aria-label={t('Rename')}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        // The row's own keys (and the sidebar's) stay out of the field.
+        e.stopPropagation()
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter') finish(true)
+        else if (e.key === 'Escape') finish(false)
+      }}
+      className="-ml-1 h-6 min-w-0 flex-1 rounded-md border border-ring/60 bg-background px-1 text-[14px] text-foreground outline-none ring-[3px] ring-ring/20"
+      data-testid="row-title-field"
+    />
   )
 }
 
@@ -1651,6 +1777,7 @@ const ConversationRow = memo(function ConversationRow({
           ) : undefined
         }
         title={title}
+        onRename={(name) => renameAgent(agent.id, name)}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(agent) : undefined}
         badge={badge}
@@ -1760,6 +1887,8 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
           ) : undefined
         }
         title={title}
+        // The row shows its newest conversation, by that one's title: a rename names it.
+        onRename={(name) => (shown ? renameAgent(shown.id, name) : renameWorkspace(w.id, name))}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(shown) : undefined}
         badge={badge}
@@ -1991,11 +2120,18 @@ function useSkydiveOn(): boolean {
   return on
 }
 
-/** Brings up OpenSkydive's capsule; before it has a key, its settings instead. */
+/** Brings up OpenSkydive's capsule; before its model is set up (a key, a server, Codex), its settings instead. */
 async function openSkydive(): Promise<void> {
   const computer = window.aries?.computer
   const config = await computer?.skydiveConfig?.().catch(() => null)
-  if (config && config.provider !== 'local' && !config.keys[config.provider]) {
+  const p = config?.provider
+  const ready =
+    !config ||
+    p === 'local' ||
+    (p === 'codex' && config.codex !== false) ||
+    (p === 'custom' && !!config.endpoints?.custom && !!config.models.custom) ||
+    ((p === 'gemini' || p === 'openai') && !!config.keys[p])
+  if (!ready) {
     showPage('settings', { tab: 'computer' })
     return
   }

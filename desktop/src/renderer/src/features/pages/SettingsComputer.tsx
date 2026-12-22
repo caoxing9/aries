@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, failed } from '@/store/app'
-import type { ComputerPermissions, SkydiveConfig, SkydiveStatus } from '../../../../shared/bridge'
+import type { ComputerPermissions, SkydiveConfig, SkydiveListed, SkydiveStatus } from '../../../../shared/bridge'
 import { SCard, SRow, SSectionAbout, Select } from './settingsKit'
 import { isThisMac, loadConfig } from './store'
 
@@ -23,6 +23,10 @@ interface ComputerStatus {
   downloading: boolean
   error: string | null
   embedded: boolean
+  /** What web pages go through; absent from a service that cannot choose. */
+  browser?: 'cua-driver' | 'openskydive'
+  /** Whether OpenSkydive is on, on the service's computer. */
+  skydive?: boolean
 }
 
 export function ComputerSection() {
@@ -49,9 +53,12 @@ export function ComputerSection() {
     window.addEventListener('focus', again)
     // And as soon as one comes while System Settings is in front (the drag-to-allow bar).
     const off = mine ? window.aries.computer?.onChanged?.(setGrants) : undefined
+    // OpenSkydive turned on or off below: whether web pages can go through it.
+    const offSkydive = mine ? window.aries.computer?.onSkydiveChanged?.(() => void ask('computer/status')) : undefined
     return () => {
       window.removeEventListener('focus', again)
       off?.()
+      offSkydive?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -115,6 +122,28 @@ export function ComputerSection() {
             ) : null}
           </SRow>
         )}
+        {status && enabled && status.embedded && status.browser && (
+          <SRow
+            id="computer-browser"
+            title={t('Web pages through OpenSkydive')}
+            hint={
+              status.skydive
+                ? t(
+                    'Agents work in your browser as you would, so Chrome does not ask you to allow debugging. The browser comes to the front while they do. Off: through Cua Driver, in the background.',
+                  )
+                : t('Turn on OpenSkydive first. Until then web pages go through Cua Driver.')
+            }
+          >
+            <Switch
+              checked={status.browser === 'openskydive'}
+              disabled={!status.skydive && status.browser !== 'openskydive'}
+              onCheckedChange={(on) =>
+                void ask('computer/set', { browser: on ? 'openskydive' : 'cua-driver' }).then(() => loadConfig())
+              }
+              aria-label={t('Web pages through OpenSkydive')}
+            />
+          </SRow>
+        )}
         {showGrants && grants && (
           <>
             <SRow
@@ -162,12 +191,45 @@ const SKYDIVE_MODELS: { id: SkydiveConfig['provider']; label: string }[] = [
   { id: 'gemini', label: 'Gemini Live' },
   { id: 'openai', label: 'OpenAI Realtime' },
   { id: 'local', label: 'Local model' },
+  { id: 'custom', label: 'OpenAI-compatible server' },
+  { id: 'codex', label: 'Codex (ChatGPT account)' },
 ]
 
-const KEY_PAGES = {
+const KEY_PAGES: Record<'gemini' | 'openai', string> = {
   gemini: 'https://aistudio.google.com/apikey',
   openai: 'https://platform.openai.com/api-keys',
-} as const
+}
+
+/** Servers to pick from for the local and the custom model; any other address can be typed. */
+const SERVERS: Record<'local' | 'custom', { label: string; url: string; keys?: string; example?: string }[]> = {
+  local: [
+    { label: 'Ollama', url: 'http://localhost:11434/v1' },
+    { label: 'LM Studio', url: 'http://localhost:1234/v1' },
+  ],
+  custom: [
+    {
+      label: 'OpenRouter',
+      url: 'https://openrouter.ai/api/v1',
+      keys: 'https://openrouter.ai/settings/keys',
+      example: 'anthropic/claude-sonnet-4.5',
+    },
+    {
+      label: 'DeepSeek',
+      url: 'https://api.deepseek.com/v1',
+      keys: 'https://platform.deepseek.com/api_keys',
+      example: 'deepseek-chat',
+    },
+    {
+      label: 'Anthropic',
+      url: 'https://api.anthropic.com/v1',
+      keys: 'https://console.anthropic.com/settings/keys',
+      example: 'claude-sonnet-4-5',
+    },
+  ],
+}
+const LOCAL_SERVER = SERVERS.local[0].url
+const LOCAL_MODEL = 'qwen3-vl:30b'
+const trimServer = (url: string): string => url.trim().replace(/\/+$/, '')
 
 /**
  * OpenSkydive, the voice capsule (⌃⌥Space, or the sidebar's star). Aries
@@ -209,6 +271,26 @@ function SkydiveSection() {
     if (on) apply(computer?.skydiveConfig?.())
     else setConfig(null)
   }, [computer, on])
+  // A copy from before servers and models could be chosen: the newest one,
+  // once, as soon as these settings show it.
+  const [updated, setUpdated] = useState(false)
+  const update = (): void => {
+    setUpdated(true)
+    setError(undefined)
+    void computer
+      ?.skydiveUpdate?.()
+      .then((s) => {
+        setStatus(s)
+        apply(computer?.skydiveConfig?.())
+      })
+      .catch((e: Error) => setError(e.message))
+  }
+  // (Before Codex could be chosen counts as too old as well.)
+  const old = !!config && !config.providers?.includes('codex')
+  useEffect(() => {
+    if (old && !updated && computer?.skydiveUpdate) update()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [old])
   if (!status) return null
   const switchCard = (
     <SCard>
@@ -241,12 +323,20 @@ function SkydiveSection() {
     )
   }
   const provider = config.provider
-  const keyed = provider === 'local' ? null : provider
+  const keyed = provider === 'gemini' || provider === 'openai' || provider === 'custom' ? provider : null
+  // An OpenSkydive from before `custom` has neither the server settings nor a model list.
+  const servers = !!config.providers
+  const turnBased = servers && (provider === 'local' || provider === 'custom') ? provider : null
   const saveKey = (value: string): void => {
     if (!keyed) return
     apply(computer?.skydiveKey?.(keyed, value))
     setKey('')
   }
+  const server = turnBased ? (config.endpoints?.[turnBased] ?? '') : ''
+  const preset = turnBased
+    ? SERVERS[turnBased].find((s) => s.url === (server || (turnBased === 'local' ? LOCAL_SERVER : '')))
+    : undefined
+  const keyPage = keyed === 'custom' ? preset?.keys : keyed ? KEY_PAGES[keyed] : undefined
   return (
     <SSectionAbout title="OpenSkydive" about={about}>
       {switchCard}
@@ -258,11 +348,13 @@ function SkydiveSection() {
         >
           <Select
             icon={<Cpu />}
-            label={SKYDIVE_MODELS.find((m) => m.id === provider)?.label ?? provider}
+            label={t(SKYDIVE_MODELS.find((m) => m.id === provider)?.label ?? provider)}
             ariaLabel={t('Live model')}
             groups={[
               {
-                items: SKYDIVE_MODELS.map((m) => ({
+                items: SKYDIVE_MODELS.filter(
+                  (m) => m.id === provider || (config.providers ?? ['gemini', 'openai', 'local']).includes(m.id),
+                ).map((m) => ({
                   id: m.id,
                   label: t(m.label),
                   checked: m.id === provider,
@@ -272,16 +364,52 @@ function SkydiveSection() {
             ]}
           />
         </SRow>
+        {old && (
+          <SRow
+            id="skydive-update"
+            title={t('Server and model')}
+            hint={
+              status.downloading
+                ? t('Updating OpenSkydive to choose them…')
+                : t('This OpenSkydive is too old to choose them. Update it.')
+            }
+          >
+            {status.downloading ? (
+              <Spinner />
+            ) : (
+              <Button size="sm" onClick={update}>
+                {t('Update')}
+              </Button>
+            )}
+          </SRow>
+        )}
+        {turnBased && (
+          <SkydiveServer
+            provider={turnBased}
+            server={server}
+            preset={preset?.label}
+            onSave={(url) => apply(computer?.skydiveSet?.(`endpoint.${turnBased}`, url))}
+          />
+        )}
         {keyed && (
           <SRow
             id="skydive-key"
             title={t('API key')}
             hint={
               <>
-                {config.keys[keyed] ? t('Saved in the login keychain.') : t('Needed before the capsule can start.')}{' '}
-                <a className="underline underline-offset-2" href={KEY_PAGES[keyed]} target="_blank" rel="noreferrer">
-                  {t('Get a key')}
-                </a>
+                {config.keys[keyed]
+                  ? t('Saved in the login keychain.')
+                  : keyed === 'custom'
+                    ? t('Most hosted servers need one.')
+                    : t('Needed before the capsule can start.')}
+                {keyPage && (
+                  <>
+                    {' '}
+                    <a className="underline underline-offset-2" href={keyPage} target="_blank" rel="noreferrer">
+                      {t('Get a key')}
+                    </a>
+                  </>
+                )}
               </>
             }
           >
@@ -321,6 +449,25 @@ function SkydiveSection() {
             </div>
           </SRow>
         )}
+        {servers && provider === 'codex' && (
+          <SkydiveModel
+            provider="codex"
+            model={config.models.codex ?? ''}
+            example=""
+            ask={String(config.codex)}
+            onSave={(id) => apply(computer?.skydiveSet?.('model.codex', id))}
+          />
+        )}
+        {turnBased && (
+          <SkydiveModel
+            provider={turnBased}
+            model={config.models[turnBased] ?? ''}
+            example={turnBased === 'local' ? LOCAL_MODEL : (preset?.example ?? 'anthropic/claude-sonnet-4.5')}
+            // Asked again when the server or its key changes.
+            ask={`${server}|${keyed ? !!config.keys[keyed] : ''}`}
+            onSave={(id) => apply(computer?.skydiveSet?.(`model.${turnBased}`, id))}
+          />
+        )}
         <SRow id="skydive-voice" title={t('Spoken replies')} hint={t('Answers aloud as well as in the bubbles.')}>
           <Switch
             checked={config.voice}
@@ -331,5 +478,187 @@ function SkydiveSection() {
       </SCard>
       {error && <ErrorLine message={error} onRetry={() => apply(computer?.skydiveConfig?.())} />}
     </SSectionAbout>
+  )
+}
+
+/** Where the local or the custom model runs: a known server picked, or any address typed. */
+function SkydiveServer({
+  provider,
+  server,
+  preset,
+  onSave,
+}: {
+  provider: 'local' | 'custom'
+  server: string
+  preset?: string
+  onSave: (url: string) => void
+}) {
+  const [draft, setDraft] = useState(server)
+  useEffect(() => setDraft(server), [server])
+  const save = (): void => {
+    const next = trimServer(draft)
+    if (next !== server) onSave(next)
+  }
+  return (
+    <SRow
+      id="skydive-server"
+      title={t('Server')}
+      hint={
+        provider === 'local'
+          ? t('Any OpenAI-compatible server on this Mac. Empty is Ollama.')
+          : t('Any OpenAI-compatible server. Hearing and the voice stay on this Mac.')
+      }
+    >
+      <div className="flex items-center gap-2">
+        <Select
+          label={preset ?? t('Other')}
+          ariaLabel={t('Server')}
+          groups={[
+            {
+              items: SERVERS[provider].map((s) => ({
+                id: s.url,
+                label: s.label,
+                hint: s.url,
+                checked: s.label === preset,
+                onSelect: () => onSave(provider === 'local' && s.url === LOCAL_SERVER ? '' : s.url),
+              })),
+            },
+          ]}
+        />
+        <Input
+          className="h-8 w-56 font-mono text-[12px]"
+          aria-label={t('Server address')}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save()
+          }}
+          placeholder={provider === 'local' ? LOCAL_SERVER : 'https://…/v1'}
+          spellCheck={false}
+        />
+      </div>
+    </SRow>
+  )
+}
+
+/**
+ * The model on that server: picked from what it offers when it answers,
+ * else typed.
+ */
+function SkydiveModel({
+  provider,
+  model,
+  example,
+  ask,
+  onSave,
+}: {
+  provider: SkydiveListed
+  model: string
+  example: string
+  ask: string
+  onSave: (id: string) => void
+}) {
+  const computer = window.aries.computer
+  const [models, setModels] = useState<string[] | null>(null)
+  const [problem, setProblem] = useState<string>()
+  const [loading, setLoading] = useState(false)
+  const [draft, setDraft] = useState(model)
+  // An id the server's list leaves out (an alias), typed instead.
+  const [typing, setTyping] = useState(false)
+  useEffect(() => setDraft(model), [model])
+  const load = (): void => {
+    if (!computer?.skydiveModels) return
+    setLoading(true)
+    void computer
+      .skydiveModels(provider)
+      .then((ids) => {
+        setModels(ids)
+        setProblem(undefined)
+      })
+      .catch((e: Error) => {
+        setModels(null)
+        setProblem(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+      })
+      .finally(() => setLoading(false))
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(load, [computer, provider, ask])
+  const save = (): void => {
+    const next = draft.trim()
+    setTyping(false)
+    if (next !== model) onSave(next)
+  }
+  const current = model || (provider === 'local' ? LOCAL_MODEL : '')
+  const codex = provider === 'codex'
+  const hint = loading
+    ? codex
+      ? t('Asking Codex for the models of your ChatGPT plan…')
+      : t('Asking the server for its models…')
+    : problem
+      ? problem
+      : codex
+        ? t(
+            'Uses the ChatGPT account signed in to Codex on this Mac: no API key. Turn by turn, a second or two a step.',
+          )
+        : models && models.length === 0
+          ? provider === 'local'
+            ? tf('The server has no models yet. With Ollama: ollama pull {}', LOCAL_MODEL)
+            : t('The server lists no models. Type the id.')
+          : provider === 'local'
+            ? t('It needs to see images and call tools.')
+            : t('It needs to call tools. Without image input it gets the outline alone.')
+  return (
+    <SRow id="skydive-server-model" title={t('Model')} hint={hint}>
+      <div className="flex items-center gap-2">
+        {problem && (
+          <Button size="sm" variant="ghost" onClick={load}>
+            {t('Try again')}
+          </Button>
+        )}
+        {models && models.length > 0 && !typing ? (
+          <Select
+            icon={<Cpu />}
+            label={current || (codex ? t("Codex's default") : t('Pick a model'))}
+            ariaLabel={t('Model')}
+            groups={[
+              ...(codex
+                ? [
+                    {
+                      items: [
+                        { id: 'default', label: t("Codex's default"), checked: !model, onSelect: () => onSave('') },
+                      ],
+                    },
+                  ]
+                : []),
+              {
+                items: models.map((id) => ({
+                  id,
+                  label: id,
+                  checked: id === current,
+                  onSelect: () => onSave(id),
+                })),
+              },
+              { items: [{ id: 'type', label: t('Type an id…'), onSelect: () => setTyping(true) }] },
+            ]}
+          />
+        ) : (
+          <Input
+            className="h-8 w-56 font-mono text-[12px]"
+            aria-label={t('Model')}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') save()
+            }}
+            placeholder={example}
+            spellCheck={false}
+            autoFocus={typing}
+          />
+        )}
+        {loading && <Spinner />}
+      </div>
+    </SRow>
   )
 }

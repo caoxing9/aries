@@ -169,7 +169,7 @@ export function refreshProviders(ids: string[]): void {
   }
 }
 
-/** Probes a live session (e.g. Antigravity ACP) to refresh `provider`'s cached model list. */
+/** Has `provider`'s CLI list its models anew (Claude Code's catalog, Antigravity's over ACP). */
 export async function refreshProviderModels(provider: string): Promise<boolean> {
   try {
     await client.request('refresh_providers_snapshot_request', { provider }, 60_000)

@@ -244,14 +244,18 @@ export interface AriesBridge {
     skydiveStatus?(): Promise<SkydiveStatus>
     /** Turns it on, downloading its app first when it is not here, or off (its capsule quits); rejects when the download fails. */
     skydiveEnable?(on: boolean): Promise<SkydiveStatus>
+    /** Puts the newest release in place of the copy now, even mid-conversation; rejects when the download fails. */
+    skydiveUpdate?(): Promise<SkydiveStatus>
     /** Called when it is turned on or off, or its download starts or ends; returns an unsubscribe. */
     onSkydiveChanged?(listener: (status: SkydiveStatus) => void): () => void
     /** OpenSkydive's settings (`openskydive config`); null where there is no OpenSkydive. */
     skydiveConfig?(): Promise<SkydiveConfig | null>
-    /** Sets one: provider, voice, model.<provider>, endpoint.local. */
+    /** Sets one: provider, voice, model.<provider>, endpoint.<local|custom>. */
     skydiveSet?(name: string, value: string): Promise<SkydiveConfig | null>
     /** Stores a model's key in the login keychain; an empty one removes it. */
-    skydiveKey?(provider: 'gemini' | 'openai', key: string): Promise<SkydiveConfig | null>
+    skydiveKey?(provider: SkydiveKeyed, key: string): Promise<SkydiveConfig | null>
+    /** The model ids the server of `local` or `custom` offers; rejects with why it could not be asked. */
+    skydiveModels?(provider: SkydiveListed): Promise<string[]>
     /** Called with the grants when one comes while Aries is behind System Settings; returns an unsubscribe. */
     onChanged?(listener: (grants: ComputerPermissions) => void): () => void
   }
@@ -315,14 +319,28 @@ export interface SkydiveStatus {
 
 /** OpenSkydive's settings, as `openskydive config` prints them. */
 export interface SkydiveConfig {
-  provider: 'gemini' | 'openai' | 'local'
+  /** `custom`: any other OpenAI-compatible server (OpenRouter, DeepSeek, Anthropic…). */
+  provider: 'gemini' | 'openai' | 'local' | 'custom' | 'codex'
+  /** The providers this OpenSkydive knows; absent from one before `custom` came. */
+  providers?: SkydiveConfig['provider'][]
   voice: boolean
   /** Whether each model has a key (never the key itself). */
-  keys: { gemini: boolean; openai: boolean }
-  models: Partial<Record<'gemini' | 'openai' | 'local', string>>
+  keys: Partial<Record<SkydiveKeyed, boolean>>
+  models: Partial<Record<SkydiveConfig['provider'], string>>
+  /** The local server's address; empty for the default. */
   endpoint: string
+  /** The servers of `local` and `custom`; absent from an older OpenSkydive. */
+  endpoints?: { local: string; custom: string }
+  /** Whether a Codex CLI is on this Mac (`codex`: the person's ChatGPT plan through it). */
+  codex?: boolean
   version: string
 }
+
+/** The providers whose models can be listed: their server's, or Codex's. */
+export type SkydiveListed = 'local' | 'custom' | 'codex'
+
+/** The providers that take a key. */
+export type SkydiveKeyed = 'gemini' | 'openai' | 'custom'
 
 /** Whether computer use may act on this computer: a Mac asks for both grants. */
 export interface ComputerPermissions {

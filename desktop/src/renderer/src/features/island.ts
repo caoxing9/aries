@@ -15,6 +15,7 @@ import { accountSummaryLeft, groupUsageByFamily } from './pages/records'
 import { openWorkerView } from './orchestration/store'
 import type { IslandRow, IslandState } from '../../../shared/island'
 import { islandRowsOf, islandSound, islandStateOf } from './islandState'
+import { focusedProject, inFocus, useFocus } from '@/store/focus'
 
 /** What is left of each provider family's plan: its week, else its 5 hours (without families hidden from the pill). */
 function usageLeft(): IslandState['usage'] {
@@ -66,9 +67,15 @@ if (bridge) {
   let last = ''
   let before: IslandRow[] | null = null
   let bump = 0
+  let scope: string | null = focusedProject()
   const push = () => {
     const { agents, providers, loaded } = useApp.getState()
-    const all = islandRowsOf(agents, providers)
+    // Focus mode: only the project in focus (`@/store/focus`).
+    const all = islandRowsOf(agents, providers).filter((r) => inFocus(agents[r.id]))
+    // Entering or leaving focus changes the rows, not what happened: nothing to hear.
+    const focusChanged = focusedProject() !== scope
+    scope = focusedProject()
+    if (focusChanged) before = all
     // What changed bounces the island and, as Settings › Notifications › Sound chooses, is heard in 8 bits; not the
     // lists' first coming.
     const sound = loaded ? islandSound(before, all) : null
@@ -86,6 +93,7 @@ if (bridge) {
   })
   onLang(push)
   useLimits.subscribe(push)
+  useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && push())
   push()
 
   // The island shown where there is a notch, the mark in the menu bar where there is none, each unless turned off

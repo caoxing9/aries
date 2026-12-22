@@ -433,6 +433,17 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emitEvent({ type: 'changed' })
   }
 
+  /** Names device `deviceId` here, whatever it calls itself; it stays connected. */
+  renameDevice(deviceId: string, name: string): void {
+    const d = this.state.devices.find((x) => x.id === deviceId)
+    const to = name.trim()
+    if (!d || !to) return
+    d.name = to
+    saveState(this.state)
+    for (const c of this.conns.values()) if (c.info.deviceId === deviceId) c.info.device = to
+    this.emitEvent({ type: 'changed' })
+  }
+
   /** Keeps device `deviceId` to `folder` (`null`: all of this Mac). It is cut off, and connects again under it. */
   setFolder(deviceId: string, folder: string | null): void {
     const d = this.state.devices.find((x) => x.id === deviceId)

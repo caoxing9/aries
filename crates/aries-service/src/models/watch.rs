@@ -21,6 +21,8 @@ use std::{
 
 const CHECKED: &str = "model-clis.json";
 const RETRY: Duration = Duration::from_secs(5 * 60);
+/// How old Claude Code's catalog may be when a model picker opens.
+const CLAUDE_KEPT: Duration = Duration::from_secs(10 * 60);
 const BINARY_SCAN_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +71,9 @@ impl Source {
             ),
             "grok" => provider::grok::profile(settings),
             "dsh" => provider::dsh::profile(settings),
+            "claude" => kept(settings, "CLAUDE_CONFIG_DIR", ".claude")
+                .display()
+                .to_string(),
             _ => String::new(),
         };
         Self { program, profile }
@@ -245,6 +250,7 @@ fn catalog_files(family: &str, settings: &Value) -> Vec<PathBuf> {
 async fn discover(family: &str, settings: Value) -> Result<(), String> {
     match family {
         "antigravity" => provider::antigravity::refresh_models(&settings).await,
+        "claude" => provider::claude::refresh_models(&settings).await,
         "grok" => {
             let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
             provider::grok::refresh(&settings, &cwd)
@@ -309,7 +315,13 @@ fn probe(
         }
         let changed = if result.is_err() {
             program.retry = Some(Instant::now() + RETRY);
-            watch.checked.remove(&name).is_some()
+            if family == "claude" {
+                // One that keeps no catalog (another endpoint's) never will:
+                // it is asked again when a picker opens, not every few minutes.
+                watch.checked.insert(name, source.clone()).as_ref() != Some(&source)
+            } else {
+                watch.checked.remove(&name).is_some()
+            }
         } else {
             program.retry = None;
             watch.checked.insert(name, source.clone()).as_ref() != Some(&source)
@@ -336,6 +348,32 @@ pub(crate) fn poll(shared: &Shared) {
     }
 }
 
+/// A model picker opened: has Claude Code fetch its models again where it
+/// last did over [`CLAUDE_KEPT`] ago. The clients are told once it has.
+pub(crate) fn freshen(shared: &Shared, host: &mut Host, config: &Value) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    for name in provider::names(config) {
+        let settings = &config["providers"][name];
+        let Some(family @ "claude") = provider::family(name, settings) else {
+            continue;
+        };
+        let fetched = Duration::from_millis(super::claude_fetched(settings));
+        if now.saturating_sub(fetched) < CLAUDE_KEPT {
+            continue;
+        }
+        let Some(source) = Source::resolve(family, settings) else {
+            continue;
+        };
+        observe(host, name, source);
+        let program = &host.models.programs[name];
+        if program.probing.is_none() && program.retry.is_none_or(|retry| Instant::now() >= retry) {
+            schedule(shared, host, name, family, settings);
+        }
+    }
+}
+
 fn schedule(shared: &Shared, host: &mut Host, name: &str, family: &'static str, settings: &Value) {
     if settings["enabled"] == false
         || settings["models"]
@@ -359,7 +397,8 @@ fn schedule(shared: &Shared, host: &mut Host, name: &str, family: &'static str, 
 pub(crate) fn signed_in(shared: &Shared, host: &mut Host, name: &str, settings: &Value) {
     host.models.invalidate(&host.home, name);
     host.cli_changed(name);
-    if let Some(family @ ("antigravity" | "grok" | "dsh")) = provider::family(name, settings)
+    if let Some(family @ ("antigravity" | "claude" | "grok" | "dsh")) =
+        provider::family(name, settings)
         && let Some(source) = Source::resolve(family, settings)
         && !host.models.signing_out.contains(name)
     {
@@ -413,7 +452,9 @@ fn check_inner(shared: &Shared, host: &mut Host, config: &Value, use_bin_cache: 
         };
         removed.remove(name);
         changed |= observe(host, name, source);
-        if matches!(family, "antigravity" | "grok" | "dsh") && host.models.needs_probe(name) {
+        if matches!(family, "antigravity" | "claude" | "grok" | "dsh")
+            && host.models.needs_probe(name)
+        {
             schedule(shared, host, name, family, settings);
         }
     }
@@ -485,5 +526,74 @@ mod tests {
         assert!(!Watch::new(home).checked.contains_key(name));
         shared.borrow_mut().models.finish_logout(name);
         assert!(shared.borrow().models.needs_probe(name));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn claude_lists_its_models_anew_with_a_new_cli_and_when_a_picker_opens() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let catalogs = home.join("cache/model-catalog");
+        fs::create_dir_all(&catalogs).unwrap();
+        let fetched = |ago: Duration| {
+            let at = (SystemTime::now() - ago)
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap();
+            let catalog = json!({"fetchedAt":at.as_millis() as u64,"staleAt":0,"catalog":{}});
+            fs::write(catalogs.join("me-cc.json"), catalog.to_string()).unwrap();
+        };
+        // One that never fetches: it is not asked over and over.
+        let cli = home.join("claude-cli");
+        let put_in = |script: &str| {
+            fs::write(&cli, script).unwrap();
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        put_in("#!/bin/sh\nexit 1\n");
+        let name = "claude";
+        let config = json!({"providers":{
+            "grok":{"enabled":false}, "codex":{"enabled":false}, "antigravity":{"enabled":false},
+            "claude":{"command":[cli],"env":{"CLAUDE_CONFIG_DIR":home,"ANTHROPIC_API_KEY":"key"}}
+        }});
+        fs::write(home.join("config.json"), config.to_string()).unwrap();
+        let shared = Rc::new(RefCell::new(
+            Host::new(home.to_owned(), State::default()).unwrap(),
+        ));
+        let probing = || {
+            let host = shared.borrow();
+            host.models.programs[name]
+                .probing
+                .as_ref()
+                .map(|(probe, _)| probe.clone())
+        };
+        let look = || check(&shared, &mut shared.borrow_mut(), &config);
+        let open = || freshen(&shared, &mut shared.borrow_mut(), &config);
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                fetched(Duration::ZERO);
+                look();
+                assert!(probing().expect("a CLI not seen before").await.is_err());
+                look();
+                assert!(probing().is_none(), "asked once");
+                put_in("#!/bin/sh\n# newer\nexit 1\n");
+                look();
+                assert!(probing().expect("the CLI was updated").await.is_err());
+
+                shared
+                    .borrow_mut()
+                    .models
+                    .programs
+                    .get_mut(name)
+                    .unwrap()
+                    .retry = None;
+                open();
+                assert!(probing().is_none(), "fetched just now");
+                fetched(CLAUDE_KEPT + Duration::from_secs(1));
+                open();
+                assert!(probing().expect("fetched a while ago").await.is_err());
+                open();
+                assert!(probing().is_none(), "failed just now");
+            })
+            .await;
     }
 }
