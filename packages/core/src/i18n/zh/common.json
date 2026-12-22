@@ -1793,5 +1793,9 @@
   "Type an id…": "手动填写 ID…",
   "Server and model": "服务器和模型",
   "Updating OpenSkydive to choose them…": "正在更新 OpenSkydive，更新后即可选择…",
-  "This OpenSkydive is too old to choose them. Update it.": "当前 OpenSkydive 版本太旧，无法选择，请更新。"
+  "This OpenSkydive is too old to choose them. Update it.": "当前 OpenSkydive 版本太旧，无法选择，请更新。",
+  "Codex (ChatGPT account)": "Codex（ChatGPT 账号）",
+  "Asking Codex for the models of your ChatGPT plan…": "正在向 Codex 获取你的 ChatGPT 套餐可用的模型…",
+  "Uses the ChatGPT account signed in to Codex on this Mac: no API key. Turn by turn, a second or two a step.": "使用这台 Mac 上 Codex 登录的 ChatGPT 账号，不需要 API 密钥。按轮对话，每一步一两秒。",
+  "Codex's default": "Codex 默认"
 }

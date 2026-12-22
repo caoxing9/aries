@@ -255,7 +255,7 @@ export interface AriesBridge {
     /** Stores a model's key in the login keychain; an empty one removes it. */
     skydiveKey?(provider: SkydiveKeyed, key: string): Promise<SkydiveConfig | null>
     /** The model ids the server of `local` or `custom` offers; rejects with why it could not be asked. */
-    skydiveModels?(provider: 'local' | 'custom'): Promise<string[]>
+    skydiveModels?(provider: SkydiveListed): Promise<string[]>
     /** Called with the grants when one comes while Aries is behind System Settings; returns an unsubscribe. */
     onChanged?(listener: (grants: ComputerPermissions) => void): () => void
   }
@@ -320,7 +320,7 @@ export interface SkydiveStatus {
 /** OpenSkydive's settings, as `openskydive config` prints them. */
 export interface SkydiveConfig {
   /** `custom`: any other OpenAI-compatible server (OpenRouter, DeepSeek, Anthropic…). */
-  provider: 'gemini' | 'openai' | 'local' | 'custom'
+  provider: 'gemini' | 'openai' | 'local' | 'custom' | 'codex'
   /** The providers this OpenSkydive knows; absent from one before `custom` came. */
   providers?: SkydiveConfig['provider'][]
   voice: boolean
@@ -331,8 +331,13 @@ export interface SkydiveConfig {
   endpoint: string
   /** The servers of `local` and `custom`; absent from an older OpenSkydive. */
   endpoints?: { local: string; custom: string }
+  /** Whether a Codex CLI is on this Mac (`codex`: the person's ChatGPT plan through it). */
+  codex?: boolean
   version: string
 }
+
+/** The providers whose models can be listed: their server's, or Codex's. */
+export type SkydiveListed = 'local' | 'custom' | 'codex'
 
 /** The providers that take a key. */
 export type SkydiveKeyed = 'gemini' | 'openai' | 'custom'
