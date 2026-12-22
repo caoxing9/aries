@@ -549,10 +549,10 @@ export function resolveWorkerPrimaryAction(
   if (isIsoDir && artifacts.length > 0 && canApply) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: true }
   }
-  if (isWorktree && hasDiff && canApply) {
+  if (isWorktree && hasDiff) {
     return { kind: 'diff', fileCount: diff.files.length, emphasized: false }
   }
-  if (isIsoDir && artifacts.length > 0 && canApply) {
+  if (isIsoDir && artifacts.length > 0) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: false }
   }
   if (opts.hasParent && opts.hasReply) {
