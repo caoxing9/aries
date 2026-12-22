@@ -105,7 +105,10 @@ struct State {
 type Shared = Arc<Mutex<State>>;
 
 fn close(code: u16, reason: &str) -> Message {
-    Message::Close(Some(CloseFrame { code: CloseCode::from(code), reason: reason.to_owned().into() }))
+    Message::Close(Some(CloseFrame {
+        code: CloseCode::from(code),
+        reason: reason.to_owned().into(),
+    }))
 }
 
 fn text(v: serde_json::Value) -> Message {
@@ -122,7 +125,11 @@ impl Room {
     }
 
     fn connection_ids(&self) -> Vec<String> {
-        self.clients.iter().filter(|(_, s)| !s.is_empty()).map(|(id, _)| id.clone()).collect()
+        self.clients
+            .iter()
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     fn is_empty(&self) -> bool {
@@ -193,7 +200,12 @@ fn parse(uri: &str) -> Result<Wanted, &'static str> {
     Ok(Wanted { server_id, role })
 }
 
-async fn serve(stream: TcpStream, state: Shared, gateway: Arc<push::Gateway>, desk: Arc<feedback::Desk>) {
+async fn serve(
+    stream: TcpStream,
+    state: Shared,
+    gateway: Arc<push::Gateway>,
+    desk: Arc<feedback::Desk>,
+) {
     let peer = stream.peer_addr().ok();
     // A file kept for an issue, over plain HTTP.
     if feedback::wants_file(&stream).await {
@@ -204,11 +216,16 @@ async fn serve(stream: TcpStream, state: Shared, gateway: Arc<push::Gateway>, de
     let config = push::socket_config(&stream).await;
     let callback = |req: &Request, resp: Response| {
         wanted = route(&req.uri().to_string());
-        host = req.headers().get("host").and_then(|h| h.to_str().ok()).map(str::to_owned);
+        host = req
+            .headers()
+            .get("host")
+            .and_then(|h| h.to_str().ok())
+            .map(str::to_owned);
         match &wanted {
             Ok(_) => Ok(resp),
             Err(e) => {
-                let mut r = tokio_tungstenite::tungstenite::http::Response::new(Some((*e).to_owned()));
+                let mut r =
+                    tokio_tungstenite::tungstenite::http::Response::new(Some((*e).to_owned()));
                 *r.status_mut() = StatusCode::BAD_REQUEST;
                 Err(r)
             }
@@ -222,7 +239,11 @@ async fn serve(stream: TcpStream, state: Shared, gateway: Arc<push::Gateway>, de
         Ok(Route::Feedback) => return feedback::serve(ws, peer.map(|p| p.ip()), host, desk).await,
         Ok(Route::P2p) => {
             let (mut sink, _) = ws.split();
-            let _ = sink.send(Message::Text(p2p::answer(P2P_URL.get().map(String::as_str)).into())).await;
+            let _ = sink
+                .send(Message::Text(
+                    p2p::answer(P2P_URL.get().map(String::as_str)).into(),
+                ))
+                .await;
             let _ = sink.close().await;
             return;
         }
@@ -296,12 +317,17 @@ fn register(state: &Shared, server_id: &str, role: &Role, socket: Socket) {
 
 fn forward(state: &Shared, server_id: &str, role: &Role, own: &Tx, msg: Message) {
     let mut s = state.lock().unwrap();
-    let Some(room) = s.rooms.get_mut(server_id) else { return };
+    let Some(room) = s.rooms.get_mut(server_id) else {
+        return;
+    };
     match role {
         // The control socket's only frames are keepalives.
         Role::Control => {
             if let Message::Text(t) = &msg
-                && serde_json::from_str::<serde_json::Value>(t).ok().and_then(|v| v.get("type").cloned()) == Some(json!("ping"))
+                && serde_json::from_str::<serde_json::Value>(t)
+                    .ok()
+                    .and_then(|v| v.get("type").cloned())
+                    == Some(json!("ping"))
             {
                 let _ = own.send(text(json!({ "type": "pong" })));
             }
@@ -329,7 +355,9 @@ fn forward(state: &Shared, server_id: &str, role: &Role, own: &Tx, msg: Message)
 
 fn unregister(state: &Shared, server_id: &str, role: &Role, id: u64) {
     let mut s = state.lock().unwrap();
-    let Some(room) = s.rooms.get_mut(server_id) else { return };
+    let Some(room) = s.rooms.get_mut(server_id) else {
+        return;
+    };
     match role {
         Role::Control => {
             if room.control.as_ref().is_some_and(|c| c.id == id) {
@@ -371,7 +399,9 @@ fn nudge(state: Shared, server_id: String, conn: String) {
     tokio::spawn(async move {
         let waiting = |state: &Shared| {
             let s = state.lock().unwrap();
-            s.rooms.get(&server_id).is_some_and(|r| r.clients.get(&conn).is_some_and(|c| !c.is_empty()) && !r.data.contains_key(&conn))
+            s.rooms.get(&server_id).is_some_and(|r| {
+                r.clients.get(&conn).is_some_and(|c| !c.is_empty()) && !r.data.contains_key(&conn)
+            })
         };
         tokio::time::sleep(NUDGE_SYNC).await;
         if !waiting(&state) {
@@ -422,7 +452,12 @@ async fn main() {
         }
         Some(settings) => match p2p::start(&settings).await {
             Ok(server) => {
-                log::info!("p2p relay at {} (https {}, quic {})", settings.url, settings.https, settings.quic);
+                log::info!(
+                    "p2p relay at {} (https {}, quic {})",
+                    settings.url,
+                    settings.https,
+                    settings.quic
+                );
                 let _ = P2P_URL.set(settings.url.clone());
                 Some(server)
             }
@@ -438,7 +473,12 @@ async fn main() {
     }
 }
 
-async fn listen(listener: TcpListener, state: Shared, gateway: Arc<push::Gateway>, desk: Arc<feedback::Desk>) {
+async fn listen(
+    listener: TcpListener,
+    state: Shared,
+    gateway: Arc<push::Gateway>,
+    desk: Arc<feedback::Desk>,
+) {
     loop {
         if let Ok((stream, _)) = listener.accept().await {
             let _ = stream.set_nodelay(true);

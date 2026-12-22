@@ -8,7 +8,9 @@
 //! in this mode, are handed to it, and the way of signing in its
 //! settings name is the one asked for.
 
-use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, diff, dsh, grok, tool};
+use super::{
+    Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, diff, dsh, grok, tool,
+};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -691,7 +693,9 @@ impl Acp {
                         let loaded = self
                             .call(
                                 "session/load",
-                                with_dirs(json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers})),
+                                with_dirs(
+                                    json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers}),
+                                ),
                             )
                             .await?;
                         // A session Gemini no longer has: a new one, told what
@@ -728,24 +732,22 @@ impl Acp {
                                     "session/new",
                                     with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
                                 )
-                                    .await?
-                                    .map(|result| {
-                                        (
-                                            result["sessionId"]
-                                                .as_str()
-                                                .unwrap_or_default()
-                                                .to_owned(),
-                                            result,
-                                            None,
-                                            resume_prefix,
-                                        )
-                                    })
+                                .await?
+                                .map(|result| {
+                                    (
+                                        result["sessionId"].as_str().unwrap_or_default().to_owned(),
+                                        result,
+                                        None,
+                                        resume_prefix,
+                                    )
+                                })
                             }
                             Err(error) => Err(error),
                         }
                     }
                     None => {
-                        if let Some(parent) = self.start.fork_from.clone().filter(|_| supports_fork) {
+                        if let Some(parent) = self.start.fork_from.clone().filter(|_| supports_fork)
+                        {
                             match self
                                 .call(
                                     "session/fork",
@@ -789,15 +791,15 @@ impl Acp {
                                 "session/new",
                                 with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
                             )
-                                .await?
-                                .map(|result| {
-                                    (
-                                        result["sessionId"].as_str().unwrap_or_default().to_owned(),
-                                        result,
-                                        mode,
-                                        gemini_prefix.clone(),
-                                    )
-                                })
+                            .await?
+                            .map(|result| {
+                                (
+                                    result["sessionId"].as_str().unwrap_or_default().to_owned(),
+                                    result,
+                                    mode,
+                                    gemini_prefix.clone(),
+                                )
+                            })
                         }
                     }
                 };
@@ -912,9 +914,9 @@ impl Acp {
                 resume["sessionId"] = json!(session);
                 match self.call("session/resume", resume).await? {
                     Ok(opened) => return Ok((session, opened, None, None, images)),
-                    Err((_, said)) => eprintln!(
-                        "dsh: session {session} could not be resumed ({said}): a new one"
-                    ),
+                    Err((_, said)) => {
+                        eprintln!("dsh: session {session} could not be resumed ({said}): a new one")
+                    }
                 }
                 // A session it no longer has: a new one, told what was said
                 // before when a record exists.
@@ -1088,9 +1090,7 @@ impl Acp {
     async fn grok_call(&mut self, method: &str, params: Value) -> io::Result<Value> {
         match self.call(method, params).await? {
             Ok(value) => Ok(value),
-            Err((-32000, _)) if self.start.family == "grok" => {
-                Err(io::Error::other(grok::SIGN_IN))
-            }
+            Err((-32000, _)) if self.start.family == "grok" => Err(io::Error::other(grok::SIGN_IN)),
             Err((_, message)) if self.start.family == "dsh" => Err(io::Error::other(
                 dsh::explained(&message).map_or(message, str::to_owned),
             )),
@@ -1329,7 +1329,8 @@ impl Acp {
                         .filter_map(Value::as_str)
                         .filter(|_| allowed)
                     {
-                        if let Some(answer) = given[question].as_str().filter(|a| !a.trim().is_empty())
+                        if let Some(answer) =
+                            given[question].as_str().filter(|a| !a.trim().is_empty())
                         {
                             answers.insert(question.to_owned(), json!(answer));
                         }
@@ -1510,8 +1511,7 @@ impl Acp {
                         .await;
                 }
                 // The next of those sent meanwhile, as a turn of its own.
-                if !self.held.is_empty() && (self.process.is_some() || self.has_options())
-                {
+                if !self.held.is_empty() && (self.process.is_some() || self.has_options()) {
                     let next = self.held.remove(0);
                     self.prompt(next).await?;
                 }
@@ -1524,7 +1524,11 @@ impl Acp {
     /// by the question as asked; outside plan mode it goes on unanswered
     /// after a while (`autoResolveAt`), as Codex's questions do.
     fn ask_question(&mut self, request: &Value, params: &Value) -> io::Result<()> {
-        let asked: Vec<&Value> = params["questions"].as_array().into_iter().flatten().collect();
+        let asked: Vec<&Value> = params["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .collect();
         let questions: Vec<Value> = asked
             .iter()
             .map(|question| {
@@ -1534,7 +1538,10 @@ impl Acp {
                     "multiSelect":question["multiSelect"] == true})
             })
             .collect();
-        let texts: Vec<Value> = asked.iter().map(|question| question["question"].clone()).collect();
+        let texts: Vec<Value> = asked
+            .iter()
+            .map(|question| question["question"].clone())
+            .collect();
         let id = crate::state::id();
         let mut payload = json!({"id":id,"provider":"grok","name":"AskUserQuestion","kind":"question",
             "title":"Question","input":{"questions":questions},"detail":Value::Null,"actions":[]});
@@ -1693,7 +1700,9 @@ impl Acp {
                         .unwrap_or(("", text));
                     let (attempt, max) = header
                         .split_once('/')
-                        .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
+                        .and_then(|(a, b)| {
+                            Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
+                        })
                         .unwrap_or((self.retries, 0));
                     self.item(super::retry_item(
                         attempt, max, None, why, 0, "gemini", false,

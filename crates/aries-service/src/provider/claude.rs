@@ -241,7 +241,18 @@ pub(crate) fn said(content: &Value) -> String {
 /// A call as the timeline shows it, by what the tool does.
 /// The calls shown as they begin to be written (`streaming`): the plain
 /// ones. A task list, an agent, a plan or a question show otherwise, whole.
-const EARLY_CALLS: &[&str] = &["Bash", "Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep", "Glob", "WebSearch", "WebFetch"];
+const EARLY_CALLS: &[&str] = &[
+    "Bash",
+    "Read",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "Grep",
+    "Glob",
+    "WebSearch",
+    "WebFetch",
+];
 
 pub(crate) fn detail(name: &str, input: &Value) -> Value {
     let field = |key: &str| input[key].clone();
@@ -364,10 +375,9 @@ pub(crate) fn answered(mut detail: Value, text: &str, result: &Value, failed: bo
                 detail["unifiedDiff"] = json!(clip(&patch));
                 detail["addedLines"] = json!(added);
                 detail["removedLines"] = json!(removed);
-            } else if let (Some(orig), Some(new)) = (
-                result["originalFile"].as_str(),
-                result["content"].as_str(),
-            ) {
+            } else if let (Some(orig), Some(new)) =
+                (result["originalFile"].as_str(), result["content"].as_str())
+            {
                 let (patch, added, removed) = diff::unified_diff(orig, new);
                 detail["unifiedDiff"] = json!(clip(&patch));
                 detail["addedLines"] = json!(added);
@@ -648,7 +658,9 @@ impl Claude {
             && !self.spoke
             && self.start.fork_from.is_some()
         {
-            eprintln!("claude: native --fork-session exited early ({why}), falling back to portable context");
+            eprintln!(
+                "claude: native --fork-session exited early ({why}), falling back to portable context"
+            );
             if let Err(error) = self.renew().await {
                 self.outcome = Outcome::failed(error.to_string());
                 self.idle();
@@ -669,7 +681,8 @@ impl Claude {
     async fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Prompt { id, text, images } => {
-                let compact = images.is_empty() && text.split_whitespace().next() == Some("/compact");
+                let compact =
+                    images.is_empty() && text.split_whitespace().next() == Some("/compact");
                 // Words and pictures in the order they were written; words
                 // alone as a string.
                 let content = if images.is_empty() {
@@ -853,7 +866,10 @@ impl Claude {
             && self.start.mode == "auto"
             && matches!(
                 self.start.access_policy,
-                super::AccessPolicy::IsolatedDir { autonomous: true, .. }
+                super::AccessPolicy::IsolatedDir {
+                    autonomous: true,
+                    ..
+                }
             )
         {
             self.start.sync_mode("acceptEdits");
@@ -952,7 +968,9 @@ impl Claude {
                 } else if self.introduced.as_deref() == response["request_id"].as_str()
                     && response["response"]["commands"].is_array()
                 {
-                    (self.emit)(Event::Commands(with_skills_marked(response["response"]["commands"].clone())));
+                    (self.emit)(Event::Commands(with_skills_marked(
+                        response["response"]["commands"].clone(),
+                    )));
                 }
             }
             _ => {}
@@ -968,8 +986,9 @@ impl Claude {
                 {
                     let had_session = self.start.session.is_some();
                     let forked = !had_session && self.start.fork_from.take().is_some();
-                    let used_brief =
-                        !had_session && !forked && self.start.fork_fallback_context.take().is_some();
+                    let used_brief = !had_session
+                        && !forked
+                        && self.start.fork_fallback_context.take().is_some();
                     if forked {
                         self.start.fork_fallback_context = None;
                         (self.emit)(Event::ContextMode("fork".to_owned()));
@@ -1051,7 +1070,9 @@ impl Claude {
                 self.context = item["afterTokens"].as_u64().unwrap_or_default();
                 self.item(item);
                 if self.context > 0 {
-                    (self.emit)(Event::Usage(json!({"contextWindowUsedTokens":self.context})));
+                    (self.emit)(Event::Usage(
+                        json!({"contextWindowUsedTokens":self.context}),
+                    ));
                 }
             }
             Some("session_state_changed") => {
@@ -1219,8 +1240,10 @@ impl Claude {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|todo| json!({"text":todo["content"],"completed":todo["status"] == "completed",
-                    "status":todo["status"],"activeForm":todo["activeForm"]}))
+                .map(|todo| {
+                    json!({"text":todo["content"],"completed":todo["status"] == "completed",
+                    "status":todo["status"],"activeForm":todo["activeForm"]})
+                })
                 .collect();
             return self.within(within, json!({"type":"todo","items":items,"tasks":true}));
         }
@@ -1247,7 +1270,12 @@ impl Claude {
 
     /// A task made or changed: the list as it now stands goes out.
     fn task_called(&mut self, call: &str, name: &str, input: &Value) {
-        let text = |k: &str| input[k].as_str().map(str::to_owned).filter(|s| !s.trim().is_empty());
+        let text = |k: &str| {
+            input[k]
+                .as_str()
+                .map(str::to_owned)
+                .filter(|s| !s.trim().is_empty())
+        };
         if name == "TaskCreate" {
             // A list all done is over: a task made after it begins another.
             if !self.tasks.is_empty() && self.tasks.iter().all(|t| t.status == "completed") {
@@ -1266,7 +1294,9 @@ impl Claude {
                 Value::Number(n) => n.to_string(),
                 _ => return,
             };
-            let Some(at) = self.tasks.iter().position(|t| t.id.as_deref() == Some(&id)) else { return };
+            let Some(at) = self.tasks.iter().position(|t| t.id.as_deref() == Some(&id)) else {
+                return;
+            };
             if let Some(status) = text("status") {
                 if status == "deleted" {
                     self.tasks.remove(at);
@@ -1274,7 +1304,11 @@ impl Claude {
                     self.tasks[at].status = status;
                 }
             }
-            if let Some(task) = self.tasks.get_mut(at).filter(|_| input["status"] != "deleted") {
+            if let Some(task) = self
+                .tasks
+                .get_mut(at)
+                .filter(|_| input["status"] != "deleted")
+            {
                 if let Some(subject) = text("subject") {
                     task.subject = subject;
                 }
@@ -1297,14 +1331,20 @@ impl Claude {
     /// Its number, as Claude Code's answer gives it ("Task #3 created…"):
     /// what later changes name it by. One that failed was never made.
     fn task_created(&mut self, call: &str, text: &str, failed: bool) {
-        let Some(at) = self.tasks.iter().position(|t| t.call == call) else { return };
+        let Some(at) = self.tasks.iter().position(|t| t.call == call) else {
+            return;
+        };
         if failed {
             self.tasks.remove(at);
             return;
         }
         self.tasks[at].id = text
             .split_once('#')
-            .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect::<String>())
+            .map(|(_, rest)| {
+                rest.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+            })
             .filter(|n| !n.is_empty());
     }
 
@@ -1339,7 +1379,10 @@ impl Claude {
             return Some(id.to_owned());
         }
         let after = text.split("with ID: ").nth(1)?;
-        let id: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        let id: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
         (!id.is_empty()).then_some(id)
     }
 
@@ -1361,15 +1404,26 @@ impl Claude {
             if name == "Bash"
                 && input["run_in_background"] == true
                 && !failed
-                && let (Some(id), Some(command)) = (Self::background_id(&text, &event["tool_use_result"]), input["command"].as_str())
+                && let (Some(id), Some(command)) = (
+                    Self::background_id(&text, &event["tool_use_result"]),
+                    input["command"].as_str(),
+                )
             {
                 self.commands.insert(id.clone(), command.to_owned());
-                if self.listed.iter().any(|task| task["task_id"] == id.as_str()) {
+                if self
+                    .listed
+                    .iter()
+                    .any(|task| task["task_id"] == id.as_str())
+                {
                     self.background_listed();
                 }
             }
             if name == "TaskCreate" {
-                self.task_created(block["tool_use_id"].as_str().unwrap_or_default(), &text, failed);
+                self.task_created(
+                    block["tool_use_id"].as_str().unwrap_or_default(),
+                    &text,
+                    failed,
+                );
             }
             let detail = answered(
                 detail(&name, &input),
@@ -1424,7 +1478,10 @@ impl Claude {
         // before it) the words.
         if let Outcome::Failed { kind, message } = &mut self.outcome
             && let Some(lifts) = self.limited
-            && event["api_error"].as_str().map_or_else(|| message.contains("limit"), |error| error == "usage_limit_reached")
+            && event["api_error"].as_str().map_or_else(
+                || message.contains("limit"),
+                |error| error == "usage_limit_reached",
+            )
         {
             *kind = super::FailureKind::UsageLimit { lifts };
         }
@@ -1442,8 +1499,10 @@ impl Claude {
                     .filter_map(|model| model["contextWindow"].as_u64())
                     .max()
             });
-        (self.emit)(Event::Usage(json!({"contextWindowUsedTokens":(self.context > 0).then_some(self.context),
-            "contextWindowMaxTokens":window,"totalCostUsd":self.start.cost + self.spent})));
+        (self.emit)(Event::Usage(
+            json!({"contextWindowUsedTokens":(self.context > 0).then_some(self.context),
+            "contextWindowMaxTokens":window,"totalCostUsd":self.start.cost + self.spent}),
+        ));
         if !self.states {
             self.idle();
         }
@@ -1655,7 +1714,9 @@ pub(crate) async fn refresh_models(settings: &Value) -> Result<(), String> {
                 return Ok(());
             }
             if let Ok(Some(status)) = process.child.try_wait() {
-                return Err(format!("Claude Code stopped before it had its models: {status}"));
+                return Err(format!(
+                    "Claude Code stopped before it had its models: {status}"
+                ));
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
@@ -1678,7 +1739,10 @@ pub(crate) fn with_skills_marked(mut commands: Value) -> Value {
     }
     for command in list.iter_mut() {
         let skill = command["builtin"] != true || command.get("menuDescription").is_some();
-        if skill && command.get("kind").is_none() && let Some(map) = command.as_object_mut() {
+        if skill
+            && command.get("kind").is_none()
+            && let Some(map) = command.as_object_mut()
+        {
             map.insert("kind".into(), json!("skill"));
         }
     }
@@ -1842,7 +1906,11 @@ mod tests {
         )
         .unwrap();
         let cli = dir.join("claude-cli");
-        std::fs::write(&cli, format!("#!/bin/sh\ncd '{}'\n{script}\n", catalogs.display())).unwrap();
+        std::fs::write(
+            &cli,
+            format!("#!/bin/sh\ncd '{}'\n{script}\n", catalogs.display()),
+        )
+        .unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         json!({"command":[cli],"env":{"CLAUDE_CONFIG_DIR":dir}})
     }
@@ -1862,7 +1930,9 @@ exec sleep 30"#,
         );
         let ids = || crate::models::list("claude", &settings)[0]["id"].clone();
         assert_eq!(ids(), "old");
-        let refreshed = tokio::task::LocalSet::new().run_until(refresh_models(&settings)).await;
+        let refreshed = tokio::task::LocalSet::new()
+            .run_until(refresh_models(&settings))
+            .await;
         assert_eq!(refreshed, Ok(()));
         assert_eq!(ids(), "new");
     }
@@ -1873,7 +1943,9 @@ exec sleep 30"#,
         let dir = tempfile::tempdir().unwrap();
         let settings = keeping_a_catalog(dir.path(), "exit 3");
         let started = std::time::Instant::now();
-        let refreshed = tokio::task::LocalSet::new().run_until(refresh_models(&settings)).await;
+        let refreshed = tokio::task::LocalSet::new()
+            .run_until(refresh_models(&settings))
+            .await;
         assert!(refreshed.unwrap_err().contains("stopped before"));
         assert!(started.elapsed() < MODELS_WAIT);
         assert_eq!(crate::models::list("claude", &settings)[0]["id"], "old");
@@ -1886,7 +1958,12 @@ exec sleep 30"#,
             {"name":"dataviz","builtin":true,"menuDescription":"Chart guidance"},
             {"name":"compact","builtin":true},
         ]));
-        let kinds: Vec<_> = marked.as_array().unwrap().iter().map(|c| c["kind"].as_str()).collect();
+        let kinds: Vec<_> = marked
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["kind"].as_str())
+            .collect();
         assert_eq!(kinds, [Some("skill"), Some("skill"), None]);
         // An older Claude Code that does not say what is built in: nothing is guessed.
         let old = with_skills_marked(json!([{"name":"compact"}]));
@@ -1973,9 +2050,21 @@ exec sleep 30"#,
             autonomous: true,
         };
         let iso_args = build_cli_args(&iso);
-        assert!(iso_args.windows(2).any(|w| w == ["--permission-mode", "default"]));
-        assert!(iso_args.windows(2).any(|w| w == ["--add-dir", "/docs/notes"]));
-        assert!(iso_args.windows(2).any(|w| w == ["--add-dir", "/home/boards/root/shared"]));
+        assert!(
+            iso_args
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "default"])
+        );
+        assert!(
+            iso_args
+                .windows(2)
+                .any(|w| w == ["--add-dir", "/docs/notes"])
+        );
+        assert!(
+            iso_args
+                .windows(2)
+                .any(|w| w == ["--add-dir", "/home/boards/root/shared"])
+        );
     }
 
     #[test]
@@ -2016,14 +2105,20 @@ exec sleep 30"#,
             false,
         );
         assert_eq!(edit["unifiedDiff"], "@@ -1,1 +1,1 @@\n-a\n+b\n");
-        assert_eq!((edit["addedLines"].clone(), edit["removedLines"].clone()), (json!(1), json!(1)));
+        assert_eq!(
+            (edit["addedLines"].clone(), edit["removedLines"].clone()),
+            (json!(1), json!(1))
+        );
 
         let running_edit = detail(
             "Edit",
             &json!({"file_path":"/a","old_string":"ctx\na\nend\n","new_string":"ctx\nb\nc\nend\n"}),
         );
         assert_eq!(
-            (running_edit["addedLines"].clone(), running_edit["removedLines"].clone()),
+            (
+                running_edit["addedLines"].clone(),
+                running_edit["removedLines"].clone()
+            ),
             (json!(2), json!(1))
         );
 
@@ -2046,10 +2141,18 @@ exec sleep 30"#,
             false,
         );
         assert_eq!(
-            (overwrite["addedLines"].clone(), overwrite["removedLines"].clone()),
+            (
+                overwrite["addedLines"].clone(),
+                overwrite["removedLines"].clone()
+            ),
             (json!(1), json!(1))
         );
-        assert!(overwrite["unifiedDiff"].as_str().unwrap().contains("-old2\n+l2\n"));
+        assert!(
+            overwrite["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .contains("-old2\n+l2\n")
+        );
 
         let noop_overwrite = answered(
             detail("Write", &json!({"file_path":"/a","content":"same\n"})),
@@ -2058,7 +2161,10 @@ exec sleep 30"#,
             false,
         );
         assert_eq!(
-            (noop_overwrite["addedLines"].clone(), noop_overwrite["removedLines"].clone()),
+            (
+                noop_overwrite["addedLines"].clone(),
+                noop_overwrite["removedLines"].clone()
+            ),
             (json!(0), json!(0))
         );
     }
@@ -2095,9 +2201,16 @@ exec sleep 30"#,
 
     #[test]
     fn a_command_in_the_background_is_known_by_the_id_its_answer_says() {
-        let words = "Command running in background with ID: bq5pyot0i. Output is being written to: /tmp/x";
-        assert_eq!(Claude::background_id(words, &Value::Null).as_deref(), Some("bq5pyot0i"));
-        assert_eq!(Claude::background_id("", &json!({"backgroundTaskId":"b1"})).as_deref(), Some("b1"));
+        let words =
+            "Command running in background with ID: bq5pyot0i. Output is being written to: /tmp/x";
+        assert_eq!(
+            Claude::background_id(words, &Value::Null).as_deref(),
+            Some("bq5pyot0i")
+        );
+        assert_eq!(
+            Claude::background_id("", &json!({"backgroundTaskId":"b1"})).as_deref(),
+            Some("b1")
+        );
         assert_eq!(Claude::background_id("done", &Value::Null), None);
     }
 
@@ -2144,7 +2257,10 @@ exec sleep 30"#,
         assert_eq!(isolated.mode, "acceptEdits");
         assert!(matches!(
             isolated.access_policy,
-            crate::provider::AccessPolicy::IsolatedDir { autonomous: true, .. }
+            crate::provider::AccessPolicy::IsolatedDir {
+                autonomous: true,
+                ..
+            }
         ));
         assert_eq!(effective_cli_mode(&isolated), "default");
 

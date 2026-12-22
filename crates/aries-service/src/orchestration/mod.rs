@@ -606,9 +606,7 @@ pub(crate) fn environment(host: &mut Host, agent_id: &str) -> Vec<(String, Strin
         "ARIES_SERVICE_HOME",
         host.home.display().to_string(),
     );
-    if !orch_disabled
-        && let Ok(cfg) = crate::config::read(&host.home)
-    {
+    if !orch_disabled && let Ok(cfg) = crate::config::read(&host.home) {
         let ready = ready_provider_ids(&cfg);
         if !ready.is_empty() {
             set_var(&mut env, "ARIES_READY_PROVIDERS", ready.join(","));

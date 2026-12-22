@@ -285,7 +285,10 @@ pub(crate) fn expire_claude(settings: &Value) {
             continue;
         }
         catalog["staleAt"] = json!(0);
-        if let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) {
+        if let (Some(folder), Some(name)) = (
+            path.parent(),
+            path.file_name().and_then(|name| name.to_str()),
+        ) {
             let _ = crate::state::write(folder, name, catalog.to_string().as_bytes());
         }
     }
@@ -512,9 +515,11 @@ pub fn kept_choice(
             })
     };
     // The level asked for, only with the model it was asked for with.
-    let effort = said_effort
-        .filter(takes)
-        .or_else(|| asked.1.filter(|_| asked.0.as_deref() == Some(model.as_str())));
+    let effort = said_effort.filter(takes).or_else(|| {
+        asked
+            .1
+            .filter(|_| asked.0.as_deref() == Some(model.as_str()))
+    });
     (Some(model), effort)
 }
 
@@ -532,21 +537,39 @@ mod tests {
         let s = |text: &str| Some(text.to_owned());
         let asked = || (s("claude-sonnet-4-5"), s("low"));
         // Its own model and effort, over the default asked for.
-        assert_eq!(kept_choice(s("claude-opus-5-5"), s("xhigh"), &offered, asked()), (s("claude-opus-5-5"), s("xhigh")));
+        assert_eq!(
+            kept_choice(s("claude-opus-5-5"), s("xhigh"), &offered, asked()),
+            (s("claude-opus-5-5"), s("xhigh"))
+        );
         // A dated id, as the undated one listed; an effort that model does not take: the one asked for, with its model.
         assert_eq!(
             kept_choice(s("claude-sonnet-4-5-20250929"), s("max"), &offered, asked()),
             (s("claude-sonnet-4-5"), s("low"))
         );
         // Its model, without an effort said or one the model takes: none (the CLI's own for it).
-        assert_eq!(kept_choice(s("claude-opus-5-5"), None, &offered, asked()), (s("claude-opus-5-5"), None));
-        assert_eq!(kept_choice(s("claude-haiku-4-5"), s("high"), &offered, asked()), (s("claude-haiku-4-5"), None));
+        assert_eq!(
+            kept_choice(s("claude-opus-5-5"), None, &offered, asked()),
+            (s("claude-opus-5-5"), None)
+        );
+        assert_eq!(
+            kept_choice(s("claude-haiku-4-5"), s("high"), &offered, asked()),
+            (s("claude-haiku-4-5"), None)
+        );
         // A model no longer offered, or none said: what was asked for.
-        assert_eq!(kept_choice(s("claude-opus-3"), s("high"), &offered, asked()), asked());
+        assert_eq!(
+            kept_choice(s("claude-opus-3"), s("high"), &offered, asked()),
+            asked()
+        );
         assert_eq!(kept_choice(None, s("high"), &offered, asked()), asked());
-        assert_eq!(kept_choice(None, None, &offered, (None, None)), (None, None));
+        assert_eq!(
+            kept_choice(None, None, &offered, (None, None)),
+            (None, None)
+        );
         // No list kept here: the CLI's own ids as they are.
-        assert_eq!(kept_choice(s("claude-opus-5-5"), s("xhigh"), &[], asked()), (s("claude-opus-5-5"), s("xhigh")));
+        assert_eq!(
+            kept_choice(s("claude-opus-5-5"), s("xhigh"), &[], asked()),
+            (s("claude-opus-5-5"), s("xhigh"))
+        );
     }
 
     fn ids(models: &[Value], key: &str) -> Vec<Value> {
@@ -627,8 +650,14 @@ mod tests {
         assert_eq!(starts("service_tier = \"ultrafast\"\n"), "ultrafast");
         assert_eq!(starts("service_tier = \"flex\"\n"), "default");
         assert_eq!(codex_speeds_in(&json!({"models":[{"slug":"c"}]}), ""), None);
-        assert_eq!(codex_model_speeds_in(&catalog, "b").unwrap(), ["priority", "ultrafast"]);
-        assert_eq!(codex_model_speeds_in(&catalog, "c").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            codex_model_speeds_in(&catalog, "b").unwrap(),
+            ["priority", "ultrafast"]
+        );
+        assert_eq!(
+            codex_model_speeds_in(&catalog, "c").unwrap(),
+            Vec::<String>::new()
+        );
         assert_eq!(codex_model_speeds_in(&catalog, "other"), None);
     }
 
@@ -700,7 +729,11 @@ mod tests {
             ]}
         ]});
         fs::write(dir.path().join("models_cache.json"), catalog_v2.to_string()).unwrap();
-        fs::write(dir.path().join("config.toml"), "service_tier = \"ultrafast\"\n").unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            "service_tier = \"ultrafast\"\n",
+        )
+        .unwrap();
 
         let (speeds3, tier3) = codex_speeds(&settings).unwrap();
         assert_eq!(speeds3.len(), 2);

@@ -677,7 +677,10 @@ async fn grok_s_questions_are_shown_answered_and_go_on_unanswered() {
     .await;
     let asked = until(&mut socket, "permission_requested").await;
     assert_eq!(asked["request"]["kind"], "question", "{asked}");
-    assert_eq!(asked["request"]["input"]["questions"][0]["options"][1]["label"], "Blue", "{asked}");
+    assert_eq!(
+        asked["request"]["input"]["questions"][0]["options"][1]["label"], "Blue",
+        "{asked}"
+    );
     assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
     send(&mut socket, json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
         "requestId":asked["request"]["id"],"response":{"behavior":"allow","updatedInput":{"answers":{"Which color?":"Blue"}}}}})).await;
@@ -699,7 +702,10 @@ async fn grok_s_questions_are_shown_answered_and_go_on_unanswered() {
             && answers[0].contains(r#""answers":{"Which color?":"Blue"}"#),
         "{answers:?}"
     );
-    assert!(answers[1].contains(r#""result":{"outcome":"cancelled"}"#), "{answers:?}");
+    assert!(
+        answers[1].contains(r#""result":{"outcome":"cancelled"}"#),
+        "{answers:?}"
+    );
 }
 
 #[tokio::test]
@@ -729,7 +735,10 @@ async fn an_agent_s_own_agents_commands_and_kept_rules() {
     )
     .await;
     assert_eq!(draft["payload"]["agentId"], "draft:claude", "{draft}");
-    assert_eq!(draft["payload"]["commands"], commands["payload"]["commands"], "{draft}");
+    assert_eq!(
+        draft["payload"]["commands"], commands["payload"]["commands"],
+        "{draft}"
+    );
 
     ask(
         &mut socket,
@@ -836,14 +845,25 @@ async fn codex_s_skills_not_listed_are_asked_for_again_and_once_listed_kept() {
         .collect();
     assert_eq!(
         names,
-        ["compact", "review", "model", "permissions", "new", "resume", "status", "memory"],
+        [
+            "compact",
+            "review",
+            "model",
+            "permissions",
+            "new",
+            "resume",
+            "status",
+            "memory"
+        ],
         "{first}"
     );
     // Not kept, so asked again: now with its skill.
     let second = ask(&mut socket, request.clone()).await;
     assert_eq!(
         second["payload"]["commands"].as_array().unwrap().last(),
-        Some(&json!({"name":"tidy","description":"Tidy up","kind":"skill","path":"/s/tidy/SKILL.md"})),
+        Some(
+            &json!({"name":"tidy","description":"Tidy up","kind":"skill","path":"/s/tidy/SKILL.md"})
+        ),
         "{second}"
     );
     // Whole, so kept: answered without asking Codex a third time.
@@ -1018,20 +1038,40 @@ async fn a_failed_turn_leaves_why_on_its_agent_until_one_ends_well() {
     install(service.0.path(), "codex", "#!/bin/sh\nexit 7\n");
     service.cli("start");
     let mut socket = service.connect(true).await;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"codex"},"initialPrompt":"go"}})).await;
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"go"}}),
+    )
+    .await;
     let agent = &created["payload"]["agent"]["id"];
     let said = failed(&mut socket, agent).await;
-    let record = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await["payload"]["agent"].clone();
-    assert_eq!((&record["status"], &record["attentionReason"]), (&json!("error"), &json!("error")));
+    let record = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await["payload"]["agent"]
+        .clone();
+    assert_eq!(
+        (&record["status"], &record["attentionReason"]),
+        (&json!("error"), &json!("error"))
+    );
     assert_eq!(record["lastError"], said.as_str());
 
     install_provider(service.0.path());
     ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"again","messageId":"m2"})).await;
     finished(&mut socket).await;
-    let record = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await["payload"]["agent"].clone();
-    assert_eq!((&record["status"], &record["attentionReason"]), (&json!("idle"), &json!("finished")));
+    let record = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await["payload"]["agent"]
+        .clone();
+    assert_eq!(
+        (&record["status"], &record["attentionReason"]),
+        (&json!("idle"), &json!("finished"))
+    );
     assert!(record.get("lastError").is_none(), "{record}");
 }
 
@@ -1505,7 +1545,11 @@ async fn a_probe_s_new_event_starts_a_run_that_answers_who_caused_it() {
     assert_eq!(logs["payload"]["runs"], json!([]), "{logs}");
     // Kept apart, for a run asked for by hand.
     let list = ask(&mut socket, json!({"type":"schedule/list"})).await;
-    assert_eq!(list["payload"]["schedules"][0]["skipped"], json!(["old"]), "{list}");
+    assert_eq!(
+        list["payload"]["schedules"][0]["skipped"],
+        json!(["old"]),
+        "{list}"
+    );
 
     // A new one starts a run, once, with what it carries in the prompt.
     let mut events = fs::OpenOptions::new()
@@ -3307,8 +3351,16 @@ async fn background_work_a_fork_and_going_back() {
         .iter()
         .find(|project| project["path"] == json!(service.0.path()))
         .unwrap_or_else(|| panic!("{scanned}"));
-    let handles: Vec<_> = here["sessions"].as_array().unwrap().iter().map(|s| s["providerHandleId"].clone()).collect();
-    assert!(handles.contains(&json!("other-9")) && !handles.contains(&json!(session)), "{scanned}");
+    let handles: Vec<_> = here["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["providerHandleId"].clone())
+        .collect();
+    assert!(
+        handles.contains(&json!("other-9")) && !handles.contains(&json!(session)),
+        "{scanned}"
+    );
     assert_eq!(here["threads"], json!(handles.len()));
     assert_eq!(here["sources"], json!(["claude"]));
     let taken = ask(&mut socket, json!({"type":"import_agent_request","providerId":"claude","providerHandleId":"other-9","cwd":service.0.path()})).await;
@@ -3342,14 +3394,21 @@ async fn what_is_said_in_a_terminal_comes_into_the_conversation() {
     let record = folder.join("session-1.jsonl");
     let write = |entries: &[Value]| {
         use std::io::Write;
-        let mut file = fs::OpenOptions::new().create(true).append(true).open(&record).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&record)
+            .unwrap();
         for entry in entries {
             writeln!(file, "{entry}").unwrap();
         }
     };
     let person = |id: &str, at: &str, text: &str| json!({"type":"user","uuid":id,"timestamp":at,"message":{"content":text}});
     let reply = |text: &str| json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":text}]}});
-    let (first, second) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+    let (first, second) = (
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+    );
     // Before any turn the test runs ended, and after all of them.
     let (before, after) = ("2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z");
 
@@ -3377,19 +3436,31 @@ done
     finished(&mut socket).await;
 
     async fn refresh(socket: &mut Socket, agent: &Value) {
-        let done = ask(socket, json!({"type":"refresh_agent_request","agentId":agent})).await;
+        let done = ask(
+            socket,
+            json!({"type":"refresh_agent_request","agentId":agent}),
+        )
+        .await;
         assert_eq!(done["type"], "refresh_agent_response", "{done}");
     }
     /// What the conversation says, a call by how it stands.
     async fn said(socket: &mut Socket, agent: &Value) -> Vec<String> {
-        let timeline = ask(socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
+        let timeline = ask(
+            socket,
+            json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+        )
+        .await;
         timeline["payload"]["entries"]
             .as_array()
             .unwrap()
             .iter()
             .map(|row| {
                 let item = &row["item"];
-                item["text"].as_str().or(item["status"].as_str()).unwrap().to_owned()
+                item["text"]
+                    .as_str()
+                    .or(item["status"].as_str())
+                    .unwrap()
+                    .to_owned()
             })
             .collect()
     }
@@ -3413,7 +3484,10 @@ done
         }
     };
     assert_eq!(told, agent);
-    assert_eq!(said(&mut socket, &agent).await, ["one", "ok", "from a terminal", "running"]);
+    assert_eq!(
+        said(&mut socket, &agent).await,
+        ["one", "ok", "from a terminal", "running"]
+    );
 
     // The rest of it, the service having started again meanwhile.
     service.cli("stop");
@@ -3434,22 +3508,56 @@ done
     // From here: the process that takes it stays for the next message.
     ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"two","messageId":second})).await;
     finished(&mut socket).await;
-    let starts = || fs::read_to_string(service.0.path().join("args")).unwrap().lines().count();
+    let starts = || {
+        fs::read_to_string(service.0.path().join("args"))
+            .unwrap()
+            .lines()
+            .count()
+    };
     assert_eq!(starts(), 2);
 
     // Said in the terminal and not read yet when the next message is sent
     // from here: it goes before it, and a new process resumes them both.
-    write(&[person(second, before, "two"), reply("ok"), person("t2", after, "again"), reply("yes")]);
+    write(&[
+        person(second, before, "two"),
+        reply("ok"),
+        person("t2", after, "again"),
+        reply("yes"),
+    ]);
     // As if written well after the last turn here ended.
     let later = std::time::SystemTime::now() + Duration::from_secs(60);
-    fs::File::options().append(true).open(&record).unwrap().set_modified(later).unwrap();
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"three"})).await;
+    fs::File::options()
+        .append(true)
+        .open(&record)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"three"}),
+    )
+    .await;
     finished(&mut socket).await;
-    let all = ["one", "ok", "from a terminal", "completed", "One file.", "two", "ok", "again", "yes", "three", "ok"];
+    let all = [
+        "one",
+        "ok",
+        "from a terminal",
+        "completed",
+        "One file.",
+        "two",
+        "ok",
+        "again",
+        "yes",
+        "three",
+        "ok",
+    ];
     assert_eq!(said(&mut socket, &agent).await, all);
     assert_eq!(starts(), 3);
     let args = fs::read_to_string(service.0.path().join("args")).unwrap();
-    assert!(args.lines().last().unwrap().contains("--resume session-1"), "{args}");
+    assert!(
+        args.lines().last().unwrap().contains("--resume session-1"),
+        "{args}"
+    );
 
     // All of it is here: nothing is read twice.
     refresh(&mut socket, &agent).await;
@@ -3485,20 +3593,36 @@ async fn a_codex_turn_cut_short_is_not_read_as_a_terminal_s() {
     fs::create_dir_all(home.join("timelines")).unwrap();
     fs::write(
         home.join("timelines/a1.jsonl"),
-        json!({"s":1,"e":1,"i":{"type":"user_message","text":"go","messageId":"m1"}}).to_string() + "\n",
+        json!({"s":1,"e":1,"i":{"type":"user_message","text":"go","messageId":"m1"}}).to_string()
+            + "\n",
     )
     .unwrap();
     service.cli_with_env("start", &[("HOME", user.path().to_str().unwrap())]);
     let mut socket = service.connect(true).await;
-    let there = here
-        + &done("2099-01-01T00:00:00Z", "UserMessage", "item-2", "from a terminal")
-        + &done("2099-01-01T00:00:01Z", "AgentMessage", "item-3", "yes");
-    for (written, wanted) in [(None, vec!["go"]), (Some(there), vec!["go", "from a terminal", "yes"])] {
+    let there =
+        here + &done(
+            "2099-01-01T00:00:00Z",
+            "UserMessage",
+            "item-2",
+            "from a terminal",
+        ) + &done("2099-01-01T00:00:01Z", "AgentMessage", "item-3", "yes");
+    for (written, wanted) in [
+        (None, vec!["go"]),
+        (Some(there), vec!["go", "from a terminal", "yes"]),
+    ] {
         if let Some(written) = written {
             fs::write(&record, written).unwrap();
         }
-        ask(&mut socket, json!({"type":"refresh_agent_request","agentId":"a1"})).await;
-        let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":"a1"})).await;
+        ask(
+            &mut socket,
+            json!({"type":"refresh_agent_request","agentId":"a1"}),
+        )
+        .await;
+        let timeline = ask(
+            &mut socket,
+            json!({"type":"fetch_agent_timeline_request","agentId":"a1"}),
+        )
+        .await;
         let said: Vec<_> = timeline["payload"]["entries"]
             .as_array()
             .unwrap()
@@ -3771,9 +3895,7 @@ async fn an_archived_conversation_deleted_can_be_imported_again() {
         }
         (id.to_owned(), agent)
     };
-    let under = |visibility: &str| {
-        json!({"parentAgentId":"gone","lineage":{"parentAgentId":"gone","rootAgentId":"gone","visibility":visibility}})
-    };
+    let under = |visibility: &str| json!({"parentAgentId":"gone","lineage":{"parentAgentId":"gone","rootAgentId":"gone","visibility":visibility}});
     let agents: serde_json::Map<String, Value> = [
         agent("gone", "claude", "s-gone", true, json!({})),
         agent("worker", "claude", "s-worker", true, under("supervised")),
@@ -3805,7 +3927,11 @@ async fn an_archived_conversation_deleted_can_be_imported_again() {
     };
     for path in kept_files("gone").into_iter().chain(kept_files("kept")) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, json!({"s":1,"e":1,"i":{"type":"user_message","text":"hi"}}).to_string() + "\n").unwrap();
+        fs::write(
+            path,
+            json!({"s":1,"e":1,"i":{"type":"user_message","text":"hi"}}).to_string() + "\n",
+        )
+        .unwrap();
     }
 
     let own = [("HOME", user.path().to_str().unwrap())];
@@ -3826,7 +3952,11 @@ async fn an_archived_conversation_deleted_can_be_imported_again() {
     assert!(importable(ask(&mut socket, recent.clone()).await).is_empty());
 
     // With one that is not archived among them, none goes.
-    let refused = ask(&mut socket, json!({"type":"delete_agents_request","agentIds":["gone","kept"]})).await;
+    let refused = ask(
+        &mut socket,
+        json!({"type":"delete_agents_request","agentIds":["gone","kept"]}),
+    )
+    .await;
     assert_eq!(refused["type"], "rpc_error", "{refused}");
     assert!(kept_files("gone").iter().all(|path| path.exists()));
 
@@ -3836,7 +3966,11 @@ async fn an_archived_conversation_deleted_can_be_imported_again() {
         json!({"type":"delete_agents_request","agentIds":["gone","thread","never-was"]}),
     )
     .await;
-    assert_eq!(deleted["payload"]["agentIds"], json!(["gone", "worker", "thread"]), "{deleted}");
+    assert_eq!(
+        deleted["payload"]["agentIds"],
+        json!(["gone", "worker", "thread"]),
+        "{deleted}"
+    );
     // Every client hears of each.
     for id in ["gone", "worker", "thread"] {
         let heard = loop {
@@ -3868,7 +4002,10 @@ async fn an_archived_conversation_deleted_can_be_imported_again() {
     let state: Value = serde_json::from_slice(&fs::read(home.join("state.json")).unwrap()).unwrap();
     let left: Vec<&String> = state["agents"].as_object().unwrap().keys().collect();
     assert_eq!(left, ["kept", "promoted"]);
-    assert_eq!((&state["creations"], &state["subagents"]), (&json!({}), &json!({})));
+    assert_eq!(
+        (&state["creations"], &state["subagents"]),
+        (&json!({}), &json!({}))
+    );
     service.cli_with_env("start", &own);
     let mut socket = service.connect(true).await;
     let taken = ask(
@@ -4007,12 +4144,23 @@ done
         .to_owned();
     let folder = std::path::Path::new(&page).parent().unwrap();
     std::fs::write(folder.join("secret.txt"), "no").unwrap();
-    let read = ask(&mut socket, json!({"type":"file_explorer_request","cwd":folder,"path":"page.html",
-        "mode":"file","artifactOf":agent})).await;
+    let read = ask(
+        &mut socket,
+        json!({"type":"file_explorer_request","cwd":folder,"path":"page.html",
+        "mode":"file","artifactOf":agent}),
+    )
+    .await;
     assert_eq!(read["payload"]["file"]["content"], "<p>hi</p>", "{read}");
-    for (path, by) in [("secret.txt", agent.clone()), ("page.html", json!("someone-else"))] {
-        let refused = ask(&mut socket, json!({"type":"file_explorer_request","cwd":folder,"path":path,
-            "mode":"file","artifactOf":by})).await;
+    for (path, by) in [
+        ("secret.txt", agent.clone()),
+        ("page.html", json!("someone-else")),
+    ] {
+        let refused = ask(
+            &mut socket,
+            json!({"type":"file_explorer_request","cwd":folder,"path":path,
+            "mode":"file","artifactOf":by}),
+        )
+        .await;
         assert_eq!(refused["type"], "rpc_error", "{path} → {refused}");
     }
 }
@@ -4335,7 +4483,11 @@ async fn claude_code_s_guess_at_the_next_message_is_offered_until_one_is_sent() 
     let asked = fs::read_to_string(service.0.path().join("initialized")).unwrap();
     assert!(asked.contains(r#""promptSuggestions":true"#), "{asked}");
     // A message sent: the guess is gone, and the next turn's comes.
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"go on with step 1"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"go on with step 1"}),
+    )
+    .await;
     finished(&mut socket).await;
     assert_eq!(suggested(&mut socket, &agent).await, "go on with step 2");
     experiment(&mut socket, "promptSuggestions", "claude", json!(false)).await;
@@ -4364,12 +4516,23 @@ async fn a_workspace_tells_its_branch_and_uncommitted_lines() {
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let done = std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
             .args(args)
             .current_dir(repo.path())
             .output()
             .unwrap();
-        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
     };
     git(&["init"]);
     fs::write(repo.path().join("a.txt"), "one\ntwo\n").unwrap();
@@ -4379,14 +4542,25 @@ async fn a_workspace_tells_its_branch_and_uncommitted_lines() {
     fs::write(repo.path().join("a.txt"), "one\n2\nthree\n").unwrap();
     service.cli("start");
     let mut socket = service.connect(true).await;
-    ask(&mut socket, json!({"type":"workspace.create.request",
-        "source":{"kind":"directory","path":repo.path()},"agent":{"config":{"provider":"codex"}}})).await;
+    ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":repo.path()},"agent":{"config":{"provider":"codex"}}}),
+    )
+    .await;
     loop {
         let frame = read(&mut socket).await;
         let workspace = &frame["message"]["payload"]["workspace"];
         if frame["message"]["type"] == "workspace_update" && !workspace["diffStat"].is_null() {
-            assert_eq!(workspace["gitRuntime"]["currentBranch"], "main", "{workspace}");
-            assert_eq!(workspace["diffStat"], json!({"additions":2,"deletions":1}), "{workspace}");
+            assert_eq!(
+                workspace["gitRuntime"]["currentBranch"], "main",
+                "{workspace}"
+            );
+            assert_eq!(
+                workspace["diffStat"],
+                json!({"additions":2,"deletions":1}),
+                "{workspace}"
+            );
             break;
         }
     }
@@ -4431,12 +4605,23 @@ done
         "agent":{"config":{"provider":"claude"},"initialPrompt":"first"}})).await;
     let agent = created["payload"]["agent"]["id"].clone();
     // Into the turn underway, which ends without it.
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"second",
-        "messageId":"8f2c1d7e-0000-4000-8000-000000000002"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"second",
+        "messageId":"8f2c1d7e-0000-4000-8000-000000000002"}),
+    )
+    .await;
     let mut answered = false;
     for _ in 0..80 {
-        let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
-        let said: Vec<String> = timeline["payload"]["entries"].as_array().unwrap().iter()
+        let timeline = ask(
+            &mut socket,
+            json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+        )
+        .await;
+        let said: Vec<String> = timeline["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
             .filter(|row| row["item"]["type"] == "assistant_message")
             .map(|row| row["item"]["text"].as_str().unwrap_or_default().to_owned())
             .collect();
@@ -4447,8 +4632,15 @@ done
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     let sent = fs::read_to_string(service.0.path().join("sent")).unwrap_or_default();
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
-    assert!(answered, "the dropped message was not sent again: {sent}\n{timeline}");
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    assert!(
+        answered,
+        "the dropped message was not sent again: {sent}\n{timeline}"
+    );
     assert_eq!(sent.matches(r#""second""#).count(), 2, "{sent}");
     let args = fs::read_to_string(service.0.path().join("args")).unwrap();
     assert!(args.contains("--replay-user-messages"), "{args}");
@@ -4540,9 +4732,17 @@ async fn gemini_runs_over_acp_signs_in_as_its_settings_say_and_asks_before_a_com
     let asked = until(&mut socket, "permission_requested").await;
     assert_eq!(asked["request"]["name"], "ls", "{asked}");
     assert_eq!(asked["request"]["input"]["command"], "ls");
-    let waiting = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent["id"]})).await;
+    let waiting = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent["id"]}),
+    )
+    .await;
     let permission = waiting["payload"]["agent"]["pendingPermissions"][0].clone();
-    assert_eq!(permission["actions"].as_array().unwrap().len(), 3, "{permission}");
+    assert_eq!(
+        permission["actions"].as_array().unwrap().len(),
+        3,
+        "{permission}"
+    );
     send(
         &mut socket,
         json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent["id"],
@@ -4550,31 +4750,56 @@ async fn gemini_runs_over_acp_signs_in_as_its_settings_say_and_asks_before_a_com
     )
     .await;
     finished(&mut socket).await;
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]})).await;
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]}),
+    )
+    .await;
     let rows = timeline["payload"]["entries"].as_array().unwrap();
     assert_eq!(rows.len(), 3, "{timeline}");
-    assert_eq!(without_time(&rows[1]["item"]), json!({"type":"assistant_message","text":"reply"}));
+    assert_eq!(
+        without_time(&rows[1]["item"]),
+        json!({"type":"assistant_message","text":"reply"})
+    );
     assert_eq!(rows[2]["item"]["status"], "completed");
     assert_eq!(
-        (&rows[2]["item"]["detail"]["type"], &rows[2]["item"]["detail"]["command"], &rows[2]["item"]["detail"]["output"]),
+        (
+            &rows[2]["item"]["detail"]["type"],
+            &rows[2]["item"]["detail"]["command"],
+            &rows[2]["item"]["detail"]["output"]
+        ),
         (&json!("shell"), &json!("ls"), &json!("files"))
     );
     let done = &timeline["payload"]["agent"];
     assert_eq!(done["persistence"]["sessionId"], "gem-1");
     assert_eq!(done["lastUsage"]["contextWindowUsedTokens"], 42);
     let calls = fs::read_to_string(service.0.path().join("gemini-calls")).unwrap();
-    assert!(calls.contains("mode autoEdit") && calls.contains("answer proceed_always"), "{calls}");
+    assert!(
+        calls.contains("mode autoEdit") && calls.contains("answer proceed_always"),
+        "{calls}"
+    );
 
     // Started again, it goes on in the session it had, on its model; what
     // the session says again as it loads is not said twice.
     service.cli("stop");
     service.cli("start");
     let mut socket = service.connect(true).await;
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"}),
+    )
+    .await;
     finished(&mut socket).await;
     let calls = fs::read_to_string(service.0.path().join("gemini-calls")).unwrap();
-    assert!(calls.contains("load --acp --model gemini-2.5-pro"), "{calls}");
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]})).await;
+    assert!(
+        calls.contains("load --acp --model gemini-2.5-pro"),
+        "{calls}"
+    );
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]}),
+    )
+    .await;
     let said: Vec<_> = timeline["payload"]["entries"]
         .as_array()
         .unwrap()
@@ -4642,7 +4867,11 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
     install(service.0.path(), "dsh", ACP_DSH);
     let home = service.0.path().join("dsh-home");
     fs::create_dir_all(&home).unwrap();
-    fs::write(home.join(".credentials.yaml"), "DEEPSEEK_API_KEY: sk-test-key\n").unwrap();
+    fs::write(
+        home.join(".credentials.yaml"),
+        "DEEPSEEK_API_KEY: sk-test-key\n",
+    )
+    .unwrap();
     fs::write(
         service.0.path().join("config.json"),
         json!({"providers":{"dsh":{"env":{"DSH_HOME":home}}}}).to_string(),
@@ -4650,7 +4879,11 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
     .unwrap();
     service.cli("start");
     let mut socket = service.connect(true).await;
-    let listed = ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    let listed = ask(
+        &mut socket,
+        json!({"type":"get_providers_snapshot_request"}),
+    )
+    .await;
     let entry = listed["payload"]["entries"]
         .as_array()
         .unwrap()
@@ -4658,12 +4891,20 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
         .find(|entry| entry["provider"] == "dsh")
         .unwrap_or_else(|| panic!("{listed}"));
     assert_eq!(entry["label"], "DeepSeek Harness", "{entry}");
-    assert_eq!((&entry["status"], &entry["signedIn"]), (&json!("ready"), &json!(true)), "{entry}");
+    assert_eq!(
+        (&entry["status"], &entry["signedIn"]),
+        (&json!("ready"), &json!(true)),
+        "{entry}"
+    );
     assert_eq!(entry["defaultModeId"], "auto");
     let pro = r#"["deepseek-official","deepseek-v4-pro"]"#;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"dsh","modeId":"auto","model":pro},"initialPrompt":"go"}})).await;
+        "agent":{"config":{"provider":"dsh","modeId":"auto","model":pro},"initialPrompt":"go"}}),
+    )
+    .await;
     assert_eq!(created["type"], "workspace.create.response", "{created}");
     let agent = created["payload"]["agent"].clone();
     assert_eq!(agent["currentModeId"], "auto");
@@ -4673,9 +4914,19 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
 
     // The write inside its sandbox ran unasked; the command that wants out is asked.
     let asked = until(&mut socket, "permission_requested").await;
-    assert_eq!(asked["request"]["input"]["command"], "touch /elsewhere", "{asked}");
-    assert_eq!(asked["request"]["input"]["justification"], "Needs a file outside");
-    let waiting = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent["id"]})).await;
+    assert_eq!(
+        asked["request"]["input"]["command"], "touch /elsewhere",
+        "{asked}"
+    );
+    assert_eq!(
+        asked["request"]["input"]["justification"],
+        "Needs a file outside"
+    );
+    let waiting = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent["id"]}),
+    )
+    .await;
     let permission = waiting["payload"]["agent"]["pendingPermissions"][0].clone();
     send(
         &mut socket,
@@ -4684,7 +4935,11 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
     )
     .await;
     finished(&mut socket).await;
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]})).await;
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]}),
+    )
+    .await;
     let rows: Vec<&Value> = timeline["payload"]["entries"]
         .as_array()
         .unwrap()
@@ -4693,20 +4948,46 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
         .collect();
     let kinds: Vec<_> = rows
         .iter()
-        .map(|item| item["detail"]["type"].as_str().or(item["type"].as_str()).unwrap_or_default())
+        .map(|item| {
+            item["detail"]["type"]
+                .as_str()
+                .or(item["type"].as_str())
+                .unwrap_or_default()
+        })
         .collect();
-    assert_eq!(kinds, ["user_message", "reasoning", "assistant_message", "todo", "write", "shell"], "{timeline}");
+    assert_eq!(
+        kinds,
+        [
+            "user_message",
+            "reasoning",
+            "assistant_message",
+            "todo",
+            "write",
+            "shell"
+        ],
+        "{timeline}"
+    );
     assert_eq!(rows[3]["items"][0]["text"], "Write it");
     assert_eq!(rows[4]["detail"]["filePath"], "/w/a.txt");
-    assert_eq!((&rows[5]["status"], &rows[5]["detail"]["command"]), (&json!("completed"), &json!("touch /elsewhere")));
+    assert_eq!(
+        (&rows[5]["status"], &rows[5]["detail"]["command"]),
+        (&json!("completed"), &json!("touch /elsewhere"))
+    );
     let done = &timeline["payload"]["agent"];
     assert_eq!(done["persistence"]["sessionId"], "dsh-1");
     assert_eq!(done["lastUsage"]["contextWindowMaxTokens"], 1_000_000);
     let calls = fs::read_to_string(service.0.path().join("dsh-calls")).unwrap();
     assert!(calls.contains("sandbox workspace-write"), "{calls}");
-    assert!(calls.contains("set pro") && calls.contains("answer allow-once"), "{calls}");
+    assert!(
+        calls.contains("set pro") && calls.contains("answer allow-once"),
+        "{calls}"
+    );
     // The models its session offered are now the provider's.
-    let listed = ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    let listed = ask(
+        &mut socket,
+        json!({"type":"get_providers_snapshot_request"}),
+    )
+    .await;
     let models = listed["payload"]["entries"]
         .as_array()
         .unwrap()
@@ -4714,16 +4995,34 @@ async fn deepseek_harness_runs_over_acp_in_its_sandbox_and_asks_only_to_leave_it
         .find(|entry| entry["provider"] == "dsh")
         .unwrap()["models"]
         .clone();
-    assert!(models.as_array().unwrap().iter().any(|model| model["id"] == pro), "{models}");
+    assert!(
+        models
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["id"] == pro),
+        "{models}"
+    );
 
     // Another mode is another sandbox: started again under it, on the
     // session it kept.
-    ask(&mut socket, json!({"type":"set_agent_mode_request","agentId":agent["id"],"modeId":"full-access"})).await;
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"set_agent_mode_request","agentId":agent["id"],"modeId":"full-access"}),
+    )
+    .await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"}),
+    )
+    .await;
     finished(&mut socket).await;
     let calls = fs::read_to_string(service.0.path().join("dsh-calls")).unwrap();
     let after = calls.split("answer allow-once").nth(1).unwrap_or_default();
-    assert!(after.contains("sandbox danger-full-access") && after.contains("resume"), "{calls}");
+    assert!(
+        after.contains("sandbox danger-full-access") && after.contains("resume"),
+        "{calls}"
+    );
 }
 
 /// An `agy` that is Antigravity's ACP server, as far as Aries drives it:
@@ -4796,17 +5095,27 @@ async fn antigravity_uses_the_selected_models_levels_before_prompting() {
     let data = profile.join("antigravity-acp");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("antigravity-oauth-token"), "{}").unwrap();
-    let polluted = ["claude-opus-5-5", "gemini-4-neon"].map(|model| json!({
-        "id":model,"isDefault":model == "claude-opus-5-5",
-        "thinkingOptions":[{"id":"low"},{"id":"medium"},{"id":"high"}],
-        "defaultThinkingOptionId":"high"
-    }));
-    fs::write(data.join("aries-models.json"), serde_json::to_vec(&polluted).unwrap()).unwrap();
+    let polluted = ["claude-opus-5-5", "gemini-4-neon"].map(|model| {
+        json!({
+            "id":model,"isDefault":model == "claude-opus-5-5",
+            "thinkingOptions":[{"id":"low"},{"id":"medium"},{"id":"high"}],
+            "defaultThinkingOptionId":"high"
+        })
+    });
+    fs::write(
+        data.join("aries-models.json"),
+        serde_json::to_vec(&polluted).unwrap(),
+    )
+    .unwrap();
     fs::write(
         home.join("config.json"),
         json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":profile}}}}).to_string(),
-    ).unwrap();
-    install(home, "agy", r#"#!/bin/sh
+    )
+    .unwrap();
+    install(
+        home,
+        "agy",
+        r#"#!/bin/sh
 model=claude-opus-5-5
 level=high
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$1"; }
@@ -4846,20 +5155,35 @@ while IFS= read -r line; do
         *) reply '{}' ;;
     esac
 done
-"#);
+"#,
+    );
     service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
     let mut socket = service.connect(true).await;
-    ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"get_providers_snapshot_request"}),
+    )
+    .await;
     let refreshed = loop {
         let frame = read(&mut socket).await;
         if frame["message"]["type"] == "providers_snapshot_update" {
             break frame["message"]["payload"].clone();
         }
     };
-    let entry = refreshed["entries"].as_array().unwrap().iter()
-        .find(|entry| entry["provider"] == "antigravity").unwrap();
+    let entry = refreshed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "antigravity")
+        .unwrap();
     assert_eq!(entry["models"][0]["isDefault"], true);
-    assert_eq!(entry["models"][0]["thinkingOptions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        entry["models"][0]["thinkingOptions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(entry["models"][1]["thinkingOptions"][3]["label"], "Extra");
     assert!(!profile.join("turns").exists());
     let created = ask(&mut socket, json!({"type":"workspace.create.request",
@@ -4867,34 +5191,86 @@ done
         "agent":{"config":{"provider":"antigravity","model":"gemini-4-neon","thinkingOptionId":"xhigh"},
             "initialPrompt":"go"}})).await;
     let agent = &created["payload"]["agent"]["id"];
-    send(&mut socket, json!({"type":"session","message":
-        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    send(
+        &mut socket,
+        json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}}),
+    )
+    .await;
     finished(&mut socket).await;
-    assert_eq!(fs::read_to_string(profile.join("turns")).unwrap(), "gemini-4-neon xhigh\n");
+    assert_eq!(
+        fs::read_to_string(profile.join("turns")).unwrap(),
+        "gemini-4-neon xhigh\n"
+    );
 
-    ask(&mut socket, json!({"type":"set_agent_model_request","agentId":agent,"modelId":"claude-opus-5-5"})).await;
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"again"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"set_agent_model_request","agentId":agent,"modelId":"claude-opus-5-5"}),
+    )
+    .await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"again"}),
+    )
+    .await;
     finished(&mut socket).await;
-    let fetched = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    let fetched = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await;
     assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "high");
-    assert_eq!(fs::read_to_string(profile.join("turns")).unwrap(),
-        "gemini-4-neon xhigh\nclaude-opus-5-5 high\n");
+    assert_eq!(
+        fs::read_to_string(profile.join("turns")).unwrap(),
+        "gemini-4-neon xhigh\nclaude-opus-5-5 high\n"
+    );
     fs::write(profile.join("notify"), "").unwrap();
-    ask(&mut socket, json!({"type":"set_agent_thinking_request","agentId":agent,"thinkingOptionId":"low"})).await;
-    ask(&mut socket, json!({"type":"set_agent_model_request","agentId":agent,"modelId":"gemini-4-neon"})).await;
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"last"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"set_agent_thinking_request","agentId":agent,"thinkingOptionId":"low"}),
+    )
+    .await;
+    ask(
+        &mut socket,
+        json!({"type":"set_agent_model_request","agentId":agent,"modelId":"gemini-4-neon"}),
+    )
+    .await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"last"}),
+    )
+    .await;
     finished(&mut socket).await;
-    let fetched = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    let fetched = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await;
     assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "low");
-    assert_eq!(fs::read_to_string(profile.join("turns")).unwrap().lines().last(), Some("gemini-4-neon low"));
-    let cached: Value = serde_json::from_slice(&fs::read(data.join("aries-models.json")).unwrap()).unwrap();
+    assert_eq!(
+        fs::read_to_string(profile.join("turns"))
+            .unwrap()
+            .lines()
+            .last(),
+        Some("gemini-4-neon low")
+    );
+    let cached: Value =
+        serde_json::from_slice(&fs::read(data.join("aries-models.json")).unwrap()).unwrap();
     assert_eq!(cached[0]["thinkingOptions"].as_array().unwrap().len(), 3);
     assert_eq!(cached[1]["thinkingOptions"][3]["label"], "Extra");
     assert_eq!(cached[1]["defaultThinkingOptionId"], "high");
     fs::remove_file(profile.join("notify")).unwrap();
     fs::write(profile.join("defer"), "").unwrap();
-    ask(&mut socket, json!({"type":"set_agent_model_request","agentId":agent,"modelId":"claude-opus-5-5"})).await;
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"deferred"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"set_agent_model_request","agentId":agent,"modelId":"claude-opus-5-5"}),
+    )
+    .await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"deferred"}),
+    )
+    .await;
     finished(&mut socket).await;
     let turns = fs::read_to_string(profile.join("turns")).unwrap();
     assert_eq!(turns.lines().last(), Some("claude-opus-5-5 low"));
@@ -4903,13 +5279,22 @@ done
     fs::write(profile.join("fail"), "").unwrap();
     let failed = ask(&mut socket, refresh.clone()).await;
     assert_eq!(failed["type"], "rpc_error", "{failed}");
-    let checked: Value = serde_json::from_slice(&fs::read(home.join("model-clis.json")).unwrap()).unwrap();
+    let checked: Value =
+        serde_json::from_slice(&fs::read(home.join("model-clis.json")).unwrap()).unwrap();
     assert!(checked.get("antigravity").is_none());
     fs::remove_file(profile.join("fail")).unwrap();
-    fs::write(data.join("aries-models.json"), serde_json::to_vec(&polluted).unwrap()).unwrap();
+    fs::write(
+        data.join("aries-models.json"),
+        serde_json::to_vec(&polluted).unwrap(),
+    )
+    .unwrap();
     let refreshed = ask(&mut socket, refresh).await;
-    let entry = refreshed["payload"]["entries"].as_array().unwrap().iter()
-        .find(|entry| entry["provider"] == "antigravity").unwrap();
+    let entry = refreshed["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "antigravity")
+        .unwrap();
     assert_eq!(entry["models"][1]["thinkingOptions"][3]["label"], "Extra");
 }
 
@@ -4923,7 +5308,10 @@ fn agy_with_levels(effort: &str) -> String {
         .replace(">> agy-calls", ">> \"$GEMINI_HOME/calls\"")
         .replace("cat agy-version", "cat \"$GEMINI_HOME/version\"")
         .replace(r#",{"value":"claude-sonnet","name":"Claude Sonnet"}"#, "")
-        .replace(r#""configOptions":["#, &format!(r#""configOptions":[{level},"#))
+        .replace(
+            r#""configOptions":["#,
+            &format!(r#""configOptions":[{level},"#),
+        )
 }
 
 #[tokio::test]
@@ -4943,7 +5331,11 @@ async fn replacing_the_cli_path_during_a_turn_retires_the_old_catalog_writer() {
     install(home, "new", &agy_with_levels("xhigh"));
     let point_at = |program: &str| {
         let settings = json!({"command":[home.join(program)],"env":{"GEMINI_HOME":profile}});
-        fs::write(home.join("config.json"), json!({"providers":{"antigravity":settings}}).to_string()).unwrap();
+        fs::write(
+            home.join("config.json"),
+            json!({"providers":{"antigravity":settings}}).to_string(),
+        )
+        .unwrap();
     };
     point_at("old");
     service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
@@ -4953,18 +5345,34 @@ async fn replacing_the_cli_path_during_a_turn_retires_the_old_catalog_writer() {
         "agent":{"config":{"provider":"antigravity","modeId":"acceptEdits","thinkingOptionId":"high"},
             "initialPrompt":"before"}})).await;
     let agent = &created["payload"]["agent"]["id"];
-    send(&mut socket, json!({"type":"session","message":
-        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    send(
+        &mut socket,
+        json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}}),
+    )
+    .await;
     let permission = until(&mut socket, "permission_requested").await;
     point_at("new");
-    let refreshed = ask(&mut socket, json!({"type":"refresh_providers_snapshot_request","provider":"antigravity"})).await;
-    assert_eq!(refreshed["type"], "refresh_providers_snapshot_response", "{refreshed}");
+    let refreshed = ask(
+        &mut socket,
+        json!({"type":"refresh_providers_snapshot_request","provider":"antigravity"}),
+    )
+    .await;
+    assert_eq!(
+        refreshed["type"], "refresh_providers_snapshot_response",
+        "{refreshed}"
+    );
     send(&mut socket, json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
         "requestId":permission["request"]["id"],"response":{"behavior":"allow","selectedActionId":"allow"}}})).await;
     finished(&mut socket).await;
-    let cached: Value = serde_json::from_slice(&fs::read(data.join("aries-models.json")).unwrap()).unwrap();
+    let cached: Value =
+        serde_json::from_slice(&fs::read(data.join("aries-models.json")).unwrap()).unwrap();
     assert_eq!(cached[0]["thinkingOptions"][0]["id"], "xhigh");
-    let fetched = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    let fetched = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await;
     assert_eq!(fetched["payload"]["agent"]["thinkingOptionId"], "high");
 }
 
@@ -4996,12 +5404,21 @@ async fn claude_s_new_models_are_listed_after_an_update_when_a_picker_opens_and_
     .unwrap();
     install(home, "claude", CLAUDE_WITH_A_CATALOG);
     let settings = json!({"env":{"CLAUDE_CONFIG_DIR":profile,"ANTHROPIC_API_KEY":"key"}});
-    fs::write(home.join("config.json"), json!({"providers":{"claude":settings}}).to_string()).unwrap();
+    fs::write(
+        home.join("config.json"),
+        json!({"providers":{"claude":settings}}).to_string(),
+    )
+    .unwrap();
     service.cli_with_env("start", &[("HOME", home.to_str().unwrap())]);
     let mut socket = service.connect(true).await;
     let model = |message: &Value| {
-        message["payload"]["entries"].as_array().unwrap().iter()
-            .find(|entry| entry["provider"] == "claude").unwrap()["models"][0]["id"].clone()
+        message["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["provider"] == "claude")
+            .unwrap()["models"][0]["id"]
+            .clone()
     };
     async fn told(socket: &mut Socket, wanted: &str, model: impl Fn(&Value) -> Value) {
         loop {
@@ -5011,15 +5428,29 @@ async fn claude_s_new_models_are_listed_after_an_update_when_a_picker_opens_and_
             }
         }
     }
-    let listed = ask(&mut socket, json!({"type":"get_providers_snapshot_request"})).await;
+    let listed = ask(
+        &mut socket,
+        json!({"type":"get_providers_snapshot_request"}),
+    )
+    .await;
     assert_eq!(model(&listed), "m0", "what is kept is listed at once");
     // A CLI not seen before (installed, or updated since).
     told(&mut socket, "m1", model).await;
-    let opened = ask(&mut socket, json!({"type":"provider.models.freshen.request"})).await;
-    assert_eq!(opened["type"], "provider.models.freshen.response", "{opened}");
+    let opened = ask(
+        &mut socket,
+        json!({"type":"provider.models.freshen.request"}),
+    )
+    .await;
+    assert_eq!(
+        opened["type"], "provider.models.freshen.response",
+        "{opened}"
+    );
     told(&mut socket, "m2", model).await;
-    let refreshed = ask(&mut socket,
-        json!({"type":"refresh_providers_snapshot_request","provider":"claude"})).await;
+    let refreshed = ask(
+        &mut socket,
+        json!({"type":"refresh_providers_snapshot_request","provider":"claude"}),
+    )
+    .await;
     assert_eq!(model(&refreshed), "m3");
 }
 
@@ -5045,8 +5476,12 @@ async fn upgrading_a_cli_refreshes_the_thinking_levels_of_each_signed_in_profile
     start();
     let mut socket = service.connect(true).await;
     fn level(snapshot: &Value, name: &str) -> Value {
-        let provider = snapshot["entries"].as_array().unwrap().iter()
-            .find(|entry| entry["provider"] == name).unwrap();
+        let provider = snapshot["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["provider"] == name)
+            .unwrap();
         provider["models"][0]["thinkingOptions"][0]["id"].clone()
     }
     async fn await_levels(socket: &mut Socket, effort: &str) {
@@ -5061,31 +5496,60 @@ async fn upgrading_a_cli_refreshes_the_thinking_levels_of_each_signed_in_profile
                     return;
                 }
             }
-        }).await.expect("the upgraded CLI did not publish its new thinking levels");
+        })
+        .await
+        .expect("the upgraded CLI did not publish its new thinking levels");
     }
     let get = json!({"type":"get_providers_snapshot_request"});
-    let initial = ask(&mut socket, json!({"type":"refresh_providers_snapshot_request"})).await;
+    let initial = ask(
+        &mut socket,
+        json!({"type":"refresh_providers_snapshot_request"}),
+    )
+    .await;
     assert_eq!(level(&initial["payload"], "work"), "high");
     ask(&mut socket, get.clone()).await;
     fs::write(home.join("answered"), "").unwrap();
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":home},
         "agent":{"config":{"provider":"work","model":"gemini-3-pro","thinkingOptionId":"high"},
-            "initialPrompt":"before"}})).await;
+            "initialPrompt":"before"}}),
+    )
+    .await;
     let agent = &created["payload"]["agent"]["id"];
-    send(&mut socket, json!({"type":"session","message":
-        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    send(
+        &mut socket,
+        json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}}),
+    )
+    .await;
     finished(&mut socket).await;
     install(home, "agy-next", &agy_with_levels("xhigh"));
     fs::rename(home.join("agy-next"), home.join("agy")).unwrap();
     await_levels(&mut socket, "xhigh").await;
-    ask(&mut socket, json!({"type":"set_agent_thinking_request","agentId":agent,"thinkingOptionId":"xhigh"})).await;
-    let selected = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent})).await;
+    ask(
+        &mut socket,
+        json!({"type":"set_agent_thinking_request","agentId":agent,"thinkingOptionId":"xhigh"}),
+    )
+    .await;
+    let selected = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await;
     assert_eq!(selected["payload"]["agent"]["thinkingOptionId"], "xhigh");
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"after"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"after"}),
+    )
+    .await;
     finished(&mut socket).await;
     let calls = fs::read_to_string(home.join("work/calls")).unwrap();
-    assert!(calls.contains("resume agy-1\nset thought_level xhigh"), "{calls}");
+    assert!(
+        calls.contains("resume agy-1\nset thought_level xhigh"),
+        "{calls}"
+    );
     service.cli("stop");
     install(home, "agy", &agy_with_levels("medium"));
     start();
@@ -5096,7 +5560,11 @@ async fn upgrading_a_cli_refreshes_the_thinking_levels_of_each_signed_in_profile
     fs::write(home.join("work/version"), "1.5.0").unwrap();
     install(home, "agy-next", &agy_with_levels("low"));
     fs::rename(home.join("agy-next"), home.join("agy")).unwrap();
-    let partial = ask(&mut socket, json!({"type":"refresh_providers_snapshot_request"})).await;
+    let partial = ask(
+        &mut socket,
+        json!({"type":"refresh_providers_snapshot_request"}),
+    )
+    .await;
     assert_eq!(level(&partial["payload"], "antigravity"), "low");
     assert_eq!(level(&partial["payload"], "work"), "medium");
     fs::remove_file(home.join("work/version")).unwrap();
@@ -5108,7 +5576,11 @@ async fn upgrading_a_cli_refreshes_the_thinking_levels_of_each_signed_in_profile
     for name in ["antigravity", "work"] {
         let calls = fs::read_to_string(home.join(name).join("calls")).unwrap();
         let expected = if name == "work" { 5 } else { 4 };
-        assert_eq!(calls.lines().filter(|line| *line == "new").count(), expected, "{calls}");
+        assert_eq!(
+            calls.lines().filter(|line| *line == "new").count(),
+            expected,
+            "{calls}"
+        );
     }
     for name in ["disabled", "signed-out"] {
         assert!(!home.join(name).join("calls").exists());
@@ -5312,7 +5784,11 @@ async fn antigravity_signs_in_to_google_by_its_own_and_takes_a_pasted_reply() {
     let service = Service(tempfile::tempdir().unwrap());
     install(service.0.path(), "agy", AGY_SIGN_IN);
     fs::write(service.0.path().join("loopback.py"), LOOPBACK).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     fs::write(service.0.path().join("agy-port"), port.to_string()).unwrap();
     let personal_home = service.0.path().join("agy-personal");
     let business_home = service.0.path().join("agy-business");
@@ -5337,77 +5813,197 @@ async fn antigravity_signs_in_to_google_by_its_own_and_takes_a_pasted_reply() {
     // 1. Personal Google account: runs `agy acp --login` (SSH_CONNECTION set,
     // DISPLAY unset), returns the code-login link, accepts the pasted code,
     // verifies via ACP, caches models, and supports native `logout`.
-    let started = ask(&mut socket, json!({"type":"provider.login.start.request","provider":"personal"})).await;
-    assert_eq!(started["type"], "provider.login.start.response", "{started}");
+    let started = ask(
+        &mut socket,
+        json!({"type":"provider.login.start.request","provider":"personal"}),
+    )
+    .await;
+    assert_eq!(
+        started["type"], "provider.login.start.response",
+        "{started}"
+    );
     let link = started["payload"]["authUrl"].as_str().unwrap().to_owned();
-    assert!(link.starts_with("https://accounts.google.com/o/oauth2/auth?"), "{started}");
+    assert!(
+        link.starts_with("https://accounts.google.com/o/oauth2/auth?"),
+        "{started}"
+    );
     assert_eq!(started["payload"]["pasteReply"], true);
     assert_eq!(started["payload"]["codeLogin"], true);
     // An invalid code is refused without ending the flow.
-    let bad = ask(&mut socket, json!({"type":"provider.login.callback.request","provider":"personal",
-        "url":"https://evil.example/?state=code-s1&code=abc"})).await;
+    let bad = ask(
+        &mut socket,
+        json!({"type":"provider.login.callback.request","provider":"personal",
+        "url":"https://evil.example/?state=code-s1&code=abc"}),
+    )
+    .await;
     assert_eq!(bad["type"], "rpc_error", "{bad}");
     // Pasting the code completes `--login`, verifies via ACP, and caches models.
-    let submitted = ask(&mut socket, json!({"type":"provider.login.callback.request","provider":"personal",
-        "url":" 4/0Ab-code_1 "})).await;
-    assert_eq!(submitted["type"], "provider.login.callback.response", "{submitted}");
-    let ended = ask(&mut socket, json!({"type":"provider.login.wait.request","provider":"personal"})).await;
-    assert_eq!((&ended["payload"]["success"], &ended["payload"]["error"]), (&json!(true), &Value::Null), "{ended}");
-    assert_eq!(fs::read_to_string(service.0.path().join("code.txt")).unwrap(), "4/0Ab-code_1");
+    let submitted = ask(
+        &mut socket,
+        json!({"type":"provider.login.callback.request","provider":"personal",
+        "url":" 4/0Ab-code_1 "}),
+    )
+    .await;
+    assert_eq!(
+        submitted["type"], "provider.login.callback.response",
+        "{submitted}"
+    );
+    let ended = ask(
+        &mut socket,
+        json!({"type":"provider.login.wait.request","provider":"personal"}),
+    )
+    .await;
+    assert_eq!(
+        (&ended["payload"]["success"], &ended["payload"]["error"]),
+        (&json!(true), &Value::Null),
+        "{ended}"
+    );
+    assert_eq!(
+        fs::read_to_string(service.0.path().join("code.txt")).unwrap(),
+        "4/0Ab-code_1"
+    );
     let login_log = fs::read_to_string(service.0.path().join("agy-login.log")).unwrap();
-    assert!(login_log.contains("FTOK=1 DISPLAY=none UPD=true"), "{login_log}");
+    assert!(
+        login_log.contains("FTOK=1 DISPLAY=none UPD=true"),
+        "{login_log}"
+    );
     assert!(!login_log.contains("SSH=none"), "{login_log}");
     let auth_log = fs::read_to_string(service.0.path().join("agy-auth.log")).unwrap();
     assert!(auth_log.contains("auth FTOK=1 "), "{auth_log}");
     fs::remove_file(service.0.path().join("agy-auth.log")).unwrap();
-    let diagnostic = ask(&mut socket, json!({"type":"provider_diagnostic_request","provider":"personal"})).await;
-    assert!(diagnostic["payload"]["diagnostic"].as_str().unwrap().contains(r#""loggedIn":true"#), "{diagnostic}");
-    let models: Value =
-        serde_json::from_slice(&fs::read(personal_home.join("antigravity-acp/aries-models.json")).unwrap()).unwrap();
+    let diagnostic = ask(
+        &mut socket,
+        json!({"type":"provider_diagnostic_request","provider":"personal"}),
+    )
+    .await;
+    assert!(
+        diagnostic["payload"]["diagnostic"]
+            .as_str()
+            .unwrap()
+            .contains(r#""loggedIn":true"#),
+        "{diagnostic}"
+    );
+    let models: Value = serde_json::from_slice(
+        &fs::read(personal_home.join("antigravity-acp/aries-models.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(models[1]["id"], "claude-sonnet");
 
     // Native sign-out clears the token and cached models.
-    let out = ask(&mut socket, json!({"type":"provider.logout.request","provider":"personal"})).await;
+    let out = ask(
+        &mut socket,
+        json!({"type":"provider.logout.request","provider":"personal"}),
+    )
+    .await;
     assert_eq!(out["type"], "provider.logout.response", "{out}");
-    let diagnostic = ask(&mut socket, json!({"type":"provider_diagnostic_request","provider":"personal"})).await;
-    assert!(diagnostic["payload"]["diagnostic"].as_str().unwrap().contains(r#""loggedIn":false"#), "{diagnostic}");
-    assert!(!personal_home.join("antigravity-acp/aries-models.json").exists());
+    let diagnostic = ask(
+        &mut socket,
+        json!({"type":"provider_diagnostic_request","provider":"personal"}),
+    )
+    .await;
+    assert!(
+        diagnostic["payload"]["diagnostic"]
+            .as_str()
+            .unwrap()
+            .contains(r#""loggedIn":false"#),
+        "{diagnostic}"
+    );
+    assert!(
+        !personal_home
+            .join("antigravity-acp/aries-models.json")
+            .exists()
+    );
 
     // 2. Gemini Enterprise (`oauth-business`): uses ACP loopback OAuth and
     // accepts a pasted loopback redirect URL from another device.
-    let started = ask(&mut socket, json!({"type":"provider.login.start.request","provider":"enterprise"})).await;
-    assert_eq!(started["type"], "provider.login.start.response", "{started}");
+    let started = ask(
+        &mut socket,
+        json!({"type":"provider.login.start.request","provider":"enterprise"}),
+    )
+    .await;
+    assert_eq!(
+        started["type"], "provider.login.start.response",
+        "{started}"
+    );
     let link = started["payload"]["authUrl"].as_str().unwrap().to_owned();
-    assert!(link.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"), "{started}");
+    assert!(
+        link.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
+        "{started}"
+    );
     assert_eq!(started["payload"]["pasteReply"], true);
     assert_eq!(started["payload"]["codeLogin"], false);
     // A reply of another sign-in is refused, and not handed on.
-    let wrong = ask(&mut socket, json!({"type":"provider.login.callback.request","provider":"enterprise",
-        "url":format!("http://127.0.0.1:{port}/?state=other&code=c")})).await;
+    let wrong = ask(
+        &mut socket,
+        json!({"type":"provider.login.callback.request","provider":"enterprise",
+        "url":format!("http://127.0.0.1:{port}/?state=other&code=c")}),
+    )
+    .await;
     assert_eq!(wrong["type"], "rpc_error", "{wrong}");
     assert!(!service.0.path().join("callback.txt").exists());
     // This one's, pasted from another device, reaches the CLI here.
-    let pasted = ask(&mut socket, json!({"type":"provider.login.callback.request","provider":"enterprise",
-        "url":format!("http://127.0.0.1:{port}/?state=s1&code=4%2F0abc&scope=x")})).await;
-    assert_eq!(pasted["type"], "provider.login.callback.response", "{pasted}");
-    let ended = ask(&mut socket, json!({"type":"provider.login.wait.request","provider":"enterprise"})).await;
-    assert_eq!((&ended["payload"]["success"], &ended["payload"]["error"]), (&json!(true), &Value::Null), "{ended}");
+    let pasted = ask(
+        &mut socket,
+        json!({"type":"provider.login.callback.request","provider":"enterprise",
+        "url":format!("http://127.0.0.1:{port}/?state=s1&code=4%2F0abc&scope=x")}),
+    )
+    .await;
+    assert_eq!(
+        pasted["type"], "provider.login.callback.response",
+        "{pasted}"
+    );
+    let ended = ask(
+        &mut socket,
+        json!({"type":"provider.login.wait.request","provider":"enterprise"}),
+    )
+    .await;
+    assert_eq!(
+        (&ended["payload"]["success"], &ended["payload"]["error"]),
+        (&json!(true), &Value::Null),
+        "{ended}"
+    );
     let got = fs::read_to_string(service.0.path().join("callback.txt")).unwrap();
-    assert!(got.starts_with("GET /?state=s1&code=4%2F0abc&scope=x HTTP/1.1"), "{got}");
-    let models: Value =
-        serde_json::from_slice(&fs::read(business_home.join("antigravity-acp/aries-models.json")).unwrap()).unwrap();
+    assert!(
+        got.starts_with("GET /?state=s1&code=4%2F0abc&scope=x HTTP/1.1"),
+        "{got}"
+    );
+    let models: Value = serde_json::from_slice(
+        &fs::read(business_home.join("antigravity-acp/aries-models.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(models[1]["id"], "claude-sonnet");
     let business_auth_log = fs::read_to_string(service.0.path().join("agy-auth.log")).unwrap();
-    assert!(business_auth_log.contains("auth FTOK=none "), "{business_auth_log}");
+    assert!(
+        business_auth_log.contains("auth FTOK=none "),
+        "{business_auth_log}"
+    );
 
     // Signed out again, the link given to the browser stand-in instead;
     // the sign-in ends when asked to.
     fs::remove_file(business_home.join("antigravity-acp/antigravity-oauth-token")).unwrap();
     fs::write(service.0.path().join("by-browser"), "").unwrap();
-    let started = ask(&mut socket, json!({"type":"provider.login.start.request","provider":"enterprise"})).await;
-    assert!(started["payload"]["authUrl"].as_str().unwrap().starts_with("https://accounts.google.com/"), "{started}");
-    ask(&mut socket, json!({"type":"provider.login.cancel.request","provider":"enterprise"})).await;
-    let ended = ask(&mut socket, json!({"type":"provider.login.wait.request","provider":"enterprise"})).await;
+    let started = ask(
+        &mut socket,
+        json!({"type":"provider.login.start.request","provider":"enterprise"}),
+    )
+    .await;
+    assert!(
+        started["payload"]["authUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://accounts.google.com/"),
+        "{started}"
+    );
+    ask(
+        &mut socket,
+        json!({"type":"provider.login.cancel.request","provider":"enterprise"}),
+    )
+    .await;
+    let ended = ask(
+        &mut socket,
+        json!({"type":"provider.login.wait.request","provider":"enterprise"}),
+    )
+    .await;
     assert_eq!(ended["payload"]["error"], "Canceled", "{ended}");
     // Its loopback, still listening, is let go.
     let _ = std::net::TcpStream::connect(("127.0.0.1", port));
@@ -5421,8 +6017,17 @@ async fn failed(socket: &mut Socket, agent: &Value) -> String {
             break;
         }
     }
-    let timeline = ask(socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
-    let last = timeline["payload"]["entries"].as_array().unwrap().last().unwrap().clone();
+    let timeline = ask(
+        socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let last = timeline["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
     assert_eq!(last["item"]["type"], "error", "{timeline}");
     last["item"]["message"].as_str().unwrap().to_owned()
 }
@@ -5465,9 +6070,16 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
 
     // Not signed in: it says so, and nothing opens a session.
     fs::remove_file(service.0.path().join("agy-version")).unwrap();
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"go"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"go"}),
+    )
+    .await;
     let why = failed(&mut socket, &agent["id"]).await;
-    assert!(why.contains("not signed in") && !why.contains("http"), "{why}");
+    assert!(
+        why.contains("not signed in") && !why.contains("http"),
+        "{why}"
+    );
     let calls = fs::read_to_string(service.0.path().join("agy-calls")).unwrap();
     assert!(!calls.contains("new"), "{calls}");
 
@@ -5475,7 +6087,11 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     // opening the session broadcasts `providers_snapshot_update` with the offered
     // models, a reading goes through, and a command is asked.
     fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"go"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"go"}),
+    )
+    .await;
     let snapshot = loop {
         let frame = read(&mut socket).await;
         if frame["message"]["type"] == "providers_snapshot_update" {
@@ -5491,9 +6107,17 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     assert_eq!(agy_entry["models"][1]["id"], "claude-sonnet", "{agy_entry}");
     let asked = until(&mut socket, "permission_requested").await;
     assert_eq!(asked["request"]["name"], "ls", "{asked}");
-    let waiting = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent["id"]})).await;
+    let waiting = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_request","agentId":agent["id"]}),
+    )
+    .await;
     let permission = waiting["payload"]["agent"]["pendingPermissions"][0].clone();
-    assert_eq!(permission["actions"].as_array().unwrap().len(), 3, "{permission}");
+    assert_eq!(
+        permission["actions"].as_array().unwrap().len(),
+        3,
+        "{permission}"
+    );
     send(
         &mut socket,
         json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent["id"],
@@ -5505,7 +6129,9 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     let calls = fs::read_to_string(service.0.path().join("agy-calls")).unwrap();
     let home = folder.display().to_string();
     assert!(
-        calls.contains(&format!("args acp --gemini-dir {home} --app-data-dir antigravity-acp\n")),
+        calls.contains(&format!(
+            "args acp --gemini-dir {home} --app-data-dir antigravity-acp\n"
+        )),
         "{calls}"
     );
     // `oauth-personal` sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and `SSH_CONNECTION`
@@ -5513,33 +6139,63 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     // OS keyring, and disables auto-update.
     assert!(calls.contains("FS=1 FTOK=1 UPD=true "), "{calls}");
     assert!(!calls.contains("SSH=none "), "{calls}");
-    assert!(calls.contains(&format!("KEY=none HOME={home} BROWSER={home}/browser TMP={home}/runs/")), "{calls}");
+    assert!(
+        calls.contains(&format!(
+            "KEY=none HOME={home} BROWSER={home}/browser TMP={home}/runs/"
+        )),
+        "{calls}"
+    );
     assert!(calls.contains(r#""clientInfo":{"name":"aries""#), "{calls}");
-    assert!(calls.contains(r#""writeTextFile":false"#) && calls.contains(r#""terminal":false"#), "{calls}");
+    assert!(
+        calls.contains(r#""writeTextFile":false"#) && calls.contains(r#""terminal":false"#),
+        "{calls}"
+    );
     let order: Vec<&str> = calls
         .lines()
-        .filter(|line| !line.starts_with("args") && !line.starts_with("env") && !line.starts_with("initialize"))
+        .filter(|line| {
+            !line.starts_with("args") && !line.starts_with("env") && !line.starts_with("initialize")
+        })
         .collect();
     assert_eq!(
         order[order.len() - 5..],
-        ["authenticate oauth-personal", "new", "set model claude-sonnet", "read allow", "exec allow"],
+        [
+            "authenticate oauth-personal",
+            "new",
+            "set model claude-sonnet",
+            "read allow",
+            "exec allow"
+        ],
         "{calls}"
     );
     // Its settings say how it signs in, never with what.
     let settings: Value =
-        serde_json::from_slice(&fs::read(folder.join("antigravity-acp/settings.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(folder.join("antigravity-acp/settings.json")).unwrap())
+            .unwrap();
     assert_eq!(settings, json!({"auth":{"type":"oauth-personal"}}));
-    let models: Value =
-        serde_json::from_slice(&fs::read(folder.join("antigravity-acp/aries-models.json")).unwrap()).unwrap();
+    let models: Value = serde_json::from_slice(
+        &fs::read(folder.join("antigravity-acp/aries-models.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(models[1]["id"], "claude-sonnet");
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]})).await;
-    assert_eq!(timeline["payload"]["agent"]["persistence"]["sessionId"], "agy-1");
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent["id"]}),
+    )
+    .await;
+    assert_eq!(
+        timeline["payload"]["agent"]["persistence"]["sessionId"],
+        "agy-1"
+    );
 
     // Started again, it resumes the session it had.
     service.cli("stop");
     service.cli("start");
     let mut socket = service.connect(true).await;
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"again"}),
+    )
+    .await;
     finished(&mut socket).await;
     let calls = fs::read_to_string(service.0.path().join("agy-calls")).unwrap();
     assert!(calls.contains("resume agy-1"), "{calls}");
@@ -5554,7 +6210,11 @@ async fn what_was_there_when_an_automation_began_runs_when_asked_for_by_hand() {
     service.cli("start");
     let mut socket = service.connect(true).await;
     // A review asked for before the automation was set up.
-    fs::write(work.join("events"), "{\"id\":\"old\",\"vars\":{\"url\":\"https://x/pull/1\"}}\n").unwrap();
+    fs::write(
+        work.join("events"),
+        "{\"id\":\"old\",\"vars\":{\"url\":\"https://x/pull/1\"}}\n",
+    )
+    .unwrap();
     let created = ask(&mut socket, json!({"type":"schedule/create","name":"Reviews","prompt":"Review {{url}}",
         "cadence":{"type":"every","everyMs":300},"probe":"cat events",
         "target":{"type":"new-agent","config":{"provider":"codex","cwd":work,"isolation":"local"}}})).await;
@@ -5571,7 +6231,11 @@ async fn what_was_there_when_an_automation_began_runs_when_asked_for_by_hand() {
     let logs = ask(&mut socket, json!({"type":"schedule/logs","scheduleId":id})).await;
     assert_eq!(logs["payload"]["runs"], json!([]), "{logs}");
     // …and run once asked for, once.
-    ask(&mut socket, json!({"type":"schedule/run-once","scheduleId":id})).await;
+    ask(
+        &mut socket,
+        json!({"type":"schedule/run-once","scheduleId":id}),
+    )
+    .await;
     finished(&mut socket).await;
     tokio::time::sleep(Duration::from_millis(700)).await;
     let logs = ask(&mut socket, json!({"type":"schedule/logs","scheduleId":id})).await;
@@ -5579,7 +6243,11 @@ async fn what_was_there_when_an_automation_began_runs_when_asked_for_by_hand() {
     assert_eq!(runs.len(), 1, "{logs}");
     assert_eq!(runs[0]["event"]["id"], "old");
     let list = ask(&mut socket, json!({"type":"schedule/list"})).await;
-    assert_eq!(list["payload"]["schedules"][0]["skipped"], json!([]), "{list}");
+    assert_eq!(
+        list["payload"]["schedules"][0]["skipped"],
+        json!([]),
+        "{list}"
+    );
 }
 
 /// A later event of a thread (a pull request asked about again) goes on in
@@ -5601,15 +6269,26 @@ async fn a_later_event_of_a_thread_goes_on_in_its_conversation() {
             .env("PATH", "/usr/bin:/bin")
             .output()
             .unwrap();
-        (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
     };
     let author = tempfile::tempdir().unwrap();
     let author = author.path().canonicalize().unwrap();
     let hub = author.join("hub");
     fs::create_dir(&hub).unwrap();
-    install(&hub, "probe", "#!/bin/sh\ncat \"$ARIES_PROJECT_DIR/events\"\n");
-    fs::write(manifest(&hub, "integration"), r#"{"id":"hub","name":"Hub",
-        "triggers":[{"id":"asked","label":"Asked to review","probe":"./probe","everyMs":300}]}"#).unwrap();
+    install(
+        &hub,
+        "probe",
+        "#!/bin/sh\ncat \"$ARIES_PROJECT_DIR/events\"\n",
+    );
+    fs::write(
+        manifest(&hub, "integration"),
+        r#"{"id":"hub","name":"Hub",
+        "triggers":[{"id":"asked","label":"Asked to review","probe":"./probe","everyMs":300}]}"#,
+    )
+    .unwrap();
     assert!(aries(&["plugin", "add", hub.to_str().unwrap()]).0);
     let plugin = author.join("watch");
     let review = plugin.join("automations/review");
@@ -5621,11 +6300,23 @@ async fn a_later_event_of_a_thread_goes_on_in_its_conversation() {
         "reply",
         "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$ARIES_ACTION\" \"$ARIES_VAR_KIND\" \"${ARIES_FOLLOW_UP:-0}\" >> \"$ARIES_PLUGIN_DATA/said\"\n",
     );
-    fs::write(manifest(&plugin, "plugin"), r#"{"id":"watch","name":"Watch"}"#).unwrap();
-    fs::write(review.join("automation.json"), r#"{"trigger":"hub/asked","reply":"./reply"}"#).unwrap();
+    fs::write(
+        manifest(&plugin, "plugin"),
+        r#"{"id":"watch","name":"Watch"}"#,
+    )
+    .unwrap();
+    fs::write(
+        review.join("automation.json"),
+        r#"{"trigger":"hub/asked","reply":"./reply"}"#,
+    )
+    .unwrap();
     assert!(aries(&["plugin", "add", plugin.to_str().unwrap()]).0);
     let listed = ask(&mut socket, json!({"type":"plugin/list"})).await;
-    assert_eq!(installed(&listed, "watch")["automations"][0]["followUp"], "Again {{url}}: {{kind}}", "{listed}");
+    assert_eq!(
+        installed(&listed, "watch")["automations"][0]["followUp"],
+        "Again {{url}}: {{kind}}",
+        "{listed}"
+    );
 
     fs::write(work.join("events"), "").unwrap();
     let created = ask(&mut socket, json!({"type":"schedule/create","plugin":"watch",
@@ -5663,7 +6354,11 @@ async fn a_later_event_of_a_thread_goes_on_in_its_conversation() {
     assert_eq!(runs.len(), 2, "{logs}");
     assert_eq!(runs[0]["agentId"], runs[1]["agentId"], "{logs}");
     let agent = runs[0]["agentId"].clone();
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
     let asked: Vec<String> = timeline["payload"]["entries"]
         .as_array()
         .unwrap()
@@ -5692,8 +6387,16 @@ async fn a_projects_settings_from_before_the_name_are_read_and_moved_on_save() {
     .unwrap();
     service.cli("start");
     let mut socket = service.connect(true).await;
-    let read = ask(&mut socket, json!({"type":"read_project_config_request","repoRoot":folder})).await;
-    assert_eq!(read["payload"]["config"], json!({"setup":["npm ci"]}), "{read}");
+    let read = ask(
+        &mut socket,
+        json!({"type":"read_project_config_request","repoRoot":folder}),
+    )
+    .await;
+    assert_eq!(
+        read["payload"]["config"],
+        json!({"setup":["npm ci"]}),
+        "{read}"
+    );
     let written = ask(
         &mut socket,
         json!({"type":"write_project_config_request","repoRoot":folder,
@@ -5702,10 +6405,18 @@ async fn a_projects_settings_from_before_the_name_are_read_and_moved_on_save() {
     .await;
     assert_eq!(written["payload"]["ok"], true, "{written}");
     assert!(!folder.join("sophon.json").exists());
-    let saved: Value = serde_json::from_slice(&fs::read(folder.join("aries.json")).unwrap()).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&fs::read(folder.join("aries.json")).unwrap()).unwrap();
     assert_eq!(saved, json!({"setup":["npm i"]}));
-    let again = ask(&mut socket, json!({"type":"read_project_config_request","repoRoot":folder})).await;
-    assert_eq!(again["payload"]["revision"], written["payload"]["revision"], "{again}");
+    let again = ask(
+        &mut socket,
+        json!({"type":"read_project_config_request","repoRoot":folder}),
+    )
+    .await;
+    assert_eq!(
+        again["payload"]["revision"], written["payload"]["revision"],
+        "{again}"
+    );
 }
 
 /// An `agy` that asks by a form, then by an unfinished `ask_question` call.
@@ -5761,12 +6472,20 @@ async fn antigravity_questions_go_on_unanswered() {
     .unwrap();
     service.cli_with_env("start", &[("ARIES_QUESTION_GRACE_MS", "500")]);
     let mut socket = service.connect(true).await;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"start"}})).await;
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"start"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
-    send(&mut socket, json!({"type":"session","message":
-        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    send(
+        &mut socket,
+        json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}}),
+    )
+    .await;
 
     // The form, unanswered, is cancelled as a dismissed one is.
     let asked = until(&mut socket, "permission_requested").await;
@@ -5774,14 +6493,21 @@ async fn antigravity_questions_go_on_unanswered() {
     finished(&mut socket).await;
 
     // The question its finished turn left is answered by telling it to go on.
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"next"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"next"}),
+    )
+    .await;
     let asked = until(&mut socket, "permission_requested").await;
     assert!(asked["request"]["autoResolveAt"].is_i64(), "{asked}");
     finished(&mut socket).await;
 
     let calls = fs::read_to_string(service.0.path().join("agy-ask-calls")).unwrap();
     assert!(calls.contains(r#""action":"cancel""#), "{calls}");
-    assert!(calls.contains("fallback ") && calls.contains("did not answer"), "{calls}");
+    assert!(
+        calls.contains("fallback ") && calls.contains("did not answer"),
+        "{calls}"
+    );
 }
 
 #[tokio::test]
@@ -5798,18 +6524,29 @@ async fn antigravity_renders_ask_question_via_elicitation_and_fallback() {
     .unwrap();
     service.cli("start");
     let mut socket = service.connect(true).await;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"start"}})).await;
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"start"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
-    send(&mut socket, json!({"type":"session","message":
-        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    send(
+        &mut socket,
+        json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}}),
+    )
+    .await;
 
     // 1. Native ACP `elicitation/create` surfaces as a structured `question` permission.
     let asked = until(&mut socket, "permission_requested").await;
     assert_eq!(asked["request"]["kind"], "question", "{asked}");
     assert_eq!(asked["request"]["title"], "Choose display", "{asked}");
-    assert_eq!(asked["request"]["input"]["questions"][0]["options"][0]["label"], "Top line", "{asked}");
+    assert_eq!(
+        asked["request"]["input"]["questions"][0]["options"][0]["label"], "Top line",
+        "{asked}"
+    );
     let pid = asked["request"]["id"].clone();
     send(
         &mut socket,
@@ -5820,10 +6557,17 @@ async fn antigravity_renders_ask_question_via_elicitation_and_fallback() {
     finished(&mut socket).await;
 
     // 2. Fallback `ask_question` tool_call that pauses on `end_turn` also surfaces as a structured `question` permission.
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"next"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"next"}),
+    )
+    .await;
     let asked2 = until(&mut socket, "permission_requested").await;
     assert_eq!(asked2["request"]["kind"], "question", "{asked2}");
-    assert_eq!(asked2["request"]["input"]["questions"][0]["question"], "Which interval?", "{asked2}");
+    assert_eq!(
+        asked2["request"]["input"]["questions"][0]["question"], "Which interval?",
+        "{asked2}"
+    );
     let pid2 = asked2["request"]["id"].clone();
     send(
         &mut socket,
@@ -5834,9 +6578,18 @@ async fn antigravity_renders_ask_question_via_elicitation_and_fallback() {
     finished(&mut socket).await;
 
     let calls = fs::read_to_string(service.0.path().join("agy-ask-calls")).unwrap();
-    assert!(calls.contains(r#""elicitation":{"form":{},"url":{}}"#), "{calls}");
-    assert!(calls.contains(r#""action":"accept""#) && calls.contains(r#""style":"top""#), "{calls}");
-    assert!(calls.contains("fallback ") && calls.contains("5 min"), "{calls}");
+    assert!(
+        calls.contains(r#""elicitation":{"form":{},"url":{}}"#),
+        "{calls}"
+    );
+    assert!(
+        calls.contains(r#""action":"accept""#) && calls.contains(r#""style":"top""#),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("fallback ") && calls.contains("5 min"),
+        "{calls}"
+    );
 }
 
 #[tokio::test]
@@ -5890,19 +6643,29 @@ done
     .unwrap();
     service.cli("start");
     let mut socket = service.connect(true).await;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"ship pr"}})).await;
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"ship pr"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
-    send(&mut socket, json!({"type":"session","message":
-        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+    send(
+        &mut socket,
+        json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}}),
+    )
+    .await;
 
     // 1. Wait until the backgrounded command is surfaced via `agent.background_work.update`.
     let bg_update = loop {
         let frame = read(&mut socket).await;
         let msg = &frame["message"];
         if msg["type"] == "agent.background_work.update"
-            && msg["payload"]["items"].as_array().is_some_and(|a| !a.is_empty())
+            && msg["payload"]["items"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
         {
             break msg.clone();
         }
@@ -5923,7 +6686,10 @@ done
         json!({"type":"agent.background_work.list.request","agentId":agent}),
     )
     .await;
-    assert_eq!(listed["payload"]["items"], bg_update["payload"]["items"], "{listed}");
+    assert_eq!(
+        listed["payload"]["items"], bg_update["payload"]["items"],
+        "{listed}"
+    );
 
     // Completing the watch command clears background work and finishes turn 1.
     fs::write(service.0.path().join("finish-watch"), "ok").unwrap();
@@ -5937,7 +6703,11 @@ done
 
     // 2. A daemon command outlives turn 2 (`end_turn`), stays listed while idle,
     //    and later wakes the conversation in a detached turn that settles after `usage_update`.
-    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"start dev"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"start dev"}),
+    )
+    .await;
     finished(&mut socket).await;
     let daemon = ask(
         &mut socket,
@@ -6045,12 +6815,19 @@ done
         .iter()
         .filter_map(|c| c["name"].as_str())
         .collect();
-    assert!(names.contains(&"plan") && names.contains(&"swarm") && names.contains(&"model"), "{listed}");
+    assert!(
+        names.contains(&"plan") && names.contains(&"swarm") && names.contains(&"model"),
+        "{listed}"
+    );
 
     // 2. Live session tracks `invoke_subagent` and `swarm add` and serves their `transcript.jsonl`.
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"audit"}})).await;
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"audit"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
     finished(&mut socket).await;
 
@@ -6152,9 +6929,13 @@ done
     service.cli("start");
     let mut socket = service.connect(true).await;
 
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"run swarm audit"}})).await;
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"run swarm audit"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
     finished(&mut socket).await;
 
@@ -6189,9 +6970,15 @@ done
     .await;
     let sub_list = subs["payload"]["subagents"].as_array().unwrap();
     assert_eq!(sub_list.len(), 2, "{subs}");
-    assert_eq!(sub_list[0]["conversationId"], "22222222-2222-4222-8222-222222222222");
+    assert_eq!(
+        sub_list[0]["conversationId"],
+        "22222222-2222-4222-8222-222222222222"
+    );
     assert_eq!(sub_list[0]["model"], "gemini-4-neon-xhigh");
-    assert_eq!(sub_list[1]["conversationId"], "33333333-3333-4333-8333-333333333333");
+    assert_eq!(
+        sub_list[1]["conversationId"],
+        "33333333-3333-4333-8333-333333333333"
+    );
     assert_eq!(sub_list[1]["swarmTitle"], "Swarm Audit");
     assert_eq!(sub_list[1]["model"], "gemini-3-flash");
 
@@ -6247,7 +7034,8 @@ done
     drop(socket);
     service.cli("stop");
     let state_path = service.0.path().join("state.json");
-    let mut persisted: Value = serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+    let mut persisted: Value =
+        serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
     let agent_id = agent.as_str().unwrap();
     for entry in persisted["subagents"][agent_id].as_array_mut().unwrap() {
         entry.as_object_mut().unwrap().remove("conversationId");
@@ -6281,10 +7069,19 @@ done
     .await;
     let listed_subs = listed_again["payload"]["subagents"].as_array().unwrap();
     assert_eq!(listed_subs.len(), 3, "{listed_again}");
-    let verifier = listed_subs.iter().find(|s| s["id"] == "call_sw_disk").unwrap();
-    assert_eq!(verifier["conversationId"], "33333333-3333-4333-8333-333333333333");
+    let verifier = listed_subs
+        .iter()
+        .find(|s| s["id"] == "call_sw_disk")
+        .unwrap();
+    assert_eq!(
+        verifier["conversationId"],
+        "33333333-3333-4333-8333-333333333333"
+    );
     assert_eq!(verifier["status"], "canceled");
-    let monitor = listed_subs.iter().find(|s| s["title"] == "@monitor").unwrap();
+    let monitor = listed_subs
+        .iter()
+        .find(|s| s["title"] == "@monitor")
+        .unwrap();
     assert_eq!(monitor["id"], format!("swarm:{extra_cid}"));
     assert_eq!(monitor["status"], "completed");
     assert_eq!(monitor["swarm"], true);
@@ -6372,7 +7169,10 @@ done
     .await;
     assert_eq!(imported["payload"]["status"], "agent_created", "{imported}");
     assert_eq!(imported["payload"]["agent"]["title"], "Fix MCP auth");
-    let imported_id = imported["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let imported_id = imported["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let tl = ask(
         &mut socket,
         json!({"type":"fetch_agent_timeline_request","agentId":imported_id}),
@@ -6391,8 +7191,18 @@ done
     )
     .await;
     let listed = mutated["payload"]["servers"].as_array().unwrap();
-    assert!(listed.iter().any(|s| s["name"] == "custom-api" && s["scope"] == "profile"), "{mutated}");
-    assert!(listed.iter().any(|s| s["name"] == "proj-mcp" && s["scope"] == "project"), "{mutated}");
+    assert!(
+        listed
+            .iter()
+            .any(|s| s["name"] == "custom-api" && s["scope"] == "profile"),
+        "{mutated}"
+    );
+    assert!(
+        listed
+            .iter()
+            .any(|s| s["name"] == "proj-mcp" && s["scope"] == "project"),
+        "{mutated}"
+    );
 
     // 3. URL-mode elicitation during a turn + check `mcpServers` in `session/new`.
     let created = ask(
@@ -6415,8 +7225,14 @@ done
     finished(&mut socket).await;
 
     let session_new_raw = fs::read_to_string(&mcp_log).unwrap();
-    assert!(session_new_raw.contains("\"proj-mcp\""), "{session_new_raw}");
-    assert!(session_new_raw.contains("\"name\":\"K\",\"value\":\"V\""), "{session_new_raw}");
+    assert!(
+        session_new_raw.contains("\"proj-mcp\""),
+        "{session_new_raw}"
+    );
+    assert!(
+        session_new_raw.contains("\"name\":\"K\",\"value\":\"V\""),
+        "{session_new_raw}"
+    );
 }
 
 #[tokio::test]
@@ -6479,8 +7295,16 @@ done
     )
     .await;
     let feats = listed["payload"]["features"].as_array().unwrap();
-    assert!(feats.iter().any(|f| f["id"] == "sandbox" && f["type"] == "toggle"), "{listed}");
-    let agent_feat = feats.iter().find(|f| f["id"] == "agent").expect("agent feature");
+    assert!(
+        feats
+            .iter()
+            .any(|f| f["id"] == "sandbox" && f["type"] == "toggle"),
+        "{listed}"
+    );
+    let agent_feat = feats
+        .iter()
+        .find(|f| f["id"] == "agent")
+        .expect("agent feature");
     assert!(
         agent_feat["options"]
             .as_array()
@@ -6507,18 +7331,33 @@ done
         }),
     )
     .await;
-    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["payload"]["agent"]["additionalDirectories"], json!([extra_dir]));
+    let agent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        created["payload"]["agent"]["additionalDirectories"],
+        json!([extra_dir])
+    );
     finished(&mut socket).await;
 
     // CLI args & ACP session/new params both received the features and extra folder.
     let args_text = fs::read_to_string(&args_log).unwrap();
     assert!(args_text.contains("--sandbox"), "{args_text}");
     assert!(args_text.contains("--agent reviewer"), "{args_text}");
-    assert!(args_text.contains(&format!("--add-dir {}", extra_dir.display())), "{args_text}");
+    assert!(
+        args_text.contains(&format!("--add-dir {}", extra_dir.display())),
+        "{args_text}"
+    );
     let open_text = fs::read_to_string(&open_log).unwrap();
-    assert!(open_text.contains("\"additionalDirectories\""), "{open_text}");
-    assert!(open_text.contains(&extra_dir.display().to_string()), "{open_text}");
+    assert!(
+        open_text.contains("\"additionalDirectories\""),
+        "{open_text}"
+    );
+    assert!(
+        open_text.contains(&extra_dir.display().to_string()),
+        "{open_text}"
+    );
 
     // 3. Timeline contains rich workflow + artifact metadata, and subagents carry swarmTitle.
     let tl = ask(
@@ -6527,15 +7366,21 @@ done
     )
     .await;
     let rows = tl["payload"]["entries"].as_array().unwrap();
-    assert!(rows.iter().any(|r| {
-        r["item"]["detail"]["type"] == "workflow"
-            && r["item"]["detail"]["description"] == "Audit workspace"
-    }), "{tl}");
-    assert!(rows.iter().any(|r| {
-        r["item"]["detail"]["type"] == "write"
-            && r["item"]["detail"]["artifact"]["userFacing"] == true
-            && r["item"]["detail"]["artifact"]["requestFeedback"] == true
-    }), "{tl}");
+    assert!(
+        rows.iter().any(|r| {
+            r["item"]["detail"]["type"] == "workflow"
+                && r["item"]["detail"]["description"] == "Audit workspace"
+        }),
+        "{tl}"
+    );
+    assert!(
+        rows.iter().any(|r| {
+            r["item"]["detail"]["type"] == "write"
+                && r["item"]["detail"]["artifact"]["userFacing"] == true
+                && r["item"]["detail"]["artifact"]["requestFeedback"] == true
+        }),
+        "{tl}"
+    );
     let subs = ask(
         &mut socket,
         json!({"type":"agent.provider_subagents.list.request","parentAgentId":agent_id}),
@@ -6543,9 +7388,9 @@ done
     .await;
     let sub_list = subs["payload"]["subagents"].as_array().unwrap();
     assert!(
-        sub_list
-            .iter()
-            .any(|s| s["title"] == "@checker" && s["swarm"] == true && s["swarmTitle"] == "Audit Team"),
+        sub_list.iter().any(|s| s["title"] == "@checker"
+            && s["swarm"] == true
+            && s["swarmTitle"] == "Audit Team"),
         "{subs}"
     );
 
@@ -6569,7 +7414,10 @@ done
         json!({"type":"set_agent_additional_directories_request","agentId":agent_id,"additionalDirectories":[extra_dir2]}),
     )
     .await;
-    assert_eq!(updated_dirs["payload"]["agent"]["additionalDirectories"], json!([extra_dir2]));
+    assert_eq!(
+        updated_dirs["payload"]["agent"]["additionalDirectories"],
+        json!([extra_dir2])
+    );
 
     ask(
         &mut socket,
@@ -6579,7 +7427,10 @@ done
     finished(&mut socket).await;
     let args_after = fs::read_to_string(&args_log).unwrap();
     assert!(!args_after.contains("--sandbox"), "{args_after}");
-    assert!(args_after.contains(&format!("--add-dir {}", extra_dir2.display())), "{args_after}");
+    assert!(
+        args_after.contains(&format!("--add-dir {}", extra_dir2.display())),
+        "{args_after}"
+    );
 }
 
 /// Removing a project cascades archival to its workspaces and active agents,
@@ -6630,10 +7481,7 @@ async fn re_adding_a_removed_project_keeps_new_workspaces_and_conversations_list
         .as_str()
         .unwrap()
         .to_owned();
-    let first_agent = first["payload"]["agent"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let first_agent = first["payload"]["agent"]["id"].as_str().unwrap().to_owned();
     finished(&mut socket).await;
 
     // 2. Remove the project: project, workspaces, and active agents are all archived.
@@ -6644,13 +7492,14 @@ async fn re_adding_a_removed_project_keeps_new_workspaces_and_conversations_list
     .await;
     assert_eq!(removed["type"], "project.remove.response", "{removed}");
     assert!(
-        ask(&mut socket, json!({"type":"project.list.request"}))
-            .await["payload"]["projects"]
+        ask(&mut socket, json!({"type":"project.list.request"})).await["payload"]["projects"]
             .as_array()
             .unwrap()
             .is_empty()
     );
-    assert!(entry_ids(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await).is_empty());
+    assert!(
+        entry_ids(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await).is_empty()
+    );
     assert!(entry_ids(ask(&mut socket, json!({"type":"fetch_agents_request"})).await).is_empty());
     // History still preserves the archived conversation.
     assert_eq!(
@@ -6733,7 +7582,11 @@ async fn re_adding_a_removed_project_keeps_new_workspaces_and_conversations_list
     let workspaces = entry_ids(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await);
     assert!(workspaces.contains(&second_ws), "{workspaces:?}");
     assert!(!workspaces.contains(&first_ws), "{workspaces:?}");
-    assert_eq!(workspaces.len(), 2, "directory + new worktree: {workspaces:?}");
+    assert_eq!(
+        workspaces.len(),
+        2,
+        "directory + new worktree: {workspaces:?}"
+    );
 
     let agents = entry_ids(ask(&mut socket, json!({"type":"fetch_agents_request"})).await);
     assert_eq!(agents, [second_agent]);
@@ -6795,8 +7648,7 @@ async fn workspace_archive_undo_and_create_agent_keep_project_active() {
     service.cli("start");
     let mut socket = service.connect(true).await;
     assert!(
-        ask(&mut socket, json!({"type":"project.list.request"}))
-            .await["payload"]["projects"]
+        ask(&mut socket, json!({"type":"project.list.request"})).await["payload"]["projects"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -6808,19 +7660,28 @@ async fn workspace_archive_undo_and_create_agent_keep_project_active() {
         json!({"type":"workspace.archive.undo.request","workspaceId":"w1"}),
     )
     .await;
-    assert_eq!(undone["type"], "workspace.archive.undo.response", "{undone}");
+    assert_eq!(
+        undone["type"], "workspace.archive.undo.response",
+        "{undone}"
+    );
     let projects = ask(&mut socket, json!({"type":"project.list.request"})).await;
     assert_eq!(projects["payload"]["projects"].as_array().unwrap().len(), 1);
     let workspaces = ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await;
-    assert_eq!(workspaces["payload"]["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        workspaces["payload"]["entries"].as_array().unwrap().len(),
+        1
+    );
     let agents = ask(&mut socket, json!({"type":"fetch_agents_request"})).await;
     assert_eq!(agents["payload"]["entries"].as_array().unwrap().len(), 1);
 
     // Removing the project again, then starting an agent directly in w1, reactivates both.
-    ask(&mut socket, json!({"type":"project.remove.request","projectId":"p1"})).await;
+    ask(
+        &mut socket,
+        json!({"type":"project.remove.request","projectId":"p1"}),
+    )
+    .await;
     assert!(
-        ask(&mut socket, json!({"type":"project.list.request"}))
-            .await["payload"]["projects"]
+        ask(&mut socket, json!({"type":"project.list.request"})).await["payload"]["projects"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -6836,16 +7697,14 @@ async fn workspace_archive_undo_and_create_agent_keep_project_active() {
     .await;
     assert_eq!(created["payload"]["status"], "agent_created", "{created}");
     assert_eq!(
-        ask(&mut socket, json!({"type":"project.list.request"}))
-            .await["payload"]["projects"]
+        ask(&mut socket, json!({"type":"project.list.request"})).await["payload"]["projects"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
     assert_eq!(
-        ask(&mut socket, json!({"type":"fetch_workspaces_request"}))
-            .await["payload"]["entries"]
+        ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await["payload"]["entries"]
             .as_array()
             .unwrap()
             .len(),
@@ -6934,22 +7793,22 @@ async fn startup_reconciles_active_conversations_under_archived_project() {
     assert_eq!(projects["payload"]["projects"].as_array().unwrap().len(), 1);
     assert_eq!(projects["payload"]["projects"][0]["projectId"], "p1");
 
-    let ws_ids: Vec<String> = ask(&mut socket, json!({"type":"fetch_workspaces_request"}))
-        .await["payload"]["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["id"].as_str().unwrap().to_owned())
-        .collect();
+    let ws_ids: Vec<String> =
+        ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect();
     assert_eq!(ws_ids, ["w_new"]);
 
-    let agent_ids: Vec<String> = ask(&mut socket, json!({"type":"fetch_agents_request"}))
-        .await["payload"]["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["id"].as_str().unwrap().to_owned())
-        .collect();
+    let agent_ids: Vec<String> =
+        ask(&mut socket, json!({"type":"fetch_agents_request"})).await["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect();
     assert_eq!(agent_ids, ["a_new"]);
 
     service.cli("stop");
@@ -7023,7 +7882,10 @@ done
     let lines: Vec<&str> = logged.lines().collect();
     assert_eq!(lines.len(), 2, "{logged}");
     assert!(lines[0].contains("ship feature"), "{logged}");
-    assert!(lines[1].contains("Continue seamlessly from where you left off"), "{logged}");
+    assert!(
+        lines[1].contains("Continue seamlessly from where you left off"),
+        "{logged}"
+    );
 
     let timeline = ask(
         &mut socket,
@@ -7048,13 +7910,16 @@ done
         "{items:?}"
     );
     assert!(
-        !items
-            .iter()
-            .any(|i| i["type"] == "assistant_message" && i["text"].as_str().unwrap_or("").contains("network issue")),
+        !items.iter().any(|i| i["type"] == "assistant_message"
+            && i["text"].as_str().unwrap_or("").contains("network issue")),
         "synthetic warning leaked as assistant_message: {items:?}"
     );
     let todos: Vec<&&Value> = items.iter().filter(|i| i["type"] == "todo").collect();
-    assert_eq!(todos.len(), 1, "todo updated in place within the single recovered turn: {items:?}");
+    assert_eq!(
+        todos.len(),
+        1,
+        "todo updated in place within the single recovered turn: {items:?}"
+    );
     assert_eq!(todos[0]["items"][1]["completed"], true);
     assert_eq!(items.last().unwrap()["text"], "All finished!");
 
@@ -7063,7 +7928,12 @@ done
 
 /// What an agent's record says now.
 async fn record(socket: &mut Socket, agent: &Value) -> Value {
-    ask(socket, json!({"type":"fetch_agent_request","agentId":agent})).await["payload"]["agent"].clone()
+    ask(
+        socket,
+        json!({"type":"fetch_agent_request","agentId":agent}),
+    )
+    .await["payload"]["agent"]
+        .clone()
 }
 
 #[tokio::test]
@@ -7097,28 +7967,53 @@ done
     let soon = [("ARIES_LIMIT_WAIT_SECS", "3")];
     service.cli_with_env("start", &soon);
     let mut socket = service.connect(true).await;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"claude"},"initialPrompt":"ship it"}})).await;
+        "agent":{"config":{"provider":"claude"},"initialPrompt":"ship it"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
-    assert_eq!(failed(&mut socket, &agent).await, "You have hit your 5-hour limit");
+    assert_eq!(
+        failed(&mut socket, &agent).await,
+        "You have hit your 5-hour limit"
+    );
     let stopped = record(&mut socket, &agent).await;
     assert_eq!(stopped["status"], "error");
     assert!(stopped["continueAt"].is_string(), "{stopped}");
-    assert!(stopped.get("limitTries").is_none(), "the service's own: {stopped}");
+    assert!(
+        stopped.get("limitTries").is_none(),
+        "the service's own: {stopped}"
+    );
 
     service.cli("stop");
     service.cli_with_env("start", &soon);
     let mut socket = service.connect(true).await;
     finished(&mut socket).await;
     let went_on = record(&mut socket, &agent).await;
-    assert_eq!((&went_on["status"], &went_on["continueAt"]), (&json!("idle"), &Value::Null), "{went_on}");
+    assert_eq!(
+        (&went_on["status"], &went_on["continueAt"]),
+        (&json!("idle"), &Value::Null),
+        "{went_on}"
+    );
     let prompts = fs::read_to_string(service.0.path().join("claude-prompts")).unwrap();
     let prompts: Vec<&str> = prompts.lines().collect();
     assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert!(prompts[1].contains("limit that stopped your last turn has been lifted"), "{prompts:?}");
-    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
-    let said: Vec<(&str, Option<&str>)> = timeline["payload"]["entries"].as_array().unwrap().iter().map(|entry| &entry["item"])
+    assert!(
+        prompts[1].contains("limit that stopped your last turn has been lifted"),
+        "{prompts:?}"
+    );
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let said: Vec<(&str, Option<&str>)> = timeline["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["item"])
         .filter(|item| item["type"] == "user_message")
         .map(|item| (item["text"].as_str().unwrap(), item["source"].as_str()))
         .collect();
@@ -7129,17 +8024,30 @@ done
         ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"more","messageId":format!("more-{off}")})).await;
         failed(&mut socket, &agent).await;
         let waits = record(&mut socket, &agent).await;
-        let at = chrono::DateTime::parse_from_rfc3339(waits["continueAt"].as_str().unwrap()).unwrap();
+        let at =
+            chrono::DateTime::parse_from_rfc3339(waits["continueAt"].as_str().unwrap()).unwrap();
         let away = (at.to_utc() - chrono::Utc::now()).num_seconds();
         assert!((3500..=3620).contains(&away), "{away}");
         if off {
-            ask(&mut socket, json!({"type":"set_daemon_config_request","config":{"continueAfterLimit":false}})).await;
+            ask(
+                &mut socket,
+                json!({"type":"set_daemon_config_request","config":{"continueAfterLimit":false}}),
+            )
+            .await;
         } else {
-            let canceled = ask(&mut socket, json!({"type":"agent.continue.cancel.request","agentId":agent})).await;
+            let canceled = ask(
+                &mut socket,
+                json!({"type":"agent.continue.cancel.request","agentId":agent}),
+            )
+            .await;
             assert_eq!(canceled["payload"]["canceled"], true, "{canceled}");
         }
         let stays = record(&mut socket, &agent).await;
-        assert_eq!((&stays["status"], &stays["continueAt"]), (&json!("error"), &Value::Null), "{stays}");
+        assert_eq!(
+            (&stays["status"], &stays["continueAt"]),
+            (&json!("error"), &Value::Null),
+            "{stays}"
+        );
     }
     // Off: the next limit is not waited for.
     ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"again","messageId":"again"})).await;
@@ -7177,13 +8085,25 @@ done
     );
     service.cli("start");
     let mut socket = service.connect(true).await;
-    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
         "source":{"kind":"directory","path":service.0.path()},
-        "agent":{"config":{"provider":"codex"},"initialPrompt":"ship it"}})).await;
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"ship it"}}),
+    )
+    .await;
     let agent = created["payload"]["agent"]["id"].clone();
-    assert_eq!(failed(&mut socket, &agent).await, "You have hit your usage limit.");
+    assert_eq!(
+        failed(&mut socket, &agent).await,
+        "You have hit your usage limit."
+    );
     let waits = record(&mut socket, &agent).await;
-    let at = chrono::DateTime::parse_from_rfc3339(waits["continueAt"].as_str().unwrap_or_else(|| panic!("{waits}"))).unwrap();
+    let at = chrono::DateTime::parse_from_rfc3339(
+        waits["continueAt"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{waits}")),
+    )
+    .unwrap();
     let away = (at.to_utc() - chrono::Utc::now()).num_seconds();
     // The window used up, not the week's beside it.
     assert!((1700..=1820).contains(&away), "{away}");
@@ -7237,7 +8157,10 @@ done
     let first_two: Vec<&str> = logged.lines().collect();
     assert_eq!(first_two.len(), 2, "{logged}");
     assert!(first_two[0].contains("hello world"));
-    assert!(first_two[1].contains("hello world"), "zero-progress recovery must resend original prompt: {logged}");
+    assert!(
+        first_two[1].contains("hello world"),
+        "zero-progress recovery must resend original prompt: {logged}"
+    );
 
     // Persistent failure exhausts ARIES_RECOVERY_MAX_ATTEMPTS=2 (initial + 2 retries = 3 calls) and fails cleanly.
     ask(
@@ -7293,7 +8216,10 @@ done
         if item["type"] == "retry" && item["waitingForNetwork"] == true {
             break;
         }
-        assert_ne!(frame["message"]["payload"]["event"]["type"], "turn_failed", "{frame}");
+        assert_ne!(
+            frame["message"]["payload"]["event"]["type"], "turn_failed",
+            "{frame}"
+        );
     }
 
     // Stopping cancels recovery immediately.
@@ -7342,7 +8268,10 @@ async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
         .as_str()
         .unwrap_or_else(|| panic!("expected workspace A: {ws_a}"))
         .to_owned();
-    let tree_a = ws_a["payload"]["workspace"]["workspaceDirectory"].as_str().unwrap().to_owned();
+    let tree_a = ws_a["payload"]["workspace"]["workspaceDirectory"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     fs::write(Path::new(&tree_a).join("a.txt"), "hello a\n").unwrap();
     git(Path::new(&tree_a), &["add", "a.txt"]);
     git(Path::new(&tree_a), &["commit", "-m", "add a"]);
@@ -7353,7 +8282,10 @@ async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
     )
     .await;
     assert!(merged["payload"]["error"].is_null(), "{merged}");
-    assert_eq!(merged["payload"]["autoArchivedWorkspaceId"], ws_a_id, "{merged}");
+    assert_eq!(
+        merged["payload"]["autoArchivedWorkspaceId"], ws_a_id,
+        "{merged}"
+    );
     assert_eq!(fs::read_to_string(cwd.join("a.txt")).unwrap(), "hello a\n");
 
     // 2. Create worktree B, leave dirty uncommitted file, manually archive -> MUST be skipped by cleanup!
@@ -7368,7 +8300,10 @@ async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
         .as_str()
         .unwrap_or_else(|| panic!("expected workspace B: {ws_b}"))
         .to_owned();
-    let tree_b = ws_b["payload"]["workspace"]["workspaceDirectory"].as_str().unwrap().to_owned();
+    let tree_b = ws_b["payload"]["workspace"]["workspaceDirectory"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     fs::write(Path::new(&tree_b).join("unsaved.txt"), "do not delete\n").unwrap();
     ask(
         &mut socket,
@@ -7384,8 +8319,14 @@ async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
     // 4. One-click cleanup removes ONLY A and leaves dirty B completely untouched.
     let cleaned = ask(&mut socket, json!({"type":"worktrees.cleanup.request"})).await;
     assert_eq!(cleaned["payload"]["cleanedCount"], 1, "{cleaned}");
-    assert!(!Path::new(&tree_a).exists(), "clean merged worktree A should be removed");
-    assert!(Path::new(&tree_b).join("unsaved.txt").exists(), "dirty worktree B must never be removed");
+    assert!(
+        !Path::new(&tree_a).exists(),
+        "clean merged worktree A should be removed"
+    );
+    assert!(
+        Path::new(&tree_b).join("unsaved.txt").exists(),
+        "dirty worktree B must never be removed"
+    );
 
     // 5. Even after cleanup, restoring A brings its branch right back.
     let restored = ask(
@@ -7393,8 +8334,14 @@ async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
         json!({"type":"workspace.recovery.restore.request","workspaceId":ws_a_id}),
     )
     .await;
-    assert_eq!(restored["type"], "workspace.recovery.restore.response", "{restored}");
-    assert_eq!(fs::read_to_string(Path::new(&tree_a).join("a.txt")).unwrap(), "hello a\n");
+    assert_eq!(
+        restored["type"], "workspace.recovery.restore.response",
+        "{restored}"
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&tree_a).join("a.txt")).unwrap(),
+        "hello a\n"
+    );
 
     service.cli("stop");
 }

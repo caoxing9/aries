@@ -8,6 +8,8 @@ mod config;
 mod env;
 mod experiments;
 mod files;
+#[cfg(test)]
+mod formal_verify;
 mod git;
 mod history;
 mod host;
@@ -19,6 +21,10 @@ mod memory;
 mod models;
 mod orchestration;
 mod pack;
+#[cfg(test)]
+mod pbt_tests;
+#[cfg(test)]
+mod perf_bench;
 mod pictures;
 mod platform;
 mod plugin;
@@ -26,23 +32,17 @@ mod projects;
 mod provider;
 mod push;
 mod schedule;
+mod skills;
+mod skills_market;
+mod skills_usage;
 mod speech;
 mod state;
 mod terminal;
 mod timeline;
 mod todo;
 mod transfer;
-mod skills;
-mod skills_market;
-mod skills_usage;
 mod vars;
 mod worktree_gc;
-#[cfg(test)]
-mod perf_bench;
-#[cfg(test)]
-mod pbt_tests;
-#[cfg(test)]
-mod formal_verify;
 
 use futures_util::{SinkExt, StreamExt};
 use host::{Host, Shared, envelope};
@@ -58,14 +58,14 @@ use std::{
     rc::Rc,
     time::Duration,
 };
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,
     sync::{broadcast, mpsc},
     time::{MissedTickBehavior, interval, timeout},
 };
-#[cfg(unix)]
-use tokio::net::{UnixListener, UnixStream};
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 
 type Error = Box<dyn std::error::Error>;
@@ -741,11 +741,16 @@ fn legacy_live_compaction_never_announces_an_unsuccessful_result_as_success() {
         ("canceled", "Context compaction canceled"),
         ("unconfirmed", "Context compaction unconfirmed"),
     ] {
-        let mut frame = envelope("agent_stream", json!({"event":{"type":"timeline",
-            "item":{"type":"compaction","status":status}}}));
+        let mut frame = envelope(
+            "agent_stream",
+            json!({"event":{"type":"timeline",
+            "item":{"type":"compaction","status":status}}}),
+        );
         legacy_compactions(&mut frame);
-        assert_eq!(frame["message"]["payload"]["event"]["item"],
-            json!({"type":"notification","message":message}));
+        assert_eq!(
+            frame["message"]["payload"]["event"]["item"],
+            json!({"type":"notification","message":message})
+        );
     }
 }
 
@@ -867,7 +872,8 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     worktree_gc_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Periodic follow-up wakeups, pre-checks, and proposal expiry.
     #[cfg(unix)]
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    let mut terminate =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
     #[cfg(not(unix))]
     let mut terminate: Option<()> = None;
     let mut todos_tick = interval(Duration::from_secs(60));
@@ -1050,7 +1056,8 @@ async fn request_with_auth(home: &Path, auth: Value, message: Value) -> Result<V
     {
         let sock_path = home.join("aries.sock");
         if sock_path.exists()
-            && let Ok(Ok(stream)) = timeout(Duration::from_secs(4), UnixStream::connect(&sock_path)).await
+            && let Ok(Ok(stream)) =
+                timeout(Duration::from_secs(4), UnixStream::connect(&sock_path)).await
             && let Ok(Ok((socket, _))) = timeout(
                 Duration::from_secs(8),
                 tokio_tungstenite::client_async("ws://localhost/ws", stream),
@@ -1298,10 +1305,7 @@ async fn plugins(home: &Path, args: &[String]) -> Result<(), Error> {
 }
 
 /// Reads prompt text from `--prompt-file`, positional args, or piped stdin.
-fn read_cli_prompt(
-    prompt_file: Option<&str>,
-    words: &[&str],
-) -> Result<String, Error> {
+fn read_cli_prompt(prompt_file: Option<&str>, words: &[&str]) -> Result<String, Error> {
     if let Some(file) = prompt_file {
         return Ok(fs::read_to_string(file)?);
     }
@@ -1358,9 +1362,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--list" => list_only = true,
             "--to" => to = Some(rest.next().ok_or("--to needs a value")?.clone()),
-            "--route" => {
-                route_strategy = Some(rest.next().ok_or("--route needs a value")?.clone())
-            }
+            "--route" => route_strategy = Some(rest.next().ok_or("--route needs a value")?.clone()),
             "--prefer-quota" => prefer_quota = true,
             "--require" => {
                 let raw = rest.next().ok_or("--require needs a capability name")?;
@@ -1501,9 +1503,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         Value::Null
     };
     let context_val = if context_mode.is_some() || !attachments.is_empty() {
-        let mode = context_mode
-            .clone()
-            .unwrap_or_else(|| "attach".to_owned());
+        let mode = context_mode.clone().unwrap_or_else(|| "attach".to_owned());
         let mut c = json!({ "mode": mode });
         if !attachments.is_empty() {
             c["attachments"] = json!(attachments);
@@ -1543,8 +1543,14 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         println!(
             "Delegated worker {} ({} / {}, isolation={}, remainingDepth={}{route_note})",
             answer["workerId"].as_str().unwrap_or_default(),
-            answer.pointer("/agent/provider").and_then(Value::as_str).unwrap_or_default(),
-            answer.pointer("/agent/model").and_then(Value::as_str).unwrap_or("default"),
+            answer
+                .pointer("/agent/provider")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            answer
+                .pointer("/agent/model")
+                .and_then(Value::as_str)
+                .unwrap_or("default"),
             answer["isolation"].as_str().unwrap_or_default(),
             answer["remainingDepth"].as_u64().unwrap_or(0),
         );
@@ -1627,7 +1633,9 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
                         w["id"].as_str().unwrap_or_default(),
                         w["status"].as_str().unwrap_or_default(),
                         w["provider"].as_str().unwrap_or_default(),
-                        w.pointer("/lineage/isolation").and_then(Value::as_str).unwrap_or("-"),
+                        w.pointer("/lineage/isolation")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-"),
                         w["title"].as_str().unwrap_or_default(),
                     );
                 }
@@ -1707,8 +1715,14 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             } else {
                 let files = answer["files"].as_array();
                 let count = files.map_or(0, Vec::len);
-                let add = answer.pointer("/diffStat/additions").and_then(Value::as_u64).unwrap_or(0);
-                let del = answer.pointer("/diffStat/deletions").and_then(Value::as_u64).unwrap_or(0);
+                let add = answer
+                    .pointer("/diffStat/additions")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let del = answer
+                    .pointer("/diffStat/deletions")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 println!("Worker {worker_id} diff ({count} files, +{add} -{del}):");
                 for f in files.into_iter().flatten() {
                     println!(
@@ -1731,7 +1745,10 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
                                 Some("remove") => '-',
                                 _ => ' ',
                             };
-                            println!("    {prefix}{}", line["content"].as_str().unwrap_or_default());
+                            println!(
+                                "    {prefix}{}",
+                                line["content"].as_str().unwrap_or_default()
+                            );
                         }
                     }
                 }
@@ -1831,7 +1848,9 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        _ => Err("Usage: aries worker status|send|read|diff|artifacts|apply|cleanup|cancel ...".into()),
+        _ => Err(
+            "Usage: aries worker status|send|read|diff|artifacts|apply|cleanup|cancel ...".into(),
+        ),
     }
 }
 
@@ -1957,7 +1976,10 @@ async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
             } else {
                 println!(
                     "Published board item {} -> {}",
-                    answer.pointer("/item/id").and_then(Value::as_str).unwrap_or_default(),
+                    answer
+                        .pointer("/item/id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     answer["absolutePath"].as_str().unwrap_or_default(),
                 );
             }
@@ -1984,7 +2006,10 @@ async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
             } else {
                 println!(
                     "Updated board item {} -> {}",
-                    answer.pointer("/item/id").and_then(Value::as_str).unwrap_or_default(),
+                    answer
+                        .pointer("/item/id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     answer["absolutePath"].as_str().unwrap_or_default(),
                 );
             }
@@ -2305,6 +2330,9 @@ mod main_tests {
     fn plugin_use_exchange_wait_exceeds_server_timeout() {
         assert!(exchange_wait_for(Some("plugin/use")) > Duration::from_secs(60));
         assert!(exchange_wait_for(Some("agent.worker.spawn.request")) >= Duration::from_secs(180));
-        assert_eq!(exchange_wait_for(Some("todo/list")), Duration::from_secs(40));
+        assert_eq!(
+            exchange_wait_for(Some("todo/list")),
+            Duration::from_secs(40)
+        );
     }
 }

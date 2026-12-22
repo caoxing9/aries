@@ -160,7 +160,11 @@ fn rows(item: &Value) -> Vec<Value> {
             Some(text) if !text.is_empty() => vec![tool(
                 id,
                 "ExitPlanMode",
-                if item["completedAtMs"].is_null() { "running" } else { "completed" },
+                if item["completedAtMs"].is_null() {
+                    "running"
+                } else {
+                    "completed"
+                },
                 json!({"type":"plan","text":text}),
                 None,
             )],
@@ -245,7 +249,10 @@ fn rows(item: &Value) -> Vec<Value> {
 /// Codex's are its terminal's.
 const COMMANDS: [(&str, &str); 8] = [
     ("compact", "Summarize the conversation to free up context"),
-    ("review", "Review the uncommitted changes, or what follows the command"),
+    (
+        "review",
+        "Review the uncommitted changes, or what follows the command",
+    ),
     ("model", "Choose the model and its reasoning"),
     ("permissions", "Choose what Codex may do without asking"),
     ("new", "Start a new conversation"),
@@ -269,8 +276,10 @@ pub(crate) fn skills_of(result: &Value) -> Vec<Value> {
                 .or(skill["shortDescription"].as_str())
                 .or(skill["description"].as_str())
                 .unwrap_or_default();
-            Some(json!({"name":skill["name"].as_str()?,"description":description,
-                "kind":"skill","path":skill["path"].as_str()?}))
+            Some(
+                json!({"name":skill["name"].as_str()?,"description":description,
+                "kind":"skill","path":skill["path"].as_str()?}),
+            )
         })
         .collect()
 }
@@ -369,7 +378,11 @@ pub async fn account(settings: &Value) -> Option<Value> {
 /// (`thread/archive`, `thread/unarchive`), as Aries archived or restored
 /// its conversation: Codex's own app lists it, or not, as Aries does.
 pub async fn archive(settings: &Value, thread: &str, archived: bool) -> io::Result<()> {
-    let method = if archived { "thread/archive" } else { "thread/unarchive" };
+    let method = if archived {
+        "thread/archive"
+    } else {
+        "thread/unarchive"
+    };
     let asking = async {
         let mut codex = about_account(settings).await?;
         codex.call(method, json!({"threadId":thread})).await
@@ -672,7 +685,12 @@ fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
 
 /// Starts Codex as the provider's settings say, another account's folder
 /// given the usual one's rules and skills first ([`share`]).
-fn spawn(settings: &Value, cwd: &str, args: &[String], env: &[(&str, &str)]) -> io::Result<Process> {
+fn spawn(
+    settings: &Value,
+    cwd: &str,
+    args: &[String],
+    env: &[(&str, &str)],
+) -> io::Result<Process> {
     share(settings);
     Process::spawn("codex", settings, cwd, args, env)
 }
@@ -691,7 +709,10 @@ fn share(settings: &Value) {
     else {
         return;
     };
-    link_usual(home, &crate::models::kept(&Value::Null, "CODEX_HOME", ".codex"));
+    link_usual(
+        home,
+        &crate::models::kept(&Value::Null, "CODEX_HOME", ".codex"),
+    );
 }
 
 /// [`share`]'s links in `home` to the usual folder `usual`: each made
@@ -818,7 +839,9 @@ impl Codex {
         if source.trim().chars().count() < 10 {
             return;
         }
-        let Some(titles) = self.titles.clone() else { return };
+        let Some(titles) = self.titles.clone() else {
+            return;
+        };
         self.named = true;
         let settings = self.start.settings.clone();
         let env = self.start.env.clone();
@@ -951,64 +974,66 @@ impl Codex {
                 params["config"]["features.async_compaction.enabled"] = json!(enabled);
             }
             let mut effective_instructions = self.start.append_system_prompt.clone();
-            let (opened, context_mode) =
-                match (self.start.session.clone(), self.start.fork_from.clone()) {
-                    (Some(thread), _) => {
-                        params["threadId"] = json!(thread);
-                        let resumed = match self.call("thread/resume", params.clone()).await {
-                            Ok(opened) => opened,
-                            // Archived in Codex (by its own app, or by Aries
-                            // before the conversation was restored and the
-                            // taking out has not landed yet): a conversation
-                            // carried on is not archived.
-                            Err(error) => {
-                                if self
-                                    .call("thread/unarchive", json!({"threadId":thread}))
-                                    .await
-                                    .is_err()
-                                {
-                                    return Err(error);
-                                }
-                                self.call("thread/resume", params).await?
+            let (opened, context_mode) = match (
+                self.start.session.clone(),
+                self.start.fork_from.clone(),
+            ) {
+                (Some(thread), _) => {
+                    params["threadId"] = json!(thread);
+                    let resumed = match self.call("thread/resume", params.clone()).await {
+                        Ok(opened) => opened,
+                        // Archived in Codex (by its own app, or by Aries
+                        // before the conversation was restored and the
+                        // taking out has not landed yet): a conversation
+                        // carried on is not archived.
+                        Err(error) => {
+                            if self
+                                .call("thread/unarchive", json!({"threadId":thread}))
+                                .await
+                                .is_err()
+                            {
+                                return Err(error);
                             }
-                        };
-                        (resumed, None)
-                    }
-                    (None, Some(parent_thread)) => {
-                        let mut fork_params = params.clone();
-                        fork_params["threadId"] = json!(parent_thread);
-                        fork_params["excludeTurns"] = json!(true);
-                        match self.call("thread/fork", fork_params).await {
-                            Ok(opened) => (opened, Some("fork")),
-                            Err(error) => {
-                                eprintln!(
-                                    "codex: thread/fork from {parent_thread} failed ({error}); falling back to portable context"
-                                );
-                                if let Some(combined) = super::join_instructions(
-                                    self.start.append_system_prompt.as_deref(),
-                                    self.start.fork_fallback_context.as_deref(),
-                                ) {
-                                    params["developerInstructions"] = json!(combined);
-                                    effective_instructions = Some(combined);
-                                }
-                                let opened = self.call("thread/start", params).await?;
-                                (opened, Some("brief"))
+                            self.call("thread/resume", params).await?
+                        }
+                    };
+                    (resumed, None)
+                }
+                (None, Some(parent_thread)) => {
+                    let mut fork_params = params.clone();
+                    fork_params["threadId"] = json!(parent_thread);
+                    fork_params["excludeTurns"] = json!(true);
+                    match self.call("thread/fork", fork_params).await {
+                        Ok(opened) => (opened, Some("fork")),
+                        Err(error) => {
+                            eprintln!(
+                                "codex: thread/fork from {parent_thread} failed ({error}); falling back to portable context"
+                            );
+                            if let Some(combined) = super::join_instructions(
+                                self.start.append_system_prompt.as_deref(),
+                                self.start.fork_fallback_context.as_deref(),
+                            ) {
+                                params["developerInstructions"] = json!(combined);
+                                effective_instructions = Some(combined);
                             }
+                            let opened = self.call("thread/start", params).await?;
+                            (opened, Some("brief"))
                         }
                     }
-                    (None, None) => {
-                        let has_brief = self.start.fork_fallback_context.is_some();
-                        if let Some(combined) = super::join_instructions(
-                            self.start.append_system_prompt.as_deref(),
-                            self.start.fork_fallback_context.as_deref(),
-                        ) {
-                            params["developerInstructions"] = json!(combined);
-                            effective_instructions = Some(combined);
-                        }
-                        let opened = self.call("thread/start", params).await?;
-                        (opened, has_brief.then_some("brief"))
+                }
+                (None, None) => {
+                    let has_brief = self.start.fork_fallback_context.is_some();
+                    if let Some(combined) = super::join_instructions(
+                        self.start.append_system_prompt.as_deref(),
+                        self.start.fork_fallback_context.as_deref(),
+                    ) {
+                        params["developerInstructions"] = json!(combined);
+                        effective_instructions = Some(combined);
                     }
-                };
+                    let opened = self.call("thread/start", params).await?;
+                    (opened, has_brief.then_some("brief"))
+                }
+            };
             let model = opened["model"].as_str().map(str::to_owned);
             // A name it has (given in Codex's own app, say) is the
             // conversation's title too. Skip on native fork so we keep the side chat's own title.
@@ -1028,7 +1053,14 @@ impl Codex {
             }
             opened["thread"]["id"]
                 .as_str()
-                .map(|thread| (thread.to_owned(), model, context_mode, effective_instructions))
+                .map(|thread| {
+                    (
+                        thread.to_owned(),
+                        model,
+                        context_mode,
+                        effective_instructions,
+                    )
+                })
                 .ok_or_else(|| io::Error::other("Codex opened no thread"))
         };
         let (thread, model, context_mode, effective_instructions) =
@@ -1105,11 +1137,13 @@ impl Codex {
         // terminal offers it.
         if let Some(plan) = self.plan.take().filter(|_| planned) {
             let id = crate::state::id();
-            (self.emit)(Event::Asked(json!({"id":id,"provider":"codex","name":"ExitPlanMode",
+            (self.emit)(Event::Asked(
+                json!({"id":id,"provider":"codex","name":"ExitPlanMode",
                 "kind":"plan","title":"Plan","input":{"plan":plan},
                 "detail":{"type":"plan","text":plan},
                 "actions":[{"id":"reject","label":"Reject","behavior":"deny"},
-                    {"id":"implement","label":"Implement","behavior":"allow"}]})));
+                    {"id":"implement","label":"Implement","behavior":"allow"}]}),
+            ));
             self.plan_ask = Some(id);
         }
         if self.restart {
@@ -1211,7 +1245,10 @@ impl Codex {
                             json!({"type":"custom","instructions":what})
                         };
                         let params = json!({"threadId":self.thread,"target":target});
-                        return self.request("review/start", params, Sent::Turn).await.map(drop);
+                        return self
+                            .request("review/start", params, Sent::Turn)
+                            .await
+                            .map(drop);
                     }
                     _ => {}
                 }
@@ -1228,7 +1265,11 @@ impl Codex {
                 // with its file.
                 let skill = slash(&text).and_then(|(name, what)| {
                     let path = self.skills.get(name)?;
-                    let text = if what.is_empty() { format!("${name}") } else { format!("${name} {what}") };
+                    let text = if what.is_empty() {
+                        format!("${name}")
+                    } else {
+                        format!("${name} {what}")
+                    };
                     Some((text, json!({"type":"skill","name":name,"path":path})))
                 });
                 // A picture as Codex takes it: a file, kept while the turn runs.
@@ -1258,7 +1299,9 @@ impl Codex {
                     None => {
                         for piece in super::pieces(&text, &images) {
                             input.push(match piece {
-                                super::Piece::Text(words) => json!({"type":"text","text":words,"text_elements":[]}),
+                                super::Piece::Text(words) => {
+                                    json!({"type":"text","text":words,"text_elements":[]})
+                                }
                                 super::Piece::Image(image) => picture(image)?,
                             });
                         }
@@ -1820,8 +1863,14 @@ impl Codex {
                     }
                     Some("enteredReviewMode") => {}
                     Some("contextCompaction") => {
-                        let status = if method == "item/started" { "loading" } else { "completed" };
-                        self.item(json!({"type":"compaction","status":status,"compactionId":item["id"]}));
+                        let status = if method == "item/started" {
+                            "loading"
+                        } else {
+                            "completed"
+                        };
+                        self.item(
+                            json!({"type":"compaction","status":status,"compactionId":item["id"]}),
+                        );
                     }
                     Some("plan") => {
                         if method == "item/completed" {
@@ -1877,7 +1926,11 @@ impl Codex {
                 if windows.iter().any(|window| window.is_object()) {
                     self.limited = windows
                         .iter()
-                        .filter(|window| window["usedPercent"].as_f64().is_some_and(|used| used >= 100.0))
+                        .filter(|window| {
+                            window["usedPercent"]
+                                .as_f64()
+                                .is_some_and(|used| used >= 100.0)
+                        })
                         .filter_map(|window| window["resetsAt"].as_i64())
                         .max();
                 }
@@ -1979,7 +2032,12 @@ fn service_tier(start: &Start, model: Option<&str>) -> Option<String> {
     let offered = model.and_then(|model| crate::models::codex_model_speeds(&start.settings, model));
     Some(match offered {
         Some(offered) if chosen != "default" && !offered.iter().any(|tier| tier == chosen) => {
-            if offered.iter().any(|tier| tier == "priority") { "priority" } else { "default" }.to_owned()
+            if offered.iter().any(|tier| tier == "priority") {
+                "priority"
+            } else {
+                "default"
+            }
+            .to_owned()
         }
         _ => chosen.to_owned(),
     })
@@ -2114,9 +2172,18 @@ mod tests {
 
     #[test]
     fn titles_are_tidied() {
-        assert_eq!(tidy_title("  \n**“修复 macOS 拖放”。**\n后面的解释"), Some("修复 macOS 拖放".into()));
-        assert_eq!(tidy_title("Title: Fix   drag and drop."), Some("Fix drag and drop".into()));
-        assert_eq!(tidy_title("# 标题：Codex 归档同步"), Some("Codex 归档同步".into()));
+        assert_eq!(
+            tidy_title("  \n**“修复 macOS 拖放”。**\n后面的解释"),
+            Some("修复 macOS 拖放".into())
+        );
+        assert_eq!(
+            tidy_title("Title: Fix   drag and drop."),
+            Some("Fix drag and drop".into())
+        );
+        assert_eq!(
+            tidy_title("# 标题：Codex 归档同步"),
+            Some("Codex 归档同步".into())
+        );
         assert_eq!(tidy_title("{\"error\":1}"), None);
         assert_eq!(tidy_title("  \n "), None);
         assert_eq!(tidy_title(&"长".repeat(100)).unwrap().chars().count(), 80);
@@ -2377,8 +2444,15 @@ mod tests {
         start.orchestration.can_orchestrate = true;
         let args = server_args_for(&start).unwrap();
         assert_eq!(args.last().map(String::as_str), Some("app-server"));
-        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.command="/tmp/aries home/bin/aries""#));
-        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.args=["mcp-orch","--home","/tmp/aries home"]"#));
+        assert!(
+            args.iter()
+                .any(|a| a == r#"mcp_servers.aries_orch.command="/tmp/aries home/bin/aries""#)
+        );
+        assert!(
+            args.iter()
+                .any(|a| a
+                    == r#"mcp_servers.aries_orch.args=["mcp-orch","--home","/tmp/aries home"]"#)
+        );
         assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.env_vars=["ARIES_AGENT_TOKEN","ARIES_AGENT_ID","ARIES_SERVICE_HOME"]"#));
         // Secret token must NEVER appear directly in CLI arguments.
         assert!(!args.iter().any(|a| a.contains("secret-tok")));
@@ -2388,7 +2462,10 @@ mod tests {
         start.orchestration.computer = Some(std::path::PathBuf::from("/opt/aries/cua-driver"));
         let args = server_args_for(&start).unwrap();
         assert_eq!(args.last().map(String::as_str), Some("app-server"));
-        assert!(args.iter().any(|a| a == r#"mcp_servers.cua-driver.command="/opt/aries/cua-driver""#));
+        assert!(
+            args.iter()
+                .any(|a| a == r#"mcp_servers.cua-driver.command="/opt/aries/cua-driver""#)
+        );
         let expected = format!(
             "mcp_servers.cua-driver.args={}",
             serde_json::to_string(&crate::computer::args()).unwrap()
@@ -2400,7 +2477,13 @@ mod tests {
         // Web pages through OpenSkydive: its server too.
         start.orchestration.skydive = Some(std::path::PathBuf::from("/opt/aries/openskydive"));
         let args = server_args_for(&start).unwrap();
-        assert!(args.iter().any(|a| a == r#"mcp_servers.openskydive.command="/opt/aries/openskydive""#));
-        assert!(args.iter().any(|a| a == r#"mcp_servers.openskydive.args=["mcp"]"#));
+        assert!(
+            args.iter()
+                .any(|a| a == r#"mcp_servers.openskydive.command="/opt/aries/openskydive""#)
+        );
+        assert!(
+            args.iter()
+                .any(|a| a == r#"mcp_servers.openskydive.args=["mcp"]"#)
+        );
     }
 }

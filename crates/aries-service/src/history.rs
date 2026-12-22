@@ -148,12 +148,13 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                     match block["type"].as_str() {
                         Some("text") => words.extend(block["text"].as_str().and_then(typed)),
                         Some("image") => {
-                            let extension = match block["source"]["media_type"].as_str().unwrap_or_default() {
-                                "image/jpeg" => "jpg",
-                                "image/gif" => "gif",
-                                "image/webp" => "webp",
-                                _ => "png",
-                            };
+                            let extension =
+                                match block["source"]["media_type"].as_str().unwrap_or_default() {
+                                    "image/jpeg" => "jpg",
+                                    "image/gif" => "gif",
+                                    "image/webp" => "webp",
+                                    _ => "png",
+                                };
                             pictures.push(format!("image-{}.{extension}", pictures.len() + 1));
                         }
                         Some("tool_result") => {
@@ -189,7 +190,11 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                     if emit {
                         // Pictures alone: their names stand for the words (`textToSend`).
                         let text = if words.is_empty() {
-                            pictures.iter().map(|name| format!("[{name}]")).collect::<Vec<_>>().join(" ")
+                            pictures
+                                .iter()
+                                .map(|name| format!("[{name}]"))
+                                .collect::<Vec<_>>()
+                                .join(" ")
                         } else {
                             words.join("\n\n")
                         };
@@ -288,9 +293,15 @@ fn codex_line_kind(line: &str) -> Option<&'static str> {
     }
     let item = &entry["payload"]["item"];
     match item["type"].as_str()? {
-        "UserMessage" => (!codex_words(&item["content"]).trim().is_empty()).then_some("user_message"),
-        "AgentMessage" => (!codex_words(&item["content"]).trim().is_empty()).then_some("assistant_message"),
-        "Reasoning" => (!codex_words(&item["summary_text"]).trim().is_empty()).then_some("reasoning"),
+        "UserMessage" => {
+            (!codex_words(&item["content"]).trim().is_empty()).then_some("user_message")
+        }
+        "AgentMessage" => {
+            (!codex_words(&item["content"]).trim().is_empty()).then_some("assistant_message")
+        }
+        "Reasoning" => {
+            (!codex_words(&item["summary_text"]).trim().is_empty()).then_some("reasoning")
+        }
         "ContextCompaction" => Some("compaction"),
         "CommandExecution" | "McpToolCall" => Some("tool_call"),
         _ => None,
@@ -310,7 +321,9 @@ fn codex_items(record: &str, from: usize) -> Vec<Value> {
     let slice_start = if from == 0 {
         0
     } else {
-        let pos = if record.is_char_boundary(from) && (from == 0 || record.as_bytes()[from - 1] == b'\n') {
+        let pos = if record.is_char_boundary(from)
+            && (from == 0 || record.as_bytes()[from - 1] == b'\n')
+        {
             from
         } else {
             let mut at = record.len();
@@ -485,9 +498,7 @@ const AGY_MAX_TRANSCRIPT_READ_BYTES: u64 = 2 * 1024 * 1024;
 const AGY_MAX_POLL_CHUNK_BYTES: u64 = 512 * 1024;
 
 fn is_valid_antigravity_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 fn antigravity_brain_root_dir(settings: &Value) -> Option<cap_std::fs::Dir> {
@@ -723,7 +734,11 @@ pub struct AntigravityDetachedSubagent {
 }
 
 fn swarm_name_from_descriptor_role(role: &str) -> Option<String> {
-    let inner = role.trim().strip_prefix("Swarm Worker (")?.strip_suffix(')')?.trim();
+    let inner = role
+        .trim()
+        .strip_prefix("Swarm Worker (")?
+        .strip_suffix(')')?
+        .trim();
     (!inner.is_empty()).then(|| inner.trim_start_matches('@').to_owned())
 }
 
@@ -734,7 +749,8 @@ pub fn antigravity_subagent_is_killed(
     root_session_id: &str,
     child_conversation_id: &str,
 ) -> bool {
-    if !is_valid_antigravity_id(root_session_id) || !is_valid_antigravity_id(child_conversation_id) {
+    if !is_valid_antigravity_id(root_session_id) || !is_valid_antigravity_id(child_conversation_id)
+    {
         return false;
     }
     let rel = PathBuf::from(root_session_id)
@@ -856,7 +872,8 @@ pub fn antigravity_child_launch_call(
     root_session_id: &str,
     child_conversation_id: &str,
 ) -> Option<(String, String)> {
-    if !is_valid_antigravity_id(root_session_id) || !is_valid_antigravity_id(child_conversation_id) {
+    if !is_valid_antigravity_id(root_session_id) || !is_valid_antigravity_id(child_conversation_id)
+    {
         return None;
     }
     let brain = antigravity_brain_root_dir(settings)?;
@@ -988,7 +1005,9 @@ pub fn resolve_antigravity_subagent_conversation_id(
 /// (e.g. `"\"/path/to/file\""`, `"5000"`).
 fn decode_agy_arg(value: &Value) -> Value {
     match value {
-        Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+        Value::String(s) => {
+            serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone()))
+        }
         other => other.clone(),
     }
 }
@@ -1097,14 +1116,15 @@ fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
                         .filter(|s| !s.is_empty())
                 })
             });
-            let new_str = field(&["Replacement", "ReplacementContent", "new_string"]).or_else(|| {
-                first_edit.and_then(|e| {
-                    e["Replacement"]
-                        .as_str()
-                        .or_else(|| e["replacement"].as_str())
-                        .filter(|s| !s.is_empty())
-                })
-            });
+            let new_str =
+                field(&["Replacement", "ReplacementContent", "new_string"]).or_else(|| {
+                    first_edit.and_then(|e| {
+                        e["Replacement"]
+                            .as_str()
+                            .or_else(|| e["replacement"].as_str())
+                            .filter(|s| !s.is_empty())
+                    })
+                });
             (
                 "edit",
                 json!({
@@ -1624,7 +1644,10 @@ pub fn antigravity_transcript_tail_state(
             return (None, None);
         }
         let slice = if start > 0 {
-            let line_start = buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |i| i + 1);
+            let line_start = buf
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(buf.len(), |i| i + 1);
             &buf[line_start..]
         } else {
             &buf[..]
@@ -1656,7 +1679,10 @@ pub fn antigravity_subagent(settings: &Value, conversation_id: &str) -> Option<V
     file.take(AGY_MAX_TRANSCRIPT_READ_BYTES)
         .read_to_end(&mut buf)
         .ok()?;
-    let line_start = buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |i| i + 1);
+    let line_start = buf
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(buf.len(), |i| i + 1);
     let record = String::from_utf8_lossy(&buf[line_start..]);
     Some(antigravity_with_truncation(&record, true))
 }
@@ -1665,7 +1691,9 @@ pub fn antigravity_subagent(settings: &Value, conversation_id: &str) -> Option<V
 /// (its uuid, the id the message was sent with), as `{mimeType, data}`:
 /// for messages whose pictures this service did not keep itself.
 pub fn claude_pictures(settings: &Value, session: &str, message: &str) -> Vec<Value> {
-    let Some(record) = claude_record(settings, session).and_then(|path| fs::read_to_string(path).ok()) else {
+    let Some(record) =
+        claude_record(settings, session).and_then(|path| fs::read_to_string(path).ok())
+    else {
         return Vec::new();
     };
     let needle = format!("\"uuid\":\"{message}\"");
@@ -1684,7 +1712,8 @@ pub fn claude_pictures(settings: &Value, session: &str, message: &str) -> Vec<Va
         .filter_map(|block| {
             let mime = block["source"]["media_type"].as_str()?;
             let data = block["source"]["data"].as_str()?;
-            mime.starts_with("image/").then(|| json!({"mimeType":mime,"data":data}))
+            mime.starts_with("image/")
+                .then(|| json!({"mimeType":mime,"data":data}))
         })
         .collect()
 }
@@ -1769,7 +1798,11 @@ pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Val
 /// says them: Claude Code's on each reply (`message.model`, `effort`), Codex's
 /// on each turn (`turn_context`). Either is `None` where the record does not
 /// say it (an older CLI, a session that never answered).
-pub fn last_choice(family: &str, settings: &Value, session: &str) -> (Option<String>, Option<String>) {
+pub fn last_choice(
+    family: &str,
+    settings: &Value,
+    session: &str,
+) -> (Option<String>, Option<String>) {
     record(family, settings, session)
         .and_then(|path| fs::read_to_string(path).ok())
         .map(|text| last_choice_in(family, &text))
@@ -1778,15 +1811,24 @@ pub fn last_choice(family: &str, settings: &Value, session: &str) -> (Option<Str
 
 fn last_choice_in(family: &str, record: &str) -> (Option<String>, Option<String>) {
     let (mut model, mut effort) = (None, None);
-    let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
     for (_, line) in lines(record) {
-        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         let (said_model, said_effort) = match (family, entry["type"].as_str()) {
             // A reply Claude Code made up itself (an API error) names no model.
             ("claude", Some("assistant")) if entry["message"]["model"] != "<synthetic>" => {
                 (&entry["message"]["model"], &entry["effort"])
             }
-            ("codex", Some("turn_context")) => (&entry["payload"]["model"], &entry["payload"]["effort"]),
+            ("codex", Some("turn_context")) => {
+                (&entry["payload"]["model"], &entry["payload"]["effort"])
+            }
             _ => continue,
         };
         model = text(said_model).or(model);
@@ -1822,7 +1864,10 @@ pub fn read(family: &str, settings: &Value, session: &str) -> Vec<Value> {
 pub fn remote_key(url: &str) -> Option<(String, String)> {
     let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
     let rest = match url.split_once("://") {
-        Some((_, rest)) => rest.split_once('@').map_or(rest, |(_, after)| after).to_owned(),
+        Some((_, rest)) => rest
+            .split_once('@')
+            .map_or(rest, |(_, after)| after)
+            .to_owned(),
         // scp-like: `git@host:path`.
         None => {
             let (host, path) = url.split_once(':')?;
@@ -1850,7 +1895,9 @@ pub fn remote_key(url: &str) -> Option<(String, String)> {
 pub fn projects(sessions: Vec<Value>) -> Vec<Value> {
     let mut folders: Vec<(String, Vec<Value>)> = Vec::new();
     for session in sessions {
-        let Some(cwd) = session["cwd"].as_str().map(str::to_owned) else { continue };
+        let Some(cwd) = session["cwd"].as_str().map(str::to_owned) else {
+            continue;
+        };
         match folders.iter_mut().find(|(path, _)| *path == cwd) {
             Some((_, of)) => of.push(session),
             None => folders.push((cwd, vec![session])),
@@ -1888,7 +1935,11 @@ pub fn projects(sessions: Vec<Value>) -> Vec<Value> {
                 "threads":of.len(),"lastActivityAt":of[0]["lastActivityAt"],"sources":sources,"sessions":of})
         })
         .collect();
-    projects.sort_by(|a, b| b["lastActivityAt"].as_str().cmp(&a["lastActivityAt"].as_str()));
+    projects.sort_by(|a, b| {
+        b["lastActivityAt"]
+            .as_str()
+            .cmp(&a["lastActivityAt"].as_str())
+    });
     projects
 }
 
@@ -1902,7 +1953,11 @@ mod tests {
             "https://user@github.com/me/app.git/",
             "ssh://git@github.com:22/me/app.git",
         ] {
-            assert_eq!(remote_key(url), Some(("github.com/me/app".into(), "me/app".into())), "{url}");
+            assert_eq!(
+                remote_key(url),
+                Some(("github.com/me/app".into(), "me/app".into())),
+                "{url}"
+            );
         }
         assert_eq!(
             remote_key("https://gitlab.example.com/group/sub/app.git"),
@@ -1917,9 +1972,7 @@ mod tests {
         let (a, b) = (here.path().join("a"), here.path().join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        let session = |cwd: &Path, id: &str, at: &str, provider: &str| {
-            json!({"providerId":provider,"providerHandleId":id,"cwd":cwd,"lastActivityAt":at})
-        };
+        let session = |cwd: &Path, id: &str, at: &str, provider: &str| json!({"providerId":provider,"providerHandleId":id,"cwd":cwd,"lastActivityAt":at});
         let gone = here.path().join("gone");
         let found = projects(vec![
             session(&a, "1", "2026-11-01T00:00:00Z", "claude"),
@@ -1928,7 +1981,11 @@ mod tests {
             session(&gone, "4", "2026-11-25T00:00:00Z", "claude"),
         ]);
         let paths: Vec<_> = found.iter().map(|p| p["path"].clone()).collect();
-        assert_eq!(paths, [json!(b), json!(a)], "newest first, a folder no longer there left out");
+        assert_eq!(
+            paths,
+            [json!(b), json!(a)],
+            "newest first, a folder no longer there left out"
+        );
         assert_eq!(found[1]["threads"], 2);
         assert_eq!(found[1]["lastActivityAt"], "2026-11-10T00:00:00Z");
         assert_eq!(found[1]["sessions"][0]["providerHandleId"], "3");
@@ -1940,7 +1997,8 @@ mod tests {
 
     #[test]
     fn a_session_is_taken_on_the_model_and_effort_it_ran_on_last() {
-        let lines = |entries: &[Value]| entries.iter().map(|e| format!("{e}\n")).collect::<String>();
+        let lines =
+            |entries: &[Value]| entries.iter().map(|e| format!("{e}\n")).collect::<String>();
         let claude = lines(&[
             json!({"type":"user","permissionMode":"default","message":{"content":"go"}}),
             json!({"type":"assistant","effort":"high","message":{"model":"claude-sonnet-5-5","content":[]}}),
@@ -1949,17 +2007,29 @@ mod tests {
             // An API error Claude Code answers with itself: not a model it ran on.
             json!({"type":"assistant","message":{"model":"<synthetic>","content":[]}}),
         ]);
-        assert_eq!(last_choice_in("claude", &claude), (Some("claude-opus-5-5".into()), Some("xhigh".into())));
+        assert_eq!(
+            last_choice_in("claude", &claude),
+            (Some("claude-opus-5-5".into()), Some("xhigh".into()))
+        );
         // An older Claude Code: no effort said.
-        let older = lines(&[json!({"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[]}})]);
-        assert_eq!(last_choice_in("claude", &older), (Some("claude-sonnet-4-5".into()), None));
+        let older = lines(&[
+            json!({"type":"assistant","message":{"model":"claude-sonnet-4-5","content":[]}}),
+        ]);
+        assert_eq!(
+            last_choice_in("claude", &older),
+            (Some("claude-sonnet-4-5".into()), None)
+        );
         let codex = lines(&[
             json!({"type":"turn_context","payload":{"model":"gpt-5-codex","effort":"medium"}}),
             json!({"type":"turn_context","payload":{"model":"gpt-5.5","effort":"xhigh"}}),
         ]);
-        assert_eq!(last_choice_in("codex", &codex), (Some("gpt-5.5".into()), Some("xhigh".into())));
+        assert_eq!(
+            last_choice_in("codex", &codex),
+            (Some("gpt-5.5".into()), Some("xhigh".into()))
+        );
         // Nothing answered yet, and a line cut short.
-        let unanswered = lines(&[json!({"type":"user","message":{"content":"go"}})]) + "{\"type\":\"assi";
+        let unanswered =
+            lines(&[json!({"type":"user","message":{"content":"go"}})]) + "{\"type\":\"assi";
         assert_eq!(last_choice_in("claude", &unanswered), (None, None));
     }
 
@@ -1969,18 +2039,47 @@ mod tests {
         let folder = config.path().join("projects/-w");
         let subs = folder.join("s1/subagents");
         fs::create_dir_all(&subs).unwrap();
-        fs::write(folder.join("s1.jsonl"), format!("{}\n", json!({"type":"user","uuid":"u1","sessionId":"s1","message":{"content":"go"}}))).unwrap();
-        fs::write(subs.join("agent-x1.meta.json"), json!({"toolUseId":"toolu_1","description":"Look around"}).to_string()).unwrap();
+        fs::write(
+            folder.join("s1.jsonl"),
+            format!(
+                "{}\n",
+                json!({"type":"user","uuid":"u1","sessionId":"s1","message":{"content":"go"}})
+            ),
+        )
+        .unwrap();
+        fs::write(
+            subs.join("agent-x1.meta.json"),
+            json!({"toolUseId":"toolu_1","description":"Look around"}).to_string(),
+        )
+        .unwrap();
         let lines = [
             json!({"type":"user","isSidechain":true,"agentId":"x1","message":{"content":"Look around the folder"}}),
             json!({"type":"user","isSidechain":true,"isMeta":true,"message":{"content":"noted"}}),
             json!({"type":"assistant","isSidechain":true,"agentId":"x1","message":{"content":[{"type":"text","text":"Two files."}]}}),
         ];
-        fs::write(subs.join("agent-x1.jsonl"), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        fs::write(
+            subs.join("agent-x1.jsonl"),
+            lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        )
+        .unwrap();
         let settings = json!({"env":{"CLAUDE_CONFIG_DIR":config.path()}});
         let items = claude_subagent(&settings, "s1", "toolu_1").unwrap();
-        let said: Vec<_> = items.iter().map(|i| (i["type"].as_str().unwrap(), i["text"].as_str().unwrap_or_default())).collect();
-        assert_eq!(said, [("user_message", "Look around the folder"), ("assistant_message", "Two files.")]);
+        let said: Vec<_> = items
+            .iter()
+            .map(|i| {
+                (
+                    i["type"].as_str().unwrap(),
+                    i["text"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("user_message", "Look around the folder"),
+                ("assistant_message", "Two files.")
+            ]
+        );
         // Another call's agent, or a session with none: no record.
         assert!(claude_subagent(&settings, "s1", "toolu_2").is_none());
         assert!(claude_subagent(&settings, "s2", "toolu_1").is_none());
@@ -2076,19 +2175,27 @@ mod tests {
         // being written now is left for the next time.
         record += &line(json!({"type":"user","message":{"content":[
             {"type":"tool_result","tool_use_id":"t1","content":"a.txt"}]}}));
-        record += &line(json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"One."}]}}));
+        record += &line(
+            json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"One."}]}}),
+        );
         let whole = record.len();
         fs::write(&path, format!("{record}{}", r#"{"type":"assis"#)).unwrap();
         let (said, end) = since("claude", &path, end).unwrap();
         assert_eq!(end, whole);
         assert_eq!(
-            (&said[0]["callId"], &said[0]["status"], &said[0]["detail"]["command"]),
+            (
+                &said[0]["callId"],
+                &said[0]["status"],
+                &said[0]["detail"]["command"]
+            ),
             (&json!("t1"), &json!("completed"), &json!("ls"))
         );
         assert_eq!((said.len(), &said[1]["text"]), (2, &json!("One.")));
 
         // A reply that goes on joins what was read of it.
-        record += &line(json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"Two."}]}}));
+        record += &line(
+            json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"Two."}]}}),
+        );
         fs::write(&path, &record).unwrap();
         let (said, _) = since("claude", &path, end).unwrap();
         assert_eq!((said.len(), &said[0]["text"]), (1, &json!("\n\nTwo.")));
@@ -2203,15 +2310,24 @@ mod tests {
             }),
         ];
         let running_text: String = running_lines.iter().map(|l| format!("{l}\n")).collect();
-        assert_eq!(antigravity_transcript_state(&running_text, 0), (3, Some("running")));
+        assert_eq!(
+            antigravity_transcript_state(&running_text, 0),
+            (3, Some("running"))
+        );
         let running_items = antigravity(&running_text);
         assert_eq!(running_items[0]["type"], "user_message");
         assert_eq!(running_items[0]["text"], "Inspect mobile UI");
         assert_eq!(running_items[1]["type"], "reasoning");
         assert_eq!(running_items[2]["detail"]["type"], "read");
-        assert_eq!(running_items[2]["detail"]["filePath"], "/w/mobile/src/app/subagent.tsx");
+        assert_eq!(
+            running_items[2]["detail"]["filePath"],
+            "/w/mobile/src/app/subagent.tsx"
+        );
         assert_eq!(running_items[2]["status"], "completed");
-        assert_eq!(running_items[2]["detail"]["content"], "Showing lines 1-2 of 2\n1: ok");
+        assert_eq!(
+            running_items[2]["detail"]["content"],
+            "Showing lines 1-2 of 2\n1: ok"
+        );
         assert_eq!(running_items[3]["detail"]["type"], "shell");
         assert_eq!(running_items[3]["detail"]["command"], "git status");
         assert_eq!(running_items[3]["status"], "running");
@@ -2237,10 +2353,16 @@ mod tests {
         ];
         let full_text = format!(
             "{running_text}{}",
-            done_lines.iter().map(|l| format!("{l}\n")).collect::<String>()
+            done_lines
+                .iter()
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
         );
         fs::write(log_dir.join("transcript.jsonl"), &full_text).unwrap();
-        assert_eq!(antigravity_transcript_state(&full_text, 0), (5, Some("completed")));
+        assert_eq!(
+            antigravity_transcript_state(&full_text, 0),
+            (5, Some("completed"))
+        );
         assert_eq!(antigravity_transcript_state(&full_text, 5), (5, None));
 
         let settings = json!({"env":{"GEMINI_HOME":dir.path()}});
@@ -2282,7 +2404,11 @@ mod tests {
 
         let chunk1 = format!("{line1}{partial_a}");
         let (consumed1, lines1, state1) = antigravity_transcript_step(chunk1.as_bytes(), 0, 0);
-        assert_eq!(consumed1, line1.len(), "must stop before incomplete trailing line");
+        assert_eq!(
+            consumed1,
+            line1.len(),
+            "must stop before incomplete trailing line"
+        );
         assert_eq!(lines1, 1);
         assert_eq!(state1, Some("running"));
 
@@ -2323,19 +2449,28 @@ mod tests {
         assert_eq!(cursor.last_model.as_deref(), Some("gemini-3-flash"));
 
         // `post_message` finishes -> still running because `swarm_wait` result has not landed yet.
-        let chunk2 = format!("{}\n", json!({"step_index":2,"type":"GENERIC","status":"DONE","content":"ok"}));
+        let chunk2 = format!(
+            "{}\n",
+            json!({"step_index":2,"type":"GENERIC","status":"DONE","content":"ok"})
+        );
         let (_, lines2, state2) =
             antigravity_transcript_step_with_cursor(chunk2.as_bytes(), lines1, 0, &mut cursor);
         assert_eq!(state2, Some("running"));
 
         // `swarm_wait` finishes DONE -> parked/idle ("completed").
-        let chunk3 = format!("{}\n", json!({"step_index":3,"type":"GENERIC","status":"DONE","content":"parked"}));
+        let chunk3 = format!(
+            "{}\n",
+            json!({"step_index":3,"type":"GENERIC","status":"DONE","content":"parked"})
+        );
         let (_, lines3, state3) =
             antigravity_transcript_step_with_cursor(chunk3.as_bytes(), lines2, 0, &mut cursor);
         assert_eq!(state3, Some("completed"));
 
         // Trailing CHECKPOINT must not flip completed back to running.
-        let chunk4 = format!("{}\n", json!({"step_index":4,"type":"CHECKPOINT","status":"DONE"}));
+        let chunk4 = format!(
+            "{}\n",
+            json!({"step_index":4,"type":"CHECKPOINT","status":"DONE"})
+        );
         let (_, lines4, state4) =
             antigravity_transcript_step_with_cursor(chunk4.as_bytes(), lines3, 0, &mut cursor);
         assert_eq!(state4, None);
@@ -2381,7 +2516,9 @@ mod tests {
         assert_eq!(items[2]["detail"]["type"], "edit");
         assert_eq!(items[2]["detail"]["addedLines"], 1);
         assert_eq!(items[2]["detail"]["removedLines"], 1);
-        let diff = items[2]["detail"]["unifiedDiff"].as_str().unwrap_or_default();
+        let diff = items[2]["detail"]["unifiedDiff"]
+            .as_str()
+            .unwrap_or_default();
         assert!(diff.contains("-old") && diff.contains("+new"), "{diff}");
         assert_eq!(items[3]["status"], "running"); // backgrounded GENERIC RUNNING step stays running
         assert_eq!(items[4]["type"], "error");
@@ -2463,19 +2600,43 @@ mod tests {
         assert!(roster.members[1].parked);
 
         assert_eq!(
-            resolve_antigravity_subagent_conversation_id(&settings, root_id, "call_sub_1", Some("Perf Auditor"), false),
+            resolve_antigravity_subagent_conversation_id(
+                &settings,
+                root_id,
+                "call_sub_1",
+                Some("Perf Auditor"),
+                false
+            ),
             Some(sub_cid.to_owned())
         );
         assert_eq!(
-            resolve_antigravity_subagent_conversation_id(&settings, root_id, "call_sw:fix-1", Some("@fix-1"), true),
+            resolve_antigravity_subagent_conversation_id(
+                &settings,
+                root_id,
+                "call_sw:fix-1",
+                Some("@fix-1"),
+                true
+            ),
             Some(w1_cid.to_owned())
         );
         assert_eq!(
-            resolve_antigravity_subagent_conversation_id(&settings, root_id, "call_sw_single", Some("@fix-2"), true),
+            resolve_antigravity_subagent_conversation_id(
+                &settings,
+                root_id,
+                "call_sw_single",
+                Some("@fix-2"),
+                true
+            ),
             Some(w2_cid.to_owned())
         );
         assert_eq!(
-            resolve_antigravity_subagent_conversation_id(&settings, root_id, &format!("swarm:{w1_cid}"), None, true),
+            resolve_antigravity_subagent_conversation_id(
+                &settings,
+                root_id,
+                &format!("swarm:{w1_cid}"),
+                None,
+                true
+            ),
             Some(w1_cid.to_owned())
         );
 
@@ -2485,8 +2646,7 @@ mod tests {
             json!({"step_index":10,"type":"GENERIC","status":"DONE","content":"huge output"}),
             json!({"step_index":11,"type":"GENERIC","status":"DONE","content":"more output"})
         );
-        let (st, _, saw_boundary) =
-            antigravity_tail_state_from_slice(orphan_only.as_bytes(), true);
+        let (st, _, saw_boundary) = antigravity_tail_state_from_slice(orphan_only.as_bytes(), true);
         assert!(!saw_boundary);
         assert_eq!(st, None);
 
@@ -2515,7 +2675,10 @@ mod tests {
             std::os::unix::fs::symlink(&secret, link_logs.join("transcript.jsonl")).unwrap();
             assert!(!antigravity_has_transcript(&settings, link_cid));
             assert!(read_antigravity_transcript_chunk(&settings, link_cid, 0, u64::MAX).is_none());
-            assert_eq!(antigravity_transcript_tail_state(&settings, link_cid), (None, None));
+            assert_eq!(
+                antigravity_transcript_tail_state(&settings, link_cid),
+                (None, None)
+            );
             assert!(antigravity_subagent(&settings, link_cid).is_none());
         }
     }

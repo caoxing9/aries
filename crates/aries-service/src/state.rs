@@ -298,9 +298,7 @@ impl State {
             if self.inbox.get(agent_id).is_some_and(|q| !q.is_empty()) {
                 continue;
             }
-            let is_supervised_worker = agent
-                .pointer("/lineage/visibility")
-                .and_then(Value::as_str)
+            let is_supervised_worker = agent.pointer("/lineage/visibility").and_then(Value::as_str)
                 == Some("supervised")
                 && agent["parentAgentId"]
                     .as_str()
@@ -631,7 +629,11 @@ mod tests {
         assert_eq!(state.agents["root_paused"]["collaborationStopped"], true);
         assert!(state.agents["root_paused"].get("subtreeStopped").is_none());
         assert_eq!(state.agents["promoted_chat"]["collaborationStopped"], true);
-        assert!(state.agents["promoted_chat"].get("subtreeStopped").is_none());
+        assert!(
+            state.agents["promoted_chat"]
+                .get("subtreeStopped")
+                .is_none()
+        );
         assert_eq!(state.agents["handoff_chat"]["collaborationStopped"], true);
         assert!(state.agents["handoff_chat"].get("subtreeStopped").is_none());
         assert_eq!(state.agents["w_with_inbox"]["collaborationStopped"], true);

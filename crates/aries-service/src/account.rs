@@ -138,9 +138,10 @@ fn keep_codex_usage(name: &str, fingerprint: u64, entry: &Value) {
     let mut guard = CODEX_USAGE_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard
-        .get_or_insert_with(HashMap::new)
-        .insert(name.to_owned(), (Instant::now(), fingerprint, entry.clone()));
+    guard.get_or_insert_with(HashMap::new).insert(
+        name.to_owned(),
+        (Instant::now(), fingerprint, entry.clone()),
+    );
 }
 
 fn forget_codex_usage(name: &str) {
@@ -389,16 +390,12 @@ fn codex_providers(config: &Value) -> Vec<(String, Value)> {
 /// coalesced across concurrent requests.
 async fn codex_usage(name: &str, settings: &Value, force: bool) -> Option<Value> {
     let fp = settings_fingerprint(settings);
-    if !force
-        && let Some(hit) = fresh_codex_usage(name, fp)
-    {
+    if !force && let Some(hit) = fresh_codex_usage(name, fp) {
         return Some(hit);
     }
     CODEX_USAGE_IN_FLIGHT
         .run((name.to_owned(), fp), || async {
-            if !force
-                && let Some(hit) = fresh_codex_usage(name, fp)
-            {
+            if !force && let Some(hit) = fresh_codex_usage(name, fp) {
                 return Some(hit);
             }
             let Some(entry) = codex_usage_uncached(name, settings).await else {
@@ -418,28 +415,32 @@ async fn codex_usage_uncached(name: &str, settings: &Value) -> Option<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(if name == "codex" { "Codex" } else { name });
-    Some(match codex(settings, "account/rateLimits/read", &Value::Null).await {
-        Ok(limits) => {
-            let limits = &limits["rateLimits"];
-            let mut windows = Vec::new();
-            for (id, kind, label) in [
-                ("primary", "session", "Session"),
-                ("secondary", "weekly", "Weekly"),
-            ] {
-                if limits[id].is_object() {
-                    windows.push(json!({
-                        "id": id,
-                        "kind": kind,
-                        "label": label,
-                        "usedPct": limits[id]["usedPercent"],
-                        "resetsAt": iso(&limits[id]["resetsAt"]),
-                    }));
+    Some(
+        match codex(settings, "account/rateLimits/read", &Value::Null).await {
+            Ok(limits) => {
+                let limits = &limits["rateLimits"];
+                let mut windows = Vec::new();
+                for (id, kind, label) in [
+                    ("primary", "session", "Session"),
+                    ("secondary", "weekly", "Weekly"),
+                ] {
+                    if limits[id].is_object() {
+                        windows.push(json!({
+                            "id": id,
+                            "kind": kind,
+                            "label": label,
+                            "usedPct": limits[id]["usedPercent"],
+                            "resetsAt": iso(&limits[id]["resetsAt"]),
+                        }));
+                    }
                 }
+                json!({"providerId":name,"family":"codex","displayName":label,"planLabel":limits["planType"],"windows":windows})
             }
-            json!({"providerId":name,"family":"codex","displayName":label,"planLabel":limits["planType"],"windows":windows})
-        }
-        Err(error) => json!({"providerId":name,"family":"codex","displayName":label,"windows":[],"error":error}),
-    })
+            Err(error) => {
+                json!({"providerId":name,"family":"codex","displayName":label,"windows":[],"error":error})
+            }
+        },
+    )
 }
 
 /// `home`: the service's, for the providers its settings name.
@@ -460,7 +461,11 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                 let tasks = claudes
                     .iter()
                     .map(|name| crate::claude_usage::read(name, &config["providers"][name]));
-                join_all(tasks).await.into_iter().flatten().collect::<Vec<_>>()
+                join_all(tasks)
+                    .await
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
             };
             let force = request["force"] == true || request["refresh"] == true;
             let codex_list = codex_providers(&config);
@@ -470,7 +475,11 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                 let tasks = codex_list
                     .iter()
                     .map(|(name, settings)| codex_usage(name, settings, force));
-                join_all(tasks).await.into_iter().flatten().collect::<Vec<_>>()
+                join_all(tasks)
+                    .await
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
             };
             // Antigravity's and Grok's, where they are there; and what the
             // integrations there read (`usage` in a manifest).
@@ -484,7 +493,10 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
             providers.extend(agents);
             // An agent the service reads itself is not read twice.
             for entry in more {
-                if !providers.iter().any(|known| known["providerId"] == entry["providerId"]) {
+                if !providers
+                    .iter()
+                    .any(|known| known["providerId"] == entry["providerId"])
+                {
                     providers.push(entry);
                 }
             }
@@ -608,7 +620,10 @@ mod tests {
         });
         let mut names: Vec<String> = codex_providers(&cfg).into_iter().map(|(n, _)| n).collect();
         names.sort();
-        assert_eq!(names, ["codex", "codex-work", "codex-wrapper", "codex-wrapper-bin"]);
+        assert_eq!(
+            names,
+            ["codex", "codex-work", "codex-wrapper", "codex-wrapper-bin"]
+        );
 
         let disabled = json!({
             "providers": {
@@ -616,7 +631,10 @@ mod tests {
                 "codex-work": {"extends": "codex", "env": {"CODEX_HOME": "/tmp/codex-work"}}
             }
         });
-        let names: Vec<String> = codex_providers(&disabled).into_iter().map(|(n, _)| n).collect();
+        let names: Vec<String> = codex_providers(&disabled)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
         assert_eq!(names, ["codex-work"]);
     }
 
@@ -680,14 +698,21 @@ mod tests {
                 }
             }
         });
-        std::fs::write(home.join("config.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+        std::fs::write(
+            home.join("config.json"),
+            serde_json::to_string(&cfg).unwrap(),
+        )
+        .unwrap();
 
         let listed = handle(&json!({"type": "provider.credits.list.request"}), home)
             .await
             .unwrap();
         let items = listed["providers"].as_array().unwrap();
         assert_eq!(items.len(), 2);
-        let team = items.iter().find(|p| p["provider"] == "codex-team").unwrap();
+        let team = items
+            .iter()
+            .find(|p| p["provider"] == "codex-team")
+            .unwrap();
         assert_eq!(team["options"][0]["creditId"], "cr-team:/home/team");
 
         let used = handle(
@@ -700,9 +725,17 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(used["outcome"], "reset");
-        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "team:/home/team");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim(),
+            "team:/home/team"
+        );
 
-        for blocked in ["codex-disabled", "codex-plain-alias", "codex-flag-alias", "codex-str-alias"] {
+        for blocked in [
+            "codex-disabled",
+            "codex-plain-alias",
+            "codex-flag-alias",
+            "codex-str-alias",
+        ] {
             let err = handle(
                 &json!({
                     "type": "provider.credits.use.request",
@@ -715,7 +748,10 @@ mod tests {
             assert!(err.contains("unavailable"), "{blocked}: {err}");
         }
         // None of the rejected requests ever touched the default profile.
-        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "team:/home/team");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim(),
+            "team:/home/team"
+        );
     }
 
     /// The whole answer on this host, with its own sign-ins: run by hand
@@ -724,17 +760,34 @@ mod tests {
     #[ignore = "reads this host's Claude Code and Codex sign-ins and asks their services"]
     async fn live_usage_lists_each_provider_signed_in_here() {
         let home = tempfile::tempdir().unwrap();
-        let reply = handle(&json!({"type":"provider.usage.list.request"}), home.path()).await.unwrap();
+        let reply = handle(&json!({"type":"provider.usage.list.request"}), home.path())
+            .await
+            .unwrap();
         for provider in reply["providers"].as_array().unwrap() {
             let windows: Vec<String> = provider["windows"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|window| format!("{} {}%", window["label"].as_str().unwrap_or_default(), window["usedPct"]))
+                .map(|window| {
+                    format!(
+                        "{} {}%",
+                        window["label"].as_str().unwrap_or_default(),
+                        window["usedPct"]
+                    )
+                })
                 .collect();
-            println!("{} ({}): {:?} error={}", provider["providerId"], provider["planLabel"], windows, provider["error"]);
+            println!(
+                "{} ({}): {:?} error={}",
+                provider["providerId"], provider["planLabel"], windows, provider["error"]
+            );
         }
-        assert!(reply["providers"].as_array().unwrap().iter().any(|provider| provider["providerId"] == "claude"));
+        assert!(
+            reply["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|provider| provider["providerId"] == "claude")
+        );
     }
 
     #[tokio::test]
@@ -788,9 +841,7 @@ mod tests {
         started.notified().await;
         let waiter = {
             let gate = Arc::clone(&gate);
-            tokio::spawn(async move {
-                gate.run("k2".to_owned(), || async { 42usize }).await
-            })
+            tokio::spawn(async move { gate.run("k2".to_owned(), || async { 42usize }).await })
         };
         tokio::time::sleep(Duration::from_millis(15)).await;
         leader.abort();
@@ -840,21 +891,30 @@ mod tests {
         assert_eq!(a.as_ref().unwrap()["planLabel"], "Pro");
         assert_eq!(b, a);
         assert_eq!(c, a);
-        let calls = std::fs::read_to_string(&count_file).unwrap().lines().count();
+        let calls = std::fs::read_to_string(&count_file)
+            .unwrap()
+            .lines()
+            .count();
         assert_eq!(calls, 1, "concurrent calls must coalesce into 1 subprocess");
 
         // Subsequent call within 60s hits cache without spawning.
         let d = codex_usage(&name, &settings, false).await;
         assert_eq!(d, a);
         assert_eq!(
-            std::fs::read_to_string(&count_file).unwrap().lines().count(),
+            std::fs::read_to_string(&count_file)
+                .unwrap()
+                .lines()
+                .count(),
             1
         );
 
         // `force = true` bypasses cache and spawns a fresh probe.
         let _ = codex_usage(&name, &settings, true).await.unwrap();
         assert_eq!(
-            std::fs::read_to_string(&count_file).unwrap().lines().count(),
+            std::fs::read_to_string(&count_file)
+                .unwrap()
+                .lines()
+                .count(),
             2
         );
         forget_codex_usage(&name);

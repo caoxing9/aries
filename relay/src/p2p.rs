@@ -49,7 +49,13 @@ impl Settings {
         let cert = var("P2P_TLS_CERT").filter(|v| !v.is_empty())?;
         let key = var("P2P_TLS_KEY").filter(|v| !v.is_empty())?;
         let url = var("P2P_RELAY_URL").filter(|v| v.starts_with("https://"))?;
-        let addr = |name: &str, default: &str| var(name).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned()).parse().ok();
+        let addr = |name: &str, default: &str| {
+            var(name)
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.to_owned())
+                .parse()
+                .ok()
+        };
         Some(Self {
             url: url.trim_end_matches('/').to_owned(),
             cert: cert.into(),
@@ -71,13 +77,21 @@ struct Reloading {
 }
 
 impl Reloading {
-    fn load(cert: &Path, key: &Path, provider: &CryptoProvider) -> Result<Arc<CertifiedKey>, String> {
+    fn load(
+        cert: &Path,
+        key: &Path,
+        provider: &CryptoProvider,
+    ) -> Result<Arc<CertifiedKey>, String> {
         let certs = CertificateDer::pem_file_iter(cert)
             .map_err(|e| format!("{}: {e}", cert.display()))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("{}: {e}", cert.display()))?;
-        let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("{}: {e}", key.display()))?;
-        let signing = provider.key_provider.load_private_key(key).map_err(|e| e.to_string())?;
+        let key =
+            PrivateKeyDer::from_pem_file(key).map_err(|e| format!("{}: {e}", key.display()))?;
+        let signing = provider
+            .key_provider
+            .load_private_key(key)
+            .map_err(|e| e.to_string())?;
         Ok(Arc::new(CertifiedKey::new(certs, signing)))
     }
 
@@ -123,7 +137,10 @@ pub async fn start(settings: &Settings) -> Result<Server, String> {
         .with_no_client_auth()
         .with_cert_resolver(resolver);
     let mut relay = RelayConfig::new(settings.http);
-    relay.tls = Some(TlsConfig::new(settings.https, CertConfig::Manual { server_config }));
+    relay.tls = Some(TlsConfig::new(
+        settings.https,
+        CertConfig::Manual { server_config },
+    ));
     let mut config = ServerConfig::default();
     config.relay = Some(relay);
     config.quic = Some(QuicConfig::new(settings.quic));
@@ -141,15 +158,38 @@ mod tests {
 
     #[test]
     fn it_is_on_only_with_a_certificate_and_an_address() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
         assert_eq!(Settings::from_env(env(&[])), None);
-        assert_eq!(Settings::from_env(env(&[("P2P_TLS_CERT", "/c.pem"), ("P2P_TLS_KEY", "/k.pem")])), None, "no address to announce");
         assert_eq!(
-            Settings::from_env(env(&[("P2P_TLS_CERT", "/c.pem"), ("P2P_TLS_KEY", "/k.pem"), ("P2P_RELAY_URL", "http://1.2.3.4:3443")])),
+            Settings::from_env(env(&[
+                ("P2P_TLS_CERT", "/c.pem"),
+                ("P2P_TLS_KEY", "/k.pem")
+            ])),
+            None,
+            "no address to announce"
+        );
+        assert_eq!(
+            Settings::from_env(env(&[
+                ("P2P_TLS_CERT", "/c.pem"),
+                ("P2P_TLS_KEY", "/k.pem"),
+                ("P2P_RELAY_URL", "http://1.2.3.4:3443")
+            ])),
             None,
             "not TLS"
         );
-        let on = Settings::from_env(env(&[("P2P_TLS_CERT", "/c.pem"), ("P2P_TLS_KEY", "/k.pem"), ("P2P_RELAY_URL", "https://1.2.3.4:3443/")])).unwrap();
+        let on = Settings::from_env(env(&[
+            ("P2P_TLS_CERT", "/c.pem"),
+            ("P2P_TLS_KEY", "/k.pem"),
+            ("P2P_RELAY_URL", "https://1.2.3.4:3443/"),
+        ]))
+        .unwrap();
         assert_eq!(on.url, "https://1.2.3.4:3443");
         assert_eq!(on.https, "0.0.0.0:3443".parse().unwrap());
         assert_eq!(on.quic, "0.0.0.0:7842".parse().unwrap());
@@ -159,7 +199,8 @@ mod tests {
 
     /// A certificate for `127.0.0.1`, written to `dir`: its DER.
     fn self_signed(dir: &Path) -> Vec<u8> {
-        let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
         std::fs::write(dir.join("cert.pem"), cert.pem()).unwrap();
         std::fs::write(dir.join("key.pem"), signing_key.serialize_pem()).unwrap();
         cert.der().to_vec()
@@ -185,7 +226,8 @@ mod tests {
                 _: &[u8],
                 _: &CertificateDer<'_>,
                 _: &rustls::DigitallySignedStruct,
-            ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error>
+            {
                 Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
             }
             fn verify_tls13_signature(
@@ -193,22 +235,30 @@ mod tests {
                 _: &[u8],
                 _: &CertificateDer<'_>,
                 _: &rustls::DigitallySignedStruct,
-            ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error>
+            {
                 Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
             }
             fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-                rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+                rustls::crypto::ring::default_provider()
+                    .signature_verification_algorithms
+                    .supported_schemes()
             }
         }
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Any))
-            .with_no_client_auth();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Any))
+        .with_no_client_auth();
         let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
         let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
-        let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.unwrap();
+        let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+            .connect(name, tcp)
+            .await
+            .unwrap();
         tls.get_ref().1.peer_certificates().unwrap()[0].to_vec()
     }
 
@@ -237,7 +287,9 @@ mod tests {
         let second = self_signed(&dir);
         assert_ne!(first, second);
         let reloading = Reloading {
-            current: RwLock::new(Reloading::load(&settings.cert, &settings.key, &provider).unwrap()),
+            current: RwLock::new(
+                Reloading::load(&settings.cert, &settings.key, &provider).unwrap(),
+            ),
             provider,
             cert: settings.cert.clone(),
             key: settings.key.clone(),

@@ -226,7 +226,10 @@ impl<'a> ToolRequest<'a> {
 
         let mut file_paths = Vec::new();
         for loc in known["locations"].as_array().into_iter().flatten() {
-            if let Some(p) = loc["path"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            if let Some(p) = loc["path"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 && !file_paths.contains(&p)
             {
                 file_paths.push(p);
@@ -292,10 +295,9 @@ fn shell_quote_if_needed(arg: &str) -> String {
     if arg.is_empty() {
         return "''".to_owned();
     }
-    if arg
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | ':' | '=' | '@' | '+'))
-    {
+    if arg.chars().all(|c| {
+        c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | ':' | '=' | '@' | '+')
+    }) {
         arg.to_owned()
     } else {
         format!("'{}'", arg.replace('\'', "'\\''"))
@@ -350,8 +352,9 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
                 return Decision::Allow;
             }
             return Decision::Deny {
-                message: "Read-only sessions may only list follow-ups, not propose or resolve them."
-                    .into(),
+                message:
+                    "Read-only sessions may only list follow-ups, not propose or resolve them."
+                        .into(),
             };
         }
         return Decision::Allow;
@@ -427,7 +430,11 @@ fn evaluate_readonly(req: &ToolRequest<'_>) -> Decision {
     Decision::Deny {
         message: format!(
             "Read-only session: tool '{}' is not permitted. Answer directly using file read/search tools and the provided context.",
-            if req.name.is_empty() { "unknown" } else { req.name }
+            if req.name.is_empty() {
+                "unknown"
+            } else {
+                req.name
+            }
         ),
     }
 }
@@ -873,14 +880,21 @@ fn binary_name(argv: &[String]) -> Option<&str> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
-    Word { text: String, unsafe_exp: bool, var_exp: bool },
+    Word {
+        text: String,
+        unsafe_exp: bool,
+        var_exp: bool,
+    },
     Pipe,
     And,
     Or,
     Semi,
     Newline,
     Redir(String),
-    Heredoc { delim: String, quoted: bool },
+    Heredoc {
+        delim: String,
+        quoted: bool,
+    },
     Subshell,
 }
 
@@ -946,7 +960,9 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
         }
         if c == '\n' {
             i += 1;
-            if !pending_heredocs.is_empty() && !consume_heredocs(&mut pending_heredocs, &chars, &mut i) {
+            if !pending_heredocs.is_empty()
+                && !consume_heredocs(&mut pending_heredocs, &chars, &mut i)
+            {
                 return None;
             }
             if i < chars.len() {
@@ -1280,7 +1296,12 @@ fn parse_shell_statements_once(raw: &str) -> Option<Vec<ShellStatement>> {
             }
             Tok::Redir(op) => {
                 // `2>&1` / `>&2` have their target as the next word (or inline).
-                let Some(Tok::Word { text, unsafe_exp, var_exp }) = tokens.get(i + 1) else {
+                let Some(Tok::Word {
+                    text,
+                    unsafe_exp,
+                    var_exp,
+                }) = tokens.get(i + 1)
+                else {
                     return None;
                 };
                 if *unsafe_exp {
@@ -1292,7 +1313,11 @@ fn parse_shell_statements_once(raw: &str) -> Option<Vec<ShellStatement>> {
                 cur_seg.redirects.push((op.clone(), text.clone()));
                 i += 1;
             }
-            Tok::Word { text, unsafe_exp, var_exp } => {
+            Tok::Word {
+                text,
+                unsafe_exp,
+                var_exp,
+            } => {
                 if *unsafe_exp {
                     cur_seg.has_unsafe_expansion = true;
                 }
@@ -1430,7 +1455,14 @@ fn is_aries_orch_argv(argv: &[String]) -> bool {
         ["delegate", ..]
             | [
                 "worker",
-                "status" | "list" | "read" | "send" | "cancel" | "diff" | "artifacts" | "apply"
+                "status"
+                    | "list"
+                    | "read"
+                    | "send"
+                    | "cancel"
+                    | "diff"
+                    | "artifacts"
+                    | "apply"
                     | "cleanup",
                 ..
             ]
@@ -1515,7 +1547,11 @@ fn is_safe_readonly_segment(argv: &[String]) -> bool {
         "aries" | "aries-service" => matches!(
             rest,
             ["--version"]
-                | ["worker", "status" | "list" | "read" | "diff" | "artifacts", ..]
+                | [
+                    "worker",
+                    "status" | "list" | "read" | "diff" | "artifacts",
+                    ..
+                ]
                 | ["board", "list" | "read", ..]
                 | ["delegate", "--help" | "-h"]
         ),
@@ -1575,7 +1611,9 @@ fn is_safe_readonly_sed(rest: &[&str]) -> bool {
         };
         expressions.push(expr);
     }
-    expressions.iter().all(|expr| is_safe_readonly_sed_expr(expr))
+    expressions
+        .iter()
+        .all(|expr| is_safe_readonly_sed_expr(expr))
 }
 
 /// Validates a `sed -n` expression permits only read-only printing/quitting/deleting
@@ -1671,7 +1709,10 @@ fn is_safe_readonly_sed_expr(expr: &str) -> bool {
 }
 
 fn is_safe_git_config_override(kv: &str, allow_identity: bool) -> bool {
-    let key = kv.split_once('=').map_or(kv, |(k, _)| k).to_ascii_lowercase();
+    let key = kv
+        .split_once('=')
+        .map_or(kv, |(k, _)| k)
+        .to_ascii_lowercase();
     key.starts_with("color.")
         || key.starts_with("advice.")
         || key == "core.quotepath"
@@ -1989,11 +2030,13 @@ pub fn is_safe_isolated_shell(
     {
         ro_roots.push(home);
     }
-    let mut reachable_cwds: Vec<PathBuf> = vec![cmd_cwd
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| run_p.to_path_buf())];
+    let mut reachable_cwds: Vec<PathBuf> = vec![
+        cmd_cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| run_p.to_path_buf()),
+    ];
     if let Some(cwd) = cmd_cwd.map(str::trim).filter(|s| !s.is_empty())
         && !path_within_any(cwd, &[run_p], true)
     {
@@ -2313,7 +2356,19 @@ fn is_safe_isolated_segment(
         "go" => {
             matches!(
                 rest.first().copied(),
-                Some("test" | "build" | "vet" | "fmt" | "run" | "list" | "doc" | "mod" | "env" | "version" | "generate")
+                Some(
+                    "test"
+                        | "build"
+                        | "vet"
+                        | "fmt"
+                        | "run"
+                        | "list"
+                        | "doc"
+                        | "mod"
+                        | "env"
+                        | "version"
+                        | "generate"
+                )
             ) && paths_stay_in_worktree(rest, wt, ro_roots)
         }
         // Explicitly reject anything else (sudo, curl, wget, ssh, gh, docker, unknown binaries).
@@ -2466,7 +2521,9 @@ mod tests {
         ));
 
         // Reject all shell injections and non-orchestration commands
-        assert!(!is_safe_aries_orch_cli("aries delegate --to codex hi && rm -rf /"));
+        assert!(!is_safe_aries_orch_cli(
+            "aries delegate --to codex hi && rm -rf /"
+        ));
         assert!(!is_safe_aries_orch_cli(
             "aries delegate --to codex <<'EOF'\nhi\nEOF\nrm -rf /\nEOF"
         ));
@@ -2507,7 +2564,11 @@ mod tests {
                 "family={family}"
             );
             // Strictly read-only inspection shell auto-allows (including `sed -n <range>p`)
-            for safe_ro in ["git log -n 5", "sed -n '1,50p' src/a.rs", "rg -n foo src/ | head -n 10"] {
+            for safe_ro in [
+                "git log -n 5",
+                "sed -n '1,50p' src/a.rs",
+                "rg -n foo src/ | head -n 10",
+            ] {
                 assert_eq!(
                     evaluate_asked(
                         &start,
@@ -2889,7 +2950,10 @@ mod tests {
         for (command, decision) in [
             ("aries worker send c1 hi", Decision::Allow),
             ("aries delegate --to codex hi", Decision::Ask),
-            ("aries worker send c1 hi && aries worker apply w1", Decision::Ask),
+            (
+                "aries worker send c1 hi && aries worker apply w1",
+                Decision::Ask,
+            ),
         ] {
             assert_eq!(
                 evaluate_asked(
@@ -2932,7 +2996,10 @@ mod tests {
         start.orchestration.can_orchestrate = true;
 
         // Reads in workspace_dir and board_shared_dir auto-allow.
-        for path in ["/tmp/aries-notes/spec.md", "/tmp/aries-boards/root/shared/a.md"] {
+        for path in [
+            "/tmp/aries-notes/spec.md",
+            "/tmp/aries-boards/root/shared/a.md",
+        ] {
             assert_eq!(
                 evaluate_asked(
                     &start,
@@ -2952,7 +3019,10 @@ mod tests {
             Decision::Allow
         );
         // Writes inside workspace_dir or board_shared_dir MUST NOT auto-allow (must ask).
-        for ro_target in ["/tmp/aries-notes/spec.md", "/tmp/aries-boards/root/shared/a.md"] {
+        for ro_target in [
+            "/tmp/aries-notes/spec.md",
+            "/tmp/aries-boards/root/shared/a.md",
+        ] {
             assert_eq!(
                 evaluate_asked(
                     &start,
@@ -3031,6 +3101,8 @@ mod tests {
             "aries board publish --title 'Findings' --kind verdict 'All checks passed'"
         ));
         assert!(is_safe_aries_orch_cli("aries worker diff w1 --json"));
-        assert!(is_safe_aries_orch_cli("aries worker artifacts w1 --path report.md"));
+        assert!(is_safe_aries_orch_cli(
+            "aries worker artifacts w1 --path report.md"
+        ));
     }
 }

@@ -47,7 +47,10 @@ fn when(lifts: i64, now: i64, tries: u64) -> Option<i64> {
     if tries >= TRIES || lifts - now > HORIZON {
         return None;
     }
-    let least = std::env::var("ARIES_LIMIT_WAIT_SECS").ok().and_then(|secs| secs.parse().ok()).unwrap_or(LEAST);
+    let least = std::env::var("ARIES_LIMIT_WAIT_SECS")
+        .ok()
+        .and_then(|secs| secs.parse().ok())
+        .unwrap_or(LEAST);
     // One said to have lifted already, and yet not: a little later each time.
     Some((lifts + MARGIN).max(now + (least << tries)))
 }
@@ -55,9 +58,17 @@ fn when(lifts: i64, now: i64, tries: u64) -> Option<i64> {
 /// The agent's turn ended so, after some work (`progressed`) or none: what
 /// its record says of going on.
 pub fn ended(record: &mut Value, outcome: &Outcome, progressed: bool, on: bool, now: i64) {
-    let tries = if progressed { 0 } else { record["limitTries"].as_u64().unwrap_or(0) };
+    let tries = if progressed {
+        0
+    } else {
+        record["limitTries"].as_u64().unwrap_or(0)
+    };
     forget(record);
-    let Outcome::Failed { kind: FailureKind::UsageLimit { lifts }, .. } = outcome else {
+    let Outcome::Failed {
+        kind: FailureKind::UsageLimit { lifts },
+        ..
+    } = outcome
+    else {
         return;
     };
     if !on || !waits(record) {
@@ -72,7 +83,9 @@ pub fn ended(record: &mut Value, outcome: &Outcome, progressed: bool, on: bool, 
 /// Whether a conversation may wait for a limit at all.
 fn waits(record: &Value) -> bool {
     !crate::orchestration::is_notifying_worker(record)
-        && record.pointer("/labels/aries.schedule-id").is_none_or(Value::is_null)
+        && record
+            .pointer("/labels/aries.schedule-id")
+            .is_none_or(Value::is_null)
 }
 
 /// Not going on by itself any more. Whether it was to.
@@ -95,16 +108,27 @@ pub fn began(record: &mut Value, source: Option<&str>) {
 }
 
 /// The conversations whose time has come, and those it has passed by.
-fn due<'a>(agents: impl Iterator<Item = (&'a String, &'a Value)>, now: i64) -> (Vec<String>, Vec<String>) {
+fn due<'a>(
+    agents: impl Iterator<Item = (&'a String, &'a Value)>,
+    now: i64,
+) -> (Vec<String>, Vec<String>) {
     let (mut go, mut missed) = (Vec::new(), Vec::new());
     for (id, record) in agents {
-        let Some(at) = record["continueAt"].as_str() else { continue };
+        let Some(at) = record["continueAt"].as_str() else {
+            continue;
+        };
         let at = DateTime::parse_from_rfc3339(at).map_or(0, |at| at.timestamp());
         if at > now {
             continue;
         }
-        let free = record["archivedAt"].is_null() && !matches!(record["status"].as_str(), Some("running" | "initializing"));
-        if free && now - at <= STALE { &mut go } else { &mut missed }.push(id.clone());
+        let free = record["archivedAt"].is_null()
+            && !matches!(record["status"].as_str(), Some("running" | "initializing"));
+        if free && now - at <= STALE {
+            &mut go
+        } else {
+            &mut missed
+        }
+        .push(id.clone());
     }
     (go, missed)
 }
@@ -119,7 +143,16 @@ pub fn tick(shared: &Shared) {
         host.update_agent(id);
     }
     for id in &go {
-        let sent = crate::host::send_turn(shared, &mut host, id, SAID, Some(PROMPT.to_owned()), Some(SOURCE), &Value::Null, &Value::Null);
+        let sent = crate::host::send_turn(
+            shared,
+            &mut host,
+            id,
+            SAID,
+            Some(PROMPT.to_owned()),
+            Some(SOURCE),
+            &Value::Null,
+            &Value::Null,
+        );
         if let Err(error) = sent {
             eprintln!("Going on after a usage limit: {error}");
             // Once: its owner has the button.
@@ -141,11 +174,16 @@ mod tests {
     const NOW: i64 = 1_797_234_000;
 
     fn limited(lifts: i64) -> Outcome {
-        Outcome::failed_with(FailureKind::UsageLimit { lifts }, "You've hit your 5-hour limit · resets 3:10pm")
+        Outcome::failed_with(
+            FailureKind::UsageLimit { lifts },
+            "You've hit your 5-hour limit · resets 3:10pm",
+        )
     }
 
     fn at(record: &Value) -> Option<i64> {
-        record["continueAt"].as_str().map(|at| DateTime::parse_from_rfc3339(at).unwrap().timestamp())
+        record["continueAt"]
+            .as_str()
+            .map(|at| DateTime::parse_from_rfc3339(at).unwrap().timestamp())
     }
 
     #[test]
@@ -154,7 +192,13 @@ mod tests {
         ended(&mut record, &limited(NOW + 3600), true, true, NOW);
         assert_eq!(at(&record), Some(NOW + 3600 + MARGIN));
         // A week's is not, nor any when that is turned off, nor a failure of another kind.
-        for (outcome, on) in [(limited(NOW + 3 * 86_400), true), (limited(NOW + 3600), false), (Outcome::failed("boom"), true), (Outcome::Completed, true), (Outcome::Canceled, true)] {
+        for (outcome, on) in [
+            (limited(NOW + 3 * 86_400), true),
+            (limited(NOW + 3600), false),
+            (Outcome::failed("boom"), true),
+            (Outcome::Completed, true),
+            (Outcome::Canceled, true),
+        ] {
             ended(&mut record, &outcome, true, on, NOW);
             assert_eq!(record, json!({ "status": "error" }), "{outcome:?}");
         }
@@ -186,8 +230,14 @@ mod tests {
     fn what_others_wait_on_does_not_go_on_by_itself() {
         let lineage = |notify: bool| json!({ "parentAgentId": "p", "visibility": "supervised", "role": "worker", "notifyParent": notify });
         for (mut record, goes_on) in [
-            (json!({ "parentAgentId": "p", "lineage": lineage(true) }), false),
-            (json!({ "parentAgentId": "p", "lineage": lineage(false) }), true),
+            (
+                json!({ "parentAgentId": "p", "lineage": lineage(true) }),
+                false,
+            ),
+            (
+                json!({ "parentAgentId": "p", "lineage": lineage(false) }),
+                true,
+            ),
             (json!({ "labels": { "aries.schedule-id": "s" } }), false),
             (json!({ "labels": {} }), true),
         ] {
@@ -198,14 +248,38 @@ mod tests {
 
     #[test]
     fn its_time_come_a_conversation_goes_on_unless_long_missed_or_put_away() {
-        let time = |secs: i64| json!(DateTime::from_timestamp(NOW + secs, 0).unwrap().to_rfc3339());
+        let time = |secs: i64| {
+            json!(
+                DateTime::from_timestamp(NOW + secs, 0)
+                    .unwrap()
+                    .to_rfc3339()
+            )
+        };
         let agents = std::collections::BTreeMap::from([
-            ("later".to_owned(), json!({ "status": "error", "continueAt": time(5) })),
-            ("now".to_owned(), json!({ "status": "error", "continueAt": time(0) })),
-            ("slept".to_owned(), json!({ "status": "error", "continueAt": time(-6 * 3600) })),
-            ("off".to_owned(), json!({ "status": "error", "continueAt": time(-13 * 3600) })),
-            ("archived".to_owned(), json!({ "status": "idle", "archivedAt": "x", "continueAt": time(0) })),
-            ("running".to_owned(), json!({ "status": "running", "continueAt": time(0) })),
+            (
+                "later".to_owned(),
+                json!({ "status": "error", "continueAt": time(5) }),
+            ),
+            (
+                "now".to_owned(),
+                json!({ "status": "error", "continueAt": time(0) }),
+            ),
+            (
+                "slept".to_owned(),
+                json!({ "status": "error", "continueAt": time(-6 * 3600) }),
+            ),
+            (
+                "off".to_owned(),
+                json!({ "status": "error", "continueAt": time(-13 * 3600) }),
+            ),
+            (
+                "archived".to_owned(),
+                json!({ "status": "idle", "archivedAt": "x", "continueAt": time(0) }),
+            ),
+            (
+                "running".to_owned(),
+                json!({ "status": "running", "continueAt": time(0) }),
+            ),
             ("none".to_owned(), json!({ "status": "error" })),
         ]);
         let (go, missed) = due(agents.iter(), NOW);

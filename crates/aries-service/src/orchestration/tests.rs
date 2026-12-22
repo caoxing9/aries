@@ -1173,7 +1173,10 @@ fn mcp_schema_stays_compact_and_includes_apply_and_cleanup() {
         .collect();
     assert!(actions.contains(&"apply"));
     assert!(actions.contains(&"cleanup"));
-    assert_eq!(schema["inputSchema"]["properties"]["force"]["type"], "boolean");
+    assert_eq!(
+        schema["inputSchema"]["properties"]["force"]["type"],
+        "boolean"
+    );
     assert!(
         schema["inputSchema"]["properties"]
             .get("timeoutSecs")
@@ -1212,7 +1215,9 @@ fn last_turn_interruption_detects_policy_denial_and_ignores_recovered_turns() {
         "status": "failed",
         "error": "permission check failed for unsandboxed \"sed -n ...\""
     }));
-    let err = tl.last_turn_interruption().expect("should detect interruption");
+    let err = tl
+        .last_turn_interruption()
+        .expect("should detect interruption");
     assert!(err.contains("permission check failed"));
 
     // Once a subsequent assistant message follows, the turn recovered cleanly.
@@ -1255,10 +1260,28 @@ async fn worktree_changes_already_in_target_detects_manual_apply() {
     git_ok(&repo, &["add", "."]);
     git_ok(
         &repo,
-        &["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-m", "init"],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-m",
+            "init",
+        ],
     );
     let base_sha = git_ok(&repo, &["rev-parse", "HEAD"]);
-    git_ok(&repo, &["worktree", "add", "-b", "w-test", wt.to_str().unwrap(), "HEAD"]);
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "w-test",
+            wt.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
     fs::write(wt.join("a.txt"), "line1\nline2-edited\n").unwrap();
     fs::write(wt.join("new.txt"), "hello\n").unwrap();
 
@@ -1279,7 +1302,15 @@ async fn worktree_changes_already_in_target_detects_manual_apply() {
     git_ok(&repo, &["add", "."]);
     git_ok(
         &repo,
-        &["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-m", "squash"],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-m",
+            "squash",
+        ],
     );
 
     assert!(
@@ -1319,10 +1350,28 @@ async fn worktree_changes_already_in_target_protects_uncommitted_edits_and_subdi
     git_ok(&repo, &["add", "."]);
     git_ok(
         &repo,
-        &["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-m", "init"],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-m",
+            "init",
+        ],
     );
     let base_sha = git_ok(&repo, &["rev-parse", "HEAD"]);
-    git_ok(&repo, &["worktree", "add", "-b", "w-uncommitted", wt.to_str().unwrap(), "HEAD"]);
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "w-uncommitted",
+            wt.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
 
     // 1. Worker and parent have the EXACT same HEAD^{tree}, yet worker edited a tracked file
     //    without committing and with zero untracked files: MUST NOT be marked merged!
@@ -1501,7 +1550,10 @@ fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
         },
         |_| None,
     );
-    assert!(routed.is_err(), "allowAutoRoute=false must not be auto-routed");
+    assert!(
+        routed.is_err(),
+        "allowAutoRoute=false must not be auto-routed"
+    );
     let manual = resolve_target(&cfg, "backup-codex").expect("manual explicit target still works");
     assert_eq!(manual.0, "backup-codex");
 

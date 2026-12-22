@@ -84,14 +84,15 @@ impl Outside {
 
     /// What the record says after what is here, and where it was read to.
     fn read(&self, path: &std::path::Path) -> io::Result<(Vec<Value>, usize)> {
-        let (mut said, end) =
-            crate::history::since(self.family, path, self.read_to.unwrap_or(0))?;
+        let (mut said, end) = crate::history::since(self.family, path, self.read_to.unwrap_or(0))?;
         if self.read_to.is_none() {
             // What ran here is in the record too, told a little otherwise:
             // what did not begins with a message later than all of that.
             let begins = said.iter().position(|item| {
                 item["type"] == "user_message"
-                    && item["messageId"].as_str().is_none_or(|id| !self.known.contains(id))
+                    && item["messageId"]
+                        .as_str()
+                        .is_none_or(|id| !self.known.contains(id))
                     && item["at"]
                         .as_str()
                         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
@@ -202,7 +203,8 @@ pub struct Host {
     /// Serializes `maxWorkers` across async Step 2 `.await` boundaries and lets cancellation
     /// detect in-flight worker spawns before the child record is inserted.
     pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
-    pub(crate) review_patches: std::collections::VecDeque<(String, String, crate::git::ReviewPatch)>,
+    pub(crate) review_patches:
+        std::collections::VecDeque<(String, String, crate::git::ReviewPatch)>,
     /// Last time waiting parent sessions were sent `Command::KeepAlive`.
     last_keepalive: Instant,
     /// Prevents overlapping background worktree GC sweeps.
@@ -239,7 +241,9 @@ pub fn watch_checkouts(shared: &Shared) {
             .iter()
             .filter(|(_, w)| w["archivedAt"].is_null())
             .filter_map(|(id, w)| {
-                let dir = w["workspaceDirectory"].as_str().or(w["projectRootPath"].as_str())?;
+                let dir = w["workspaceDirectory"]
+                    .as_str()
+                    .or(w["projectRootPath"].as_str())?;
                 Some((id.clone(), dir.to_owned()))
             })
             .collect();
@@ -261,11 +265,17 @@ pub fn watch_checkouts(shared: &Shared) {
             let summary = crate::git::summary(&dir).await;
             let mut host = shared.borrow_mut();
             host.counting.remove(&id);
-            let Some((branch, added, removed)) = summary else { return };
-            let Some(record) = host.state.workspaces.get_mut(&id) else { return };
+            let Some((branch, added, removed)) = summary else {
+                return;
+            };
+            let Some(record) = host.state.workspaces.get_mut(&id) else {
+                return;
+            };
             let stat = json!({"additions":added,"deletions":removed});
             let branch = (!branch.is_empty()).then_some(branch);
-            if record["diffStat"] == stat && record["gitRuntime"]["currentBranch"].as_str() == branch.as_deref() {
+            if record["diffStat"] == stat
+                && record["gitRuntime"]["currentBranch"].as_str() == branch.as_deref()
+            {
                 return;
             }
             record["diffStat"] = stat;
@@ -274,7 +284,10 @@ pub fn watch_checkouts(shared: &Shared) {
             }
             record["gitRuntime"]["currentBranch"] = json!(branch);
             let record = record.clone();
-            host.publish("workspace_update", json!({"kind":"upsert","workspace":record}));
+            host.publish(
+                "workspace_update",
+                json!({"kind":"upsert","workspace":record}),
+            );
         });
     }
 }
@@ -325,7 +338,12 @@ impl Host {
     pub(crate) fn cli_changed(&mut self, provider: &str) {
         self.commands.retain(|(name, _), _| name != provider);
         for id in self.sessions.keys() {
-            if self.state.agents.get(id).is_some_and(|agent| agent["provider"] == provider) {
+            if self
+                .state
+                .agents
+                .get(id)
+                .is_some_and(|agent| agent["provider"] == provider)
+            {
                 self.behind.insert(id.clone());
             }
         }
@@ -358,14 +376,18 @@ pub fn envelope(kind: &str, payload: Value) -> Value {
 /// conversation; `cwd`: the file's folder, `path` its name): one file's
 /// contents, and only when it is among that conversation's artifacts.
 pub fn artifact_read(host: &mut Host, cwd: &str, request: &Value) -> bool {
-    let (Some(agent), Some(name)) = (request["artifactOf"].as_str(), request["path"].as_str()) else {
+    let (Some(agent), Some(name)) = (request["artifactOf"].as_str(), request["path"].as_str())
+    else {
         return false;
     };
     let dir = std::path::Path::new(cwd);
     request["type"] == "file_explorer_request"
         && request["mode"] == "file"
         && dir.is_absolute()
-        && std::path::Path::new(name).file_name().and_then(|n| n.to_str()) == Some(name)
+        && std::path::Path::new(name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            == Some(name)
         && host.is_artifact(agent, &dir.join(name))
 }
 
@@ -392,10 +414,14 @@ enum Told {
 /// where those keep such a list: in the background, as what is done here
 /// does not wait on them.
 fn tell_codex(host: &Host, agents: &[String], told: &Told) {
-    let Ok(config) = crate::config::read(&host.home) else { return };
+    let Ok(config) = crate::config::read(&host.home) else {
+        return;
+    };
     let mut threads = Vec::new();
     for agent in agents.iter().filter_map(|id| host.state.agents.get(id)) {
-        let Some(provider) = agent["provider"].as_str() else { continue };
+        let Some(provider) = agent["provider"].as_str() else {
+            continue;
+        };
         let settings = config["providers"][provider].clone();
         if provider::family(provider, &settings) != Some("codex") {
             continue;
@@ -776,29 +802,28 @@ impl Host {
             .and_then(|ws| self.state.workspaces.get(ws))
             .and_then(|ws| ws["projectId"].as_str())
             .map(str::to_owned);
-        let agents: Vec<(String, Value)> =
-            if project_scope && project.is_some() {
-                let workspaces: Vec<String> = self
-                    .state
-                    .workspaces
-                    .iter()
-                    .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                self.state
-                    .agents
-                    .iter()
-                    .filter(|(_, a)| a["archivedAt"].is_null())
-                    .filter(|(_, a)| {
-                        a["workspaceId"]
-                            .as_str()
-                            .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
-                    })
-                    .map(|(id, a)| (id.clone(), a.clone()))
-                    .collect()
-            } else {
-                vec![(agent.to_owned(), record)]
-            };
+        let agents: Vec<(String, Value)> = if project_scope && project.is_some() {
+            let workspaces: Vec<String> = self
+                .state
+                .workspaces
+                .iter()
+                .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
+                .map(|(id, _)| id.clone())
+                .collect();
+            self.state
+                .agents
+                .iter()
+                .filter(|(_, a)| a["archivedAt"].is_null())
+                .filter(|(_, a)| {
+                    a["workspaceId"]
+                        .as_str()
+                        .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
+                })
+                .map(|(id, a)| (id.clone(), a.clone()))
+                .collect()
+        } else {
+            vec![(agent.to_owned(), record)]
+        };
         Ok(self.artifacts_of(agents, 60))
     }
 
@@ -961,7 +986,10 @@ impl Host {
         if record["status"] == "running" {
             return None;
         }
-        let session = record.pointer("/persistence/sessionId")?.as_str()?.to_owned();
+        let session = record
+            .pointer("/persistence/sessionId")?
+            .as_str()?
+            .to_owned();
         let provider = record["provider"].as_str()?;
         let settings = crate::config::read(&self.home).ok()?["providers"][provider].clone();
         let family = provider::family(provider, &settings)
@@ -969,7 +997,11 @@ impl Host {
         let ended = chrono::DateTime::parse_from_rfc3339(record["updatedAt"].as_str()?).ok()?;
         let read_to = record["readTo"].as_u64().map(|end| end as usize);
         if !self.timelines.contains_key(agent)
-            && !self.home.join("timelines").join(format!("{agent}.jsonl")).exists()
+            && !self
+                .home
+                .join("timelines")
+                .join(format!("{agent}.jsonl"))
+                .exists()
         {
             return None;
         }
@@ -980,7 +1012,14 @@ impl Host {
             .filter(|item| item["type"] == "user_message")
             .filter_map(|item| item["messageId"].as_str().map(str::to_owned))
             .collect();
-        Some(Outside { family, settings, session, read_to, ended, known })
+        Some(Outside {
+            family,
+            settings,
+            session,
+            read_to,
+            ended,
+            known,
+        })
     }
 
     /// `said` outside Aries, the last of it at byte `end` of the record,
@@ -1094,13 +1133,18 @@ impl Host {
     /// into `self.state.subagents` so reopened/restarted Swarm conversations
     /// expose their workers and `conversationId`s before a new turn begins.
     fn sync_antigravity_subagents_from_disk(&mut self, agent: &str) {
-        let Some((provider, session, is_running)) = self.state.agents.get(agent).and_then(|record| {
-            Some((
-                record["provider"].as_str()?.to_owned(),
-                record.pointer("/persistence/sessionId")?.as_str()?.to_owned(),
-                record["status"].as_str() == Some("running"),
-            ))
-        }) else {
+        let Some((provider, session, is_running)) =
+            self.state.agents.get(agent).and_then(|record| {
+                Some((
+                    record["provider"].as_str()?.to_owned(),
+                    record
+                        .pointer("/persistence/sessionId")?
+                        .as_str()?
+                        .to_owned(),
+                    record["status"].as_str() == Some("running"),
+                ))
+            })
+        else {
             return;
         };
         let Ok(config) = crate::config::read(&self.home) else {
@@ -1120,7 +1164,9 @@ impl Host {
             let suffix = format!(":{}", member.name);
             let existing = list.iter_mut().find(|s| {
                 s["conversationId"].as_str() == Some(member.conversation_id.as_str())
-                    || s["title"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(&expected_title))
+                    || s["title"]
+                        .as_str()
+                        .is_some_and(|t| t.eq_ignore_ascii_case(&expected_title))
                     || s["id"].as_str().is_some_and(|id| id.ends_with(&suffix))
             });
             let resolve_disk_state = || {
@@ -1254,9 +1300,9 @@ impl Host {
                                 .map(str::to_owned),
                             s["title"].as_str().map(str::to_owned),
                             s["swarm"] == true
-                                || s["subtitle"]
-                                    .as_str()
-                                    .is_some_and(|sub| sub.to_ascii_lowercase().starts_with("swarm")),
+                                || s["subtitle"].as_str().is_some_and(|sub| {
+                                    sub.to_ascii_lowercase().starts_with("swarm")
+                                }),
                         )
                     });
                 let (known_cid, title_hint, swarm_hint) = existing.unwrap_or((None, None, false));
@@ -1299,7 +1345,9 @@ impl Host {
             return Vec::new();
         };
         let (Some(session), Some(provider)) = (
-            record.pointer("/persistence/sessionId").and_then(Value::as_str),
+            record
+                .pointer("/persistence/sessionId")
+                .and_then(Value::as_str),
             record["provider"].as_str(),
         ) else {
             return Vec::new();
@@ -1519,8 +1567,10 @@ impl Host {
     pub(crate) fn append(&mut self, agent: &str, mut item: Value) -> Result<u64, String> {
         // When a reply or call finished: each chunk carries the current
         // time so the row keeps its latest timestamp as words join it.
-        if matches!(item["type"].as_str(), Some("assistant_message" | "tool_call"))
-            && item["at"].is_null()
+        if matches!(
+            item["type"].as_str(),
+            Some("assistant_message" | "tool_call")
+        ) && item["at"].is_null()
         {
             item["at"] = now();
         }
@@ -1566,7 +1616,10 @@ impl Host {
             return None;
         }
         self.stopping.remove(agent);
-        let progressed = self.active_turns.remove(agent).is_some_and(|turn| turn.progressed);
+        let progressed = self
+            .active_turns
+            .remove(agent)
+            .is_some_and(|turn| turn.progressed);
         let (event, ended) = match outcome {
             Outcome::Completed => ("turn_completed", "completed"),
             Outcome::Canceled => ("turn_canceled", "canceled"),
@@ -1644,9 +1697,21 @@ impl Host {
         record["pendingPermissions"] = json!([]);
         record["updatedAt"] = now();
         // Stopped by the plan's usage limit: it goes on by itself.
-        let goes_on = matches!(outcome, Outcome::Failed { kind: FailureKind::UsageLimit { .. }, .. })
-            && crate::config::read(&self.home).is_ok_and(|config| crate::limits::enabled(&config));
-        crate::limits::ended(record, outcome, progressed, goes_on, chrono::Utc::now().timestamp());
+        let goes_on = matches!(
+            outcome,
+            Outcome::Failed {
+                kind: FailureKind::UsageLimit { .. },
+                ..
+            }
+        ) && crate::config::read(&self.home)
+            .is_ok_and(|config| crate::limits::enabled(&config));
+        crate::limits::ended(
+            record,
+            outcome,
+            progressed,
+            goes_on,
+            chrono::Utc::now().timestamp(),
+        );
         if ended != "canceled" && !waiting_workers {
             record["requiresAttention"] = json!(true);
             record["attentionReason"] = json!(if ended == "failed" {
@@ -1749,7 +1814,9 @@ impl Host {
     /// Returns the exact monotonic timestamp of the latest live activity on an
     /// active turn, if one is currently tracked in memory.
     pub(crate) fn last_activity(&self, agent: &str) -> Option<Instant> {
-        self.active_turns.get(agent).map(|active| active.last_activity)
+        self.active_turns
+            .get(agent)
+            .map(|active| active.last_activity)
     }
 
     /// Records live forward progress for inactivity timeout tracking: updates the
@@ -2003,7 +2070,9 @@ impl Host {
                 // provider gave the conversation stays.
                 let segment = record["segments"].as_array().map_or(0, Vec::len) as u64;
                 if record["titleCustom"] == true
-                    || record["titleSegment"].as_u64().is_some_and(|named| named < segment)
+                    || record["titleSegment"]
+                        .as_u64()
+                        .is_some_and(|named| named < segment)
                     || record["title"].as_str() == Some(title.as_str())
                 {
                     return;
@@ -2043,9 +2112,15 @@ impl Host {
                 );
                 // The owner's phone hears of it at once.
                 let (kind, words) = crate::push::asked_words(&request);
-                let quiet = self.state.agents.get(agent).is_none_or(|record| crate::push::quiet(record, kind));
+                let quiet = self
+                    .state
+                    .agents
+                    .get(agent)
+                    .is_none_or(|record| crate::push::quiet(record, kind));
                 let id = request["id"].as_str().map(str::to_owned);
-                if !quiet && let Some(note) = crate::push::note_of(&self.state, agent, kind, words, id) {
+                if !quiet
+                    && let Some(note) = crate::push::note_of(&self.state, agent, kind, words, id)
+                {
                     self.push.note(note);
                 }
             }
@@ -2104,7 +2179,11 @@ fn normalize_dirs(value: &Value, cwd: &str) -> Vec<String> {
             continue;
         };
         let normalized = raw.trim_end_matches('/');
-        let candidate = if normalized.is_empty() { "/" } else { normalized };
+        let candidate = if normalized.is_empty() {
+            "/"
+        } else {
+            normalized
+        };
         if !cwd_trimmed.is_empty() && candidate == cwd_trimmed {
             continue;
         }
@@ -2229,8 +2308,7 @@ fn enrich_agent_with_meta(
     let values = feature_values_of(&out);
     let mut cached_features = None;
     if let Some(ref provider) = provider {
-        let features =
-            feature_cache.provider_features(config, provider, cwd.as_deref(), &values);
+        let features = feature_cache.provider_features(config, provider, cwd.as_deref(), &values);
         if !features.is_empty() || out["features"].is_array() {
             out["features"] = Value::Array(features.clone());
             cached_features = Some(features);
@@ -2274,8 +2352,7 @@ fn enrich_agent_with(
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
         let cwd = out["cwd"].as_str().map(str::to_owned);
         let values = feature_values_of(&out);
-        let features =
-            feature_cache.provider_features(config, &provider, cwd.as_deref(), &values);
+        let features = feature_cache.provider_features(config, &provider, cwd.as_deref(), &values);
         if !features.is_empty() || out["features"].is_array() {
             out["features"] = Value::Array(features);
         }
@@ -2391,7 +2468,8 @@ fn let_go_unanswered(shared: &Shared, agent: &str, generation: u64, id: String, 
         else {
             return;
         };
-        let response = json!({"behavior":"deny","message":provider::UNANSWERED,"autoResolved":true});
+        let response =
+            json!({"behavior":"deny","message":provider::UNANSWERED,"autoResolved":true});
         let _ = live.commands.send(Command::Answer { id, response });
     });
 }
@@ -2406,10 +2484,16 @@ fn session(
     // new one resumes the conversation as it is now. Not while one has work
     // in the background, which goes with it.
     if host.behind.contains(agent_id)
-        && host.state.agents.get(agent_id).is_some_and(|agent| agent["status"] != "running")
-        && !host.state.subagents.get(agent_id).is_some_and(|agents| {
-            agents.iter().any(|agent| agent["status"] == "running")
-        })
+        && host
+            .state
+            .agents
+            .get(agent_id)
+            .is_some_and(|agent| agent["status"] != "running")
+        && !host
+            .state
+            .subagents
+            .get(agent_id)
+            .is_some_and(|agents| agents.iter().any(|agent| agent["status"] == "running"))
         && host
             .background
             .get(agent_id)
@@ -2485,7 +2569,8 @@ fn session(
     } else {
         Vec::new()
     };
-    let can_orch = crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
+    let can_orch =
+        crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
     let can_message = crate::orchestration::can_message_in(Some(&host.home), &host.state, agent_id);
     if family == "claude"
         && let Some(dir) = if can_orch {
@@ -2547,13 +2632,11 @@ fn session(
         None
     };
     let worker_instructions = field("workerInstructions");
-    let base_prompt =
-        provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
+    let base_prompt = provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
     let computer_hint = computer
         .is_some()
         .then(|| crate::computer::hint(skydive.is_some()));
-    let base_prompt =
-        provider::join_instructions(base_prompt.as_deref(), computer_hint.as_deref());
+    let base_prompt = provider::join_instructions(base_prompt.as_deref(), computer_hint.as_deref());
     let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
     let vars_hint = crate::vars::hint(&names);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
@@ -2933,15 +3016,23 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     };
     let (family, settings, place, kept) = {
         let host = shared.borrow();
-        if let Some(list) = host.sessions.get(agent_id).and_then(|live| live.session_commands.as_ref()) {
+        if let Some(list) = host
+            .sessions
+            .get(agent_id)
+            .and_then(|live| live.session_commands.as_ref())
+        {
             return Ok(reply(list));
         }
         // A conversation's own, or a new one's: its provider and folder.
         let place = match host.state.agents.get(agent_id) {
-            Some(agent) => (text(agent, "provider")?.to_owned(), text(agent, "cwd")?.to_owned()),
-            None if request["provider"].is_string() && request["cwd"].is_string() => {
-                (text(request, "provider")?.to_owned(), text(request, "cwd")?.to_owned())
-            }
+            Some(agent) => (
+                text(agent, "provider")?.to_owned(),
+                text(agent, "cwd")?.to_owned(),
+            ),
+            None if request["provider"].is_string() && request["cwd"].is_string() => (
+                text(request, "provider")?.to_owned(),
+                text(request, "cwd")?.to_owned(),
+            ),
             None => return Err("Unknown agent".into()),
         };
         let kept = host.commands.get(&place);
@@ -2961,7 +3052,10 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     // stands, else what it could say (Codex's own commands without its
     // skills), else none.
     let before_models = (family == "antigravity").then(|| provider::antigravity::models(&settings));
-    let outdated = shared.borrow_mut().models.track(&place.0, family, &settings);
+    let outdated = shared
+        .borrow_mut()
+        .models
+        .track(&place.0, family, &settings);
     match provider::commands(family, &settings, &place.1, &outdated).await {
         _ if outdated.get() => Ok(reply(&kept.unwrap_or_else(|| json!([])))),
         Ok((list, true)) if list.is_array() => {
@@ -3035,7 +3129,10 @@ fn with_providers(home: &std::path::Path, mut install: Value) -> Value {
 /// Tells every client how an install goes.
 fn tell_install(shared: &Shared, update: Value) {
     let host = shared.borrow();
-    host.publish("provider.install.update", with_providers(&host.home, update));
+    host.publish(
+        "provider.install.update",
+        with_providers(&host.home, update),
+    );
 }
 
 /// Answers a request that waits on something outside the service (a
@@ -3828,7 +3925,10 @@ pub fn dispatch(shared: &Shared, request: &Value) -> Result<Value, String> {
 /// Ensures a workspace and its owning project are active (unarchived),
 /// returning any records whose `archivedAt` was cleared so callers can publish
 /// updates in parent-before-child order without duplicate broadcasts.
-fn activate_workspace_ancestors(host: &mut Host, workspace_id: &str) -> (Option<Value>, Option<Value>) {
+fn activate_workspace_ancestors(
+    host: &mut Host,
+    workspace_id: &str,
+) -> (Option<Value>, Option<Value>) {
     let Some(workspace) = host.state.workspaces.get_mut(workspace_id) else {
         return (None, None);
     };
@@ -3958,7 +4058,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 host.experiments_changed(&config)?;
             }
             host.restart_idle_sessions();
-            if request["config"].get("providers").is_some() || request["config"].get("removeProviders").is_some() {
+            if request["config"].get("providers").is_some()
+                || request["config"].get("removeProviders").is_some()
+            {
                 crate::models::watch::check(shared, &mut host, &config);
             }
             host.publish("providers_snapshot_update", provider::snapshot(&config));
@@ -4023,7 +4125,12 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             if turns == 0 {
                 return Err("That message is not in this conversation".into());
             }
-            if host.state.agents.get_mut(agent_id).is_some_and(crate::limits::forget) {
+            if host
+                .state
+                .agents
+                .get_mut(agent_id)
+                .is_some_and(crate::limits::forget)
+            {
                 host.update_agent(agent_id);
             }
             let commands = session(shared, &mut host, agent_id)?;
@@ -4103,10 +4210,12 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .as_str()
                 .or(request["itemId"].as_str())
                 .ok_or("Missing itemId")?;
-            let told = host
-                .sessions
-                .get(agent_id)
-                .is_some_and(|session| session.commands.send(Command::StopTask(task.to_owned())).is_ok());
+            let told = host.sessions.get(agent_id).is_some_and(|session| {
+                session
+                    .commands
+                    .send(Command::StopTask(task.to_owned()))
+                    .is_ok()
+            });
             if !told {
                 return Err("Nothing of this agent's is running".into());
             }
@@ -4143,9 +4252,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .sessions
                 .keys()
                 .filter(|agent| {
-                    agents
-                        .get(*agent)
-                        .is_some_and(|record| record["provider"] != name || record["status"] == "running")
+                    agents.get(*agent).is_some_and(|record| {
+                        record["provider"] != name || record["status"] == "running"
+                    })
                 })
                 .cloned()
                 .collect();
@@ -4174,7 +4283,10 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             if let Some(items) = host.provider_subagent(parent, started) {
                 let limit = request["limit"].as_u64().unwrap_or(300).clamp(1, 1000) as usize;
                 let from = items.len().saturating_sub(limit);
-                let rows: Vec<Value> = items[from..].iter().map(|item| json!({"item":item})).collect();
+                let rows: Vec<Value> = items[from..]
+                    .iter()
+                    .map(|item| json!({"item":item}))
+                    .collect();
                 json!({"parentAgentId":parent,"subagentId":started,"rows":rows,"hasOlder":from > 0})
             } else {
                 let page = host.subtimeline(parent, started)?.page(started, request);
@@ -4187,9 +4299,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .as_str()
                 .or_else(|| request["provider"].as_str())
                 .unwrap_or_default();
-            let cwd = draft["cwd"]
-                .as_str()
-                .or_else(|| request["cwd"].as_str());
+            let cwd = draft["cwd"].as_str().or_else(|| request["cwd"].as_str());
             let values = if draft["featureValues"].is_object() {
                 &draft["featureValues"]
             } else {
@@ -4307,13 +4417,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
                 "set_agent_mode_request" => {
                     let mode = text(request, "modeId")?;
-                    if agent
-                        .pointer("/lineage/isolation")
-                        .and_then(Value::as_str)
+                    if agent.pointer("/lineage/isolation").and_then(Value::as_str)
                         == Some("shared-readonly")
-                        && agent
-                            .pointer("/lineage/visibility")
-                            .and_then(Value::as_str)
+                        && agent.pointer("/lineage/visibility").and_then(Value::as_str)
                             == Some("supervised")
                     {
                         return Err("Read-only workers cannot change permission mode".into());
@@ -4355,9 +4461,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     agent["requiresAttention"] = json!(false);
                     if request["dismissCollaboration"] == true {
                         let was_collaboration_stopped = agent["collaborationStopped"] == true;
-                        let was_breaker = agent["consecutiveWorkerFailures"]
-                            .as_u64()
-                            .unwrap_or(0)
+                        let was_breaker = agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
                             >= crate::orchestration::MAX_CONSECUTIVE_FAILURES;
                         if was_collaboration_stopped {
                             agent["collaborationStopped"] = json!(false);
@@ -4498,7 +4602,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .agents
                 .get_mut(&agent_id)
                 .and_then(|record| record["pendingPermissions"].as_array_mut())
-                .and_then(|asked| asked.iter_mut().find(|asked| asked["id"] == permission.as_str()))
+                .and_then(|asked| {
+                    asked
+                        .iter_mut()
+                        .find(|asked| asked["id"] == permission.as_str())
+                })
                 .and_then(|asked| asked.as_object_mut()?.remove("autoResolveAt"))
                 .is_some();
             if snoozed {
@@ -4961,7 +5069,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // A conversation that waits for a usage limit to lift stays stopped.
         "agent.continue.cancel.request" => {
             let agent = text(request, "agentId")?.to_owned();
-            let canceled = crate::limits::forget(host.state.agents.get_mut(&agent).ok_or("Unknown agent")?);
+            let canceled =
+                crate::limits::forget(host.state.agents.get_mut(&agent).ok_or("Unknown agent")?);
             if canceled {
                 host.persist().map_err(|error| error.to_string())?;
                 host.update_agent(&agent);
@@ -5297,10 +5406,9 @@ fn schedule_recovery(shared: &Shared, agent: &str, outcome: &Outcome) -> bool {
                     .get(&agent_id)
                     .is_some_and(|record| record["status"] == "running")
                     && !host.stopping.contains(&agent_id)
-                    && host
-                        .active_turns
-                        .get(&agent_id)
-                        .is_some_and(|active| active.recovering && active.recovery_gen == generation)
+                    && host.active_turns.get(&agent_id).is_some_and(|active| {
+                        active.recovering && active.recovery_gen == generation
+                    })
             };
             if !still_active {
                 return;
@@ -5346,16 +5454,15 @@ fn schedule_recovery(shared: &Shared, agent: &str, outcome: &Outcome) -> bool {
         // appending a synthetic user_message to the timeline.
         let dispatch_err: Option<String> = {
             let mut host = shared.borrow_mut();
-            let valid = host
-                .state
-                .agents
-                .get(&agent_id)
-                .is_some_and(|record| record["status"] == "running")
-                && !host.stopping.contains(&agent_id)
-                && host
-                    .active_turns
+            let valid =
+                host.state
+                    .agents
                     .get(&agent_id)
-                    .is_some_and(|active| active.recovering && active.recovery_gen == generation);
+                    .is_some_and(|record| record["status"] == "running")
+                    && !host.stopping.contains(&agent_id)
+                    && host.active_turns.get(&agent_id).is_some_and(|active| {
+                        active.recovering && active.recovery_gen == generation
+                    });
             if !valid {
                 return;
             }
@@ -5603,7 +5710,9 @@ mod tests {
                 generation: 1,
             },
         );
-        host.state.inbox.insert("parent".into(), vec![json!({"workerId":"child"})]);
+        host.state
+            .inbox
+            .insert("parent".into(), vec![json!({"workerId":"child"})]);
         host.heard("parent", Event::Idle(Outcome::Completed));
         assert!(!experiments.should_predict());
 
@@ -5624,12 +5733,20 @@ mod tests {
             "persistence":{"sessionId":"thread"},"promptSuggestion":"Continue the old conversation",
             "lastUsage":{"contextWindowUsedTokens":172000,"contextWindowMaxTokens":200000,"totalCostUsd":1.25}
         }));
-        host.append("agent", json!({"type":"user_message","messageId":"first","text":"start"})).unwrap();
+        host.append(
+            "agent",
+            json!({"type":"user_message","messageId":"first","text":"start"}),
+        )
+        .unwrap();
         host.persist().unwrap();
-        host.rewinds.insert("agent".into(), (json!("request"), "first".into(), true));
+        host.rewinds
+            .insert("agent".into(), (json!("request"), "first".into(), true));
         host.heard("agent", Event::Rewound(Ok(())));
         let saved = State::load(dir.path()).unwrap();
-        assert_eq!(saved.agents["agent"]["lastUsage"], json!({"totalCostUsd":1.25}));
+        assert_eq!(
+            saved.agents["agent"]["lastUsage"],
+            json!({"totalCostUsd":1.25})
+        );
         assert!(saved.agents["agent"]["promptSuggestion"].is_null());
         assert_eq!(saved.agents["agent"]["cuts"], 1);
     }
@@ -5734,7 +5851,10 @@ mod tests {
 
         let mut state = State::default();
         let now_str = now();
-        for (id, updated) in [("agent_cold_1", "2026-12-16T10:00:00Z"), ("agent_cold_2", "2026-12-16T10:01:00Z")] {
+        for (id, updated) in [
+            ("agent_cold_1", "2026-12-16T10:00:00Z"),
+            ("agent_cold_2", "2026-12-16T10:01:00Z"),
+        ] {
             state.agents.insert(
                 id.into(),
                 json!({
@@ -5745,7 +5865,8 @@ mod tests {
                     "archivedAt": Value::Null,
                 }),
             );
-            let mut tl = Timeline::load(home.join("timelines").join(format!("{id}.jsonl"))).unwrap();
+            let mut tl =
+                Timeline::load(home.join("timelines").join(format!("{id}.jsonl"))).unwrap();
             tl.push(&json!({
                 "type": "tool_call",
                 "detail": {"type": "write", "filePath": img.display().to_string()}
@@ -5757,7 +5878,11 @@ mod tests {
         assert!(host.timelines.is_empty());
 
         let found = host.artifacts_all();
-        assert_eq!(found.len(), 1, "duplicate paths across agents must be deduplicated");
+        assert_eq!(
+            found.len(),
+            1,
+            "duplicate paths across agents must be deduplicated"
+        );
         assert!(
             host.timelines.is_empty(),
             "artifacts_all must not retain cold historical timelines in Host.timelines"
@@ -5807,7 +5932,13 @@ mod tests {
         let mut seen = Vec::new();
         while let Ok(ev) = rx.try_recv() {
             if ev.pointer("/message/type").and_then(Value::as_str) == Some("agent_update") {
-                seen.push(ev.pointer("/message/payload/agent/id").unwrap().as_str().unwrap().to_owned());
+                seen.push(
+                    ev.pointer("/message/payload/agent/id")
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                );
             }
         }
         assert_eq!(seen, vec!["parent_1", "worker_1"]);
@@ -5817,12 +5948,21 @@ mod tests {
         // and preserves `orchStats` / `waitingOnWorkers`.
         host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
         let ev1 = rx.try_recv().expect("usage update published");
-        assert_eq!(ev1.pointer("/message/payload/agent/lastUsage/inputTokens"), Some(&json!(120)));
-        assert_eq!(ev1.pointer("/message/payload/agent/waitingOnWorkers"), Some(&json!(1)));
+        assert_eq!(
+            ev1.pointer("/message/payload/agent/lastUsage/inputTokens"),
+            Some(&json!(120))
+        );
+        assert_eq!(
+            ev1.pointer("/message/payload/agent/waitingOnWorkers"),
+            Some(&json!(1))
+        );
         assert!(ev1.pointer("/message/payload/agent/orchStats").is_some());
 
         // Duplicate usage tick emits nothing.
         host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
-        assert!(rx.try_recv().is_err(), "unchanged usage should not broadcast");
+        assert!(
+            rx.try_recv().is_err(),
+            "unchanged usage should not broadcast"
+        );
     }
 }

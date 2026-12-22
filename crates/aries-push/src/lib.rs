@@ -50,8 +50,13 @@ fn open_with_nonce(secret: &[u8; 32], sealed: &str) -> Option<(Vec<u8>, [u8; 24]
     }
     let from: [u8; 32] = wire[..32].try_into().ok()?;
     let nonce: [u8; 24] = wire[32..56].try_into().ok()?;
-    let b = crypto_box::SalsaBox::new(&crypto_box::PublicKey::from(from), &crypto_box::SecretKey::from(*secret));
-    let plain = b.decrypt(crypto_box::Nonce::from_slice(&nonce), &wire[56..]).ok()?;
+    let b = crypto_box::SalsaBox::new(
+        &crypto_box::PublicKey::from(from),
+        &crypto_box::SecretKey::from(*secret),
+    );
+    let plain = b
+        .decrypt(crypto_box::Nonce::from_slice(&nonce), &wire[56..])
+        .ok()?;
     Some((plain, nonce))
 }
 
@@ -84,15 +89,34 @@ pub struct Events {
 
 impl Default for Events {
     fn default() -> Self {
-        Self { finished: true, permission: true, attention: true, usage: true, workers: false }
+        Self {
+            finished: true,
+            permission: true,
+            attention: true,
+            usage: true,
+            workers: false,
+        }
     }
 }
 
 impl Events {
     pub fn from_json(v: Option<&Value>) -> Self {
-        let on = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_bool).unwrap_or(true);
-        let workers = v.and_then(|v| v.get("workers")).and_then(Value::as_bool).unwrap_or(false);
-        Self { finished: on("finished"), permission: on("permission"), attention: on("attention"), usage: on("usage"), workers }
+        let on = |k: &str| {
+            v.and_then(|v| v.get(k))
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        };
+        let workers = v
+            .and_then(|v| v.get("workers"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Self {
+            finished: on("finished"),
+            permission: on("permission"),
+            attention: on("attention"),
+            usage: on("usage"),
+            workers,
+        }
     }
 
     pub fn to_json(self) -> Value {
@@ -156,8 +180,17 @@ pub struct ActivityTokens {
 
 impl ActivityTokens {
     fn from_json(v: Option<&Value>) -> Self {
-        let s = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_str).filter(|t| hex_token(t)).unwrap_or_default().to_owned();
-        Self { start: s("start"), live: s("live") }
+        let s = |k: &str| {
+            v.and_then(|v| v.get(k))
+                .and_then(Value::as_str)
+                .filter(|t| hex_token(t))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Self {
+            start: s("start"),
+            live: s("live"),
+        }
     }
 
     fn to_json(&self) -> Value {
@@ -172,7 +205,12 @@ pub fn hex_token(t: &str) -> bool {
 
 impl Wants {
     fn from_json(d: &Value) -> Self {
-        let s = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let s = |k: &str| {
+            d.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         Self {
             token: s("token"),
             env: s("env"),
@@ -206,13 +244,22 @@ pub struct Record {
 impl Record {
     pub fn from_json(v: &Value) -> Self {
         Self {
-            id: v.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            id: v
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
             gateways: v
                 .get("gateways")
                 .and_then(Value::as_object)
                 .into_iter()
                 .flatten()
-                .filter_map(|(host, key)| Some((host.clone(), B64.decode(key.as_str()?).ok()?.try_into().ok()?)))
+                .filter_map(|(host, key)| {
+                    Some((
+                        host.clone(),
+                        B64.decode(key.as_str()?).ok()?.try_into().ok()?,
+                    ))
+                })
                 .collect(),
             devices: v
                 .get("devices")
@@ -226,14 +273,24 @@ impl Record {
     }
 
     pub fn to_json(&self) -> Value {
-        let gateways: serde_json::Map<String, Value> = self.gateways.iter().map(|(h, k)| (h.clone(), B64.encode(k).into())).collect();
-        let devices: serde_json::Map<String, Value> = self.devices.iter().map(|(id, w)| (id.clone(), w.to_json())).collect();
+        let gateways: serde_json::Map<String, Value> = self
+            .gateways
+            .iter()
+            .map(|(h, k)| (h.clone(), B64.encode(k).into()))
+            .collect();
+        let devices: serde_json::Map<String, Value> = self
+            .devices
+            .iter()
+            .map(|(id, w)| (id.clone(), w.to_json()))
+            .collect();
         json!({ "id": self.id, "gateways": gateways, "devices": devices })
     }
 
     /// The record at `path`, with an id made now when it has none.
     pub fn load(path: &Path) -> Self {
-        let mut r = read_json(path).map(|v| Self::from_json(&v)).unwrap_or_default();
+        let mut r = read_json(path)
+            .map(|v| Self::from_json(&v))
+            .unwrap_or_default();
         if r.id.is_empty() {
             r.id = uuid::Uuid::new_v4().simple().to_string();
             r.save(path);
@@ -252,7 +309,8 @@ impl Record {
     /// Whether anything changed.
     pub fn register(&mut self, device: &str, wants: Wants) -> bool {
         let before = self.devices.clone();
-        self.devices.retain(|(id, w)| id != device && (wants.token.is_empty() || w.token != wants.token));
+        self.devices
+            .retain(|(id, w)| id != device && (wants.token.is_empty() || w.token != wants.token));
         if !wants.token.is_empty() {
             self.devices.push((device.to_owned(), wants));
         }
@@ -264,7 +322,8 @@ impl Record {
     /// Whether anything changed.
     pub fn forget(&mut self, device: &str, pairing: &str) -> bool {
         let before = self.devices.len();
-        self.devices.retain(|(id, w)| !(id == device && w.pairing == pairing));
+        self.devices
+            .retain(|(id, w)| !(id == device && w.pairing == pairing));
         before != self.devices.len()
     }
 
@@ -278,7 +337,11 @@ impl Record {
 
     /// The devices of `space` that want notifications.
     pub fn wanting(&self, space: Option<&str>) -> Vec<Wants> {
-        self.devices.iter().filter(|(_, w)| w.space.as_deref() == space).map(|(_, w)| w.clone()).collect()
+        self.devices
+            .iter()
+            .filter(|(_, w)| w.space.as_deref() == space)
+            .map(|(_, w)| w.clone())
+            .collect()
     }
 
     /// The spaces some device wants notifications from (`None`: the first).
@@ -323,7 +386,9 @@ fn trust(known: &mut Vec<(String, [u8; 32])>, gateway: &str, said: [u8; 32]) -> 
 
 /// FNV-1a: a short, steady name for a path.
 fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    })
 }
 
 /// What the app tells a space's service for its notifications, in
@@ -361,12 +426,38 @@ impl ServiceFile {
 
     pub fn from_json(v: &Value) -> Self {
         Self {
-            id: v.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
-            gateway: v.get("gateway").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            id: v
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            gateway: v
+                .get("gateway")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
             tls: v.get("tls").and_then(Value::as_bool).unwrap_or(false),
-            devices: newest_per_token(v.get("devices").and_then(Value::as_array).into_iter().flatten().map(Wants::from_json).filter(|w| !w.token.is_empty()).collect()),
-            secret: v.get("secret").and_then(Value::as_str).and_then(|k| B64.decode(k).ok()).and_then(|k| k.try_into().ok()),
-            tokens: v.get("tokens").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect(),
+            devices: newest_per_token(
+                v.get("devices")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(Wants::from_json)
+                    .filter(|w| !w.token.is_empty())
+                    .collect(),
+            ),
+            secret: v
+                .get("secret")
+                .and_then(Value::as_str)
+                .and_then(|k| B64.decode(k).ok())
+                .and_then(|k| k.try_into().ok()),
+            tokens: v
+                .get("tokens")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.as_str().map(str::to_owned))
+                .collect(),
         }
     }
 
@@ -386,7 +477,9 @@ impl ServiceFile {
     }
 
     pub fn load(home: &Path) -> Self {
-        read_json(&Self::path(home)).map(|v| Self::from_json(&v)).unwrap_or_default()
+        read_json(&Self::path(home))
+            .map(|v| Self::from_json(&v))
+            .unwrap_or_default()
     }
 
     /// Writes it when it says something new (or takes it away when there
@@ -417,7 +510,10 @@ pub fn trust_gateway(home: &Path, gateway: &str, said: [u8; 32]) -> Option<[u8; 
     let before = known.len();
     let key = trust(&mut known, gateway, said);
     if known.len() != before {
-        let map: serde_json::Map<String, Value> = known.iter().map(|(h, k)| (h.clone(), B64.encode(k).into())).collect();
+        let map: serde_json::Map<String, Value> = known
+            .iter()
+            .map(|(h, k)| (h.clone(), B64.encode(k).into()))
+            .collect();
         write_private(&path, &Value::Object(map));
     }
     key
@@ -432,14 +528,22 @@ pub fn forgotten(home: &Path) -> Vec<(String, String)> {
         .and_then(|v| v.as_array().cloned())
         .into_iter()
         .flatten()
-        .filter_map(|e| Some((e.get("device")?.as_str()?.to_owned(), e.get("pairing")?.as_str()?.to_owned())))
+        .filter_map(|e| {
+            Some((
+                e.get("device")?.as_str()?.to_owned(),
+                e.get("pairing")?.as_str()?.to_owned(),
+            ))
+        })
         .collect()
 }
 
 pub fn note_forgotten(home: &Path, device: &str, pairing: &str) {
     let mut all = forgotten(home);
     all.push((device.to_owned(), pairing.to_owned()));
-    let v: Vec<Value> = all.iter().map(|(d, p)| json!({ "device": d, "pairing": p })).collect();
+    let v: Vec<Value> = all
+        .iter()
+        .map(|(d, p)| json!({ "device": d, "pairing": p }))
+        .collect();
     write_private(&home.join("push-forgotten.json"), &Value::Array(v));
 }
 
@@ -554,7 +658,11 @@ fn hidden_words(kind: Kind, zh: bool) -> &'static str {
 }
 
 fn untitled(zh: bool) -> &'static str {
-    if zh { "未命名对话" } else { "Untitled conversation" }
+    if zh {
+        "未命名对话"
+    } else {
+        "Untitled conversation"
+    }
 }
 
 /// The push of `note` to a device that `wants` it (`docs/push.md`, the
@@ -570,19 +678,39 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
         hidden_words(note.kind, zh).to_owned()
     } else {
         let title = note.title.trim();
-        let schedule = note.schedule.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != title);
-        let context: Vec<String> = [status_words(note.kind, note.schedule.is_some(), zh).map(str::to_owned), Some(clip(&note.project, 64)), schedule.map(|s| clip(s, 64))]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect();
+        let schedule = note
+            .schedule
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != title);
+        let context: Vec<String> = [
+            status_words(note.kind, note.schedule.is_some(), zh).map(str::to_owned),
+            Some(clip(&note.project, 64)),
+            schedule.map(|s| clip(s, 64)),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
         let detail = match (note.kind, note.until.as_deref()) {
             (Kind::Limited, Some(at)) if zh => format!("{at} 自动继续"),
             (Kind::Limited, Some(at)) => format!("Continues by itself at {at}"),
             _ => clip(&note.detail, 200),
         };
-        let lines: Vec<String> = [context.join(" · "), detail].into_iter().filter(|l| !l.is_empty()).collect();
-        if lines.is_empty() { if zh { "打开对话查看详情。" } else { "Open the conversation to see more." }.to_owned() } else { lines.join("\n") }
+        let lines: Vec<String> = [context.join(" · "), detail]
+            .into_iter()
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.is_empty() {
+            if zh {
+                "打开对话查看详情。"
+            } else {
+                "Open the conversation to see more."
+            }
+            .to_owned()
+        } else {
+            lines.join("\n")
+        }
     };
     let title = if wants.hide {
         "Aries".to_owned()
@@ -595,17 +723,20 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
     if let Some(p) = &note.permission {
         data["permission"] = p.clone().into();
     }
-    to_app(json!({
-        "token": wants.token,
-        "env": wants.env,
-        "title": title,
-        "body": clip_lines(&body, 240),
-        "category": note.kind.category(),
-        "thread": note.agent,
-        // A later word about the same agent takes the earlier one's place.
-        "collapse": format!("agent-{}", clip(&note.agent, 48)),
-        "data": data,
-    }), wants)
+    to_app(
+        json!({
+            "token": wants.token,
+            "env": wants.env,
+            "title": title,
+            "body": clip_lines(&body, 240),
+            "category": note.kind.category(),
+            "thread": note.agent,
+            // A later word about the same agent takes the earlier one's place.
+            "collapse": format!("agent-{}", clip(&note.agent, 48)),
+            "data": data,
+        }),
+        wants,
+    )
 }
 
 /// One push for several agents that finished (or failed, or met the usage
@@ -617,7 +748,10 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
         [one] => Some(note_push(host, one, wants)),
         many => {
             let zh = zh(&wants.lang);
-            let failed = many.iter().filter(|n| matches!(n.kind, Kind::Failed | Kind::Limited)).count();
+            let failed = many
+                .iter()
+                .filter(|n| matches!(n.kind, Kind::Failed | Kind::Limited))
+                .count();
             let title = match (zh, failed) {
                 (true, 0) => format!("{} 个 agent 已完成", many.len()),
                 (true, _) => format!("{} 个 agent 有了结果", many.len()),
@@ -625,7 +759,12 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
                 (false, _) => format!("{} agents are done", many.len()),
             };
             let body = if wants.hide {
-                if zh { "打开 Aries 查看" } else { "Open Aries to see them" }.to_owned()
+                if zh {
+                    "打开 Aries 查看"
+                } else {
+                    "Open Aries to see them"
+                }
+                .to_owned()
             } else {
                 many.iter()
                     .map(|n| {
@@ -636,44 +775,68 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
                             (Kind::Limited, false) => " (usage limit)",
                             _ => "",
                         };
-                        let title = if n.title.trim().is_empty() { untitled(zh).to_owned() } else { clip(&n.title, 60) };
+                        let title = if n.title.trim().is_empty() {
+                            untitled(zh).to_owned()
+                        } else {
+                            clip(&n.title, 60)
+                        };
                         format!("{title}{mark}")
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            Some(to_app(json!({
-                "token": wants.token,
-                "env": wants.env,
-                "title": title,
-                "body": clip_lines(&body, 240),
-                "category": if failed > 0 { "ATTENTION" } else { "FINISHED" },
-                "thread": "finished",
-                "collapse": "finished",
-                "data": { "host": host },
-            }), wants))
+            Some(to_app(
+                json!({
+                    "token": wants.token,
+                    "env": wants.env,
+                    "title": title,
+                    "body": clip_lines(&body, 240),
+                    "category": if failed > 0 { "ATTENTION" } else { "FINISHED" },
+                    "thread": "finished",
+                    "collapse": "finished",
+                    "data": { "host": host },
+                }),
+                wants,
+            ))
         }
     }
 }
 
 /// The push that the plan's limit is near: `label` (`Claude · Weekly`) at
 /// `percent`, running out at `ends` when the pace says so.
-pub fn usage_push(host: &str, label: &str, percent: u32, ends: Option<&str>, wants: &Wants) -> Value {
+pub fn usage_push(
+    host: &str,
+    label: &str,
+    percent: u32,
+    ends: Option<&str>,
+    wants: &Wants,
+) -> Value {
     let zh = zh(&wants.lang);
-    let mut body = if zh { format!("{label} 已用 {percent}%") } else { format!("{label} is at {percent}%") };
+    let mut body = if zh {
+        format!("{label} 已用 {percent}%")
+    } else {
+        format!("{label} is at {percent}%")
+    };
     if let Some(ends) = ends {
-        body.push_str(&if zh { format!("，按当前速度约 {ends} 用完") } else { format!(": at this pace it runs out around {ends}") });
+        body.push_str(&if zh {
+            format!("，按当前速度约 {ends} 用完")
+        } else {
+            format!(": at this pace it runs out around {ends}")
+        });
     }
-    to_app(json!({
-        "token": wants.token,
-        "env": wants.env,
-        "title": if zh { "套餐额度" } else { "Plan limit" },
-        "body": body,
-        "category": Kind::Usage.category(),
-        "thread": "usage",
-        "collapse": format!("usage-{}", clip(label, 40)),
-        "data": { "host": host },
-    }), wants)
+    to_app(
+        json!({
+            "token": wants.token,
+            "env": wants.env,
+            "title": if zh { "套餐额度" } else { "Plan limit" },
+            "body": body,
+            "category": Kind::Usage.category(),
+            "thread": "usage",
+            "collapse": format!("usage-{}", clip(label, 40)),
+            "data": { "host": host },
+        }),
+        wants,
+    )
 }
 
 // ------------------------------------------------------- the Live Activity
@@ -771,7 +934,9 @@ impl Summary {
     /// reason to show (not for one waiting out the usage limit alone, which
     /// may be hours away).
     pub fn active(&self) -> bool {
-        self.rows.iter().any(|r| !matches!(r.stage, Stage::Done | Stage::Failed | Stage::Limited))
+        self.rows
+            .iter()
+            .any(|r| !matches!(r.stage, Stage::Done | Stage::Failed | Stage::Limited))
     }
 
     fn count(&self, f: impl Fn(Stage) -> bool) -> usize {
@@ -781,7 +946,11 @@ impl Summary {
     /// The approvals and questions it shows, by id: one new among them is
     /// said aloud on the Live Activity.
     pub fn asking(&self) -> Vec<String> {
-        self.rows.iter().filter(|r| r.stage.waiting()).map(|r| r.permission.clone().unwrap_or_else(|| r.agent.clone())).collect()
+        self.rows
+            .iter()
+            .filter(|r| r.stage.waiting())
+            .map(|r| r.permission.clone().unwrap_or_else(|| r.agent.clone()))
+            .collect()
     }
 }
 
@@ -793,7 +962,12 @@ fn mark(provider: &str) -> String {
         "gemini" => "GE".into(),
         "antigravity" => "AG".into(),
         "opencode" => "OC".into(),
-        other => other.chars().filter(char::is_ascii_alphanumeric).take(2).collect::<String>().to_ascii_uppercase(),
+        other => other
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(2)
+            .collect::<String>()
+            .to_ascii_uppercase(),
     }
 }
 
@@ -847,7 +1021,15 @@ pub enum ActivityEvent {
 /// computer called `host` at the gateway (which the activity keeps, to
 /// say which computer it is of). `alert`: a word said aloud with it (a new
 /// approval); a start always has one, as Apple asks.
-pub fn activity_push(host: &str, token: &str, event: ActivityEvent, summary: &Summary, wants: &Wants, alert: Option<(String, String)>, now: i64) -> Value {
+pub fn activity_push(
+    host: &str,
+    token: &str,
+    event: ActivityEvent,
+    summary: &Summary,
+    wants: &Wants,
+    alert: Option<(String, String)>,
+    now: i64,
+) -> Value {
     let zh = zh(&wants.lang);
     let state = activity_state(summary, wants);
     let mut activity = json!({
@@ -863,7 +1045,11 @@ pub fn activity_push(host: &str, token: &str, event: ActivityEvent, summary: &Su
         _ => None,
     };
     if let Some((title, body)) = alert {
-        let (title, body) = if wants.hide { ("Aries".to_owned(), start_words(summary, zh)) } else { (clip(&title, 80), clip(&body, 160)) };
+        let (title, body) = if wants.hide {
+            ("Aries".to_owned(), start_words(summary, zh))
+        } else {
+            (clip(&title, 80), clip(&body, 160))
+        };
         activity["alert"] = json!({ "title": title, "body": body });
     }
     match event {
@@ -874,7 +1060,10 @@ pub fn activity_push(host: &str, token: &str, event: ActivityEvent, summary: &Su
         ActivityEvent::End => activity["dismissal"] = json!(now + 15 * 60),
         ActivityEvent::Update => {}
     }
-    to_app(json!({ "token": token, "env": wants.env, "activity": activity }), wants)
+    to_app(
+        json!({ "token": token, "env": wants.env, "activity": activity }),
+        wants,
+    )
 }
 
 /// A push, with the app it goes to (`app`, its APNs topic) when the device
@@ -889,7 +1078,10 @@ fn to_app(mut push: Value, wants: &Wants) -> Value {
 
 /// "2 running, 1 waits for you."
 fn start_words(summary: &Summary, zh: bool) -> String {
-    let (waiting, running) = (summary.count(Stage::waiting), summary.count(|s| s == Stage::Running));
+    let (waiting, running) = (
+        summary.count(Stage::waiting),
+        summary.count(|s| s == Stage::Running),
+    );
     match (zh, waiting) {
         (true, 0) => format!("{running} 个对话运行中"),
         (true, w) => format!("{w} 个对话在等你"),
@@ -901,8 +1093,21 @@ fn start_words(summary: &Summary, zh: bool) -> String {
 /// The words a new approval or question is said aloud with on the Live
 /// Activity: the conversation, and what it asks.
 pub fn activity_alert(row: &Row, zh: bool) -> (String, String) {
-    let title = if row.title.trim().is_empty() { untitled(zh).to_owned() } else { row.title.clone() };
-    let body = if row.detail.trim().is_empty() { row.stage.words(zh).to_owned() } else { format!("{}{}{}", row.stage.words(zh), if zh { "：" } else { ": " }, row.detail) };
+    let title = if row.title.trim().is_empty() {
+        untitled(zh).to_owned()
+    } else {
+        row.title.clone()
+    };
+    let body = if row.detail.trim().is_empty() {
+        row.stage.words(zh).to_owned()
+    } else {
+        format!(
+            "{}{}{}",
+            row.stage.words(zh),
+            if zh { "：" } else { ": " },
+            row.detail
+        )
+    };
     (title, body)
 }
 
@@ -933,7 +1138,11 @@ pub fn clip(text: &str, max: usize) -> String {
 
 /// `text` with its lines kept (each squeezed), in at most `max` characters.
 fn clip_lines(text: &str, max: usize) -> String {
-    let lines: Vec<String> = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect();
     cut(&lines.join("\n"), max)
 }
 
@@ -941,7 +1150,10 @@ fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
-    text.chars().take(max.saturating_sub(1)).chain(['…']).collect()
+    text.chars()
+        .take(max.saturating_sub(1))
+        .chain(['…'])
+        .collect()
 }
 
 /// A reply's first words for a notification: its text without Markdown's
@@ -956,7 +1168,11 @@ pub fn excerpt(markdown: &str) -> String {
             fence = !fence;
             continue;
         }
-        if fence || t.is_empty() || t.chars().all(|c| matches!(c, '-' | '*' | '_' | '=' | '|' | ':' | ' ')) {
+        if fence
+            || t.is_empty()
+            || t.chars()
+                .all(|c| matches!(c, '-' | '*' | '_' | '=' | '|' | ':' | ' '))
+        {
             continue;
         }
         // A heading ("## Done") is a label, not what was said: kept only
@@ -966,13 +1182,25 @@ pub fn excerpt(markdown: &str) -> String {
             continue;
         }
         let t = t.trim_start_matches(['>', ' ']);
-        let t = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).unwrap_or(t);
+        let t = t
+            .strip_prefix("- ")
+            .or_else(|| t.strip_prefix("* "))
+            .unwrap_or(t);
         out.push(unmark(t));
-        if out.iter().map(|l: &String| l.chars().count()).sum::<usize>() > 240 {
+        if out
+            .iter()
+            .map(|l: &String| l.chars().count())
+            .sum::<usize>()
+            > 240
+        {
             break;
         }
     }
-    if out.is_empty() { headings.join(" ") } else { out.join(" ") }
+    if out.is_empty() {
+        headings.join(" ")
+    } else {
+        out.join(" ")
+    }
 }
 
 /// A line without emphasis marks and with links as their words.
@@ -982,7 +1210,9 @@ fn unmark(line: &str) -> String {
     while let Some(c) = chars.next() {
         match c {
             '*' | '`' => {}
-            '_' if s.ends_with(' ') || s.is_empty() || chars.peek().is_none_or(|n| *n == ' ' || *n == '_') => {}
+            '_' if s.ends_with(' ')
+                || s.is_empty()
+                || chars.peek().is_none_or(|n| *n == ' ' || *n == '_') => {}
             // `[words](address)`: the words.
             ']' if chars.peek() == Some(&'(') => {
                 for n in chars.by_ref() {
@@ -1003,35 +1233,67 @@ fn unmark(line: &str) -> String {
 /// What a pressed action asks of the computer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    Permission { agent: String, permission: String, allow: bool },
-    Reply { agent: String, text: String },
+    Permission {
+        agent: String,
+        permission: String,
+        allow: bool,
+    },
+    Reply {
+        agent: String,
+        text: String,
+    },
     /// The device forgot this computer: its push registration (by the id
     /// it made for itself) goes, and so does its own pairing.
-    Forget { device: String },
+    Forget {
+        device: String,
+    },
     /// The device's Live Activity of this computer, started by a push while
     /// the app was not open: its token (empty: it ended), plus an optional
     /// APNs device token identifying which paired device sent the report.
-    Activity { live: String, device: Option<String> },
+    Activity {
+        live: String,
+        device: Option<String>,
+    },
 }
 
 /// The action a device sealed to the computer (the sealed JSON of
 /// `docs/push.md`), for [`check_act`].
 pub fn act_json(token: &str, at: u64, act: &Act) -> Value {
     match act {
-        Act::Permission { agent, permission, allow } => json!({ "token": token, "at": at, "kind": "permission", "agent": agent, "permission": permission, "allow": allow }),
-        Act::Reply { agent, text } => json!({ "token": token, "at": at, "kind": "reply", "agent": agent, "text": text }),
-        Act::Forget { device } => json!({ "token": token, "at": at, "kind": "forget", "device": device }),
-        Act::Activity { live, device: Some(dev) } if !dev.is_empty() => {
+        Act::Permission {
+            agent,
+            permission,
+            allow,
+        } => {
+            json!({ "token": token, "at": at, "kind": "permission", "agent": agent, "permission": permission, "allow": allow })
+        }
+        Act::Reply { agent, text } => {
+            json!({ "token": token, "at": at, "kind": "reply", "agent": agent, "text": text })
+        }
+        Act::Forget { device } => {
+            json!({ "token": token, "at": at, "kind": "forget", "device": device })
+        }
+        Act::Activity {
+            live,
+            device: Some(dev),
+        } if !dev.is_empty() => {
             json!({ "token": token, "at": at, "kind": "activity", "live": live, "device": dev })
         }
-        Act::Activity { live, .. } => json!({ "token": token, "at": at, "kind": "activity", "live": live }),
+        Act::Activity { live, .. } => {
+            json!({ "token": token, "at": at, "kind": "activity", "live": live })
+        }
     }
 }
 
 /// The action in `sealed`, opened with the bridge's `secret`, when one of
 /// `tokens` (the paired devices') made it within the last ten minutes of
 /// `now` (seconds). The token it came with, too.
-pub fn check_act(secret: &[u8; 32], sealed: &str, tokens: &[String], now: u64) -> Result<(String, Act), &'static str> {
+pub fn check_act(
+    secret: &[u8; 32],
+    sealed: &str,
+    tokens: &[String],
+    now: u64,
+) -> Result<(String, Act), &'static str> {
     check_act_inner(secret, sealed, tokens, now).map(|(token, _, _, act)| (token, act))
 }
 
@@ -1043,7 +1305,12 @@ fn check_act_inner(
 ) -> Result<(String, u64, [u8; 24], Act), &'static str> {
     let (plain, nonce) = open_with_nonce(secret, sealed).ok_or("not for this computer")?;
     let v: Value = serde_json::from_slice(&plain).map_err(|_| "not an action")?;
-    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
     let token = s("token");
     if token.is_empty() || !tokens.contains(&token) {
         return Err("not a paired device");
@@ -1053,9 +1320,18 @@ fn check_act_inner(
         return Err("too old");
     }
     let act = match s("kind").as_str() {
-        "permission" => Act::Permission { agent: s("agent"), permission: s("permission"), allow: v.get("allow").and_then(Value::as_bool).unwrap_or(false) },
-        "reply" => Act::Reply { agent: s("agent"), text: s("text") },
-        "forget" => Act::Forget { device: s("device") },
+        "permission" => Act::Permission {
+            agent: s("agent"),
+            permission: s("permission"),
+            allow: v.get("allow").and_then(Value::as_bool).unwrap_or(false),
+        },
+        "reply" => Act::Reply {
+            agent: s("agent"),
+            text: s("text"),
+        },
+        "forget" => Act::Forget {
+            device: s("device"),
+        },
         "activity" => {
             let live = s("live");
             if !live.is_empty() && !hex_token(&live) {
@@ -1074,7 +1350,9 @@ fn check_act_inner(
         _ => return Err("unknown action"),
     };
     let complete = match &act {
-        Act::Permission { agent, permission, .. } => !agent.is_empty() && !permission.is_empty(),
+        Act::Permission {
+            agent, permission, ..
+        } => !agent.is_empty() && !permission.is_empty(),
         Act::Reply { agent, text } => !agent.is_empty() && !text.trim().is_empty(),
         Act::Forget { device } => !device.is_empty(),
         Act::Activity { .. } => true,
@@ -1266,14 +1544,20 @@ pub fn gateway_url(endpoint: &str, tls: bool, query: &str) -> Option<String> {
     if endpoint.is_empty() || endpoint.starts_with("relay.paseo.sh") {
         return None;
     }
-    Some(format!("{}://{endpoint}/push?{query}", if tls { "wss" } else { "ws" }))
+    Some(format!(
+        "{}://{endpoint}/push?{query}",
+        if tls { "wss" } else { "ws" }
+    ))
 }
 
 pub(crate) fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod pbt_tests;
+#[cfg(test)]
+mod tests;

@@ -65,7 +65,9 @@ fn with_models<T>(f: impl FnOnce(&mut HashMap<String, Vec<Value>>) -> T) -> T {
 
 pub fn models(settings: &Value) -> Vec<Value> {
     with_models(|models| models.get(&profile(settings)).cloned()).unwrap_or_else(|| {
-        vec![json!({"id":DEFAULT_MODEL,"label":"CLI default","isDefault":true,"thinkingOptions":[]})]
+        vec![
+            json!({"id":DEFAULT_MODEL,"label":"CLI default","isDefault":true,"thinkingOptions":[]}),
+        ]
     })
 }
 
@@ -82,8 +84,10 @@ pub(super) fn remember(settings: &Value, session: &Value) -> bool {
         .flat_map(super::grok::values)
         .filter_map(|choice| {
             let id = choice["value"].as_str()?;
-            Some(json!({"id":id,"label":choice["name"].as_str().unwrap_or(id),
-                "description":choice["description"]}))
+            Some(
+                json!({"id":id,"label":choice["name"].as_str().unwrap_or(id),
+                "description":choice["description"]}),
+            )
         })
         .collect();
     let level = effort.and_then(|option| option["currentValue"].as_str());
@@ -288,14 +292,32 @@ async fn reply(
 /// closed again. Whether that changed what is listed.
 pub async fn refresh(settings: &Value, cwd: &str) -> io::Result<bool> {
     tokio::time::timeout(Duration::from_secs(40), async {
-        let mut process = Some(spawn(settings, cwd, &[("DSH_PERMISSION_MODE", "read-only")])?);
+        let mut process = Some(spawn(
+            settings,
+            cwd,
+            &[("DSH_PERMISSION_MODE", "read-only")],
+        )?);
         reply(&mut process, 1, "initialize", initialize()).await?;
-        let opened = reply(&mut process, 2, "session/new", json!({"cwd":cwd,"mcpServers":[]})).await?;
+        let opened = reply(
+            &mut process,
+            2,
+            "session/new",
+            json!({"cwd":cwd,"mcpServers":[]}),
+        )
+        .await?;
         if let Some(session) = opened["sessionId"].as_str() {
-            let _ = reply(&mut process, 3, "session/close", json!({"sessionId":session})).await;
+            let _ = reply(
+                &mut process,
+                3,
+                "session/close",
+                json!({"sessionId":session}),
+            )
+            .await;
         }
         if !process.as_ref().is_some_and(Process::current) {
-            return Err(io::Error::other("DeepSeek Harness changed while it was asked"));
+            return Err(io::Error::other(
+                "DeepSeek Harness changed while it was asked",
+            ));
         }
         Ok(remember(settings, &opened))
     })
@@ -346,17 +368,25 @@ mod tests {
 
     #[test]
     fn a_call_is_the_kind_its_tool_does() {
-        let bash = tidy(&json!({"title":"bash","kind":"other","rawInput":{"command":"ls","workdir":"/w"}}));
+        let bash = tidy(
+            &json!({"title":"bash","kind":"other","rawInput":{"command":"ls","workdir":"/w"}}),
+        );
         assert_eq!(bash["kind"], "execute");
         assert_eq!(bash["rawInput"]["cwd"], "/w");
-        assert_eq!(tidy(&json!({"title":"write","rawInput":{"file_path":"/a"}}))["kind"], "edit");
+        assert_eq!(
+            tidy(&json!({"title":"write","rawInput":{"file_path":"/a"}}))["kind"],
+            "edit"
+        );
         assert_eq!(tidy(&json!({"title":"grep"}))["kind"], "search");
         let patch = tidy(&json!({"title":"apply_patch","rawInput":{
             "input":"*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+y\n*** End Patch"}}));
         assert_eq!(patch["rawInput"]["file_path"], "src/a.rs");
         let search = tidy(&json!({"title":"web_search","rawInput":{"queries":["a","b"]}}));
         assert_eq!(search["rawInput"]["query"], "a, b");
-        assert_eq!(tidy(&json!({"title":"subagent","kind":"other"}))["kind"], "other");
+        assert_eq!(
+            tidy(&json!({"title":"subagent","kind":"other"}))["kind"],
+            "other"
+        );
         let todo = todos(&json!({"title":"todo_write","rawInput":{"todos":[
             {"content":"A","status":"completed"},{"content":"B","status":"in_progress"}]}}))
         .unwrap();
@@ -372,7 +402,9 @@ mod tests {
         assert_eq!(permission("full-access", false), "danger-full-access");
         assert_eq!(permission("full-access", true), "read-only");
         assert!(explained("llm: MISSING_CREDENTIAL for DEEPSEEK_API_KEY").is_some());
-        let none = explained("turn failed: llm-deepseek: no API key for provider route \"deepseek-official\"");
+        let none = explained(
+            "turn failed: llm-deepseek: no API key for provider route \"deepseek-official\"",
+        );
         assert_eq!(
             super::super::classify_failure(None, none.unwrap()),
             super::super::FailureKind::Auth

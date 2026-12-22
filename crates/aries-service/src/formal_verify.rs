@@ -5,8 +5,10 @@
 //! - Exhaustively checks a bounded execution horizon against the REAL production code
 //!   to verify that every counterexample discovered in our formal audit is eliminated.
 
-use crate::provider::policy::{AccessPolicy, Decision, OrchestrationContext, ToolRequest, evaluate};
 use crate::provider::Start;
+use crate::provider::policy::{
+    AccessPolicy, Decision, OrchestrationContext, ToolRequest, evaluate,
+};
 use crate::timeline::Timeline;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -59,9 +61,15 @@ fn bmc1_timeline_after_pagination_exhaustive_zero_skip_proof() {
             let op = ops[n % 4];
             n /= 4;
             let item = match op {
-                Op::User => json!({"type": "user_message", "text": format!("u{step}"), "messageId": format!("m{step}")}),
-                Op::Tool0 => json!({"type": "tool_call", "callId": "c0", "name": "read", "status": format!("s{step}")}),
-                Op::Tool1 => json!({"type": "tool_call", "callId": "c1", "name": "edit", "status": format!("s{step}")}),
+                Op::User => {
+                    json!({"type": "user_message", "text": format!("u{step}"), "messageId": format!("m{step}")})
+                }
+                Op::Tool0 => {
+                    json!({"type": "tool_call", "callId": "c0", "name": "read", "status": format!("s{step}")})
+                }
+                Op::Tool1 => {
+                    json!({"type": "tool_call", "callId": "c1", "name": "edit", "status": format!("s{step}")})
+                }
                 Op::Text => json!({"type": "assistant_message", "text": format!("t{step}")}),
             };
             tl.push(&item);
@@ -82,7 +90,10 @@ fn bmc1_timeline_after_pagination_exhaustive_zero_skip_proof() {
             let mut guard = 0;
             loop {
                 guard += 1;
-                assert!(guard <= 20, "Pagination did not terminate for code={code} limit={limit}");
+                assert!(
+                    guard <= 20,
+                    "Pagination did not terminate for code={code} limit={limit}"
+                );
                 let page = tl.page(
                     "ep",
                     &json!({
@@ -320,12 +331,12 @@ fn bmc3_worktree_gc_safety_bfs_model_zero_data_loss() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     struct WtState {
         archived: bool,
-        active_ref: bool,         // another active workspace/worker references the same canonical dir
-        dirty: bool,              // uncommitted files
-        head_gen: u8,             // 0 = base, 1 = commit1, 2 = commit2
+        active_ref: bool, // another active workspace/worker references the same canonical dir
+        dirty: bool,      // uncommitted files
+        head_gen: u8,     // 0 = base, 1 = commit1, 2 = commit2
         merged_head_sha: Option<u8>, // recorded `mergedHeadSha`
-        branch_merged: bool,      // git merge-base --is-ancestor
-        applied: bool,            // `lineage.appliedAt`
+        branch_merged: bool, // git merge-base --is-ancestor
+        applied: bool,    // `lineage.appliedAt`
         deleted: bool,
     }
 
@@ -367,7 +378,10 @@ fn bmc3_worktree_gc_safety_bfs_model_zero_data_loss() {
         if s.deleted {
             // SAFETY INVARIANT: A deleted worktree MUST NOT have had active references,
             // uncommitted dirty edits (unless already applied with no follow-up), or unmerged commits.
-            assert!(!s.active_ref, "SAFETY VIOLATION: deleted active-referenced worktree {s:?}");
+            assert!(
+                !s.active_ref,
+                "SAFETY VIOLATION: deleted active-referenced worktree {s:?}"
+            );
             if !s.applied {
                 assert!(!s.dirty, "SAFETY VIOLATION: deleted dirty worktree {s:?}");
                 assert!(
@@ -409,10 +423,7 @@ fn bmc3_worktree_gc_safety_bfs_model_zero_data_loss() {
             });
         }
         // Apply worker changes
-        nexts.push(WtState {
-            applied: true,
-            ..s
-        });
+        nexts.push(WtState { applied: true, ..s });
         // FollowUpPrompt (W2: clears `appliedAt`!)
         if s.applied {
             nexts.push(WtState {
@@ -481,7 +492,10 @@ fn bmc4_vars_confidentiality_atomic_import_and_keychain_non_resurrection() {
     )
     .unwrap();
     let st_pub = crate::vars::read_store(&dir).unwrap();
-    assert_eq!(crate::vars::shown(&st_pub)["vars"][0]["value"], "public-value");
+    assert_eq!(
+        crate::vars::shown(&st_pub)["vars"][0]["value"],
+        "public-value"
+    );
 
     // A4.4: Atomic `import()` — if 2nd entry fails validation (bad account flag), 1st entry MUST NOT be committed!
     let bad_import = crate::vars::import(
@@ -666,10 +680,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
     }
 
     // Class 2: Variable expansion, `cd -`, `sed` write/exec, and `/tmp`-hosted Aries home protection (P0-1)
-    let tmp_aries_root = PathBuf::from(format!(
-        "/tmp/aries-bmc5-tmp-home-{}",
-        crate::state::id()
-    ));
+    let tmp_aries_root = PathBuf::from(format!("/tmp/aries-bmc5-tmp-home-{}", crate::state::id()));
     let tmp_skill = tmp_aries_root
         .join("skills")
         .join("aries-orchestration")
@@ -877,7 +888,11 @@ fn bmc6_push_replay_multidevice_non_thrashing_and_memory_invariants() {
 
     let mut deduper = aries_push::ActDeduper::default();
     // Accept early with negative clock skew (now - 590)
-    assert!(deduper.check_fresh(&sec, &sealed, &tokens, now - 590).is_ok());
+    assert!(
+        deduper
+            .check_fresh(&sec, &sealed, &tokens, now - 590)
+            .is_ok()
+    );
     // Exact replay rejected
     assert_eq!(
         deduper.check_fresh(&sec, &sealed, &tokens, now + 5),
@@ -895,7 +910,11 @@ fn bmc6_push_replay_multidevice_non_thrashing_and_memory_invariants() {
     );
     // Distinct newly-sealed action succeeds
     let sealed2 = aries_push::seal(&pubk, &plain);
-    assert!(deduper.check_fresh(&sec, &sealed2, &tokens, now + 5).is_ok());
+    assert!(
+        deduper
+            .check_fresh(&sec, &sealed2, &tokens, now + 5)
+            .is_ok()
+    );
 
     // Capacity preservation: 1024 unexpired actions MUST NOT evict the first unexpired action!
     let mut cap_deduper = aries_push::ActDeduper::default();
@@ -1040,8 +1059,12 @@ fn bmc6_push_replay_multidevice_non_thrashing_and_memory_invariants() {
         "lineage": {"parentAgentId": "root", "visibility": "promoted", "notifyParent": false}
     });
     st.agents.insert("pw".into(), promoted.clone());
-    let note = crate::push::note_of(&st, "pw", aries_push::Kind::Finished, "done".into(), None).unwrap();
-    assert!(!note.worker, "Promoted worker must not be flagged as subtask");
+    let note =
+        crate::push::note_of(&st, "pw", aries_push::Kind::Finished, "done".into(), None).unwrap();
+    assert!(
+        !note.worker,
+        "Promoted worker must not be flagged as subtask"
+    );
     assert!(!crate::push::quiet(&promoted, aries_push::Kind::Finished));
 
     // A3: Memory PEM secret detection, CRLF frontmatter, and promoted Role::Full
@@ -1091,8 +1114,9 @@ fn bmc7_production_wired_lifecycle_gc_and_isolated_copy_invariants() {
         all_rel.contains(&"cache/results.json".to_owned()),
         "Full-copy walker must not exclude cache/ files: {all_rel:?}"
     );
-    let copied = crate::orchestration::copy_isolated_dir_artifacts(&run_dir, &target_dir, None, false)
-        .expect("full copy succeeds");
+    let copied =
+        crate::orchestration::copy_isolated_dir_artifacts(&run_dir, &target_dir, None, false)
+            .expect("full copy succeeds");
     assert!(copied.contains(&"report.md".to_owned()));
     assert!(copied.contains(&"cache/results.json".to_owned()));
     assert!(target_dir.join("report.md").is_file());
@@ -1255,8 +1279,14 @@ fn bmc7_production_wired_lifecycle_gc_and_isolated_copy_invariants() {
         let cleaned = crate::worktree_gc::cleanup_worker_if_safe(&shared, "promoted-worker", true)
             .await
             .unwrap();
-        assert!(!cleaned, "Promoted worker must NEVER be cleaned up when former parent is archived!");
-        assert!(promoted_wt.is_dir(), "Promoted worker directory must remain intact!");
+        assert!(
+            !cleaned,
+            "Promoted worker must NEVER be cleaned up when former parent is archived!"
+        );
+        assert!(
+            promoted_wt.is_dir(),
+            "Promoted worker directory must remain intact!"
+        );
 
         // Step 1: W finishes while G is still running -> real `on_finished` persists `deferredParentNotification = true`
         crate::orchestration::on_finished(
@@ -1296,7 +1326,11 @@ fn bmc7_production_wired_lifecycle_gc_and_isolated_copy_invariants() {
                     .is_none(),
                 "deferredParentNotification must be cleared once delivery is durably enqueued"
             );
-            let r_inbox = h.state.inbox.get("root-r").expect("R must receive W's delivery");
+            let r_inbox = h
+                .state
+                .inbox
+                .get("root-r")
+                .expect("R must receive W's delivery");
             assert_eq!(r_inbox.len(), 1);
             assert_eq!(r_inbox[0]["workerId"], json!("worker-w"));
             assert_eq!(r_inbox[0]["reply"], json!("W final answer"));

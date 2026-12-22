@@ -222,6 +222,7 @@ pnpm run typecheck
 
 ```sh
 cargo test --workspace --locked  # 服务和推送
+cargo fmt --all                  # 改完 Rust 后运行，CI 会检查
 ```
 
 ### 目录结构

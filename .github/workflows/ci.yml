@@ -93,7 +93,7 @@ jobs:
           }
           echo "desktop=$(match '^(desktop/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.oxlintrc\.json|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "mobile=$(match '^(mobile/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.oxlintrc\.json|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
-          echo "rust=$(match '^(crates/|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "rust=$(match '^(crates/|desktop/e2e/interop/|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "relay=$(match '^(relay/|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "desktop_e2e=$(match '^(desktop/|packages/|crates/|relay/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
 
@@ -196,6 +196,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # rustfmt's defaults (no rustfmt.toml). The interop tests' crate is a
+      # workspace of its own that no other job builds on a pull request.
+      - run: cargo fmt --all --check
+      - run: cargo fmt --check
+        working-directory: desktop/e2e/interop
       - uses: Swatinem/rust-cache@v2
         with:
           key: rust
@@ -416,6 +423,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: relay

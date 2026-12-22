@@ -40,7 +40,10 @@ fn plan(subscription: Option<&str>, tier: Option<&str>) -> Option<String> {
     let subscription = subscription.filter(|name| !name.is_empty())?;
     let mut label = subscription.to_owned();
     label[..1].make_ascii_uppercase();
-    match tier.and_then(|tier| tier.rsplit('_').next()).filter(|tier| tier.ends_with('x')) {
+    match tier
+        .and_then(|tier| tier.rsplit('_').next())
+        .filter(|tier| tier.ends_with('x'))
+    {
         Some(tier) => Some(format!("{label} {tier}")),
         None => Some(label),
     }
@@ -52,20 +55,31 @@ fn login(kept: &str) -> Option<Login> {
     let oauth = &kept["claudeAiOauth"];
     let token = oauth["accessToken"].as_str()?;
     // A token goes into a header line: nothing but what a token is made of.
-    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/=".contains(&byte)) {
+    if token.is_empty()
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/=".contains(&byte))
+    {
         return None;
     }
     Some(Login {
         token: token.to_owned(),
         expires: oauth["expiresAt"].as_i64(),
-        plan: plan(oauth["subscriptionType"].as_str(), oauth["rateLimitTier"].as_str()),
+        plan: plan(
+            oauth["subscriptionType"].as_str(),
+            oauth["rateLimitTier"].as_str(),
+        ),
     })
 }
 
 async fn output(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
     let mut child = Command::new(program)
         .args(args)
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -74,8 +88,13 @@ async fn output(program: &str, args: &[&str], input: Option<&str>) -> Option<Str
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         stdin.write_all(input.as_bytes()).await.ok()?;
     }
-    let done = timeout(Duration::from_secs(20), child.wait_with_output()).await.ok()?.ok()?;
-    done.status.success().then(|| String::from_utf8_lossy(&done.stdout).into_owned())
+    let done = timeout(Duration::from_secs(20), child.wait_with_output())
+        .await
+        .ok()?
+        .ok()?;
+    done.status
+        .success()
+        .then(|| String::from_utf8_lossy(&done.stdout).into_owned())
 }
 
 /// The Keychain item Claude Code keeps its sign-in in: its usual one, or
@@ -96,13 +115,30 @@ async fn keychain(settings: &Value) -> Option<Login> {
         None => KEYCHAIN.to_owned(),
     };
     let user = std::env::var("USER").unwrap_or_default();
-    let named = user.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
-    let account = if named && !user.is_empty() { user.as_str() } else { "claude-code-user" };
+    let named = user
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
+    let account = if named && !user.is_empty() {
+        user.as_str()
+    } else {
+        "claude-code-user"
+    };
     for args in [
-        vec!["find-generic-password", "-a", account, "-w", "-s", service.as_str()],
+        vec![
+            "find-generic-password",
+            "-a",
+            account,
+            "-w",
+            "-s",
+            service.as_str(),
+        ],
         vec!["find-generic-password", "-w", "-s", service.as_str()],
     ] {
-        if let Some(found) = output("/usr/bin/security", &args, None).await.as_deref().and_then(login) {
+        if let Some(found) = output("/usr/bin/security", &args, None)
+            .await
+            .as_deref()
+            .and_then(login)
+        {
             return Some(found);
         }
     }
@@ -119,16 +155,27 @@ async fn signed_in(settings: &Value) -> Option<Login> {
     if let Some(found) = keychain(settings).await {
         return Some(found);
     }
-    let file = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join(".credentials.json");
+    let file =
+        crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join(".credentials.json");
     login(&tokio::fs::read_to_string(file).await.ok()?)
 }
 
 /// Whether the provider runs on Anthropic's own plan: not on another
 /// endpoint, Bedrock or Vertex.
 fn on_a_plan(settings: &Value) -> bool {
-    let set = |name: &str| settings.pointer(&format!("/env/{name}")).and_then(Value::as_str).filter(|value| !value.is_empty());
-    let on = |name: &str| set(name).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    let elsewhere = set("ANTHROPIC_BASE_URL").is_some_and(|url| url.trim_end_matches('/') != "https://api.anthropic.com");
+    let set = |name: &str| {
+        settings
+            .pointer(&format!("/env/{name}"))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let on = |name: &str| {
+        set(name).is_some_and(|value| {
+            matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        })
+    };
+    let elsewhere = set("ANTHROPIC_BASE_URL")
+        .is_some_and(|url| url.trim_end_matches('/') != "https://api.anthropic.com");
     !(elsewhere || on("CLAUDE_CODE_USE_BEDROCK") || on("CLAUDE_CODE_USE_VERTEX"))
 }
 
@@ -162,8 +209,16 @@ fn slug(name: &str) -> String {
 /// in `limits`, or by an older answer's `seven_day_<model>`).
 fn windows(answer: &Value) -> Vec<Value> {
     let mut out = Vec::new();
-    for (field, id, label) in [("five_hour", "five_hour", "Session"), ("seven_day", "weekly", "Weekly")] {
-        out.extend(window(id, label, &answer[field]["utilization"], &answer[field]["resets_at"]));
+    for (field, id, label) in [
+        ("five_hour", "five_hour", "Session"),
+        ("seven_day", "weekly", "Weekly"),
+    ] {
+        out.extend(window(
+            id,
+            label,
+            &answer[field]["utilization"],
+            &answer[field]["resets_at"],
+        ));
     }
     let mut scoped: Vec<(String, String, Value, Value)> = Vec::new();
     for limit in answer["limits"].as_array().into_iter().flatten() {
@@ -175,7 +230,9 @@ fn windows(answer: &Value) -> Vec<Value> {
                 Some("session" | "five_hour") => Some(("five_hour", "Session")),
                 _ => None,
             };
-            if let Some((id, label)) = known.filter(|(id, _)| !out.iter().any(|window| window["id"] == *id)) {
+            if let Some((id, label)) =
+                known.filter(|(id, _)| !out.iter().any(|window| window["id"] == *id))
+            {
                 out.extend(window(id, label, &limit["percent"], &limit["resets_at"]));
             }
             continue;
@@ -185,12 +242,23 @@ fn windows(answer: &Value) -> Vec<Value> {
         }
         for dimension in ["model", "surface"] {
             let scope = &limit["scope"][dimension];
-            let id = scope["id"].as_str().map(str::trim).filter(|id| !id.is_empty());
-            let Some(name) = scope["display_name"].as_str().map(str::trim).filter(|name| !name.is_empty()).or(id) else {
+            let id = scope["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+            let Some(name) = scope["display_name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .or(id)
+            else {
                 continue;
             };
             scoped.push((
-                format!("weekly_{dimension}_{}", id.map_or_else(|| slug(name), str::to_owned)),
+                format!(
+                    "weekly_{dimension}_{}",
+                    id.map_or_else(|| slug(name), str::to_owned)
+                ),
                 name.to_owned(),
                 limit["percent"].clone(),
                 limit["resets_at"].clone(),
@@ -198,10 +266,18 @@ fn windows(answer: &Value) -> Vec<Value> {
             break;
         }
     }
-    for (field, name) in [("seven_day_opus", "Opus"), ("seven_day_omelette", "Omelette")] {
+    for (field, name) in [
+        ("seven_day_opus", "Opus"),
+        ("seven_day_omelette", "Omelette"),
+    ] {
         let id = format!("weekly_model_{}", slug(name));
         if answer[field].is_object() && !scoped.iter().any(|(known, ..)| *known == id) {
-            scoped.push((id, name.to_owned(), answer[field]["utilization"].clone(), answer[field]["resets_at"].clone()));
+            scoped.push((
+                id,
+                name.to_owned(),
+                answer[field]["utilization"].clone(),
+                answer[field]["resets_at"].clone(),
+            ));
         }
     }
     for (id, name, used, resets) in scoped {
@@ -229,7 +305,13 @@ fn kept<T>(key: &str, with: impl FnOnce(&mut Kept) -> T) -> T {
     if !all.iter().any(|(known, _)| known == key) {
         all.push((key.to_owned(), Kept::default()));
     }
-    with(&mut all.iter_mut().find(|(known, _)| known == key).expect("just added").1)
+    with(
+        &mut all
+            .iter_mut()
+            .find(|(known, _)| known == key)
+            .expect("just added")
+            .1,
+    )
 }
 
 /// Fast, non-blocking lookup of the last cached quota windows for Claude provider `name`
@@ -263,16 +345,30 @@ async fn ask(token: &str) -> Result<Value, (String, Option<Duration>)> {
     let out = output("curl", &["--config", "-"], Some(&config))
         .await
         .ok_or_else(|| plain("Could not reach Anthropic for Claude's usage"))?;
-    let (body, status) = out.rsplit_once('\n').ok_or_else(|| plain("Anthropic's answer could not be read"))?;
+    let (body, status) = out
+        .rsplit_once('\n')
+        .ok_or_else(|| plain("Anthropic's answer could not be read"))?;
     let mut status = status.split_whitespace();
     match status.next() {
-        Some("200") => serde_json::from_str(body).map_err(|_| plain("Anthropic's answer could not be read")),
-        Some("401" | "403") => Err(plain("Claude Code's sign-in was refused: sign in again in Claude Code")),
-        Some("429") => {
-            let wait = status.next().and_then(|seconds| seconds.parse::<u64>().ok()).map(Duration::from_secs);
-            Err(("Anthropic limits how often usage is read: try again later".to_owned(), wait))
+        Some("200") => {
+            serde_json::from_str(body).map_err(|_| plain("Anthropic's answer could not be read"))
         }
-        Some(code) => Err(plain(&format!("Anthropic answered {code} for Claude's usage"))),
+        Some("401" | "403") => Err(plain(
+            "Claude Code's sign-in was refused: sign in again in Claude Code",
+        )),
+        Some("429") => {
+            let wait = status
+                .next()
+                .and_then(|seconds| seconds.parse::<u64>().ok())
+                .map(Duration::from_secs);
+            Err((
+                "Anthropic limits how often usage is read: try again later".to_owned(),
+                wait,
+            ))
+        }
+        Some(code) => Err(plain(&format!(
+            "Anthropic answered {code} for Claude's usage"
+        ))),
         None => Err(plain("Anthropic's answer could not be read")),
     }
 }
@@ -297,13 +393,14 @@ async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
         .map(str::trim)
         .filter(|label| !label.is_empty())
         .unwrap_or(if name == "claude" { "Claude" } else { name });
-    let entry = |windows: Vec<Value>, error: Option<&str>| {
-        json!({"providerId":name,"family":"claude","displayName":label,"planLabel":login.plan,"windows":windows,"error":error})
-    };
+    let entry = |windows: Vec<Value>, error: Option<&str>| json!({"providerId":name,"family":"claude","displayName":label,"planLabel":login.plan,"windows":windows,"error":error});
     let now = Instant::now();
     let (recent, waiting) = kept(name, |kept| {
         (
-            kept.read.clone().filter(|(at, _)| now.duration_since(*at) < FRESH).map(|(_, windows)| windows),
+            kept.read
+                .clone()
+                .filter(|(at, _)| now.duration_since(*at) < FRESH)
+                .map(|(_, windows)| windows),
             kept.wait_until.is_some_and(|until| until > now),
         )
     });
@@ -315,10 +412,15 @@ async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
         // Asked not to ask yet: the last reading, which still holds roughly.
         return Some(match last() {
             Some(windows) => entry(windows, None),
-            None => entry(Vec::new(), Some("Anthropic limits how often usage is read: try again later")),
+            None => entry(
+                Vec::new(),
+                Some("Anthropic limits how often usage is read: try again later"),
+            ),
         });
     }
-    let expired = login.expires.is_some_and(|at| at <= chrono::Utc::now().timestamp_millis());
+    let expired = login
+        .expires
+        .is_some_and(|at| at <= chrono::Utc::now().timestamp_millis());
     if expired {
         return Some(entry(
             last().unwrap_or_default(),
@@ -354,12 +456,19 @@ mod tests {
             "subscriptionType":"max","rateLimitTier":"default_claude_max_20x"}}"#;
         assert_eq!(
             login(kept),
-            Some(Login { token: "sk-ant-oat01-abc_DEF-123".into(), expires: Some(1_794_999_999_000), plan: Some("Max 20x".into()) })
+            Some(Login {
+                token: "sk-ant-oat01-abc_DEF-123".into(),
+                expires: Some(1_794_999_999_000),
+                plan: Some("Max 20x".into())
+            })
         );
         assert_eq!(plan(Some("pro"), None), Some("Pro".into()));
         assert_eq!(plan(None, Some("default_claude_max_5x")), None);
         // Not a token's letters: nothing that could end the header's line.
-        assert_eq!(login(r#"{"claudeAiOauth":{"accessToken":"a\"\nurl = \"http://elsewhere"}}"#), None);
+        assert_eq!(
+            login(r#"{"claudeAiOauth":{"accessToken":"a\"\nurl = \"http://elsewhere"}}"#),
+            None
+        );
         assert_eq!(login(r#"{"claudeAiOauth":{}}"#), None);
         assert_eq!(login("not json"), None);
     }
@@ -383,7 +492,13 @@ mod tests {
         let windows = windows(&answer);
         let read: Vec<(&str, &str, f64)> = windows
             .iter()
-            .map(|window| (window["id"].as_str().unwrap(), window["label"].as_str().unwrap(), window["usedPct"].as_f64().unwrap()))
+            .map(|window| {
+                (
+                    window["id"].as_str().unwrap(),
+                    window["label"].as_str().unwrap(),
+                    window["usedPct"].as_f64().unwrap(),
+                )
+            })
             .collect();
         assert_eq!(
             read,
@@ -408,14 +523,20 @@ mod tests {
                     "scope": {"model": {"display_name": "Fable", "id": null}, "surface": null}}
             ]
         });
-        let ids: Vec<_> = super::windows(&today).iter().map(|window| window["id"].as_str().unwrap().to_owned()).collect();
+        let ids: Vec<_> = super::windows(&today)
+            .iter()
+            .map(|window| window["id"].as_str().unwrap().to_owned())
+            .collect();
         assert_eq!(ids, ["weekly", "weekly_model_fable"]);
         // Named in `limits` alone: still read.
         let only_limits = json!({"limits": [
             {"group": "session", "kind": "session", "percent": 12, "scope": null},
             {"group": "weekly", "kind": "weekly_all", "percent": 30, "scope": null}
         ]});
-        let ids: Vec<_> = super::windows(&only_limits).iter().map(|window| window["id"].as_str().unwrap().to_owned()).collect();
+        let ids: Vec<_> = super::windows(&only_limits)
+            .iter()
+            .map(|window| window["id"].as_str().unwrap().to_owned())
+            .collect();
         assert_eq!(ids, ["five_hour", "weekly"]);
     }
 
@@ -424,21 +545,35 @@ mod tests {
     #[tokio::test]
     #[ignore = "reads this host's Claude Code sign-in and asks Anthropic"]
     async fn live_claude_plan_is_read() {
-        let entry = read("claude", &json!({})).await.expect("Claude Code is signed in on this host");
+        let entry = read("claude", &json!({}))
+            .await
+            .expect("Claude Code is signed in on this host");
         assert!(entry["error"].is_null(), "{}", entry["error"]);
         let windows = entry["windows"].as_array().unwrap();
         for window in windows {
-            println!("{} | {} | {}% | resets {}", window["id"], window["label"], window["usedPct"], window["resetsAt"]);
+            println!(
+                "{} | {} | {}% | resets {}",
+                window["id"], window["label"], window["usedPct"], window["resetsAt"]
+            );
         }
         println!("plan: {}", entry["planLabel"]);
-        assert!(windows.iter().any(|window| window["id"] == "five_hour" || window["id"] == "weekly"), "{entry}");
+        assert!(
+            windows
+                .iter()
+                .any(|window| window["id"] == "five_hour" || window["id"] == "weekly"),
+            "{entry}"
+        );
     }
 
     #[test]
     fn a_provider_on_another_endpoint_has_no_plan_to_read() {
         assert!(on_a_plan(&json!({})));
-        assert!(on_a_plan(&json!({"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com/"}})));
-        assert!(!on_a_plan(&json!({"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}})));
+        assert!(on_a_plan(
+            &json!({"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com/"}})
+        ));
+        assert!(!on_a_plan(
+            &json!({"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}})
+        ));
         assert!(!on_a_plan(&json!({"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}})));
     }
 }

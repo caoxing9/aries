@@ -11,6 +11,7 @@
 //! process goes after a while with nothing to do and comes back with the
 //! next prompt.
 
+pub(crate) mod acp;
 pub(crate) mod antigravity;
 pub(crate) mod claude;
 pub(crate) mod codex;
@@ -18,9 +19,8 @@ pub(crate) mod compaction;
 pub(crate) mod diff;
 pub(crate) mod dsh;
 pub(crate) mod elicitation;
-pub(crate) mod acp;
-pub(crate) mod install;
 pub(crate) mod grok;
+pub(crate) mod install;
 pub(crate) mod policy;
 
 pub use policy::{AccessPolicy, OrchestrationContext};
@@ -240,7 +240,8 @@ pub fn classify_failure(status: Option<u64>, message: &str) -> FailureKind {
         return FailureKind::RateLimited;
     }
     // Local CLI startup timeouts are not remote network disconnects.
-    if lower.contains("did not start in time") || lower.contains("did not report its version in time")
+    if lower.contains("did not start in time")
+        || lower.contains("did not report its version in time")
     {
         return FailureKind::Fatal;
     }
@@ -686,7 +687,8 @@ pub fn start(
     let (commands, inbox) = mpsc::unbounded_channel();
     let task = tokio::task::spawn_local(async move {
         if !references.is_empty() {
-            let (values, failed) = crate::vars::resolve(start.orchestration.aries_home.as_deref(), &references).await;
+            let (values, failed) =
+                crate::vars::resolve(start.orchestration.aries_home.as_deref(), &references).await;
             for (name, why) in failed {
                 eprintln!("Environment variable {name} not set from 1Password: {why}");
             }
@@ -721,7 +723,9 @@ pub async fn commands(
     outdated: &crate::models::watch::Outdated,
 ) -> io::Result<(Value, bool)> {
     match family {
-        "claude" => claude::commands(settings, cwd).await.map(|list| (list, true)),
+        "claude" => claude::commands(settings, cwd)
+            .await
+            .map(|list| (list, true)),
         "codex" => codex::commands(settings, cwd).await,
         "antigravity" => antigravity::commands(settings, cwd, outdated)
             .await
@@ -827,7 +831,10 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
 }
 
 pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
-    if !matches!(provider, "codex" | "claude" | "gemini" | "antigravity" | "grok" | "dsh") {
+    if !matches!(
+        provider,
+        "codex" | "claude" | "gemini" | "antigravity" | "grok" | "dsh"
+    ) {
         return None;
     }
     // Antigravity's CLI is `agy` (`antigravity` may be its editor's).
@@ -1299,15 +1306,10 @@ pub fn snapshot(config: &Value) -> Value {
                 for m in list.iter_mut() {
                     let is_wanted = m["id"].as_str() == Some(wanted);
                     m["isDefault"] = json!(is_wanted);
-                    if is_wanted
-                        && let Some(think) = default_thinking
-                    {
-                        let ok = m["thinkingOptions"]
-                            .as_array()
-                            .is_none_or(|opts| {
-                                opts.is_empty()
-                                    || opts.iter().any(|o| o["id"].as_str() == Some(think))
-                            });
+                    if is_wanted && let Some(think) = default_thinking {
+                        let ok = m["thinkingOptions"].as_array().is_none_or(|opts| {
+                            opts.is_empty() || opts.iter().any(|o| o["id"].as_str() == Some(think))
+                        });
                         if ok {
                             m["defaultThinkingOptionId"] = json!(think);
                         }
@@ -1527,10 +1529,13 @@ pub(crate) fn pieces<'a>(text: &'a str, images: &'a [Value]) -> Vec<Piece<'a>> {
     };
     let (mut at, mut after) = (0, Vec::new());
     for image in images {
-        let end = image["name"].as_str().filter(|n| !n.trim().is_empty()).and_then(|name| {
-            let mark = format!("[{}]", name.trim());
-            text[at..].find(&mark).map(|i| at + i + mark.len())
-        });
+        let end = image["name"]
+            .as_str()
+            .filter(|n| !n.trim().is_empty())
+            .and_then(|name| {
+                let mark = format!("[{}]", name.trim());
+                text[at..].find(&mark).map(|i| at + i + mark.len())
+            });
         match end {
             Some(end) => {
                 words(&mut out, &text[at..end]);
@@ -1545,7 +1550,13 @@ pub(crate) fn pieces<'a>(text: &'a str, images: &'a [Value]) -> Vec<Piece<'a>> {
     out
 }
 
-pub(crate) fn tool(call: &str, name: &str, status: &str, detail: Value, error: Option<&str>) -> Value {
+pub(crate) fn tool(
+    call: &str,
+    name: &str,
+    status: &str,
+    detail: Value,
+    error: Option<&str>,
+) -> Value {
     let detail = diff::normalize_tool_detail(detail);
     json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":detail,"error":error})
 }
@@ -1571,11 +1582,20 @@ mod tests {
             ]
         );
         // A picture first, then words; no blank words between.
-        assert_eq!(pieces("[image.png]", &images[..1]), vec![Piece::Text("[image.png]"), Piece::Image(&a)]);
+        assert_eq!(
+            pieces("[image.png]", &images[..1]),
+            vec![Piece::Text("[image.png]"), Piece::Image(&a)]
+        );
         // Unnamed (an older client) or not in the text: after the words.
         let old = json!({"data":"C","mimeType":"image/png"});
-        assert_eq!(pieces("look", std::slice::from_ref(&old)), vec![Piece::Text("look"), Piece::Image(&old)]);
-        assert_eq!(pieces("", std::slice::from_ref(&old)), vec![Piece::Image(&old)]);
+        assert_eq!(
+            pieces("look", std::slice::from_ref(&old)),
+            vec![Piece::Text("look"), Piece::Image(&old)]
+        );
+        assert_eq!(
+            pieces("", std::slice::from_ref(&old)),
+            vec![Piece::Image(&old)]
+        );
     }
 
     #[test]
@@ -1596,7 +1616,10 @@ mod tests {
             .iter()
             .filter_map(|entry| entry["provider"].as_str())
             .collect();
-        assert!(!names.contains(&"gemini"), "gemini is hidden from default list: {names:?}");
+        assert!(
+            !names.contains(&"gemini"),
+            "gemini is hidden from default list: {names:?}"
+        );
         for entry in snapshot["entries"].as_array().unwrap() {
             let offered = entry["defaultModeId"].as_str().unwrap();
             // These providers start in their own default mode.
@@ -1646,7 +1669,11 @@ mod tests {
         }
 
         // Adding local credentials flips signed-in to true.
-        std::fs::write(claude_dir.join(".credentials.json"), "{\"claudeAiOauth\":{}}").unwrap();
+        std::fs::write(
+            claude_dir.join(".credentials.json"),
+            "{\"claudeAiOauth\":{}}",
+        )
+        .unwrap();
         std::fs::write(codex_dir.join("auth.json"), "{\"tokens\":{}}").unwrap();
         std::fs::write(gemini_dir.join("oauth_creds.json"), "{}").unwrap();
         assert!(local_signed_in("claude", &claude_cfg));
@@ -1668,7 +1695,11 @@ mod tests {
             std::fs::write(grok_dir.join("auth.json"), "{}").unwrap();
             assert!(!local_signed_in("grok", &grok_cfg));
         }
-        std::fs::write(grok_dir.join("auth.json"), format!("{{\"k\":\"{}\"}}", "x".repeat(64))).unwrap();
+        std::fs::write(
+            grok_dir.join("auth.json"),
+            format!("{{\"k\":\"{}\"}}", "x".repeat(64)),
+        )
+        .unwrap();
         assert!(local_signed_in("grok", &grok_cfg));
     }
 
@@ -1702,7 +1733,10 @@ mod tests {
             FailureKind::RateLimited
         );
         assert_eq!(
-            classify_failure(None, "Antigravity did not go on: the account's quota may be used up"),
+            classify_failure(
+                None,
+                "Antigravity did not go on: the account's quota may be used up"
+            ),
             FailureKind::RateLimited
         );
         assert_eq!(
