@@ -54,6 +54,7 @@ const hosts = {
   disconnect: call('hosts:disconnect'),
   revoke: call('hosts:revoke'),
   revokeAll: call('hosts:revokeAll'),
+  renameDevice: call('hosts:renameDevice'),
   setFolder: call('hosts:setFolder'),
   relay: call('hosts:relay'),
   setRelay: call('hosts:setRelay'),

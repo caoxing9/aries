@@ -2,8 +2,8 @@
 // version, pairing a device, the relay, updating a service that is not this
 // Mac's own), whether this Mac runs agents of its own, the spaces on this Mac
 // (switch, rename, a monthly limit, remove; a new one), and the devices that
-// reach it (connected and paired, each kept to a folder or not; unpairing
-// all).
+// reach it (connected and paired, each renamed, kept to a folder or not;
+// unpairing all).
 
 import { Activity, Copy, FolderPlus, Link2, Pencil, Trash2, ArrowDown } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -28,6 +28,7 @@ type Dialog =
   | { kind: 'cap'; home: string; name: string }
   | { kind: 'remove'; id: string; name: string; folder: string }
   | { kind: 'create' }
+  | { kind: 'renameDevice'; id: string; name: string }
   | { kind: 'folder'; id: string; name: string; folder: string | null }
   | { kind: 'revoke' }
 
@@ -155,6 +156,18 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
         </Sheet>
       )}
       {dialog?.kind === 'create' && <CreateSpaceDialog onClose={close} />}
+      {dialog?.kind === 'renameDevice' && (
+        <RenameSheet
+          title={t('Rename device')}
+          current={dialog.name}
+          onClose={close}
+          onSave={(v) =>
+            void api()
+              .renameDevice(dialog.id, v)
+              .catch(failed(t('Could not save the setting')))
+          }
+        />
+      )}
       {dialog?.kind === 'folder' && (
         <Sheet title={tf('Folder of “{}”', dialog.name)} width={560} onOpenChange={(o) => !o && close()}>
           <p className="text-[12px] leading-[19px] text-muted-foreground">
@@ -420,6 +433,17 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
   const devices = useHosts((s) => s.devices)
   const connected = devices?.connections ?? []
   const paired = devices?.paired ?? []
+  const renameButton = (id: string, name: string) => (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-label={t('Rename')}
+      title={t('Rename')}
+      onClick={() => onDialog({ kind: 'renameDevice', id, name })}
+    >
+      <Pencil />
+    </Button>
+  )
   const folderButton = (id: string, name: string, folder: string | null) => (
     <Button size="sm" variant="outline" onClick={() => onDialog({ kind: 'folder', id, name, folder })}>
       {folder ? t('Folder…') : t('Limit to a folder…')}
@@ -438,7 +462,8 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
         if (own?.folder) hint += ` · ${tf('only {}', own.folder)}`
         return (
           <SRow key={`c${c.conn}`} title={c.device} hint={hint}>
-            <div className="flex gap-1">
+            <div className="flex items-center gap-1">
+              {own && renameButton(own.id, own.name)}
               {own && folderButton(own.id, own.name, own.folder)}
               <Button size="sm" variant="outline" onClick={() => void api().disconnect(c.conn)}>
                 {t('Disconnect')}
@@ -454,7 +479,8 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
           if (p.folder) hint += ` · ${tf('only {}', p.folder)}`
           return (
             <SRow key={`p${p.id}`} title={p.name} hint={hint}>
-              <div className="flex gap-1">
+              <div className="flex items-center gap-1">
+                {renameButton(p.id, p.name)}
                 {folderButton(p.id, p.name, p.folder)}
                 <Button size="sm" variant="outline" onClick={() => void api().revoke(p.id)}>
                   {t('Remove')}

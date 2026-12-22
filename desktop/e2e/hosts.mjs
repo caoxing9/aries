@@ -1,7 +1,7 @@
 // Phones and hosts from end to end, in the app: its bridge, with a phone
 // that is the earlier phone app's Rust code (`e2e/interop`, `pnpm run interop`
 // builds it) on the LAN and through a local relay; a pairing request
-// allowed; another computer (a second service behind a Rust bridge) added
+// allowed, the device renamed; another computer (a second service behind a Rust bridge) added
 // from the host line's menu, connected to and back; a new space. All from
 // Settings › Connections and the host line's menu.
 //   pnpm run build && node e2e/hosts.mjs
@@ -150,6 +150,17 @@ try {
   const { answer } = await asking.next('answer')
   if (answer.type !== 'aries_pair_ok') throw new Error(`not paired: ${JSON.stringify(answer)}`)
   await until(async () => (await main.getByText('Ada’s iPhone').count()) > 0)
+  // Named here: the list and the bridge's file have the new name.
+  await main.getByText('Devices', { exact: true }).first().waitFor()
+  const paired = main.getByText('Ada’s iPhone', { exact: true })
+  await paired.locator('xpath=ancestor::*[.//button][1]').getByRole('button', { name: 'Rename', exact: true }).click()
+  await dialog.getByText('Rename device').waitFor()
+  await t.shot('hosts-4-rename-device')
+  await dialog.getByRole('textbox').fill('Kitchen phone')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await main.getByText('Kitchen phone', { exact: true }).waitFor()
+  if (!readFileSync(join(t.home, '.aries', 'bridge.json'), 'utf8').includes('"Kitchen phone"'))
+    throw new Error('the new name is not kept')
   // The two phones gone, the one paired stays listed.
   await main.getByText(/Connected now, through the relay/).waitFor({ state: 'detached', timeout: 20_000 })
   await scroll(page, 'Devices')

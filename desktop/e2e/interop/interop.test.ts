@@ -350,6 +350,14 @@ describe('a phone (Rust) through this bridge', () => {
       payload: { projects: [{ projectRootPath: realProject }] },
     })
 
+    // Named here: kept in the file, and what it connects as from then on.
+    bridge.renameDevice(device.id, '  Kitchen phone ')
+    bridge.renameDevice(device.id, '   ')
+    expect(bridge.devices().find((d) => d.id === device.id)!.name).toBe('Kitchen phone')
+    expect(bridgeFile().devices.find((d: { id: string }) => d.id === device.id).name).toBe('Kitchen phone')
+    await interop('phone', answer.link, 'lan', 'ignored').all()
+    expect(events.filter((e) => e.type === 'connected').at(-1)!.device).toBe('Kitchen phone')
+
     // Kept to a folder the project is not in: the list leaves it out.
     bridge.setFolder(device.id, join(home, 'elsewhere'))
     const kept = await interop('phone', answer.link, 'lan', 'ignored').all()
