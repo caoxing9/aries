@@ -2513,9 +2513,14 @@ fn session(
     let computer = may_act
         .then(|| crate::computer::for_session(&host.home, &config))
         .flatten();
+    // Web pages through OpenSkydive, where the user chose that.
+    let skydive = computer
+        .as_ref()
+        .and_then(|_| crate::computer::skydive_for_session(&host.home, &config));
     if family == "claude"
         && let Some(driver) = computer.as_deref()
-        && let Some(dir) = crate::computer::ensure_claude_plugin(&host.home, driver)
+        && let Some(dir) =
+            crate::computer::ensure_claude_plugin(&host.home, driver, skydive.as_deref())
     {
         plugins.push(dir.display().to_string());
     }
@@ -2538,10 +2543,11 @@ fn session(
     let worker_instructions = field("workerInstructions");
     let base_prompt =
         provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
-    let base_prompt = provider::join_instructions(
-        base_prompt.as_deref(),
-        computer.is_some().then(crate::computer::hint),
-    );
+    let computer_hint = computer
+        .is_some()
+        .then(|| crate::computer::hint(skydive.is_some()));
+    let base_prompt =
+        provider::join_instructions(base_prompt.as_deref(), computer_hint.as_deref());
     let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
     let vars_hint = crate::vars::hint(&names);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
@@ -2572,6 +2578,7 @@ fn session(
         todo: todo_on,
         // Claude has it from its plugin folder instead.
         computer: computer.filter(|_| family != "claude"),
+        skydive: skydive.filter(|_| family != "claude"),
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
     if let Some(board_shared) =

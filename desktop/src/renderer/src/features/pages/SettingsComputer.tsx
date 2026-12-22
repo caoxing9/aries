@@ -23,6 +23,10 @@ interface ComputerStatus {
   downloading: boolean
   error: string | null
   embedded: boolean
+  /** What web pages go through; absent from a service that cannot choose. */
+  browser?: 'cua-driver' | 'openskydive'
+  /** Whether OpenSkydive is on, on the service's computer. */
+  skydive?: boolean
 }
 
 export function ComputerSection() {
@@ -49,9 +53,12 @@ export function ComputerSection() {
     window.addEventListener('focus', again)
     // And as soon as one comes while System Settings is in front (the drag-to-allow bar).
     const off = mine ? window.aries.computer?.onChanged?.(setGrants) : undefined
+    // OpenSkydive turned on or off below: whether web pages can go through it.
+    const offSkydive = mine ? window.aries.computer?.onSkydiveChanged?.(() => void ask('computer/status')) : undefined
     return () => {
       window.removeEventListener('focus', again)
       off?.()
+      offSkydive?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -113,6 +120,28 @@ export function ComputerSection() {
                 {t('Download')}
               </Button>
             ) : null}
+          </SRow>
+        )}
+        {status && enabled && status.embedded && status.browser && (
+          <SRow
+            id="computer-browser"
+            title={t('Web pages through OpenSkydive')}
+            hint={
+              status.skydive
+                ? t(
+                    'Agents work in your browser as you would, so Chrome does not ask you to allow debugging. The browser comes to the front while they do. Off: through Cua Driver, in the background.',
+                  )
+                : t('Turn on OpenSkydive first. Until then web pages go through Cua Driver.')
+            }
+          >
+            <Switch
+              checked={status.browser === 'openskydive'}
+              disabled={!status.skydive && status.browser !== 'openskydive'}
+              onCheckedChange={(on) =>
+                void ask('computer/set', { browser: on ? 'openskydive' : 'cua-driver' }).then(() => loadConfig())
+              }
+              aria-label={t('Web pages through OpenSkydive')}
+            />
           </SRow>
         )}
         {showGrants && grants && (
