@@ -54,7 +54,14 @@ deliveries carry the default worker kind, and peer replies carry `kind: "peer"`.
 The service migrates legacy `peerInbox` entries during startup and then uses the
 same persistence, pause, restart, and retry path for both delivery types.
 Peer return routing is stored in the execution contract as `returnRoute` and
-legacy `peerReturn` records are migrated at startup.
+legacy `peerReturn` records are migrated at startup. The route remains host-only
+and is removed from client projections.
+
+Settlement metadata is durable before an asynchronous diff or artifact scan
+starts. An in-memory in-flight guard prevents the periodic reconciler from
+replaying a live scan, and the settling marker is cleared in the same persisted
+transition that enqueues the parent delivery. Inbox entries are deduplicated by
+worker and execution attempt, including restart replay of failed workers.
 
 Ownership handoff is also persisted through the execution contract. When a
 parent is canceled, archived, times out, or trips its circuit breaker, affected
@@ -89,6 +96,7 @@ UI never trusts a static `appliedAt` flag alone.
 - When a worker finishes with `Outcome::Completed` **and** an empty assistant reply **and** its last tool calls had permission/policy denials (or zero text output after a failed tool call), the worker records `lineage.outcome = "interrupted"` (and `status = "interrupted"` in its delivery payload + `attentionReason = "interrupted"`) instead of falsely reporting `"completed"`.
 - Provider adapters emit a structured `Event::PolicyDenied` timeline item. The service uses it as the primary interruption signal and keeps the older provider-error text classifier only for timelines written by older service versions.
 - Read-only shell policy (`provider/policy.rs`): allow `echo`, safe read-only `sed -n '/pattern/...'` regex address ranges, and literal variable dataflow for inspection pipelines. The parser still rejects command substitutions, unknown variables, `-i`, `-f`, `w`, `W`, `e`, and write/exec flags.
+- Read-only variable dataflow accepts only standalone literal assignments. It rejects rebinding, variable command names, variable redirect targets, and assignments mixed with a command or pipeline. A structured policy denial followed by an assistant answer in the same turn is treated as a completed turn.
 - Clean up temporary `<home>/review-diffs/<worker_id>.diff` automatically when a read-only reviewer finishes its turn (kept only if a follow-up turn is actively running).
 
 ### 1.5 Read-Receipt Deduplication (Lody-style)
@@ -96,7 +104,7 @@ UI never trusts a static `appliedAt` flag alone.
 
 ### 1.6 Structured Delivery Metadata
 - `host::send_turn` accepts optional `orchestration` metadata persisted on the timeline `user_message` item (`source: "orchestration"`, `orchestration: { workers: [{ workerId, label, provider, model, role, status, group, isolation, diffStat, error }] }`).
-- Clients consume structured `orchestration.workers` directly instead of regex-parsing `Worker result: label (provider, status)` or dumping raw `Coalesced results from N workers` English strings. Legacy timeline items without `orchestration` metadata fall back to a fixed, non-greedy tail parser.
+- Clients consume structured `orchestration.workers` directly instead of regex-parsing `Worker result: label (provider, status)` or dumping raw `Coalesced results from N workers` English strings. Each worker entry may include `execution` and `workerState`, so historical delivery status is stable even when the worker later runs another turn. Legacy timeline items without `orchestration` metadata fall back to a fixed, non-greedy tail parser.
 
 ---
 

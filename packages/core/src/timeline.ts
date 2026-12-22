@@ -627,6 +627,10 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
           files: Array.isArray(ds.files) ? ds.files.filter((f): f is string => typeof f === 'string') : [],
         }
       : undefined
+    const ex = e.execution && typeof e.execution === 'object' ? (e.execution as Json) : undefined
+    const ws = e.workerState && typeof e.workerState === 'object' ? (e.workerState as Json) : undefined
+    const interruption = ws?.interruption && typeof ws.interruption === 'object' ? (ws.interruption as Json) : undefined
+    const deliverable = ws?.deliverable && typeof ws.deliverable === 'object' ? (ws.deliverable as Json) : undefined
     workers.push({
       workerId: str(e, 'workerId') ?? '',
       label,
@@ -638,6 +642,34 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
       isolation: str(e, 'isolation'),
       ...(diffStat ? { diffStat } : {}),
       error: str(e, 'error'),
+      ...(ex
+        ? {
+            execution: {
+              phase: str(ex, 'phase'),
+              reason: str(ex, 'reason'),
+              detail: str(ex, 'detail'),
+            },
+          }
+        : {}),
+      ...(ws
+        ? {
+            workerState: {
+              phase: str(ws, 'phase'),
+              ...(interruption
+                ? { interruption: { code: str(interruption, 'code'), message: str(interruption, 'message') } }
+                : {}),
+              ...(deliverable
+                ? {
+                    deliverable: {
+                      owner: str(deliverable, 'owner'),
+                      actionable: typeof deliverable.actionable === 'boolean' ? deliverable.actionable : undefined,
+                      settledReason: str(deliverable, 'settledReason'),
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
     })
   }
   return workers.length ? { workers } : undefined

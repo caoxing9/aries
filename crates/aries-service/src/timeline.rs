@@ -375,21 +375,8 @@ impl Timeline {
         // Provider adapters report policy denials as a typed timeline item.
         // This is the primary path. The string classifier below remains only
         // for records written by older service versions.
-        if let Some(item) = slice
-            .iter()
-            .rev()
-            .find_map(|row| (row.item["type"] == "policy_denied").then_some(&row.item))
-        {
-            let message = item["message"]
-                .as_str()
-                .filter(|text| !text.trim().is_empty())
-                .unwrap_or("The execution policy denied a tool request");
-            return Some(TurnInterruption {
-                message: message.chars().take(180).collect(),
-                kind: InterruptionKind::PolicyDenied,
-            });
-        }
         let mut last_assistant_idx: Option<usize> = None;
+        let mut last_policy_denied: Option<(usize, &Value)> = None;
         let mut last_failed_tool: Option<(usize, String, bool)> = None;
         for (idx, row) in slice.iter().enumerate() {
             match row.item["type"].as_str() {
@@ -399,6 +386,9 @@ impl Timeline {
                         .is_some_and(|t| !t.trim().is_empty()) =>
                 {
                     last_assistant_idx = Some(idx);
+                }
+                Some("policy_denied") => {
+                    last_policy_denied = Some((idx, &row.item));
                 }
                 Some("tool_call") => {
                     let is_failed = row.item["status"] == "failed";
@@ -421,6 +411,18 @@ impl Timeline {
                 }
                 _ => {}
             }
+        }
+        if let Some((policy_idx, item)) = last_policy_denied
+            && !last_assistant_idx.is_some_and(|assistant_idx| assistant_idx > policy_idx)
+        {
+            let message = item["message"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or("The execution policy denied a tool request");
+            return Some(TurnInterruption {
+                message: message.chars().take(180).collect(),
+                kind: InterruptionKind::PolicyDenied,
+            });
         }
         let (fail_idx, msg, is_policy_denial) = last_failed_tool?;
         let recovered = last_assistant_idx.is_some_and(|a_idx| a_idx > fail_idx);

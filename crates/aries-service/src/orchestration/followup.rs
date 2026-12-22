@@ -198,13 +198,19 @@ fn last_said(host: &mut Host, agent: &str) -> Option<(String, bool)> {
 }
 
 /// Hands a reply to the conversation that asked for it, as a turn of its own.
-fn deliver(shared: &Shared, host: &mut Host, to: &str, from: &str, text: &str) {
+fn deliver(
+    shared: &Shared,
+    host: &mut Host,
+    to: &str,
+    from: &str,
+    text: &str,
+) -> Result<(), String> {
     let (title, provider) = named(host, from);
     let prompt = format!(
         "[Aries · the reply of the conversation \"{title}\" ({provider}) to what you sent it. Its agent wrote this, not the user. \
          Carry on with the user's task: send it more only if real work remains, otherwise tell the user where things stand.]\n\n{text}"
     );
-    if let Err(error) = host::send_turn(
+    host::send_turn(
         shared,
         host,
         to,
@@ -213,9 +219,8 @@ fn deliver(shared: &Shared, host: &mut Host, to: &str, from: &str, text: &str) {
         Some("peer"),
         &json!(id()),
         &json!({"from": {"agentId": from, "title": title, "provider": provider}}),
-    ) {
-        eprintln!("Handing {from}'s reply to {to}: {error}");
-    }
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn deliver_queued_peer(shared: &Shared, to: &str, item: &Value) -> Result<(), String> {
@@ -293,7 +298,11 @@ pub(crate) fn on_peer_finished(
                 enqueue_peer_delivery(&mut host, &to, agent_id, &text);
                 let _ = host.persist();
             } else {
-                deliver(shared, &mut host, &to, agent_id, &text);
+                if let Err(error) = deliver(shared, &mut host, &to, agent_id, &text) {
+                    enqueue_peer_delivery(&mut host, &to, agent_id, &text);
+                    let _ = host.persist();
+                    eprintln!("Handing {agent_id}'s reply to {to}: {error}");
+                }
             }
         }
     }

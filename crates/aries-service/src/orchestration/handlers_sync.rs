@@ -451,6 +451,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             let worker_id = text(request, "workerId")?.to_owned();
             let (out, parent_id) = {
                 let mut host = shared.borrow_mut();
+                host.settling_workers.remove(worker_id.as_str());
                 let agent = host
                     .state
                     .agents
@@ -464,11 +465,12 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 if !agent["lineage"].is_object() {
                     agent["lineage"] = json!({});
                 }
+                crate::orchestration::execution::promote_to_user(agent, "user_promoted");
+                crate::orchestration::execution::clear_settling(agent);
                 if let Some(lineage) = agent["lineage"].as_object_mut() {
                     lineage.insert("visibility".into(), json!("promoted"));
                     lineage.insert("notifyParent".into(), json!(false));
                     lineage.remove("wakeGroupId");
-                    lineage.remove("settling");
                     lineage.remove("deferredParentNotification");
                     lineage.remove("deferredReply");
                 }
@@ -512,8 +514,12 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                         }
                         if node_id == &agent_id {
                             node["consecutiveWorkerFailures"] = json!(0);
+                            let was_error = node["status"] == "error";
                             if node["status"] == "error" {
                                 node["status"] = json!("idle");
+                            }
+                            if was_error {
+                                crate::orchestration::execution::mark_resumed(node);
                             }
                             if matches!(
                                 node["attentionReason"].as_str(),

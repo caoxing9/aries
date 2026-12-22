@@ -285,13 +285,9 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
       {workers.map((w, idx) => {
         const targetId = resolveDeliveredWorkerId(agentId, w, agents)
         const liveAgent = targetId ? agents[targetId] : undefined
-        const workerPhase = liveAgent?.workerState?.phase || w.workerState?.phase
-        const effectiveStatus =
-          workerPhase === 'interrupted' ||
-          liveAgent?.lineage?.outcome === 'interrupted' ||
-          liveAgent?.attentionReason === 'interrupted'
-            ? 'interrupted'
-            : workerPhase || w.status
+        // The delivery row is a historical settlement. A later live turn on
+        // the same worker must not rewrite the status of that old delivery.
+        const effectiveStatus = w.status || w.workerState?.phase || 'completed'
         const meta = deliveryStatusMeta(effectiveStatus)
         const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
         const provDisplay =

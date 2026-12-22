@@ -385,6 +385,7 @@ pub(crate) fn enforce_run_timeouts(shared: &Shared) {
                     agent["attentionReason"] = json!("error");
                     agent["lastError"] = json!(msg);
                     agent["updatedAt"] = json!(Utc::now().to_rfc3339());
+                    crate::orchestration::execution::finish_turn(agent, &outcome, None);
                 }
                 let _ = host.append(&agent_id, json!({ "type": "error", "message": msg }));
                 let _ = host.persist();

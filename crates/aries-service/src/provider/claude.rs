@@ -1607,7 +1607,12 @@ impl Claude {
                 let response = elicitation::response(&params, Some(elicitation::Grant::Once));
                 return self.send(reply(response)).await;
             }
-            super::policy::Decision::Deny { .. } => {
+            super::policy::Decision::Deny { message } => {
+                (self.emit)(Event::PolicyDenied {
+                    tool: format!("mcp__{server}"),
+                    reason: "policy_denied".to_owned(),
+                    message,
+                });
                 return self.send(reply(elicitation::response(&params, None))).await;
             }
             super::policy::Decision::Ask => {}

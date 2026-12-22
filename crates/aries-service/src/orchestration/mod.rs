@@ -557,6 +557,9 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("peerReturn");
         obj.remove("peerRounds");
         obj.remove("peerInbox");
+        if let Some(execution) = obj.get_mut("execution").and_then(Value::as_object_mut) {
+            execution.remove("returnRoute");
+        }
     }
 }
 

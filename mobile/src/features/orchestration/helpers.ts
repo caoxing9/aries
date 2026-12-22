@@ -10,6 +10,7 @@ import {
   type BoardItem,
   bubbledPendingOf,
   isRunning,
+  isWorkerActionableForApply,
   isSupervisedWorker,
   type Permission,
   type Provider,
@@ -145,11 +146,11 @@ export function workerHasUnappliedDiff(w: Agent): boolean {
     lineage?.isolation !== 'worktree' ||
     lineage.appliedAt ||
     lineage.settledAt ||
-    lineage.worktreeRemoved ||
-    lineage.managedBy === 'agent'
+    lineage.worktreeRemoved
   ) {
     return false
   }
+  if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
   const diff = lineage.diffStat
   return !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
 }
@@ -161,11 +162,11 @@ export function workerHasUnappliedArtifacts(w: Agent): boolean {
     lineage?.isolation !== 'isolated-dir' ||
     lineage.appliedAt ||
     lineage.settledAt ||
-    lineage.worktreeRemoved ||
-    lineage.managedBy === 'agent'
+    lineage.worktreeRemoved
   ) {
     return false
   }
+  if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
   return (lineage.artifacts?.length ?? 0) > 0
 }
 
@@ -550,23 +551,22 @@ export function resolveWorkerPrimaryAction(
   const diff = lineage?.diffStat
   const hasDiff = !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
   const artifacts = lineage?.artifacts ?? []
+  const canApply = isWorkerActionableForApply(worker)
 
-  if (isWorktree && hasDiff && !lineage?.appliedAt && !lineage?.settledAt && lineage?.managedBy !== 'agent') {
+  if (isWorktree && hasDiff && canApply) {
     return { kind: 'diff', fileCount: diff.files.length, emphasized: true }
   }
   if (
     isIsoDir &&
     artifacts.length > 0 &&
-    !lineage?.appliedAt &&
-    !lineage?.settledAt &&
-    lineage?.managedBy !== 'agent'
+    canApply
   ) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: true }
   }
-  if (isWorktree && hasDiff) {
+  if (isWorktree && hasDiff && canApply) {
     return { kind: 'diff', fileCount: diff.files.length, emphasized: false }
   }
-  if (isIsoDir && artifacts.length > 0) {
+  if (isIsoDir && artifacts.length > 0 && canApply) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: false }
   }
   if (opts.hasParent && opts.hasReply) {

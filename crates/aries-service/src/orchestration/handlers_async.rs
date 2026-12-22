@@ -2055,6 +2055,7 @@ pub(crate) async fn handle_async(
                     worker["archivedAt"] = now();
                     worker["status"] = json!("idle");
                     worker["pendingPermissions"] = json!([]);
+                    execution::mark_archived(worker);
                     if let Some(obj) = worker.as_object_mut() {
                         obj.remove("turnStartedAt");
                         obj.remove("timeoutBaseAt");
