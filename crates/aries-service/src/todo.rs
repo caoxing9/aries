@@ -169,9 +169,21 @@ fn delivery_idempotency_key(item_id: &str, preview: &ActionPreview) -> String {
     hasher.update(b"\0");
     hasher.update(preview.channel.as_bytes());
     hasher.update(b"\0");
-    hasher.update(preview.target_kind.as_deref().unwrap_or_default().as_bytes());
+    hasher.update(
+        preview
+            .target_kind
+            .as_deref()
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     hasher.update(b"\0");
-    hasher.update(preview.target_value.as_deref().unwrap_or_default().as_bytes());
+    hasher.update(
+        preview
+            .target_value
+            .as_deref()
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     hasher.update(b"\0");
     hasher.update(preview.text.as_bytes());
     let digest = hasher.finalize();
@@ -188,7 +200,9 @@ pub fn clear_session_confirms(session_id: &str) {
         return;
     }
     CONFIRM_STORE.with(|store| {
-        store.borrow_mut().retain(|_, rec| rec.session_id != session_id);
+        store
+            .borrow_mut()
+            .retain(|_, rec| rec.session_id != session_id);
     });
 }
 
@@ -662,7 +676,10 @@ pub fn load_all(home: &Path) -> Vec<TodoItem> {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
         if !valid_id(stem) {
             continue;
         }
@@ -710,7 +727,11 @@ pub fn save(home: &Path, item: &mut TodoItem) -> Result<(), String> {
     let root = dir(home);
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec_pretty(item).map_err(|e| e.to_string())?;
-    let tmp = root.join(format!(".{}.{}.tmp", item.id, uuid::Uuid::new_v4().simple()));
+    let tmp = root.join(format!(
+        ".{}.{}.tmp",
+        item.id,
+        uuid::Uuid::new_v4().simple()
+    ));
     let dest = root.join(format!("{}.json", item.id));
     fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &dest).map_err(|e| {
@@ -728,16 +749,15 @@ fn recover_orphaned_items(home: &Path, items: &mut [TodoItem], at: i64) -> bool 
                 if tracked && at - item.updated_at < STALE_CHECKING_MS {
                     continue;
                 }
-                item.status = if item.due_at.is_some()
-                    || item.schedule.remind_at.is_some_and(|t| t <= at)
-                {
-                    if item.due_at.is_none() {
-                        item.due_at = Some(at);
-                    }
-                    TodoStatus::Due
-                } else {
-                    TodoStatus::Scheduled
-                };
+                item.status =
+                    if item.due_at.is_some() || item.schedule.remind_at.is_some_and(|t| t <= at) {
+                        if item.due_at.is_none() {
+                            item.due_at = Some(at);
+                        }
+                        TodoStatus::Due
+                    } else {
+                        TodoStatus::Scheduled
+                    };
                 item.updated_at = at;
                 if save(home, item).is_ok() {
                     recovered = true;
@@ -937,9 +957,8 @@ async fn prepare_preview_for(
                 "ref": item.ref_info,
                 "who": item.who,
             });
-            let out =
-                crate::plugin::run_todo_action_preview(home, plugin_id, action_id, &payload)
-                    .await?;
+            let out = crate::plugin::run_todo_action_preview(home, plugin_id, action_id, &payload)
+                .await?;
             let channel = out["channel"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
@@ -1032,12 +1051,7 @@ async fn prepare_preview_for(
     }
 }
 
-fn apply_check_outcome(
-    item: &mut TodoItem,
-    result: &CheckOutcome,
-    from_scheduler: bool,
-    at: i64,
-) {
+fn apply_check_outcome(item: &mut TodoItem, result: &CheckOutcome, from_scheduler: bool, at: i64) {
     item.schedule.bypass_quiet_once = false;
     match &mut item.check {
         TodoCheck::Plugin {
@@ -1146,9 +1160,7 @@ pub fn tick(shared: &Shared) {
         }
 
         // 1. Auto-expire old untouched proposals (> 14 days).
-        if item.status == TodoStatus::Proposed
-            && item.expires_at.is_some_and(|exp| exp <= at)
-        {
+        if item.status == TodoStatus::Proposed && item.expires_at.is_some_and(|exp| exp <= at) {
             item.status = TodoStatus::Expired;
             item.updated_at = at;
             if save(&home, &mut item).is_ok() {
@@ -1158,8 +1170,7 @@ pub fn tick(shared: &Shared) {
         }
 
         // 2. Wake scheduled items when remindAt <= now.
-        if item.status == TodoStatus::Scheduled
-            && item.schedule.remind_at.is_some_and(|t| t <= at)
+        if item.status == TodoStatus::Scheduled && item.schedule.remind_at.is_some_and(|t| t <= at)
         {
             let honor_quiet = item.schedule.quiet_hours && !item.schedule.bypass_quiet_once;
             if honor_quiet && is_quiet_hours(at) {
@@ -1371,7 +1382,11 @@ fn propose_item(
                     .map(|s| s.chars().take(64).collect()),
             })
         }
-    } else if let Some(name) = request["who"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+    } else if let Some(name) = request["who"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(TodoPerson {
             name: name.chars().take(64).collect(),
             avatar: name.chars().next().map(|c| c.to_string()),
@@ -1971,7 +1986,10 @@ pub async fn handle(
                 );
             }
             if request.get("draftText").is_some_and(|v| !v.is_null()) {
-                return Err("Draft text must be bound during todo/action/prepare, not overridden on run".into());
+                return Err(
+                    "Draft text must be bound during todo/action/prepare, not overridden on run"
+                        .into(),
+                );
             }
             let id = request["id"].as_str().unwrap_or_default();
             let confirm_token = request["confirmToken"].as_str().unwrap_or_default();
@@ -2104,10 +2122,7 @@ pub async fn handle(
                         }
                     }
                 }
-                TodoAction::MockMessage {
-                    seal_label,
-                    ..
-                } => {
+                TodoAction::MockMessage { seal_label, .. } => {
                     let seal = seal_label.unwrap_or_else(|| "已提醒".to_owned());
                     item.status = TodoStatus::Done;
                     item.completed_at = Some(at);
@@ -2276,10 +2291,7 @@ pub async fn handle(
                 ));
             }
             if !item.status.is_open() {
-                return Err(format!(
-                    "[{}] is not open ({:?}).",
-                    item.id, item.status
-                ));
+                return Err(format!("[{}] is not open ({:?}).", item.id, item.status));
             }
             let at = now_ms();
             item.status = TodoStatus::AutoResolved;
@@ -2456,7 +2468,9 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                     }
                 })
             }
-            method => Err(json!({"code": -32601, "message": format!("Method not found: {method}")})),
+            method => {
+                Err(json!({"code": -32601, "message": format!("Method not found: {method}")}))
+            }
         };
         let resp = match result {
             Ok(result) => json!({"jsonrpc": "2.0", "id": req_id, "result": result}),
@@ -2604,7 +2618,9 @@ pub async fn run_cli(home: &Path, args: &[String]) -> Result<(), Box<dyn std::er
         }
         "resolve" => {
             if token.trim().is_empty() {
-                return Err("`aries todo resolve` requires ARIES_TODO_TOKEN from an Aries session".into());
+                return Err(
+                    "`aries todo resolve` requires ARIES_TODO_TOKEN from an Aries session".into(),
+                );
             }
             let id = flag("--id")
                 .or_else(|| rest.first().filter(|s| !s.starts_with('-')).cloned())
@@ -2624,9 +2640,12 @@ pub async fn run_cli(home: &Path, args: &[String]) -> Result<(), Box<dyn std::er
         }
         "propose" => {
             if token.trim().is_empty() {
-                return Err("`aries todo propose` requires ARIES_TODO_TOKEN from an Aries session".into());
+                return Err(
+                    "`aries todo propose` requires ARIES_TODO_TOKEN from an Aries session".into(),
+                );
             }
-            let title = flag("--title").ok_or("Usage: aries todo propose --title TEXT [options]")?;
+            let title =
+                flag("--title").ok_or("Usage: aries todo propose --title TEXT [options]")?;
             let mut ref_obj = serde_json::Map::new();
             if let Some(v) = flag("--repo") {
                 ref_obj.insert("repo".into(), json!(v));
@@ -2652,7 +2671,10 @@ pub async fn run_cli(home: &Path, args: &[String]) -> Result<(), Box<dyn std::er
             let ref_val = if ref_obj.is_empty() {
                 Value::Null
             } else {
-                ref_obj.insert("kind".into(), json!(flag("--ref-kind").unwrap_or_else(|| "pr".into())));
+                ref_obj.insert(
+                    "kind".into(),
+                    json!(flag("--ref-kind").unwrap_or_else(|| "pr".into())),
+                );
                 Value::Object(ref_obj)
             };
 

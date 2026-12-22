@@ -41,7 +41,10 @@ fn run_rust_benchmarks() {
             }
             assert_eq!(tl.last_reply().unwrap().len(), 8000 * 6);
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:timeline.push (8k tokens + 400 tools)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:timeline.push (8k tokens + 400 tools)", ms
+        );
     }
 
     // 1b. Timeline::push pure in-memory CPU streaming (20,000 tokens + 400 tool updates, 0 fsyncs)
@@ -62,13 +65,20 @@ fn run_rust_benchmarks() {
             }
             assert_eq!(tl.last_reply().unwrap().len(), 20_000 * 6);
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:timeline.push CPU (20k tokens + 400 tools)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:timeline.push CPU (20k tokens + 400 tools)", ms
+        );
     }
 
     // 2. Host batch enrich over 800 agents (tree + flat + config.json)
     {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("config.json"), r#"{"providers":{"claude":{},"codex":{}}}"#).unwrap();
+        fs::write(
+            dir.path().join("config.json"),
+            r#"{"providers":{"claude":{},"codex":{}}}"#,
+        )
+        .unwrap();
         let mut st = State::default();
         for i in 0..800 {
             let id = format!("a{i}");
@@ -82,7 +92,8 @@ fn run_rust_benchmarks() {
             if i % 4 != 0 {
                 let pid = format!("a{}", (i / 4) * 4);
                 ag["parentAgentId"] = json!(pid);
-                ag["lineage"] = json!({"parentAgentId": pid, "role": "worker", "notifyParent": true});
+                ag["lineage"] =
+                    json!({"parentAgentId": pid, "role": "worker", "notifyParent": true});
             }
             st.agents.insert(id, ag);
         }
@@ -90,7 +101,10 @@ fn run_rust_benchmarks() {
             let enriched = host::enrich_batch(dir.path(), &st, st.agents.values());
             assert_eq!(enriched.len(), 800);
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:host.enrich batch (800 agents)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:host.enrich batch (800 agents)", ms
+        );
     }
 
     // 3. history::codex_items incremental catch-up on 20,000-line JSONL from 99.5%
@@ -108,7 +122,10 @@ fn run_rust_benchmarks() {
             let items = history::bench_codex_items(&rec, from);
             assert!(!items.is_empty());
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:history.codex_items (20kL, tail 0.5%)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:history.codex_items (20kL, tail 0.5%)", ms
+        );
     }
 
     // 4. skills::listed with 30 skills each having a 4MB binary asset (single real path)
@@ -123,7 +140,11 @@ fn run_rust_benchmarks() {
             let name = format!("skill-{i:02}");
             let sd = agents_dir.join(&name);
             fs::create_dir_all(&sd).unwrap();
-            fs::write(sd.join("SKILL.md"), format!("---\nname: {name}\ndescription: test skill {i}\n---\nbody\n")).unwrap();
+            fs::write(
+                sd.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: test skill {i}\n---\nbody\n"),
+            )
+            .unwrap();
             fs::write(sd.join("asset.bin"), &blob).unwrap();
             #[cfg(unix)]
             std::os::unix::fs::symlink(&sd, claude_dir.join(&name)).unwrap();
@@ -132,7 +153,10 @@ fn run_rust_benchmarks() {
             let v = skills::listed(user.path());
             assert_eq!(v["skills"].as_array().unwrap().len(), 30);
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:skills.listed (30 skills x 4MB)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:skills.listed (30 skills x 4MB)", ms
+        );
     }
 
     // 5. skills_usage::usage across 60 timelines (500 `"at"` lines each, no skill calls)
@@ -152,13 +176,20 @@ fn run_rust_benchmarks() {
             agents_map.insert(id.clone(), json!({"provider": "antigravity"}));
             fs::write(tdir.join(format!("{id}.jsonl")), &body).unwrap();
         }
-        fs::write(home.path().join("state.json"), serde_json::to_vec(&json!({"agents": agents_map})).unwrap()).unwrap();
+        fs::write(
+            home.path().join("state.json"),
+            serde_json::to_vec(&json!({"agents": agents_map})).unwrap(),
+        )
+        .unwrap();
         let ms = median_ms(3, || {
             let _ = fs::remove_file(home.path().join("skills-usage.json"));
             let v = skills_usage::usage(user.path(), home.path());
             assert!(v["usage"].is_object());
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:skills_usage.usage (60 timelines)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:skills_usage.usage (60 timelines)", ms
+        );
     }
 
     // 6. provider::diff::unified_diff (10k lines, 500 scattered hunks)
@@ -177,7 +208,10 @@ fn run_rust_benchmarks() {
             let (_, a, r) = provider::diff::unified_diff(&old, &new);
             assert_eq!((a, r), (500, 500));
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:provider.diff (10kL / 500 hunks)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:provider.diff (10kL / 500 hunks)", ms
+        );
     }
 
     // 7. git::diff_files_against with 80 modified files
@@ -185,26 +219,46 @@ fn run_rust_benchmarks() {
         let repo = tempfile::tempdir().unwrap();
         let p = repo.path();
         let run_git = |args: &[&str]| {
-            let status = Command::new("git").current_dir(p).args(args).output().unwrap();
+            let status = Command::new("git")
+                .current_dir(p)
+                .args(args)
+                .output()
+                .unwrap();
             assert!(status.status.success(), "{:?}", status);
         };
         run_git(&["init", "-q"]);
         run_git(&["config", "user.email", "a@b.c"]);
         run_git(&["config", "user.name", "A"]);
         for i in 0..80 {
-            fs::write(p.join(format!("file_{i:03}.txt")), format!("line1\nline2 {i}\nline3\n")).unwrap();
+            fs::write(
+                p.join(format!("file_{i:03}.txt")),
+                format!("line1\nline2 {i}\nline3\n"),
+            )
+            .unwrap();
         }
         run_git(&["add", "."]);
         run_git(&["commit", "-q", "-m", "init"]);
         for i in 0..80 {
-            fs::write(p.join(format!("file_{i:03}.txt")), format!("line1\nCHANGED {i}\nline3\n")).unwrap();
+            fs::write(
+                p.join(format!("file_{i:03}.txt")),
+                format!("line1\nCHANGED {i}\nline3\n"),
+            )
+            .unwrap();
         }
         let cwd = p.to_str().unwrap().to_owned();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let ms = median_ms(3, || {
-            let (files, _) = rt.block_on(git::bench_diff_files_against(&cwd, "HEAD")).unwrap();
+            let (files, _) = rt
+                .block_on(git::bench_diff_files_against(&cwd, "HEAD"))
+                .unwrap();
             assert_eq!(files.len(), 80);
         });
-        println!("BENCH | {:44} | {:10.3} ms", "rs:git.diff_files_against (80 files)", ms);
+        println!(
+            "BENCH | {:44} | {:10.3} ms",
+            "rs:git.diff_files_against (80 files)", ms
+        );
     }
 }

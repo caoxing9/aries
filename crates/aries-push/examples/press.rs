@@ -13,9 +13,17 @@ async fn main() {
         eprintln!("press <gateway> <id> <secret b64> <token> <agent> <permission> allow|deny");
         std::process::exit(2);
     };
-    let secret: [u8; 32] = B64.decode(secret).expect("base64").try_into().expect("32 bytes");
+    let secret: [u8; 32] = B64
+        .decode(secret)
+        .expect("base64")
+        .try_into()
+        .expect("32 bytes");
     let public = *crypto_box::SecretKey::from(secret).public_key().as_bytes();
-    let act = aries_push::Act::Permission { agent: agent.clone(), permission: permission.clone(), allow: allow == "allow" };
+    let act = aries_push::Act::Permission {
+        agent: agent.clone(),
+        permission: permission.clone(),
+        allow: allow == "allow",
+    };
     match aries_push::gateway::deliver(gateway, false, id, &public, token, &act).await {
         Ok(()) => println!("taken"),
         Err(e) => println!("refused: {e}"),

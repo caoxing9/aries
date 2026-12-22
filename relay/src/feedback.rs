@@ -100,9 +100,20 @@ pub fn report_of(frame: &str) -> Result<Report, &'static str> {
     if v.get("type").and_then(Value::as_str) != Some("report") {
         return Err("BadRequest");
     }
-    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
     let (title, body, label) = (s("title"), s("body"), s("label"));
-    if title.is_empty() || body.is_empty() || title.chars().count() > TITLE_MAX || body.chars().count() > BODY_MAX || !LABELS.contains(&label.as_str()) {
+    if title.is_empty()
+        || body.is_empty()
+        || title.chars().count() > TITLE_MAX
+        || body.chars().count() > BODY_MAX
+        || !LABELS.contains(&label.as_str())
+    {
         return Err("BadRequest");
     }
     let attachments = match v.get("attachments") {
@@ -111,25 +122,46 @@ pub fn report_of(frame: &str) -> Result<Report, &'static str> {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                let size = a.get("size").and_then(Value::as_u64).filter(|&n| n > 0 && n <= FILE_MAX as u64)?;
-                Some(Attachment { name: name_of(a.get("name").and_then(Value::as_str).unwrap_or_default(), i), size: size as usize })
+                let size = a
+                    .get("size")
+                    .and_then(Value::as_u64)
+                    .filter(|&n| n > 0 && n <= FILE_MAX as u64)?;
+                Some(Attachment {
+                    name: name_of(a.get("name").and_then(Value::as_str).unwrap_or_default(), i),
+                    size: size as usize,
+                })
             })
             .collect::<Option<Vec<_>>>()
             .ok_or("BadRequest")?,
         Some(_) => return Err("BadRequest"),
     };
-    if attachments.len() > FILES_MAX || attachments.iter().map(|a| a.size).sum::<usize>() > FILES_TOTAL {
+    if attachments.len() > FILES_MAX
+        || attachments.iter().map(|a| a.size).sum::<usize>() > FILES_TOTAL
+    {
         return Err("BadRequest");
     }
-    Ok(Report { title, body, label, attachments })
+    Ok(Report {
+        title,
+        body,
+        label,
+        attachments,
+    })
 }
 
 /// An attachment's name as the issue shows it: nothing that would break
 /// its Markdown, not too long, `attachment N` when nothing is left.
 fn name_of(name: &str, i: usize) -> String {
-    let kept: String = name.chars().filter(|c| !c.is_control() && !"[]()<>`*_!\\|#".contains(*c)).take(NAME_MAX).collect();
+    let kept: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !"[]()<>`*_!\\|#".contains(*c))
+        .take(NAME_MAX)
+        .collect();
     let kept = kept.trim();
-    if kept.is_empty() { format!("attachment {}", i + 1) } else { kept.to_owned() }
+    if kept.is_empty() {
+        format!("attachment {}", i + 1)
+    } else {
+        kept.to_owned()
+    }
 }
 
 /// What a file is, by its first bytes: its extension, its content type,
@@ -145,7 +177,11 @@ pub fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str, bool)> {
     } else if at(0..4) == Some(b"RIFF") && at(8..12) == Some(b"WEBP") {
         Some(("webp", "image/webp", true))
     } else if at(4..8) == Some(b"ftyp") {
-        Some(if at(8..12) == Some(b"qt  ") { ("mov", "video/quicktime", false) } else { ("mp4", "video/mp4", false) })
+        Some(if at(8..12) == Some(b"qt  ") {
+            ("mov", "video/quicktime", false)
+        } else {
+            ("mp4", "video/mp4", false)
+        })
     } else if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
         Some(("txt", "text/plain; charset=utf-8", false))
     } else {
@@ -172,7 +208,9 @@ fn kept_name(name: &str) -> bool {
     let Some((id, ext)) = name.split_once('.') else {
         return false;
     };
-    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && ["png", "jpg", "gif", "webp", "mov", "mp4", "txt"].contains(&ext)
+    id.len() == 32
+        && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && ["png", "jpg", "gif", "webp", "mov", "mp4", "txt"].contains(&ext)
 }
 
 /// A kept attachment, as the issue links it.
@@ -192,7 +230,11 @@ pub fn with_attachments(body: &str, links: &[Link]) -> String {
     let mut section = String::from("## Attachments\n\n");
     for l in links {
         let (name, url) = (&l.name, &l.url);
-        section += &if l.image { format!("![{name}]({url})\n\n") } else { format!("[{name}]({url})\n\n") };
+        section += &if l.image {
+            format!("![{name}]({url})\n\n")
+        } else {
+            format!("[{name}]({url})\n\n")
+        };
     }
     const CLOSING: &str = "_Reported from Aries_";
     let body = body.trim_end();
@@ -208,7 +250,11 @@ struct Hour(VecDeque<Instant>);
 
 impl Hour {
     fn allow(&mut self, limit: usize, now: Instant) -> bool {
-        while self.0.front().is_some_and(|t| now.duration_since(*t) >= HOUR) {
+        while self
+            .0
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= HOUR)
+        {
             self.0.pop_front();
         }
         if self.0.len() >= limit {
@@ -258,7 +304,11 @@ impl App {
         let key = ring::signature::RsaKeyPair::from_der(&der)
             .or_else(|_| ring::signature::RsaKeyPair::from_pkcs8(&der))
             .map_err(|e| format!("the key is not an RSA private key: {e}"))?;
-        Ok(Self { id: id.to_owned(), key, token: tokio::sync::Mutex::new(None) })
+        Ok(Self {
+            id: id.to_owned(),
+            key,
+            token: tokio::sync::Mutex::new(None),
+        })
     }
 
     /// The app's own token (a JWT, RS256), good for nine minutes from
@@ -267,11 +317,20 @@ impl App {
         use base64::Engine;
         let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let head = b64(br#"{"alg":"RS256","typ":"JWT"}"#);
-        let claims = b64(json!({ "iat": now.saturating_sub(60), "exp": now + 9 * 60, "iss": self.id }).to_string().as_bytes());
+        let claims = b64(
+            json!({ "iat": now.saturating_sub(60), "exp": now + 9 * 60, "iss": self.id })
+                .to_string()
+                .as_bytes(),
+        );
         let signed = format!("{head}.{claims}");
         let mut signature = vec![0; self.key.public().modulus_len()];
         self.key
-            .sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), signed.as_bytes(), &mut signature)
+            .sign(
+                &ring::signature::RSA_PKCS1_SHA256,
+                &ring::rand::SystemRandom::new(),
+                signed.as_bytes(),
+                &mut signature,
+            )
             .expect("an RSA key signs");
         format!("{signed}.{}", b64(&signature))
     }
@@ -287,7 +346,10 @@ fn pem_der(pem: &str) -> Option<Vec<u8>> {
         .skip(1)
         .take_while(|l| !l.starts_with("-----END "))
         .collect();
-    base64::engine::general_purpose::STANDARD.decode(body).ok().filter(|d| !d.is_empty())
+    base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .ok()
+        .filter(|d| !d.is_empty())
 }
 
 impl GitHub {
@@ -314,12 +376,34 @@ impl GitHub {
         {
             return Ok(token.clone());
         }
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let jwt = app.jwt(now);
-        let installation = self.json(self.request(reqwest::Method::GET, &format!("/repos/{}/installation", self.repo), &jwt)).await?;
-        let id = installation.get("id").and_then(Value::as_u64).ok_or("Unreachable")?;
-        let given = self.json(self.request(reqwest::Method::POST, &format!("/app/installations/{id}/access_tokens"), &jwt)).await?;
-        let token = given.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or("Unreachable")?.to_owned();
+        let installation = self
+            .json(self.request(
+                reqwest::Method::GET,
+                &format!("/repos/{}/installation", self.repo),
+                &jwt,
+            ))
+            .await?;
+        let id = installation
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or("Unreachable")?;
+        let given = self
+            .json(self.request(
+                reqwest::Method::POST,
+                &format!("/app/installations/{id}/access_tokens"),
+                &jwt,
+            ))
+            .await?;
+        let token = given
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .ok_or("Unreachable")?
+            .to_owned();
         *kept = Some((token.clone(), Instant::now() + APP_TOKEN_FOR));
         Ok(token)
     }
@@ -340,8 +424,18 @@ impl GitHub {
         let status = answer.status();
         let bytes = answer.bytes().await.map_err(|_| "Unreachable")?;
         if !status.is_success() {
-            log::warn!("feedback: GitHub answered {status}: {}", String::from_utf8_lossy(&bytes).chars().take(300).collect::<String>());
-            return Err(if status == reqwest::StatusCode::UNAUTHORIZED { "Unauthorized" } else { "Unreachable" });
+            log::warn!(
+                "feedback: GitHub answered {status}: {}",
+                String::from_utf8_lossy(&bytes)
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
+            );
+            return Err(if status == reqwest::StatusCode::UNAUTHORIZED {
+                "Unauthorized"
+            } else {
+                "Unreachable"
+            });
         }
         serde_json::from_slice(&bytes).map_err(|_| "Unreachable")
     }
@@ -364,11 +458,18 @@ pub struct Desk {
 
 impl Desk {
     pub fn from_env() -> Self {
-        let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let var = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
         let repo = var("FEEDBACK_REPO").unwrap_or_else(|| "caoxing9/aries".into());
         // An app whose key is there (the service's credential file may be
         // left empty), else a token.
-        let key = var("FEEDBACK_GITHUB_APP_KEY_FILE").and_then(|file| std::fs::read_to_string(file).ok()).filter(|k| !k.trim().is_empty());
+        let key = var("FEEDBACK_GITHUB_APP_KEY_FILE")
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .filter(|k| !k.trim().is_empty());
         let app = match (var("FEEDBACK_GITHUB_APP_ID"), key) {
             (Some(id), Some(key)) => match App::new(&id, &key) {
                 Ok(app) => Some(app),
@@ -386,7 +487,9 @@ impl Desk {
             }
             (None, Some(token)) => Some(Auth::Token(token)),
             (None, None) => {
-                log::info!("feedback: no GitHub App or FEEDBACK_GITHUB_TOKEN: reports are answered NotConfigured");
+                log::info!(
+                    "feedback: no GitHub App or FEEDBACK_GITHUB_TOKEN: reports are answered NotConfigured"
+                );
                 None
             }
         };
@@ -394,7 +497,8 @@ impl Desk {
         let url = var("FEEDBACK_FILES_URL");
         // Another API than GitHub's: a test's stand-in.
         let api = var("FEEDBACK_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into());
-        Self::with_auth(auth.map(|a| (api, repo, a))).with_files(Path::new(&state).join("feedback"), url)
+        Self::with_auth(auth.map(|a| (api, repo, a)))
+            .with_files(Path::new(&state).join("feedback"), url)
     }
 
     /// `github`: the API's base URL, the repository (`owner/name`) and the
@@ -402,7 +506,9 @@ impl Desk {
     /// `with_files`.
     #[cfg(test)]
     pub fn new(github: Option<(String, String, String)>) -> Self {
-        Self::with_auth(github.map(|(api, repo, token)| (api, repo, Auth::Token(token.trim().to_owned()))))
+        Self::with_auth(
+            github.map(|(api, repo, token)| (api, repo, Auth::Token(token.trim().to_owned()))),
+        )
     }
 
     /// As [`Desk::new`], filing as a GitHub App.
@@ -413,10 +519,23 @@ impl Desk {
 
     fn with_auth(github: Option<(String, String, Auth)>) -> Self {
         let github = github.and_then(|(api, repo, auth)| {
-            let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
-            Some(GitHub { api: api.trim_end_matches('/').to_owned(), repo, auth, client })
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .ok()?;
+            Some(GitHub {
+                api: api.trim_end_matches('/').to_owned(),
+                repo,
+                auth,
+                client,
+            })
         });
-        Self { github, files: None, from: Mutex::new(HashMap::new()), all: Mutex::new(Hour::default()) }
+        Self {
+            github,
+            files: None,
+            from: Mutex::new(HashMap::new()),
+            all: Mutex::new(Hour::default()),
+        }
     }
 
     /// Keeps attachments in `dir` (made if missing), seen from outside at
@@ -424,7 +543,12 @@ impl Desk {
     /// app connected to. A folder that cannot be made takes none.
     pub fn with_files(mut self, dir: PathBuf, url: Option<String>) -> Self {
         match std::fs::create_dir_all(&dir) {
-            Ok(()) => self.files = Some(Files { dir, url: url.map(|u| u.trim().trim_end_matches('/').to_owned()) }),
+            Ok(()) => {
+                self.files = Some(Files {
+                    dir,
+                    url: url.map(|u| u.trim().trim_end_matches('/').to_owned()),
+                })
+            }
             Err(e) => log::warn!("feedback: attachments off: {}: {e}", dir.display()),
         }
         self
@@ -451,7 +575,11 @@ impl Desk {
             return Some(url.clone());
         }
         // A host and a port only: it goes into the issue's Markdown.
-        let host = host.filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b)))?;
+        let host = host.filter(|h| {
+            !h.is_empty()
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
+        })?;
         Some(format!("http://{host}/feedback/files"))
     }
 
@@ -487,9 +615,18 @@ impl Desk {
     /// Files `report` with `body`: the issue's page.
     async fn file(&self, report: &Report, body: &str) -> Result<String, &'static str> {
         let gh = self.github.as_ref().ok_or("NotConfigured")?;
-        let body = format!("{body}\n\n_Filed by Aries's relay for someone without a GitHub account._\n");
+        let body =
+            format!("{body}\n\n_Filed by Aries's relay for someone without a GitHub account._\n");
         let payload = json!({ "title": report.title, "body": body, "labels": [report.label] });
-        let post = |token: &str| gh.request(reqwest::Method::POST, &format!("/repos/{}/issues", gh.repo), token).header("content-type", "application/json").body(payload.to_string());
+        let post = |token: &str| {
+            gh.request(
+                reqwest::Method::POST,
+                &format!("/repos/{}/issues", gh.repo),
+                token,
+            )
+            .header("content-type", "application/json")
+            .body(payload.to_string())
+        };
         let token = gh.token().await.map_err(|_| "Unreachable")?;
         let v = match gh.json(post(&token)).await {
             // An installation token GitHub no longer takes (revoked, or the
@@ -502,7 +639,10 @@ impl Desk {
             other => other,
         }
         .map_err(|_| "Unreachable")?;
-        v.get("html_url").and_then(Value::as_str).map(str::to_owned).ok_or("Unreachable")
+        v.get("html_url")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or("Unreachable")
     }
 }
 
@@ -515,7 +655,11 @@ fn prune(dir: &Path, max: u64) {
         .flatten()
         .filter_map(|e| {
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
-            Some((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), e.path()))
+            Some((
+                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                meta.len(),
+                e.path(),
+            ))
         })
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
@@ -532,7 +676,12 @@ fn prune(dir: &Path, max: u64) {
 
 /// One report on a socket from `from`, which connected to `host`: taken,
 /// its attachments kept, filed, answered.
-pub async fn serve(ws: WebSocketStream<TcpStream>, from: Option<IpAddr>, host: Option<String>, desk: Arc<Desk>) {
+pub async fn serve(
+    ws: WebSocketStream<TcpStream>,
+    from: Option<IpAddr>,
+    host: Option<String>,
+    desk: Arc<Desk>,
+) {
     let (mut sink, mut stream) = ws.split();
     let frame = loop {
         match tokio::time::timeout(WAIT, stream.next()).await {
@@ -565,15 +714,27 @@ pub async fn serve(ws: WebSocketStream<TcpStream>, from: Option<IpAddr>, host: O
                 return Err("BadRequest");
             };
             let name = desk.keep(ext, &bytes).await.ok_or("Unreachable")?;
-            links.push(Link { name: a.name.clone(), url: format!("{}/{name}", url.as_deref().unwrap_or_default()), image });
+            links.push(Link {
+                name: a.name.clone(),
+                url: format!("{}/{name}", url.as_deref().unwrap_or_default()),
+                image,
+            });
             kept.push(name);
         }
-        desk.file(&report, &with_attachments(&report.body, &links)).await
+        desk.file(&report, &with_attachments(&report.body, &links))
+            .await
     }
     .await;
     let answer = match &filed {
         Ok(url) => {
-            log::info!("feedback: filed {url}{}", if kept.is_empty() { String::new() } else { format!(" with {} attachment(s)", kept.len()) });
+            log::info!(
+                "feedback: filed {url}{}",
+                if kept.is_empty() {
+                    String::new()
+                } else {
+                    format!(" with {} attachment(s)", kept.len())
+                }
+            );
             if kept.is_empty() {
                 json!({ "type": "filed", "ok": true, "url": url })
             } else {
@@ -616,25 +777,46 @@ pub async fn serve_file(mut stream: TcpStream, desk: Arc<Desk>) {
         }
         Some(())
     };
-    if tokio::time::timeout(Duration::from_secs(10), read).await.ok().flatten().is_none() {
+    if tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .ok()
+        .flatten()
+        .is_none()
+    {
         return;
     }
     let head = String::from_utf8_lossy(&head).into_owned();
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or_default().split(' ');
-    let (method, path) = (first.next().unwrap_or_default(), first.next().unwrap_or_default());
-    let range = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("range")).map(|(_, v)| v.trim().to_owned()));
-    let name = path.split('?').next().unwrap_or_default().strip_prefix("/feedback/files/").unwrap_or_default();
+    let (method, path) = (
+        first.next().unwrap_or_default(),
+        first.next().unwrap_or_default(),
+    );
+    let range = lines.find_map(|l| {
+        l.split_once(':')
+            .filter(|(k, _)| k.eq_ignore_ascii_case("range"))
+            .map(|(_, v)| v.trim().to_owned())
+    });
+    let name = path
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .strip_prefix("/feedback/files/")
+        .unwrap_or_default();
     let opened = match &desk.files {
         Some(files) if kept_name(name) => tokio::fs::File::open(files.dir.join(name)).await.ok(),
         _ => None,
     };
     let Some(mut file) = opened else {
-        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .await;
         return;
     };
     let Ok(meta) = file.metadata().await else {
-        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .await;
         return;
     };
     let len = meta.len() as usize;
@@ -658,7 +840,12 @@ pub async fn serve_file(mut stream: TcpStream, desk: Arc<Desk>) {
     let _ = stream.write_all(answer.as_bytes()).await;
     if method == "GET" && part_len > 0 {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
-        if from == 0 || file.seek(std::io::SeekFrom::Start(from as u64)).await.is_ok() {
+        if from == 0
+            || file
+                .seek(std::io::SeekFrom::Start(from as u64))
+                .await
+                .is_ok()
+        {
             let mut limited = file.take(part_len as u64);
             let _ = tokio::io::copy(&mut limited, &mut stream).await;
         }
@@ -689,45 +876,110 @@ mod tests {
 
     #[test]
     fn a_report_is_filed_only_when_it_is_whole_and_short() {
-        let frame = |title: &str, body: &str, label: &str| json!({ "type": "report", "title": title, "body": body, "label": label }).to_string();
+        let frame = |title: &str, body: &str, label: &str| {
+            json!({ "type": "report", "title": title, "body": body, "label": label }).to_string()
+        };
         assert_eq!(
-            report_of(&frame(" bug: it hangs ", "## What happened\n\nIt hangs", "bug")),
-            Ok(Report { title: "bug: it hangs".into(), body: "## What happened\n\nIt hangs".into(), label: "bug".into(), attachments: vec![] })
+            report_of(&frame(
+                " bug: it hangs ",
+                "## What happened\n\nIt hangs",
+                "bug"
+            )),
+            Ok(Report {
+                title: "bug: it hangs".into(),
+                body: "## What happened\n\nIt hangs".into(),
+                label: "bug".into(),
+                attachments: vec![]
+            })
         );
         assert_eq!(report_of(&frame("", "x", "bug")), Err("BadRequest"));
         assert_eq!(report_of(&frame("t", "  ", "bug")), Err("BadRequest"));
         assert_eq!(report_of(&frame("t", "x", "wontfix")), Err("BadRequest"));
-        assert_eq!(report_of(&frame(&"t".repeat(TITLE_MAX + 1), "x", "bug")), Err("BadRequest"));
-        assert_eq!(report_of(&frame("t", &"x".repeat(BODY_MAX + 1), "bug")), Err("BadRequest"));
+        assert_eq!(
+            report_of(&frame(&"t".repeat(TITLE_MAX + 1), "x", "bug")),
+            Err("BadRequest")
+        );
+        assert_eq!(
+            report_of(&frame("t", &"x".repeat(BODY_MAX + 1), "bug")),
+            Err("BadRequest")
+        );
         assert_eq!(report_of(r#"{"type":"push"}"#), Err("BadRequest"));
         assert_eq!(report_of("not json"), Err("BadRequest"));
     }
 
     #[test]
     fn attachments_are_announced_few_and_small_enough() {
-        let frame = |attachments: Value| json!({ "type": "report", "title": "t", "body": "b", "label": "bug", "attachments": attachments }).to_string();
-        let r = report_of(&frame(json!([{ "name": "Screen [1].png", "size": 10 }, { "size": 3 }]))).unwrap();
-        assert_eq!(r.attachments, vec![Attachment { name: "Screen 1.png".into(), size: 10 }, Attachment { name: "attachment 2".into(), size: 3 }]);
+        let frame = |attachments: Value| {
+            json!({ "type": "report", "title": "t", "body": "b", "label": "bug", "attachments": attachments }).to_string()
+        };
+        let r = report_of(&frame(
+            json!([{ "name": "Screen [1].png", "size": 10 }, { "size": 3 }]),
+        ))
+        .unwrap();
+        assert_eq!(
+            r.attachments,
+            vec![
+                Attachment {
+                    name: "Screen 1.png".into(),
+                    size: 10
+                },
+                Attachment {
+                    name: "attachment 2".into(),
+                    size: 3
+                }
+            ]
+        );
         assert_eq!(report_of(&frame(Value::Null)).unwrap().attachments, vec![]);
-        assert_eq!(report_of(&frame(json!([{ "name": "x", "size": 0 }]))), Err("BadRequest"));
-        assert_eq!(report_of(&frame(json!([{ "name": "x", "size": FILE_MAX + 1 }]))), Err("BadRequest"));
-        assert_eq!(report_of(&frame(json!([{ "name": "x" }]))), Err("BadRequest"));
+        assert_eq!(
+            report_of(&frame(json!([{ "name": "x", "size": 0 }]))),
+            Err("BadRequest")
+        );
+        assert_eq!(
+            report_of(&frame(json!([{ "name": "x", "size": FILE_MAX + 1 }]))),
+            Err("BadRequest")
+        );
+        assert_eq!(
+            report_of(&frame(json!([{ "name": "x" }]))),
+            Err("BadRequest")
+        );
         assert_eq!(report_of(&frame(json!("x.png"))), Err("BadRequest"));
         let many: Vec<Value> = (0..=FILES_MAX).map(|_| json!({ "size": 1 })).collect();
         assert_eq!(report_of(&frame(Value::Array(many))), Err("BadRequest"));
         let big: Vec<Value> = (0..3).map(|_| json!({ "size": FILE_MAX })).collect();
-        assert_eq!(report_of(&frame(Value::Array(big))), Err("BadRequest"), "more than FILES_TOTAL together");
+        assert_eq!(
+            report_of(&frame(Value::Array(big))),
+            Err("BadRequest"),
+            "more than FILES_TOTAL together"
+        );
     }
 
     #[test]
     fn a_file_is_what_its_bytes_say() {
-        assert_eq!(kind_of(b"\x89PNG\r\n\x1a\n...."), Some(("png", "image/png", true)));
-        assert_eq!(kind_of(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(("jpg", "image/jpeg", true)));
+        assert_eq!(
+            kind_of(b"\x89PNG\r\n\x1a\n...."),
+            Some(("png", "image/png", true))
+        );
+        assert_eq!(
+            kind_of(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(("jpg", "image/jpeg", true))
+        );
         assert_eq!(kind_of(b"GIF89a.."), Some(("gif", "image/gif", true)));
-        assert_eq!(kind_of(b"RIFF\0\0\0\0WEBPVP8 "), Some(("webp", "image/webp", true)));
-        assert_eq!(kind_of(b"\0\0\0\x14ftypqt  \0\0"), Some(("mov", "video/quicktime", false)));
-        assert_eq!(kind_of(b"\0\0\0\x18ftypmp42\0\0"), Some(("mp4", "video/mp4", false)));
-        assert_eq!(kind_of("错误日志\nline 2".as_bytes()), Some(("txt", "text/plain; charset=utf-8", false)));
+        assert_eq!(
+            kind_of(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(("webp", "image/webp", true))
+        );
+        assert_eq!(
+            kind_of(b"\0\0\0\x14ftypqt  \0\0"),
+            Some(("mov", "video/quicktime", false))
+        );
+        assert_eq!(
+            kind_of(b"\0\0\0\x18ftypmp42\0\0"),
+            Some(("mp4", "video/mp4", false))
+        );
+        assert_eq!(
+            kind_of("错误日志\nline 2".as_bytes()),
+            Some(("txt", "text/plain; charset=utf-8", false))
+        );
         assert_eq!(kind_of(b"MZ\x90\0\x03"), None, "a program");
         assert_eq!(kind_of(&[0xC3, 0x28]), None, "not UTF-8");
         assert!(kept_name("0123456789abcdef0123456789abcdef.png"));
@@ -738,13 +990,29 @@ mod tests {
 
     #[test]
     fn the_issue_shows_images_and_links_the_rest_before_its_closing_line() {
-        let links =
-            [Link { name: "shot.png".into(), url: "http://h/feedback/files/a.png".into(), image: true }, Link { name: "app.log".into(), url: "http://h/feedback/files/b.txt".into(), image: false }];
+        let links = [
+            Link {
+                name: "shot.png".into(),
+                url: "http://h/feedback/files/a.png".into(),
+                image: true,
+            },
+            Link {
+                name: "app.log".into(),
+                url: "http://h/feedback/files/b.txt".into(),
+                image: false,
+            },
+        ];
         assert_eq!(
-            with_attachments("## What happened\n\nIt hangs\n\n_Reported from Aries_\n", &links),
+            with_attachments(
+                "## What happened\n\nIt hangs\n\n_Reported from Aries_\n",
+                &links
+            ),
             "## What happened\n\nIt hangs\n\n## Attachments\n\n![shot.png](http://h/feedback/files/a.png)\n\n[app.log](http://h/feedback/files/b.txt)\n\n_Reported from Aries_"
         );
-        assert_eq!(with_attachments("x", &links[1..]), "x\n\n## Attachments\n\n[app.log](http://h/feedback/files/b.txt)");
+        assert_eq!(
+            with_attachments("x", &links[1..]),
+            "x\n\n## Attachments\n\n[app.log](http://h/feedback/files/b.txt)"
+        );
         assert_eq!(with_attachments("x\n", &[]), "x\n");
     }
 
@@ -766,10 +1034,19 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, [0u8; 10]).unwrap();
             let when = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 + i as u64);
-            std::fs::File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
         }
         prune(&dir, 20);
-        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         left.sort();
         assert_eq!(left, ["mid", "new"]);
         let _ = std::fs::remove_dir_all(dir);
@@ -796,7 +1073,9 @@ mod tests {
 
     /// A stand-in for GitHub's API that answers each request as `answer`
     /// says for its request line: its address, and the requests it was sent.
-    async fn github_by(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+    async fn github_by(
+        answer: impl Fn(&str) -> (u16, String) + Send + 'static,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -817,7 +1096,14 @@ mod tests {
                     buf.extend_from_slice(&chunk[..n]);
                     let text = String::from_utf8_lossy(&buf).to_string();
                     if let Some(at) = text.find("\r\n\r\n") {
-                        let length = text[..at].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                        let length = text[..at]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
                         if buf.len() >= at + 4 + length {
                             break;
                         }
@@ -826,7 +1112,10 @@ mod tests {
                 let request = String::from_utf8_lossy(&buf).to_string();
                 let (status, body) = answer(request.lines().next().unwrap_or_default());
                 kept.lock().unwrap().push(request);
-                let reply = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
                 let _ = stream.write_all(reply.as_bytes()).await;
             }
         });
@@ -843,31 +1132,66 @@ mod tests {
 
         let mut ws = connect(&addr, "/feedback").await;
         send(&mut ws, json!({ "type": "report", "title": "bug: it hangs", "body": "## What happened\n\nIt hangs", "label": "bug" })).await;
-        assert_eq!(next_json(&mut ws).await, json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/7" }));
+        assert_eq!(
+            next_json(&mut ws).await,
+            json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/7" })
+        );
         let request = seen.lock().unwrap()[0].clone();
         assert!(request.starts_with("POST /repos/o/r/issues "), "{request}");
-        assert!(request.to_ascii_lowercase().contains("authorization: bearer secret-token"));
-        let body: Value = serde_json::from_str(&request[request.find("\r\n\r\n").unwrap() + 4..]).unwrap();
-        assert_eq!((body["title"].as_str(), body["labels"].clone()), (Some("bug: it hangs"), json!(["bug"])));
-        assert!(body["body"].as_str().unwrap().starts_with("## What happened\n\nIt hangs"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer secret-token")
+        );
+        let body: Value =
+            serde_json::from_str(&request[request.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(
+            (body["title"].as_str(), body["labels"].clone()),
+            (Some("bug: it hangs"), json!(["bug"]))
+        );
+        assert!(
+            body["body"]
+                .as_str()
+                .unwrap()
+                .starts_with("## What happened\n\nIt hangs")
+        );
 
         // Not a report: nothing goes to GitHub.
         let mut ws = connect(&addr, "/feedback").await;
-        send(&mut ws, json!({ "type": "report", "title": "", "body": "x", "label": "bug" })).await;
-        assert_eq!(next_json(&mut ws).await, json!({ "type": "filed", "ok": false, "reason": "BadRequest" }));
+        send(
+            &mut ws,
+            json!({ "type": "report", "title": "", "body": "x", "label": "bug" }),
+        )
+        .await;
+        assert_eq!(
+            next_json(&mut ws).await,
+            json!({ "type": "filed", "ok": false, "reason": "BadRequest" })
+        );
         assert_eq!(seen.lock().unwrap().len(), 1);
 
         // GitHub refuses: said, not hidden.
         let (api, _) = github(403, r#"{"message":"Resource not accessible"}"#).await;
-        let addr = start_with(crate::push::Gateway::new(&dir, None), Desk::new(Some((api, "o/r".into(), "t".into())))).await;
+        let addr = start_with(
+            crate::push::Gateway::new(&dir, None),
+            Desk::new(Some((api, "o/r".into(), "t".into()))),
+        )
+        .await;
         let mut ws = connect(&addr, "/feedback").await;
-        send(&mut ws, json!({ "type": "report", "title": "t", "body": "b", "label": "question" })).await;
+        send(
+            &mut ws,
+            json!({ "type": "report", "title": "t", "body": "b", "label": "question" }),
+        )
+        .await;
         assert_eq!(next_json(&mut ws).await["reason"], "Unreachable");
 
         // No token: not configured.
         let addr = start_with(crate::push::Gateway::new(&dir, None), Desk::new(None)).await;
         let mut ws = connect(&addr, "/feedback").await;
-        send(&mut ws, json!({ "type": "report", "title": "t", "body": "b", "label": "bug" })).await;
+        send(
+            &mut ws,
+            json!({ "type": "report", "title": "t", "body": "b", "label": "bug" }),
+        )
+        .await;
         assert_eq!(next_json(&mut ws).await["reason"], "NotConfigured");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -875,11 +1199,16 @@ mod tests {
     /// A throwaway RSA key, as GitHub gives an app's (PKCS#1 PEM). Made
     /// here, with `openssl`, so that no private key is kept in the repository.
     fn app_key() -> String {
-        let made = std::process::Command::new("openssl").args(["genrsa", "-traditional", "2048"]).output();
+        let made = std::process::Command::new("openssl")
+            .args(["genrsa", "-traditional", "2048"])
+            .output();
         let made = match made {
             Ok(out) if out.status.success() => out,
             // OpenSSL before 3 has no `-traditional`, and writes PKCS#1 already.
-            _ => std::process::Command::new("openssl").args(["genrsa", "2048"]).output().expect("openssl makes the test key"),
+            _ => std::process::Command::new("openssl")
+                .args(["genrsa", "2048"])
+                .output()
+                .expect("openssl makes the test key"),
         };
         String::from_utf8(made.stdout).unwrap()
     }
@@ -894,12 +1223,29 @@ mod tests {
         let head: Value = serde_json::from_slice(&b64.decode(parts[0]).unwrap()).unwrap();
         let claims: Value = serde_json::from_slice(&b64.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(head, json!({ "alg": "RS256", "typ": "JWT" }));
-        assert_eq!(claims, json!({ "iat": 1_700_000_000 - 60, "exp": 1_700_000_000 + 540, "iss": "123456" }));
-        let public = ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, app.key.public().as_ref());
-        public.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64.decode(parts[2]).unwrap()).unwrap();
+        assert_eq!(
+            claims,
+            json!({ "iat": 1_700_000_000 - 60, "exp": 1_700_000_000 + 540, "iss": "123456" })
+        );
+        let public = ring::signature::UnparsedPublicKey::new(
+            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+            app.key.public().as_ref(),
+        );
+        public
+            .verify(
+                format!("{}.{}", parts[0], parts[1]).as_bytes(),
+                &b64.decode(parts[2]).unwrap(),
+            )
+            .unwrap();
 
         assert!(App::new("not a number", &app_key()).is_err());
-        assert!(App::new("1", "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n").is_err());
+        assert!(
+            App::new(
+                "1",
+                "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n"
+            )
+            .is_err()
+        );
         assert!(App::new("1", "").is_err());
     }
 
@@ -908,32 +1254,64 @@ mod tests {
         use crate::tests::{connect, next_json, send, start_with, temp_dir};
         let given = Arc::new(Mutex::new(0));
         let count = given.clone();
-        let (api, seen) = github_by(move |line| match line.split(' ').take(2).collect::<Vec<_>>()[..] {
-            ["GET", "/repos/o/r/installation"] => (200, r#"{"id":42}"#.into()),
-            ["POST", "/app/installations/42/access_tokens"] => {
-                *count.lock().unwrap() += 1;
-                (201, format!(r#"{{"token":"ghs_{}","expires_at":"2099-01-01T00:00:00Z"}}"#, count.lock().unwrap()))
-            }
-            ["POST", "/repos/o/r/issues"] => (201, r#"{"html_url":"https://github.com/o/r/issues/9"}"#.into()),
-            _ => (404, "{}".into()),
-        })
-        .await;
+        let (api, seen) =
+            github_by(
+                move |line| match line.split(' ').take(2).collect::<Vec<_>>()[..] {
+                    ["GET", "/repos/o/r/installation"] => (200, r#"{"id":42}"#.into()),
+                    ["POST", "/app/installations/42/access_tokens"] => {
+                        *count.lock().unwrap() += 1;
+                        (
+                            201,
+                            format!(
+                                r#"{{"token":"ghs_{}","expires_at":"2099-01-01T00:00:00Z"}}"#,
+                                count.lock().unwrap()
+                            ),
+                        )
+                    }
+                    ["POST", "/repos/o/r/issues"] => (
+                        201,
+                        r#"{"html_url":"https://github.com/o/r/issues/9"}"#.into(),
+                    ),
+                    _ => (404, "{}".into()),
+                },
+            )
+            .await;
         let dir = temp_dir("feedback-app");
         let desk = Desk::as_app(api, "o/r".into(), App::new("7", &app_key()).unwrap());
         let addr = start_with(crate::push::Gateway::new(&dir, None), desk).await;
         for _ in 0..2 {
             let mut ws = connect(&addr, "/feedback").await;
-            send(&mut ws, json!({ "type": "report", "title": "bug: t", "body": "b", "label": "bug" })).await;
-            assert_eq!(next_json(&mut ws).await, json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/9" }));
+            send(
+                &mut ws,
+                json!({ "type": "report", "title": "bug: t", "body": "b", "label": "bug" }),
+            )
+            .await;
+            assert_eq!(
+                next_json(&mut ws).await,
+                json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/9" })
+            );
         }
         let seen = seen.lock().unwrap().clone();
         let lines: Vec<&str> = seen.iter().map(|r| r.lines().next().unwrap()).collect();
         // The installation's token is asked for once, with the app's JWT, and used for both.
         assert_eq!(lines.len(), 4, "{lines:?}");
-        assert!(lines[0].starts_with("GET /repos/o/r/installation ") && lines[1].starts_with("POST /app/installations/42/access_tokens "));
-        assert!(seen[0].to_ascii_lowercase().contains("authorization: bearer ey"));
+        assert!(
+            lines[0].starts_with("GET /repos/o/r/installation ")
+                && lines[1].starts_with("POST /app/installations/42/access_tokens ")
+        );
+        assert!(
+            seen[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer ey")
+        );
         for issue in &seen[2..] {
-            assert!(issue.starts_with("POST /repos/o/r/issues ") && issue.to_ascii_lowercase().contains("authorization: bearer ghs_1"), "{issue}");
+            assert!(
+                issue.starts_with("POST /repos/o/r/issues ")
+                    && issue
+                        .to_ascii_lowercase()
+                        .contains("authorization: bearer ghs_1"),
+                "{issue}"
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -943,26 +1321,49 @@ mod tests {
         use crate::tests::{connect, next_json, send, start_with, temp_dir};
         let given = Arc::new(Mutex::new(0));
         let count = given.clone();
-        let (api, seen) = github_by(move |line| match line.split(' ').take(2).collect::<Vec<_>>()[..] {
-            ["GET", "/repos/o/r/installation"] => (200, r#"{"id":42}"#.into()),
-            ["POST", "/app/installations/42/access_tokens"] => {
-                *count.lock().unwrap() += 1;
-                (201, format!(r#"{{"token":"ghs_{}"}}"#, count.lock().unwrap()))
-            }
-            // The first token is refused, as a revoked one is.
-            ["POST", "/repos/o/r/issues"] if *count.lock().unwrap() < 2 => (401, r#"{"message":"Bad credentials"}"#.into()),
-            ["POST", "/repos/o/r/issues"] => (201, r#"{"html_url":"https://github.com/o/r/issues/10"}"#.into()),
-            _ => (404, "{}".into()),
-        })
-        .await;
+        let (api, seen) =
+            github_by(
+                move |line| match line.split(' ').take(2).collect::<Vec<_>>()[..] {
+                    ["GET", "/repos/o/r/installation"] => (200, r#"{"id":42}"#.into()),
+                    ["POST", "/app/installations/42/access_tokens"] => {
+                        *count.lock().unwrap() += 1;
+                        (
+                            201,
+                            format!(r#"{{"token":"ghs_{}"}}"#, count.lock().unwrap()),
+                        )
+                    }
+                    // The first token is refused, as a revoked one is.
+                    ["POST", "/repos/o/r/issues"] if *count.lock().unwrap() < 2 => {
+                        (401, r#"{"message":"Bad credentials"}"#.into())
+                    }
+                    ["POST", "/repos/o/r/issues"] => (
+                        201,
+                        r#"{"html_url":"https://github.com/o/r/issues/10"}"#.into(),
+                    ),
+                    _ => (404, "{}".into()),
+                },
+            )
+            .await;
         let dir = temp_dir("feedback-app-refused");
         let desk = Desk::as_app(api, "o/r".into(), App::new("7", &app_key()).unwrap());
         let addr = start_with(crate::push::Gateway::new(&dir, None), desk).await;
         let mut ws = connect(&addr, "/feedback").await;
-        send(&mut ws, json!({ "type": "report", "title": "bug: t", "body": "b", "label": "bug" })).await;
-        assert_eq!(next_json(&mut ws).await["url"], "https://github.com/o/r/issues/10");
+        send(
+            &mut ws,
+            json!({ "type": "report", "title": "bug: t", "body": "b", "label": "bug" }),
+        )
+        .await;
+        assert_eq!(
+            next_json(&mut ws).await["url"],
+            "https://github.com/o/r/issues/10"
+        );
         assert_eq!(*given.lock().unwrap(), 2);
-        let issues = seen.lock().unwrap().iter().filter(|r| r.starts_with("POST /repos/o/r/issues ")).count();
+        let issues = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.starts_with("POST /repos/o/r/issues "))
+            .count();
         assert_eq!(issues, 2);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -970,11 +1371,17 @@ mod tests {
     /// One HTTP request to the relay: the status line, the head and the body.
     async fn get(addr: &str, path: &str, extra: &str) -> (String, Vec<u8>) {
         let mut stream = TcpStream::connect(addr).await.unwrap();
-        stream.write_all(format!("GET {path} HTTP/1.1\r\nhost: {addr}\r\n{extra}\r\n").as_bytes()).await.unwrap();
+        stream
+            .write_all(format!("GET {path} HTTP/1.1\r\nhost: {addr}\r\n{extra}\r\n").as_bytes())
+            .await
+            .unwrap();
         let mut all = Vec::new();
         stream.read_to_end(&mut all).await.unwrap();
         let at = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-        (String::from_utf8_lossy(&all[..at]).into_owned(), all[at + 4..].to_vec())
+        (
+            String::from_utf8_lossy(&all[..at]).into_owned(),
+            all[at + 4..].to_vec(),
+        )
     }
 
     #[tokio::test]
@@ -997,40 +1404,84 @@ mod tests {
         .await;
         ws.send(Message::Binary(png.clone().into())).await.unwrap();
         ws.send(Message::Binary(log.clone().into())).await.unwrap();
-        assert_eq!(next_json(&mut ws).await, json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/8", "attachments": 2 }));
+        assert_eq!(
+            next_json(&mut ws).await,
+            json!({ "type": "filed", "ok": true, "url": "https://github.com/o/r/issues/8", "attachments": 2 })
+        );
 
         let request = seen.lock().unwrap()[0].clone();
-        let body: Value = serde_json::from_str(&request[request.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        let body: Value =
+            serde_json::from_str(&request[request.find("\r\n\r\n").unwrap() + 4..]).unwrap();
         let body = body["body"].as_str().unwrap().to_owned();
         let base = format!("http://{addr}/feedback/files/");
-        let urls: Vec<&str> = body.match_indices(&base).map(|(at, _)| body[at..].split(')').next().unwrap()).collect();
+        let urls: Vec<&str> = body
+            .match_indices(&base)
+            .map(|(at, _)| body[at..].split(')').next().unwrap())
+            .collect();
         assert_eq!(urls.len(), 2, "{body}");
-        assert!(body.contains(&format!("![shot.png]({})", urls[0])), "{body}");
-        assert!(body.contains(&format!("[app.log]({})", urls[1])) && urls[1].ends_with(".txt"), "{body}");
+        assert!(
+            body.contains(&format!("![shot.png]({})", urls[0])),
+            "{body}"
+        );
+        assert!(
+            body.contains(&format!("[app.log]({})", urls[1])) && urls[1].ends_with(".txt"),
+            "{body}"
+        );
         assert!(body.find("## Attachments").unwrap() < body.find("_Reported from Aries_").unwrap());
 
         let path = |url: &str| url.trim_start_matches(&format!("http://{addr}")).to_owned();
         let (head, got) = get(&addr, &path(urls[0]), "").await;
-        assert!(head.starts_with("HTTP/1.1 200") && head.contains("content-type: image/png") && head.contains("nosniff"), "{head}");
+        assert!(
+            head.starts_with("HTTP/1.1 200")
+                && head.contains("content-type: image/png")
+                && head.contains("nosniff"),
+            "{head}"
+        );
         assert_eq!(got, png);
         let (head, got) = get(&addr, &path(urls[1]), "range: bytes=0-5\r\n").await;
-        assert!(head.starts_with("HTTP/1.1 206") && head.contains(&format!("content-range: bytes 0-5/{}", log.len())), "{head}");
+        assert!(
+            head.starts_with("HTTP/1.1 206")
+                && head.contains(&format!("content-range: bytes 0-5/{}", log.len())),
+            "{head}"
+        );
         assert_eq!(got, b"line 1");
-        assert!(get(&addr, "/feedback/files/../push.key", "").await.0.starts_with("HTTP/1.1 404"));
-        assert!(get(&addr, "/feedback/files/0123456789abcdef0123456789abcdef.png", "").await.0.starts_with("HTTP/1.1 404"));
+        assert!(
+            get(&addr, "/feedback/files/../push.key", "")
+                .await
+                .0
+                .starts_with("HTTP/1.1 404")
+        );
+        assert!(
+            get(
+                &addr,
+                "/feedback/files/0123456789abcdef0123456789abcdef.png",
+                ""
+            )
+            .await
+            .0
+            .starts_with("HTTP/1.1 404")
+        );
 
         // An attachment not what was announced: nothing filed, nothing kept.
         let mut ws = connect(&addr, "/feedback").await;
         send(&mut ws, json!({ "type": "report", "title": "t", "body": "b", "label": "bug", "attachments": [{ "name": "a.png", "size": 3 }, { "name": "b", "size": 2 }] })).await;
-        ws.send(Message::Binary(b"abc".to_vec().into())).await.unwrap();
-        ws.send(Message::Binary(vec![0xFF, 0x00].into())).await.unwrap();
+        ws.send(Message::Binary(b"abc".to_vec().into()))
+            .await
+            .unwrap();
+        ws.send(Message::Binary(vec![0xFF, 0x00].into()))
+            .await
+            .unwrap();
         assert_eq!(next_json(&mut ws).await["reason"], "BadRequest");
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(std::fs::read_dir(&files).unwrap().count(), 2);
 
         // A relay keeping no files files no attachments.
         let (api, _) = github(201, r#"{"html_url":"https://github.com/o/r/issues/9"}"#).await;
-        let addr = start_with(crate::push::Gateway::new(&dir, None), Desk::new(Some((api, "o/r".into(), "t".into())))).await;
+        let addr = start_with(
+            crate::push::Gateway::new(&dir, None),
+            Desk::new(Some((api, "o/r".into(), "t".into()))),
+        )
+        .await;
         let mut ws = connect(&addr, "/feedback").await;
         send(&mut ws, json!({ "type": "report", "title": "t", "body": "b", "label": "bug", "attachments": [{ "size": 1 }] })).await;
         assert_eq!(next_json(&mut ws).await["reason"], "Unreachable");

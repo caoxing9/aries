@@ -284,7 +284,10 @@ pub(crate) fn unified_diff(old: &str, new: &str) -> (String, u64, u64) {
             new_anchor + 1
         };
         use std::fmt::Write;
-        let _ = writeln!(diff, "@@ -{old_start},{old_count} +{new_start},{new_count} @@");
+        let _ = writeln!(
+            diff,
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+        );
         for &op in slice {
             match op {
                 Op::Equal(i, _) => {
@@ -608,7 +611,10 @@ mod tests {
         let (diff, added, removed) = unified_diff(&old, &new);
         assert_eq!((added, removed), (2, 1));
         assert!(diff.contains("@@ -497,7 +497,8 @@\n"), "{diff}");
-        assert!(diff.contains("-line 500\n+line 500 modified\n+inserted line\n"), "{diff}");
+        assert!(
+            diff.contains("-line 500\n+line 500 modified\n+inserted line\n"),
+            "{diff}"
+        );
         // Only the local hunk with 3 lines of context is emitted, not 1000 lines.
         assert!(diff.lines().count() < 15, "{diff}");
     }
@@ -673,7 +679,12 @@ mod tests {
         assert_eq!(edit["removedLines"], 1);
         assert!(edit.get("oldString").is_none());
         assert!(edit.get("newString").is_none());
-        assert!(edit["unifiedDiff"].as_str().unwrap().contains("-old\n+new1\n+new2\n"));
+        assert!(
+            edit["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .contains("-old\n+new1\n+new2\n")
+        );
     }
 
     #[test]

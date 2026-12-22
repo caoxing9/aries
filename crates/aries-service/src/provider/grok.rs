@@ -416,9 +416,12 @@ pub async fn refresh(settings: &Value, cwd: &str) -> io::Result<bool> {
         )
         .await?;
         if !process.as_ref().is_some_and(Process::current)
-            || !choice(&opened, "model").is_some_and(|model| values(model).any(|entry| entry["value"].is_string()))
+            || !choice(&opened, "model")
+                .is_some_and(|model| values(model).any(|entry| entry["value"].is_string()))
         {
-            return Err(io::Error::other("Grok Build did not return a current model list"));
+            return Err(io::Error::other(
+                "Grok Build did not return a current model list",
+            ));
         }
         Ok(remember(settings, &opened, true))
     })

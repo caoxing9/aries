@@ -242,6 +242,7 @@ throwaway home to try it against. More in [`mobile/README.md`](mobile/README.md)
 
 ```sh
 cargo test --workspace --locked  # the service and push
+cargo fmt --all                  # after changing Rust; CI checks it
 ```
 
 ### Project layout

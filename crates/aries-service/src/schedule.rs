@@ -51,7 +51,8 @@ const WROTE: usize = 4000;
 /// Bounded default causal delegation depth for automation-started agent trees.
 pub(crate) const DEFAULT_AUTOMATION_MAX_DEPTH: u8 = 2;
 /// Bounded default total non-archived supervised workers per automation run.
-pub(crate) const DEFAULT_AUTOMATION_MAX_WORKERS: usize = crate::orchestration::MAX_WORKERS_PER_GROUP;
+pub(crate) const DEFAULT_AUTOMATION_MAX_WORKERS: usize =
+    crate::orchestration::MAX_WORKERS_PER_GROUP;
 /// Default per-worker timeout cap for automation-started workers (matches `WORK` = 10 min).
 pub(crate) const DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS: u64 = WORK.as_secs();
 
@@ -150,7 +151,11 @@ fn parse_orchestration_policy(val: Option<&Value>) -> AutomationOrchPolicy {
     if let Some(secs) = obj.get("workerTimeoutSecs").and_then(Value::as_u64) {
         policy.worker_timeout_secs = Some(secs);
     }
-    if let Some(secs) = obj.get("runTimeoutSecs").and_then(Value::as_u64).filter(|s| *s > 0) {
+    if let Some(secs) = obj
+        .get("runTimeoutSecs")
+        .and_then(Value::as_u64)
+        .filter(|s| *s > 0)
+    {
         policy.run_timeout_secs = Some(secs);
     }
     policy
@@ -365,9 +370,10 @@ pub(crate) fn enforce_run_timeouts(shared: &Shared) {
                 crate::provider::FailureKind::Fatal,
                 msg.clone(),
             );
-            let was_active = host.state.agents.get(&agent_id).is_some_and(|a| {
-                matches!(a["status"].as_str(), Some("running" | "initializing"))
-            });
+            let was_active =
+                host.state.agents.get(&agent_id).is_some_and(|a| {
+                    matches!(a["status"].as_str(), Some("running" | "initializing"))
+                });
             let reply = if was_active {
                 host.drop_session(&agent_id);
                 host.finished(&agent_id, &outcome)
@@ -658,7 +664,11 @@ fn event(value: &Value) -> Result<Value, String> {
     let mut found = json!({"id":key,"vars":vars});
     // What it belongs to (a pull request's address): a later event of the
     // same thread goes on in the conversation the first one started.
-    if let Some(thread) = value["thread"].as_str().map(str::trim).filter(|thread| !thread.is_empty()) {
+    if let Some(thread) = value["thread"]
+        .as_str()
+        .map(str::trim)
+        .filter(|thread| !thread.is_empty())
+    {
         found["thread"] = json!(thread);
     }
     // Only a later event of a thread already here (a mention on a pull
@@ -948,7 +958,11 @@ pub(crate) fn next(cadence: &Value, after: DateTime<Utc>) -> Result<String, Stri
                 .as_i64()
                 .filter(|value| *value > 0)
                 .ok_or("Expected a positive interval")?;
-            let base = if milliseconds < 1000 { after } else { whole_sec };
+            let base = if milliseconds < 1000 {
+                after
+            } else {
+                whole_sec
+            };
             base.checked_add_signed(chrono::Duration::milliseconds(milliseconds))
                 .ok_or("Interval exceeds date range")?
         }
@@ -1028,7 +1042,11 @@ fn run(
         (Some(_), Some(words)) => words,
         _ => schedule["prompt"].as_str().unwrap_or_default(),
     };
-    let mut prompt = fill(template, event.as_ref().unwrap_or(&Value::Null), &schedule["said"]);
+    let mut prompt = fill(
+        template,
+        event.as_ref().unwrap_or(&Value::Null),
+        &schedule["said"],
+    );
     if set(schedule, "reply").is_some() && follow.is_none() {
         prompt.push_str(ANSWERING);
     }
@@ -1100,19 +1118,19 @@ fn run(
         }
         let (shared, started) = (shared.clone(), key.clone());
         tokio::task::spawn_local(async move {
-            let request = json!({"type":"send_agent_message_request","agentId":agent,"text":prompt});
+            let request =
+                json!({"type":"send_agent_message_request","agentId":agent,"text":prompt});
             let Err(error) = crate::host::create(&shared, &request).await else {
                 return;
             };
             eprintln!("An automation's follow-up: {error}");
             let mut host = shared.borrow_mut();
             let mut closed = None;
-            if let Some(record) = host
-                .state
-                .runs
-                .get_mut(&schedule_id)
-                .and_then(|runs| runs.iter_mut().rev().find(|run| run["id"] == started.as_str()))
-                && record["status"] == "running"
+            if let Some(record) = host.state.runs.get_mut(&schedule_id).and_then(|runs| {
+                runs.iter_mut()
+                    .rev()
+                    .find(|run| run["id"] == started.as_str())
+            }) && record["status"] == "running"
             {
                 record["status"] = json!("failed");
                 record["error"] = json!(error);
@@ -1145,7 +1163,8 @@ fn run(
                 runs.iter_mut()
                     .rev()
                     .find(|run| run["id"] == started.as_str())
-            }) && record["status"] == "running" {
+            }) && record["status"] == "running"
+            {
                 match result {
                     Ok(wrote) => {
                         // The end of it: where a command says how it went.
@@ -1354,7 +1373,9 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
                             // A later event of a thread whose conversation is
                             // at work waits for the next look (unseen); one
                             // that follows nothing here is let go.
-                            let thread = event["thread"].as_str().map(|thread| thread_agent(&host, &schedule_id, thread));
+                            let thread = event["thread"]
+                                .as_str()
+                                .map(|thread| thread_agent(&host, &schedule_id, thread));
                             match thread {
                                 Some(Some((_, true))) => continue,
                                 Some(None) | None if event["follow"] == true => {
@@ -1885,8 +1906,7 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
                     {
                         schedule["target"]["config"]["modeId"] = suggested["modeId"].clone();
                     }
-                    if schedule["orchestration"].is_null()
-                        && suggested["orchestration"].is_object()
+                    if schedule["orchestration"].is_null() && suggested["orchestration"].is_object()
                     {
                         schedule["orchestration"] =
                             validate_orchestration_policy(&suggested["orchestration"])?;

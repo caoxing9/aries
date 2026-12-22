@@ -14,9 +14,9 @@
 
 use std::sync::Arc;
 
+use super::rt::Message;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
-use super::rt::Message;
 
 const PROLOGUE: &[u8] = b"paseo-relay-e2ee/1";
 const PATTERN: &str = "Noise_NK_25519_ChaChaPoly_SHA256";
@@ -52,7 +52,10 @@ impl RelayOffer {
             return Some(Self {
                 server_id: json.get("serverId")?.as_str()?.to_owned(),
                 daemon_key: key(json.get("daemonPublicKeyB64")?.as_str()?)?,
-                use_tls: json.pointer("/relay/useTls").and_then(Value::as_bool).unwrap_or_else(|| endpoint.ends_with(":443")),
+                use_tls: json
+                    .pointer("/relay/useTls")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| endpoint.ends_with(":443")),
                 endpoint,
                 password: None,
             });
@@ -78,7 +81,10 @@ impl RelayOffer {
     /// The relay socket the client side of this daemon's session uses.
     pub fn ws_url(&self) -> String {
         let scheme = if self.use_tls { "wss" } else { "ws" };
-        format!("{scheme}://{}/ws?serverId={}&role=client&v=2", self.endpoint, self.server_id)
+        format!(
+            "{scheme}://{}/ws?serverId={}&role=client&v=2",
+            self.endpoint, self.server_id
+        )
     }
 }
 
@@ -92,7 +98,10 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 + 1 {
-            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..(i + 3).min(b.len())]).unwrap_or(""), 16) {
+            if let Ok(v) = u8::from_str_radix(
+                std::str::from_utf8(&b[i + 1..(i + 3).min(b.len())]).unwrap_or(""),
+                16,
+            ) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -119,7 +128,11 @@ impl Handshake {
         let builder = snow::Builder::new(params);
         // A separate ephemeral for the legacy field, which only old daemons read.
         let legacy_pair = builder.generate_keypair().map_err(|e| e.to_string())?;
-        let legacy_secret: [u8; 32] = legacy_pair.private.clone().try_into().map_err(|_| "bad key".to_owned())?;
+        let legacy_secret: [u8; 32] = legacy_pair
+            .private
+            .clone()
+            .try_into()
+            .map_err(|_| "bad key".to_owned())?;
         let legacy = crypto_box::SalsaBox::new(
             &crypto_box::PublicKey::from(offer.daemon_key),
             &crypto_box::SecretKey::from(legacy_secret),
@@ -130,7 +143,9 @@ impl Handshake {
             .build_initiator()
             .map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; 1024];
-        let n = state.write_message(&[0x01, 0x01], &mut buf).map_err(|e| e.to_string())?;
+        let n = state
+            .write_message(&[0x01, 0x01], &mut buf)
+            .map_err(|e| e.to_string())?;
         let hello = json!({
             "type": "e2ee_hello",
             "key": B64.encode(&legacy_pair.public),
@@ -138,7 +153,11 @@ impl Handshake {
             "protected": { "v": 1, "message": B64.encode(&buf[..n]) },
         })
         .to_string();
-        Ok(Self { state, hello, legacy })
+        Ok(Self {
+            state,
+            hello,
+            legacy,
+        })
     }
 
     /// Sent until the daemon is ready (the relay may have no daemon yet).
@@ -149,15 +168,35 @@ impl Handshake {
     /// Reads the daemon's `e2ee_ready`; `Ok(None)` for unrelated traffic.
     /// Unrelated traffic hands the handshake back with an empty error.
     pub fn finish(mut self, text: &str) -> Result<Option<(Sender, Receiver)>, (Self, String)> {
-        let ready = serde_json::from_str::<Value>(text).ok().filter(|v| v.get("type").and_then(Value::as_str) == Some("e2ee_ready"));
-        let Some(v) = ready else { return Err((self, String::new())) };
-        let Some(msg) = v.pointer("/protected/message").and_then(Value::as_str).and_then(|m| B64.decode(m).ok()) else {
+        let ready = serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(|v| v.get("type").and_then(Value::as_str) == Some("e2ee_ready"));
+        let Some(v) = ready else {
+            return Err((self, String::new()));
+        };
+        let Some(msg) = v
+            .pointer("/protected/message")
+            .and_then(Value::as_str)
+            .and_then(|m| B64.decode(m).ok())
+        else {
             // An older daemon: the legacy box channel (no replay protection).
-            let binary = v.pointer("/capabilities/binaryCiphertext").and_then(Value::as_bool) == Some(true);
+            let binary = v
+                .pointer("/capabilities/binaryCiphertext")
+                .and_then(Value::as_bool)
+                == Some(true);
             let b = Arc::new(self.legacy);
             return Ok(Some((
-                Sender { mode: Mode::Legacy(b.clone()), nonce: 0, binary, hash: None },
-                Receiver { mode: Mode::Legacy(b), nonce: 0, binary },
+                Sender {
+                    mode: Mode::Legacy(b.clone()),
+                    nonce: 0,
+                    binary,
+                    hash: None,
+                },
+                Receiver {
+                    mode: Mode::Legacy(b),
+                    nonce: 0,
+                    binary,
+                },
             )));
         };
         let mut payload = vec![0u8; 64];
@@ -175,8 +214,17 @@ impl Handshake {
             Err(e) => return Err((Self::dead(), format!("Relay handshake failed: {e}"))),
         };
         Ok(Some((
-            Sender { mode: Mode::Protected(transport.clone()), nonce: 0, binary, hash: Some(hash) },
-            Receiver { mode: Mode::Protected(transport), nonce: 0, binary },
+            Sender {
+                mode: Mode::Protected(transport.clone()),
+                nonce: 0,
+                binary,
+                hash: Some(hash),
+            },
+            Receiver {
+                mode: Mode::Protected(transport),
+                nonce: 0,
+                binary,
+            },
         )))
     }
 
@@ -187,8 +235,15 @@ impl Handshake {
             .remote_public_key(&[9u8; 32])
             .build_initiator()
             .expect("state");
-        let legacy = crypto_box::SalsaBox::new(&crypto_box::PublicKey::from([9u8; 32]), &crypto_box::SecretKey::from([1u8; 32]));
-        Self { state, hello: String::new(), legacy }
+        let legacy = crypto_box::SalsaBox::new(
+            &crypto_box::PublicKey::from([9u8; 32]),
+            &crypto_box::SecretKey::from([1u8; 32]),
+        );
+        Self {
+            state,
+            hello: String::new(),
+            legacy,
+        }
     }
 }
 
@@ -208,7 +263,9 @@ impl Mode {
 fn legacy_seal(b: &crypto_box::SalsaBox, plain: &[u8]) -> Result<Vec<u8>, String> {
     use crypto_box::aead::{Aead, AeadCore, OsRng};
     let nonce = crypto_box::SalsaBox::generate_nonce(&mut OsRng);
-    let ct = b.encrypt(&nonce, plain).map_err(|_| "Encryption failed".to_owned())?;
+    let ct = b
+        .encrypt(&nonce, plain)
+        .map_err(|_| "Encryption failed".to_owned())?;
     let mut out = nonce.to_vec();
     out.extend_from_slice(&ct);
     Ok(out)
@@ -220,7 +277,8 @@ fn legacy_open(b: &crypto_box::SalsaBox, wire: &[u8]) -> Result<Vec<u8>, String>
         return Err("Relay ciphertext too short".into());
     }
     let nonce = crypto_box::Nonce::from_slice(&wire[..24]);
-    b.decrypt(nonce, &wire[24..]).map_err(|_| "Relay message failed authentication".to_owned())
+    b.decrypt(nonce, &wire[24..])
+        .map_err(|_| "Relay message failed authentication".to_owned())
 }
 
 /// Encrypts application frames (the initiator sends with the first cipher).
@@ -268,13 +326,16 @@ impl Sender {
         let mut wire = Vec::with_capacity(data.len() + chunks * (2 + HEADER + TAG));
         let mut buf = vec![0u8; NOISE_MAX];
         for i in 0..chunks {
-            let part = &data[(i * CHUNK_DATA).min(data.len())..((i + 1) * CHUNK_DATA).min(data.len())];
+            let part =
+                &data[(i * CHUNK_DATA).min(data.len())..((i + 1) * CHUNK_DATA).min(data.len())];
             let mut plain = Vec::with_capacity(HEADER + part.len());
             plain.push(kind);
             plain.push(if i == 0 { FIRST } else { 0 } | if i == chunks - 1 { FINAL } else { 0 });
             plain.extend_from_slice(&(data.len() as u32).to_be_bytes());
             plain.extend_from_slice(part);
-            let n = transport.write_message(self.nonce, &plain, &mut buf).map_err(|e| e.to_string())?;
+            let n = transport
+                .write_message(self.nonce, &plain, &mut buf)
+                .map_err(|e| e.to_string())?;
             self.nonce += 1;
             wire.extend_from_slice(&(n as u16).to_be_bytes());
             wire.extend_from_slice(&buf[..n]);
@@ -305,7 +366,11 @@ impl Receiver {
                 if s.trim_start().starts_with('{') {
                     return Ok(None);
                 }
-                (B64.decode(s).map_err(|_| "Relay record is not base64".to_owned())?, false)
+                (
+                    B64.decode(s)
+                        .map_err(|_| "Relay record is not base64".to_owned())?,
+                    false,
+                )
             }
             other => return Ok(Some(other)),
         };
@@ -340,7 +405,9 @@ impl Receiver {
             if at + len > wire.len() {
                 return Err("Truncated relay record".into());
             }
-            let n = transport.read_message(self.nonce, &wire[at..at + len], &mut buf).map_err(|_| "Relay record failed authentication".to_owned())?;
+            let n = transport
+                .read_message(self.nonce, &wire[at..at + len], &mut buf)
+                .map_err(|_| "Relay record failed authentication".to_owned())?;
             self.nonce += 1;
             at += len;
             if n < HEADER {
@@ -365,7 +432,11 @@ impl Receiver {
         }
         Ok(Some(match kind {
             Some(KIND_BINARY) => Message::Binary(data.into()),
-            _ => Message::Text(String::from_utf8(data).map_err(|_| "Relay text is not UTF-8".to_owned())?.into()),
+            _ => Message::Text(
+                String::from_utf8(data)
+                    .map_err(|_| "Relay text is not UTF-8".to_owned())?
+                    .into(),
+            ),
         }))
     }
 }
@@ -374,9 +445,14 @@ impl Receiver {
 mod tests {
     use super::*;
 
-    fn daemon_side(offer_key_private: &[u8], hello: &str) -> (String, snow::StatelessTransportState) {
+    fn daemon_side(
+        offer_key_private: &[u8],
+        hello: &str,
+    ) -> (String, snow::StatelessTransportState) {
         let v: Value = serde_json::from_str(hello).unwrap();
-        let msg1 = B64.decode(v.pointer("/protected/message").unwrap().as_str().unwrap()).unwrap();
+        let msg1 = B64
+            .decode(v.pointer("/protected/message").unwrap().as_str().unwrap())
+            .unwrap();
         let mut resp = snow::Builder::new(PATTERN.parse().unwrap())
             .prologue(PROLOGUE)
             .local_private_key(offer_key_private)
@@ -393,7 +469,9 @@ mod tests {
 
     #[test]
     fn handshake_and_records_round_trip() {
-        let kp = snow::Builder::new(PATTERN.parse().unwrap()).generate_keypair().unwrap();
+        let kp = snow::Builder::new(PATTERN.parse().unwrap())
+            .generate_keypair()
+            .unwrap();
         let offer = RelayOffer {
             server_id: "srv".into(),
             daemon_key: kp.public.clone().try_into().unwrap(),
@@ -414,7 +492,9 @@ mod tests {
         let mut buf = vec![0u8; NOISE_MAX];
         while at < wire.len() {
             let len = u16::from_be_bytes([wire[at], wire[at + 1]]) as usize;
-            let n = daemon.read_message(nonce, &wire[at + 2..at + 2 + len], &mut buf).unwrap();
+            let n = daemon
+                .read_message(nonce, &wire[at + 2..at + 2 + len], &mut buf)
+                .unwrap();
             got.extend_from_slice(&buf[HEADER..n]);
             nonce += 1;
             at += 2 + len;
@@ -447,34 +527,66 @@ mod tests {
         let hs = Handshake::start(&offer).unwrap();
         let client_pub: [u8; 32] = {
             let v: Value = serde_json::from_str(hs.hello()).unwrap();
-            B64.decode(v["key"].as_str().unwrap()).unwrap().try_into().unwrap()
+            B64.decode(v["key"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
         };
-        let ready = json!({ "type": "e2ee_ready", "capabilities": { "binaryCiphertext": true } }).to_string();
+        let ready = json!({ "type": "e2ee_ready", "capabilities": { "binaryCiphertext": true } })
+            .to_string();
         let (mut tx, mut rx) = hs.finish(&ready).ok().unwrap().unwrap();
         assert!(!tx.protected());
-        let daemon = SalsaBox::new(&PublicKey::from(client_pub), &SecretKey::from(daemon_secret));
-        let Message::Text(sealed) = tx.seal(Message::Text("hello daemon".into())).unwrap() else { panic!() };
-        assert_eq!(legacy_open(&daemon, &B64.decode(sealed.as_str()).unwrap()).unwrap(), b"hello daemon");
+        let daemon = SalsaBox::new(
+            &PublicKey::from(client_pub),
+            &SecretKey::from(daemon_secret),
+        );
+        let Message::Text(sealed) = tx.seal(Message::Text("hello daemon".into())).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            legacy_open(&daemon, &B64.decode(sealed.as_str()).unwrap()).unwrap(),
+            b"hello daemon"
+        );
         let back = legacy_seal(&daemon, b"{\"type\":\"pong\"}").unwrap();
-        assert_eq!(rx.open(Message::Text(B64.encode(back).into())).unwrap().unwrap(), Message::Text("{\"type\":\"pong\"}".into()));
+        assert_eq!(
+            rx.open(Message::Text(B64.encode(back).into()))
+                .unwrap()
+                .unwrap(),
+            Message::Text("{\"type\":\"pong\"}".into())
+        );
     }
 
     #[test]
     fn bridge_handshake_and_pairing_links() {
         let (private, public) = generate_key();
-        let offer = RelayOffer { server_id: "bridge".into(), daemon_key: public, endpoint: "10.0.0.2:47000".into(), use_tls: false, password: None };
+        let offer = RelayOffer {
+            server_id: "bridge".into(),
+            daemon_key: public,
+            endpoint: "10.0.0.2:47000".into(),
+            use_tls: false,
+            password: None,
+        };
         let hs = Handshake::start(&offer).unwrap();
         let (ready, mut btx, mut brx) = respond(&private, hs.hello()).unwrap();
         let (mut ctx, mut crx) = hs.finish(&ready).ok().unwrap().unwrap();
         let sealed = ctx.seal(Message::Text("ping".into())).unwrap();
-        assert_eq!(brx.open(sealed).unwrap().unwrap(), Message::Text("ping".into()));
+        assert_eq!(
+            brx.open(sealed).unwrap().unwrap(),
+            Message::Text("ping".into())
+        );
         let back = btx.seal(Message::Binary(vec![1, 2].into())).unwrap();
-        assert_eq!(crx.open(back).unwrap().unwrap(), Message::Binary(vec![1, 2].into()));
+        assert_eq!(
+            crx.open(back).unwrap().unwrap(),
+            Message::Binary(vec![1, 2].into())
+        );
 
         let key_b64 = B64.encode([3u8; 32]);
         let json = json!({ "v": 2, "serverId": "srv_1", "daemonPublicKeyB64": key_b64, "relay": { "endpoint": "relay.paseo.sh:443", "useTls": true } });
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.to_string());
-        let link = PairingLink::format(Some(("192.168.1.5:47000", &public, "tok")), Some(&format!("https://app.paseo.sh/#offer={enc}")));
+        let link = PairingLink::format(
+            Some(("192.168.1.5:47000", &public, "tok")),
+            Some(&format!("https://app.paseo.sh/#offer={enc}")),
+        );
         let parsed = PairingLink::parse(&link).unwrap();
         assert_eq!(parsed.lan.as_ref().unwrap().0, "192.168.1.5:47000");
         assert_eq!(parsed.lan.as_ref().unwrap().1, public);
@@ -484,11 +596,24 @@ mod tests {
     #[test]
     fn a_pairing_link_names_its_computer() {
         let key = [5u8; 32];
-        let link = PairingLink::format_named(Some(("10.0.0.2:61034", &key, "tok")), None, Some("MacBook Pro · 林"), None);
+        let link = PairingLink::format_named(
+            Some(("10.0.0.2:61034", &key, "tok")),
+            None,
+            Some("MacBook Pro · 林"),
+            None,
+        );
         let parsed = PairingLink::parse(&link).unwrap();
         assert_eq!(parsed.name.as_deref(), Some("MacBook Pro · 林"));
-        assert_eq!(parsed.lan, Some(("10.0.0.2:61034".into(), key, "tok".into())));
-        assert_eq!(PairingLink::parse(&PairingLink::format(Some(("a:1", &key, "t")), None)).unwrap().name, None);
+        assert_eq!(
+            parsed.lan,
+            Some(("10.0.0.2:61034".into(), key, "tok".into()))
+        );
+        assert_eq!(
+            PairingLink::parse(&PairingLink::format(Some(("a:1", &key, "t")), None))
+                .unwrap()
+                .name,
+            None
+        );
     }
 
     #[test]
@@ -499,15 +624,29 @@ mod tests {
             .encode(json!({ "v": 2, "serverId": "srv_1", "daemonPublicKeyB64": B64.encode(key), "relay": { "endpoint": "r:1", "useTls": false } }).to_string());
         let relay = format!("aries://relay/#offer={offer}");
         let own = "https://47.119.154.134:3443";
-        let link = PairingLink::format_named(Some(("10.0.0.2:1", &key, "tok")), Some(&relay), Some("Mac"), Some((id, Some(own))));
+        let link = PairingLink::format_named(
+            Some(("10.0.0.2:1", &key, "tok")),
+            Some(&relay),
+            Some("Mac"),
+            Some((id, Some(own))),
+        );
         let parsed = PairingLink::parse(&link).unwrap();
         assert_eq!(parsed.p2p.as_deref(), Some(id));
-        assert_eq!(parsed.p2p_relay.as_deref(), Some(own), "the self-hosted relay it is found through");
-        let n0 = PairingLink::parse(&PairingLink::format_named(Some(("10.0.0.2:1", &key, "tok")), None, None, Some((id, None)))).unwrap();
+        assert_eq!(
+            parsed.p2p_relay.as_deref(),
+            Some(own),
+            "the self-hosted relay it is found through"
+        );
+        let n0 = PairingLink::parse(&PairingLink::format_named(
+            Some(("10.0.0.2:1", &key, "tok")),
+            None,
+            None,
+            Some((id, None)),
+        ))
+        .unwrap();
         assert_eq!((n0.p2p.as_deref(), n0.p2p_relay), (Some(id), None));
         assert_eq!(parsed.name.as_deref(), Some("Mac"));
         assert!(parsed.relay.is_some());
-
     }
 
     #[test]
@@ -517,16 +656,30 @@ mod tests {
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.to_string());
         let o = RelayOffer::parse(&format!("https://app.paseo.sh/#offer={enc}")).unwrap();
         assert_eq!(o.server_id, "srv_1");
-        assert_eq!(o.ws_url(), "wss://relay.paseo.sh:443/ws?serverId=srv_1&role=client&v=2");
-        let r = RelayOffer::parse(&format!("relay://relay.example.com:443/srv_2?key={}&ssl=true&password=pw", key.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D"))).unwrap();
-        assert_eq!((r.server_id.as_str(), r.password.as_deref(), r.use_tls), ("srv_2", Some("pw"), true));
+        assert_eq!(
+            o.ws_url(),
+            "wss://relay.paseo.sh:443/ws?serverId=srv_1&role=client&v=2"
+        );
+        let r = RelayOffer::parse(&format!(
+            "relay://relay.example.com:443/srv_2?key={}&ssl=true&password=pw",
+            key.replace('+', "%2B")
+                .replace('/', "%2F")
+                .replace('=', "%3D")
+        ))
+        .unwrap();
+        assert_eq!(
+            (r.server_id.as_str(), r.password.as_deref(), r.use_tls),
+            ("srv_2", Some("pw"), true)
+        );
     }
 }
 
-
 /// The responder's half: Aries's LAN bridge answers phones itself, with
 /// its own static key.
-pub fn respond(local_private: &[u8; 32], hello_text: &str) -> Result<(String, Sender, Receiver), String> {
+pub fn respond(
+    local_private: &[u8; 32],
+    hello_text: &str,
+) -> Result<(String, Sender, Receiver), String> {
     let v: Value = serde_json::from_str(hello_text).map_err(|_| "not a hello".to_owned())?;
     if v.get("type").and_then(Value::as_str) != Some("e2ee_hello") {
         return Err("not a hello".into());
@@ -542,27 +695,51 @@ pub fn respond(local_private: &[u8; 32], hello_text: &str) -> Result<(String, Se
         .build_responder()
         .map_err(|e| e.to_string())?;
     let mut payload = [0u8; 16];
-    let n = state.read_message(&msg1, &mut payload).map_err(|e| e.to_string())?;
+    let n = state
+        .read_message(&msg1, &mut payload)
+        .map_err(|e| e.to_string())?;
     if n != 2 || payload[0] != 0x01 {
         return Err("unsupported parameters".into());
     }
     let binary = payload[1] & 0x01 != 0;
     let mut buf = [0u8; 256];
-    let m = state.write_message(&[0x01, if binary { 0x01 } else { 0x00 }], &mut buf).map_err(|e| e.to_string())?;
-    let ready = json!({ "type": "e2ee_ready", "protected": { "v": 1, "message": B64.encode(&buf[..m]) } }).to_string();
+    let m = state
+        .write_message(&[0x01, if binary { 0x01 } else { 0x00 }], &mut buf)
+        .map_err(|e| e.to_string())?;
+    let ready =
+        json!({ "type": "e2ee_ready", "protected": { "v": 1, "message": B64.encode(&buf[..m]) } })
+            .to_string();
     let hash = state.get_handshake_hash().to_vec();
-    let t = Arc::new(state.into_stateless_transport_mode().map_err(|e| e.to_string())?);
+    let t = Arc::new(
+        state
+            .into_stateless_transport_mode()
+            .map_err(|e| e.to_string())?,
+    );
     Ok((
         ready,
-        Sender { mode: Mode::Protected(t.clone()), nonce: 0, binary, hash: Some(hash) },
-        Receiver { mode: Mode::Protected(t), nonce: 0, binary },
+        Sender {
+            mode: Mode::Protected(t.clone()),
+            nonce: 0,
+            binary,
+            hash: Some(hash),
+        },
+        Receiver {
+            mode: Mode::Protected(t),
+            nonce: 0,
+            binary,
+        },
     ))
 }
 
 /// A fresh X25519 key pair: (private, public).
 pub fn generate_key() -> ([u8; 32], [u8; 32]) {
-    let kp = snow::Builder::new(PATTERN.parse().expect("pattern")).generate_keypair().expect("keypair");
-    (kp.private.try_into().expect("32"), kp.public.try_into().expect("32"))
+    let kp = snow::Builder::new(PATTERN.parse().expect("pattern"))
+        .generate_keypair()
+        .expect("keypair");
+    (
+        kp.private.try_into().expect("32"),
+        kp.public.try_into().expect("32"),
+    )
 }
 
 /// The relay for peer to peer when the relay server set has none (none
@@ -605,9 +782,17 @@ impl PairingLink {
         };
         let lan = (|| Some((param("lan")?, key(&param("lanKey")?)?, param("token")?)))();
         let name = param("name").filter(|n| !n.trim().is_empty());
-        let p2p = param("p2p").filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()));
-        let p2p_relay = param("p2pRelay").filter(|r| r.starts_with("https://") || r.starts_with("http://"));
-        (lan.is_some() || relay.is_some()).then_some(Self { lan, relay, name, p2p, p2p_relay })
+        let p2p = param("p2p")
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()));
+        let p2p_relay =
+            param("p2pRelay").filter(|r| r.starts_with("https://") || r.starts_with("http://"));
+        (lan.is_some() || relay.is_some()).then_some(Self {
+            lan,
+            relay,
+            name,
+            p2p,
+            p2p_relay,
+        })
     }
 
     pub fn format(lan: Option<(&str, &[u8; 32], &str)>, relay_link: Option<&str>) -> String {
@@ -617,11 +802,24 @@ impl PairingLink {
     /// [`Self::format`] naming the computer (`name=`), as the device that
     /// pairs saves it, and its bridge's peer to peer id and relay (`p2p=`,
     /// `p2pRelay=`, with the LAN's part only).
-    pub fn format_named(lan: Option<(&str, &[u8; 32], &str)>, relay_link: Option<&str>, name: Option<&str>, p2p: Option<(&str, Option<&str>)>) -> String {
+    pub fn format_named(
+        lan: Option<(&str, &[u8; 32], &str)>,
+        relay_link: Option<&str>,
+        name: Option<&str>,
+        p2p: Option<(&str, Option<&str>)>,
+    ) -> String {
         let enc = |v: &str| {
             v.bytes()
                 .map(|b| match b {
-                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' | b',' => (b as char).to_string(),
+                    b'A'..=b'Z'
+                    | b'a'..=b'z'
+                    | b'0'..=b'9'
+                    | b'-'
+                    | b'.'
+                    | b'_'
+                    | b'~'
+                    | b':'
+                    | b',' => (b as char).to_string(),
                     _ => format!("%{b:02X}"),
                 })
                 .collect::<String>()
@@ -629,7 +827,10 @@ impl PairingLink {
         let mut s = "aries://pair".to_owned();
         let mut params: Vec<String> = Vec::new();
         if let Some((addr, key, token)) = lan {
-            params.push(format!("lan={addr}&lanKey={}&token={token}", enc(&B64.encode(key))));
+            params.push(format!(
+                "lan={addr}&lanKey={}&token={token}",
+                enc(&B64.encode(key))
+            ));
             if let Some((id, relay)) = p2p.filter(|(id, _)| !id.is_empty()) {
                 params.push(format!("p2p={}", enc(id)));
                 if let Some(relay) = relay {

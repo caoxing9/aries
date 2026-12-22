@@ -58,7 +58,10 @@ impl Service {
             .await
             .unwrap();
         let hello = read(&mut socket).await;
-        assert_eq!(hello.pointer("/message/payload/status").unwrap(), "server_info");
+        assert_eq!(
+            hello.pointer("/message/payload/status").unwrap(),
+            "server_info"
+        );
         socket
     }
 }
@@ -102,7 +105,10 @@ async fn wait_turn_done(socket: &mut Socket, agent_id: &str) {
     loop {
         let frame = read(socket).await;
         if frame.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
-            && frame.pointer("/message/payload/agentId").and_then(Value::as_str) == Some(agent_id)
+            && frame
+                .pointer("/message/payload/agentId")
+                .and_then(Value::as_str)
+                == Some(agent_id)
         {
             match frame
                 .pointer("/message/payload/event/type")
@@ -130,7 +136,11 @@ fn init_git_repo(dir: &Path) {
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
             .unwrap();
-        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     };
     run(&["init", "-b", "main"]);
     fs::write(dir.join("hello.txt"), "initial\n").unwrap();
@@ -311,7 +321,10 @@ async fn in_place_handoff_switches_provider_with_segment_and_clean_timeline() {
         }),
     )
     .await;
-    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let agent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(created["payload"]["agent"]["agentToken"].is_null());
     wait_turn_done(&mut sock, &agent_id).await;
 
@@ -339,7 +352,13 @@ async fn in_place_handoff_switches_provider_with_segment_and_clean_timeline() {
     .await;
     assert_eq!(handed["payload"]["mode"], "in_place");
     assert_eq!(handed["payload"]["agent"]["provider"], "codex");
-    assert_eq!(handed["payload"]["agent"]["segments"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        handed["payload"]["agent"]["segments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(handed["payload"]["agent"]["pendingHandoff"].is_null());
 
     // 3. Next user message automatically delivers the handoff brief to Codex
@@ -413,7 +432,11 @@ done
 }
 
 async fn agent_title(sock: &mut Socket, agent_id: &str) -> String {
-    let fetched = ask(sock, json!({"type": "fetch_agent_request", "agentId": agent_id})).await;
+    let fetched = ask(
+        sock,
+        json!({"type": "fetch_agent_request", "agentId": agent_id}),
+    )
+    .await;
     fetched["payload"]["agent"]["title"]
         .as_str()
         .unwrap_or_default()
@@ -443,7 +466,10 @@ async fn in_place_handoff_keeps_the_name_the_conversation_already_has() {
         }),
     )
     .await;
-    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let agent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &agent_id).await;
     assert_eq!(agent_title(&mut sock, &agent_id).await, "Cache Layer");
 
@@ -500,7 +526,10 @@ async fn handoff_to_a_new_conversation_keeps_a_name_the_user_chose() {
         }),
     )
     .await;
-    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let agent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &agent_id).await;
     ask(
         &mut sock,
@@ -521,7 +550,10 @@ async fn handoff_to_a_new_conversation_keeps_a_name_the_user_chose() {
     )
     .await;
     assert_eq!(handed["payload"]["mode"], "new_conversation", "{handed}");
-    let new_id = handed["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let new_id = handed["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(handed["payload"]["agent"]["title"], "My cache work");
     // Claude names its session during the turn.
     wait_turn_done(&mut sock, &new_id).await;
@@ -573,7 +605,10 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
         ("notifyParent", json!(false)),
         ("route", json!({"strategy":"any"})),
         ("images", json!(vec![json!({}); 17])),
-        ("attachments", json!([{"path": claude_log, "fileName": "report.txt"}])),
+        (
+            "attachments",
+            json!([{"path": claude_log, "fileName": "report.txt"}]),
+        ),
     ] {
         let mut invalid = mention.clone();
         invalid[key] = value;
@@ -590,7 +625,10 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
     assert_eq!(worker["lineage"]["managedBy"], "user");
     wait_turn_done(&mut sock, parent_id).await;
     let received = fs::read_to_string(&codex_log).unwrap();
-    assert!(received.contains("localImage") && received.contains("Attached file report.txt"), "{received}");
+    assert!(
+        received.contains("localImage") && received.contains("Attached file report.txt"),
+        "{received}"
+    );
     assert!(received.contains("Referenced context: do not edit"));
     let rpc = fs::read_to_string(home.join("codex.log.rpc")).unwrap();
     assert!(rpc.contains("\"sandbox\":\"read-only\""), "{rpc}");
@@ -606,9 +644,17 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
     assert_eq!(writer["lineage"]["isolation"], "worktree");
     wait_turn_done(&mut sock, parent_id).await;
     let receipt = fs::read_to_string(&claude_log).unwrap();
-    assert!(receipt.contains("The user named this worker directly") && receipt.contains("Check and fix the regression"));
-    assert!(receipt.contains("Created worker1.txt") && receipt.contains("existing permissions and approvals"));
-    assert!(!receipt.contains("localImage") && !receipt.contains("Referenced context: do not edit"));
+    assert!(
+        receipt.contains("The user named this worker directly")
+            && receipt.contains("Check and fix the regression")
+    );
+    assert!(
+        receipt.contains("Created worker1.txt")
+            && receipt.contains("existing permissions and approvals")
+    );
+    assert!(
+        !receipt.contains("localImage") && !receipt.contains("Referenced context: do not edit")
+    );
     assert!(!repo.path().join("worker1.txt").exists());
     let mut slow = mention.clone();
     slow["prompt"] = json!("SLOW_WORKER");
@@ -623,26 +669,50 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
     let mut disabled = config.clone();
     disabled["orchestration"] = json!({"enabled": false});
     fs::write(home.join("config.json"), disabled.to_string()).unwrap();
-    ask(&mut sock, json!({
-        "type": "cancel_agent_request", "agentId": delayed["payload"]["workerId"]
-    })).await;
+    ask(
+        &mut sock,
+        json!({
+            "type": "cancel_agent_request", "agentId": delayed["payload"]["workerId"]
+        }),
+    )
+    .await;
     wait_turn_done(&mut sock, parent_id).await;
-    let returned = ask(&mut sock, json!({"type":"fetch_agent_request", "agentId":started_id})).await;
+    let returned = ask(
+        &mut sock,
+        json!({"type":"fetch_agent_request", "agentId":started_id}),
+    )
+    .await;
     assert_eq!(returned["payload"]["agent"]["lineage"]["managedBy"], "user");
     assert!(!repo.path().join("worker1.txt").exists());
     let manual = ask(&mut sock, write.clone()).await;
-    assert_eq!(manual["payload"]["agent"]["lineage"]["managedBy"], "user", "{manual}");
+    assert_eq!(
+        manual["payload"]["agent"]["lineage"]["managedBy"], "user",
+        "{manual}"
+    );
     wait_turn_done(&mut sock, parent_id).await;
     for mode in ["default", "plan"] {
-        let changed = ask(&mut sock, json!({
-            "type": "set_agent_mode_request", "agentId": parent_id, "modeId": mode
-        })).await;
+        let changed = ask(
+            &mut sock,
+            json!({
+                "type": "set_agent_mode_request", "agentId": parent_id, "modeId": mode
+            }),
+        )
+        .await;
         assert_ne!(changed["type"], "rpc_error", "{changed}");
         let denied = ask(&mut sock, write.clone()).await;
         assert_eq!(denied["type"], "rpc_error", "{denied}");
-        assert!(denied["payload"]["error"].as_str().unwrap().contains("read-only"));
+        assert!(
+            denied["payload"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("read-only")
+        );
     }
-    let parent = ask(&mut sock, json!({"type":"fetch_agent_request", "agentId":parent_id})).await;
+    let parent = ask(
+        &mut sock,
+        json!({"type":"fetch_agent_request", "agentId":parent_id}),
+    )
+    .await;
     assert_eq!(parent["payload"]["agent"]["provider"], "claude");
 }
 
@@ -670,7 +740,10 @@ async fn cross_provider_delegation_coalesces_cohort_applies_worktree_and_blocks_
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     // Wait for parent turn 1 (dispatches 2 codex workers in group g1)
     wait_turn_done(&mut sock, &parent_id).await;
     // Wait for parent turn 2 (automatically triggered ONCE after BOTH workers finish!)
@@ -733,7 +806,10 @@ async fn cross_provider_delegation_coalesces_cohort_applies_worktree_and_blocks_
         json!({"type": "agent.worker.promote.request", "workerId": w2_id}),
     )
     .await;
-    assert_eq!(promoted["payload"]["agent"]["lineage"]["visibility"], "promoted");
+    assert_eq!(
+        promoted["payload"]["agent"]["lineage"]["visibility"],
+        "promoted"
+    );
 
     // Verify read-only reviewer shares parent cwd (sees worker1.txt!) & enforces read-only mode.
     let rev = ask(
@@ -827,7 +903,10 @@ async fn defer_not_skip_waits_for_permission_and_stop_barrier_resumes_cleanly() 
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Wait until BOTH:
     // 1. Parent emits `permission_requested` (pending human decision)
@@ -986,8 +1065,15 @@ async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallbac
     )
     .await;
     assert!(codex_side["payload"]["agent"].get("forkFrom").is_none());
-    assert!(codex_side["payload"]["agent"].get("forkFallbackContext").is_none());
-    let codex_side_id = codex_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    assert!(
+        codex_side["payload"]["agent"]
+            .get("forkFallbackContext")
+            .is_none()
+    );
+    let codex_side_id = codex_side["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &codex_side_id).await;
 
     let codex_rpc = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
@@ -1023,12 +1109,16 @@ async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallbac
         }),
     )
     .await;
-    let codex_fb_id = codex_fallback["payload"]["workerId"].as_str().unwrap().to_owned();
+    let codex_fb_id = codex_fallback["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &codex_fb_id).await;
 
     let codex_rpc_after = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
     assert!(
-        codex_rpc_after.contains("Refactor auth module") && codex_rpc_after.contains("Branch: main"),
+        codex_rpc_after.contains("Refactor auth module")
+            && codex_rpc_after.contains("Branch: main"),
         "expected portable brief + git snapshot in fallback thread/start: {codex_rpc_after}"
     );
     let listed2 = ask(&mut sock, json!({"type": "fetch_agents_request"})).await;
@@ -1055,7 +1145,10 @@ async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallbac
         }),
     )
     .await;
-    let cross_side_id = cross_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    let cross_side_id = cross_side["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &cross_side_id).await;
 
     let claude_args = fs::read_to_string(claude_log.with_extension("log.args")).unwrap();
@@ -1110,7 +1203,10 @@ async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallbac
         }),
     )
     .await;
-    let claude_side_id = claude_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    let claude_side_id = claude_side["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &claude_side_id).await;
 
     let claude_args_after = fs::read_to_string(claude_log.with_extension("log.args")).unwrap();
@@ -1140,7 +1236,10 @@ async fn wait_turn_done_zero_popups(socket: &mut Socket, agent_id: &str) {
     loop {
         let frame = read(socket).await;
         if frame.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
-            && frame.pointer("/message/payload/agentId").and_then(Value::as_str) == Some(agent_id)
+            && frame
+                .pointer("/message/payload/agentId")
+                .and_then(Value::as_str)
+                == Some(agent_id)
         {
             match frame
                 .pointer("/message/payload/event/type")
@@ -1431,10 +1530,22 @@ done
     let agy_side_id = agy_side["payload"]["workerId"].as_str().unwrap().to_owned();
     wait_turn_done_zero_popups(&mut sock, &agy_side_id).await;
     let agy_recorded = fs::read_to_string(&agy_log).unwrap();
-    assert!(agy_recorded.contains("agy-read=") && agy_recorded.contains("\"optionId\":\"allow\""), "{agy_recorded}");
-    assert!(agy_recorded.contains("agy-gitlog=") && agy_recorded.contains("\"optionId\":\"allow\""), "{agy_recorded}");
-    assert!(agy_recorded.contains("agy-edit=") && agy_recorded.contains("\"optionId\":\"reject\""), "{agy_recorded}");
-    assert!(agy_recorded.contains("agy-rm=") && agy_recorded.contains("\"optionId\":\"reject\""), "{agy_recorded}");
+    assert!(
+        agy_recorded.contains("agy-read=") && agy_recorded.contains("\"optionId\":\"allow\""),
+        "{agy_recorded}"
+    );
+    assert!(
+        agy_recorded.contains("agy-gitlog=") && agy_recorded.contains("\"optionId\":\"allow\""),
+        "{agy_recorded}"
+    );
+    assert!(
+        agy_recorded.contains("agy-edit=") && agy_recorded.contains("\"optionId\":\"reject\""),
+        "{agy_recorded}"
+    );
+    assert!(
+        agy_recorded.contains("agy-rm=") && agy_recorded.contains("\"optionId\":\"reject\""),
+        "{agy_recorded}"
+    );
 
     // Step C: Grok ReadOnly reviewer -> `glob` (kind=other tidied to search) auto-allows;
     // `_x.ai/exit_plan_mode` auto-cancels; `rm -rf .` auto-denies; ZERO popups!
@@ -1454,9 +1565,19 @@ done
     let grok_rev_id = grok_rev["payload"]["workerId"].as_str().unwrap().to_owned();
     wait_turn_done_zero_popups(&mut sock, &grok_rev_id).await;
     let grok_recorded = fs::read_to_string(&grok_log).unwrap();
-    assert!(grok_recorded.contains("grok-glob=") && grok_recorded.contains("\"optionId\":\"allow\""), "{grok_recorded}");
-    assert!(grok_recorded.contains("grok-exitplan=") && grok_recorded.contains("\"outcome\":\"cancelled\""), "{grok_recorded}");
-    assert!(grok_recorded.contains("grok-rm=") && grok_recorded.contains("\"optionId\":\"reject\""), "{grok_recorded}");
+    assert!(
+        grok_recorded.contains("grok-glob=") && grok_recorded.contains("\"optionId\":\"allow\""),
+        "{grok_recorded}"
+    );
+    assert!(
+        grok_recorded.contains("grok-exitplan=")
+            && grok_recorded.contains("\"outcome\":\"cancelled\""),
+        "{grok_recorded}"
+    );
+    assert!(
+        grok_recorded.contains("grok-rm=") && grok_recorded.contains("\"optionId\":\"reject\""),
+        "{grok_recorded}"
+    );
 
     // Step D: Gemini ReadOnly reviewer -> `read_file` auto-allows; `write_file` auto-denies; ZERO popups!
     let gem_rev = ask(
@@ -1475,8 +1596,15 @@ done
     let gem_rev_id = gem_rev["payload"]["workerId"].as_str().unwrap().to_owned();
     wait_turn_done_zero_popups(&mut sock, &gem_rev_id).await;
     let gem_recorded = fs::read_to_string(&gemini_log).unwrap();
-    assert!(gem_recorded.contains("gem-read=") && gem_recorded.contains("\"optionId\":\"proceed_once\""), "{gem_recorded}");
-    assert!(gem_recorded.contains("gem-edit=") && gem_recorded.contains("\"optionId\":\"cancel\""), "{gem_recorded}");
+    assert!(
+        gem_recorded.contains("gem-read=")
+            && gem_recorded.contains("\"optionId\":\"proceed_once\""),
+        "{gem_recorded}"
+    );
+    assert!(
+        gem_recorded.contains("gem-edit=") && gem_recorded.contains("\"optionId\":\"cancel\""),
+        "{gem_recorded}"
+    );
 
     // Step E: Antigravity (`default`, rank 1) delegates to Codex via `aries delegate`:
     // Codex MUST get `auto` (NOT `read-only`!), kernel `workspace-write` + `approvalPolicy="never"`,
@@ -1529,14 +1657,24 @@ done
         }),
     )
     .await;
-    assert_eq!(claude_wt["payload"]["agent"]["currentModeId"], "acceptEdits");
-    let claude_wt_id = claude_wt["payload"]["workerId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        claude_wt["payload"]["agent"]["currentModeId"],
+        "acceptEdits"
+    );
+    let claude_wt_id = claude_wt["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let push_perm_id = loop {
         let frame = read(&mut sock).await;
         if frame.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
-            && frame.pointer("/message/payload/agentId").and_then(Value::as_str)
+            && frame
+                .pointer("/message/payload/agentId")
+                .and_then(Value::as_str)
                 == Some(claude_wt_id.as_str())
-            && frame.pointer("/message/payload/event/type").and_then(Value::as_str)
+            && frame
+                .pointer("/message/payload/event/type")
+                .and_then(Value::as_str)
                 == Some("permission_requested")
         {
             let req = &frame["message"]["payload"]["event"]["request"];
@@ -1563,9 +1701,21 @@ done
     .unwrap();
     wait_turn_done(&mut sock, &claude_wt_id).await;
     let claude_recorded = fs::read_to_string(&claude_log).unwrap();
-    assert!(claude_recorded.contains("claude-edit=") && claude_recorded.contains("\"behavior\":\"allow\""), "{claude_recorded}");
-    assert!(claude_recorded.contains("claude-test=") && claude_recorded.contains("\"behavior\":\"allow\""), "{claude_recorded}");
-    assert!(claude_recorded.contains("claude-push=") && claude_recorded.contains("\"behavior\":\"deny\""), "{claude_recorded}");
+    assert!(
+        claude_recorded.contains("claude-edit=")
+            && claude_recorded.contains("\"behavior\":\"allow\""),
+        "{claude_recorded}"
+    );
+    assert!(
+        claude_recorded.contains("claude-test=")
+            && claude_recorded.contains("\"behavior\":\"allow\""),
+        "{claude_recorded}"
+    );
+    assert!(
+        claude_recorded.contains("claude-push=")
+            && claude_recorded.contains("\"behavior\":\"deny\""),
+        "{claude_recorded}"
+    );
 
     // Step G: Codex parent running `/bin/zsh -lc "aries delegate ..."` (array command) auto-approves with ZERO popups!
     let codex_parent = ask(
@@ -1621,7 +1771,10 @@ done
         }),
     )
     .await;
-    assert_eq!(handed["payload"]["agent"]["currentModeId"], "bypassPermissions");
+    assert_eq!(
+        handed["payload"]["agent"]["currentModeId"],
+        "bypassPermissions"
+    );
 }
 
 #[tokio::test]
@@ -1654,7 +1807,10 @@ async fn delegated_reviewer_wakes_parent_and_single_worker_cancel_unblocks_cohor
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Turn 1 (dispatch) + Turn 2 (automatic wakeup from reviewer).
     wait_turn_done(&mut sock, &parent_id).await;
@@ -1717,8 +1873,12 @@ async fn delegated_reviewer_wakes_parent_and_single_worker_cancel_unblocks_cohor
         let slow = ws.iter().find(|w| w["lineage"]["label"] == "slow");
         if let (Some(f), Some(s)) = (fast, slow) {
             // Also verify worktree coding worker from default-mode (rank 1) parent gets Codex `auto`, NOT `read-only`!
-            assert_eq!(f["currentModeId"], "auto", "worktree worker from default parent must not clamp to read-only");
-            if f["status"] == "idle" && f["lineage"]["settling"] != true && s["status"] == "running" {
+            assert_eq!(
+                f["currentModeId"], "auto",
+                "worktree worker from default parent must not clamp to read-only"
+            );
+            if f["status"] == "idle" && f["lineage"]["settling"] != true && s["status"] == "running"
+            {
                 break s["id"].as_str().unwrap().to_owned();
             }
         }
@@ -1750,10 +1910,14 @@ async fn delegated_reviewer_wakes_parent_and_single_worker_cancel_unblocks_cohor
         json!({"type": "fetch_agent_request", "agentId": parent_id}),
     )
     .await;
-    assert_ne!(parent_after["payload"]["agent"]["collaborationStopped"], true);
+    assert_ne!(
+        parent_after["payload"]["agent"]["collaborationStopped"],
+        true
+    );
     let prompts_after = fs::read_to_string(&claude_log).unwrap();
     assert!(
-        prompts_after.contains("Created worker1.txt") && prompts_after.contains("Status: `canceled`"),
+        prompts_after.contains("Created worker1.txt")
+            && prompts_after.contains("Status: `canceled`"),
         "expected coalesced wakeup with fast result + slow canceled notice: {prompts_after}"
     );
 }
@@ -1786,7 +1950,10 @@ async fn daemon_restart_recovers_running_worker_and_wakes_parent() {
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     // Spawn a slow notifying worker that stays running while the daemon stops.
@@ -1922,7 +2089,11 @@ done
 
     // 1. Verify Unix domain socket `<home>/aries.sock` exists with 0o600 permissions.
     let sock_path = svc.0.path().join("aries.sock");
-    assert!(sock_path.exists(), "expected UDS at {}", sock_path.display());
+    assert!(
+        sock_path.exists(),
+        "expected UDS at {}",
+        sock_path.display()
+    );
     let mode = fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "aries.sock must be 0o600, got {:o}", mode);
 
@@ -1941,7 +2112,10 @@ done
         }),
     )
     .await;
-    let claude_id = claude_parent["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let claude_id = claude_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &claude_id).await;
 
     let codex_parent = ask(
@@ -1956,7 +2130,10 @@ done
         }),
     )
     .await;
-    let codex_id = codex_parent["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let codex_id = codex_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &codex_id).await;
 
     let gemini_parent = ask(
@@ -1971,7 +2148,10 @@ done
         }),
     )
     .await;
-    let gemini_id = gemini_parent["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let gemini_id = gemini_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &gemini_id).await;
 
     // Read-only reviewers on Codex and Gemini MUST NOT receive `aries_orch` MCP injection.
@@ -2001,13 +2181,20 @@ done
         }),
     )
     .await;
-    wait_turn_done(&mut sock, ro_gemini["payload"]["workerId"].as_str().unwrap()).await;
+    wait_turn_done(
+        &mut sock,
+        ro_gemini["payload"]["workerId"].as_str().unwrap(),
+    )
+    .await;
 
     // Check Claude plugin `.mcp.json` and `--plugin-dir`.
     let claude_args = fs::read_to_string(claude_log.with_extension("log.args")).unwrap();
     assert!(claude_args.contains("--plugin-dir"), "{claude_args}");
     assert!(
-        svc.0.path().join("orchestration-plugin/.mcp.json").is_file(),
+        svc.0
+            .path()
+            .join("orchestration-plugin/.mcp.json")
+            .is_file(),
         "Claude orchestration plugin should include .mcp.json"
     );
     // Shared memory: told in its instructions, and its server brought.
@@ -2028,7 +2215,8 @@ done
     assert!(
         codex_lines
             .iter()
-            .any(|l| l.contains("mcp_servers.aries_orch.command=") && l.contains("mcp_servers.aries_orch.env_vars=")),
+            .any(|l| l.contains("mcp_servers.aries_orch.command=")
+                && l.contains("mcp_servers.aries_orch.env_vars=")),
         "expected eligible Codex session to inject aries_orch MCP: {codex_lines:?}"
     );
     assert!(
@@ -2039,9 +2227,9 @@ done
     );
 
     assert!(
-        codex_lines
-            .iter()
-            .all(|l| !l.starts_with("ARGS:") || !l.contains(" app-server") || l.contains("mcp_servers.aries_memory.env_vars=[\"ARIES_MEMORY_TOKEN\"]")),
+        codex_lines.iter().all(|l| !l.starts_with("ARGS:")
+            || !l.contains(" app-server")
+            || l.contains("mcp_servers.aries_memory.env_vars=[\"ARIES_MEMORY_TOKEN\"]")),
         "every Codex session should have aries_memory, its token by name: {codex_lines:?}"
     );
 
@@ -2077,7 +2265,11 @@ done
     );
 
     // 3. Verify `agent.orchestration.targets.request` RPC returns enriched fields.
-    let targets_rpc = ask(&mut sock, json!({"type": "agent.orchestration.targets.request"})).await;
+    let targets_rpc = ask(
+        &mut sock,
+        json!({"type": "agent.orchestration.targets.request"}),
+    )
+    .await;
     let providers = targets_rpc["payload"]["providers"].as_array().unwrap();
     let codex_target = providers.iter().find(|p| p["provider"] == "codex").unwrap();
     assert_eq!(codex_target["family"], "codex");
@@ -2132,8 +2324,18 @@ done
         .unwrap();
     {
         let stdin = mcp.stdin.as_mut().unwrap();
-        writeln!(stdin, "{}", json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})).unwrap();
-        writeln!(stdin, "{}", json!({"jsonrpc":"2.0","id":2,"method":"ping","params":{}})).unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":2,"method":"ping","params":{}})
+        )
+        .unwrap();
         writeln!(
             stdin,
             "{}",
@@ -2157,10 +2359,18 @@ done
     assert_eq!(mcp_lines.len(), 4);
     assert_eq!(mcp_lines[1]["result"], json!({}));
     assert!(mcp_lines[2]["result"]["isError"].is_null());
-    let targets_text = mcp_lines[2]["result"]["content"][0]["text"].as_str().unwrap();
+    let targets_text = mcp_lines[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(targets_text.contains("\"capabilities\""), "{targets_text}");
-    assert!(mcp_lines[3]["result"]["isError"].is_null(), "{}", mcp_lines[3]);
-    let spawn_text = mcp_lines[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        mcp_lines[3]["result"]["isError"].is_null(),
+        "{}",
+        mcp_lines[3]
+    );
+    let spawn_text = mcp_lines[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(spawn_text.contains("\"workerId\""), "{spawn_text}");
     // `effort` reaches the worker as its reasoning strength.
     let spawned: Value = serde_json::from_str(spawn_text).unwrap();
@@ -2178,7 +2388,10 @@ done
         .output()
         .unwrap();
     assert!(stop.status.success());
-    assert!(!sock_path.exists(), "aries.sock should be removed on shutdown");
+    assert!(
+        !sock_path.exists(),
+        "aries.sock should be removed on shutdown"
+    );
 }
 
 #[tokio::test]
@@ -2248,7 +2461,10 @@ done
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     // 1. Spawn a cohort (`g-to`) with 1 fast worker + 1 hung worker (`timeoutSecs: 1`).
@@ -2403,8 +2619,14 @@ async fn shared_workers_run_side_by_side_in_the_same_folder() {
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
-    let parent_cwd = created["payload"]["agent"]["cwd"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let parent_cwd = created["payload"]["agent"]["cwd"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     // A long job that keeps running in the parent's folder.
@@ -2447,7 +2669,11 @@ async fn shared_workers_run_side_by_side_in_the_same_folder() {
     let quick_id = quick["payload"]["workerId"].as_str().unwrap().to_owned();
 
     wait_turn_done(&mut sock, &quick_id).await;
-    assert!(std::path::Path::new(&parent_cwd).join("worker2.txt").is_file());
+    assert!(
+        std::path::Path::new(&parent_cwd)
+            .join("worker2.txt")
+            .is_file()
+    );
     let long_now = ask(
         &mut sock,
         json!({"type": "fetch_agent_request", "agentId": long_id}),
@@ -2508,7 +2734,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     let before = ask(
@@ -2644,7 +2873,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     // Spawn cohort `g-nest` under root: healthy sibling `S` + nested parent `A` (timeoutSecs: 2).
@@ -2851,7 +3083,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     let slow = ask(
@@ -2909,7 +3144,11 @@ async fn shared_board_lazy_lifecycle_publish_read_inbox_index_and_root_delete_gc
     let dir = tempfile::tempdir().unwrap();
     let workspace_dir = dir.path().join("notes-workspace");
     fs::create_dir_all(&workspace_dir).unwrap();
-    fs::write(workspace_dir.join("brief.md"), "Architecture notes\nLine 2\n").unwrap();
+    fs::write(
+        workspace_dir.join("brief.md"),
+        "Architecture notes\nLine 2\n",
+    )
+    .unwrap();
 
     let claude_log = dir.path().join("claude.log");
     let codex_log = dir.path().join("codex.log");
@@ -2963,7 +3202,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     assert!(
@@ -3003,8 +3245,14 @@ done
     )
     .await;
     assert_eq!(pub_file["type"], "agent.board.publish.response");
-    let item1_id = pub_file["payload"]["item"]["id"].as_str().unwrap().to_owned();
-    let abs_path = pub_file["payload"]["absolutePath"].as_str().unwrap().to_owned();
+    let item1_id = pub_file["payload"]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let abs_path = pub_file["payload"]["absolutePath"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(Path::new(&abs_path).is_file());
     assert!(abs_path.contains(&format!("boards/{root_id}/shared/")));
 
@@ -3014,7 +3262,10 @@ done
         json!({"type": "agent.board.read.request", "agentId": root_id, "itemId": item1_id}),
     )
     .await;
-    assert_eq!(read_full["payload"]["content"], "Architecture notes\nLine 2\n");
+    assert_eq!(
+        read_full["payload"]["content"],
+        "Architecture notes\nLine 2\n"
+    );
     assert_eq!(read_full["payload"]["truncated"], false);
 
     // Publish large note and test bounded truncation with maxBytes=1024.
@@ -3030,7 +3281,10 @@ done
         }),
     )
     .await;
-    let big_id = pub_big["payload"]["item"]["id"].as_str().unwrap().to_owned();
+    let big_id = pub_big["payload"]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let read_trunc = ask(
         &mut sock,
         json!({
@@ -3119,7 +3373,11 @@ async fn non_git_parallel_isolated_dir_workers_produce_artifacts_preview_and_saf
     let dir = tempfile::tempdir().unwrap();
     let non_git_dir = dir.path().join("research-folder");
     fs::create_dir_all(&non_git_dir).unwrap();
-    fs::write(non_git_dir.join("existing.md"), "original workspace content\n").unwrap();
+    fs::write(
+        non_git_dir.join("existing.md"),
+        "original workspace content\n",
+    )
+    .unwrap();
 
     let claude_log = dir.path().join("claude.log");
     let codex_log = dir.path().join("codex.log");
@@ -3179,7 +3437,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     // Spawn TWO concurrent workers in the non-git folder (default isolation -> `isolated-dir`).
@@ -3220,8 +3481,12 @@ done
     assert_eq!(w2["payload"]["isolation"], "isolated-dir");
     let w2_id = w2["payload"]["workerId"].as_str().unwrap().to_owned();
 
-    let run1 = w1["payload"]["agent"]["lineage"]["runDir"].as_str().unwrap();
-    let run2 = w2["payload"]["agent"]["lineage"]["runDir"].as_str().unwrap();
+    let run1 = w1["payload"]["agent"]["lineage"]["runDir"]
+        .as_str()
+        .unwrap();
+    let run2 = w2["payload"]["agent"]["lineage"]["runDir"]
+        .as_str()
+        .unwrap();
     assert_ne!(run1, run2);
     assert_eq!(w1["payload"]["agent"]["cwd"], run1);
     assert_eq!(w2["payload"]["agent"]["cwd"], run2);
@@ -3262,7 +3527,10 @@ done
     )
     .await;
     assert_eq!(art1["type"], "agent.worker.artifacts.response");
-    assert_eq!(art1["payload"]["file"]["content"], "# Track A Report\nSummary of A\n");
+    assert_eq!(
+        art1["payload"]["file"]["content"],
+        "# Track A Report\nSummary of A\n"
+    );
     assert_eq!(art1["payload"]["file"]["truncated"], false);
 
     // Copying ALL files of w1 WITHOUT overwrite must fail cleanly on `existing.md` conflict
@@ -3365,7 +3633,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     let spawned = ask(
@@ -3561,7 +3832,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     // 1. Committed-but-unapplied worker: non-force cleanup MUST preserve its git branch!
@@ -3579,7 +3853,10 @@ done
         }),
     )
     .await;
-    let committed_id = committed_w["payload"]["workerId"].as_str().unwrap().to_owned();
+    let committed_id = committed_w["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let committed_wt = committed_w["payload"]["agent"]["lineage"]["worktreeDir"]
         .as_str()
         .unwrap()
@@ -3699,8 +3976,14 @@ done
     assert_eq!(p2["payload"]["fullyApplied"], true);
     assert_eq!(p2["payload"]["appliedPaths"], json!(["a.txt", "b.txt"]));
     assert!(!Path::new(&two_wt).exists());
-    assert_eq!(fs::read_to_string(repo_dir.join("a.txt")).unwrap(), "file-a\n");
-    assert_eq!(fs::read_to_string(repo_dir.join("b.txt")).unwrap(), "file-b\n");
+    assert_eq!(
+        fs::read_to_string(repo_dir.join("a.txt")).unwrap(),
+        "file-a\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo_dir.join("b.txt")).unwrap(),
+        "file-b\n"
+    );
     let two_br_check = Command::new("git")
         .current_dir(&repo_dir)
         .args(["branch", "--list", &two_branch])
@@ -3763,7 +4046,10 @@ done
         }),
     )
     .await;
-    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     // Publish a board note + spawn two non-git isolated-dir workers.
@@ -3973,7 +4259,10 @@ async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     // 2. Dry-run `agent.orchestration.route.request`: `different_family` from `work-claude`
@@ -4018,7 +4307,10 @@ async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
     let reason = routed["payload"]["agent"]["lineage"]["routeReason"]
         .as_str()
         .expect("persisted routeReason");
-    assert!(reason.contains("different_family") && reason.contains("hasReadOnlySandbox"), "{reason}");
+    assert!(
+        reason.contains("different_family") && reason.contains("hasReadOnlySandbox"),
+        "{reason}"
+    );
     wait_turn_done(&mut sock, routed["payload"]["workerId"].as_str().unwrap()).await;
 
     // 4. Spawn via compact `to: "route:different_family"` shorthand!
@@ -4038,7 +4330,11 @@ async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
     assert_eq!(shorthand["type"], "agent.worker.spawn.response");
     assert_eq!(shorthand["payload"]["agent"]["provider"], "codex");
     assert!(shorthand["payload"]["routeReason"].is_string());
-    wait_turn_done(&mut sock, shorthand["payload"]["workerId"].as_str().unwrap()).await;
+    wait_turn_done(
+        &mut sock,
+        shorthand["payload"]["workerId"].as_str().unwrap(),
+    )
+    .await;
 
     // 5. Disabled primary WITHOUT fallback MUST fail; WITH explicit fallback succeeds & records `usedFallback: true`.
     let no_fb = ask(
@@ -4113,7 +4409,11 @@ async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
     assert_eq!(with_fb_model["payload"]["agent"]["provider"], "codex");
     assert_eq!(with_fb_model["payload"]["usedFallback"], true);
     assert_eq!(with_fb_model["payload"]["agent"]["model"], "codex-alt-v2");
-    wait_turn_done(&mut sock, with_fb_model["payload"]["workerId"].as_str().unwrap()).await;
+    wait_turn_done(
+        &mut sock,
+        with_fb_model["payload"]["workerId"].as_str().unwrap(),
+    )
+    .await;
 
     // 6. CLI `aries delegate` with `--route`, `--prefer-quota`, `--require`, `--no-notify`, `--context`, `--attach`.
     fs::write(repo_dir.join("brief.txt"), "CLI_ATTACHED_BRIEF_CONTENT\n").unwrap();
@@ -4150,7 +4450,12 @@ async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
     let cli_json: Value = serde_json::from_slice(&cli_out.stdout).unwrap();
     assert_eq!(cli_json["agent"]["provider"], "codex");
     assert_eq!(cli_json["agent"]["lineage"]["notifyParent"], false);
-    assert!(cli_json["routeReason"].as_str().unwrap().contains("different_family"));
+    assert!(
+        cli_json["routeReason"]
+            .as_str()
+            .unwrap()
+            .contains("different_family")
+    );
     wait_turn_done(&mut sock, cli_json["workerId"].as_str().unwrap()).await;
     let codex_rpc = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
     assert!(
@@ -4261,10 +4566,21 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     fs::create_dir_all(&outside_dir).unwrap();
     init_git_repo(&repo_dir);
     fs::write(repo_dir.join("notes.txt"), "ATTACHED_FILE_MARKER_42\n").unwrap();
-    fs::write(repo_dir.join("hello.txt"), "initial\nUNCOMMITTED_DIFF_MARKER_99\n").unwrap();
-    fs::write(outside_dir.join("secret.txt"), "OUTSIDE_SECRET_DO_NOT_READ\n").unwrap();
-    std::os::unix::fs::symlink(outside_dir.join("secret.txt"), repo_dir.join("escape_link.txt"))
-        .unwrap();
+    fs::write(
+        repo_dir.join("hello.txt"),
+        "initial\nUNCOMMITTED_DIFF_MARKER_99\n",
+    )
+    .unwrap();
+    fs::write(
+        outside_dir.join("secret.txt"),
+        "OUTSIDE_SECRET_DO_NOT_READ\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        outside_dir.join("secret.txt"),
+        repo_dir.join("escape_link.txt"),
+    )
+    .unwrap();
 
     let claude_log = dir.path().join("claude.log");
     let codex_log = dir.path().join("codex.log");
@@ -4287,7 +4603,10 @@ async fn composable_context_modes_and_path_traversal_rejection() {
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     // Publish a board item on root's Shared Board.
@@ -4303,10 +4622,17 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     )
     .await;
     assert_eq!(published["type"], "agent.board.publish.response");
-    let board_item_id = published["payload"]["item"]["id"].as_str().unwrap().to_owned();
+    let board_item_id = published["payload"]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let rpc_log_path = codex_log.with_extension("log.rpc");
-    let rpc_len = || fs::read_to_string(&rpc_log_path).map(|s| s.len()).unwrap_or(0);
+    let rpc_len = || {
+        fs::read_to_string(&rpc_log_path)
+            .map(|s| s.len())
+            .unwrap_or(0)
+    };
     let rpc_since = |offset: usize| {
         fs::read_to_string(&rpc_log_path)
             .unwrap_or_default()
@@ -4334,10 +4660,20 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     assert_eq!(clean_w["type"], "agent.worker.spawn.response");
     wait_turn_done(&mut sock, clean_w["payload"]["workerId"].as_str().unwrap()).await;
     let clean_rpc = rpc_since(off);
-    assert!(!clean_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{clean_rpc}");
-    assert!(!clean_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{clean_rpc}");
+    assert!(
+        !clean_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"),
+        "{clean_rpc}"
+    );
+    assert!(
+        !clean_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"),
+        "{clean_rpc}"
+    );
     let clean_id = &clean_w["payload"]["workerId"];
-    ask(&mut sock, json!({"type":"agent.worker.send.request","workerId":clean_id,"text":"Still clean"})).await;
+    ask(
+        &mut sock,
+        json!({"type":"agent.worker.send.request","workerId":clean_id,"text":"Still clean"}),
+    )
+    .await;
     wait_turn_done(&mut sock, clean_id.as_str().unwrap()).await;
     let prompts = fs::read_to_string(&codex_log).unwrap();
     let turn = prompts.lines().last().unwrap();
@@ -4362,8 +4698,14 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     assert_eq!(brief_w["type"], "agent.worker.spawn.response");
     wait_turn_done(&mut sock, brief_w["payload"]["workerId"].as_str().unwrap()).await;
     let brief_rpc = rpc_since(off);
-    assert!(brief_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{brief_rpc}");
-    assert!(!brief_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{brief_rpc}");
+    assert!(
+        brief_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"),
+        "{brief_rpc}"
+    );
+    assert!(
+        !brief_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"),
+        "{brief_rpc}"
+    );
 
     // 3. `context.mode == "attach"` with message + file + board item!
     let off = rpc_len();
@@ -4390,10 +4732,19 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     assert_eq!(attach_w["type"], "agent.worker.spawn.response");
     wait_turn_done(&mut sock, attach_w["payload"]["workerId"].as_str().unwrap()).await;
     let attach_rpc = rpc_since(off);
-    assert!(attach_rpc.contains("ATTACHED_MSG_MARKER_111"), "{attach_rpc}");
-    assert!(attach_rpc.contains("ATTACHED_FILE_MARKER_42"), "{attach_rpc}");
+    assert!(
+        attach_rpc.contains("ATTACHED_MSG_MARKER_111"),
+        "{attach_rpc}"
+    );
+    assert!(
+        attach_rpc.contains("ATTACHED_FILE_MARKER_42"),
+        "{attach_rpc}"
+    );
     assert!(attach_rpc.contains("BOARD_ITEM_MARKER_888"), "{attach_rpc}");
-    assert!(!attach_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{attach_rpc}");
+    assert!(
+        !attach_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"),
+        "{attach_rpc}"
+    );
 
     // 4. `context.mode == "diff"`: attaches uncommitted git diff!
     let off = rpc_len();
@@ -4413,7 +4764,10 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     assert_eq!(diff_w["type"], "agent.worker.spawn.response");
     wait_turn_done(&mut sock, diff_w["payload"]["workerId"].as_str().unwrap()).await;
     let diff_rpc = rpc_since(off);
-    assert!(diff_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{diff_rpc}");
+    assert!(
+        diff_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"),
+        "{diff_rpc}"
+    );
 
     // 5. Security: path traversal (`../outside/secret.txt`), absolute escape, and symlink escape MUST be rejected!
     for bad_path in [
@@ -4473,7 +4827,10 @@ async fn cli_parent_flag_preserves_agent_token_guardrails_and_rejects_impersonat
         }),
     )
     .await;
-    let parent_a = created_a["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_a = created_a["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_a).await;
 
     let created_b = ask(
@@ -4488,7 +4845,10 @@ async fn cli_parent_flag_preserves_agent_token_guardrails_and_rejects_impersonat
         }),
     )
     .await;
-    let parent_b = created_b["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_b = created_b["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_b).await;
 
     // Spawn one supervised worker under `parent_a` so `cancel_agent_request` engages `collaborationStopped`.
@@ -4531,7 +4891,10 @@ async fn cli_parent_flag_preserves_agent_token_guardrails_and_rejects_impersonat
         ])
         .output()
         .unwrap();
-    assert!(!imp_delegate.status.success(), "mismatched --parent must be rejected");
+    assert!(
+        !imp_delegate.status.success(),
+        "mismatched --parent must be rejected"
+    );
     let imp_stderr = String::from_utf8_lossy(&imp_delegate.stderr);
     assert!(
         imp_stderr.contains("parentAgentId does not match authenticated agent token"),
@@ -4743,7 +5106,10 @@ async fn automation_orchestration_opt_out_suppresses_mcp_and_blocks_delegation()
     )
     .await;
     assert_eq!(created["type"], "schedule/create/response", "{created}");
-    let schedule_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let schedule_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         created["payload"]["schedule"]["orchestration"]["allowOrchestration"],
         json!(false)
@@ -4774,7 +5140,10 @@ async fn automation_orchestration_opt_out_suppresses_mcp_and_blocks_delegation()
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!agent_id.is_empty(), "automation should have launched an agent");
+    assert!(
+        !agent_id.is_empty(),
+        "automation should have launched an agent"
+    );
 
     // Claude CLI args MUST NOT include the orchestration-plugin MCP/skill bundle.
     let args_log = fs::read_to_string(format!("{}.args", claude_log.display())).unwrap_or_default();
@@ -4841,7 +5210,10 @@ async fn automation_orchestration_enforces_bounds_and_waits_for_cohort_synthesis
     )
     .await;
     assert_eq!(created["type"], "schedule/create/response", "{created}");
-    let schedule_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let schedule_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let ran = ask(
         &mut sock,
@@ -4989,7 +5361,10 @@ async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans
         }),
     )
     .await;
-    let sched_cancel = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_cancel = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock,
         json!({ "type": "schedule/run-once", "scheduleId": sched_cancel }),
@@ -5014,15 +5389,22 @@ async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans
                 json!({ "type": "agent.worker.list.request", "parentAgentId": root_id }),
             )
             .await;
-            if let Some(slow) = listed["payload"]["workers"]
-                .as_array()
-                .and_then(|arr| arr.iter().find(|w| w["lineage"]["label"] == "slow" && w["status"] == "running"))
-            {
+            if let Some(slow) = listed["payload"]["workers"].as_array().and_then(|arr| {
+                arr.iter()
+                    .find(|w| w["lineage"]["label"] == "slow" && w["status"] == "running")
+            }) {
                 slow_worker_id = slow["id"].as_str().unwrap().to_owned();
                 // Wait for parent turn 1 to settle idle while waiting on `slow`.
-                let fetched = ask(&mut sock, json!({ "type": "fetch_agent_request", "agentId": root_id })).await;
+                let fetched = ask(
+                    &mut sock,
+                    json!({ "type": "fetch_agent_request", "agentId": root_id }),
+                )
+                .await;
                 if fetched["payload"]["agent"]["status"] == "idle" {
-                    assert_eq!(run["status"], "running", "run must stay running while waiting on slow worker");
+                    assert_eq!(
+                        run["status"], "running",
+                        "run must stay running while waiting on slow worker"
+                    );
                     break;
                 }
             }
@@ -5076,7 +5458,10 @@ async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans
         }),
     )
     .await;
-    let sched_to = created_to["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_to = created_to["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock,
         json!({ "type": "schedule/run-once", "scheduleId": sched_to }),
@@ -5115,7 +5500,11 @@ async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans
         json!({ "type": "agent.worker.list.request", "parentAgentId": to_root }),
     )
     .await;
-    for w in to_workers["payload"]["workers"].as_array().into_iter().flatten() {
+    for w in to_workers["payload"]["workers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         assert_ne!(
             w["status"], "running",
             "timed out automation must leave zero running orphan workers: {w}"
@@ -5261,7 +5650,10 @@ done
         }),
     )
     .await;
-    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock1,
         json!({ "type": "schedule/run-once", "scheduleId": sched_id }),
@@ -5375,7 +5767,10 @@ done
         }),
     )
     .await;
-    let sched_c = created_c["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_c = created_c["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock1,
         json!({ "type": "schedule/run-once", "scheduleId": sched_c }),
@@ -5435,7 +5830,10 @@ done
         json!({ "type": "schedule/logs", "scheduleId": sched_c }),
     )
     .await;
-    assert_eq!(logs_c["payload"]["runs"][0]["status"], "canceled", "{logs_c}");
+    assert_eq!(
+        logs_c["payload"]["runs"][0]["status"], "canceled",
+        "{logs_c}"
+    );
 
     // Now unblock Step 2; Step 3 must abort and roll back the newly created worktree.
     fs::write(&release, "go").unwrap();
@@ -5595,7 +5993,10 @@ done
         }),
     )
     .await;
-    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock,
         json!({ "type": "schedule/run-once", "scheduleId": sched_id }),
@@ -5625,7 +6026,10 @@ done
                     json!({ "type": "agent.worker.list.request", "parentAgentId": aid }),
                 )
                 .await;
-                let list = workers["payload"]["workers"].as_array().cloned().unwrap_or_default();
+                let list = workers["payload"]["workers"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
                 let mid = list.iter().find(|w| w["lineage"]["label"] == "mid-worker");
                 if let Some(mid) = mid
                     && let Some(mid_id) = mid["id"].as_str()
@@ -5637,7 +6041,10 @@ done
                     .await;
                     let leaf = grandchildren["payload"]["workers"]
                         .as_array()
-                        .and_then(|arr| arr.iter().find(|w| w["lineage"]["label"] == "leaf-grandchild"));
+                        .and_then(|arr| {
+                            arr.iter()
+                                .find(|w| w["lineage"]["label"] == "leaf-grandchild")
+                        });
                     if let Some(leaf) = leaf
                         && root_state["payload"]["agent"]["status"] == "idle"
                         && mid["status"] == "idle"
@@ -5780,7 +6187,10 @@ async fn plugin_automation_preserves_orchestration_opt_out_end_to_end() {
         json!(false),
         "plugin manifest orchestration opt-out must survive plugin loader into schedule/create: {created}"
     );
-    let schedule_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let schedule_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock,
         json!({ "type": "schedule/run-once", "scheduleId": schedule_id }),
@@ -5907,7 +6317,10 @@ done
         }),
     )
     .await;
-    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let _ = ask(
         &mut sock,
         json!({ "type": "schedule/run-once", "scheduleId": sched_id }),
@@ -6095,7 +6508,10 @@ done
         }),
     )
     .await;
-    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let sched_id = created["payload"]["schedule"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Run 1 on thread `pr-42`: spawns 1 worker, exhausting `maxWorkers: 1` for run 1.
     let trig1 = ask(
@@ -6209,15 +6625,19 @@ done
     )
     .await;
     let list = workers["payload"]["workers"].as_array().unwrap();
-    assert_eq!(list.len(), 2, "expected 1 worker from run 1 + 1 worker from run 2: {workers}");
+    assert_eq!(
+        list.len(),
+        2,
+        "expected 1 worker from run 1 + 1 worker from run 2: {workers}"
+    );
     assert!(
-        list.iter()
-            .any(|w| w["lineage"]["label"] == "step1-worker" && w["lineage"]["automationRunId"] == run1_id),
+        list.iter().any(|w| w["lineage"]["label"] == "step1-worker"
+            && w["lineage"]["automationRunId"] == run1_id),
         "run 1 worker should carry run1 automationRunId: {workers}"
     );
     assert!(
-        list.iter()
-            .any(|w| w["lineage"]["label"] == "step2-worker" && w["lineage"]["automationRunId"] == run2_id),
+        list.iter().any(|w| w["lineage"]["label"] == "step2-worker"
+            && w["lineage"]["automationRunId"] == run2_id),
         "run 2 worker should carry run2 automationRunId: {workers}"
     );
 
@@ -6269,7 +6689,10 @@ async fn board_update_delete_clear_and_verdict_dedup() {
         }),
     )
     .await;
-    let root_id = created1["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let root_id = created1["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &root_id).await;
 
     // Second independent root conversation to verify cross-tree token isolation.
@@ -6285,7 +6708,10 @@ async fn board_update_delete_clear_and_verdict_dedup() {
         }),
     )
     .await;
-    let other_root_id = created2["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let other_root_id = created2["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &other_root_id).await;
     let state_json: Value =
         serde_json::from_str(&fs::read_to_string(svc.0.path().join("state.json")).unwrap())
@@ -6365,7 +6791,10 @@ async fn board_update_delete_clear_and_verdict_dedup() {
         json!({"type": "agent.board.read.request", "boardId": root_id, "itemId": v1_id}),
     )
     .await;
-    assert_eq!(after_stale["payload"]["content"], "Updated verdict after fix");
+    assert_eq!(
+        after_stale["payload"]["content"],
+        "Updated verdict after fix"
+    );
 
     // 2. Edit an off-track board item inline via `agent.board.update.request` with matching revision.
     let updated = ask(
@@ -6413,8 +6842,14 @@ async fn board_update_delete_clear_and_verdict_dedup() {
     )
     .await;
     assert_eq!(bin_pub["type"], "agent.board.publish.response");
-    let bin_id = bin_pub["payload"]["item"]["id"].as_str().unwrap().to_owned();
-    let bin_path = bin_pub["payload"]["absolutePath"].as_str().unwrap().to_owned();
+    let bin_id = bin_pub["payload"]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bin_path = bin_pub["payload"]["absolutePath"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let bin_edit = ask(
         &mut sock,
         json!({
@@ -6549,9 +6984,11 @@ async fn board_update_delete_clear_and_verdict_dedup() {
         )
         .await;
         let note_a_id = note_a["payload"]["item"]["id"].as_str().unwrap().to_owned();
-        let note_a_path = std::path::PathBuf::from(note_a["payload"]["absolutePath"].as_str().unwrap());
+        let note_a_path =
+            std::path::PathBuf::from(note_a["payload"]["absolutePath"].as_str().unwrap());
         let note_b_id = note_b["payload"]["item"]["id"].as_str().unwrap().to_owned();
-        let note_b_path = std::path::PathBuf::from(note_b["payload"]["absolutePath"].as_str().unwrap());
+        let note_b_path =
+            std::path::PathBuf::from(note_b["payload"]["absolutePath"].as_str().unwrap());
         fs::remove_file(&note_a_path).unwrap();
         std::os::unix::fs::symlink(&note_b_path, &note_a_path).unwrap();
 
@@ -6585,7 +7022,10 @@ async fn board_update_delete_clear_and_verdict_dedup() {
         .await;
     }
 
-    let v1_path = updated["payload"]["absolutePath"].as_str().unwrap().to_owned();
+    let v1_path = updated["payload"]["absolutePath"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(Path::new(&v1_path).is_file());
     let del_one = ask(
         &mut sock,
@@ -6598,14 +7038,28 @@ async fn board_update_delete_clear_and_verdict_dedup() {
     .await;
     assert_eq!(del_one["type"], "agent.board.delete.response", "{del_one}");
     assert_eq!(del_one["payload"]["deletedCount"], 1);
-    assert!(!Path::new(&v1_path).exists(), "backing file must be deleted from disk");
-    assert_eq!(del_one["payload"]["board"]["items"].as_array().unwrap().len(), 1);
+    assert!(
+        !Path::new(&v1_path).exists(),
+        "backing file must be deleted from disk"
+    );
+    assert_eq!(
+        del_one["payload"]["board"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // 6. Symlinked `shared/` board directory must be rejected on update and delete before touching target files.
     #[cfg(unix)]
     {
         let real_shared = svc.0.path().join("boards").join(&root_id).join("shared");
-        let backup_shared = svc.0.path().join("boards").join(&root_id).join("shared-backup");
+        let backup_shared = svc
+            .0
+            .path()
+            .join("boards")
+            .join(&root_id)
+            .join("shared-backup");
         let external_dir = svc.0.path().join("outside-target");
         fs::create_dir_all(&external_dir).unwrap();
         let bin_name = Path::new(&bin_path).file_name().unwrap().to_owned();
@@ -6657,7 +7111,10 @@ async fn board_update_delete_clear_and_verdict_dedup() {
     .await;
     assert_eq!(cleared["type"], "agent.board.delete.response", "{cleared}");
     assert_eq!(cleared["payload"]["deletedCount"], 1);
-    assert!(!Path::new(&bin_path).exists(), "remaining backing file must be deleted on clearAll");
+    assert!(
+        !Path::new(&bin_path).exists(),
+        "remaining backing file must be deleted on clearAll"
+    );
     assert_eq!(cleared["payload"]["board"]["items"], json!([]));
 }
 
@@ -6778,7 +7235,10 @@ done
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     let state: Value =
@@ -6966,7 +7426,10 @@ done
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     for idx in 1..=4 {
@@ -7050,7 +7513,8 @@ done
         0
     );
     assert_ne!(
-        dismissed_cb["payload"]["agent"]["collaborationStopped"], true
+        dismissed_cb["payload"]["agent"]["collaborationStopped"],
+        true
     );
 }
 
@@ -7081,7 +7545,10 @@ async fn dismiss_collaboration_clears_paused_parent_and_inbox_without_wakeup() {
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
 
     // Spawn a first worker so canceling parent engages `collaborationStopped = true`.
@@ -7130,7 +7597,10 @@ async fn dismiss_collaboration_clears_paused_parent_and_inbox_without_wakeup() {
         json!({"type": "fetch_agent_request", "agentId": parent_id}),
     )
     .await;
-    assert_eq!(paused_state["payload"]["agent"]["collaborationStopped"], true);
+    assert_eq!(
+        paused_state["payload"]["agent"]["collaborationStopped"],
+        true
+    );
     assert_eq!(paused_state["payload"]["agent"]["pendingInboxCount"], 1);
 
     // Plain `clear_agent_attention` (e.g. opening the tab) must NOT discard the paused state or inbox.
@@ -7315,12 +7785,18 @@ async fn dismiss_paused_root_clears_descendant_inbox_and_deferred_notification_w
     // Wait across a reconciler tick (> 2s) and confirm NEITHER child NOR root was woken up.
     tokio::time::sleep(Duration::from_millis(2_400)).await;
     assert!(
-        !claude_log.exists() || fs::read_to_string(&claude_log).unwrap_or_default().is_empty(),
+        !claude_log.exists()
+            || fs::read_to_string(&claude_log)
+                .unwrap_or_default()
+                .is_empty(),
         "root must NOT be woken after dismiss: {}",
         fs::read_to_string(&claude_log).unwrap_or_default()
     );
     assert!(
-        !codex_log.exists() || fs::read_to_string(&codex_log).unwrap_or_default().is_empty(),
+        !codex_log.exists()
+            || fs::read_to_string(&codex_log)
+                .unwrap_or_default()
+                .is_empty(),
         "descendant must NOT be woken after dismiss: {}",
         fs::read_to_string(&codex_log).unwrap_or_default()
     );
@@ -7466,7 +7942,10 @@ async fn resume_clears_intermediate_ancestor_subtree_stopped_and_error_attention
         json!({"type": "fetch_agent_request", "agentId": leaf_id}),
     )
     .await;
-    assert_eq!(leaf_after["payload"]["agent"]["attentionReason"], "finished");
+    assert_eq!(
+        leaf_after["payload"]["agent"]["attentionReason"],
+        "finished"
+    );
     let log = fs::read_to_string(&claude_log).unwrap_or_default();
     assert!(
         log.contains("DELIVERED_TO_DEPTH2"),
@@ -7546,7 +8025,10 @@ async fn manual_only_accounts_refuse_agent_tokens_but_serve_user_requests() {
         }),
     )
     .await;
-    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     wait_turn_done(&mut sock, &parent_id).await;
     let state_json: Value =
         serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
@@ -7563,7 +8045,12 @@ async fn manual_only_accounts_refuse_agent_tokens_but_serve_user_requests() {
         )
         .await;
         assert_eq!(preview["type"], "rpc_error", "preview {to}: {preview}");
-        assert!(preview["payload"]["error"].as_str().unwrap().contains("@backup-codex"));
+        assert!(
+            preview["payload"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("@backup-codex")
+        );
         let spawn = ask(
             &mut sock,
             json!({

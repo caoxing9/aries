@@ -14,7 +14,10 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// A directory of this test alone.
 pub fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("aries-relay-test-{name}-{:016x}", rand::random::<u64>()));
+    let dir = std::env::temp_dir().join(format!(
+        "aries-relay-test-{name}-{:016x}",
+        rand::random::<u64>()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -28,7 +31,12 @@ pub async fn start(gateway: push::Gateway) -> String {
 pub async fn start_with(gateway: push::Gateway, desk: feedback::Desk) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    tokio::spawn(listen(listener, Shared::default(), Arc::new(gateway), Arc::new(desk)));
+    tokio::spawn(listen(
+        listener,
+        Shared::default(),
+        Arc::new(gateway),
+        Arc::new(desk),
+    ));
     addr
 }
 
@@ -52,7 +60,11 @@ pub async fn refused(addr: &str, path: &str) -> u16 {
 }
 
 pub async fn next(ws: &mut Ws) -> Message {
-    tokio::time::timeout(WAIT, ws.next()).await.expect("no frame in time").expect("socket ended").expect("socket failed")
+    tokio::time::timeout(WAIT, ws.next())
+        .await
+        .expect("no frame in time")
+        .expect("socket ended")
+        .expect("socket failed")
 }
 
 pub async fn next_json(ws: &mut Ws) -> Value {
@@ -76,22 +88,33 @@ pub async fn send(ws: &mut Ws, v: Value) {
 
 /// Nothing arrives for a moment.
 pub async fn silent(ws: &mut Ws) -> bool {
-    tokio::time::timeout(Duration::from_millis(300), ws.next()).await.is_err()
+    tokio::time::timeout(Duration::from_millis(300), ws.next())
+        .await
+        .is_err()
 }
 
 #[tokio::test]
 async fn relay_passes_frames_between_a_client_and_its_data_socket() {
     let addr = start_relay().await;
     let mut control = connect(&addr, "/ws?serverId=srv&role=server&v=2").await;
-    assert_eq!(next_json(&mut control).await, json!({ "type": "sync", "connectionIds": [] }));
+    assert_eq!(
+        next_json(&mut control).await,
+        json!({ "type": "sync", "connectionIds": [] })
+    );
     send(&mut control, json!({ "type": "ping" })).await;
     assert_eq!(next_json(&mut control).await, json!({ "type": "pong" }));
 
     let mut client = connect(&addr, "/ws?serverId=srv&role=client&connectionId=c1&v=2").await;
-    assert_eq!(next_json(&mut control).await, json!({ "type": "connected", "connectionId": "c1" }));
+    assert_eq!(
+        next_json(&mut control).await,
+        json!({ "type": "connected", "connectionId": "c1" })
+    );
     // Sent before the data socket is there: kept, then delivered.
     client.send(Message::Text("early".into())).await.unwrap();
-    client.send(Message::Binary(vec![1, 2, 3].into())).await.unwrap();
+    client
+        .send(Message::Binary(vec![1, 2, 3].into()))
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     let mut data = connect(&addr, "/ws?serverId=srv&role=server&connectionId=c1&v=2").await;
@@ -101,7 +124,10 @@ async fn relay_passes_frames_between_a_client_and_its_data_socket() {
     assert_eq!(next(&mut client).await, Message::Text("back".into()));
 
     client.close(None).await.unwrap();
-    assert_eq!(next_json(&mut control).await, json!({ "type": "disconnected", "connectionId": "c1" }));
+    assert_eq!(
+        next_json(&mut control).await,
+        json!({ "type": "disconnected", "connectionId": "c1" })
+    );
     assert_eq!(next_close(&mut data).await, 1001);
 }
 
@@ -142,9 +168,15 @@ async fn a_silent_control_socket_is_nudged_then_closed() {
     let mut control = connect(&addr, "/ws?serverId=mac&role=server&v=2").await;
     assert_eq!(next_json(&mut control).await["type"], "sync");
     let _phone = connect(&addr, "/ws?serverId=mac&role=client&connectionId=c1&v=2").await;
-    assert_eq!(next_json(&mut control).await, serde_json::json!({ "type": "connected", "connectionId": "c1" }));
+    assert_eq!(
+        next_json(&mut control).await,
+        serde_json::json!({ "type": "connected", "connectionId": "c1" })
+    );
     let started = tokio::time::Instant::now();
-    assert_eq!(next_json(&mut control).await, serde_json::json!({ "type": "sync", "connectionIds": ["c1"] }));
+    assert_eq!(
+        next_json(&mut control).await,
+        serde_json::json!({ "type": "sync", "connectionIds": ["c1"] })
+    );
     assert!(started.elapsed() >= NUDGE_SYNC - Duration::from_millis(200));
     assert_eq!(next_close(&mut control).await, 1011);
     assert!(started.elapsed() < NUDGE_SYNC + NUDGE_CLOSE + Duration::from_secs(1));

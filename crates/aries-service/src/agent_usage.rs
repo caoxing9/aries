@@ -95,9 +95,10 @@ fn keep_cached(name: &str, fingerprint: u64, entry: &Value) {
         return;
     }
     let mut guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard
-        .get_or_insert_with(HashMap::new)
-        .insert(name.to_owned(), (Instant::now(), fingerprint, entry.clone()));
+    guard.get_or_insert_with(HashMap::new).insert(
+        name.to_owned(),
+        (Instant::now(), fingerprint, entry.clone()),
+    );
 }
 
 fn forget_cached(name: &str) {
@@ -314,7 +315,10 @@ fn sign_in(name: &str, settings: &Value) -> Option<SignIn> {
         return None;
     }
     let token = folder.join(antigravity::APP_DATA).join(TOKEN);
-    if token.metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+    if token
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    {
         return Some(SignIn::File(token));
     }
     // `oauth-personal` always stores credentials in the profile's own token file
@@ -356,7 +360,10 @@ fn safe_dir_key(name: &str) -> String {
 
 /// Where the copy of a provider's token goes, in a home of its own: `(home, copy)`.
 fn copied(home: &Path, name: &str) -> (PathBuf, PathBuf) {
-    let private = home.join("usage").join("antigravity").join(safe_dir_key(name));
+    let private = home
+        .join("usage")
+        .join("antigravity")
+        .join(safe_dir_key(name));
     let copy = private.join(".gemini/antigravity-cli").join(TOKEN);
     (private, copy)
 }
@@ -392,7 +399,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         options.mode(0o600);
     }
     use std::io::Write;
-    let write_res = options.open(&tmp).and_then(|mut file| file.write_all(bytes));
+    let write_res = options
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(bytes));
     if let Err(err) = write_res {
         let _ = std::fs::remove_file(&tmp);
         return Err(err);
@@ -504,27 +513,29 @@ async fn ask_agy(command: Command) -> Result<Value, &'static str> {
 }
 
 fn antigravity_window_sort_key(window: &Value) -> (u8, String, u8, String) {
-    let id = window["id"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let id = window["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let group = window["group"]
         .as_str()
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
     let id_prefix = id.rsplit_once('-').map(|(head, _)| head).unwrap_or("");
-    let group_rank = if id_prefix == "gemini"
-        || id_prefix.starts_with("gemini-")
-        || group.starts_with("gemini")
-    {
-        0
-    } else if id_prefix == "3p"
-        || id_prefix.starts_with("3p-")
-        || group.contains("claude")
-        || group.contains("gpt")
-    {
-        1
-    } else {
-        2
-    };
+    let group_rank =
+        if id_prefix == "gemini" || id_prefix.starts_with("gemini-") || group.starts_with("gemini")
+        {
+            0
+        } else if id_prefix == "3p"
+            || id_prefix.starts_with("3p-")
+            || group.contains("claude")
+            || group.contains("gpt")
+        {
+            1
+        } else {
+            2
+        };
     let group_key = if !group.is_empty() && group != "antigravity" {
         group
     } else if !id_prefix.is_empty() {
@@ -595,9 +606,7 @@ fn antigravity_entry(name: &str, label: &str, summary: &Value) -> Value {
                 base_id.to_owned()
             };
             let window_label = if multi_group {
-                let prefix = group_name
-                    .as_deref()
-                    .unwrap_or("Antigravity");
+                let prefix = group_name.as_deref().unwrap_or("Antigravity");
                 if short_window.is_empty() {
                     prefix.to_owned()
                 } else {
@@ -888,10 +897,32 @@ mod tests {
         assert_eq!(only["displayName"], "Parker");
         assert_eq!(only["windows"][0]["label"], "Session");
         assert_eq!(only["windows"][1]["label"], "Weekly");
-        assert_eq!(display_label("antigravity", &json!({}), "antigravity", "Antigravity"), "Antigravity");
-        assert_eq!(display_label("parker", &json!({}), "antigravity", "Antigravity"), "parker");
-        assert_eq!(display_label("parker", &json!({"label": "  "}), "antigravity", "Antigravity"), "parker");
-        assert_eq!(display_label("parker", &json!({"label": "Parker"}), "antigravity", "Antigravity"), "Parker");
+        assert_eq!(
+            display_label("antigravity", &json!({}), "antigravity", "Antigravity"),
+            "Antigravity"
+        );
+        assert_eq!(
+            display_label("parker", &json!({}), "antigravity", "Antigravity"),
+            "parker"
+        );
+        assert_eq!(
+            display_label(
+                "parker",
+                &json!({"label": "  "}),
+                "antigravity",
+                "Antigravity"
+            ),
+            "parker"
+        );
+        assert_eq!(
+            display_label(
+                "parker",
+                &json!({"label": "Parker"}),
+                "antigravity",
+                "Antigravity"
+            ),
+            "Parker"
+        );
     }
 
     #[test]
@@ -951,12 +982,7 @@ mod tests {
         assert!(names("grok").is_empty());
     }
 
-    fn signed_with_method(
-        folder: &Path,
-        method: &str,
-        status: Option<&str>,
-        token: bool,
-    ) -> Value {
+    fn signed_with_method(folder: &Path, method: &str, status: Option<&str>, token: bool) -> Value {
         let app = folder.join(antigravity::APP_DATA);
         std::fs::create_dir_all(&app).unwrap();
         let _ = std::fs::remove_file(app.join(TOKEN));
@@ -993,8 +1019,12 @@ mod tests {
         assert_eq!(sign_in("antigravity", &personal_no_file), None);
         assert_eq!(sign_in("work", &personal_no_file), None);
         // `oauth-business` may keep its token in the OS keyring: only the built-in provider reads it.
-        let business_keyring = signed_with_method(dir.path(), "oauth-business", Some("authenticated"), false);
-        assert_eq!(sign_in("antigravity", &business_keyring), Some(SignIn::Keyring));
+        let business_keyring =
+            signed_with_method(dir.path(), "oauth-business", Some("authenticated"), false);
+        assert_eq!(
+            sign_in("antigravity", &business_keyring),
+            Some(SignIn::Keyring)
+        );
         assert_eq!(sign_in("work", &business_keyring), None);
         // Another account without GEMINI_HOME does not fall back to the default profile.
         assert_eq!(sign_in("work", &json!({})), None);
@@ -1081,7 +1111,8 @@ mod tests {
         assert_eq!(seen.trim(), format!("file|{}||1", parker_private.display()));
         assert_ne!(parker_copy, copy);
         // `oauth-business` token in the keyring: the person's own home, no file-storage override, and no copy kept.
-        let mut settings = signed_with_method(&folder, "oauth-business", Some("authenticated"), false);
+        let mut settings =
+            signed_with_method(&folder, "oauth-business", Some("authenticated"), false);
         settings["command"] = json!([agy]);
         let read = antigravity_usage("antigravity", &settings, &service)
             .await
@@ -1142,7 +1173,11 @@ mod tests {
 
         // Even when signed out, the stale legacy OAuth token copy is removed.
         let settings = signed(&folder, Some("unauthenticated"), true);
-        assert!(antigravity_usage("team_work", &settings, &service).await.is_none());
+        assert!(
+            antigravity_usage("team_work", &settings, &service)
+                .await
+                .is_none()
+        );
         assert!(!legacy.exists());
     }
 

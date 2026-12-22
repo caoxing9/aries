@@ -67,7 +67,10 @@ impl Mock {
                             .filter_map(|l| l.split_once(':'))
                             .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
                             .collect();
-                        let length: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                        let length: usize = headers
+                            .get("content-length")
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0);
                         while buf.len() < head + length {
                             let mut chunk = [0u8; 4096];
                             match stream.read(&mut chunk).await {
@@ -75,9 +78,14 @@ impl Mock {
                                 _ => return,
                             }
                         }
-                        let body = serde_json::from_slice(&buf[head..head + length]).unwrap_or(Value::Null);
+                        let body = serde_json::from_slice(&buf[head..head + length])
+                            .unwrap_or(Value::Null);
                         buf.drain(..head + length);
-                        seen.lock().unwrap().push(Seen { line, headers, body });
+                        seen.lock().unwrap().push(Seen {
+                            line,
+                            headers,
+                            body,
+                        });
                         let (status, body) = answer.lock().unwrap().clone();
                         let response = format!(
                             "HTTP/1.1 {status} Answer\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
@@ -112,32 +120,54 @@ fn test_p8() -> (String, VerifyingKey) {
 
 fn test_apns(production: &str, development: &str) -> (Apns, VerifyingKey) {
     let (pem, public) = test_p8();
-    (Apns::new(&pem, "KEYID12345", "TEAMID6789", "dev.aries.test", production, development).unwrap(), public)
+    (
+        Apns::new(
+            &pem,
+            "KEYID12345",
+            "TEAMID6789",
+            "dev.aries.test",
+            production,
+            development,
+        )
+        .unwrap(),
+        public,
+    )
 }
 
 /// Checks a provider token: its header, its claims, and its signature.
 fn check_jwt(jwt: &str, public: &VerifyingKey) {
     let parts: Vec<&str> = jwt.split('.').collect();
     assert_eq!(parts.len(), 3);
-    let part = |p: &str| serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(p).unwrap()).unwrap();
-    assert_eq!(part(parts[0]), json!({ "alg": "ES256", "kid": "KEYID12345" }));
+    let part =
+        |p: &str| serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(p).unwrap()).unwrap();
+    assert_eq!(
+        part(parts[0]),
+        json!({ "alg": "ES256", "kid": "KEYID12345" })
+    );
     let claims = part(parts[1]);
     assert_eq!(claims["iss"], "TEAMID6789");
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let iat = claims["iat"].as_u64().unwrap();
     assert!(iat <= now && now - iat < 60, "iat {iat}, now {now}");
     assert_eq!(claims.as_object().unwrap().len(), 2);
     let raw = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
     assert_eq!(raw.len(), 64);
     let signature = Signature::from_slice(&raw).unwrap();
-    public.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature).expect("the signature verifies");
+    public
+        .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
+        .expect("the signature verifies");
 }
 
 /// Seals as the app does: a keypair for the one message.
 fn seal(to: &PublicKey, plain: &[u8]) -> String {
     let ephemeral = SecretKey::from(rand::random::<[u8; 32]>());
     let nonce: [u8; 24] = rand::random();
-    let boxed = SalsaBox::new(to, &ephemeral).encrypt(&nonce.into(), plain).unwrap();
+    let boxed = SalsaBox::new(to, &ephemeral)
+        .encrypt(&nonce.into(), plain)
+        .unwrap();
     let mut raw = ephemeral.public_key().as_bytes().to_vec();
     raw.extend_from_slice(&nonce);
     raw.extend_from_slice(&boxed);
@@ -149,7 +179,13 @@ async fn open_socket(addr: &str, path: &str) -> (Ws, PublicKey) {
     let mut ws = connect(addr, path).await;
     let hello = next_json(&mut ws).await;
     assert_eq!(hello["type"], "hello");
-    let key = <[u8; 32]>::try_from(STANDARD.decode(hello["key"].as_str().unwrap()).unwrap().as_slice()).unwrap();
+    let key = <[u8; 32]>::try_from(
+        STANDARD
+            .decode(hello["key"].as_str().unwrap())
+            .unwrap()
+            .as_slice(),
+    )
+    .unwrap();
     (ws, PublicKey::from(key))
 }
 
@@ -177,7 +213,11 @@ fn notification(token: &str, category: &str) -> Value {
 }
 
 async fn push(ws: &mut Ws, key: &PublicKey, r#ref: u64, sealed: &Value) {
-    send(ws, json!({ "type": "push", "ref": r#ref, "sealed": seal(key, sealed.to_string().as_bytes()) })).await;
+    send(
+        ws,
+        json!({ "type": "push", "ref": r#ref, "sealed": seal(key, sealed.to_string().as_bytes()) }),
+    )
+    .await;
 }
 
 // ---------------------------------------------------------------- the key
@@ -189,7 +229,10 @@ fn the_key_is_made_then_loaded_again() {
     let first = Gateway::new(&dir, None);
     let path = dir.join("push.key");
     assert_eq!(std::fs::read(&path).unwrap().len(), 32);
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     assert_eq!(STANDARD.decode(&first.key).unwrap().len(), 32);
 
     let second = Gateway::new(&dir, None);
@@ -232,15 +275,25 @@ async fn hello_carries_the_key_and_whether_apns_is_there() {
     let gateway = Gateway::new(&dir, None);
     let key = gateway.key.clone();
     let addr = start(gateway).await;
-    for path in [format!("/push?id={COMPUTER}"), format!("/push?to={COMPUTER}")] {
+    for path in [
+        format!("/push?id={COMPUTER}"),
+        format!("/push?to={COMPUTER}"),
+    ] {
         let mut ws = connect(&addr, &path).await;
-        assert_eq!(next_json(&mut ws).await, json!({ "type": "hello", "key": key, "apns": false }));
+        assert_eq!(
+            next_json(&mut ws).await,
+            json!({ "type": "hello", "key": key, "apns": false })
+        );
         send(&mut ws, json!({ "type": "ping" })).await;
         assert_eq!(next_json(&mut ws).await, json!({ "type": "pong" }));
     }
     // It is the public key of the secret key in the state directory.
-    let secret = <[u8; 32]>::try_from(std::fs::read(dir.join("push.key")).unwrap().as_slice()).unwrap();
-    assert_eq!(SecretKey::from(secret).public_key().as_bytes().to_vec(), STANDARD.decode(&key).unwrap());
+    let secret =
+        <[u8; 32]>::try_from(std::fs::read(dir.join("push.key")).unwrap().as_slice()).unwrap();
+    assert_eq!(
+        SecretKey::from(secret).public_key().as_bytes().to_vec(),
+        STANDARD.decode(&key).unwrap()
+    );
     let _ = std::fs::remove_dir_all(dir);
 
     let (apns, _) = test_apns("http://127.0.0.1:9", "http://127.0.0.1:9");
@@ -262,7 +315,10 @@ async fn a_sealed_push_becomes_the_apns_request() {
     let mut permission = notification(TOKEN, "PERMISSION");
     permission["collapse"] = json!("agent-1-perm");
     push(&mut ws, &key, 7, &permission).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 7, "ok": true }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 7, "ok": true })
+    );
 
     let seen = production.seen();
     assert_eq!(seen.len(), 1);
@@ -273,7 +329,9 @@ async fn a_sealed_push_becomes_the_apns_request() {
     assert_eq!(request.headers["apns-push-type"], "alert");
     assert_eq!(request.headers["apns-priority"], "10");
     assert_eq!(request.headers["apns-collapse-id"], "agent-1-perm");
-    let jwt = request.headers["authorization"].strip_prefix("bearer ").expect("a bearer token");
+    let jwt = request.headers["authorization"]
+        .strip_prefix("bearer ")
+        .expect("a bearer token");
     check_jwt(jwt, &public);
     assert_eq!(
         request.body,
@@ -294,7 +352,10 @@ async fn a_sealed_push_becomes_the_apns_request() {
     finished["env"] = json!("development");
     finished["data"] = json!({ "host": COMPUTER, "agent": "agent-1" });
     push(&mut ws, &key, 8, &finished).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 8, "ok": true }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 8, "ok": true })
+    );
 
     assert_eq!(production.seen().len(), 1);
     let seen = development.seen();
@@ -340,23 +401,35 @@ async fn a_push_goes_to_the_topic_of_the_app_it_names() {
     other["app"] = json!("dev.aries.other");
     push(&mut ws, &key, 1, &other).await;
     assert_eq!(next_json(&mut ws).await["ok"], true);
-    assert_eq!(mock.seen().last().unwrap().headers["apns-topic"], "dev.aries.other");
+    assert_eq!(
+        mock.seen().last().unwrap().headers["apns-topic"],
+        "dev.aries.other"
+    );
     let update = json!({ "token": TOKEN, "env": "production", "app": "dev.aries.other",
         "activity": { "event": "update", "state": { "waiting": 0, "running": 1, "done": 0, "rows": [] } } });
     push(&mut ws, &key, 2, &update).await;
     assert_eq!(next_json(&mut ws).await["ok"], true);
-    assert_eq!(mock.seen().last().unwrap().headers["apns-topic"], "dev.aries.other.push-type.liveactivity");
+    assert_eq!(
+        mock.seen().last().unwrap().headers["apns-topic"],
+        "dev.aries.other.push-type.liveactivity"
+    );
 
     // The gateway's own, named or not.
     other["app"] = json!("dev.aries.test");
     push(&mut ws, &key, 3, &other).await;
     assert_eq!(next_json(&mut ws).await["ok"], true);
-    assert_eq!(mock.seen().last().unwrap().headers["apns-topic"], "dev.aries.test");
+    assert_eq!(
+        mock.seen().last().unwrap().headers["apns-topic"],
+        "dev.aries.test"
+    );
 
     // An app that is not one of the gateway's: refused, nothing sent.
     other["app"] = json!("com.example.app");
     push(&mut ws, &key, 4, &other).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "BadTopic" }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "BadTopic" })
+    );
     assert_eq!(mock.seen().len(), 3);
 }
 
@@ -373,16 +446,31 @@ async fn a_live_activity_s_push_goes_to_its_own_topic() {
         "event": "start", "state": state, "type": "AriesActivityAttributes", "attributes": { "host": COMPUTER },
         "alert": { "title": "Aries", "body": "1 waiting for you" }, "stale": 2000 } });
     push(&mut ws, &key, 1, &start).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 1, "ok": true }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 1, "ok": true })
+    );
     let request = mock.seen().last().unwrap().clone();
-    assert_eq!(request.headers["apns-topic"], "dev.aries.test.push-type.liveactivity");
+    assert_eq!(
+        request.headers["apns-topic"],
+        "dev.aries.test.push-type.liveactivity"
+    );
     assert_eq!(request.headers["apns-push-type"], "liveactivity");
     assert_eq!(request.headers["apns-priority"], "10");
     let aps = &request.body["aps"];
     assert!(aps["timestamp"].as_u64().unwrap() > 1_700_000_000);
-    assert_eq!((aps["event"].as_str(), aps["attributes-type"].as_str()), (Some("start"), Some("AriesActivityAttributes")));
-    assert_eq!((aps["content-state"].clone(), aps["attributes"].clone()), (state.clone(), json!({ "host": COMPUTER })));
-    assert_eq!((aps["alert"]["body"].as_str(), aps["stale-date"].as_u64()), (Some("1 waiting for you"), Some(2000)));
+    assert_eq!(
+        (aps["event"].as_str(), aps["attributes-type"].as_str()),
+        (Some("start"), Some("AriesActivityAttributes"))
+    );
+    assert_eq!(
+        (aps["content-state"].clone(), aps["attributes"].clone()),
+        (state.clone(), json!({ "host": COMPUTER }))
+    );
+    assert_eq!(
+        (aps["alert"]["body"].as_str(), aps["stale-date"].as_u64()),
+        (Some("1 waiting for you"), Some(2000))
+    );
 
     // An update without a word waits for the phone's time; an end stays a while.
     let update = json!({ "token": TOKEN, "env": "production", "activity": { "event": "update", "state": state } });
@@ -390,12 +478,21 @@ async fn a_live_activity_s_push_goes_to_its_own_topic() {
     assert_eq!(next_json(&mut ws).await["ok"], true);
     let request = mock.seen().last().unwrap().clone();
     assert_eq!(request.headers["apns-priority"], "5");
-    assert!(request.body["aps"].get("alert").is_none() && request.body["aps"].get("attributes-type").is_none());
+    assert!(
+        request.body["aps"].get("alert").is_none()
+            && request.body["aps"].get("attributes-type").is_none()
+    );
     let end = json!({ "token": TOKEN, "env": "production", "activity": { "event": "end", "state": state, "dismissal": 3000 } });
     push(&mut ws, &key, 3, &end).await;
     assert_eq!(next_json(&mut ws).await["ok"], true);
     let request = mock.seen().last().unwrap().clone();
-    assert_eq!((request.headers["apns-priority"].as_str(), request.body["aps"]["dismissal-date"].as_u64()), ("10", Some(3000)));
+    assert_eq!(
+        (
+            request.headers["apns-priority"].as_str(),
+            request.body["aps"]["dismissal-date"].as_u64()
+        ),
+        ("10", Some(3000))
+    );
 
     // A start that says nothing, or names no type, is refused.
     for bad in [
@@ -404,8 +501,17 @@ async fn a_live_activity_s_push_goes_to_its_own_topic() {
         json!({ "event": "pause", "state": state }),
         json!({ "event": "update", "state": "no" }),
     ] {
-        push(&mut ws, &key, 4, &json!({ "token": TOKEN, "env": "production", "activity": bad })).await;
-        assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "BadRequest" }));
+        push(
+            &mut ws,
+            &key,
+            4,
+            &json!({ "token": TOKEN, "env": "production", "activity": bad }),
+        )
+        .await;
+        assert_eq!(
+            next_json(&mut ws).await,
+            json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "BadRequest" })
+        );
     }
 }
 
@@ -419,20 +525,35 @@ async fn the_reason_of_apns_is_the_reason_of_pushed() {
 
     mock.answers(400, r#"{"reason":"BadDeviceToken"}"#);
     push(&mut ws, &key, 1, &notification(TOKEN, "FINISHED")).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 1, "ok": false, "reason": "BadDeviceToken" }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 1, "ok": false, "reason": "BadDeviceToken" })
+    );
 
-    mock.answers(410, r#"{"reason":"Unregistered","timestamp":1794450000000}"#);
+    mock.answers(
+        410,
+        r#"{"reason":"Unregistered","timestamp":1794450000000}"#,
+    );
     push(&mut ws, &key, 2, &notification(TOKEN, "FINISHED")).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 2, "ok": false, "reason": "Unregistered" }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 2, "ok": false, "reason": "Unregistered" })
+    );
 
     mock.answers(503, "");
     push(&mut ws, &key, 3, &notification(TOKEN, "FINISHED")).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 3, "ok": false, "reason": "Http503" }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 3, "ok": false, "reason": "Http503" })
+    );
 
     let mut unreachable = notification(TOKEN, "FINISHED");
     unreachable["env"] = json!("development");
     push(&mut ws, &key, 4, &unreachable).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "Unreachable" }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "Unreachable" })
+    );
 }
 
 #[tokio::test]
@@ -440,9 +561,19 @@ async fn without_an_apns_key_every_push_is_not_configured() {
     let addr = gateway_with(None).await;
     let (mut ws, key) = computer(&addr).await;
     push(&mut ws, &key, 7, &notification(TOKEN, "PERMISSION")).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 7, "ok": false, "reason": "NotConfigured" }));
-    send(&mut ws, json!({ "type": "push", "ref": 8, "sealed": "not sealed" })).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 8, "ok": false, "reason": "NotConfigured" }));
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 7, "ok": false, "reason": "NotConfigured" })
+    );
+    send(
+        &mut ws,
+        json!({ "type": "push", "ref": 8, "sealed": "not sealed" }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 8, "ok": false, "reason": "NotConfigured" })
+    );
 }
 
 #[tokio::test]
@@ -455,9 +586,17 @@ async fn what_cannot_be_opened_or_read_is_a_bad_request() {
 
     send(&mut ws, json!({ "type": "push", "ref": 1 })).await;
     assert_eq!(next_json(&mut ws).await, bad);
-    send(&mut ws, json!({ "type": "push", "ref": 1, "sealed": "not base64 !" })).await;
+    send(
+        &mut ws,
+        json!({ "type": "push", "ref": 1, "sealed": "not base64 !" }),
+    )
+    .await;
     assert_eq!(next_json(&mut ws).await, bad);
-    send(&mut ws, json!({ "type": "push", "ref": 1, "sealed": STANDARD.encode([0u8; 40]) })).await;
+    send(
+        &mut ws,
+        json!({ "type": "push", "ref": 1, "sealed": STANDARD.encode([0u8; 40]) }),
+    )
+    .await;
     assert_eq!(next_json(&mut ws).await, bad);
 
     // Sealed to another key.
@@ -466,15 +605,34 @@ async fn what_cannot_be_opened_or_read_is_a_bad_request() {
     assert_eq!(next_json(&mut ws).await, bad);
 
     // Sealed well, changed on the way.
-    let mut raw = STANDARD.decode(seal(&key, notification(TOKEN, "FINISHED").to_string().as_bytes())).unwrap();
+    let mut raw = STANDARD
+        .decode(seal(
+            &key,
+            notification(TOKEN, "FINISHED").to_string().as_bytes(),
+        ))
+        .unwrap();
     *raw.last_mut().unwrap() ^= 1;
-    send(&mut ws, json!({ "type": "push", "ref": 1, "sealed": STANDARD.encode(raw) })).await;
+    send(
+        &mut ws,
+        json!({ "type": "push", "ref": 1, "sealed": STANDARD.encode(raw) }),
+    )
+    .await;
     assert_eq!(next_json(&mut ws).await, bad);
 
     // Opened, but not a notification.
-    send(&mut ws, json!({ "type": "push", "ref": 1, "sealed": seal(&key, b"not json") })).await;
+    send(
+        &mut ws,
+        json!({ "type": "push", "ref": 1, "sealed": seal(&key, b"not json") }),
+    )
+    .await;
     assert_eq!(next_json(&mut ws).await, bad);
-    push(&mut ws, &key, 1, &notification("../../3/device/abc", "FINISHED")).await;
+    push(
+        &mut ws,
+        &key,
+        1,
+        &notification("../../3/device/abc", "FINISHED"),
+    )
+    .await;
     assert_eq!(next_json(&mut ws).await, bad);
     push(&mut ws, &key, 1, &notification("", "FINISHED")).await;
     assert_eq!(next_json(&mut ws).await, bad);
@@ -523,10 +681,28 @@ async fn a_socket_sends_sixty_pushes_a_minute() {
 
     // Sixty pushes, to tokens of their own (so only the socket's limit counts).
     for i in 0..60u64 {
-        push(&mut ws, &key, i, &notification(&format!("{i:064x}"), "FINISHED")).await;
+        push(
+            &mut ws,
+            &key,
+            i,
+            &notification(&format!("{i:064x}"), "FINISHED"),
+        )
+        .await;
     }
-    push(&mut ws, &key, 60, &notification(&format!("{:064x}", 60), "FINISHED")).await;
-    push(&mut ws, &key, 61, &notification(&format!("{:064x}", 61), "FINISHED")).await;
+    push(
+        &mut ws,
+        &key,
+        60,
+        &notification(&format!("{:064x}", 60), "FINISHED"),
+    )
+    .await;
+    push(
+        &mut ws,
+        &key,
+        61,
+        &notification(&format!("{:064x}", 61), "FINISHED"),
+    )
+    .await;
     let mut answers = HashMap::new();
     for _ in 0..62 {
         let v = next_json(&mut ws).await;
@@ -537,14 +713,26 @@ async fn a_socket_sends_sixty_pushes_a_minute() {
         assert_eq!(answers[&i]["ok"], true, "push {i}");
     }
     for i in [60, 61] {
-        assert_eq!(answers[&i], json!({ "type": "pushed", "ref": i, "ok": false, "reason": "RateLimited" }));
+        assert_eq!(
+            answers[&i],
+            json!({ "type": "pushed", "ref": i, "ok": false, "reason": "RateLimited" })
+        );
     }
     assert_eq!(mock.seen().len(), 60);
 
     // Another socket has its own count.
     let (mut other, key) = open_socket(&addr, &format!("/push?id={OTHER}")).await;
-    push(&mut other, &key, 1, &notification(&format!("{:064x}", 99), "FINISHED")).await;
-    assert_eq!(next_json(&mut other).await, json!({ "type": "pushed", "ref": 1, "ok": true }));
+    push(
+        &mut other,
+        &key,
+        1,
+        &notification(&format!("{:064x}", 99), "FINISHED"),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut other).await,
+        json!({ "type": "pushed", "ref": 1, "ok": true })
+    );
 }
 
 #[tokio::test]
@@ -558,16 +746,28 @@ async fn a_device_token_receives_thirty_pushes_a_minute() {
         push(&mut ws, &key, i, &notification(TOKEN, "FINISHED")).await;
     }
     // The 31st, the same token written in capitals.
-    push(&mut ws, &key, 30, &notification(&TOKEN.to_uppercase(), "FINISHED")).await;
+    push(
+        &mut ws,
+        &key,
+        30,
+        &notification(&TOKEN.to_uppercase(), "FINISHED"),
+    )
+    .await;
     let mut answers = HashMap::new();
     for _ in 0..31 {
         let v = next_json(&mut ws).await;
         answers.insert(v["ref"].as_u64().unwrap(), v);
     }
     for i in 0..30u64 {
-        assert_eq!(answers[&i], json!({ "type": "pushed", "ref": i, "ok": true }));
+        assert_eq!(
+            answers[&i],
+            json!({ "type": "pushed", "ref": i, "ok": true })
+        );
     }
-    assert_eq!(answers[&30], json!({ "type": "pushed", "ref": 30, "ok": false, "reason": "RateLimited" }));
+    assert_eq!(
+        answers[&30],
+        json!({ "type": "pushed", "ref": 30, "ok": false, "reason": "RateLimited" })
+    );
     assert_eq!(mock.seen().len(), 30);
 
     // The limit is the token's, whichever socket sends: another computer is refused too.
@@ -577,8 +777,17 @@ async fn a_device_token_receives_thirty_pushes_a_minute() {
     assert_eq!(mock.seen().len(), 30);
 
     // Another token goes through.
-    push(&mut ws, &key, 31, &notification(&format!("{:064x}", 5), "FINISHED")).await;
-    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 31, "ok": true }));
+    push(
+        &mut ws,
+        &key,
+        31,
+        &notification(&format!("{:064x}", 5), "FINISHED"),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut ws).await,
+        json!({ "type": "pushed", "ref": 31, "ok": true })
+    );
     assert_eq!(mock.seen().len(), 31);
 }
 
@@ -606,7 +815,10 @@ async fn a_frame_over_16_kb_is_refused() {
     let huge = json!({ "type": "act", "ref": 1, "sealed": "x".repeat(200 * 1024) }).to_string();
     let _ = device.send(Message::Text(huge.into())).await;
     let ended = loop {
-        match tokio::time::timeout(Duration::from_secs(10), device.next()).await.expect("the socket ends") {
+        match tokio::time::timeout(Duration::from_secs(10), device.next())
+            .await
+            .expect("the socket ends")
+        {
             Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break true,
             Some(Ok(Message::Text(t))) => panic!("answered an oversized frame: {t}"),
             Some(Ok(_)) => {}
@@ -624,28 +836,61 @@ async fn an_action_goes_to_the_computer_and_its_answer_comes_back() {
     let (mut phone, _) = open_socket(&addr, &format!("/push?to={COMPUTER}")).await;
     let (mut watch, _) = open_socket(&addr, &format!("/push?to={COMPUTER}")).await;
 
-    send(&mut phone, json!({ "type": "act", "ref": 1, "sealed": "c2VhbGVkIHRvIHRoZSBjb21wdXRlcg==" })).await;
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 1, "sealed": "c2VhbGVkIHRvIHRoZSBjb21wdXRlcg==" }),
+    )
+    .await;
     let act = next_json(&mut mac).await;
     let from = act["from"].as_u64().expect("a socket number");
-    assert_eq!(act, json!({ "type": "act", "from": from, "ref": 1, "sealed": "c2VhbGVkIHRvIHRoZSBjb21wdXRlcg==" }));
+    assert_eq!(
+        act,
+        json!({ "type": "act", "from": from, "ref": 1, "sealed": "c2VhbGVkIHRvIHRoZSBjb21wdXRlcg==" })
+    );
 
-    send(&mut watch, json!({ "type": "act", "ref": 1, "sealed": "d2F0Y2g=" })).await;
+    send(
+        &mut watch,
+        json!({ "type": "act", "ref": 1, "sealed": "d2F0Y2g=" }),
+    )
+    .await;
     let second = next_json(&mut mac).await;
     let from_watch = second["from"].as_u64().unwrap();
     assert_ne!(from, from_watch);
     assert_eq!(second["sealed"], "d2F0Y2g=");
 
     // Each answer reaches the socket that asked, without `from`.
-    send(&mut mac, json!({ "type": "acted", "from": from_watch, "ref": 1, "ok": false, "reason": "Expired" })).await;
-    send(&mut mac, json!({ "type": "acted", "from": from, "ref": 1, "ok": true })).await;
-    assert_eq!(next_json(&mut phone).await, json!({ "type": "acted", "ref": 1, "ok": true }));
-    assert_eq!(next_json(&mut watch).await, json!({ "type": "acted", "ref": 1, "ok": false, "reason": "Expired" }));
+    send(
+        &mut mac,
+        json!({ "type": "acted", "from": from_watch, "ref": 1, "ok": false, "reason": "Expired" }),
+    )
+    .await;
+    send(
+        &mut mac,
+        json!({ "type": "acted", "from": from, "ref": 1, "ok": true }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut phone).await,
+        json!({ "type": "acted", "ref": 1, "ok": true })
+    );
+    assert_eq!(
+        next_json(&mut watch).await,
+        json!({ "type": "acted", "ref": 1, "ok": false, "reason": "Expired" })
+    );
 
     // Another computer cannot answer for this one's devices.
     let (mut stranger, _) = open_socket(&addr, &format!("/push?id={OTHER}")).await;
-    send(&mut stranger, json!({ "type": "acted", "from": from, "ref": 2, "ok": true })).await;
+    send(
+        &mut stranger,
+        json!({ "type": "acted", "from": from, "ref": 2, "ok": true }),
+    )
+    .await;
     // Nor is an answer to a socket that is not there a trouble.
-    send(&mut mac, json!({ "type": "acted", "from": 999_999, "ref": 2, "ok": true })).await;
+    send(
+        &mut mac,
+        json!({ "type": "acted", "from": 999_999, "ref": 2, "ok": true }),
+    )
+    .await;
     assert!(silent(&mut phone).await);
     assert!(silent(&mut stranger).await);
 }
@@ -654,23 +899,45 @@ async fn an_action_goes_to_the_computer_and_its_answer_comes_back() {
 async fn an_action_for_a_computer_that_is_away_is_offline() {
     let addr = gateway_with(None).await;
     let (mut phone, _) = open_socket(&addr, &format!("/push?to={COMPUTER}")).await;
-    send(&mut phone, json!({ "type": "act", "ref": 5, "sealed": "eA==" })).await;
-    assert_eq!(next_json(&mut phone).await, json!({ "type": "acted", "ref": 5, "ok": false, "reason": "Offline" }));
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 5, "sealed": "eA==" }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut phone).await,
+        json!({ "type": "acted", "ref": 5, "ok": false, "reason": "Offline" })
+    );
 
     // Another computer being there changes nothing.
     let (_other, _) = open_socket(&addr, &format!("/push?id={OTHER}")).await;
-    send(&mut phone, json!({ "type": "act", "ref": 6, "sealed": "eA==" })).await;
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 6, "sealed": "eA==" }),
+    )
+    .await;
     assert_eq!(next_json(&mut phone).await["reason"], "Offline");
 
     // The computer comes, then leaves.
     let (mut mac, _) = computer(&addr).await;
-    send(&mut phone, json!({ "type": "act", "ref": 7, "sealed": "eA==" })).await;
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 7, "sealed": "eA==" }),
+    )
+    .await;
     assert_eq!(next_json(&mut mac).await["ref"], 7);
     mac.close(None).await.unwrap();
     while let Some(Ok(_)) = mac.next().await {}
     tokio::time::sleep(Duration::from_millis(100)).await;
-    send(&mut phone, json!({ "type": "act", "ref": 8, "sealed": "eA==" })).await;
-    assert_eq!(next_json(&mut phone).await, json!({ "type": "acted", "ref": 8, "ok": false, "reason": "Offline" }));
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 8, "sealed": "eA==" }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut phone).await,
+        json!({ "type": "acted", "ref": 8, "ok": false, "reason": "Offline" })
+    );
 }
 
 #[tokio::test]
@@ -681,17 +948,32 @@ async fn a_newer_computer_socket_replaces_the_older() {
     assert_eq!(next_close(&mut old).await, 1008);
 
     let (mut phone, _) = open_socket(&addr, &format!("/push?to={COMPUTER}")).await;
-    send(&mut phone, json!({ "type": "act", "ref": 1, "sealed": "eA==" })).await;
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 1, "sealed": "eA==" }),
+    )
+    .await;
     let act = next_json(&mut new).await;
     assert_eq!(act["type"], "act");
 
     // The older one going away does not take the newer one with it.
     drop(old);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    send(&mut phone, json!({ "type": "act", "ref": 2, "sealed": "eA==" })).await;
+    send(
+        &mut phone,
+        json!({ "type": "act", "ref": 2, "sealed": "eA==" }),
+    )
+    .await;
     assert_eq!(next_json(&mut new).await["ref"], 2);
-    send(&mut new, json!({ "type": "acted", "from": act["from"], "ref": 2, "ok": true })).await;
-    assert_eq!(next_json(&mut phone).await, json!({ "type": "acted", "ref": 2, "ok": true }));
+    send(
+        &mut new,
+        json!({ "type": "acted", "from": act["from"], "ref": 2, "ok": true }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut phone).await,
+        json!({ "type": "acted", "ref": 2, "ok": true })
+    );
 }
 
 // ---------------------------------------------------------------- the provider token
@@ -713,11 +995,15 @@ fn the_provider_token_is_signed_and_kept_fifty_minutes() {
     assert_eq!(apns.jwt.lock().unwrap().as_ref().unwrap().1, made);
 
     // 49 minutes old: kept. 51 minutes old: made anew.
-    let Some(aged) = Instant::now().checked_sub(Duration::from_secs(49 * 60)) else { return };
+    let Some(aged) = Instant::now().checked_sub(Duration::from_secs(49 * 60)) else {
+        return;
+    };
     apns.jwt.lock().unwrap().as_mut().unwrap().1 = aged;
     apns.jwt();
     assert_eq!(apns.jwt.lock().unwrap().as_ref().unwrap().1, aged);
-    let Some(old) = Instant::now().checked_sub(Duration::from_secs(51 * 60)) else { return };
+    let Some(old) = Instant::now().checked_sub(Duration::from_secs(51 * 60)) else {
+        return;
+    };
     *apns.jwt.lock().unwrap() = Some(("stale".into(), old));
     let fresh = apns.jwt();
     assert_ne!(fresh, "stale");
@@ -734,8 +1020,14 @@ fn a_file_that_is_not_a_p8_is_refused() {
 
 #[test]
 fn the_url_says_which_socket() {
-    assert_eq!(parse(&format!("/push?id={COMPUTER}")), Ok(Wanted::Computer(COMPUTER.into())));
-    assert_eq!(parse(&format!("/push?to={COMPUTER}&x=1")), Ok(Wanted::Device(COMPUTER.into())));
+    assert_eq!(
+        parse(&format!("/push?id={COMPUTER}")),
+        Ok(Wanted::Computer(COMPUTER.into()))
+    );
+    assert_eq!(
+        parse(&format!("/push?to={COMPUTER}&x=1")),
+        Ok(Wanted::Device(COMPUTER.into()))
+    );
     assert!(parse("/push").is_err());
     assert!(parse("/push?id=").is_err());
     assert!(parse("/push?id=fifteen-chars-0").is_err());

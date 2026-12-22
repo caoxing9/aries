@@ -27,8 +27,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use aries_push::{
+    Act, ActivityEvent, Kind, Note, Row, ServiceFile, Stage, Summary, Wants, gateway,
+};
 use serde_json::{Value, json};
-use aries_push::{Act, ActivityEvent, Kind, Note, Row, ServiceFile, Stage, Summary, Wants, gateway};
 use tokio::sync::mpsc;
 
 use crate::host::Shared;
@@ -93,9 +95,14 @@ fn live_key(w: &Wants) -> String {
 }
 
 fn is_supervised_worker(record: &Value) -> bool {
-    let has_parent = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
+    let has_parent = record["parentAgentId"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty());
     has_parent
-        && record.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+        && record
+            .pointer("/lineage/visibility")
+            .and_then(Value::as_str)
+            != Some("promoted")
 }
 
 impl Pusher {
@@ -107,11 +114,31 @@ impl Pusher {
             .into_iter()
             .flatten()
             .map(|(pairing, v)| {
-                let s = |k: &str| v[k].as_str().filter(|t| aries_push::hex_token(t)).unwrap_or_default().to_owned();
-                (pairing, Live { token: s("token"), registered: s("registered"), since: Some(Instant::now()), ..Default::default() })
+                let s = |k: &str| {
+                    v[k].as_str()
+                        .filter(|t| aries_push::hex_token(t))
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                (
+                    pairing,
+                    Live {
+                        token: s("token"),
+                        registered: s("registered"),
+                        since: Some(Instant::now()),
+                        ..Default::default()
+                    },
+                )
             })
             .collect();
-        let mut pusher = Self { home, file: ServiceFile::default(), read_at: None, tx: None, waiting: Vec::new(), lives };
+        let mut pusher = Self {
+            home,
+            file: ServiceFile::default(),
+            read_at: None,
+            tx: None,
+            waiting: Vec::new(),
+            lives,
+        };
         pusher.reload();
         pusher
     }
@@ -122,7 +149,12 @@ impl Pusher {
             .lives
             .iter()
             .filter(|(_, l)| !l.token.is_empty() || !l.registered.is_empty())
-            .map(|(p, l)| (p.clone(), json!({ "token": l.token, "registered": l.registered })))
+            .map(|(p, l)| {
+                (
+                    p.clone(),
+                    json!({ "token": l.token, "registered": l.registered }),
+                )
+            })
             .collect();
         let path = self.home.join(LIVES);
         if kept.is_empty() {
@@ -178,15 +210,19 @@ impl Pusher {
     /// ended, as `state` says.
     pub fn live(&mut self, state: &crate::state::State) {
         let Some(tx) = self.tx.clone() else { return };
-        let devices: Vec<Wants> = self.file.devices.iter().filter(|w| !w.activity.start.is_empty() || !w.activity.live.is_empty()).cloned().collect();
+        let devices: Vec<Wants> = self
+            .file
+            .devices
+            .iter()
+            .filter(|w| !w.activity.start.is_empty() || !w.activity.live.is_empty())
+            .cloned()
+            .collect();
         // Migrate legacy bare-`pairing` keys from older `push-activity.json` files when unique.
         for w in &devices {
             let key = live_key(w);
             if key != w.pairing && !self.lives.contains_key(&key) {
                 let shared_pairing = devices.iter().filter(|o| o.pairing == w.pairing).count() > 1;
-                if !shared_pairing
-                    && let Some(old) = self.lives.remove(&w.pairing)
-                {
+                if !shared_pairing && let Some(old) = self.lives.remove(&w.pairing) {
                     self.lives.insert(key, old);
                 }
             }
@@ -215,9 +251,16 @@ impl Pusher {
                 keep = true;
             }
             let shows = aries_push::activity_state(&summary, &w);
-            let push = |event, token: &str, alert| aries_push::activity_push(&self.file.id, token, event, &summary, &w, alert, unix);
+            let push = |event, token: &str, alert| {
+                aries_push::activity_push(&self.file.id, token, event, &summary, &w, alert, unix)
+            };
             if live.token.is_empty() {
-                if summary.active() && !w.activity.start.is_empty() && live.started.is_none_or(|t| now.duration_since(t) > START_AGAIN) {
+                if summary.active()
+                    && !w.activity.start.is_empty()
+                    && live
+                        .started
+                        .is_none_or(|t| now.duration_since(t) > START_AGAIN)
+                {
                     let _ = tx.send(push(ActivityEvent::Start, &w.activity.start, None));
                     live.started = Some(now);
                     live.sent_at = Some(now);
@@ -236,13 +279,21 @@ impl Pusher {
                 continue;
             }
             let asking = summary.asking();
-            let new = asking.iter().find(|a| !live.told.contains(a)).and_then(|a| {
-                summary.rows.iter().find(|r| r.permission.as_deref() == Some(a.as_str()) || (r.permission.is_none() && r.agent == *a && r.stage.waiting()))
-            });
+            let new = asking
+                .iter()
+                .find(|a| !live.told.contains(a))
+                .and_then(|a| {
+                    summary.rows.iter().find(|r| {
+                        r.permission.as_deref() == Some(a.as_str())
+                            || (r.permission.is_none() && r.agent == *a && r.stage.waiting())
+                    })
+                });
             let since = live.sent_at.map(|t| now.duration_since(t));
-            let changed = live.shown.as_ref() != Some(&shows) && (new.is_some() || since.is_none_or(|d| d >= LIVE_EVERY));
+            let changed = live.shown.as_ref() != Some(&shows)
+                && (new.is_some() || since.is_none_or(|d| d >= LIVE_EVERY));
             if changed || since.is_some_and(|d| d >= LIVE_HEARTBEAT) {
-                let alert = new.map(|row| aries_push::activity_alert(row, w.lang.starts_with("zh")));
+                let alert =
+                    new.map(|row| aries_push::activity_alert(row, w.lang.starts_with("zh")));
                 let _ = tx.send(push(ActivityEvent::Update, &live.token, alert));
                 live.shown = Some(shows);
                 live.sent_at = Some(now);
@@ -258,16 +309,28 @@ impl Pusher {
     /// phone count on for hours what nothing runs any more. Whether any was
     /// (the pushes then want a moment to go).
     pub fn end_lives(&mut self) -> bool {
-        let Some(tx) = self.tx.clone() else { return false };
+        let Some(tx) = self.tx.clone() else {
+            return false;
+        };
         let unix = chrono::Utc::now().timestamp();
         let summary = Summary::new(Vec::new());
         let mut ended = false;
         for w in &self.file.devices {
-            let Some(live) = self.lives.get_mut(&live_key(w)) else { continue };
+            let Some(live) = self.lives.get_mut(&live_key(w)) else {
+                continue;
+            };
             if live.token.is_empty() {
                 continue;
             }
-            let mut end = aries_push::activity_push(&self.file.id, &live.token, ActivityEvent::End, &summary, w, None, unix);
+            let mut end = aries_push::activity_push(
+                &self.file.id,
+                &live.token,
+                ActivityEvent::End,
+                &summary,
+                w,
+                None,
+                unix,
+            );
             // Off at once: what it last showed no longer holds.
             end["activity"]["dismissal"] = json!(unix);
             let _ = tx.send(end);
@@ -285,7 +348,9 @@ impl Pusher {
 
     /// The app's `push.json`, read again when it changed.
     fn reload(&mut self) {
-        let modified = std::fs::metadata(ServiceFile::path(&self.home)).and_then(|m| m.modified()).ok();
+        let modified = std::fs::metadata(ServiceFile::path(&self.home))
+            .and_then(|m| m.modified())
+            .ok();
         if modified != self.read_at {
             self.read_at = modified;
             self.file = ServiceFile::load(&self.home);
@@ -330,7 +395,9 @@ impl Pusher {
         if !self.waiting.iter().any(|(at, _)| *at <= now) {
             return;
         }
-        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(at, _)| *at <= now);
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
         self.waiting = later;
         let notes: Vec<Note> = due.into_iter().map(|(_, n)| n).collect();
         self.send(&notes);
@@ -340,14 +407,24 @@ impl Pusher {
     pub fn usage(&self, label: &str, percent: u32, ends: Option<&str>) {
         let Some(tx) = &self.tx else { return };
         for wants in self.file.devices.iter().filter(|w| w.events.usage) {
-            let _ = tx.send(aries_push::usage_push(&self.file.id, label, percent, ends, wants));
+            let _ = tx.send(aries_push::usage_push(
+                &self.file.id,
+                label,
+                percent,
+                ends,
+                wants,
+            ));
         }
     }
 
     fn send(&self, notes: &[Note]) {
         let Some(tx) = &self.tx else { return };
         for wants in &self.file.devices {
-            let wanted: Vec<Note> = notes.iter().filter(|n| wants.events.hears(n)).cloned().collect();
+            let wanted: Vec<Note> = notes
+                .iter()
+                .filter(|n| wants.events.hears(n))
+                .cloned()
+                .collect();
             if let Some(push) = aries_push::notes_push(&self.file.id, &wanted, wants) {
                 let _ = tx.send(push);
             }
@@ -362,14 +439,26 @@ pub fn start(shared: &Shared) {
     let (tx, rx) = mpsc::unbounded_channel();
     let replay_store = shared.borrow().home.join("push-seen.json");
     shared.borrow_mut().push.tx = Some(tx);
-    let (s1, s2, s3, s4, s5) = (shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone());
+    let (s1, s2, s3, s4, s5) = (
+        shared.clone(),
+        shared.clone(),
+        shared.clone(),
+        shared.clone(),
+        shared.clone(),
+    );
     tokio::task::spawn_local(async move {
         gateway::computer_loop_persisted(
             Some(replay_store),
             move || {
                 let host = s1.borrow();
                 let f = &host.push.file;
-                (!f.gateway.is_empty() && !f.id.is_empty() && !f.devices.is_empty()).then(|| gateway::Target { endpoint: f.gateway.clone(), tls: f.tls, id: f.id.clone() })
+                (!f.gateway.is_empty() && !f.id.is_empty() && !f.devices.is_empty()).then(|| {
+                    gateway::Target {
+                        endpoint: f.gateway.clone(),
+                        tls: f.tls,
+                        id: f.id.clone(),
+                    }
+                })
             },
             move |gw, key| aries_push::trust_gateway(&s2.borrow().home, gw, key),
             move || s3.borrow().push.file.secret,
@@ -384,11 +473,22 @@ pub fn start(shared: &Shared) {
 /// An action pressed on a notification, by the device with `token`.
 fn take(shared: &Shared, token: &str, act: Act) {
     let request = match act {
-        Act::Permission { agent, permission, allow } => {
+        Act::Permission {
+            agent,
+            permission,
+            allow,
+        } => {
             // Answered already, here or on another device: nothing to do.
-            let waiting = shared.borrow().state.agents.get(&agent).is_some_and(|record| {
-                record["pendingPermissions"].as_array().is_some_and(|asked| asked.iter().any(|p| p["id"] == permission.as_str()))
-            });
+            let waiting = shared
+                .borrow()
+                .state
+                .agents
+                .get(&agent)
+                .is_some_and(|record| {
+                    record["pendingPermissions"]
+                        .as_array()
+                        .is_some_and(|asked| asked.iter().any(|p| p["id"] == permission.as_str()))
+                });
             if !waiting {
                 return;
             }
@@ -430,22 +530,50 @@ fn take(shared: &Shared, token: &str, act: Act) {
 const LIVES: &str = "push-activity.json";
 
 /// What an agent's record says of it for a notification.
-pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: String, permission: Option<String>) -> Option<Note> {
+pub fn note_of(
+    state: &crate::state::State,
+    agent: &str,
+    kind: Kind,
+    detail: String,
+    permission: Option<String>,
+) -> Option<Note> {
     let record = state.agents.get(agent)?;
-    let project = record["workspaceId"].as_str().and_then(|ws| state.workspaces.get(ws)).map(|ws| place(state, ws)).unwrap_or_default();
+    let project = record["workspaceId"]
+        .as_str()
+        .and_then(|ws| state.workspaces.get(ws))
+        .map(|ws| place(state, ws))
+        .unwrap_or_default();
     let root_id = crate::orchestration::root_of(state, agent);
     // An automation's run (or a supervised worker under one) says which automation.
     let schedule = record
         .pointer("/labels/aries.schedule-id")
         .and_then(Value::as_str)
-        .or_else(|| state.agents.get(&root_id).and_then(|r| r.pointer("/labels/aries.schedule-id")).and_then(Value::as_str))
-        .map(|id| state.schedules.get(id).and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned());
+        .or_else(|| {
+            state
+                .agents
+                .get(&root_id)
+                .and_then(|r| r.pointer("/labels/aries.schedule-id"))
+                .and_then(Value::as_str)
+        })
+        .map(|id| {
+            state
+                .schedules
+                .get(id)
+                .and_then(|s| s["name"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        });
     let title = record
         .pointer("/lineage/label")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| record["title"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .or_else(|| {
+            record["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .or_else(|| {
             record["parentAgentId"]
                 .as_str()
@@ -462,18 +590,41 @@ pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: Str
         .as_str()
         .filter(|_| kind == Kind::Limited)
         .and_then(|at| clock(at, chrono::Utc::now(), &chrono::Local));
-    Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule, worker, until })
+    Some(Note {
+        kind,
+        agent: agent.to_owned(),
+        title,
+        project,
+        detail,
+        permission,
+        schedule,
+        worker,
+        until,
+    })
 }
 
 /// When `at` (RFC 3339) comes on `zone`'s clock, as of `now`: "15:00" that
 /// same day, "12/18 15:00" on another.
-fn clock<Tz: chrono::TimeZone>(at: &str, now: chrono::DateTime<chrono::Utc>, zone: &Tz) -> Option<String>
+fn clock<Tz: chrono::TimeZone>(
+    at: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    zone: &Tz,
+) -> Option<String>
 where
     Tz::Offset: std::fmt::Display,
 {
-    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?.with_timezone(zone);
+    let at = chrono::DateTime::parse_from_rfc3339(at)
+        .ok()?
+        .with_timezone(zone);
     let today = now.with_timezone(zone).date_naive();
-    Some(at.format(if at.date_naive() == today { "%H:%M" } else { "%-m/%-d %H:%M" }).to_string())
+    Some(
+        at.format(if at.date_naive() == today {
+            "%H:%M"
+        } else {
+            "%-m/%-d %H:%M"
+        })
+        .to_string(),
+    )
 }
 
 /// What the Live Activity shows of `state` at `now` (Unix seconds): the
@@ -485,7 +636,12 @@ where
 /// Intermediate notifying workers stay rolled up under their parent so the
 /// Live Activity never flip-flops between turns.
 pub fn summary(state: &crate::state::State, now: i64) -> Summary {
-    let at = |record: &Value, key: &str| record[key].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp());
+    let at = |record: &Value, key: &str| {
+        record[key]
+            .as_str()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp())
+    };
     let rows = state
         .agents
         .iter()
@@ -494,14 +650,19 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 return None;
             }
             let has_parent = is_supervised_worker(record);
-            let asked = record["pendingPermissions"].as_array().and_then(|a| a.first());
+            let asked = record["pendingPermissions"]
+                .as_array()
+                .and_then(|a| a.first());
             let attention = record["requiresAttention"] == true;
 
             if has_parent {
                 // Supervised workers waiting on approval/questions ALWAYS surface to the phone.
                 // Non-notifying workers (e.g. Review or "pause for my review") surface while
                 // running or unread; notifying workers stay rolled up under their parent.
-                let non_notifying = record.pointer("/lineage/notifyParent").and_then(Value::as_bool) == Some(false);
+                let non_notifying = record
+                    .pointer("/lineage/notifyParent")
+                    .and_then(Value::as_bool)
+                    == Some(false);
                 let stage = match asked {
                     Some(request) if request["kind"] == "question" => Stage::Question,
                     Some(_) => Stage::Permission,
@@ -512,11 +673,18 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                     None => return None,
                 };
                 let ended = matches!(stage, Stage::Done | Stage::Failed);
-                let when = if ended { at(record, "updatedAt") } else { at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt")) }.unwrap_or(now);
+                let when = if ended {
+                    at(record, "updatedAt")
+                } else {
+                    at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt"))
+                }
+                .unwrap_or(now);
                 if ended && now - when > ENDED_SHOWN {
                     return None;
                 }
-                let detail = asked.map(|request| asked_words(request).1).unwrap_or_default();
+                let detail = asked
+                    .map(|request| asked_words(request).1)
+                    .unwrap_or_default();
                 let title = record
                     .pointer("/lineage/label")
                     .and_then(Value::as_str)
@@ -549,7 +717,9 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 None if attention && record["attentionReason"] == "finished" => Stage::Done,
                 None => return None,
             };
-            let scheduled = record.pointer("/labels/aries.schedule-id").is_some_and(|v| !v.is_null());
+            let scheduled = record
+                .pointer("/labels/aries.schedule-id")
+                .is_some_and(|v| !v.is_null());
             if scheduled && matches!(stage, Stage::Running | Stage::Done) {
                 return None;
             }
@@ -557,11 +727,18 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
             // runs would say nothing new); its end for what ended, or stopped
             // at the usage limit (shown until it goes on, however long).
             let ended = matches!(stage, Stage::Done | Stage::Failed);
-            let when = if ended || stage == Stage::Limited { at(record, "updatedAt") } else { at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt")) }.unwrap_or(now);
+            let when = if ended || stage == Stage::Limited {
+                at(record, "updatedAt")
+            } else {
+                at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt"))
+            }
+            .unwrap_or(now);
             if ended && now - when > ENDED_SHOWN {
                 return None;
             }
-            let detail = asked.map(|request| asked_words(request).1).unwrap_or_default();
+            let detail = asked
+                .map(|request| asked_words(request).1)
+                .unwrap_or_default();
             Some(Row {
                 agent: id.clone(),
                 stage,
@@ -581,16 +758,33 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
 /// (a workspace keeps a copy of the names it was made with, which a rename
 /// leaves behind), and a worktree's branch.
 pub(crate) fn place(state: &crate::state::State, workspace: &Value) -> String {
-    let named = |v: &Value| v["projectDisplayName"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    let named = |v: &Value| {
+        v["projectDisplayName"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
     let project = workspace["projectId"]
         .as_str()
         .and_then(|id| state.projects.get(id))
         .and_then(named)
         .or_else(|| named(workspace))
-        .or_else(|| workspace["projectRootPath"].as_str().and_then(|p| std::path::Path::new(p).file_name()?.to_str().map(str::to_owned)))
+        .or_else(|| {
+            workspace["projectRootPath"].as_str().and_then(|p| {
+                std::path::Path::new(p)
+                    .file_name()?
+                    .to_str()
+                    .map(str::to_owned)
+            })
+        })
         .unwrap_or_default();
-    match workspace.pointer("/gitRuntime/currentBranch").and_then(Value::as_str) {
-        Some(branch) if workspace["workspaceKind"] == "worktree" && !branch.is_empty() => format!("{project} / {branch}"),
+    match workspace
+        .pointer("/gitRuntime/currentBranch")
+        .and_then(Value::as_str)
+    {
+        Some(branch) if workspace["workspaceKind"] == "worktree" && !branch.is_empty() => {
+            format!("{project} / {branch}")
+        }
         _ => project,
     }
 }
@@ -600,15 +794,32 @@ pub(crate) fn place(state: &crate::state::State, workspace: &Value) -> String {
 /// asking has no title of its own: a client says it from its detail), else
 /// its title or the tool's name.
 pub fn asked_words(request: &Value) -> (Kind, String) {
-    let text = |path: &str| request.pointer(path).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let text = |path: &str| {
+        request
+            .pointer(path)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+    };
     if request["kind"] == "question" {
-        let q = text("/input/questions/0/question").or(text("/title")).unwrap_or_default();
+        let q = text("/input/questions/0/question")
+            .or(text("/title"))
+            .unwrap_or_default();
         return (Kind::Question, q.to_owned());
     }
-    let what = ["/detail/command", "/input/command", "/detail/filePath", "/input/file_path", "/detail/query", "/detail/url", "/title", "/description", "/name"]
-        .into_iter()
-        .find_map(text)
-        .unwrap_or_default();
+    let what = [
+        "/detail/command",
+        "/input/command",
+        "/detail/filePath",
+        "/input/file_path",
+        "/detail/query",
+        "/detail/url",
+        "/title",
+        "/description",
+        "/name",
+    ]
+    .into_iter()
+    .find_map(text)
+    .unwrap_or_default();
     (Kind::Permission, what.to_owned())
 }
 
@@ -628,12 +839,17 @@ pub fn quiet(record: &Value, kind: Kind) -> bool {
     if matches!(kind, Kind::Permission | Kind::Question) {
         return false;
     }
-    let scheduled = record.pointer("/labels/aries.schedule-id").is_some_and(|v| !v.is_null());
+    let scheduled = record
+        .pointer("/labels/aries.schedule-id")
+        .is_some_and(|v| !v.is_null());
     if scheduled && kind == Kind::Finished {
         return true;
     }
     if is_supervised_worker(record) {
-        let non_notifying = record.pointer("/lineage/notifyParent").and_then(Value::as_bool) == Some(false);
+        let non_notifying = record
+            .pointer("/lineage/notifyParent")
+            .and_then(Value::as_bool)
+            == Some(false);
         return !non_notifying;
     }
     false
@@ -644,12 +860,29 @@ mod tests {
     use super::*;
 
     fn note(agent: &str, kind: Kind) -> Note {
-        Note { kind, agent: agent.into(), title: "t".into(), project: "p".into(), detail: String::new(), permission: None, schedule: None, worker: false, until: None }
+        Note {
+            kind,
+            agent: agent.into(),
+            title: "t".into(),
+            project: "p".into(),
+            detail: String::new(),
+            permission: None,
+            schedule: None,
+            worker: false,
+            until: None,
+        }
     }
 
     fn pusher() -> (Pusher, mpsc::UnboundedReceiver<Value>) {
         let mut p = Pusher::new(std::env::temp_dir().join("aries-push-none"));
-        p.file = ServiceFile { id: "mac1".into(), devices: vec![aries_push::Wants { token: "t".into(), ..Default::default() }], ..Default::default() };
+        p.file = ServiceFile {
+            id: "mac1".into(),
+            devices: vec![aries_push::Wants {
+                token: "t".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
         // No file there: nothing to read again over this.
         p.read_at = None;
         let (tx, rx) = mpsc::unbounded_channel();
@@ -712,13 +945,19 @@ mod tests {
     #[test]
     fn a_subtask_s_finished_turn_is_pushed_only_to_a_device_that_turned_it_on() {
         let (mut p, mut rx) = pusher();
-        let done = || Note { worker: true, ..note("w", Kind::Finished) };
+        let done = || Note {
+            worker: true,
+            ..note("w", Kind::Finished)
+        };
         p.note(done());
         p.waiting[0].0 = Instant::now();
         p.tick();
         assert!(rx.try_recv().is_err(), "off by default");
         // What it fails with is told all the same.
-        p.note(Note { worker: true, ..note("w", Kind::Failed) });
+        p.note(Note {
+            worker: true,
+            ..note("w", Kind::Failed)
+        });
         p.waiting[0].0 = Instant::now();
         p.tick();
         assert!(rx.try_recv().is_ok());
@@ -771,7 +1010,10 @@ mod tests {
     fn live_activity_surfaces_waiting_workers_and_keeps_parent_steady_while_cohort_runs() {
         let mut state = crate::state::State::default();
         // Idle parent waiting on an active notifying worker should stay steadily Stage::Running.
-        state.agents.insert("parent".into(), agent("idle", json!({ "title": "Main task" })));
+        state.agents.insert(
+            "parent".into(),
+            agent("idle", json!({ "title": "Main task" })),
+        );
         state.agents.insert(
             "w-run".into(),
             agent(
@@ -823,11 +1065,16 @@ mod tests {
                 }),
             ),
         );
-        state.inbox.insert("broken".into(), vec![json!({ "workerId": "w-x" })]);
+        state
+            .inbox
+            .insert("broken".into(), vec![json!({ "workerId": "w-x" })]);
 
         let s = summary(&state, NOW);
         assert_eq!(
-            s.rows.iter().map(|r| (r.agent.as_str(), r.stage)).collect::<Vec<_>>(),
+            s.rows
+                .iter()
+                .map(|r| (r.agent.as_str(), r.stage))
+                .collect::<Vec<_>>(),
             [
                 ("w-ask", Stage::Permission),
                 ("parent", Stage::Running),
@@ -847,24 +1094,62 @@ mod tests {
         // Made before the rename, and named after an imported conversation.
         state.workspaces.insert("w".into(), json!({ "projectId": "p", "name": "manish erp", "projectDisplayName": "sophon", "workspaceKind": "directory" }));
         state.workspaces.insert("t".into(), json!({ "projectId": "p", "name": "x", "workspaceKind": "worktree", "gitRuntime": { "currentBranch": "feat" } }));
-        state.agents.insert("a".into(), json!({ "title": "t", "workspaceId": "w" }));
-        state.agents.insert("b".into(), json!({ "title": "t", "workspaceId": "t" }));
-        assert_eq!(note_of(&state, "a", Kind::Finished, String::new(), None).unwrap().project, "aries");
-        assert_eq!(note_of(&state, "b", Kind::Finished, String::new(), None).unwrap().project, "aries / feat");
+        state
+            .agents
+            .insert("a".into(), json!({ "title": "t", "workspaceId": "w" }));
+        state
+            .agents
+            .insert("b".into(), json!({ "title": "t", "workspaceId": "t" }));
+        assert_eq!(
+            note_of(&state, "a", Kind::Finished, String::new(), None)
+                .unwrap()
+                .project,
+            "aries"
+        );
+        assert_eq!(
+            note_of(&state, "b", Kind::Finished, String::new(), None)
+                .unwrap()
+                .project,
+            "aries / feat"
+        );
     }
 
     #[test]
     fn one_the_usage_limit_stopped_is_told_when_it_goes_on() {
         let mut state = crate::state::State::default();
-        state.agents.insert("a".into(), json!({ "title": "t", "continueAt": "2026-12-17T07:00:00Z" }));
-        assert!(note_of(&state, "a", Kind::Limited, String::new(), None).unwrap().until.is_some());
+        state.agents.insert(
+            "a".into(),
+            json!({ "title": "t", "continueAt": "2026-12-17T07:00:00Z" }),
+        );
+        assert!(
+            note_of(&state, "a", Kind::Limited, String::new(), None)
+                .unwrap()
+                .until
+                .is_some()
+        );
         // A failure says no time.
-        assert_eq!(note_of(&state, "a", Kind::Failed, String::new(), None).unwrap().until, None);
+        assert_eq!(
+            note_of(&state, "a", Kind::Failed, String::new(), None)
+                .unwrap()
+                .until,
+            None
+        );
         let east8 = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
-        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T03:00:00Z").unwrap().to_utc();
-        assert_eq!(clock("2026-12-17T07:00:00Z", now, &east8).as_deref(), Some("15:00"));
-        assert_eq!(clock("2026-12-17T17:30:00Z", now, &east8).as_deref(), Some("12/18 01:30"));
-        assert_eq!(clock("2026-12-17T07:00:00Z", now, &chrono::Utc).as_deref(), Some("07:00"));
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T03:00:00Z")
+            .unwrap()
+            .to_utc();
+        assert_eq!(
+            clock("2026-12-17T07:00:00Z", now, &east8).as_deref(),
+            Some("15:00")
+        );
+        assert_eq!(
+            clock("2026-12-17T17:30:00Z", now, &east8).as_deref(),
+            Some("12/18 01:30")
+        );
+        assert_eq!(
+            clock("2026-12-17T07:00:00Z", now, &chrono::Utc).as_deref(),
+            Some("07:00")
+        );
         assert_eq!(clock("soon", now, &east8), None);
     }
 
@@ -882,17 +1167,47 @@ mod tests {
     #[test]
     fn the_live_activity_shows_what_runs_waits_or_just_ended() {
         let mut state = crate::state::State::default();
-        state.agents.insert("run".into(), agent("running", json!({})));
+        state
+            .agents
+            .insert("run".into(), agent("running", json!({})));
         state.agents.insert("ask".into(), agent("running", json!({ "pendingPermissions": [{ "id": "p1", "kind": "tool", "detail": { "command": "npm test" } }] })));
-        state.agents.insert("done".into(), agent("idle", json!({ "requiresAttention": true, "attentionReason": "finished" })));
+        state.agents.insert(
+            "done".into(),
+            agent(
+                "idle",
+                json!({ "requiresAttention": true, "attentionReason": "finished" }),
+            ),
+        );
         state.agents.insert("read".into(), agent("idle", json!({})));
         state.agents.insert("old".into(), agent("idle", json!({ "requiresAttention": true, "attentionReason": "error", "updatedAt": "2026-12-03T05:00:00Z" })));
-        state.agents.insert("gone".into(), agent("running", json!({ "archivedAt": "2026-12-03T07:00:00Z" })));
-        state.agents.insert("sub".into(), agent("running", json!({ "parentAgentId": "run" })));
-        state.agents.insert("cron".into(), agent("running", json!({ "labels": { "aries.schedule-id": "s" } })));
+        state.agents.insert(
+            "gone".into(),
+            agent("running", json!({ "archivedAt": "2026-12-03T07:00:00Z" })),
+        );
+        state.agents.insert(
+            "sub".into(),
+            agent("running", json!({ "parentAgentId": "run" })),
+        );
+        state.agents.insert(
+            "cron".into(),
+            agent("running", json!({ "labels": { "aries.schedule-id": "s" } })),
+        );
         let s = summary(&state, NOW);
-        assert_eq!(s.rows.iter().map(|r| (r.agent.as_str(), r.stage)).collect::<Vec<_>>(), [("ask", Stage::Permission), ("run", Stage::Running), ("done", Stage::Done)]);
-        assert_eq!((s.rows[0].detail.as_str(), s.rows[0].permission.as_deref()), ("npm test", Some("p1")));
+        assert_eq!(
+            s.rows
+                .iter()
+                .map(|r| (r.agent.as_str(), r.stage))
+                .collect::<Vec<_>>(),
+            [
+                ("ask", Stage::Permission),
+                ("run", Stage::Running),
+                ("done", Stage::Done)
+            ]
+        );
+        assert_eq!(
+            (s.rows[0].detail.as_str(), s.rows[0].permission.as_deref()),
+            ("npm test", Some("p1"))
+        );
         // What runs is dated by its turn's start, what ended by its end.
         assert_eq!((s.rows[1].at, s.rows[2].at), (NOW - 40 * 60, NOW - 35 * 60));
         assert!(s.active());
@@ -902,19 +1217,47 @@ mod tests {
     fn the_live_activity_shows_what_waits_for_the_usage_limit_until_it_goes_on() {
         let mut state = crate::state::State::default();
         let stopped = |extra: Value| {
-            let mut a = agent("error", json!({ "attentionReason": "error", "updatedAt": "2026-12-03T03:00:00Z" }));
+            let mut a = agent(
+                "error",
+                json!({ "attentionReason": "error", "updatedAt": "2026-12-03T03:00:00Z" }),
+            );
             for (k, v) in extra.as_object().unwrap() {
                 a[k] = v.clone();
             }
             a
         };
         // Stopped hours ago and read: still shown, with when it goes on; not as failed.
-        state.agents.insert("wait".into(), stopped(json!({ "continueAt": "2026-12-03T08:00:15Z" })));
-        state.agents.insert("boom".into(), stopped(json!({ "requiresAttention": true, "updatedAt": "2026-12-03T07:30:00Z" })));
-        state.agents.insert("done".into(), agent("idle", json!({ "requiresAttention": true, "attentionReason": "finished" })));
+        state.agents.insert(
+            "wait".into(),
+            stopped(json!({ "continueAt": "2026-12-03T08:00:15Z" })),
+        );
+        state.agents.insert(
+            "boom".into(),
+            stopped(json!({ "requiresAttention": true, "updatedAt": "2026-12-03T07:30:00Z" })),
+        );
+        state.agents.insert(
+            "done".into(),
+            agent(
+                "idle",
+                json!({ "requiresAttention": true, "attentionReason": "finished" }),
+            ),
+        );
         let s = summary(&state, NOW);
-        assert_eq!(s.rows.iter().map(|r| (r.agent.as_str(), r.stage)).collect::<Vec<_>>(), [("boom", Stage::Failed), ("wait", Stage::Limited), ("done", Stage::Done)]);
-        assert_eq!((s.rows[1].at, s.rows[1].until), (NOW - 4 * 3600 - 40 * 60, Some(NOW + 20 * 60 + 15)));
+        assert_eq!(
+            s.rows
+                .iter()
+                .map(|r| (r.agent.as_str(), r.stage))
+                .collect::<Vec<_>>(),
+            [
+                ("boom", Stage::Failed),
+                ("wait", Stage::Limited),
+                ("done", Stage::Done)
+            ]
+        );
+        assert_eq!(
+            (s.rows[1].at, s.rows[1].until),
+            (NOW - 4 * 3600 - 40 * 60, Some(NOW + 20 * 60 + 15))
+        );
         assert_eq!(s.rows[0].until, None);
         // Alone, it gives no reason to start or keep a Live Activity.
         assert!(!s.active());
@@ -934,22 +1277,42 @@ mod tests {
         p.reported("pair", None, "ab12".into());
         assert!(p.end_lives());
         let end = rx.try_recv().unwrap();
-        assert_eq!((end["token"].as_str(), end["activity"]["event"].as_str()), (Some("ab12"), Some("end")));
+        assert_eq!(
+            (end["token"].as_str(), end["activity"]["event"].as_str()),
+            (Some("ab12"), Some("end"))
+        );
         assert!(end["activity"]["dismissal"].as_i64().unwrap() <= chrono::Utc::now().timestamp());
         // Ended once; and forgotten for the next start, which starts anew.
         assert!(!p.end_lives());
-        assert!(!std::fs::read_to_string(home.join(LIVES)).unwrap_or_default().contains("ab12"));
+        assert!(
+            !std::fs::read_to_string(home.join(LIVES))
+                .unwrap_or_default()
+                .contains("ab12")
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
     fn live_pusher() -> (Pusher, mpsc::UnboundedReceiver<Value>, PathBuf) {
-        let home = std::env::temp_dir().join(format!("aries-live-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let home = std::env::temp_dir().join(format!(
+            "aries-live-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let mut p = Pusher::new(home.clone());
-        let mut w = aries_push::Wants { token: "t".into(), pairing: "pair".into(), lang: "zh".into(), ..Default::default() };
+        let mut w = aries_push::Wants {
+            token: "t".into(),
+            pairing: "pair".into(),
+            lang: "zh".into(),
+            ..Default::default()
+        };
         w.activity.start = "5a".into();
-        p.file = ServiceFile { id: "mac1".into(), devices: vec![w], ..Default::default() };
+        p.file = ServiceFile {
+            id: "mac1".into(),
+            devices: vec![w],
+            ..Default::default()
+        };
         let (tx, rx) = mpsc::unbounded_channel();
         p.tx = Some(tx);
         (p, rx, home)
@@ -966,17 +1329,30 @@ mod tests {
         state.agents.insert("a".into(), agent("running", json!({})));
         p.live(&state);
         let start = rx.try_recv().unwrap();
-        assert_eq!((start["token"].as_str(), start["activity"]["event"].as_str()), (Some("5a"), Some("start")));
+        assert_eq!(
+            (start["token"].as_str(), start["activity"]["event"].as_str()),
+            (Some("5a"), Some("start"))
+        );
         // Not started twice while its token is not heard of.
         p.live(&state);
         assert!(rx.try_recv().is_err());
 
         // The phone says which it is (woken by the start).
         p.reported("pair", None, "ab12".into());
-        assert!(std::fs::read_to_string(home.join(LIVES)).unwrap().contains("ab12"));
+        assert!(
+            std::fs::read_to_string(home.join(LIVES))
+                .unwrap()
+                .contains("ab12")
+        );
         p.live(&state);
         let update = rx.try_recv().unwrap();
-        assert_eq!((update["token"].as_str(), update["activity"]["event"].as_str()), (Some("ab12"), Some("update")));
+        assert_eq!(
+            (
+                update["token"].as_str(),
+                update["activity"]["event"].as_str()
+            ),
+            (Some("ab12"), Some("update"))
+        );
         // Nothing new: nothing sent.
         p.live(&state);
         assert!(rx.try_recv().is_err());
@@ -985,7 +1361,10 @@ mod tests {
         state.agents.insert("b".into(), agent("running", json!({ "title": "写周报", "pendingPermissions": [{ "id": "p9", "kind": "tool", "title": "rm -rf build" }] })));
         p.live(&state);
         let asked = rx.try_recv().unwrap();
-        assert_eq!(asked["activity"]["alert"], json!({ "title": "写周报", "body": "需要授权：rm -rf build" }));
+        assert_eq!(
+            asked["activity"]["alert"],
+            json!({ "title": "写周报", "body": "需要授权：rm -rf build" })
+        );
         assert_eq!(asked["activity"]["state"]["waiting"], 1);
 
         // All done: it ends, and is not started again.
@@ -993,11 +1372,18 @@ mod tests {
         state.agents.remove("b");
         p.live(&state);
         let end = rx.try_recv().unwrap();
-        assert_eq!((end["token"].as_str(), end["activity"]["event"].as_str()), (Some("ab12"), Some("end")));
+        assert_eq!(
+            (end["token"].as_str(), end["activity"]["event"].as_str()),
+            (Some("ab12"), Some("end"))
+        );
         assert_eq!(end["activity"]["state"]["done"], 1);
         p.live(&state);
         assert!(rx.try_recv().is_err());
-        assert!(!std::fs::read_to_string(home.join(LIVES)).unwrap_or_default().contains("ab12"));
+        assert!(
+            !std::fs::read_to_string(home.join(LIVES))
+                .unwrap_or_default()
+                .contains("ab12")
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -1023,11 +1409,26 @@ mod tests {
     #[test]
     fn a_question_says_what_it_asks() {
         let q = json!({ "kind": "question", "title": "Question", "input": { "questions": [{ "question": "Which branch?" }] } });
-        assert_eq!(asked_words(&q), (Kind::Question, "Which branch?".to_owned()));
-        assert_eq!(asked_words(&json!({ "kind": "tool", "title": "npm test" })), (Kind::Permission, "npm test".to_owned()));
+        assert_eq!(
+            asked_words(&q),
+            (Kind::Question, "Which branch?".to_owned())
+        );
+        assert_eq!(
+            asked_words(&json!({ "kind": "tool", "title": "npm test" })),
+            (Kind::Permission, "npm test".to_owned())
+        );
         // A tool's asking says what it runs, from its detail.
         let bash = json!({ "kind": "tool", "title": null, "name": "Bash", "detail": { "type": "shell", "command": "npm test" } });
-        assert_eq!(asked_words(&bash), (Kind::Permission, "npm test".to_owned()));
-        assert_eq!(asked_words(&json!({ "kind": "tool", "name": "Edit", "detail": { "filePath": "/a/b.rs" } })).1, "/a/b.rs");
+        assert_eq!(
+            asked_words(&bash),
+            (Kind::Permission, "npm test".to_owned())
+        );
+        assert_eq!(
+            asked_words(
+                &json!({ "kind": "tool", "name": "Edit", "detail": { "filePath": "/a/b.rs" } })
+            )
+            .1,
+            "/a/b.rs"
+        );
     }
 }

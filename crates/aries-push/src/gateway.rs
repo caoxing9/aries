@@ -67,10 +67,26 @@ pub async fn computer_loop_persisted(
             tokio::time::sleep(Duration::from_secs(15)).await;
             continue;
         };
-        match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(&url)).await {
+        match tokio::time::timeout(
+            Duration::from_secs(15),
+            tokio_tungstenite::connect_async(&url),
+        )
+        .await
+        {
             Ok(Ok((ws, _))) => {
                 wait = Duration::from_secs(5);
-                let ended = serve(ws, &t, &mut rx, &trust, &secret, &tokens, &on_act, &target, &mut deduper).await;
+                let ended = serve(
+                    ws,
+                    &t,
+                    &mut rx,
+                    &trust,
+                    &secret,
+                    &tokens,
+                    &on_act,
+                    &target,
+                    &mut deduper,
+                )
+                .await;
                 log::info!("push gateway {}: {ended}", t.endpoint);
             }
             Ok(Err(e)) => log::info!("push gateway {}: {e}", t.endpoint),
@@ -100,14 +116,28 @@ where
     let (mut sink, mut stream) = ws.split();
     // The gateway says its key first.
     let hello = match tokio::time::timeout(Duration::from_secs(15), stream.next()).await {
-        Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str::<Value>(t.as_str()).unwrap_or(Value::Null),
+        Ok(Some(Ok(Message::Text(t)))) => {
+            serde_json::from_str::<Value>(t.as_str()).unwrap_or(Value::Null)
+        }
         _ => return "no hello".into(),
     };
-    let said: Option<[u8; 32]> = hello.get("key").and_then(Value::as_str).and_then(|k| B64.decode(k).ok()).and_then(|k| k.try_into().ok());
-    let Some(said) = said.filter(|_| hello.get("type").and_then(Value::as_str) == Some("hello")) else { return "no key in its hello".into() };
-    let Some(key) = trust(&t.endpoint, said) else { return "its key changed: not trusted".into() };
+    let said: Option<[u8; 32]> = hello
+        .get("key")
+        .and_then(Value::as_str)
+        .and_then(|k| B64.decode(k).ok())
+        .and_then(|k| k.try_into().ok());
+    let Some(said) = said.filter(|_| hello.get("type").and_then(Value::as_str) == Some("hello"))
+    else {
+        return "no key in its hello".into();
+    };
+    let Some(key) = trust(&t.endpoint, said) else {
+        return "its key changed: not trusted".into();
+    };
     if hello.get("apns").and_then(Value::as_bool) == Some(false) {
-        log::warn!("push gateway {} has no APNs key: notifications will not arrive", t.endpoint);
+        log::warn!(
+            "push gateway {} has no APNs key: notifications will not arrive",
+            t.endpoint
+        );
     }
     let mut next_ref: u64 = 0;
     let mut ping = tokio::time::interval(Duration::from_secs(25));
@@ -166,20 +196,44 @@ where
 /// A device delivers `act` to the computer `id` through `gateway`
 /// (`host:port`): sealed to the bridge's `key`, signed with the device's
 /// pairing `token`. `Ok` once the computer took it.
-pub async fn deliver(gateway: &str, tls: bool, id: &str, key: &[u8; 32], token: &str, act: &Act) -> Result<(), String> {
+pub async fn deliver(
+    gateway: &str,
+    tls: bool,
+    id: &str,
+    key: &[u8; 32],
+    token: &str,
+    act: &Act,
+) -> Result<(), String> {
     let url = gateway_url(gateway, tls, &format!("to={id}")).ok_or("no gateway")?;
-    let (ws, _) = tokio_tungstenite::connect_async(&url).await.map_err(|e| e.to_string())?;
+    let (ws, _) = tokio_tungstenite::connect_async(&url)
+        .await
+        .map_err(|e| e.to_string())?;
     let (mut sink, mut stream) = ws.split();
-    let sealed = seal(key, super::act_json(token, now(), act).to_string().as_bytes());
-    sink.send(Message::Text(json!({ "type": "act", "ref": 1, "sealed": sealed }).to_string().into())).await.map_err(|e| e.to_string())?;
+    let sealed = seal(
+        key,
+        super::act_json(token, now(), act).to_string().as_bytes(),
+    );
+    sink.send(Message::Text(
+        json!({ "type": "act", "ref": 1, "sealed": sealed })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .map_err(|e| e.to_string())?;
     while let Some(Ok(msg)) = stream.next().await {
         let Message::Text(t) = msg else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else {
+            continue;
+        };
         if v.get("type").and_then(Value::as_str) == Some("acted") {
             let _ = sink.close().await;
             return match v.get("ok").and_then(Value::as_bool) {
                 Some(true) => Ok(()),
-                _ => Err(v.get("reason").and_then(Value::as_str).unwrap_or("refused").to_owned()),
+                _ => Err(v
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("refused")
+                    .to_owned()),
             };
         }
     }
@@ -194,7 +248,13 @@ mod tests {
 
     /// The least of a gateway: says hello with `key`, and hands the test
     /// each frame the computer sends and a way to send it frames.
-    async fn gateway(key: [u8; 32]) -> (String, mpsc::UnboundedReceiver<Value>, mpsc::UnboundedSender<Value>) {
+    async fn gateway(
+        key: [u8; 32],
+    ) -> (
+        String,
+        mpsc::UnboundedReceiver<Value>,
+        mpsc::UnboundedSender<Value>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let (seen_tx, seen_rx) = mpsc::unbounded_channel();
@@ -202,7 +262,13 @@ mod tests {
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-            ws.send(Message::Text(json!({ "type": "hello", "key": B64.encode(key), "apns": true }).to_string().into())).await.unwrap();
+            ws.send(Message::Text(
+                json!({ "type": "hello", "key": B64.encode(key), "apns": true })
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
             loop {
                 tokio::select! {
                     said = say_rx.recv() => {
@@ -227,7 +293,11 @@ mod tests {
         let (gw_secret, gw_public) = keypair();
         let (bridge_secret, bridge_public) = keypair();
         let (addr, mut seen, say) = gateway(gw_public).await;
-        let target = Target { endpoint: addr.clone(), tls: false, id: "mac1".into() };
+        let target = Target {
+            endpoint: addr.clone(),
+            tls: false,
+            id: "mac1".into(),
+        };
         let (tx, rx) = mpsc::unbounded_channel::<Value>();
         let (acts_tx, mut acts) = mpsc::unbounded_channel::<Act>();
         let trusted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -251,27 +321,65 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
 
         // A push goes out sealed: only the gateway reads it.
-        tx.send(json!({ "token": "ab12", "title": "t", "body": "npm test" })).unwrap();
-        let frame = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap().unwrap();
-        assert_eq!((frame["type"].as_str(), frame["ref"].as_u64()), (Some("push"), Some(1)));
+        tx.send(json!({ "token": "ab12", "title": "t", "body": "npm test" }))
+            .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (frame["type"].as_str(), frame["ref"].as_u64()),
+            (Some("push"), Some(1))
+        );
         assert!(!frame.to_string().contains("npm test"));
-        let plain: Value = serde_json::from_slice(&open(&gw_secret, frame["sealed"].as_str().unwrap()).unwrap()).unwrap();
+        let plain: Value =
+            serde_json::from_slice(&open(&gw_secret, frame["sealed"].as_str().unwrap()).unwrap())
+                .unwrap();
         assert_eq!(plain["body"], "npm test");
         assert_eq!(*trusted.lock().unwrap(), vec![(addr.clone(), gw_public)]);
 
         // An action from a paired device is heard and acknowledged.
-        let act = Act::Permission { agent: "a1".into(), permission: "p1".into(), allow: true };
-        let sealed = seal(&bridge_public, act_json("tok", now(), &act).to_string().as_bytes());
-        say.send(json!({ "type": "act", "from": 9, "ref": 1, "sealed": sealed })).unwrap();
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), acts.recv()).await.unwrap(), Some(act.clone()));
-        let acted = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap().unwrap();
-        assert_eq!(acted, json!({ "type": "acted", "from": 9, "ref": 1, "ok": true }));
+        let act = Act::Permission {
+            agent: "a1".into(),
+            permission: "p1".into(),
+            allow: true,
+        };
+        let sealed = seal(
+            &bridge_public,
+            act_json("tok", now(), &act).to_string().as_bytes(),
+        );
+        say.send(json!({ "type": "act", "from": 9, "ref": 1, "sealed": sealed }))
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), acts.recv())
+                .await
+                .unwrap(),
+            Some(act.clone())
+        );
+        let acted = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            acted,
+            json!({ "type": "acted", "from": 9, "ref": 1, "ok": true })
+        );
 
         // One from a stranger is refused, and not heard.
-        let forged = seal(&bridge_public, act_json("other", now(), &act).to_string().as_bytes());
-        say.send(json!({ "type": "act", "from": 9, "ref": 2, "sealed": forged })).unwrap();
-        let refused = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap().unwrap();
-        assert_eq!((refused["ok"].as_bool(), refused["reason"].as_str()), (Some(false), Some("not a paired device")));
+        let forged = seal(
+            &bridge_public,
+            act_json("other", now(), &act).to_string().as_bytes(),
+        );
+        say.send(json!({ "type": "act", "from": 9, "ref": 2, "sealed": forged }))
+            .unwrap();
+        let refused = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (refused["ok"].as_bool(), refused["reason"].as_str()),
+            (Some(false), Some("not a paired device"))
+        );
         assert!(acts.try_recv().is_err());
         serving.abort();
     }
@@ -285,21 +393,56 @@ mod tests {
         let gateway = std::env::var("PUSH_GATEWAY").expect("PUSH_GATEWAY: a relay to test against");
         let (bridge_secret, bridge_public) = keypair();
         let id = uuid::Uuid::new_v4().simple().to_string();
-        let target = Target { endpoint: gateway.clone(), tls: false, id: id.clone() };
+        let target = Target {
+            endpoint: gateway.clone(),
+            tls: false,
+            id: id.clone(),
+        };
         let (_tx, rx) = mpsc::unbounded_channel::<Value>();
         let (acts_tx, mut acts) = mpsc::unbounded_channel::<Act>();
         let serving = tokio::spawn(async move {
-            computer_loop(move || Some(target.clone()), |_, k| Some(k), move || Some(bridge_secret), || vec!["tok".to_owned()], rx, move |_, act| {
-                let _ = acts_tx.send(act);
-            })
+            computer_loop(
+                move || Some(target.clone()),
+                |_, k| Some(k),
+                move || Some(bridge_secret),
+                || vec!["tok".to_owned()],
+                rx,
+                move |_, act| {
+                    let _ = acts_tx.send(act);
+                },
+            )
             .await
         });
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let act = Act::Reply { agent: "a1".into(), text: "run the tests".into() };
-        deliver(&gateway, false, &id, &bridge_public, "tok", &act).await.expect("the computer took the action");
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), acts.recv()).await.unwrap(), Some(act.clone()));
-        assert_eq!(deliver(&gateway, false, &id, &bridge_public, "other", &act).await, Err("not a paired device".to_owned()));
-        assert_eq!(deliver(&gateway, false, &uuid::Uuid::new_v4().simple().to_string(), &bridge_public, "tok", &act).await, Err("Offline".to_owned()));
+        let act = Act::Reply {
+            agent: "a1".into(),
+            text: "run the tests".into(),
+        };
+        deliver(&gateway, false, &id, &bridge_public, "tok", &act)
+            .await
+            .expect("the computer took the action");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), acts.recv())
+                .await
+                .unwrap(),
+            Some(act.clone())
+        );
+        assert_eq!(
+            deliver(&gateway, false, &id, &bridge_public, "other", &act).await,
+            Err("not a paired device".to_owned())
+        );
+        assert_eq!(
+            deliver(
+                &gateway,
+                false,
+                &uuid::Uuid::new_v4().simple().to_string(),
+                &bridge_public,
+                "tok",
+                &act
+            )
+            .await,
+            Err("Offline".to_owned())
+        );
         serving.abort();
     }
 }

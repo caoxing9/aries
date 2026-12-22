@@ -521,7 +521,9 @@ pub(crate) fn set(home: &Path, request: &Value) -> Result<(), String> {
     // Confidentiality invariant: flipping an existing non-reference secret to plain
     // without supplying a new value would expose the stored secret in the next `env/list`.
     if request["value"].as_str().is_none()
-        && before.as_ref().is_some_and(|(_, _, _, was_secret)| *was_secret)
+        && before
+            .as_ref()
+            .is_some_and(|(_, _, _, was_secret)| *was_secret)
         && !next_secret
         && !is_reference(&value)
     {

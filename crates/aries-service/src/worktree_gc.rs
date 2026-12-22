@@ -10,11 +10,7 @@
 //! - Storage inspection (`worktrees.storage.request`) and one-click safe
 //!   cleanup (`worktrees.cleanup.request`) for Settings › Maintenance.
 
-use crate::{
-    git,
-    host::Shared,
-    orchestration,
-};
+use crate::{git, host::Shared, orchestration};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -111,9 +107,9 @@ pub(crate) fn is_dir_referenced_active(
     let active_ws = host.state.workspaces.iter().any(|(id, w)| {
         skip_workspace_id != Some(id.as_str())
             && (w["archivedAt"].is_null() || workspace_has_active_agent(host, id))
-            && w["workspaceDirectory"]
-                .as_str()
-                .is_some_and(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
+            && w["workspaceDirectory"].as_str().is_some_and(|d| {
+                !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key)
+            })
     });
     if active_ws {
         return true;
@@ -196,7 +192,10 @@ pub async fn after_workspace_merge(
                 obj.remove("mergedHeadSha");
             }
             (
-                ws["projectRootPath"].as_str().unwrap_or_default().to_owned(),
+                ws["projectRootPath"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
                 ws.pointer("/gitRuntime/baseBranch")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
@@ -235,7 +234,8 @@ pub async fn after_workspace_merge(
                 && w["workspaceDirectory"].as_str() == Some(cwd)
         }) && !workspace_has_active_agent(&host, &ws_id);
         if still_ok {
-            host.archive_workspace_now(&ws_id).map(|(_, children)| children)
+            host.archive_workspace_now(&ws_id)
+                .map(|(_, children)| children)
         } else {
             None
         }
@@ -264,9 +264,11 @@ pub fn maybe_cleanup_archived_workspace(shared: &Shared, workspace_id: String) {
         let host = shared.borrow();
         let config = crate::config::read(&host.home).unwrap_or(Value::Null);
         archived_cleanup_min_age_secs(&config) == Some(0)
-            && host.state.workspaces.get(&workspace_id).is_some_and(|w| {
-                w["workspaceKind"] == "worktree" && !w["archivedAt"].is_null()
-            })
+            && host
+                .state
+                .workspaces
+                .get(&workspace_id)
+                .is_some_and(|w| w["workspaceKind"] == "worktree" && !w["archivedAt"].is_null())
     };
     if should {
         let shared = shared.clone();
@@ -297,8 +299,14 @@ pub async fn cleanup_archived_workspace(
         if workspace_has_active_agent(&host, &workspace_id) {
             return Ok(false);
         }
-        let dir = ws["workspaceDirectory"].as_str().unwrap_or_default().to_owned();
-        let root = ws["projectRootPath"].as_str().unwrap_or_default().to_owned();
+        let dir = ws["workspaceDirectory"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let root = ws["projectRootPath"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         if !git::is_managed_worktree_path(&host.home, &dir) {
             return Ok(false);
         }
@@ -392,7 +400,9 @@ pub async fn cleanup_worker_if_safe(
         if matches!(w["status"].as_str(), Some("running" | "initializing"))
             || w.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
             || w.pointer("/lineage/cleaning").and_then(Value::as_bool) == Some(true)
-            || w.pointer("/lineage/worktreeRemoved").and_then(Value::as_bool) == Some(true)
+            || w.pointer("/lineage/worktreeRemoved")
+                .and_then(Value::as_bool)
+                == Some(true)
         {
             return Ok(false);
         }
@@ -422,14 +432,15 @@ pub async fn cleanup_worker_if_safe(
                         .map(str::to_owned),
                 )
             });
-        let rdir = (w.pointer("/lineage/isolation").and_then(Value::as_str) == Some("isolated-dir"))
-            .then(|| {
-                w.pointer("/lineage/runDir")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
-            .flatten();
+        let rdir = (w.pointer("/lineage/isolation").and_then(Value::as_str)
+            == Some("isolated-dir"))
+        .then(|| {
+            w.pointer("/lineage/runDir")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
         if wt.is_none() && rdir.is_none() {
             return Ok(false);
         }
@@ -461,15 +472,16 @@ pub async fn cleanup_worker_if_safe(
             {
                 let host = shared.borrow();
                 let target_key = canon_key(Path::new(&dir));
-                let still_eligible = host.state.agents.get(worker_id).is_some_and(|w| {
-                    let s = !w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
-                        || !w.pointer("/lineage/settledAt").is_none_or(Value::is_null);
-                    let a = !w["archivedAt"].is_null();
-                    let pa = is_supervised_parent_archived(&host.state, w);
-                    !matches!(w["status"].as_str(), Some("running" | "initializing"))
-                        && w.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
-                        && (s || (allow_archived_clean && (a || pa)))
-                }) && !is_dir_referenced_active(&host, &target_key, None, Some(worker_id));
+                let still_eligible =
+                    host.state.agents.get(worker_id).is_some_and(|w| {
+                        let s = !w.pointer("/lineage/appliedAt").is_none_or(Value::is_null)
+                            || !w.pointer("/lineage/settledAt").is_none_or(Value::is_null);
+                        let a = !w["archivedAt"].is_null();
+                        let pa = is_supervised_parent_archived(&host.state, w);
+                        !matches!(w["status"].as_str(), Some("running" | "initializing"))
+                            && w.pointer("/lineage/settling").and_then(Value::as_bool) != Some(true)
+                            && (s || (allow_archived_clean && (a || pa)))
+                    }) && !is_dir_referenced_active(&host, &target_key, None, Some(worker_id));
                 if !still_eligible {
                     return Ok(false);
                 }
@@ -607,7 +619,8 @@ pub fn spawn_periodic_sweep(shared: &Shared) {
                     if matches!(w["status"].as_str(), Some("running" | "initializing"))
                         || w.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
                         || w.pointer("/lineage/cleaning").and_then(Value::as_bool) == Some(true)
-                        || w.pointer("/lineage/worktreeRemoved").and_then(Value::as_bool)
+                        || w.pointer("/lineage/worktreeRemoved")
+                            .and_then(Value::as_bool)
                             == Some(true)
                     {
                         continue;
@@ -667,7 +680,10 @@ enum Bucket {
 
 enum CleanTarget {
     Workspace(String),
-    Worker { id: String, allow_archived_clean: bool },
+    Worker {
+        id: String,
+        allow_archived_clean: bool,
+    },
     OrphanWorktree(PathBuf),
 }
 
@@ -718,7 +734,10 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                 Some(WsSnap {
                     id: id.clone(),
                     dir: PathBuf::from(dir),
-                    root: ws["projectRootPath"].as_str().unwrap_or_default().to_owned(),
+                    root: ws["projectRootPath"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
                     base: ws
                         .pointer("/gitRuntime/baseBranch")
                         .and_then(Value::as_str)
@@ -830,8 +849,9 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                 Some(sha) => clean && git::head_sha(&dir_str).await.is_some_and(|h| h == sha),
                 None => false,
             };
-            let merged =
-                clean && (merged_at_ok || git::is_branch_merged(&ws.root, &dir_str, ws.base.as_deref()).await);
+            let merged = clean
+                && (merged_at_ok
+                    || git::is_branch_merged(&ws.root, &dir_str, ws.base.as_deref()).await);
             if clean && merged {
                 (Bucket::Cleanable, Some(CleanTarget::Workspace(ws.id)))
             } else {
@@ -872,7 +892,9 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                 let dir_str = w.dir.to_string_lossy();
                 let clean = git::is_worktree_clean(&dir_str).await == Ok(true);
                 let unchanged = match w.branch.as_deref() {
-                    Some(br) => !git::branch_has_changes_since(&w.root, br, w.base_sha.as_deref()).await,
+                    Some(br) => {
+                        !git::branch_has_changes_since(&w.root, br, w.base_sha.as_deref()).await
+                    }
                     None => true,
                 };
                 clean && unchanged
@@ -931,7 +953,10 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
                 Err(_) => !p.join(".git").exists(),
             };
             let (bucket, target) = if clean {
-                (Bucket::Cleanable, Some(CleanTarget::OrphanWorktree(p.clone())))
+                (
+                    Bucket::Cleanable,
+                    Some(CleanTarget::OrphanWorktree(p.clone())),
+                )
             } else {
                 (Bucket::Skipped, None)
             };
@@ -1034,11 +1059,9 @@ pub async fn cleanup_all_eligible(shared: &Shared) -> Result<Value, String> {
         };
         let bytes = size_map.get(&entry.path).copied().unwrap_or(0);
         let removed = match target {
-            CleanTarget::Workspace(id) => {
-                cleanup_archived_workspace(shared.clone(), id)
-                    .await
-                    .unwrap_or(false)
-            }
+            CleanTarget::Workspace(id) => cleanup_archived_workspace(shared.clone(), id)
+                .await
+                .unwrap_or(false),
             CleanTarget::Worker {
                 id,
                 allow_archived_clean,

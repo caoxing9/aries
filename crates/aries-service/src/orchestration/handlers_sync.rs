@@ -92,14 +92,15 @@ pub(crate) fn shared_entry_name(rel: &str) -> Result<String, String> {
     let second = comps.next();
     let third = comps.next();
     match (first, second, third) {
-        (Some(std::path::Component::Normal(dir)), Some(std::path::Component::Normal(name)), None)
-            if dir == "shared" =>
-        {
-            name.to_str()
-                .filter(|s| !s.is_empty() && *s != "." && *s != "..")
-                .map(str::to_owned)
-                .ok_or_else(|| "Invalid board item filename".to_owned())
-        }
+        (
+            Some(std::path::Component::Normal(dir)),
+            Some(std::path::Component::Normal(name)),
+            None,
+        ) if dir == "shared" => name
+            .to_str()
+            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+            .map(str::to_owned)
+            .ok_or_else(|| "Invalid board item filename".to_owned()),
         _ => Err("Board item path escapes shared directory".into()),
     }
 }
@@ -1050,7 +1051,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             let filename = shared_entry_name(&rel)?;
             let shared_dir = open_board_shared_dir(&host.home, &board_id)?;
             // Refuse inline text overwrite on symlinks, non-regular files, or binary attachments.
-            let (_, _, is_binary, _) = read_bounded_preview_from_shared(&shared_dir, &filename, 8192)?;
+            let (_, _, is_binary, _) =
+                read_bounded_preview_from_shared(&shared_dir, &filename, 8192)?;
             if is_binary {
                 return Err("Binary board items cannot be edited inline".into());
             }

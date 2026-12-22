@@ -156,7 +156,9 @@ impl Memory {
                             memory.status = value.into()
                         }
                         "pinned" => memory.pinned = value == "true",
-                        "origin" if matches!(value, "user" | "agent") => memory.origin = value.into(),
+                        "origin" if matches!(value, "user" | "agent") => {
+                            memory.origin = value.into()
+                        }
                         "provider" => memory.provider = value.into(),
                         "model" => memory.model = value.into(),
                         "agent" => memory.agent = value.into(),
@@ -262,7 +264,9 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = file.as_file().set_permissions(fs::Permissions::from_mode(0o600));
+        let _ = file
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600));
     }
     file.persist(dir.join(name)).map_err(|e| e.error)?;
     Ok(())
@@ -272,7 +276,8 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 fn save(home: &Path, memory: &Memory) -> Result<(), String> {
     let dir = dir(home);
     let contents = memory.file();
-    write_file(&dir, &format!("{}.md", memory.id), contents.as_bytes()).map_err(|e| e.to_string())?;
+    write_file(&dir, &format!("{}.md", memory.id), contents.as_bytes())
+        .map_err(|e| e.to_string())?;
     let mut seen = written(home);
     if memory.origin == "agent" && !memory.edited {
         seen.insert(memory.id.clone(), hash(contents.as_bytes()));
@@ -380,7 +385,10 @@ pub fn remote_key(url: &str) -> Option<String> {
         rest = after;
     }
     let rest = rest.replacen(':', "/", 1);
-    let rest = rest.trim_end_matches('/').trim_end_matches(".git").trim_end_matches('/');
+    let rest = rest
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .trim_end_matches('/');
     let mut parts = rest.splitn(2, '/');
     let host = parts.next()?.split(':').next()?.to_ascii_lowercase();
     let path = parts.next()?.to_ascii_lowercase();
@@ -405,12 +413,7 @@ pub fn project_of(cwd: &Path) -> Project {
         .ok()
         .and_then(|config| remote_url(&config))
         .and_then(|url| remote_key(&url));
-    let key = remote.unwrap_or_else(|| {
-        format!(
-            "dir:{}",
-            root.as_deref().unwrap_or(cwd).display()
-        )
-    });
+    let key = remote.unwrap_or_else(|| format!("dir:{}", root.as_deref().unwrap_or(cwd).display()));
     Project { key, root }
 }
 
@@ -477,10 +480,17 @@ fn claude_notes_in(claude: &Path, root: &Path) -> Vec<ClaudeNote> {
         else {
             continue;
         };
-        if stem == "MEMORY" || entry.metadata().map(|m| m.len() > 32 * 1024).unwrap_or(true) {
+        if stem == "MEMORY"
+            || entry
+                .metadata()
+                .map(|m| m.len() > 32 * 1024)
+                .unwrap_or(true)
+        {
             continue;
         }
-        let Ok(contents) = fs::read_to_string(&path) else { continue };
+        let Ok(contents) = fs::read_to_string(&path) else {
+            continue;
+        };
         let (mut name, mut description) = (stem.to_owned(), String::new());
         let body = match contents.strip_prefix("---\n").and_then(|rest| {
             let end = rest.find("\n---")?;
@@ -614,7 +624,11 @@ fn digest(memories: &[Memory], project: &Project, claude: &[ClaudeNote]) -> Opti
     let claude_lines: Vec<String> = claude
         .iter()
         .map(|n| {
-            let about = if n.description.is_empty() { n.name.clone() } else { n.description.clone() };
+            let about = if n.description.is_empty() {
+                n.name.clone()
+            } else {
+                n.description.clone()
+            };
             let text: String = one_line(&n.text).chars().take(400).collect();
             format!("- {about}: {text}")
         })
@@ -640,7 +654,10 @@ fn terms(query: &str) -> Vec<String> {
             let chars: Vec<char> = w.chars().collect();
             // A run of CJK has no spaces: its pairs of characters.
             if chars.iter().any(|c| (*c as u32) >= 0x2E80) && chars.len() > 2 {
-                chars.windows(2).map(|p| p.iter().collect()).collect::<Vec<String>>()
+                chars
+                    .windows(2)
+                    .map(|p| p.iter().collect())
+                    .collect::<Vec<String>>()
             } else {
                 vec![w.to_owned()]
             }
@@ -677,20 +694,42 @@ pub fn looks_secret(text: &str, values: &[String]) -> bool {
         return true;
     }
     const PREFIXES: [&str; 14] = [
-        "sk-", "sk_live_", "sk_test_", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "AKIA",
-        "AIza", "glpat-", "-----BEGIN", "eyJhbGciOi",
+        "sk-",
+        "sk_live_",
+        "sk_test_",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "AKIA",
+        "AIza",
+        "glpat-",
+        "-----BEGIN",
+        "eyJhbGciOi",
     ];
-    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')')) {
+    for word in
+        text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')'))
+    {
         let word = word.trim_matches(|c: char| !c.is_ascii_graphic());
-        if PREFIXES.iter().any(|p| word.starts_with(p) && word.len() >= p.len() + 12) {
+        if PREFIXES
+            .iter()
+            .any(|p| word.starts_with(p) && word.len() >= p.len() + 12)
+        {
             return true;
         }
         // A commit's full hash is not a secret.
-        let commit = word.len() == 40 && word.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+        let commit = word.len() == 40
+            && word
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
         // A long run of letters and digits mixed: a key, not a word.
         let long = !commit
             && word.len() >= 32
-            && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '='))
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '='))
             && word.chars().any(|c| c.is_ascii_digit())
             && word.chars().any(|c| c.is_ascii_alphabetic())
             && !word.contains('/');
@@ -699,9 +738,17 @@ pub fn looks_secret(text: &str, values: &[String]) -> bool {
         }
     }
     let lower = text.to_lowercase();
-    ["password:", "password=", "passwd:", "api_key=", "apikey=", "secret=", "token="]
-        .iter()
-        .any(|k| lower.contains(k))
+    [
+        "password:",
+        "password=",
+        "passwd:",
+        "api_key=",
+        "apikey=",
+        "secret=",
+        "token=",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
 }
 
 fn secret_values(home: &Path) -> Vec<String> {
@@ -732,7 +779,9 @@ pub fn role_of(agent: &Value) -> Role {
         .as_str()
         .or_else(|| lineage["parentAgentId"].as_str())
         .is_some_and(|p| !p.is_empty());
-    if !parent || lineage["visibility"].as_str() == Some("promoted") || !agent["promotedAt"].is_null()
+    if !parent
+        || lineage["visibility"].as_str() == Some("promoted")
+        || !agent["promotedAt"].is_null()
     {
         return Role::Full;
     }
@@ -792,7 +841,9 @@ pub fn ensure_token(agent: &mut Value) -> String {
 }
 
 fn user_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -813,7 +864,9 @@ fn projects(shared: &Shared) -> Vec<(Project, String)> {
         if !record["archivedAt"].is_null() {
             continue;
         }
-        let Some(path) = record["projectRootPath"].as_str() else { continue };
+        let Some(path) = record["projectRootPath"].as_str() else {
+            continue;
+        };
         let project = project_of(Path::new(path));
         if seen.iter().any(|(p, _)| p.key == project.key) {
             continue;
@@ -831,7 +884,10 @@ fn listed(shared: &Shared) -> Value {
     let home = shared.borrow().home.clone();
     let config = crate::config::read(&home).unwrap_or_default();
     let projects = projects(shared);
-    let labels: HashMap<String, String> = projects.iter().map(|(p, l)| (p.key.clone(), l.clone())).collect();
+    let labels: HashMap<String, String> = projects
+        .iter()
+        .map(|(p, l)| (p.key.clone(), l.clone()))
+        .collect();
     let memories: Vec<Value> = load(&home).iter().map(|m| m.to_json(&labels)).collect();
     let user = user_home();
     let claude: Vec<Value> = projects
@@ -865,12 +921,25 @@ fn listed(shared: &Shared) -> Value {
 fn ids_of(request: &Value) -> Vec<String> {
     request["ids"]
         .as_array()
-        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_else(|| request["id"].as_str().map(|id| vec![id.to_owned()]).unwrap_or_default())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            request["id"]
+                .as_str()
+                .map(|id| vec![id.to_owned()])
+                .unwrap_or_default()
+        })
 }
 
 fn kind_of(value: &Value) -> Option<String> {
-    value.as_str().filter(|k| KINDS.contains(k)).map(str::to_owned)
+    value
+        .as_str()
+        .filter(|k| KINDS.contains(k))
+        .map(str::to_owned)
 }
 
 fn checked_text(value: &Value) -> Result<String, String> {
@@ -879,7 +948,9 @@ fn checked_text(value: &Value) -> Result<String, String> {
         return Err("A memory needs its text".into());
     }
     if text.chars().count() > MAX_TEXT {
-        return Err(format!("A memory is at most {MAX_TEXT} characters: one thing to remember"));
+        return Err(format!(
+            "A memory is at most {MAX_TEXT} characters: one thing to remember"
+        ));
     }
     Ok(text.to_owned())
 }
@@ -896,10 +967,17 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             let text = checked_text(&request["text"])?;
             let memories = load(&home);
             let at = now_ms();
-            let project = request["project"].as_str().filter(|p| !p.is_empty()).map(str::to_owned);
+            let project = request["project"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned);
             let memory = match request["id"].as_str().filter(|id| !id.is_empty()) {
                 Some(id) => {
-                    let mut memory = memories.iter().find(|m| m.id == id).cloned().ok_or("No such memory")?;
+                    let mut memory = memories
+                        .iter()
+                        .find(|m| m.id == id)
+                        .cloned()
+                        .ok_or("No such memory")?;
                     memory.text = text;
                     memory.project = project;
                     if let Some(kind) = kind_of(&request["kind"]) {
@@ -994,10 +1072,23 @@ fn search_text(home: &Path, config: &Value, who: &Caller, query: &str, limit: us
         .iter()
         .filter(|m| m.status == "active")
         .filter(|m| m.project.is_none() || m.project.as_deref() == Some(who.project.key.as_str()))
-        .map(|m| (if terms.is_empty() { 1 } else { score(&m.text, &terms) }, m))
+        .map(|m| {
+            (
+                if terms.is_empty() {
+                    1
+                } else {
+                    score(&m.text, &terms)
+                },
+                m,
+            )
+        })
         .filter(|(s, _)| *s > 0)
         .collect();
-    hits.sort_by(|(sa, a), (sb, b)| sb.cmp(sa).then(b.pinned.cmp(&a.pinned)).then(b.updated.cmp(&a.updated)));
+    hits.sort_by(|(sa, a), (sb, b)| {
+        sb.cmp(sa)
+            .then(b.pinned.cmp(&a.pinned))
+            .then(b.updated.cmp(&a.updated))
+    });
     let mut out: Vec<String> = hits
         .iter()
         .take(limit)
@@ -1019,7 +1110,10 @@ fn search_text(home: &Path, config: &Value, who: &Caller, query: &str, limit: us
             let day = chrono::DateTime::from_timestamp_millis(m.updated)
                 .map(|d| d.format("%Y-%m-%d").to_string())
                 .unwrap_or_default();
-            format!("[{}] ({}, {}; {} {}) {}", m.id, m.kind, scope, by, day, m.text)
+            format!(
+                "[{}] ({}, {}; {} {}) {}",
+                m.id, m.kind, scope, by, day, m.text
+            )
         })
         .collect();
     if who.family != "claude"
@@ -1041,7 +1135,10 @@ fn search_text(home: &Path, config: &Value, who: &Caller, query: &str, limit: us
             .collect();
         notes.sort_by(|a, b| b.0.cmp(&a.0));
         for (_, note) in notes.into_iter().take(limit - out.len()) {
-            out.push(format!("(Claude Code's own memory, read only: {}) {}", note.name, note.text));
+            out.push(format!(
+                "(Claude Code's own memory, read only: {}) {}",
+                note.name, note.text
+            ));
         }
     }
     if out.is_empty() {
@@ -1091,7 +1188,10 @@ fn agent_save(home: &Path, who: &Caller, request: &Value) -> Result<String, Stri
         .count()
         >= SAVES_PER_HOUR
     {
-        return Err("Not saved: this conversation has saved a lot already; keep only what matters later.".into());
+        return Err(
+            "Not saved: this conversation has saved a lot already; keep only what matters later."
+                .into(),
+        );
     }
     if memories.iter().filter(|m| m.status != "archived").count() >= MAX_KEPT {
         return Err("Not saved: memory is full; the user can tidy it in Settings › Memory.".into());
@@ -1102,12 +1202,21 @@ fn agent_save(home: &Path, who: &Caller, request: &Value) -> Result<String, Stri
         text,
         kind,
         project: project.clone(),
-        status: if who.role == Role::Worker { "candidate" } else { "active" }.into(),
+        status: if who.role == Role::Worker {
+            "candidate"
+        } else {
+            "active"
+        }
+        .into(),
         pinned: false,
         origin: "agent".into(),
         edited: false,
         // Its CLI (`claude`, `codex` …), whichever account or endpoint.
-        provider: if who.family.is_empty() { who.provider.clone() } else { who.family.clone() },
+        provider: if who.family.is_empty() {
+            who.provider.clone()
+        } else {
+            who.family.clone()
+        },
         model: who.model.clone(),
         agent: who.id.clone(),
         conversation: who.title.chars().take(120).collect(),
@@ -1137,7 +1246,11 @@ fn agent_forget(home: &Path, who: &Caller, request: &Value) -> Result<String, St
     if who.role != Role::Full {
         return Err("Only the user's own conversations retire memories.".into());
     }
-    let id = request["id"].as_str().unwrap_or_default().trim().trim_matches(['[', ']']);
+    let id = request["id"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['[', ']']);
     let mut memory = load(home)
         .into_iter()
         .find(|m| m.id == id)
@@ -1160,7 +1273,9 @@ fn agent_forget(home: &Path, who: &Caller, request: &Value) -> Result<String, St
     memory.status = "archived".into();
     memory.updated = now_ms();
     save(home, &memory)?;
-    Ok(format!("Retired [{id}]; the user can bring it back from Settings › Memory."))
+    Ok(format!(
+        "Retired [{id}]; the user can bring it back from Settings › Memory."
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1199,8 +1314,12 @@ pub fn mcp_tools() -> Value {
 /// The request a tool call is to the service.
 fn tool_request(name: &str, args: &Value, token: &str) -> Result<Value, String> {
     Ok(match name {
-        "memory_search" => json!({"type":"memory/agent/search","token":token,"query":args["query"],"limit":args["limit"]}),
-        "memory_save" => json!({"type":"memory/agent/save","token":token,"text":args["text"],"kind":args["kind"],"scope":args["scope"]}),
+        "memory_search" => {
+            json!({"type":"memory/agent/search","token":token,"query":args["query"],"limit":args["limit"]})
+        }
+        "memory_save" => {
+            json!({"type":"memory/agent/save","token":token,"text":args["text"],"kind":args["kind"],"scope":args["scope"]})
+        }
         "memory_forget" => json!({"type":"memory/agent/forget","token":token,"id":args["id"]}),
         other => return Err(format!("Unknown tool: {other}")),
     })
@@ -1241,10 +1360,14 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                 };
                 Ok(match outcome {
                     Ok(text) => json!({"content": [{"type": "text", "text": text}]}),
-                    Err(error) => json!({"isError": true, "content": [{"type": "text", "text": error}]}),
+                    Err(error) => {
+                        json!({"isError": true, "content": [{"type": "text", "text": error}]})
+                    }
                 })
             }
-            method => Err(json!({"code": -32601, "message": format!("Method not found: {method}")})),
+            method => {
+                Err(json!({"code": -32601, "message": format!("Method not found: {method}")}))
+            }
         };
         let resp = match result {
             Ok(result) => json!({"jsonrpc": "2.0", "id": req_id, "result": result}),
@@ -1337,9 +1460,16 @@ mod tests {
             "https://user@github.com/teableio/aries.git/",
             "ssh://git@github.com/teableio/aries.git",
         ] {
-            assert_eq!(remote_key(url).as_deref(), Some("github.com/teableio/aries"), "{url}");
+            assert_eq!(
+                remote_key(url).as_deref(),
+                Some("github.com/teableio/aries"),
+                "{url}"
+            );
         }
-        assert_eq!(remote_key("ssh://git@host.example:2222/a/b.git").as_deref(), Some("host.example/2222/a/b"));
+        assert_eq!(
+            remote_key("ssh://git@host.example:2222/a/b.git").as_deref(),
+            Some("host.example/2222/a/b")
+        );
         assert_eq!(remote_key("nonsense"), None);
     }
 
@@ -1356,7 +1486,11 @@ mod tests {
         fs::write(main.join(".git/worktrees/wt/commondir"), "../..\n").unwrap();
         let wt = dir.path().join("wt");
         fs::create_dir_all(wt.join("src")).unwrap();
-        fs::write(wt.join(".git"), format!("gitdir: {}\n", main.join(".git/worktrees/wt").display())).unwrap();
+        fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()),
+        )
+        .unwrap();
         let a = project_of(&main);
         let b = project_of(&wt.join("src"));
         assert_eq!(a.key, "github.com/me/thing");
@@ -1369,7 +1503,11 @@ mod tests {
     #[test]
     fn files_round_trip_and_hand_edits_become_the_users() {
         let home = tempfile::tempdir().unwrap();
-        let mut m = memory("abc123", "Formats with oxfmt,\nnot prettier", Some("github.com/me/thing"));
+        let mut m = memory(
+            "abc123",
+            "Formats with oxfmt,\nnot prettier",
+            Some("github.com/me/thing"),
+        );
         m.model = "gpt-x".into();
         save(home.path(), &m).unwrap();
         let loaded = load(home.path());
@@ -1384,8 +1522,14 @@ mod tests {
         assert!(loaded[0].edited && loaded[0].users());
         // A file written by hand, no front matter: the user's, about them.
         fs::write(dir(home.path()).join("byhand.md"), "Replies in Chinese\n").unwrap();
-        let hand = load(home.path()).into_iter().find(|m| m.id == "byhand").unwrap();
-        assert_eq!((hand.origin.as_str(), hand.project.as_deref()), ("user", None));
+        let hand = load(home.path())
+            .into_iter()
+            .find(|m| m.id == "byhand")
+            .unwrap();
+        assert_eq!(
+            (hand.origin.as_str(), hand.project.as_deref()),
+            ("user", None)
+        );
         // Not a memory's name: left alone.
         fs::write(dir(home.path()).join("../x.md"), "x").unwrap();
         fs::write(dir(home.path()).join("a b.md"), "x").unwrap();
@@ -1415,7 +1559,12 @@ mod tests {
         assert!(text.contains("[u1] Replies in Chinese"));
         assert!(text.contains("[p1] Formats with oxfmt"));
         assert!(text.contains("This project (me/thing)"));
-        for absent in ["Other project", "Unconfirmed", "Retired", "Claude Code remembers"] {
+        for absent in [
+            "Other project",
+            "Unconfirmed",
+            "Retired",
+            "Claude Code remembers",
+        ] {
             assert!(!text.contains(absent), "{absent}");
         }
         assert_eq!(digest(&[], &project, &[]), None);
@@ -1474,7 +1623,9 @@ mod tests {
     fn roles_follow_the_lineage() {
         assert_eq!(role_of(&json!({})), Role::Full);
         assert_eq!(
-            role_of(&json!({"parentAgentId":"p","lineage":{"role":"worker","isolation":"worktree"}})),
+            role_of(
+                &json!({"parentAgentId":"p","lineage":{"role":"worker","isolation":"worktree"}})
+            ),
             Role::Worker
         );
         assert_eq!(
@@ -1482,7 +1633,9 @@ mod tests {
             Role::ReadOnly
         );
         assert_eq!(
-            role_of(&json!({"parentAgentId":"p","lineage":{"role":"worker","isolation":"shared-readonly"}})),
+            role_of(
+                &json!({"parentAgentId":"p","lineage":{"role":"worker","isolation":"shared-readonly"}})
+            ),
             Role::ReadOnly
         );
         assert_eq!(
@@ -1509,7 +1662,12 @@ mod tests {
         ] {
             assert!(is_memory_tool(name), "{name}");
         }
-        for name in ["memory_save", "mcp__magpie__memory_save", "mcp__other__memory_search", "aries_orch"] {
+        for name in [
+            "memory_save",
+            "mcp__magpie__memory_save",
+            "mcp__other__memory_search",
+            "aries_orch",
+        ] {
             assert!(!is_memory_tool(name), "{name}");
         }
     }
@@ -1518,7 +1676,9 @@ mod tests {
     fn claude_code_notes_are_read_from_its_project_folder() {
         let user = tempfile::tempdir().unwrap();
         let root = Path::new("/Users/me/Teable/aries");
-        let folder = user.path().join(".claude/projects/-Users-me-Teable-aries/memory");
+        let folder = user
+            .path()
+            .join(".claude/projects/-Users-me-Teable-aries/memory");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("MEMORY.md"), "- index").unwrap();
         fs::write(

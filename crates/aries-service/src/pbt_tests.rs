@@ -191,8 +191,7 @@ fn p29_claude_with_skills_marked_preserves_legacy_and_marks_skills() {
                 if let Some(existing) = orig.get("kind") {
                     assert_eq!(got.get("kind"), Some(existing));
                 } else {
-                    let is_skill =
-                        orig["builtin"] != true || orig.get("menuDescription").is_some();
+                    let is_skill = orig["builtin"] != true || orig.get("menuDescription").is_some();
                     if is_skill {
                         assert_eq!(got["kind"], "skill");
                     } else {
@@ -225,7 +224,10 @@ fn p32_codex_skills_of_filters_disabled_and_respects_description_precedence() {
                 }
             }
             if rng.bool() {
-                s.insert("interface".into(), json!({"shortDescription": format!("iface-{i}")}));
+                s.insert(
+                    "interface".into(),
+                    json!({"shortDescription": format!("iface-{i}")}),
+                );
             }
             if rng.bool() {
                 s.insert("shortDescription".into(), json!(format!("short-{i}")));
@@ -385,8 +387,14 @@ fn p34_s5_schedule_backoff_and_next_invariants() {
             .unwrap()
             .with_timezone(&Utc);
         let delta = (dt - base).num_seconds();
-        assert!((60..=900).contains(&delta), "failures={failures} delta={delta}");
-        assert!(dt >= prev_dt, "backoff not monotonic at failures={failures}");
+        assert!(
+            (60..=900).contains(&delta),
+            "failures={failures} delta={delta}"
+        );
+        assert!(
+            dt >= prev_dt,
+            "backoff not monotonic at failures={failures}"
+        );
         prev_dt = dt;
     }
     // Never runs earlier than cadence `next`
@@ -401,15 +409,16 @@ fn p34_s5_schedule_backoff_and_next_invariants() {
         let nanos = (rng.usize(999_999_999) + 1) as i64;
         let now = base + ChronoDuration::seconds(secs) + ChronoDuration::nanoseconds(nanos);
         let every_ms = (rng.usize(60) as u64 + 1) * 1_000;
-        let n1 = crate::schedule::next(&json!({"type": "every", "everyMs": every_ms}), now).unwrap();
-        let dt1 = DateTime::parse_from_rfc3339(&n1).unwrap().with_timezone(&Utc);
+        let n1 =
+            crate::schedule::next(&json!({"type": "every", "everyMs": every_ms}), now).unwrap();
+        let dt1 = DateTime::parse_from_rfc3339(&n1)
+            .unwrap()
+            .with_timezone(&Utc);
         assert!(dt1 > now, "every cadence must be strictly > now");
 
-        let cron_next = crate::schedule::next(
-            &json!({"type": "cron", "expression": "*/5 * * * *"}),
-            now,
-        )
-        .unwrap();
+        let cron_next =
+            crate::schedule::next(&json!({"type": "cron", "expression": "*/5 * * * *"}), now)
+                .unwrap();
         let dt2 = DateTime::parse_from_rfc3339(&cron_next)
             .unwrap()
             .with_timezone(&Utc);
@@ -491,12 +500,15 @@ fn p36_artifacts_keeps_workspace_tmp_and_skips_system_scratch() {
         ("node_modules/ignored.pdf".to_owned(), "written"),
     ];
     let got = crate::artifacts::existing(&found, &ws.display().to_string(), None, "ag-1");
-    let names: Vec<&str> = got
-        .iter()
-        .filter_map(|v| v["name"].as_str())
-        .collect();
-    assert!(names.contains(&"report.pdf"), "workspace tmp/ file must be kept: {got:?}");
-    assert!(!names.contains(&"ignored.pdf"), "node_modules file must be skipped");
+    let names: Vec<&str> = got.iter().filter_map(|v| v["name"].as_str()).collect();
+    assert!(
+        names.contains(&"report.pdf"),
+        "workspace tmp/ file must be kept: {got:?}"
+    );
+    assert!(
+        !names.contains(&"ignored.pdf"),
+        "node_modules file must be skipped"
+    );
 
     // Pure boundary checks across system scratch & sibling prefix directories
     let cwd_under_tmp = std::path::Path::new("/tmp/my-app");
@@ -602,12 +614,8 @@ fn p38_p39_mcp_schema_budget_and_shared_entry_name_traversal_rejection() {
 #[test]
 fn p41_plugin_param_guide_sanitizes_urls_and_when() {
     assert!(crate::plugin::param_guide(&json!({})).is_none());
-    assert!(
-        crate::plugin::param_guide(&json!({"docsUrl": "javascript:alert(1)"})).is_none()
-    );
-    assert!(
-        crate::plugin::param_guide(&json!({"docsUrl": "http://insecure.example"})).is_none()
-    );
+    assert!(crate::plugin::param_guide(&json!({"docsUrl": "javascript:alert(1)"})).is_none());
+    assert!(crate::plugin::param_guide(&json!({"docsUrl": "http://insecure.example"})).is_none());
     let g = crate::plugin::param_guide(&json!({
         "docsUrl": "https://docs.example.com/setup",
         "commands": [
@@ -633,13 +641,27 @@ fn p42_worktree_setup_trust_exact_match_invalidation() {
     fs::create_dir_all(&repo).unwrap();
     let repo_str = repo.display().to_string();
 
-    assert!(!crate::git::is_worktree_setup_trusted(&home, &repo_str, "npm ci"));
+    assert!(!crate::git::is_worktree_setup_trusted(
+        &home, &repo_str, "npm ci"
+    ));
     crate::git::trust_worktree_setup(&home, &repo_str, "npm ci").unwrap();
-    assert!(crate::git::is_worktree_setup_trusted(&home, &repo_str, "npm ci"));
-    assert!(crate::git::is_worktree_setup_trusted(&home, &repo_str, "  npm ci  "));
+    assert!(crate::git::is_worktree_setup_trusted(
+        &home, &repo_str, "npm ci"
+    ));
+    assert!(crate::git::is_worktree_setup_trusted(
+        &home,
+        &repo_str,
+        "  npm ci  "
+    ));
     // Single-character edit invalidates trust
-    assert!(!crate::git::is_worktree_setup_trusted(&home, &repo_str, "npm ci; id"));
-    assert!(!crate::git::is_worktree_setup_trusted(&home, &repo_str, "npm i"));
+    assert!(!crate::git::is_worktree_setup_trusted(
+        &home,
+        &repo_str,
+        "npm ci; id"
+    ));
+    assert!(!crate::git::is_worktree_setup_trusted(
+        &home, &repo_str, "npm i"
+    ));
 
     let _ = fs::remove_dir_all(&root);
 }

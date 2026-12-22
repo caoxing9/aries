@@ -313,8 +313,10 @@ fn link_user_config(profile: &Path, user_gemini: &Path) {
     if profile == user_gemini {
         return;
     }
-    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(profile), std::fs::canonicalize(user_gemini))
-        && a == b
+    if let (Ok(a), Ok(b)) = (
+        std::fs::canonicalize(profile),
+        std::fs::canonicalize(user_gemini),
+    ) && a == b
     {
         return;
     }
@@ -475,7 +477,10 @@ fn environment(home: &Path, run: &Path, browser: &Path, method: &str) -> Vec<(St
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "127.0.0.1 0 127.0.0.1 0".to_owned());
         env.push(("SSH_CONNECTION".to_owned(), ssh));
-        env.push(("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_owned(), "1".to_owned()));
+        env.push((
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_owned(),
+            "1".to_owned(),
+        ));
     }
     // Python splits `BROWSER` at the path separator.
     let browser = browser.display().to_string();
@@ -565,7 +570,10 @@ fn decode(text: &str) -> String {
 
 /// The one value of `name` in `pairs`, if it has exactly one.
 fn only<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    let mut found = pairs.iter().filter(|(n, _)| n == name).map(|(_, v)| v.as_str());
+    let mut found = pairs
+        .iter()
+        .filter(|(n, _)| n == name)
+        .map(|(_, v)| v.as_str());
     let first = found.next()?;
     found.next().is_none().then_some(first)
 }
@@ -581,7 +589,11 @@ fn has_userinfo(url: &str) -> bool {
 /// Whether `url` is a Google sign-in link coming back to this host's
 /// loopback: what it comes back to and with.
 fn sign_in_link(url: &str) -> Option<Pending> {
-    if url.len() > 16_384 || url.contains(char::is_whitespace) || url.contains('#') || has_userinfo(url) {
+    if url.len() > 16_384
+        || url.contains(char::is_whitespace)
+        || url.contains('#')
+        || has_userinfo(url)
+    {
         return None;
     }
     let path = url.split(['?', '#']).next()?;
@@ -592,17 +604,29 @@ fn sign_in_link(url: &str) -> Option<Pending> {
     if only(&pairs, "response_type")? != "code" {
         return None;
     }
-    let state = only(&pairs, "state").filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains(char::is_whitespace))?;
+    let state = only(&pairs, "state")
+        .filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains(char::is_whitespace))?;
     let redirect = only(&pairs, "redirect_uri")?;
-    let port = redirect.strip_prefix("http://127.0.0.1:")?.strip_suffix('/')?;
-    port.parse::<u16>().ok().filter(|p| *p >= 1024 && !port.starts_with('0'))?;
-    Some(Pending::Loopback { redirect: redirect.to_owned(), state: state.to_owned() })
+    let port = redirect
+        .strip_prefix("http://127.0.0.1:")?
+        .strip_suffix('/')?;
+    port.parse::<u16>()
+        .ok()
+        .filter(|p| *p >= 1024 && !port.starts_with('0'))?;
+    Some(Pending::Loopback {
+        redirect: redirect.to_owned(),
+        state: state.to_owned(),
+    })
 }
 
 /// Whether `url` is `agy acp --login`'s Google sign-in link: Google's
 /// `/o/oauth2/auth` coming back to `https://antigravity.google/oauth-callback`.
 fn code_sign_in_link(url: &str) -> Option<Pending> {
-    if url.len() > 16_384 || url.contains(char::is_whitespace) || url.contains('#') || has_userinfo(url) {
+    if url.len() > 16_384
+        || url.contains(char::is_whitespace)
+        || url.contains('#')
+        || has_userinfo(url)
+    {
         return None;
     }
     let path = url.split(['?', '#']).next()?;
@@ -613,11 +637,15 @@ fn code_sign_in_link(url: &str) -> Option<Pending> {
     if only(&pairs, "response_type")? != "code" {
         return None;
     }
-    let state = only(&pairs, "state").filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains(char::is_whitespace))?;
+    let state = only(&pairs, "state")
+        .filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains(char::is_whitespace))?;
     if only(&pairs, "redirect_uri")? != CODE_REDIRECT_URI {
         return None;
     }
-    Some(Pending::Code { redirect: CODE_REDIRECT_URI.to_owned(), state: state.to_owned() })
+    Some(Pending::Code {
+        redirect: CODE_REDIRECT_URI.to_owned(),
+        state: state.to_owned(),
+    })
 }
 
 /// Validates the reply pasted by the user:
@@ -630,16 +658,21 @@ pub(crate) fn reply_for(pending: &Pending, pasted: &str) -> Result<String, Strin
     let pasted = pasted.trim();
     match pending {
         Pending::Code { redirect, state } => {
-            let bad = || "Paste the code from the Antigravity page, or that page's full URL".to_owned();
+            let bad =
+                || "Paste the code from the Antigravity page, or that page's full URL".to_owned();
             if !pasted.is_empty()
                 && pasted.len() <= 2048
-                && pasted
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'~' | b'-'))
+                && pasted.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'~' | b'-')
+                })
             {
                 return Ok(pasted.to_owned());
             }
-            if pasted.len() > 16_384 || pasted.contains(char::is_whitespace) || pasted.contains('#') || has_userinfo(pasted) {
+            if pasted.len() > 16_384
+                || pasted.contains(char::is_whitespace)
+                || pasted.contains('#')
+                || has_userinfo(pasted)
+            {
                 return Err(bad());
             }
             let path = pasted.split('?').next().unwrap_or_default();
@@ -657,7 +690,11 @@ pub(crate) fn reply_for(pending: &Pending, pasted: &str) -> Result<String, Strin
         }
         Pending::Loopback { redirect, state } => {
             let wrong = || "This address does not belong to this sign-in".to_owned();
-            if pasted.len() > 16_384 || pasted.contains(char::is_whitespace) || pasted.contains('#') || has_userinfo(pasted) {
+            if pasted.len() > 16_384
+                || pasted.contains(char::is_whitespace)
+                || pasted.contains('#')
+                || has_userinfo(pasted)
+            {
                 return Err(wrong());
             }
             let path = pasted.split('?').next().unwrap_or_default();
@@ -668,8 +705,14 @@ pub(crate) fn reply_for(pending: &Pending, pasted: &str) -> Result<String, Strin
             if only(&pairs, "state") != Some(state.as_str()) {
                 return Err(wrong());
             }
-            let codes = pairs.iter().filter(|(n, v)| n == "code" && !v.is_empty()).count();
-            let errors = pairs.iter().filter(|(n, v)| n == "error" && !v.is_empty()).count();
+            let codes = pairs
+                .iter()
+                .filter(|(n, v)| n == "code" && !v.is_empty())
+                .count();
+            let errors = pairs
+                .iter()
+                .filter(|(n, v)| n == "error" && !v.is_empty())
+                .count();
             if (codes, errors) != (1, 0) && (codes, errors) != (0, 1) {
                 return Err("The address has no Google sign-in reply".to_owned());
             }
@@ -689,7 +732,9 @@ pub(crate) fn reply_for(pending: &Pending, pasted: &str) -> Result<String, Strin
 /// Hands `reply` (an address on this host's loopback) to the CLI waiting
 /// for it there, as the browser would.
 pub(crate) async fn forward(reply: &str) -> Result<(), String> {
-    let rest = reply.strip_prefix("http://127.0.0.1:").ok_or("Not a loopback address")?;
+    let rest = reply
+        .strip_prefix("http://127.0.0.1:")
+        .ok_or("Not a loopback address")?;
     let (port, target) = rest.split_once('/').ok_or("Not a loopback address")?;
     let port: u16 = port.parse().map_err(|_| "Not a loopback address")?;
     // The CLI may be a moment from listening when the link is out.
@@ -705,8 +750,12 @@ pub(crate) async fn forward(reply: &str) -> Result<(), String> {
         }
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let request = format!("GET /{target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).await.map_err(|e| e.to_string())?;
+    let request =
+        format!("GET /{target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     // Nothing more to send: a server that reads to the end answers.
     let _ = stream.shutdown().await;
     let mut answer = Vec::new();
@@ -811,7 +860,10 @@ async fn verify_and_cache_models(
     private(&run, 0o700).map_err(|e| e.to_string())?;
     let _guard = RunDir(Some(run.clone()));
     let given = environment(home, &run, browser, method);
-    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let env: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
     let args: Vec<String> = [
         "acp",
         "--gemini-dir",
@@ -834,11 +886,14 @@ async fn verify_and_cache_models(
             .await
             .map_err(|e| e.to_string())?;
     }
-    let started = tokio::time::timeout(Duration::from_secs(120), acp_answer(&mut process, 1, &mut None))
-        .await
-        .map_err(|_| "Antigravity did not start in time".to_owned())?
-        .map_err(|e| e.to_string())?
-        .map_err(|(_, said)| said)?;
+    let started = tokio::time::timeout(
+        Duration::from_secs(120),
+        acp_answer(&mut process, 1, &mut None),
+    )
+    .await
+    .map_err(|_| "Antigravity did not start in time".to_owned())?
+    .map_err(|e| e.to_string())?
+    .map_err(|(_, said)| said)?;
     let version = started["agentInfo"]["version"].as_str().unwrap_or_default();
     if !supported(version) {
         return Err(format!(
@@ -846,25 +901,35 @@ async fn verify_and_cache_models(
         ));
     }
     if let Some(p) = process.as_mut() {
-        p.send(&json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    tokio::time::timeout(Duration::from_secs(60), acp_answer(&mut process, 2, &mut None))
+        p.send(
+            &json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}),
+        )
         .await
-        .map_err(|_| "Antigravity timed out while verifying sign-in".to_owned())?
-        .map_err(|e| e.to_string())?
-        .map_err(|(code, said)| auth_error(code, said, method))?;
+        .map_err(|e| e.to_string())?;
+    }
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        acp_answer(&mut process, 2, &mut None),
+    )
+    .await
+    .map_err(|_| "Antigravity timed out while verifying sign-in".to_owned())?
+    .map_err(|e| e.to_string())?
+    .map_err(|(code, said)| auth_error(code, said, method))?;
     if let Some(p) = process.as_mut() {
         p.send(&json!({"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":cwd,"mcpServers":[]}}))
             .await
             .map_err(|e| e.to_string())?;
     }
-    let opened = tokio::time::timeout(Duration::from_secs(60), acp_answer(&mut process, 3, &mut None))
-        .await
-        .map_err(|_| "Antigravity timed out while loading models".to_owned())?
-        .map_err(|e| e.to_string())?
-        .map_err(|_| "Antigravity signed in, but could not open a session or list its models".to_owned())?;
+    let opened = tokio::time::timeout(
+        Duration::from_secs(60),
+        acp_answer(&mut process, 3, &mut None),
+    )
+    .await
+    .map_err(|_| "Antigravity timed out while loading models".to_owned())?
+    .map_err(|e| e.to_string())?
+    .map_err(|_| {
+        "Antigravity signed in, but could not open a session or list its models".to_owned()
+    })?;
     let mut models = offered_models(&opened);
     let mut survey = Ok(());
     if let Some(session) = opened["sessionId"].as_str().filter(|id| !id.is_empty()) {
@@ -873,8 +938,10 @@ async fn verify_and_cache_models(
             survey = probe_levels(&mut process, session, &choice, &mut models, &mut request).await;
         }
         if let Some(cli) = process.as_mut() {
-            let _ = cli.send(&json!({"jsonrpc":"2.0","id":request + 1,
-                "method":"session/close","params":{"sessionId":session}})).await;
+            let _ = cli
+                .send(&json!({"jsonrpc":"2.0","id":request + 1,
+                "method":"session/close","params":{"sessionId":session}}))
+                .await;
         }
     }
     let saved = save_models(home, models, false, process.as_ref());
@@ -905,10 +972,7 @@ fn read_mcp_file(path: &Path) -> serde_json::Map<String, Value> {
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return serde_json::Map::new();
     };
-    value["mcpServers"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default()
+    value["mcpServers"].as_object().cloned().unwrap_or_default()
 }
 
 fn mcp_pairs(value: &Value) -> Vec<Value> {
@@ -1044,7 +1108,9 @@ pub fn mutate_mcp_server(
             };
             let entry = if matches!(transport, "http" | "sse") {
                 if !is_url {
-                    return Err("HTTP/SSE MCP server URL must start with http:// or https://".into());
+                    return Err(
+                        "HTTP/SSE MCP server URL must start with http:// or https://".into(),
+                    );
                 }
                 let mut obj = json!({"serverUrl": target, "disabled": false});
                 if transport == "sse" {
@@ -1138,7 +1204,10 @@ fn session_mcp_servers(
                     "url": url,
                     "headers": mcp_pairs(&entry["headers"]),
                 }));
-            } else if let Some(cmd) = entry["command"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            } else if let Some(cmd) = entry["command"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
             {
                 let args: Vec<Value> = entry["args"]
                     .as_array()
@@ -1228,7 +1297,8 @@ impl SessionReplay {
             Some("compaction_update" | "compaction_summary_chunk") => {
                 if let Some(mut item) = super::compaction::acp_update(update) {
                     if let Some(previous) = self.items.iter_mut().rev().find(|entry| {
-                        entry["type"] == "compaction" && entry["compactionId"] == item["compactionId"]
+                        entry["type"] == "compaction"
+                            && entry["compactionId"] == item["compactionId"]
                     }) {
                         if item["status"] != "loading" {
                             *previous = item;
@@ -1331,7 +1401,10 @@ pub async fn list_sessions(
     }
     let _guard = RunDir(Some(run.clone()));
     let given = environment(&home, &run, &browser, method);
-    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let env: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
     let args: Vec<String> = [
         "acp",
         "--gemini-dir",
@@ -1389,9 +1462,11 @@ pub async fn list_sessions(
                 params["cursor"] = json!(c);
             }
             if let Some(p) = process.as_mut() {
-                p.send(&json!({"jsonrpc":"2.0","id":req_id,"method":"session/list","params":params}))
-                    .await
-                    .ok()?;
+                p.send(
+                    &json!({"jsonrpc":"2.0","id":req_id,"method":"session/list","params":params}),
+                )
+                .await
+                .ok()?;
             }
             let Ok(Ok(res)) = acp_answer(&mut process, req_id, &mut None).await else {
                 break;
@@ -1468,7 +1543,10 @@ pub async fn load_session(
     private(&run, 0o700).map_err(|e| e.to_string())?;
     let _guard = RunDir(Some(run.clone()));
     let given = environment(&home, &run, &browser, method);
-    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let env: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
     let args: Vec<String> = [
         "acp",
         "--gemini-dir",
@@ -1529,7 +1607,10 @@ pub async fn load_session(
             }
             if message["id"].as_u64() == Some(3) && message["method"].is_null() {
                 if let Some(err) = message.get("error").filter(|v| !v.is_null()) {
-                    return Err(err["message"].as_str().unwrap_or("session/load failed").to_owned());
+                    return Err(err["message"]
+                        .as_str()
+                        .unwrap_or("session/load failed")
+                        .to_owned());
                 }
                 break;
             }
@@ -1579,7 +1660,10 @@ pub async fn login(
         private(&run, 0o700)?;
         let mut run_guard = RunDir(Some(run.clone()));
         let given = environment(&home, &run, &browser, method);
-        let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        let env: Vec<(&str, &str)> = given
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
         let args: Vec<String> = [
             "acp",
             "--gemini-dir",
@@ -1621,8 +1705,9 @@ pub async fn login(
         })
         .await
         .map_err(|_| io::Error::other("Antigravity did not start sign-in in time"))??;
-        let pending = code_sign_in_link(&url)
-            .ok_or_else(|| io::Error::other("Antigravity gave a sign-in link that is not Google's"))?;
+        let pending = code_sign_in_link(&url).ok_or_else(|| {
+            io::Error::other("Antigravity gave a sign-in link that is not Google's")
+        })?;
         let (submit_tx, mut submit_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let reply = json!({"authUrl": url, "codeLogin": true});
         let done_guard = RunDir(run_guard.0.take());
@@ -1671,9 +1756,16 @@ pub async fn login(
                 .map_err(|e| e.to_string())?;
             tokio::task::yield_now().await;
             if !status.success() {
-                let said = p.errors.borrow().iter().cloned().collect::<Vec<_>>().join("\n");
+                let said = p
+                    .errors
+                    .borrow()
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 return Err(if said.contains("SUBSCRIPTION_REQUIRED") {
-                    "Google requires an eligible Antigravity subscription for this account".to_owned()
+                    "Google requires an eligible Antigravity subscription for this account"
+                        .to_owned()
                 } else if said.is_empty() {
                     "Antigravity could not finish Google sign-in. Start sign-in again.".to_owned()
                 } else {
@@ -1693,7 +1785,10 @@ pub async fn login(
     private(&run, 0o700)?;
     let mut run_guard = RunDir(Some(run.clone()));
     let given = environment(&home, &run, &browser, method);
-    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let env: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
     let args: Vec<String> = [
         "acp",
         "--gemini-dir",
@@ -1720,10 +1815,13 @@ pub async fn login(
             "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
             .await?;
     }
-    let started = tokio::time::timeout(Duration::from_secs(120), acp_answer(&mut process, 1, &mut link))
-        .await
-        .map_err(|_| io::Error::other("Antigravity did not start in time"))??
-        .map_err(|(_, said)| io::Error::other(said))?;
+    let started = tokio::time::timeout(
+        Duration::from_secs(120),
+        acp_answer(&mut process, 1, &mut link),
+    )
+    .await
+    .map_err(|_| io::Error::other("Antigravity did not start in time"))??
+    .map_err(|(_, said)| io::Error::other(said))?;
     let version = started["agentInfo"]["version"].as_str().unwrap_or_default();
     if !supported(version) {
         return Err(io::Error::other(format!(
@@ -1731,8 +1829,10 @@ pub async fn login(
         )));
     }
     if let Some(p) = process.as_mut() {
-        p.send(&json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}))
-            .await?;
+        p.send(
+            &json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}),
+        )
+        .await?;
     }
     // Until the link comes (or it is signed in already / uses API key, the answer first).
     let mut early = None;
@@ -1782,10 +1882,9 @@ pub async fn login(
     })?;
     waited?;
     let pending = match &link {
-        Some(url) => Some(
-            sign_in_link(url)
-                .ok_or_else(|| io::Error::other("Antigravity gave a sign-in link that is not Google's"))?,
-        ),
+        Some(url) => Some(sign_in_link(url).ok_or_else(|| {
+            io::Error::other("Antigravity gave a sign-in link that is not Google's")
+        })?),
         None => None,
     };
     let reply = json!({"authUrl": link.as_deref().unwrap_or(""), "codeLogin": false});
@@ -1818,7 +1917,12 @@ pub async fn login(
             .map_err(|_| {
                 "Antigravity signed in, but could not open a session or list its models".to_owned()
             })?;
-        let _ = save_models(&models_home, offered_models(&opened), false, process.as_ref());
+        let _ = save_models(
+            &models_home,
+            offered_models(&opened),
+            false,
+            process.as_ref(),
+        );
         save_auth_state(&models_home, method, "authenticated");
         drop(process);
         Ok(())
@@ -1837,7 +1941,10 @@ pub async fn logout(settings: &Value) -> Result<(), String> {
     private(&run, 0o700).map_err(|e| e.to_string())?;
     let _guard = RunDir(Some(run.clone()));
     let given = environment(&home, &run, &browser, method);
-    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let env: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
     let args: Vec<String> = [
         "acp",
         "--gemini-dir",
@@ -1860,26 +1967,34 @@ pub async fn logout(settings: &Value) -> Result<(), String> {
             .await
             .map_err(|e| e.to_string())?;
     }
-    let started = tokio::time::timeout(Duration::from_secs(90), acp_answer(&mut process, 1, &mut None))
-        .await
-        .map_err(|_| "Antigravity sign-out timed out".to_owned())?
-        .map_err(|e| e.to_string())?
-        .map_err(|(_, said)| said)?;
+    let started = tokio::time::timeout(
+        Duration::from_secs(90),
+        acp_answer(&mut process, 1, &mut None),
+    )
+    .await
+    .map_err(|_| "Antigravity sign-out timed out".to_owned())?
+    .map_err(|e| e.to_string())?
+    .map_err(|(_, said)| said)?;
     let can_logout = !started["agentCapabilities"]["auth"]["logout"].is_null()
         && started["agentCapabilities"]["auth"]["logout"] != false;
     if !can_logout {
-        return Err("This Antigravity version does not support sign-out. Update it first.".to_owned());
+        return Err(
+            "This Antigravity version does not support sign-out. Update it first.".to_owned(),
+        );
     }
     if let Some(p) = process.as_mut() {
         p.send(&json!({"jsonrpc":"2.0","id":2,"method":"logout","params":{}}))
             .await
             .map_err(|e| e.to_string())?;
     }
-    tokio::time::timeout(Duration::from_secs(30), acp_answer(&mut process, 2, &mut None))
-        .await
-        .map_err(|_| "Antigravity sign-out timed out".to_owned())?
-        .map_err(|e| e.to_string())?
-        .map_err(|(_, said)| said)?;
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        acp_answer(&mut process, 2, &mut None),
+    )
+    .await
+    .map_err(|_| "Antigravity sign-out timed out".to_owned())?
+    .map_err(|e| e.to_string())?
+    .map_err(|(_, said)| said)?;
     let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
     save_auth_state(&home, method, "unauthenticated");
     drop(process);
@@ -1946,7 +2061,11 @@ fn set_levels(model: &mut Value, level: &Choice) {
         .map(|(id, label)| json!({"id":id,"label":label}))
         .collect();
     model["defaultThinkingOptionId"] = json!(
-        level.values.iter().find(|(id, _)| id == &level.current).map(|(id, _)| id)
+        level
+            .values
+            .iter()
+            .find(|(id, _)| id == &level.current)
+            .map(|(id, _)| id)
     );
 }
 
@@ -1958,8 +2077,11 @@ fn offered_models_from_choices(
     choices
         .iter()
         .map(|(id, label)| {
-            let mut model = json!({"id":id,"label":label,"isDefault":id == current,"isSelectable":true});
-            if id == current && let Some(level) = level {
+            let mut model =
+                json!({"id":id,"label":label,"isDefault":id == current,"isSelectable":true});
+            if id == current
+                && let Some(level) = level
+            {
                 set_levels(&mut model, level);
             }
             model
@@ -2000,9 +2122,9 @@ fn record_probe_options(offered: &mut [Value], options: &Value) {
         return;
     }
     if let Some(choice) = Choice::of(options, "model")
-        && let Some(model) = offered.iter_mut().find(|model| {
-            model["id"] == choice.current && model["isDefault"] != true
-        })
+        && let Some(model) = offered
+            .iter_mut()
+            .find(|model| model["id"] == choice.current && model["isDefault"] != true)
     {
         set_levels(model, &level.unwrap_or_default());
     }
@@ -2018,12 +2140,16 @@ async fn probe_levels(
     if offered.len() < 2 || !offered.iter().any(|model| model["isDefault"] == true) {
         return Ok(());
     }
-    let select = |id: u64, model: &str| json!({
-        "jsonrpc":"2.0", "id":id, "method":"session/set_config_option",
-        "params":{"sessionId":session,"configId":choice.id,"value":model}
-    });
+    let select = |id: u64, model: &str| {
+        json!({
+            "jsonrpc":"2.0", "id":id, "method":"session/set_config_option",
+            "params":{"sessionId":session,"configId":choice.id,"value":model}
+        })
+    };
     let record_update = |models: &mut [Value], params: &Value| {
-        if params["sessionId"] == session && params["update"]["sessionUpdate"] == "config_option_update" {
+        if params["sessionId"] == session
+            && params["update"]["sessionUpdate"] == "config_option_update"
+        {
             record_probe_options(models, &params["update"]);
         }
     };
@@ -2034,7 +2160,9 @@ async fn probe_levels(
                 continue;
             }
             *request += 1;
-            let cli = process.as_mut().ok_or_else(|| io::Error::other("Antigravity stopped"))?;
+            let cli = process
+                .as_mut()
+                .ok_or_else(|| io::Error::other("Antigravity stopped"))?;
             cli.send(&select(*request, model)).await?;
             let mut link = None;
             let answer = acp_answer_with_updates(process, *request, &mut link, |params| {
@@ -2068,8 +2196,14 @@ async fn probe_levels(
         let _ = tokio::time::timeout(Duration::from_secs(2), restored).await;
     }
     result??;
-    if incomplete || offered.iter().any(|model| model["thinkingOptions"].is_null()) {
-        return Err(io::Error::other("Antigravity could not confirm all model options"));
+    if incomplete
+        || offered
+            .iter()
+            .any(|model| model["thinkingOptions"].is_null())
+    {
+        return Err(io::Error::other(
+            "Antigravity could not confirm all model options",
+        ));
     }
     Ok(())
 }
@@ -2089,7 +2223,9 @@ fn save_models(
     process: Option<&Process>,
 ) -> io::Result<bool> {
     if offered.is_empty() || process.is_some_and(|process| !process.current()) {
-        return Err(io::Error::other("Antigravity did not return a current model list"));
+        return Err(io::Error::other(
+            "Antigravity did not return a current model list",
+        ));
     }
     let dir = home.join(APP_DATA);
     let previous = std::fs::read(dir.join("aries-models.json"))
@@ -2114,7 +2250,8 @@ fn save_models(
                 .unwrap_or_default();
         } else if keep_default
             && let Some(level) = known.and_then(|known| known["defaultThinkingOptionId"].as_str())
-            && model["thinkingOptions"].as_array()
+            && model["thinkingOptions"]
+                .as_array()
                 .is_some_and(|options| options.iter().any(|option| option["id"] == level))
         {
             model["defaultThinkingOptionId"] = json!(level);
@@ -2131,7 +2268,10 @@ fn save_models(
 /// when `/` is typed (handled locally by `slash::native` in the app).
 const COMMANDS: [(&str, &str); 7] = [
     ("model", "Choose the model and its reasoning"),
-    ("permissions", "Choose what Antigravity may do without asking"),
+    (
+        "permissions",
+        "Choose what Antigravity may do without asking",
+    ),
     ("mcp", "Manage MCP servers"),
     ("new", "Start a new conversation"),
     ("resume", "Open an earlier conversation"),
@@ -2254,7 +2394,10 @@ pub async fn commands(
     private(&run, 0o700)?;
     let _guard = RunDir(Some(run.clone()));
     let given = environment(&home, &run, &browser, method);
-    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let env: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
     let args: Vec<String> = [
         "acp",
         "--gemini-dir",
@@ -2557,7 +2700,12 @@ fn session_open_params(
 /// answered here without asking the person (delegates to the unified
 /// [`super::policy`] engine).
 #[cfg(test)]
-pub(super) fn answered(mode: &str, call: &Value, cwd: &str, additional_directories: &[String]) -> bool {
+pub(super) fn answered(
+    mode: &str,
+    call: &Value,
+    cwd: &str,
+    additional_directories: &[String],
+) -> bool {
     let start = Start {
         family: "antigravity",
         cwd: cwd.to_owned(),
@@ -2736,7 +2884,12 @@ fn elicitation_form(params: &Value) -> (String, Value, Vec<ElicitationField>) {
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect();
     let Some(props) = schema["properties"].as_object() else {
-        let title = if message.is_empty() { "Question" } else { message }.to_owned();
+        let title = if message.is_empty() {
+            "Question"
+        } else {
+            message
+        }
+        .to_owned();
         return (title, json!([]), Vec::new());
     };
     let mut keys: Vec<String> = required
@@ -2760,7 +2913,10 @@ fn elicitation_form(params: &Value) -> (String, Value, Vec<ElicitationField>) {
             continue;
         };
         let kind = prop["type"].as_str().unwrap_or("string").to_owned();
-        let prop_title = prop["title"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let prop_title = prop["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let prop_desc = prop["description"]
             .as_str()
             .map(str::trim)
@@ -2788,18 +2944,25 @@ fn elicitation_form(params: &Value) -> (String, Value, Vec<ElicitationField>) {
         let mut multi = false;
         let mut strict_choices = false;
 
-        let push_titled = |list: &[Value], choices: &mut Vec<(String, String)>, options: &mut Vec<Value>| {
-            for item in list {
-                let Some(val) = item["const"].as_str() else {
-                    continue;
-                };
-                let label = item["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(val);
-                let desc = item["description"].as_str().unwrap_or_default();
-                choices.push((label.to_owned(), val.to_owned()));
-                options.push(json!({"label": label, "description": desc}));
-            }
-        };
-        let push_enum = |list: &[Value], names: Option<&Vec<Value>>, choices: &mut Vec<(String, String)>, options: &mut Vec<Value>| {
+        let push_titled =
+            |list: &[Value], choices: &mut Vec<(String, String)>, options: &mut Vec<Value>| {
+                for item in list {
+                    let Some(val) = item["const"].as_str() else {
+                        continue;
+                    };
+                    let label = item["title"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(val);
+                    let desc = item["description"].as_str().unwrap_or_default();
+                    choices.push((label.to_owned(), val.to_owned()));
+                    options.push(json!({"label": label, "description": desc}));
+                }
+            };
+        let push_enum = |list: &[Value],
+                         names: Option<&Vec<Value>>,
+                         choices: &mut Vec<(String, String)>,
+                         options: &mut Vec<Value>| {
             for (i, item) in list.iter().enumerate() {
                 let Some(val) = item.as_str() else {
                     continue;
@@ -2833,7 +2996,12 @@ fn elicitation_form(params: &Value) -> (String, Value, Vec<ElicitationField>) {
             push_titled(one_of, &mut choices, &mut options);
             strict_choices = !options.is_empty();
         } else if let Some(list) = prop["enum"].as_array() {
-            push_enum(list, prop["enumNames"].as_array(), &mut choices, &mut options);
+            push_enum(
+                list,
+                prop["enumNames"].as_array(),
+                &mut choices,
+                &mut options,
+            );
             strict_choices = !options.is_empty();
         }
 
@@ -2878,7 +3046,10 @@ fn elicitation_form(params: &Value) -> (String, Value, Vec<ElicitationField>) {
         });
     }
 
-    let schema_title = schema["title"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let schema_title = schema["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let title = if !message.is_empty() {
         message.to_owned()
     } else if let Some(t) = schema_title {
@@ -3001,9 +3172,17 @@ fn format_question_reply(questions: &[(String, String, String)], response: &Valu
     let answers = response["updatedInput"]["answers"].as_object();
     let answer_of = |(id, answer_key, text): &(String, String, String)| -> String {
         let raw = values
-            .and_then(|v| v.get(id).or_else(|| v.get(answer_key)).or_else(|| v.get(text)))
+            .and_then(|v| {
+                v.get(id)
+                    .or_else(|| v.get(answer_key))
+                    .or_else(|| v.get(text))
+            })
             .or_else(|| {
-                answers.and_then(|a| a.get(answer_key).or_else(|| a.get(text)).or_else(|| a.get(id)))
+                answers.and_then(|a| {
+                    a.get(answer_key)
+                        .or_else(|| a.get(text))
+                        .or_else(|| a.get(id))
+                })
             });
         match raw {
             Some(Value::Array(list)) => list
@@ -3029,7 +3208,10 @@ fn format_question_reply(questions: &[(String, String, String)], response: &Valu
 }
 
 fn is_terminal_call_status(status: Option<&str>) -> bool {
-    matches!(status, Some("completed" | "failed" | "cancelled" | "canceled"))
+    matches!(
+        status,
+        Some("completed" | "failed" | "cancelled" | "canceled")
+    )
 }
 
 fn is_schedule_call(call: &Value) -> bool {
@@ -3162,7 +3344,10 @@ fn is_manage_subagents_call(call: &Value) -> bool {
         return false;
     }
     let input = &call["rawInput"];
-    let title_lc = call["title"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let title_lc = call["title"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     tool_named(call, "manage_subagents")
         || (input["Action"]
             .as_str()
@@ -3187,7 +3372,10 @@ fn is_swarm_call(call: &Value) -> bool {
         return true;
     }
     let input = &call["rawInput"];
-    let title_lc = call["title"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let title_lc = call["title"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     tool_named(call, "swarm")
         || (input["action"].as_str().is_some_and(|a| {
             matches!(
@@ -3311,7 +3499,11 @@ fn extract_uuids(text: &str) -> Vec<String> {
     while i + 36 <= bytes.len() {
         let prev_ok = i == 0 || !bytes[i - 1].is_ascii_hexdigit();
         let next_ok = i + 36 == bytes.len() || !bytes[i + 36].is_ascii_hexdigit();
-        if prev_ok && next_ok && let Ok(cand) = std::str::from_utf8(&bytes[i..i + 36]) && is_uuid(cand) {
+        if prev_ok
+            && next_ok
+            && let Ok(cand) = std::str::from_utf8(&bytes[i..i + 36])
+            && is_uuid(cand)
+        {
             let owned = cand.to_owned();
             if !out.contains(&owned) {
                 out.push(owned);
@@ -3325,7 +3517,12 @@ fn extract_uuids(text: &str) -> Vec<String> {
 }
 
 fn extract_conversation_id(call: &Value) -> Option<String> {
-    for key in ["conversationId", "conversation_id", "sessionId", "session_id"] {
+    for key in [
+        "conversationId",
+        "conversation_id",
+        "sessionId",
+        "session_id",
+    ] {
         if let Some(id) = call["rawOutput"][key].as_str().filter(|s| is_uuid(s)) {
             return Some(id.to_owned());
         }
@@ -3361,8 +3558,9 @@ fn extract_worker_conversation_ids(call: &Value, names: &[String]) -> HashMap<St
                 && (line.contains(&format!("@{name}"))
                     || line.contains(&format!("\"{name}\""))
                     || line.split_whitespace().any(|w| {
-                        w.trim_matches(|c: char| matches!(c, '@' | ':' | ',' | '(' | ')' | '[' | ']' | '`' | '"'))
-                            == name
+                        w.trim_matches(|c: char| {
+                            matches!(c, '@' | ':' | ',' | '(' | ')' | '[' | ']' | '`' | '"')
+                        }) == name
                     }))
             {
                 map.insert(name.clone(), uuids[0].clone());
@@ -3409,7 +3607,11 @@ fn swarm_added_workers(input: &Value) -> Vec<(String, Option<String>)> {
 }
 
 fn first_line_trimmed(s: &str, max_chars: usize) -> String {
-    let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+    let line = s
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default()
+        .trim();
     if line.chars().count() <= max_chars {
         line.to_owned()
     } else {
@@ -3966,10 +4168,8 @@ impl Antigravity {
                     None if adopt_unseen => format!("swarm:{}", member.conversation_id),
                     None => continue,
                 };
-                let has_transcript = crate::history::antigravity_has_transcript(
-                    &settings,
-                    &member.conversation_id,
-                );
+                let has_transcript =
+                    crate::history::antigravity_has_transcript(&settings, &member.conversation_id);
                 let next_status = if member.killed_or_stopped {
                     Some("canceled")
                 } else if !has_transcript {
@@ -4019,7 +4219,11 @@ impl Antigravity {
             .values()
             .filter_map(|s| {
                 (s.status != "canceled")
-                    .then(|| s.conversation_id.as_ref().map(|cid| (s.id.clone(), cid.clone())))
+                    .then(|| {
+                        s.conversation_id
+                            .as_ref()
+                            .map(|cid| (s.id.clone(), cid.clone()))
+                    })
                     .flatten()
             })
             .collect();
@@ -4058,7 +4262,9 @@ impl Antigravity {
                             &child.conversation_id,
                         );
                         let next_cache = match &fresh {
-                            Some((cid, name)) => CachedChildLaunch::Found(cid.clone(), name.clone()),
+                            Some((cid, name)) => {
+                                CachedChildLaunch::Found(cid.clone(), name.clone())
+                            }
                             None => CachedChildLaunch::Missing(cur_mtime),
                         };
                         self.child_launch_cache
@@ -4143,8 +4349,8 @@ impl Antigravity {
             let Some(sub) = self.subagents.get(&id) else {
                 continue;
             };
-            let poll = sub.status == "running"
-                || (sub.swarm_name.is_some() && sub.status != "canceled");
+            let poll =
+                sub.status == "running" || (sub.swarm_name.is_some() && sub.status != "canceled");
             let Some(cid) = sub.conversation_id.clone().filter(|_| poll) else {
                 continue;
             };
@@ -4277,7 +4483,9 @@ impl Antigravity {
         };
         let status = call_status(call);
         let conv_id = extract_conversation_id(call);
-        let should_track = input.is_object() || conv_id.is_some() || is_terminal_call_status(call["status"].as_str());
+        let should_track = input.is_object()
+            || conv_id.is_some()
+            || is_terminal_call_status(call["status"].as_str());
         if should_track {
             let sub_status = match status {
                 "failed" => Some("failed"),
@@ -4350,8 +4558,12 @@ impl Antigravity {
                 let matched = line.contains(&format!("@{name}"))
                     || line.contains(&format!("\"{name}\""))
                     || line.split_whitespace().any(|w| {
-                        w.trim_matches(|c: char| matches!(c, '@' | ':' | ',' | '(' | ')' | '[' | ']' | '`' | '"' | '|' | '*'))
-                            == name
+                        w.trim_matches(|c: char| {
+                            matches!(
+                                c,
+                                '@' | ':' | ',' | '(' | ')' | '[' | ']' | '`' | '"' | '|' | '*'
+                            )
+                        }) == name
                     });
                 if matched {
                     self.upsert_subagent(
@@ -4393,17 +4605,13 @@ impl Antigravity {
                     .map(|s| first_line_trimmed(s, 140))
                     .filter(|s| !s.is_empty());
                 for (wname, wtask) in &workers {
-                    let sub_id = self
-                        .swarm_roster
-                        .get(wname)
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            if workers.len() == 1 {
-                                id.to_owned()
-                            } else {
-                                format!("{id}:{wname}")
-                            }
-                        });
+                    let sub_id = self.swarm_roster.get(wname).cloned().unwrap_or_else(|| {
+                        if workers.len() == 1 {
+                            id.to_owned()
+                        } else {
+                            format!("{id}:{wname}")
+                        }
+                    });
                     let sub_title = format!("@{wname}");
                     let mut parts = vec!["swarm".to_owned()];
                     if let Some(m) = model {
@@ -4469,7 +4677,13 @@ impl Antigravity {
                 } else {
                     format!("Remove @{name}")
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
             "model" => {
                 let name = input["name"]
@@ -4497,7 +4711,13 @@ impl Antigravity {
                     (_, false) => format!("Switch swarm model to {model}"),
                     _ => "Switch swarm model".to_owned(),
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
             "status" => {
                 if status == "completed" && !output.is_empty() {
@@ -4508,7 +4728,13 @@ impl Antigravity {
                 } else {
                     "Check swarm status".to_owned()
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
             "title" => {
                 let title = input["title"].as_str().unwrap_or_default().trim();
@@ -4535,7 +4761,13 @@ impl Antigravity {
                 } else {
                     title.to_owned()
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
             "channel" => {
                 let op = input["op"].as_str().unwrap_or_default().trim();
@@ -4549,7 +4781,13 @@ impl Antigravity {
                     (false, true) => format!("Swarm channel {op}"),
                     _ => "Manage swarm channels".to_owned(),
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
             "join" => {
                 let swarm = input["swarm"].as_str().unwrap_or_default().trim();
@@ -4558,7 +4796,13 @@ impl Antigravity {
                 } else {
                     format!("Join swarm {swarm}")
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
             _ => {
                 let text = if !output.is_empty() {
@@ -4568,7 +4812,13 @@ impl Antigravity {
                 } else {
                     "Swarm".to_owned()
                 };
-                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({"type":"plain_text","text":text}),
+                    err,
+                )
             }
         };
         if status == "completed" {
@@ -4641,7 +4891,13 @@ impl Antigravity {
         if status == "completed" {
             self.sync_subagents_from_disk(false);
         }
-        super::tool(id, &name, status, json!({"type":"plain_text","text":text}), err)
+        super::tool(
+            id,
+            &name,
+            status,
+            json!({"type":"plain_text","text":text}),
+            err,
+        )
     }
 
     fn handle_manage_subagents(&mut self, call: &Value) {
@@ -4649,7 +4905,10 @@ impl Antigravity {
             return;
         }
         let input = &call["rawInput"];
-        match input["Action"].as_str().or_else(|| input["action"].as_str()) {
+        match input["Action"]
+            .as_str()
+            .or_else(|| input["action"].as_str())
+        {
             Some("kill") => {
                 let cids: Vec<&str> = input["ConversationIds"]
                     .as_array()
@@ -4658,7 +4917,10 @@ impl Antigravity {
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
-                if cids.iter().any(|cid| !self.conv_to_subagent.contains_key(*cid)) {
+                if cids
+                    .iter()
+                    .any(|cid| !self.conv_to_subagent.contains_key(*cid))
+                {
                     self.sync_subagents_from_disk(false);
                 }
                 for cid in cids {
@@ -4726,12 +4988,14 @@ impl Antigravity {
                 ) {
                     Some(read_chunk) => {
                         let (base_lines, mut cursor) = if read_chunk.rewound {
-                            (0usize, crate::history::AntigravityTranscriptCursor::default())
+                            (
+                                0usize,
+                                crate::history::AntigravityTranscriptCursor::default(),
+                            )
                         } else {
                             (prev_lines, prev_cursor)
                         };
-                        let actual_end =
-                            read_chunk.start_offset + read_chunk.bytes.len() as u64;
+                        let actual_end = read_chunk.start_offset + read_chunk.bytes.len() as u64;
                         let (consumed, total_lines, _) =
                             crate::history::antigravity_transcript_step_with_cursor(
                                 &read_chunk.bytes,
@@ -4952,10 +5216,10 @@ impl Antigravity {
             let supports_additional_dirs = started
                 .pointer("/agentCapabilities/sessionCapabilities/additionalDirectories")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
-            let supports_http =
-                started.pointer("/agentCapabilities/mcpCapabilities/http") == Some(&Value::Bool(true));
-            let supports_sse =
-                started.pointer("/agentCapabilities/mcpCapabilities/sse") == Some(&Value::Bool(true));
+            let supports_http = started.pointer("/agentCapabilities/mcpCapabilities/http")
+                == Some(&Value::Bool(true));
+            let supports_sse = started.pointer("/agentCapabilities/mcpCapabilities/sse")
+                == Some(&Value::Bool(true));
             let mcp_servers = session_mcp_servers_for(&self.start, supports_http, supports_sse);
             let supports_append_prompt = started
                 .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
@@ -5172,7 +5436,8 @@ impl Antigravity {
         // What the account offers, for a new conversation's choice.
         if !self.outdated.get() {
             let models = offered_models(&opened);
-            let models_changed = save_models(&home, models, resumed_existing, self.process.as_ref());
+            let models_changed =
+                save_models(&home, models, resumed_existing, self.process.as_ref());
             save_auth_state(&home, method, "authenticated");
             if matches!(models_changed, Ok(true)) {
                 (self.emit)(Event::ProviderModels);
@@ -5199,7 +5464,11 @@ impl Antigravity {
             return;
         }
         if let Some(model) = model {
-            if self.model.as_ref().is_none_or(|old| old.current != model.current) {
+            if self
+                .model
+                .as_ref()
+                .is_none_or(|old| old.current != model.current)
+            {
                 self.thinking = None;
             }
             self.model = Some(model);
@@ -5208,8 +5477,12 @@ impl Antigravity {
             && let Some(model) = &self.model
             && let Some(home) = home(&self.start.settings)
         {
-            let offered = offered_models_from_choices(&model.values, &model.current, thinking.as_ref());
-            if matches!(save_models(&home, offered, true, self.process.as_ref()), Ok(true)) {
+            let offered =
+                offered_models_from_choices(&model.values, &model.current, thinking.as_ref());
+            if matches!(
+                save_models(&home, offered, true, self.process.as_ref()),
+                Ok(true)
+            ) {
                 (self.emit)(Event::ProviderModels);
             }
         }
@@ -5220,8 +5493,16 @@ impl Antigravity {
 
     fn report_choices(&mut self, model: bool, thinking: bool) {
         for (choice, field, event) in [
-            (self.model.as_ref().filter(|_| model), &mut self.start.model, Event::Model as fn(String) -> Event),
-            (self.thinking.as_ref().filter(|_| thinking), &mut self.start.thinking, Event::Thinking),
+            (
+                self.model.as_ref().filter(|_| model),
+                &mut self.start.model,
+                Event::Model as fn(String) -> Event,
+            ),
+            (
+                self.thinking.as_ref().filter(|_| thinking),
+                &mut self.start.thinking,
+                Event::Thinking,
+            ),
         ] {
             if let Some(choice) = choice
                 && !choice.current.is_empty()
@@ -5236,10 +5517,12 @@ impl Antigravity {
     async fn wait_for_levels(&mut self) -> io::Result<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         while self.thinking.is_none() {
-            let Ok(line) = tokio::time::timeout_at(deadline, super::line(&mut self.process)).await else {
+            let Ok(line) = tokio::time::timeout_at(deadline, super::line(&mut self.process)).await
+            else {
                 break;
             };
-            let line = line.ok_or_else(|| io::Error::other("Antigravity stopped while switching models"))?;
+            let line =
+                line.ok_or_else(|| io::Error::other("Antigravity stopped while switching models"))?;
             self.read(&line).await?;
         }
         Ok(())
@@ -5250,8 +5533,13 @@ impl Antigravity {
             ("model", self.start.model.clone()),
             ("thought_level", self.start.thinking.clone()),
         ] {
-            let choice = if kind == "model" { &self.model } else { &self.thinking };
-            let (Some(choice), Some(value)) = (choice, wanted.filter(|value| !value.is_empty())) else {
+            let choice = if kind == "model" {
+                &self.model
+            } else {
+                &self.thinking
+            };
+            let (Some(choice), Some(value)) = (choice, wanted.filter(|value| !value.is_empty()))
+            else {
                 continue;
             };
             if choice.current == value || !choice.values.iter().any(|(id, _)| *id == value) {
@@ -5413,7 +5701,9 @@ impl Antigravity {
                 let prompt_asks: Vec<String> = self
                     .asks
                     .iter()
-                    .filter_map(|(id, ask)| matches!(ask, Ask::PromptQuestion { .. }).then(|| id.clone()))
+                    .filter_map(|(id, ask)| {
+                        matches!(ask, Ask::PromptQuestion { .. }).then(|| id.clone())
+                    })
                     .collect();
                 for id in prompt_asks {
                     self.asks.remove(&id);
@@ -5450,8 +5740,7 @@ impl Antigravity {
                                 "result":{"outcome":{"outcome":"cancelled"}}}))
                                 .await?;
                         }
-                        Ask::Elicitation { request, .. }
-                        | Ask::UrlElicitation { request } => {
+                        Ask::Elicitation { request, .. } | Ask::UrlElicitation { request } => {
                             self.send(json!({"jsonrpc":"2.0","id":request,
                                 "result":{"action":"cancel"}}))
                                 .await?;
@@ -5481,12 +5770,15 @@ impl Antigravity {
                 };
                 match ask {
                     Ask::Permission { request, options } => {
-                        let options: Vec<&Value> = options.as_array().into_iter().flatten().collect();
+                        let options: Vec<&Value> =
+                            options.as_array().into_iter().flatten().collect();
                         let picked = response["selectedActionId"].as_str();
                         // A question's answer is its option, picked by its id.
                         let asked = options
                             .iter()
-                            .find(|option| option["optionId"].as_str() == picked && picked.is_some())
+                            .find(|option| {
+                                option["optionId"].as_str() == picked && picked.is_some()
+                            })
                             .and_then(|option| option["optionId"].as_str());
                         let chosen = match (asked, response["behavior"] == "allow") {
                             (Some(option), true) => Some(option),
@@ -5498,7 +5790,9 @@ impl Antigravity {
                                 };
                                 wanted
                                     .iter()
-                                    .find_map(|kind| options.iter().find(|option| option["kind"] == *kind))
+                                    .find_map(|kind| {
+                                        options.iter().find(|option| option["kind"] == *kind)
+                                    })
                                     .and_then(|option| option["optionId"].as_str())
                             }
                         };
@@ -5507,8 +5801,10 @@ impl Antigravity {
                             None => json!({"outcome":"cancelled"}),
                         };
                         (self.emit)(Event::Settled(id));
-                        self.send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
-                            .await?;
+                        self.send(
+                            json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}),
+                        )
+                        .await?;
                         self.schedule_detached_idle(DETACHED_TOOL_WAIT);
                         Ok(())
                     }
@@ -5673,7 +5969,8 @@ impl Antigravity {
                                 payload["autoResolveAt"] = json!(super::auto_resolve_at());
                             }
                             (self.emit)(Event::Asked(payload));
-                            self.asks.insert(asked, Ask::PromptQuestion { questions: meta });
+                            self.asks
+                                .insert(asked, Ask::PromptQuestion { questions: meta });
                             return Ok(());
                         }
                     }
@@ -5973,10 +6270,14 @@ impl Antigravity {
                 // stream as `<childConversationId>:<toolCallId>`. Their own `transcript.jsonl`
                 // projects their full work into the subagent view, so keep the parent timeline
                 // clean while still tracking open child calls for permission prompts and wakeups.
-                if let Some(child_cid) = forwarded_child_tool_session_id(&id, self.session.as_deref())
+                if let Some(child_cid) =
+                    forwarded_child_tool_session_id(&id, self.session.as_deref())
                 {
                     let child_cid = child_cid.to_owned();
-                    let entry = self.child_calls.entry(id.clone()).or_insert_with(|| json!({}));
+                    let entry = self
+                        .child_calls
+                        .entry(id.clone())
+                        .or_insert_with(|| json!({}));
                     if kind == "tool_call" {
                         *entry = json!({});
                     }
@@ -6217,7 +6518,10 @@ mod tests {
         let pending = sign_in_link(&link).unwrap();
         assert_eq!(
             pending,
-            Pending::Loopback { redirect: "http://127.0.0.1:47123/".into(), state: "s1".into() }
+            Pending::Loopback {
+                redirect: "http://127.0.0.1:47123/".into(),
+                state: "s1".into()
+            }
         );
         for wrong in [
             link.replace("accounts.google.com", "accounts.example.com"),
@@ -6273,10 +6577,22 @@ mod tests {
 
     #[test]
     fn a_pasted_reply_is_this_sign_in_s() {
-        let pending = Pending::Loopback { redirect: "http://127.0.0.1:47123/".into(), state: "s1".into() };
+        let pending = Pending::Loopback {
+            redirect: "http://127.0.0.1:47123/".into(),
+            state: "s1".into(),
+        };
         let reply = "http://127.0.0.1:47123/?state=s1&code=4%2F0abc&scope=x&iss=https%3A%2F%2Faccounts.google.com";
-        assert_eq!(reply_for(&pending, &format!(" {reply} ")), Ok(reply.to_owned()));
-        assert!(reply_for(&pending, "http://127.0.0.1:47123/?state=s1&error=access_denied").is_ok());
+        assert_eq!(
+            reply_for(&pending, &format!(" {reply} ")),
+            Ok(reply.to_owned())
+        );
+        assert!(
+            reply_for(
+                &pending,
+                "http://127.0.0.1:47123/?state=s1&error=access_denied"
+            )
+            .is_ok()
+        );
         for wrong in [
             "http://127.0.0.1:47123/?state=s2&code=c",
             "http://127.0.0.1:47124/?state=s1&code=c",
@@ -6345,7 +6661,10 @@ mod tests {
         }
         assert_eq!(get(&personal, "GEMINI_HOME"), Some("/h"));
         assert_eq!(get(&personal, "AGY_ACP_FORCE_FILE_STORAGE"), Some("1"));
-        assert_eq!(get(&personal, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"), Some("1"));
+        assert_eq!(
+            get(&personal, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+            Some("1")
+        );
         assert_eq!(get(&personal, "AGY_CLI_DISABLE_AUTO_UPDATE"), Some("true"));
         assert_eq!(get(&personal, "TMPDIR"), Some("/h/runs/1"));
         assert_eq!(get(&personal, "BROWSER"), Some("/h/browser"));
@@ -6360,8 +6679,16 @@ mod tests {
                 other,
             );
             assert_eq!(get(&env, "SSH_CONNECTION"), None, "{other}");
-            assert_eq!(get(&env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"), None, "{other}");
-            assert_eq!(get(&env, "AGY_CLI_DISABLE_AUTO_UPDATE"), Some("true"), "{other}");
+            assert_eq!(
+                get(&env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+                None,
+                "{other}"
+            );
+            assert_eq!(
+                get(&env, "AGY_CLI_DISABLE_AUTO_UPDATE"),
+                Some("true"),
+                "{other}"
+            );
         }
     }
 
@@ -6395,7 +6722,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let settings = json!({"env":{"GEMINI_HOME":dir.path()}});
         let initial = auth_status(&settings);
-        assert_eq!((&initial["loggedIn"], &initial["authStatus"]), (&json!(false), &json!("unknown")));
+        assert_eq!(
+            (&initial["loggedIn"], &initial["authStatus"]),
+            (&json!(false), &json!("unknown"))
+        );
         let app = dir.path().join(APP_DATA);
         std::fs::create_dir_all(&app).unwrap();
         // Token files (both 1.5 and legacy) count as authenticated.
@@ -6412,19 +6742,43 @@ mod tests {
         // Legacy Keychain-era `oauth-personal` marker with no local token file
         // requires signing in again into isolated file storage.
         save_auth_state(dir.path(), "oauth-personal", "authenticated");
-        assert_eq!((&auth_status(&settings)["loggedIn"], &auth_status(&settings)["authStatus"]), (&json!(false), &json!("unauthenticated")));
+        assert_eq!(
+            (
+                &auth_status(&settings)["loggedIn"],
+                &auth_status(&settings)["authStatus"]
+            ),
+            (&json!(false), &json!("unauthenticated"))
+        );
         // Explicit sign-out wins even when a stale token file exists.
         std::fs::write(app.join("antigravity-oauth-token"), "{}").unwrap();
         save_auth_state(dir.path(), "oauth-personal", "unauthenticated");
-        assert_eq!((&auth_status(&settings)["loggedIn"], &auth_status(&settings)["authStatus"]), (&json!(false), &json!("unauthenticated")));
+        assert_eq!(
+            (
+                &auth_status(&settings)["loggedIn"],
+                &auth_status(&settings)["authStatus"]
+            ),
+            (&json!(false), &json!("unauthenticated"))
+        );
         std::fs::remove_file(app.join("antigravity-oauth-token")).unwrap();
         // `oauth-business` may store credentials in the OS keyring without a local token file.
         let business = json!({"authMethod":"oauth-business","env":{"GEMINI_HOME":dir.path()}});
         assert_eq!(auth_status(&business)["authStatus"], "unknown");
         save_auth_state(dir.path(), "oauth-business", "authenticated");
-        assert_eq!((&auth_status(&business)["loggedIn"], &auth_status(&business)["authStatus"]), (&json!(true), &json!("authenticated")));
+        assert_eq!(
+            (
+                &auth_status(&business)["loggedIn"],
+                &auth_status(&business)["authStatus"]
+            ),
+            (&json!(true), &json!("authenticated"))
+        );
         save_auth_state(dir.path(), "oauth-business", "unauthenticated");
-        assert_eq!((&auth_status(&business)["loggedIn"], &auth_status(&business)["authStatus"]), (&json!(false), &json!("unauthenticated")));
+        assert_eq!(
+            (
+                &auth_status(&business)["loggedIn"],
+                &auth_status(&business)["authStatus"]
+            ),
+            (&json!(false), &json!("unauthenticated"))
+        );
         // Switching authMethod ignores another method's marker.
         let key_missing = json!({"authMethod":"gemini-api-key","env":{"GEMINI_HOME":dir.path()}});
         assert_eq!(auth_status(&key_missing)["authStatus"], "unauthenticated");
@@ -6454,7 +6808,10 @@ mod tests {
             std::fs::read_link(profile.join("AGENTS.md")).unwrap(),
             user_gemini.join("AGENTS.md")
         );
-        assert_eq!(std::fs::read_to_string(profile.join("GEMINI.md")).unwrap(), "own");
+        assert_eq!(
+            std::fs::read_to_string(profile.join("GEMINI.md")).unwrap(),
+            "own"
+        );
         assert_eq!(
             std::fs::read_link(profile.join("config/skills")).unwrap(),
             user_gemini.join("config/skills")
@@ -6623,7 +6980,10 @@ mod tests {
                     "There was a network issue connecting to the server, please try again."
                 );
             }
-            other => panic!("expected transient network Idle failure, got {:?}", std::mem::discriminant(other)),
+            other => panic!(
+                "expected transient network Idle failure, got {:?}",
+                std::mem::discriminant(other)
+            ),
         }
     }
 
@@ -7058,7 +7418,9 @@ mod tests {
             "content":{"type":"text","text":"summary"}});
         replay.apply(&chunk);
         replay.apply(&json!({"sessionUpdate":"compaction_update","compactionId":"two","status":"in_progress"}));
-        replay.apply(&json!({"sessionUpdate":"compaction_update","compactionId":"one","status":"completed"}));
+        replay.apply(
+            &json!({"sessionUpdate":"compaction_update","compactionId":"one","status":"completed"}),
+        );
         replay.apply(&chunk);
         assert_eq!(replay.items.len(), 2);
         assert_eq!(replay.items[0]["status"], "completed");
@@ -7085,11 +7447,26 @@ mod tests {
             ]
         }));
         assert_eq!(cmds.borrow().len(), 1);
-        let list = cmds.borrow()[0].as_ref().unwrap().as_array().unwrap().clone();
+        let list = cmds.borrow()[0]
+            .as_ref()
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
         let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
         assert_eq!(
             names,
-            ["plan", "swarm", "model", "permissions", "mcp", "new", "resume", "status", "memory"]
+            [
+                "plan",
+                "swarm",
+                "model",
+                "permissions",
+                "mcp",
+                "new",
+                "resume",
+                "status",
+                "memory"
+            ]
         );
         assert_eq!(list[0]["argumentHint"], "<task>");
         assert_eq!(list[2]["description"], "Pick a model");
@@ -7124,10 +7501,19 @@ mod tests {
                 "Model": "flash"
             }
         }));
-        assert_eq!(items.borrow().last().unwrap()["detail"]["type"], "sub_agent");
+        assert_eq!(
+            items.borrow().last().unwrap()["detail"]["type"],
+            "sub_agent"
+        );
         assert_eq!(subs.borrow().last().unwrap()["id"], "call_sub1");
-        assert_eq!(subs.borrow().last().unwrap()["title"], "Mobile UI Inspector");
-        assert_eq!(subs.borrow().last().unwrap()["subtitle"], "research · flash");
+        assert_eq!(
+            subs.borrow().last().unwrap()["title"],
+            "Mobile UI Inspector"
+        );
+        assert_eq!(
+            subs.borrow().last().unwrap()["subtitle"],
+            "research · flash"
+        );
         assert_eq!(subs.borrow().last().unwrap()["status"], "running");
 
         // Completing `invoke_subagent` records `conversationId` and keeps subagent `running`.
@@ -7197,9 +7583,18 @@ mod tests {
                 "@fix-1 ({w1_cid})\n@fix-2 ({w2_cid})"
             )}}]
         }));
-        assert_eq!(items.borrow().last().unwrap()["detail"]["type"], "sub_agent");
-        assert_eq!(agent.subagents["call_sw1:fix-1"].conversation_id.as_deref(), Some(w1_cid));
-        assert_eq!(agent.subagents["call_sw1:fix-2"].conversation_id.as_deref(), Some(w2_cid));
+        assert_eq!(
+            items.borrow().last().unwrap()["detail"]["type"],
+            "sub_agent"
+        );
+        assert_eq!(
+            agent.subagents["call_sw1:fix-1"].conversation_id.as_deref(),
+            Some(w1_cid)
+        );
+        assert_eq!(
+            agent.subagents["call_sw1:fix-2"].conversation_id.as_deref(),
+            Some(w2_cid)
+        );
 
         agent.update(&json!({
             "sessionUpdate": "tool_call",
@@ -7228,7 +7623,11 @@ mod tests {
         assert!(plain.get("_meta").is_none());
         assert!(plain.get("additionalDirectories").is_none());
 
-        let blank = session_open_params(json!({"cwd":"/w","mcpServers":[]}), Some("   "), &["  ".into()]);
+        let blank = session_open_params(
+            json!({"cwd":"/w","mcpServers":[]}),
+            Some("   "),
+            &["  ".into()],
+        );
         assert!(blank.get("_meta").is_none());
         assert!(blank.get("additionalDirectories").is_none());
 
@@ -7256,7 +7655,12 @@ mod tests {
         let models = Rc::new(RefCell::new(Vec::<String>::new()));
         let thinkings = Rc::new(RefCell::new(Vec::<String>::new()));
         let titles = Rc::new(RefCell::new(Vec::<String>::new()));
-        let (m1, m2, m3, m4) = (modes.clone(), models.clone(), thinkings.clone(), titles.clone());
+        let (m1, m2, m3, m4) = (
+            modes.clone(),
+            models.clone(),
+            thinkings.clone(),
+            titles.clone(),
+        );
         let mut agent = test_agent(Box::new(move |event| match event {
             Event::Mode(v) => m1.borrow_mut().push(v),
             Event::Model(v) => m2.borrow_mut().push(v),
@@ -7322,11 +7726,19 @@ mod tests {
         agent.model = Choice::of(&config, "model");
         agent.thinking = Choice::of(&config, "thought_level");
         agent.start.model = Some("first".into());
-        agent.command(Command::Thinking(Some("low".into()))).await.unwrap();
+        agent
+            .command(Command::Thinking(Some("low".into())))
+            .await
+            .unwrap();
         agent.update(&json!({"sessionUpdate":"config_option_update","configOptions":[model]}));
         assert_eq!(agent.start.thinking.as_deref(), Some("low"));
-        agent.command(Command::Model(Some("next".into()))).await.unwrap();
-        agent.update(&json!({"sessionUpdate":"config_option_update","configOptions":[model,thinking]}));
+        agent
+            .command(Command::Model(Some("next".into())))
+            .await
+            .unwrap();
+        agent.update(
+            &json!({"sessionUpdate":"config_option_update","configOptions":[model,thinking]}),
+        );
         assert_eq!(agent.start.thinking.as_deref(), Some("low"));
         assert_eq!(agent.start.model.as_deref(), Some("next"));
     }
@@ -7357,8 +7769,12 @@ mod tests {
         record_probe_options(&mut next, &options);
         assert!(save_models(dir.path(), next, false, None).unwrap());
         let cached = models(&settings);
-        assert!(cached.iter().all(|model| model["thinkingOptions"] == json!([])
-            && model["defaultThinkingOptionId"].is_null()));
+        assert!(
+            cached
+                .iter()
+                .all(|model| model["thinkingOptions"] == json!([])
+                    && model["defaultThinkingOptionId"].is_null())
+        );
     }
 
     #[test]
@@ -7367,11 +7783,15 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(APP_DATA)).unwrap();
         let mut agent = test_agent(Box::new(|_| {}));
         agent.start.settings = json!({"env":{"GEMINI_HOME":dir.path()}});
-        let model = |current: &str| json!({"id":"model","currentValue":current,"options":[
-            {"value":"gemini-4-neon"},{"value":"claude-opus-5-5"}
-        ]});
-        let levels = |values: &[&str]| json!({"id":"thought_level","currentValue":"high",
-            "options":values.iter().map(|value| json!({"value":value})).collect::<Vec<_>>()});
+        let model = |current: &str| {
+            json!({"id":"model","currentValue":current,"options":[
+                {"value":"gemini-4-neon"},{"value":"claude-opus-5-5"}
+            ]})
+        };
+        let levels = |values: &[&str]| {
+            json!({"id":"thought_level","currentValue":"high",
+            "options":values.iter().map(|value| json!({"value":value})).collect::<Vec<_>>()})
+        };
         let gemini = json!({"sessionUpdate":"config_option_update","configOptions":[
             model("gemini-4-neon"), levels(&["low","medium","high","xhigh"])
         ]});
@@ -7394,7 +7814,8 @@ mod tests {
     }
 
     #[test]
-    fn config_option_update_caches_models_preserves_thinking_and_defaults_and_emits_provider_models() {
+    fn config_option_update_caches_models_preserves_thinking_and_defaults_and_emits_provider_models()
+     {
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -7542,8 +7963,16 @@ mod tests {
             Some(&cwd),
         )
         .unwrap();
-        assert!(added.iter().any(|s| s["name"] == "my-api" && s["scope"] == "profile" && s["status"] == "enabled"));
-        assert!(added.iter().any(|s| s["name"] == "proj-fs" && s["scope"] == "project" && s["editable"] == false));
+        assert!(
+            added.iter().any(|s| s["name"] == "my-api"
+                && s["scope"] == "profile"
+                && s["status"] == "enabled")
+        );
+        assert!(
+            added.iter().any(|s| s["name"] == "proj-fs"
+                && s["scope"] == "project"
+                && s["editable"] == false)
+        );
 
         let toggled = mutate_mcp_server(
             &settings,
@@ -7552,23 +7981,34 @@ mod tests {
             Some(&cwd),
         )
         .unwrap();
-        assert!(toggled.iter().any(|s| s["name"] == "my-api" && s["status"] == "disabled"));
+        assert!(
+            toggled
+                .iter()
+                .any(|s| s["name"] == "my-api" && s["status"] == "disabled")
+        );
 
         // ACP `session_mcp_servers` includes project servers with EnvVariable/HttpHeader arrays and respects capabilities.
         let acp_stdio_only = session_mcp_servers(&settings, &cwd, false, false);
         assert_eq!(acp_stdio_only.len(), 1);
         assert_eq!(acp_stdio_only[0]["name"], "proj-fs");
-        assert_eq!(acp_stdio_only[0]["env"], json!([{"name":"ROOT","value":"/w"}]));
+        assert_eq!(
+            acp_stdio_only[0]["env"],
+            json!([{"name":"ROOT","value":"/w"}])
+        );
 
         let acp_all = session_mcp_servers(&settings, &cwd, true, true);
         assert_eq!(acp_all.len(), 2);
         let http = acp_all.iter().find(|s| s["name"] == "proj-http").unwrap();
         assert_eq!(http["type"], "http");
         assert_eq!(http["url"], "https://mcp.example.com");
-        assert_eq!(http["headers"], json!([{"name":"Authorization","value":"Bearer k"}]));
+        assert_eq!(
+            http["headers"],
+            json!([{"name":"Authorization","value":"Bearer k"}])
+        );
 
         // Removing profile server leaves project servers intact.
-        let after_rm = mutate_mcp_server(&settings, "remove", &json!({"name": "my-api"}), Some(&cwd)).unwrap();
+        let after_rm =
+            mutate_mcp_server(&settings, "remove", &json!({"name": "my-api"}), Some(&cwd)).unwrap();
         assert!(!after_rm.iter().any(|s| s["name"] == "my-api"));
 
         // Host-managed `aries_orch` MCP server is injected ONLY when `can_orchestrate` is true
@@ -7648,7 +8088,10 @@ mod tests {
             .find(|s| s["name"] == "aries_orch")
             .expect("injected aries_orch");
         assert_eq!(orch["command"], "/tmp/aries-svc/bin/aries");
-        assert_eq!(orch["args"], json!(["mcp-orch", "--home", "/tmp/aries-svc"]));
+        assert_eq!(
+            orch["args"],
+            json!(["mcp-orch", "--home", "/tmp/aries-svc"])
+        );
         assert_eq!(
             orch["env"],
             json!([
@@ -7669,19 +8112,33 @@ mod tests {
         let mut replay = SessionReplay::default();
         replay.apply(&json!({"sessionUpdate":"user_message_chunk","content":{"text":"Fix "}}));
         replay.apply(&json!({"sessionUpdate":"user_message_chunk","content":{"text":"bug"}}));
-        replay.apply(&json!({"sessionUpdate":"agent_thought_chunk","content":{"text":"checking..."}}));
+        replay.apply(
+            &json!({"sessionUpdate":"agent_thought_chunk","content":{"text":"checking..."}}),
+        );
         replay.apply(&json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"run_command","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"cargo test"}}));
         replay.apply(&json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}));
-        replay.apply(&json!({"sessionUpdate":"agent_message_chunk","content":{"text":"All good."}}));
-        replay.apply(&json!({"sessionUpdate":"plan","entries":[{"content":"Ship","status":"completed"}]}));
+        replay
+            .apply(&json!({"sessionUpdate":"agent_message_chunk","content":{"text":"All good."}}));
+        replay.apply(
+            &json!({"sessionUpdate":"plan","entries":[{"content":"Ship","status":"completed"}]}),
+        );
 
         assert_eq!(replay.items.len(), 5);
-        assert_eq!(replay.items[0], json!({"type":"user_message","text":"Fix bug"}));
-        assert_eq!(replay.items[1], json!({"type":"reasoning","text":"checking..."}));
+        assert_eq!(
+            replay.items[0],
+            json!({"type":"user_message","text":"Fix bug"})
+        );
+        assert_eq!(
+            replay.items[1],
+            json!({"type":"reasoning","text":"checking..."})
+        );
         assert_eq!(replay.items[2]["type"], "tool_call");
         assert_eq!(replay.items[2]["status"], "completed");
         assert_eq!(replay.items[2]["detail"]["command"], "cargo test");
-        assert_eq!(replay.items[3], json!({"type":"assistant_message","text":"All good."}));
+        assert_eq!(
+            replay.items[3],
+            json!({"type":"assistant_message","text":"All good."})
+        );
         assert_eq!(replay.items[4]["type"], "todo_list");
     }
 
@@ -7739,7 +8196,10 @@ mod tests {
         let art = items.borrow().last().cloned().unwrap();
         assert_eq!(art["detail"]["type"], "write");
         assert_eq!(art["detail"]["filePath"], "/w/plan.md");
-        assert_eq!(art["detail"]["artifact"]["summary"], "Database migration plan for review");
+        assert_eq!(
+            art["detail"]["artifact"]["summary"],
+            "Database migration plan for review"
+        );
         assert_eq!(art["detail"]["artifact"]["userFacing"], true);
         assert_eq!(art["detail"]["artifact"]["requestFeedback"], true);
 
@@ -7787,7 +8247,11 @@ mod tests {
         let settings = json!({"env": {"GEMINI_HOME": profile.display().to_string()}});
         let cwd_str = cwd.display().to_string();
 
-        let feats = features(&settings, Some(&cwd_str), &json!({"sandbox": true, "agent": "reviewer"}));
+        let feats = features(
+            &settings,
+            Some(&cwd_str),
+            &json!({"sandbox": true, "agent": "reviewer"}),
+        );
         let sandbox = feats.iter().find(|f| f["id"] == "sandbox").unwrap();
         assert_eq!(sandbox["type"], "toggle");
         assert_eq!(sandbox["value"], true);
@@ -7908,17 +8372,26 @@ mod tests {
             "status": "in_progress",
             "rawInput": {"TypeName": "research", "Role": "Audit Worker", "Prompt": "Audit repo"}
         }));
-        assert!(agent.has_pollable_subagent(), "must stay pollable while conversationId is unresolved");
+        assert!(
+            agent.has_pollable_subagent(),
+            "must stay pollable while conversationId is unresolved"
+        );
         agent.update(&json!({
             "sessionUpdate": "tool_call_update",
             "toolCallId": "call_sub",
             "status": "completed"
         }));
-        assert_eq!(agent.subagents["call_sub"].conversation_id.as_deref(), Some(sub_cid));
+        assert_eq!(
+            agent.subagents["call_sub"].conversation_id.as_deref(),
+            Some(sub_cid)
+        );
 
         // Poll picks up the model from `transcript.jsonl`.
         agent.poll_subagents();
-        assert_eq!(agent.subagents["call_sub"].model.as_deref(), Some("gemini-4-neon-xhigh"));
+        assert_eq!(
+            agent.subagents["call_sub"].model.as_deref(),
+            Some("gemini-4-neon-xhigh")
+        );
         assert_eq!(agent.subagents["call_sub"].status, "running");
 
         // Forwarded child tool call `<child_cid>:<call_id>` must NOT pollute parent timeline.
@@ -7931,14 +8404,26 @@ mod tests {
             "status": "in_progress",
             "rawInput": {"Path": "/w/a.rs"}
         }));
-        assert_eq!(items.borrow().len(), items_before, "forwarded child tool call must not appear in parent timeline");
-        assert!(agent.child_calls.contains_key(&format!("{sub_cid}:call_child_1")));
+        assert_eq!(
+            items.borrow().len(),
+            items_before,
+            "forwarded child tool call must not appear in parent timeline"
+        );
+        assert!(
+            agent
+                .child_calls
+                .contains_key(&format!("{sub_cid}:call_child_1"))
+        );
         agent.update(&json!({
             "sessionUpdate": "tool_call_update",
             "toolCallId": format!("{sub_cid}:call_child_1"),
             "status": "completed"
         }));
-        assert!(!agent.child_calls.contains_key(&format!("{sub_cid}:call_child_1")));
+        assert!(
+            !agent
+                .child_calls
+                .contains_key(&format!("{sub_cid}:call_child_1"))
+        );
 
         // Swarm `add` with empty ACP output resolves via `members.json` and adopts extra members.
         std::fs::write(
@@ -7973,8 +8458,14 @@ mod tests {
             "status": "completed",
             "rawInput": {"action": "add", "name": "reviewer", "brief": "Review changes"}
         }));
-        assert_eq!(agent.subagents["call_sw_add"].conversation_id.as_deref(), Some(w1_cid));
-        assert_eq!(agent.subagents["call_sw_add"].swarm_title.as_deref(), Some("Release Swarm"));
+        assert_eq!(
+            agent.subagents["call_sw_add"].conversation_id.as_deref(),
+            Some(w1_cid)
+        );
+        assert_eq!(
+            agent.subagents["call_sw_add"].swarm_title.as_deref(),
+            Some("Release Swarm")
+        );
         // Mid-turn, unseen roster entries wait until the turn settles so they don't race `swarm add`.
         assert!(!agent.subagents.contains_key(&format!("swarm:{mon_cid}")));
 
@@ -7982,7 +8473,10 @@ mod tests {
         agent.busy = false;
         agent.poll_subagents();
         assert!(agent.subagents.contains_key(&format!("swarm:{mon_cid}")));
-        assert_eq!(agent.subagents[&format!("swarm:{mon_cid}")].status, "completed");
+        assert_eq!(
+            agent.subagents[&format!("swarm:{mon_cid}")].status,
+            "completed"
+        );
         assert_eq!(agent.subagents["call_sw_add"].status, "completed");
         agent.update(&json!({
             "sessionUpdate": "tool_call",

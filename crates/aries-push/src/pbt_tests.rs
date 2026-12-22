@@ -165,7 +165,10 @@ fn p27_service_file_newest_per_token_keeps_last_occurrence_in_order() {
         }
         let got_pairings: Vec<&str> = sf.devices.iter().map(|w| w.pairing.as_str()).collect();
         let exp_pairings: Vec<String> = expected_indices.iter().map(|i| format!("p-{i}")).collect();
-        assert_eq!(got_pairings, exp_pairings.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(
+            got_pairings,
+            exp_pairings.iter().map(String::as_str).collect::<Vec<_>>()
+        );
     }
 }
 
@@ -210,7 +213,10 @@ fn p27_check_act_roundtrip_and_rejection_invariants() {
         let sealed = seal(&pubk, &plain);
 
         // Valid open within ACT_LIFE
-        assert_eq!(check_act(&sec, &sealed, &tokens, now), Ok((tok.clone(), act.clone())));
+        assert_eq!(
+            check_act(&sec, &sealed, &tokens, now),
+            Ok((tok.clone(), act.clone()))
+        );
         assert_eq!(
             check_act(&sec, &sealed, &tokens, now + ACT_LIFE),
             Ok((tok.clone(), act.clone()))

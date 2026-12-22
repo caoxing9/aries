@@ -442,7 +442,9 @@ fn automations(
 /// `followup.md` there; `None` without either.
 fn follow_up(folder: &Path, automation: &Value) -> Option<String> {
     let said = match text(automation, "followUp") {
-        Some(name) if !name.contains('\n') && folder.join(&name).is_file() => fs::read_to_string(folder.join(&name)).ok()?,
+        Some(name) if !name.contains('\n') && folder.join(&name).is_file() => {
+            fs::read_to_string(folder.join(&name)).ok()?
+        }
         Some(words) => words,
         None => fs::read_to_string(folder.join("followup.md")).ok()?,
     };
@@ -1449,11 +1451,13 @@ pub(crate) async fn run_todo_action(
         .get(action_id)
         .and_then(|entry| entry["command"].as_str())
         .ok_or_else(|| {
-            TodoActionError::Definite(format!("Plugin {plugin_id} has no todoAction '{action_id}'"))
+            TodoActionError::Definite(format!(
+                "Plugin {plugin_id} has no todoAction '{action_id}'"
+            ))
         })?;
     let dir = plugin["dir"].as_str().unwrap_or_default();
-    let input = serde_json::to_vec(payload)
-        .map_err(|e| TodoActionError::Definite(e.to_string()))?;
+    let input =
+        serde_json::to_vec(payload).map_err(|e| TodoActionError::Definite(e.to_string()))?;
     let output = match run_in_group_outcome(
         command,
         dir,
@@ -1745,7 +1749,11 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             .find(|param| param["name"] == name)
             .ok_or("Unknown parameter")?;
         let (field, timeout, timeout_msg) = if kind == "plugin/param-check" {
-            ("check", Duration::from_secs(10), "Check took longer than 10s")
+            (
+                "check",
+                Duration::from_secs(10),
+                "Check took longer than 10s",
+            )
         } else {
             match request["action"].as_str() {
                 Some("install") => (
@@ -2259,11 +2267,27 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let entry = r#"{"providerId":"other","displayName":"Other","windows":[{"id":"weekly","label":"Weekly","usedPct":40}]}"#;
         let more = home.path().join("plugins/more");
-        put(&more, INTEGRATION, r#"{"id":"more","usage":"cat read.json"}"#);
-        put(&more, "read.json", &format!(r#"{{"providers":[{entry},{{"windows":[]}}]}}"#));
+        put(
+            &more,
+            INTEGRATION,
+            r#"{"id":"more","usage":"cat read.json"}"#,
+        );
+        put(
+            &more,
+            "read.json",
+            &format!(r#"{{"providers":[{entry},{{"windows":[]}}]}}"#),
+        );
         // One that fails, and one that says something else, add nothing.
-        put(&home.path().join("plugins/broken"), INTEGRATION, r#"{"id":"broken","usage":"exit 1"}"#);
-        put(&home.path().join("plugins/odd"), INTEGRATION, r#"{"id":"odd","usage":"echo hello"}"#);
+        put(
+            &home.path().join("plugins/broken"),
+            INTEGRATION,
+            r#"{"id":"broken","usage":"exit 1"}"#,
+        );
+        put(
+            &home.path().join("plugins/odd"),
+            INTEGRATION,
+            r#"{"id":"odd","usage":"echo hello"}"#,
+        );
         let read = usage(home.path()).await;
         assert_eq!(read.len(), 1);
         assert_eq!(read[0]["providerId"], "other");
@@ -2742,7 +2766,10 @@ mod tests {
         .await;
         assert!(ready.is_ok(), "fake npm did not start within 10s");
         let npm_pid = fs::read_to_string(&npm_pid_file).unwrap().trim().to_owned();
-        let grand_pid = fs::read_to_string(&grand_pid_file).unwrap().trim().to_owned();
+        let grand_pid = fs::read_to_string(&grand_pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
         assert!(!npm_pid.is_empty() && !grand_pid.is_empty());
 
         drop(task);
@@ -2829,26 +2856,42 @@ mod tests {
         assert_eq!(summary["todoActions"]["no-preview"]["hasPreview"], false);
 
         // Action lacking `previewCommand` is rejected before executing `command`.
-        let err = super::run_todo_action_preview(home.path(), "demo-todo-plugin", "no-preview", &json!({}))
-            .await
-            .unwrap_err();
+        let err = super::run_todo_action_preview(
+            home.path(),
+            "demo-todo-plugin",
+            "no-preview",
+            &json!({}),
+        )
+        .await
+        .unwrap_err();
         assert!(err.contains("previewCommand"), "unexpected error: {err}");
 
         // Action with `previewCommand` executes read-only preview cleanly.
-        let prev = super::run_todo_action_preview(home.path(), "demo-todo-plugin", "uncertain-send", &json!({}))
-            .await
-            .unwrap();
+        let prev = super::run_todo_action_preview(
+            home.path(),
+            "demo-todo-plugin",
+            "uncertain-send",
+            &json!({}),
+        )
+        .await
+        .unwrap();
         assert_eq!(prev["destination"], "u1");
 
         // Delivery errors are strictly classified into Uncertain vs Definite.
-        let uncertain = super::run_todo_action(home.path(), "demo-todo-plugin", "uncertain-send", &json!({}))
-            .await
-            .unwrap_err();
+        let uncertain = super::run_todo_action(
+            home.path(),
+            "demo-todo-plugin",
+            "uncertain-send",
+            &json!({}),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(uncertain, super::TodoActionError::Uncertain(_)));
 
-        let definite = super::run_todo_action(home.path(), "demo-todo-plugin", "definite-fail", &json!({}))
-            .await
-            .unwrap_err();
+        let definite =
+            super::run_todo_action(home.path(), "demo-todo-plugin", "definite-fail", &json!({}))
+                .await
+                .unwrap_err();
         assert!(matches!(definite, super::TodoActionError::Definite(_)));
     }
 
@@ -2927,7 +2970,10 @@ mod tests {
                 fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
             }
             let alive = unsafe { kill(gpid, 0) } == 0;
-            assert!(!alive, "grandchild pid {gpid} should have been killed with process group");
+            assert!(
+                !alive,
+                "grandchild pid {gpid} should have been killed with process group"
+            );
         }
     }
 }

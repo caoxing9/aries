@@ -288,17 +288,35 @@ fn diff(path: &str, patch: &str) -> Value {
 /// added and removed, as the changes panel counts them (against HEAD);
 /// `None` for a folder that is not one.
 pub async fn summary(cwd: &str) -> Option<(String, u64, u64)> {
-    if command(cwd, "git", &["rev-parse", "--is-inside-work-tree"]).await.ok()? != "true" {
+    if command(cwd, "git", &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .ok()?
+        != "true"
+    {
         return None;
     }
-    let branch = command(cwd, "git", &["branch", "--show-current"]).await.unwrap_or_default();
+    let branch = command(cwd, "git", &["branch", "--show-current"])
+        .await
+        .unwrap_or_default();
     let (mut added, mut removed) = (0, 0);
-    if let Ok(stats) = command(cwd, "git", &["diff", "--no-renames", "--numstat", "HEAD", "--"]).await {
+    if let Ok(stats) = command(
+        cwd,
+        "git",
+        &["diff", "--no-renames", "--numstat", "HEAD", "--"],
+    )
+    .await
+    {
         for row in stats.lines() {
             let mut fields = row.split('\t');
             // A binary file says "-": no lines.
-            added += fields.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-            removed += fields.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+            added += fields
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(0);
+            removed += fields
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(0);
         }
     }
     Some((branch, added, removed))
@@ -472,7 +490,8 @@ pub async fn execute(kind: &str, cwd: &str, request: &Value) -> Result<Value, St
             command(cwd, "gh", &["pr", "merge", method]).await?;
             // Record the exact remote PR head SHA confirmed by GitHub rather than local `HEAD`,
             // so an unpushed local commit beyond the merged PR is never mistaken for merged.
-            if let Ok(text) = command(cwd, "gh", &["pr", "view", "--json", "headRefOid,state"]).await
+            if let Ok(text) =
+                command(cwd, "gh", &["pr", "view", "--json", "headRefOid,state"]).await
                 && let Ok(parsed) = serde_json::from_str::<Value>(&text)
                 && parsed["state"].as_str() == Some("MERGED")
                 && let Some(sha) = parsed["headRefOid"]
@@ -570,7 +589,10 @@ pub async fn head_sha(cwd: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(crate) async fn bench_diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool), String> {
+pub(crate) async fn bench_diff_files_against(
+    cwd: &str,
+    base: &str,
+) -> Result<(Vec<Value>, bool), String> {
     diff_files_against(cwd, base).await
 }
 
@@ -719,10 +741,14 @@ async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool),
             None => unshown(&path, "too_large", added, removed),
         });
     }
-    for path in command(cwd, "git", &["ls-files", "--others", "--exclude-standard", "-z"])
-        .await?
-        .split('\0')
-        .filter(|path| !path.is_empty())
+    for path in command(
+        cwd,
+        "git",
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    .await?
+    .split('\0')
+    .filter(|path| !path.is_empty())
     {
         if files.len() >= 200 {
             diff_too_large = true;
@@ -811,7 +837,10 @@ async fn command_env(
 /// isolated temporary `GIT_INDEX_FILE` so `root`'s working tree and `.git/index`
 /// are never mutated. Returns `Ok(Some(snapshot_sha))` when dirty changes
 /// differ from `head_sha`, or `Ok(None)` when clean.
-async fn create_dirty_snapshot_commit(root: &str, head_sha: &str) -> Result<Option<String>, String> {
+async fn create_dirty_snapshot_commit(
+    root: &str,
+    head_sha: &str,
+) -> Result<Option<String>, String> {
     let status = command(root, "git", &["status", "--porcelain"]).await?;
     if status.trim().is_empty() {
         return Ok(None);
@@ -1096,12 +1125,17 @@ pub async fn diff_summary(cwd: &str, base: Option<&str>) -> Option<Value> {
     let mut additions: u64 = 0;
     let mut deletions: u64 = 0;
     let mut files: Vec<String> = Vec::new();
-    let stats = command(root, "git", &["diff", "--no-renames", "--numstat", target, "--"])
-        .await
-        .ok()?;
+    let stats = command(
+        root,
+        "git",
+        &["diff", "--no-renames", "--numstat", target, "--"],
+    )
+    .await
+    .ok()?;
     for row in stats.lines() {
         let mut fields = row.splitn(3, '\t');
-        let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
+        let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next())
+        else {
             continue;
         };
         additions += add.parse::<u64>().unwrap_or(0);
@@ -1411,11 +1445,16 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
     {
         return None;
     }
-    let status = capped(cwd, "git", &["-c", "core.fsmonitor=false", "status", "--short", "--", "."], 24_000)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "Status unavailable or over the review limit.".into());
+    let status = capped(
+        cwd,
+        "git",
+        &["-c", "core.fsmonitor=false", "status", "--short", "--", "."],
+        24_000,
+    )
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| "Status unavailable or over the review limit.".into());
     let mut args = REVIEW_DIFF_ARGS.to_vec();
     args.extend(["--name-only", "-z", "HEAD", "--", "."]);
     let names = capped(cwd, "git", &args, 12_000)
@@ -1441,7 +1480,11 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
         out.push('\n');
     }
     if let Some(current) = &patch {
-        out.push_str(&format!("\n{}\nDiff:\n{}", current.version(), current.patch));
+        out.push_str(&format!(
+            "\n{}\nDiff:\n{}",
+            current.version(),
+            current.patch
+        ));
     } else {
         out.push_str("\nNo scoped tracked patch (unavailable, filtered, non-regular or over 128 files / 32 MiB of source / 2 MiB of diff). Check files directly.");
     }
@@ -1532,14 +1575,16 @@ async fn run_git_apply(
 /// symlink target, or bounded-memory byte-for-byte streaming (never following symlinks or opening FIFOs).
 fn untracked_entries_identical(src: &Path, dst: &Path) -> bool {
     use std::io::Read;
-    let (Ok(src_meta), Ok(dst_meta)) = (std::fs::symlink_metadata(src), std::fs::symlink_metadata(dst)) else {
+    let (Ok(src_meta), Ok(dst_meta)) = (
+        std::fs::symlink_metadata(src),
+        std::fs::symlink_metadata(dst),
+    ) else {
         return false;
     };
     let src_ty = src_meta.file_type();
     let dst_ty = dst_meta.file_type();
     if src_ty.is_symlink() {
-        return dst_ty.is_symlink()
-            && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
+        return dst_ty.is_symlink() && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
     }
     if !src_ty.is_file() || !dst_ty.is_file() {
         return false;
@@ -1554,7 +1599,8 @@ fn untracked_entries_identical(src: &Path, dst: &Path) -> bool {
             return false;
         }
     }
-    let (Ok(mut f_src), Ok(mut f_dst)) = (std::fs::File::open(src), std::fs::File::open(dst)) else {
+    let (Ok(mut f_src), Ok(mut f_dst)) = (std::fs::File::open(src), std::fs::File::open(dst))
+    else {
         return false;
     };
     let mut buf_a = [0u8; 64 * 1024];
@@ -1596,10 +1642,12 @@ pub async fn worktree_changes_already_in_target(
 
     // Resolve repository top-level worktree roots so subdirectory `cwd`s never cause
     // `git apply --check` or untracked path joins to inspect the wrong directory.
-    let Ok(worker_root) = command(worker_cwd, "git", &["rev-parse", "--show-toplevel"]).await else {
+    let Ok(worker_root) = command(worker_cwd, "git", &["rev-parse", "--show-toplevel"]).await
+    else {
         return Ok(false);
     };
-    let Ok(target_root) = command(target_cwd, "git", &["rev-parse", "--show-toplevel"]).await else {
+    let Ok(target_root) = command(target_cwd, "git", &["rev-parse", "--show-toplevel"]).await
+    else {
         return Ok(false);
     };
     let worker_root = worker_root.trim().to_owned();
@@ -1630,7 +1678,10 @@ pub async fn worktree_changes_already_in_target(
         let t_root = target_root.clone();
         let all_match = tokio::task::spawn_blocking(move || {
             untracked_paths.iter().all(|rel| {
-                untracked_entries_identical(&Path::new(&w_root).join(rel), &Path::new(&t_root).join(rel))
+                untracked_entries_identical(
+                    &Path::new(&w_root).join(rel),
+                    &Path::new(&t_root).join(rel),
+                )
             })
         })
         .await
@@ -1752,8 +1803,7 @@ pub async fn apply_worker_worktree(
         let row = std::str::from_utf8(record)
             .map_err(|_| "Worker diff contains a non-UTF-8 file path".to_owned())?;
         let mut fields = row.splitn(3, '\t');
-        let (Some(add), Some(del), Some(path)) =
-            (fields.next(), fields.next(), fields.next())
+        let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -1981,26 +2031,31 @@ pub async fn worker_changed_files(worker_cwd: &str, base_sha: &str) -> Result<Ve
 /// Returns `true` when `branch` has any commits or changes relative to
 /// `base_sha` (or conservatively `true` if `base_sha` is missing or git cannot
 /// verify equality), so unapplied committed work is never silently dropped.
-pub async fn branch_has_changes_since(
-    root: &str,
-    branch: &str,
-    base_sha: Option<&str>,
-) -> bool {
+pub async fn branch_has_changes_since(root: &str, branch: &str, base_sha: Option<&str>) -> bool {
     let trimmed = branch.trim();
     if trimmed.is_empty() || trimmed.starts_with('-') {
         return false;
     }
     let branch_ref = format!("refs/heads/{trimmed}");
-    let branch_sha = match command(root, "git", &["rev-parse", "--verify", "--quiet", &branch_ref]).await {
+    let branch_sha = match command(
+        root,
+        "git",
+        &["rev-parse", "--verify", "--quiet", &branch_ref],
+    )
+    .await
+    {
         Ok(sha) => sha,
         Err(_) => {
             // Fail CLOSED if `root` is not a valid git repository, git cannot be executed,
             // or the ref lookup fails / emits any warning (e.g., damaged/unreadable ref).
             // Only return `false` when `git for-each-ref` exits 0 with completely empty
             // stdout AND stderr, confirming `branch_ref` is genuinely absent.
-            let Ok(output) =
-                command_output(root, "git", &["for-each-ref", "--format=%(objectname)", &branch_ref])
-                    .await
+            let Ok(output) = command_output(
+                root,
+                "git",
+                &["for-each-ref", "--format=%(objectname)", &branch_ref],
+            )
+            .await
             else {
                 return true;
             };
@@ -2012,7 +2067,9 @@ pub async fn branch_has_changes_since(
             return !(stdout_empty && stderr_empty);
         }
     };
-    let Some(base) = base_sha.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('-'))
+    let Some(base) = base_sha
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('-'))
     else {
         return true;
     };
@@ -2376,12 +2433,18 @@ mod tests {
         let index = std::fs::read(repo.join(".git/index")).unwrap();
         let objects = run(repo, &["count-objects", "-v"]);
         let change = second.since(cwd, &first).await.unwrap();
-        assert!(change.contains("-bug") && change.contains("+fix"), "{change}");
+        assert!(
+            change.contains("-bug") && change.contains("+fix"),
+            "{change}"
+        );
         assert!(!change.contains("OUTSIDE"));
         std::fs::write(&file, "base\n").unwrap();
         let third = review_patch(cwd, &diff.scope).await.unwrap();
         let change = third.since(cwd, &second).await.unwrap();
-        assert!(change.contains("-fix") && change.contains("+base"), "{change}");
+        assert!(
+            change.contains("-fix") && change.contains("+base"),
+            "{change}"
+        );
         assert_eq!(third.since(cwd, &third).await.unwrap(), "");
         assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), index);
         assert_eq!(run(repo, &["count-objects", "-v"]), objects);
@@ -2448,9 +2511,11 @@ mod tests {
         assert_eq!(untrusted_wt["setupResult"]["ok"], false);
         assert_eq!(untrusted_wt["setupResult"]["skipped"], true);
         assert_eq!(untrusted_wt["setupResult"]["requiresTrust"], true);
-        assert!(!PathBuf::from(untrusted_wt["path"].as_str().unwrap())
-            .join(".setup-marker")
-            .exists());
+        assert!(
+            !PathBuf::from(untrusted_wt["path"].as_str().unwrap())
+                .join(".setup-marker")
+                .exists()
+        );
         remove_worker_worktree(
             repo.to_str().unwrap(),
             untrusted_wt["path"].as_str().unwrap(),
@@ -2622,7 +2687,10 @@ mod tests {
         run(&repo, &["commit", "-q", "-m", "init"]);
 
         assert!(!is_managed_worktree_path(&home, repo.to_str().unwrap()));
-        assert!(!is_managed_worktree_path(&home, home.join("worktrees").to_str().unwrap()));
+        assert!(!is_managed_worktree_path(
+            &home,
+            home.join("worktrees").to_str().unwrap()
+        ));
         assert!(!is_managed_worktree_path(
             &home,
             &format!("{}/../repo", home.join("worktrees").display())
@@ -2631,7 +2699,10 @@ mod tests {
         let project = json!({"projectId": "p1", "projectRootPath": repo});
         let ws = worktree(&home, &project, &json!({})).await.unwrap();
         let wt_dir = ws["workspaceDirectory"].as_str().unwrap().to_owned();
-        let branch = ws["gitRuntime"]["currentBranch"].as_str().unwrap().to_owned();
+        let branch = ws["gitRuntime"]["currentBranch"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(is_managed_worktree_path(&home, &wt_dir));
         assert_eq!(is_worktree_clean(&wt_dir).await, Ok(true));
         assert!(is_branch_merged(repo.to_str().unwrap(), &wt_dir, Some("main")).await);

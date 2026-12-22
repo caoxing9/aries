@@ -195,7 +195,10 @@ impl ParsedSkill {
         let text = fs::read_to_string(&path).unwrap_or_default();
         let has_front = text.lines().next().map(str::trim) == Some("---");
         let (name, description) = if has_front {
-            (front_in_text(&text, "name"), front_in_text(&text, "description"))
+            (
+                front_in_text(&text, "name"),
+                front_in_text(&text, "description"),
+            )
         } else {
             (String::new(), String::new())
         };
@@ -330,25 +333,24 @@ pub(crate) fn listed(user: &Path) -> Value {
             // Versions: copies at one real folder are one; else lazily compare by content
             // so single-real-path skills never read megabytes of assets to hash.
             let mut versions: Vec<(PathBuf, Option<Option<u64>>)> = Vec::new();
-            let version_of =
-                |copy: &Copy, versions: &mut Vec<(PathBuf, Option<Option<u64>>)>| {
-                    if let Some(at) = versions.iter().position(|(real, _)| *real == copy.real) {
+            let version_of = |copy: &Copy, versions: &mut Vec<(PathBuf, Option<Option<u64>>)>| {
+                if let Some(at) = versions.iter().position(|(real, _)| *real == copy.real) {
+                    return at;
+                }
+                if versions.is_empty() {
+                    versions.push((copy.real.clone(), None));
+                    return 0;
+                }
+                let print = fingerprint(&copy.real);
+                for (at, (real, slot)) in versions.iter_mut().enumerate() {
+                    let other = *slot.get_or_insert_with(|| fingerprint(real));
+                    if print.is_some() && other == print {
                         return at;
                     }
-                    if versions.is_empty() {
-                        versions.push((copy.real.clone(), None));
-                        return 0;
-                    }
-                    let print = fingerprint(&copy.real);
-                    for (at, (real, slot)) in versions.iter_mut().enumerate() {
-                        let other = *slot.get_or_insert_with(|| fingerprint(real));
-                        if print.is_some() && other == print {
-                            return at;
-                        }
-                    }
-                    versions.push((copy.real.clone(), Some(print)));
-                    versions.len() - 1
-                };
+                }
+                versions.push((copy.real.clone(), Some(print)));
+                versions.len() - 1
+            };
             // The global copy, if any, is version 0.
             if let Some(global) = global {
                 version_of(global, &mut versions);
@@ -736,7 +738,13 @@ pub(crate) fn choose(off: &[String]) -> Result<Vec<&'static Place>, String> {
 /// have it each hold it once (its folder, or a link to it), the others none.
 /// Every agent again: it is shared ([`share`]). What is turned off is
 /// remembered, for [`sync`] to leave it so.
-pub(crate) fn set_agent(user: &Path, home: &Path, name: &str, agent: &str, on: bool) -> Result<(), String> {
+pub(crate) fn set_agent(
+    user: &Path,
+    home: &Path,
+    name: &str,
+    agent: &str,
+    on: bool,
+) -> Result<(), String> {
     if !AGENTS.contains(&agent) {
         return Err(format!("No agent {agent}"));
     }
@@ -1153,10 +1161,8 @@ async fn scan(user: &Path, home: &Path, source: &str) -> Result<Value, String> {
             _ => into,
         }
     };
-    let installed: std::collections::HashSet<String> = all_copies(user)
-        .into_iter()
-        .map(|c| c.name)
-        .collect();
+    let installed: std::collections::HashSet<String> =
+        all_copies(user).into_iter().map(|c| c.name).collect();
     let skills: Vec<Value> = found_in(&root)
         .into_iter()
         .filter_map(|dir| {

@@ -228,9 +228,11 @@ impl Timeline {
         }
         if kind == Some("compaction")
             && let Some(id) = item["compactionId"].as_str()
-            && let Some(row) = self.rows.iter_mut().rev().find(|row| {
-                row.item["type"] == "compaction" && row.item["compactionId"] == id
-            })
+            && let Some(row) = self
+                .rows
+                .iter_mut()
+                .rev()
+                .find(|row| row.item["type"] == "compaction" && row.item["compactionId"] == id)
         {
             row.item = item.clone();
             row.end = seq;
@@ -367,9 +369,7 @@ impl Timeline {
                 }
                 Some("tool_call") => {
                     let is_failed = row.item["status"] == "failed";
-                    let err_field = row.item["error"]
-                        .as_str()
-                        .filter(|s| !s.trim().is_empty());
+                    let err_field = row.item["error"].as_str().filter(|s| !s.trim().is_empty());
                     if is_failed || err_field.is_some() {
                         let err_str = err_field.or_else(|| {
                             row.item

@@ -15,7 +15,9 @@ pub(super) fn can_manage_mention(host: &Host, parent_id: &str) -> bool {
     let mode = parent["currentModeId"].as_str().unwrap_or("default");
     settings["enabled"] != false
         && provider::mode_rank(family, mode) >= 2
-        && parent["agentToken"].as_str().is_some_and(|token| !token.is_empty())
+        && parent["agentToken"]
+            .as_str()
+            .is_some_and(|token| !token.is_empty())
         && can_orchestrate_in(Some(&host.home), &host.state, parent_id)
         && can_auto_wake_from_workers(&host.state, parent_id)
 }
@@ -181,10 +183,7 @@ impl<'a> AgentIndex<'a> {
             return false;
         };
         if matches!(worker["status"].as_str(), Some("running" | "initializing"))
-            || worker
-                .pointer("/lineage/settling")
-                .and_then(Value::as_bool)
-                == Some(true)
+            || worker.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
             || (worker
                 .pointer("/lineage/deferredParentNotification")
                 .and_then(Value::as_bool)
@@ -413,10 +412,8 @@ pub(crate) fn effective_worker_timeout_secs(
     let policy = (!agent_id.is_empty())
         .then(|| crate::schedule::orchestration_policy_in(Some(home), state, agent_id))
         .flatten();
-    let is_agent_managed = agent
-        .pointer("/lineage/managedBy")
-        .and_then(Value::as_str)
-        == Some("agent");
+    let is_agent_managed =
+        agent.pointer("/lineage/managedBy").and_then(Value::as_str) == Some("agent");
     let config_timeout = || {
         config
             .pointer("/orchestration/workerTimeoutSecs")
@@ -443,7 +440,11 @@ pub(crate) fn effective_worker_timeout_secs(
                 explicit
             } else {
                 let base = worker_timeout_secs(config, agent);
-                if base == 0 { explicit } else { base.min(explicit) }
+                if base == 0 {
+                    explicit
+                } else {
+                    base.min(explicit)
+                }
             }
         }
         None => {
@@ -720,8 +721,8 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
             {
                 continue;
             }
-            let config =
-                config.get_or_insert_with(|| crate::config::read(&host.home).unwrap_or(Value::Null));
+            let config = config
+                .get_or_insert_with(|| crate::config::read(&host.home).unwrap_or(Value::Null));
             let timeout_secs =
                 effective_worker_timeout_secs(&host.home, config, &host.state, agent);
             if timeout_secs == 0 {
@@ -1202,7 +1203,8 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         if reviewing {
             remove_review_diff_artifact(&host.home, agent_id);
             if status != "completed" {
-                host.review_patches.retain(|(worker, ..)| worker != agent_id);
+                host.review_patches
+                    .retain(|(worker, ..)| worker != agent_id);
             }
         }
         if reviewing || interruption.is_some() || persisted_defer {
@@ -1280,11 +1282,7 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
                 delivery,
             );
             if auto_clean_empty {
-                crate::worktree_gc::spawn_cleanup_workers(
-                    &shared,
-                    vec![worker_id.clone()],
-                    false,
-                );
+                crate::worktree_gc::spawn_cleanup_workers(&shared, vec![worker_id.clone()], false);
             }
         });
     } else if let Some(run_dir) = run_dir_info {
@@ -1729,7 +1727,10 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         (ready, board_index)
     };
 
-    if batch.iter().any(|item| item["mentionTask"].is_string() && item["managedBy"] == "agent") {
+    if batch
+        .iter()
+        .any(|item| item["mentionTask"].is_string() && item["managedBy"] == "agent")
+    {
         let mut host = shared.borrow_mut();
         if !can_manage_mention(&host, parent_id) {
             return_mentions_to_user(&mut host, &mut batch);
