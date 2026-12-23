@@ -68,15 +68,29 @@ export async function rootRelative(
   return null
 }
 
+/** Whether `bytes` read as UTF-8, a few broken ones aside; text in another encoding breaks at nearly every character. */
+function readsAsUtf8(bytes: Uint8Array): boolean {
+  if (isUtf8(bytes)) return true
+  const text = new TextDecoder().decode(bytes)
+  const broken = text.match(/\uFFFD/g)?.length ?? 0
+  const whole = text.match(/[^\0-\x7F\uFFFD]/g)?.length ?? 0
+  return whole > broken * 4
+}
+
 /**
- * A page's `Content-Type`, saying it is UTF-8 when its bytes are. Chromium guesses the encoding of a page that names
- * none (no `<meta charset>`) only over `file://`; over our scheme it takes windows-1252, and Chinese shows as garbage.
- * A page in another encoding is left to what it says itself.
+ * The `Content-Type` of a page or a plain text, so that it shows as a browser shows it from disk. Chromium guesses the
+ * encoding of text that names none, but takes UTF-8 for an answer only over `file://`: over our scheme such a page
+ * would be read as windows-1252, and Chinese shows as garbage. So UTF-8 is said here; a byte order mark, a page's own
+ * `<meta charset>` and the guess of the other encodings (GBK, Big5, Shift_JIS…) are left to Chromium.
  */
-export function pageType(type: string, bytes: Uint8Array): string {
-  return /^text\/html\s*(;|$)/i.test(type) && !/charset=/i.test(type) && isUtf8(bytes)
-    ? 'text/html; charset=utf-8'
-    : type
+export function textType(type: string, bytes: Uint8Array): string {
+  const kind = /^text\/(?:html|plain)(?=\s*(?:;|$))/i.exec(type)?.[0]
+  if (!kind || /charset=/i.test(type)) return type
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return type
+  // Where a browser looks for it: the first 1024 bytes.
+  const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
+  if (/html$/i.test(kind) && /<meta\s[^>]*charset\s*=/i.test(head)) return type
+  return readsAsUtf8(bytes) ? `${kind}; charset=utf-8` : type
 }
 
 /** The folder of the page a request came from (its referrer), if that is a page of ours. */
@@ -373,8 +387,7 @@ export function registerTimeline(): void {
       const found = await rootRelative(requested, from ? [from, ...pageDirs] : pageDirs, pathExists, homedir())
       if (found) path = found
     }
-    const page = /\.html?$/i.test(path)
-    if (page) rememberPageDir(dirname(path))
+    if (/\.html?$/i.test(path)) rememberPageDir(dirname(path))
     const file = await net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
     const headers = new Headers(file.headers)
     headers.set('Access-Control-Allow-Origin', '*')
@@ -395,9 +408,10 @@ export function registerTimeline(): void {
       const body = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
       return new Response(body, { status: 206, headers })
     }
-    if (file.ok && page) {
+    const type = headers.get('Content-Type') ?? ''
+    if (file.ok && /^text\/(html|plain)\b/i.test(type)) {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      headers.set('Content-Type', pageType(headers.get('Content-Type') ?? 'text/html', bytes))
+      headers.set('Content-Type', textType(type, bytes))
       return new Response(bytes, { status: file.status, statusText: file.statusText, headers })
     }
     return new Response(file.body, { status: file.status, statusText: file.statusText, headers })

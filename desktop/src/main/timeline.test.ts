@@ -7,7 +7,7 @@ vi.mock('electron', () => ({
   shell: { openPath: () => {} },
 }))
 
-const { addBoundedSet, setBoundedMap, pageType, rootRelative } = await import('./timeline')
+const { addBoundedSet, setBoundedMap, rootRelative, textType } = await import('./timeline')
 
 describe('main/timeline bounded caches', () => {
   it('evicts oldest entries from bounded Set and refreshes re-added keys', () => {
@@ -51,15 +51,25 @@ describe('main/timeline root-relative links of a page', () => {
 })
 
 describe('main/timeline encoding of a page', () => {
-  it('says UTF-8 for a page whose bytes are, whether or not it says so itself', () => {
-    const bytes = new TextEncoder().encode('<h1>分成与结算 ¥3,600</h1>')
-    expect(pageType('text/html', bytes)).toBe('text/html; charset=utf-8')
+  const utf8 = (text: string) => new TextEncoder().encode(text)
+  const gbk = [0xb7, 0xd6, 0xb3, 0xc9, 0xd3, 0xeb, 0xbd, 0xe1, 0xcb, 0xe3]
+
+  it('says UTF-8 for a page or a text that names no encoding and reads as UTF-8', () => {
+    expect(textType('text/html', utf8('<h1>分成与结算 ¥3,600</h1>'))).toBe('text/html; charset=utf-8')
+    expect(textType('text/plain', utf8('分成与结算'))).toBe('text/plain; charset=utf-8')
   })
 
-  it('leaves a page in another encoding, one already told, and other files', () => {
-    const gbk = new Uint8Array([0x3c, 0x70, 0x3e, 0xb7, 0xd6, 0xb3, 0xc9])
-    expect(pageType('text/html', gbk)).toBe('text/html')
-    expect(pageType('text/html; charset=gbk', new Uint8Array())).toBe('text/html; charset=gbk')
-    expect(pageType('image/png', new Uint8Array())).toBe('image/png')
+  it('a broken byte does not make it another encoding', () => {
+    expect(textType('text/html', new Uint8Array([...utf8('<h1>分成与结算</h1>'), 0xff]))).toBe(
+      'text/html; charset=utf-8',
+    )
+  })
+
+  it('leaves the rest to Chromium: other encodings, a byte order mark, what the page or the type says', () => {
+    expect(textType('text/html', new Uint8Array(gbk))).toBe('text/html')
+    expect(textType('text/html', new Uint8Array([0xff, 0xfe, 0x3c, 0x00]))).toBe('text/html')
+    expect(textType('text/html', utf8('<meta charset=gbk><p>分成</p>'))).toBe('text/html')
+    expect(textType('text/html; charset=gbk', utf8('分成'))).toBe('text/html; charset=gbk')
+    expect(textType('image/png', utf8(''))).toBe('image/png')
   })
 })
