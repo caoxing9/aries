@@ -86,7 +86,13 @@ export interface OrchestrationDeliveryWorker {
   workerState?: {
     phase?: string
     interruption?: { code?: string; message?: string }
-    deliverable?: { owner?: string; actionable?: boolean; settledReason?: string }
+    deliverable?: {
+      kind?: string
+      owner?: string
+      actionable?: boolean
+      settledReason?: string
+    }
+    capabilities?: { canRetrySamePolicy?: boolean; canChangeModeLive?: boolean }
   }
 }
 
@@ -631,6 +637,7 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
     const ws = e.workerState && typeof e.workerState === 'object' ? (e.workerState as Json) : undefined
     const interruption = ws?.interruption && typeof ws.interruption === 'object' ? (ws.interruption as Json) : undefined
     const deliverable = ws?.deliverable && typeof ws.deliverable === 'object' ? (ws.deliverable as Json) : undefined
+    const capabilities = ws?.capabilities && typeof ws.capabilities === 'object' ? (ws.capabilities as Json) : undefined
     workers.push({
       workerId: str(e, 'workerId') ?? '',
       label,
@@ -661,9 +668,24 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
               ...(deliverable
                 ? {
                     deliverable: {
+                      kind: str(deliverable, 'kind'),
                       owner: str(deliverable, 'owner'),
                       actionable: typeof deliverable.actionable === 'boolean' ? deliverable.actionable : undefined,
                       settledReason: str(deliverable, 'settledReason'),
+                    },
+                  }
+                : {}),
+              ...(capabilities
+                ? {
+                    capabilities: {
+                      canRetrySamePolicy:
+                        typeof capabilities.canRetrySamePolicy === 'boolean'
+                          ? capabilities.canRetrySamePolicy
+                          : undefined,
+                      canChangeModeLive:
+                        typeof capabilities.canChangeModeLive === 'boolean'
+                          ? capabilities.canChangeModeLive
+                          : undefined,
                     },
                   }
                 : {}),
