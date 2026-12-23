@@ -883,17 +883,20 @@ function ProjectList() {
 
 /**
  * A group's heading, as Claude's: a label, not a row. No background under
- * the pointer; the label darkens and a chevron after it shows (always, when
- * folded). A press folds or unfolds the group.
+ * the pointer; the label darkens and a chevron after it shows. At rest, a
+ * count with no rows under it tells a folded group. A press folds or unfolds the group.
  */
 function SectionHeading({
   title,
+  count,
   folded,
   onToggle,
   menu,
   handle,
 }: {
   title: string
+  /** How many entries it holds, at the heading's end (none when empty; the menu takes its place). Without it, the chevron stays while folded. */
+  count?: number
   folded: boolean
   onToggle: () => void
   /** A group of the user's: its menu, under the pointer at the heading's end. */
@@ -904,7 +907,7 @@ function SectionHeading({
   if (menu) {
     return (
       <div className="group/section relative">
-        <SectionHeading title={title} folded={folded} onToggle={onToggle} handle={handle} />
+        <SectionHeading title={title} count={count} folded={folded} onToggle={onToggle} handle={handle} />
         <div className="absolute top-1 right-3 opacity-0 transition-opacity group-hover/section:opacity-100 has-[[data-state=open]]:opacity-100 has-focus-visible:opacity-100">
           {menu}
         </div>
@@ -933,12 +936,19 @@ function SectionHeading({
       </span>
       <ChevronDown
         className={cn(
-          'size-[13px] shrink-0 text-muted-foreground transition-[opacity,transform]',
-          folded
-            ? '-rotate-90 opacity-100'
-            : 'opacity-0 group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
+          'size-[13px] shrink-0 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
+          folded && '-rotate-90',
+          folded && count === undefined && 'opacity-100',
         )}
       />
+      {!!count && (
+        <span
+          data-testid="section-count"
+          className="ml-auto shrink-0 text-[11px] text-muted-foreground/60 tabular-nums transition-opacity group-hover/section:opacity-0 group-has-[[data-state=open]]/section:opacity-0 group-has-[[data-testid=group-menu]:focus-visible]/section:opacity-0"
+        >
+          {count}
+        </span>
+      )}
     </button>
   )
 }
@@ -1056,6 +1066,7 @@ function ConversationSection({
     >
       <SectionHeading
         title={own ? own.name : t(group.title)}
+        count={group.agents.length}
         folded={folded}
         onToggle={() => toggleCollapsed(group.key)}
         menu={own && <GroupMenu group={own} />}
@@ -1066,11 +1077,6 @@ function ConversationSection({
           {group.agents.map((a) => (
             <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
           ))}
-          {own && group.agents.length === 0 && (
-            <div className="mx-2 px-2 pb-1 text-[12px] text-muted-foreground/70">
-              {t('Drag a conversation here, or use its menu: Move to group')}
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -1159,7 +1165,12 @@ function PinnedGroup({
 }) {
   return (
     <div className="mb-3">
-      <SectionHeading title={t('Pinned')} folded={folded} onToggle={() => toggleCollapsed('pinned')} />
+      <SectionHeading
+        title={t('Pinned')}
+        count={group.conversations.length + group.workspaces.length}
+        folded={folded}
+        onToggle={() => toggleCollapsed('pinned')}
+      />
       {!folded && (
         <div>
           {group.conversations.map((a) => (
