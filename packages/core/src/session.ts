@@ -662,6 +662,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           endCursor: merged.endCursor,
           loading: false,
           refreshing: false,
+          // An earlier failure is over: a quiet refresh that got through must not leave it on screen.
+          error: undefined,
         }
       })
       const agent = agentOf(payload.agent)

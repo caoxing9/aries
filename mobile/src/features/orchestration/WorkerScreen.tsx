@@ -56,9 +56,11 @@ const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 const WorkerTimeline = memo(function WorkerTimeline({
   worker,
   onAttach,
+  onRetry,
 }: {
   worker: Agent
   onAttach: (text: string) => void
+  onRetry: () => void
 }) {
   const workerId = worker.id
   const timeline = useApp((s) => s.timelines[workerId])
@@ -97,6 +99,22 @@ const WorkerTimeline = memo(function WorkerTimeline({
     return (
       <View className="flex-1 items-center justify-center">
         <WorkingMark size={24} />
+      </View>
+    )
+  }
+  // The messages never came (the request timed out, the link dropped) and none are kept:
+  // say so and offer another try, in place of a blank page under a "running" line.
+  if (timeline?.error && items.length === 0) {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 px-8">
+        <Icon sf="exclamationmark.circle" md="error-outline" size={32} color="faint" />
+        <Text className="text-center text-base text-muted-foreground">{t('Could not load the messages')}</Text>
+        <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+          {timeline.error}
+        </Text>
+        <Pressable onPress={onRetry} className="mt-1 rounded-full bg-secondary px-5 py-2.5 active:opacity-70">
+          <Text className="text-base font-medium text-foreground">{t('Try again')}</Text>
+        </Pressable>
       </View>
     )
   }
@@ -155,6 +173,11 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   useEffect(() => {
     if (!activeSession || !workerId) return
     return activeSession.watchTimeline(workerId)
+  }, [activeSession, workerId])
+
+  // A full load, not the quiet refresh of `openAgent`: it shows the spinner and drops the old failure.
+  const handleRetryTimeline = useCallback(() => {
+    void activeSession?.loadTimeline(workerId)
   }, [activeSession, workerId])
 
   const handleAttach = useCallback(
@@ -349,7 +372,7 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
 
       {/* Live timeline */}
       <View className="flex-1">
-        <WorkerTimeline worker={worker} onAttach={handleAttach} />
+        <WorkerTimeline worker={worker} onAttach={handleAttach} onRetry={handleRetryTimeline} />
       </View>
 
       {/* Pending permission + compact steering input */}
