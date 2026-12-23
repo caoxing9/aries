@@ -887,6 +887,32 @@ describe('fold', () => {
     ])
   })
 
+  it('preserves execution, deliverable, and capability projections in historical deliveries', () => {
+    const parsed = parseOrchestrationDelivery({
+      text: 'Worker result: Reviewer (codex, completed)',
+      orchestration: {
+        workers: [
+          {
+            workerId: 'w-review',
+            label: 'Reviewer',
+            provider: 'codex',
+            status: 'completed',
+            workerState: {
+              phase: 'completed',
+              deliverable: { kind: 'worktree', owner: 'user', actionable: true, settledReason: undefined },
+              capabilities: { canRetrySamePolicy: false, canChangeModeLive: true },
+            },
+          },
+        ],
+      },
+    })
+    expect(parsed[0].workerState).toEqual({
+      phase: 'completed',
+      deliverable: { kind: 'worktree', owner: 'user', actionable: true, settledReason: undefined },
+      capabilities: { canRetrySamePolicy: false, canChangeModeLive: true },
+    })
+  })
+
   it('surfaces sub_agent and workflow calls in quiet mode without losing preceding reasoning', () => {
     const items: Item[] = [
       { kind: 'user', text: 'audit repo', messageId: 'm-sub-1' },
