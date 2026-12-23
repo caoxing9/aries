@@ -6,6 +6,7 @@
 // Local files are shown through `aries-file://` (previews of pictures,
 // pages and PDFs), not `file://`.
 
+import { isUtf8 } from 'node:buffer'
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, readdir, readFile, stat as fsStat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -65,6 +66,17 @@ export async function rootRelative(
     }
   }
   return null
+}
+
+/**
+ * A page's `Content-Type`, saying it is UTF-8 when its bytes are. Chromium guesses the encoding of a page that names
+ * none (no `<meta charset>`) only over `file://`; over our scheme it takes windows-1252, and Chinese shows as garbage.
+ * A page in another encoding is left to what it says itself.
+ */
+export function pageType(type: string, bytes: Uint8Array): string {
+  return /^text\/html\s*(;|$)/i.test(type) && !/charset=/i.test(type) && isUtf8(bytes)
+    ? 'text/html; charset=utf-8'
+    : type
 }
 
 /** The folder of the page a request came from (its referrer), if that is a page of ours. */
@@ -361,7 +373,8 @@ export function registerTimeline(): void {
       const found = await rootRelative(requested, from ? [from, ...pageDirs] : pageDirs, pathExists, homedir())
       if (found) path = found
     }
-    if (/\.html?$/i.test(path)) rememberPageDir(dirname(path))
+    const page = /\.html?$/i.test(path)
+    if (page) rememberPageDir(dirname(path))
     const file = await net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
     const headers = new Headers(file.headers)
     headers.set('Access-Control-Allow-Origin', '*')
@@ -381,6 +394,11 @@ export function registerTimeline(): void {
       headers.set('Content-Length', String(end - start + 1))
       const body = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
       return new Response(body, { status: 206, headers })
+    }
+    if (file.ok && page) {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      headers.set('Content-Type', pageType(headers.get('Content-Type') ?? 'text/html', bytes))
+      return new Response(bytes, { status: file.status, statusText: file.statusText, headers })
     }
     return new Response(file.body, { status: file.status, statusText: file.statusText, headers })
   })
