@@ -180,6 +180,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-windows
+      # As on the Mac: the cache keeps sherpa-onnx-sys's build but not the
+      # libraries it downloaded, which cargo then takes for still there.
+      - name: Restore sherpa-onnx-sys build when prebuilt libs were pruned
+        run: |
+          if [ -d target ] && [ -z "$(find target/sherpa-onnx-prebuilt -name 'sherpa-onnx-c-api.lib' 2>/dev/null)" ]; then
+            rm -rf target/sherpa-onnx-prebuilt
+            find target -maxdepth 4 \( -name 'sherpa-onnx-sys' -o -name 'sherpa-onnx-sys-*' -o -name 'libsherpa_onnx_sys-*' \) -prune -exec rm -rf {} +
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
