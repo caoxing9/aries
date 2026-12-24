@@ -26,6 +26,8 @@ export interface HostsState {
   spaces: HostView[]
   /** Other computers. */
   hosts: HostView[]
+  /** The computers paired only for their agents, which work on folders of this one: never in use. */
+  lenders: HostView[]
   /** The host in use: `null`, this Mac's first space. */
   current: string | null
   /** How the host in use is reached now. */
@@ -54,7 +56,12 @@ export interface DeviceView {
   name: string
   space: string | null
   folder: string | null
+  /** `agents`: it uses only the agents here, for folders of its own. */
+  use: PairUse
 }
+
+/** What a pairing is for: everything on the other computer, or only its agents, for folders here. */
+export type PairUse = 'all' | 'agents'
 
 export interface DevicesState {
   /** The bridge listens (else phones pair through nothing). */
@@ -78,6 +85,7 @@ export interface PairRequest {
   id: number
   device: string
   code: string
+  use: PairUse
 }
 
 /** A computer running Aries found on this network. */
@@ -87,6 +95,8 @@ export interface NearbyComputer {
   addr: string
   /** The saved host it is, when paired already. */
   hostId: string | null
+  /** The one it is for its agents, when paired for them. */
+  lenderId: string | null
 }
 
 /** Pairing with a computer nearby, as it goes. */
@@ -122,7 +132,7 @@ export interface HostsBridge {
 
   devices(): Promise<DevicesState>
   /** The pairing link and QR code of space `spaceId` (`null`: the first). */
-  pairing(spaceId: string | null): Promise<PairingView>
+  pairing(spaceId: string | null, use?: PairUse): Promise<PairingView>
   /** Answers a phone's request to pair: allowed into space `spaceId`, or refused. */
   answerPairing(id: number, allow: boolean, spaceId: string | null): Promise<void>
   pendingPairRequest(): Promise<PairRequest | null>
@@ -143,7 +153,7 @@ export interface HostsBridge {
   setConnectPrefer(value: 'p2p' | 'relay'): Promise<void>
 
   nearby(): Promise<NearbyComputer[]>
-  pairNearby(computer: NearbyComputer): Promise<void>
+  pairNearby(computer: NearbyComputer, use?: PairUse): Promise<void>
   cancelPairNearby(): Promise<void>
 
   /** Whether this Mac runs agents of its own (Settings › Connections). */

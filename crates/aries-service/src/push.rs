@@ -569,6 +569,10 @@ pub fn note_of(
     permission: Option<String>,
 ) -> Option<Note> {
     let record = state.agents.get(agent)?;
+    // Another computer's: its user is told there.
+    if crate::borrow::is_lent(record) {
+        return None;
+    }
     if matches!(kind, Kind::Finished | Kind::Limited) && muted(state, agent) {
         return None;
     }
@@ -680,7 +684,7 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
         .agents
         .iter()
         .filter_map(|(id, record)| {
-            if !record["archivedAt"].is_null() {
+            if !record["archivedAt"].is_null() || crate::borrow::is_lent(record) {
                 return None;
             }
             let has_parent = is_supervised_worker(record);

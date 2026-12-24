@@ -16,6 +16,7 @@ import {
 import { offeredModels } from '../pages/agentsLib'
 import { AccessMode, ModelPicker } from '../composer/ModelPicker'
 import { continueIn } from '../composer/handoff'
+import { useProviders } from '../composer/providers'
 
 export { choiceFor }
 
@@ -41,7 +42,7 @@ export function DraftPickers({
   onChange: (value: NewAgentChoice) => void
   cwd?: string
 }) {
-  const providers = useApp((s) => s.providers)
+  const providers = useProviders()
   const features = useDraftFeatureList(value, cwd)
   const target = draftTarget(value, onChange, providers, features)
   return (

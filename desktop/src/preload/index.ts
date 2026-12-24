@@ -7,6 +7,7 @@ import type {
   UpdateState,
   WindowState,
 } from '../shared/bridge'
+import type { BorrowBridge } from '../shared/borrow'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 import type { IslandAsk } from '../shared/island'
 
@@ -88,7 +89,18 @@ const settings = {
   cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 
+/** Agents of other computers on folders of this one (`src/main/borrow`). */
+const borrow = {
+  open: call('borrow:open'),
+  list: call('borrow:list'),
+  close: call('borrow:close'),
+  asks: call('borrow:asks'),
+  answer: call('borrow:answer'),
+  onChanged: (listener: () => void) => on<void>('borrow:changed', listener),
+} as BorrowBridge
+
 const bridge: AriesBridge = {
+  borrow,
   settings,
   platform: process.platform,
   endpoint: () => ipcRenderer.invoke('service:endpoint'),

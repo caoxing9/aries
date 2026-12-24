@@ -220,6 +220,8 @@ pub fn save(home: &Path, store: &Store) -> io::Result<()> {
 fn is_interactive_agent(agent: &Value) -> bool {
     !agent["parentAgentId"].is_string()
         && !agent["lineage"]["parentAgentId"].is_string()
+        // Another computer's user speaks in it, not this one's.
+        && !crate::borrow::is_lent(agent)
         && !agent["labels"]["aries.schedule-id"].is_string()
 }
 

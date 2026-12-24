@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { clearAttention, client, notify, openAgentId, useApp } from '@/store/app'
 import type { DevicesState, HostsEvent, HostsState, PairingProgress, PairRequest } from '../../../../shared/hosts'
-import { computersOf, followOthers, knownLists, lastSpace, ownLists, takeOpening } from './others'
+import { followedOf, followOthers, knownLists, ownLists, takeOpening } from './others'
 
 interface Hosts {
   state: HostsState | null
@@ -74,7 +74,7 @@ function startOver(current: string | null): void {
   if (before && before.current !== current) {
     const mark = <T extends { id: string | null }>(h: T) => ({ ...h, current: h.id === current })
     const state = { ...before, current, spaces: before.spaces.map(mark), hosts: before.hosts.map(mark) }
-    if (following) followOthers(computersOf(state, lastSpace(state)), left)
+    if (following) followOthers(followedOf(state), left)
     useHosts.setState({ state })
   }
   client.reconnect()
@@ -97,7 +97,7 @@ function seenOnceOpen(agentId: string): void {
 export function followComputers(): void {
   if (following) return
   following = true
-  const follow = (state: HostsState | null) => state && followOthers(computersOf(state, lastSpace(state)))
+  const follow = (state: HostsState | null) => state && followOthers(followedOf(state))
   follow(useHosts.getState().state)
   useHosts.subscribe((s, before) => {
     if (s.state !== before.state) follow(s.state)

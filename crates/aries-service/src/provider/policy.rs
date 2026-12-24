@@ -95,6 +95,10 @@ pub struct OrchestrationContext {
     /// The OpenSkydive program that runs the `openskydive` MCP server;
     /// `None` unless web pages go through it.
     pub skydive: Option<PathBuf>,
+    /// It works on a folder of another computer ([`crate::borrow`]), through
+    /// the `aries_folder` MCP server: that computer asks its user what needs
+    /// asking, and this one's own files and shell are not for it.
+    pub borrowed: bool,
 }
 
 /// Deterministic outcome of evaluating a tool or plan permission request.
@@ -311,6 +315,21 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
     // Human questions and browser OAuth URL elicitations are never suppressed.
     if matches!(req.kind, "question" | "url") {
         return Decision::Ask;
+    }
+
+    // A folder of another computer: that one keeps to it and asks its user.
+    if start.orchestration.borrowed {
+        if crate::borrow::is_folder_tool(req.name)
+            && (!matches!(start.access_policy, AccessPolicy::ReadOnly)
+                || crate::borrow::is_reading_tool(req.name))
+        {
+            return Decision::Allow;
+        }
+        if is_shell_tool(req) || is_write_tool(req) {
+            return Decision::Deny {
+                message: crate::borrow::NOT_HERE.to_owned(),
+            };
+        }
     }
 
     // 1. Eligible parent agents calling Aries's own orchestration CLI / MCP tool
@@ -3000,6 +3019,7 @@ mod tests {
             todo: false,
             computer: None,
             skydive: None,
+            borrowed: false,
         };
 
         assert_eq!(
@@ -3062,6 +3082,7 @@ mod tests {
             todo: false,
             computer: None,
             skydive: None,
+            borrowed: false,
         };
         assert!(matches!(
             evaluate_asked(
@@ -3081,6 +3102,7 @@ mod tests {
             todo: false,
             computer: None,
             skydive: None,
+            borrowed: false,
         };
         assert_eq!(
             evaluate_asked(

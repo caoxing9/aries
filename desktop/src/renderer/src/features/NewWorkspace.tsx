@@ -63,8 +63,10 @@ import { ChipPreview } from './composer/bars'
 import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
-import { attachmentsOf, clearAttachments, firstMessage } from './conversation/store'
+import { attachmentsOf, clearAttachments, firstMessage, imagesJson, payloadOf } from './conversation/store'
+import { AgentsOfChip, startOn, useAgentsOf, useLenders } from './hosts/borrow'
 import { useHosts } from './hosts/store'
+import { ProvidersOf } from './composer/providers'
 import { setNewScreenProject, useFocus } from '@/store/focus'
 import { refreshStatus, searchBranches, useReview } from './review/store'
 
@@ -122,6 +124,16 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   // The branch a worktree starts from, if one was picked; else the repository's main branch.
   const [base, setBase] = useState<string | undefined>(undefined)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
+  // Another computer's agent, on this folder here (`hosts/borrow`); its own choice of model, from what is there.
+  const [agentsOf, setAgentsOf] = useState<string | null>(null)
+  const lenders = useLenders()
+  const lender = lenders.some((h) => h.id === agentsOf) ? agentsOf : null
+  const lent = useAgentsOf(lender)
+  const [lentChoice, setLentChoice] = useState<NewAgentChoice | null>(null)
+  const theirs = useMemo(
+    () => (lent ? (lentChoice ?? initialChoice(lent, lastChoice)) : null),
+    [lent, lentChoice, lastChoice],
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Sent and on its way: the conversation shows at once, its message in it, while the workspace is made.
@@ -159,9 +171,43 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     setBase(undefined)
   }
 
+  // To another computer's agent: the words, and the conversations mentioned with theirs. It makes no files here to attach.
+  const submitThere = async (host: string, out: Outgoing): Promise<boolean> => {
+    if (!chosen) {
+      setError(t('Choose a project first: the conversation runs in its folder'))
+      return false
+    }
+    if (!theirs?.provider || busy) return false
+    const { images, attachments } = payloadOf(attachmentsOf('new'))
+    if (attachments.length) {
+      notify(
+        t("Another computer's agent takes pictures, but no other files yet: name the file in the project instead"),
+        'error',
+      )
+      return false
+    }
+    const text = [out.message, ...out.conversations.map(conversationContext)].filter(Boolean).join('\n\n')
+    if (!text.trim() && !images.length) return false
+    setBusy(true)
+    setError(null)
+    const ok = await startOn(host, chosen.rootPath, {
+      ...theirs,
+      prompt: text,
+      images: imagesJson(images),
+      messageId: crypto.randomUUID(),
+    })
+    setBusy(false)
+    if (ok) {
+      setDraft('new', '')
+      clearAttachments('new')
+    }
+    return ok
+  }
+
   // The message as the composer makes it: one of Claude Code's interactive
   // commands is Aries's to do; the conversations mentioned go with their words.
   const submit = async (out: Outgoing): Promise<boolean> => {
+    if (lender) return submitThere(lender, out)
     const command = out.attachments.length
       ? null
       : native(out.message, choice.provider ? providerFamily(choice.provider, useApp.getState().providers) : undefined)
@@ -309,7 +355,15 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     <div className="flex min-w-0 flex-1 items-center gap-0.5" data-testid="new-workspace-where">
       <HostChip />
       {projectChip}
-      {isGit && (
+      <AgentsOfChip
+        value={lender}
+        onChange={(host) => {
+          setAgentsOf(host)
+          setLentChoice(null)
+        }}
+        className={cn(CHIP, 'shrink-0')}
+      />
+      {isGit && !lender && (
         <Tooltip>
           <TooltipTrigger asChild>
             <label className={cn(CHIP, 'shrink-0 cursor-default whitespace-nowrap')}>
@@ -325,16 +379,25 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <TooltipContent side="top">{t('Work in an isolated copy of the repository')}</TooltipContent>
         </Tooltip>
       )}
-      <AdditionalDirsChip
-        provider={choice.provider}
-        cwd={chosen?.rootPath}
-        dirs={choice.additionalDirectories ?? []}
-        onChange={(additionalDirectories) => setChoice({ ...choice, additionalDirectories })}
-      />
+      {!lender && (
+        <AdditionalDirsChip
+          provider={choice.provider}
+          cwd={chosen?.rootPath}
+          dirs={choice.additionalDirectories ?? []}
+          onChange={(additionalDirectories) => setChoice({ ...choice, additionalDirectories })}
+        />
+      )}
     </div>
   )
 
-  const pickers = <DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />
+  const pickers =
+    lent && theirs ? (
+      <ProvidersOf value={lent}>
+        <DraftPickers value={theirs} onChange={setLentChoice} />
+      </ProvidersOf>
+    ) : (
+      <DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />
+    )
 
   // The model and mode as they were chosen, under the box of the conversation being made (not to be changed now).
   if (sending) {
@@ -397,10 +460,10 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       </div>
       <div className="mx-auto flex w-full max-w-[calc(var(--content-width,868px)-48px)] flex-col gap-1 px-8 pb-4">
         <Composer
-          ctx={{ key: 'new', cwd: chosen?.rootPath, provider: choice.provider }}
+          ctx={{ key: 'new', cwd: chosen?.rootPath, provider: (theirs ?? choice).provider }}
           placeholder={t('What should the agent do?')}
           onSubmit={submit}
-          busy={busy || !choice.provider}
+          busy={busy || !(theirs ?? choice).provider}
           autoFocus
           left={where}
           controls={pickers}

@@ -30,7 +30,7 @@ export default function Pair() {
   // The keyboard's action key walks the fields (address, password, name) and on the last connects.
   const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null)
   const nameRef = useRef<React.ComponentRef<typeof TextInput>>(null)
-  const valid = direct ? /\S/.test(url) : parsePairingLink(url.trim()) !== null
+  const valid = direct ? /\S/.test(url) : parsePairingLink(url.trim())?.use === 'all'
   const save = () => {
     if (!valid) return
     addHost(url.trim(), direct ? password : undefined, name)

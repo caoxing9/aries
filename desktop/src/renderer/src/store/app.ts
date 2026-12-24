@@ -2,7 +2,8 @@
 // service; the lists come from it and stay live through its events.
 
 import { create } from 'zustand'
-import { type ConnState, loopback, ServiceClient } from '@/lib/client'
+import { AppClient } from '@/lib/appClient'
+import { type ConnState, loopback } from '@/lib/client'
 import {
   type Agent,
   agentOf,
@@ -157,7 +158,7 @@ export function rememberChoice(choice: NewAgentChoice): void {
 const set = useApp.setState
 const get = useApp.getState
 
-export const client = new ServiceClient(
+export const client = new AppClient(
   loopback(() => window.aries.endpoint()),
   // A session lost within ten seconds of opening backs off when it happens
   // again (another computer's service that drops each one it takes, through
@@ -1171,6 +1172,20 @@ export interface NewWorkspace extends NewAgent {
   baseBranch?: string
 }
 
+/** Opens the workspace made (`workspace.create.response`), its first message in it. */
+export function openMade(payload: Json, input: NewAgent): void {
+  const workspace = workspaceOf(payload.workspace)
+  if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
+  const agent = agentOf(payload.agent)
+  if (agent) {
+    upsertAgent(agent)
+    seedFirstMessage(agent.id, input)
+    openAgent(agent.id)
+  } else if (workspace) {
+    openWorkspace(workspace.id)
+  }
+}
+
 /** A workspace and its first agent, in one request. */
 export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
   const path = input.project.rootPath
@@ -1189,16 +1204,7 @@ export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
       { idempotencyKey: crypto.randomUUID(), source, agent: agentInput(input, path) },
       120_000,
     )
-    const workspace = workspaceOf(payload.workspace)
-    if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
-    const agent = agentOf(payload.agent)
-    if (agent) {
-      upsertAgent(agent)
-      seedFirstMessage(agent.id, input)
-      openAgent(agent.id)
-    } else if (workspace) {
-      openWorkspace(workspace.id)
-    }
+    openMade(payload, input)
     return true
   } catch (error) {
     failed('Could not create the workspace')(error)

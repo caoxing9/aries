@@ -35,7 +35,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { t, tf, useZh } from '@/i18n'
 import { type Provider, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { useApp } from '@/store/app'
+import { useProviders } from './providers'
 import { useSettings } from '@/store/settings'
 import { loadDiagnostic, usePages } from '../pages/store'
 import { onThisMac } from './attach'
@@ -136,7 +136,7 @@ function olderRows(rows: Row[], selected: string): Set<string> {
 export function ModelPicker({ target }: { target: ControlTarget }) {
   const c = target.controls
   const [open, setOpen] = useState(false)
-  const providers = useApp((s) => s.providers)
+  const providers = useProviders()
   const local = useLocal((s) => s.models)
   useZh()
   const provider = providers.find((p) => p.id === c.provider)
@@ -199,7 +199,7 @@ type Tab = { kind: 'favorites' } | { kind: 'agent'; id: string }
 function Panel({ target, close }: { target: ControlTarget; close: () => void }) {
   const c = target.controls
   const favorites = useSettings((s) => s.favoriteModels ?? [])
-  const all = useApp((s) => s.providers).filter((p) => p.enabled)
+  const all = useProviders().filter((p) => p.enabled)
   const [tab, setTab] = useState<Tab>(() =>
     favorites.length ? { kind: 'favorites' } : { kind: 'agent', id: c.provider },
   )
@@ -537,7 +537,7 @@ function ModelRow({
 
 function Reasoning({ target }: { target: ControlTarget }) {
   const c = target.controls
-  const providers = useApp((s) => s.providers)
+  const providers = useProviders()
   const local = useLocal((s) => s.models)
   const provider = providers.find((p) => p.id === c.provider)
   const opts = thinkingOptions(provider, c.model, local)
@@ -608,7 +608,7 @@ function Segments({
 
 function Footer({ target }: { target: ControlTarget }) {
   const c = target.controls
-  const provider = useApp((s) => s.providers).find((p) => p.id === c.provider)
+  const provider = useProviders().find((p) => p.id === c.provider)
   const local = useLocal((s) => s.models)
   // A speed choice shows only the speeds this model has, and not at all where it has none.
   const speeds = speedOptions(provider, c.model, local)

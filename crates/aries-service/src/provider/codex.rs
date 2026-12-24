@@ -2447,6 +2447,7 @@ mod tests {
                 todo: false,
                 computer: None,
                 skydive: None,
+                borrowed: false,
             },
         };
         assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);

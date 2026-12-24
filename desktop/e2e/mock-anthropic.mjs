@@ -145,6 +145,34 @@ function handle(req, res) {
       const events = tour(tourOf, tourStep(messages), cwd, tools)
       return sse(res, [['message_start', message(id)], ...events.blocks(id), ...end(events.stop)])
     }
+    // An agent on another computer's folder (`e2e/borrow.mjs`): each step a call of the folder's tools, then what came of the last.
+    const folderTool = (name) => tools.find((t) => t.includes('aries_folder') && t.endsWith(name))
+    if (/Work on my folder/.test(tourOf)) {
+      const steps = [
+        ['folder_read', { path: 'README.md' }],
+        ['folder_edit', { path: 'README.md', old: '# A', new: '# A, from afar' }],
+        ['folder_read', { path: '../outside.txt' }],
+        ['folder_run', { command: 'cat README.md > copied.txt; cat ../outside.txt' }],
+        ['folder_run', { command: 'touch refused.txt' }],
+      ]
+      const step = steps[tourStep(messages)]
+      const last = messages.at(-1)
+      const results = messages.flatMap((m) =>
+        Array.isArray(m.content)
+          ? m.content.filter((b) => b.type === 'tool_result').map((b) => JSON.stringify(b.content))
+          : [],
+      )
+      // Its own tools that would work on the computer it runs on, and what it was told of that one.
+      const own =
+        /^(WebSearch|Todo\w+|Task(Create|Update|List|Get)|AskUserQuestion|EnterPlanMode|ExitPlanMode|DeferredToolPlaceholder)$/
+      const local = tools.filter((t) => !own.test(t) && !t.includes('aries_folder'))
+      const told = JSON.stringify([json.system, messages]).includes('ONLY-THERE')
+      const name = step && folderTool(step[0])
+      if (step && name && last)
+        return sse(res, [['message_start', message(id)], ...toolBlock(0, id, name, step[1]), ...end('tool_use')])
+      const said = `Local tools: ${local.join(',') || 'none'}. Told of that computer: ${told ? 'yes' : 'nothing'}.\n\n${name || !step ? 'All done there.' : `No ${step[0]} tool.`}\n\n\`\`\`\n${results.join('\n')}\n\`\`\``
+      return sse(res, [['message_start', message(id)], ...textBlock(0, said), ...end('end_turn')])
+    }
     if (!tools.includes('Bash') || hasResult) {
       const text = tools.includes('Bash') ? REPLY : 'Listing files'
       return sse(res, [['message_start', message(id)], ...textBlock(0, text), ...end('end_turn')])

@@ -13,6 +13,7 @@ import { SIDEBAR_MAX, SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } f
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
 import { DropOverlay } from '@/features/composer/DropOverlay'
+import { LentProviders } from '@/features/hosts/borrow'
 import { NewWorkspace } from '@/features/NewWorkspace'
 import { Sidebar } from '@/features/Sidebar'
 import { WorkspaceView } from '@/features/WorkspaceView'
@@ -123,7 +124,9 @@ export function App() {
           <main className="relative flex h-full min-w-0 flex-1 flex-col bg-background">
             <div className="min-h-0 flex-1">
               {view.kind === 'workspace' ? (
-                <WorkspaceView workspaceId={view.workspaceId} agentId={view.agentId} />
+                <LentProviders id={view.workspaceId}>
+                  <WorkspaceView workspaceId={view.workspaceId} agentId={view.agentId} />
+                </LentProviders>
               ) : view.kind === 'page' ? (
                 <Page id={view.page} params={view.params} />
               ) : view.kind === 'new' ? (

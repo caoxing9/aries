@@ -2,6 +2,7 @@ mod account;
 mod agent_env;
 mod agent_usage;
 mod artifacts;
+mod borrow;
 mod claude_usage;
 mod computer;
 mod config;
@@ -15,6 +16,7 @@ mod habits;
 mod history;
 mod host;
 mod import;
+mod lens;
 mod limits;
 mod magpie;
 mod mcp_servers;
@@ -217,6 +219,9 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         (!is_todo_agent).then(|| shared.borrow().terminals.output.subscribe());
     let mut slots = HashMap::<String, (u8, u64)>::new();
     let mut uploads = HashMap::new();
+    // A computer paired only for the agents here, as the bridge names it:
+    // what it sees and may ask is `lens`'s to say.
+    let who = borrow::Connection::new(hello["lent"].as_str().map(str::to_owned));
     let mut watched_agents: Option<Vec<String>> = None;
     let mut watched_diff: Option<(String, Value)> = None;
     // Looked at again every few seconds while a diff is watched, one
@@ -229,7 +234,8 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     let info = envelope(
         "status",
         json!({"status":"server_info","version":env!("CARGO_PKG_VERSION"),
-        "hostname":environment::var("HOSTNAME").unwrap_or_else(|_|"Aries".into())}),
+        "hostname":environment::var("HOSTNAME").unwrap_or_else(|_|"Aries".into()),
+        "lent":who.lent().is_some()}),
     );
     socket.send(Message::text(info.to_string())).await?;
     loop {
@@ -241,7 +247,10 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                         && watched_agents.as_ref().is_some_and(|watched|!watched.iter().any(|id|event.pointer("/message/payload/agentId").and_then(Value::as_str)==Some(id))) {
                         continue;
                     }
-                    event
+                    match lens::event(&shared, &who, event) {
+                        Some(event) => event,
+                        None => continue,
+                    }
                 }
                 // Too far behind to be caught up from here: the client
                 // connects again and asks for everything as it is now.
@@ -314,7 +323,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     Message::Close(_) => break,
                     Message::Ping(bytes) => {socket.send(Message::Pong(bytes)).await?; continue;}
                     Message::Binary(bytes) => {
-                        if is_todo_agent {
+                        if is_todo_agent || who.lent().is_some() {
                             continue;
                         }
                         // A frame that is not an upload's, or a disk
@@ -369,6 +378,20 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             continue;
                         }
+                        let admitted;
+                        let (request, kind) = if who.lent().is_some() {
+                            match lens::admit(&shared, &who, request) {
+                                Ok(request) => admitted = request,
+                                Err(error) => {
+                                    let reply = json!({"requestId":request["requestId"],"error":error});
+                                    let _ = done.send(Done::Reply(envelope("rpc_error", reply)));
+                                    continue;
+                                }
+                            }
+                            (&admitted, admitted["type"].as_str().unwrap_or_default())
+                        } else {
+                            (request, kind)
+                        };
                         let result = match kind {
                             "agent.timeline.set_subscription.request" => {
                                 watched_agents = Some(request["agentIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect());
@@ -386,6 +409,29 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                             }
                             kind if kind.starts_with("schedule/") => schedule::handle(&shared,request),
+                            // A conversation's call to a folder of another computer: answered
+                            // from there, given up when the agent that asked is gone.
+                            "borrow/agent/call" => {
+                                let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let reply = tokio::select! {
+                                        reply = borrow::call(&shared, &request) => reply,
+                                        () = done.closed() => return,
+                                    };
+                                    let reply = reply.unwrap_or_else(|error| {
+                                        envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
+                                    });
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
+                            kind if kind.starts_with("borrow/") => {
+                                let (home, done) = (shared.borrow().home.clone(), done.clone());
+                                match borrow::handle(&home, request, &who, move |event| done.send(Done::Reply(event)).is_ok()) {
+                                    Some(result) => result,
+                                    None => continue,
+                                }
+                            }
                             // Computer use (`computer`): its switch, and its driver downloaded.
                             kind if kind.starts_with("computer/") => {
                                 let home = shared.borrow().home.clone();
@@ -698,6 +744,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             }
         };
+        lens::answer(&shared, &who, &mut reply);
         if !compaction_status {
             legacy_compactions(&mut reply);
         }
@@ -1010,6 +1057,8 @@ fn exchange_wait_for(kind: Option<&str>) -> Duration {
         // `plugin/use` enforces a 60s server timeout; wait 65s so the CLI receives the
         // service's answer instead of cutting off prematurely while the plugin runs.
         Some("plugin/use") => Duration::from_secs(65),
+        // A command on another computer waits for its user, then runs.
+        Some("borrow/agent/call") => borrow::LIMIT + Duration::from_secs(5),
         _ => Duration::from_secs(40),
     }
 }
@@ -2261,6 +2310,9 @@ async fn run() -> Result<(), Error> {
     }
     if args.first().is_some_and(|action| action == "mcp-memory") {
         return memory::run_mcp_stdio(&home).await;
+    }
+    if args.first().is_some_and(|action| action == "mcp-folder") {
+        return borrow::run_mcp_stdio(&home).await;
     }
     if args.first().is_some_and(|action| action == "mcp-todo") {
         return todo::run_mcp_stdio(&home).await;

@@ -123,11 +123,13 @@ describe('PBT history: @aries/bridge (P24–P26)', () => {
       const offerB64Url = b64(utf8(offerPayload)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
       const relayLink = rng.bool(0.7) ? `aries://relay/#offer=${offerB64Url}` : null
 
-      const link = formatPairingLink({ addrs, key: lanKey, token }, relayLink, name, p2p)
+      const use = rng.bool() ? 'agents' : 'all'
+      const link = formatPairingLink({ addrs, key: lanKey, token }, relayLink, name, p2p, use)
       const parsed = parsePairingLink(link)
       expect(parsed).not.toBeNull()
       expect(parsed!.lan).toEqual({ addrs, key: lanKey, token })
       expect(parsed!.name).toBe(name)
+      expect(parsed!.use).toBe(use)
       expect(parsed!.p2p).toBe(p2p?.id ?? null)
       expect(parsed!.p2pRelay).toBe(p2p?.relay ?? null)
       if (relayLink) {

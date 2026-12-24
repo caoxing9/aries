@@ -20,13 +20,14 @@
 import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
+import { AgentsGate } from './agentsOnly'
 import { advertise, stopAdvertising } from './bonjour'
 import { isAppIconId } from '@aries/core/appIcons'
 import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from '@aries/bridge/channel'
 import { discoverIn, relayTarget } from './config'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
 import * as folderScope from './folderScope'
-import { formatPairingLink, formatRelayOffer } from '@aries/bridge/links'
+import { formatPairingLink, formatRelayOffer, type LinkUse } from '@aries/bridge/links'
 import { deviceName, lanIp, tailscaleIp } from './net'
 import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
 import * as pictures from './pictures'
@@ -45,6 +46,8 @@ export interface Device {
   space: string | null
   /** The one folder of this Mac it may use; `null`: all. */
   folder: string | null
+  /** `agents`: only the agents here, for folders of its own (`./agentsOnly`). */
+  use: LinkUse
 }
 
 /** A device connected now. */
@@ -80,7 +83,7 @@ export interface PairAnswer {
 }
 
 export type BridgeEvent =
-  | { type: 'pairRequest'; id: number; device: string; code: string }
+  | { type: 'pairRequest'; id: number; device: string; code: string; use: LinkUse }
   | { type: 'pairEnded'; id: number }
   | { type: 'connected'; conn: number; device: string }
   | { type: 'disconnected'; conn: number }
@@ -156,21 +159,25 @@ function loadState(): State {
   const publicKey = key32(v.public)
   const token = str(v.token)
   if (!privateKey || !publicKey || token === undefined) return fresh()
-  const devices = (Array.isArray(v.devices) ? v.devices : []).flatMap((d): Device[] => {
-    if (!isObject(d)) return []
-    const id = str(d.id)
-    const name = str(d.name)
-    const tok = str(d.token)
-    if (id === undefined || name === undefined || tok === undefined) return []
-    const folder = str(d.folder)
-    return [{ id, name, token: tok, space: str(d.space) ?? null, folder: folder?.startsWith('/') ? folder : null }]
-  })
+  const devicesOf = (list: unknown, use: LinkUse) =>
+    (Array.isArray(list) ? list : []).flatMap((d): Device[] => {
+      if (!isObject(d)) return []
+      const id = str(d.id)
+      const name = str(d.name)
+      const tok = str(d.token)
+      if (id === undefined || name === undefined || tok === undefined) return []
+      const folder = str(d.folder)
+      const kept = folder?.startsWith('/') ? folder : null
+      return [{ id, name, token: tok, space: str(d.space) ?? null, folder: kept, use }]
+    })
+  const devices = [...devicesOf(v.devices, 'all'), ...devicesOf(v.agentsDevices, 'agents')]
   const spaceTokens = isObject(v.spaceTokens)
     ? Object.entries(v.spaceTokens).flatMap(([space, t]): [string, string][] =>
         typeof t === 'string' ? [[space, t]] : [],
       )
     : []
-  const { private: _p, public: _q, token: _t, port, devices: _d, spaceTokens: _s, relayId, p2p, p2pRelay, ...rest } = v
+  const { private: _p, public: _q, token: _t, port, devices: _d, agentsDevices: _a, spaceTokens: _s, ...more } = v
+  const { relayId, p2p, p2pRelay, ...rest } = more
   const relay = str(p2pRelay)
   return {
     privateKey,
@@ -187,13 +194,19 @@ function loadState(): State {
 }
 
 function saveState(s: State): void {
+  const kept = (use: LinkUse) =>
+    s.devices
+      .filter((d) => d.use === use)
+      .map((d) => ({ id: d.id, name: d.name, token: d.token, space: d.space, folder: d.folder }))
   writePrivate(statePath(), {
     ...s.rest,
     private: b64(s.privateKey),
     public: b64(s.publicKey),
     token: s.token,
     port: s.port,
-    devices: s.devices.map((d) => ({ id: d.id, name: d.name, token: d.token, space: d.space, folder: d.folder })),
+    devices: kept('all'),
+    // Apart: an Aries from before, which would let them do everything, does not know them.
+    agentsDevices: kept('agents'),
     spaceTokens: Object.fromEntries(s.spaceTokens),
     relayId: s.relayId,
     p2p: b64(s.p2p),
@@ -409,6 +422,25 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     )
   }
 
+  /**
+   * A link that opens only the agents here, for one computer: a device of
+   * its own, made now and named once it has come. One made and not used yet
+   * is given again.
+   */
+  async agentsLink(space: string | null = null, name: string | null = null): Promise<string | null> {
+    const addr = await this.addrs()
+    if (!addr) return null
+    let d = this.state.devices.find((x) => x.use === 'agents' && !x.name && x.space === space)
+    if (!d) {
+      d = { id: simpleUuid(), name: '', token: simpleUuid(), space, folder: null, use: 'agents' }
+      this.state.devices.push(d)
+      saveState(this.state)
+      this.emitEvent({ type: 'changed' })
+    }
+    const lan = { addrs: addr, key: this.state.publicKey, token: d.token }
+    return formatPairingLink(lan, this.relayOffer(), name ?? deviceName(), this.p2pInfo(), 'agents')
+  }
+
   devices(): Device[] {
     return this.state.devices.map((d) => ({ ...d }))
   }
@@ -447,7 +479,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   /** Keeps device `deviceId` to `folder` (`null`: all of this Mac). It is cut off, and connects again under it. */
   setFolder(deviceId: string, folder: string | null): void {
     const d = this.state.devices.find((x) => x.id === deviceId)
-    if (d) {
+    if (d?.use === 'all') {
       const f = folder?.startsWith('/') ? folder : null
       d.folder = f && f.length > 1 ? f.replace(/\/+$/, '') : f
     }
@@ -490,6 +522,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const space = s.spaceTokens.find(([, t]) => t === token)
     if (space) return { name: said, deviceId: null, space: space[0] }
     const d = s.devices.find((x) => x.token === token)
+    // The first to come by an invitation (`agentsLink`) gives it its name.
+    if (d && !d.name) {
+      d.name = said
+      saveState(s)
+      this.emitEvent({ type: 'changed' })
+    }
     return d ? { name: d.name, deviceId: d.id, space: d.space } : null
   }
 
@@ -699,7 +737,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const said = saidName && saidName.trim() ? saidName : 'Unknown device'
     const pairing = str(first.token) ?? ''
     if (first.type === 'aries_pair_request') {
-      const reply = await this.pair(said, sender, phone)
+      const reply = await this.pair(said, first.use === 'agents' ? 'agents' : 'all', sender, phone)
       phone.send(sender.seal(reply))
       return
     }
@@ -717,7 +755,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
 
     // A device kept to a folder: as it is now (a change cuts it off).
-    const folder = who.deviceId ? (this.state.devices.find((d) => d.id === who.deviceId)?.folder ?? null) : null
+    const device = this.state.devices.find((d) => d.id === who.deviceId)
+    const folder = device?.folder ?? null
+    const agentsOnly = device?.use === 'agents' ? device.id : null
     const conn = this.next++
     let cut: () => void = () => {}
     const cutting = new Promise<void>((resolve) => (cut = resolve))
@@ -734,7 +774,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     })
     this.emitEvent({ type: 'connected', conn, device: who.name })
     try {
-      await this.forward(phone, sender, receiver, cutting, who.space, pairing, folder)
+      await this.forward(phone, sender, receiver, cutting, who.space, pairing, folder, agentsOnly)
     } finally {
       this.conns.delete(conn)
       this.emitEvent({ type: 'disconnected', conn })
@@ -775,7 +815,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   }
 
   /** Asks the app whether `device` may pair, and answers the phone: a link with a token of its own, or a refusal. */
-  private async pair(device: string, sender: Sender, phone: Socket): Promise<string> {
+  private async pair(device: string, use: LinkUse, sender: Sender, phone: Socket): Promise<string> {
     const refused = deniedText('aries_pair_denied')
     const code = sender.pairingCode()
     if (!code) return refused
@@ -797,7 +837,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
           clearTimeout(timer)
           resolve(null)
         })
-        this.emitEvent({ type: 'pairRequest', id, device, code })
+        this.emitEvent({ type: 'pairRequest', id, device, code, use })
       })
     } finally {
       this.answers.delete(id)
@@ -807,7 +847,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       this.emitEvent({ type: 'pairEnded', id })
       return refused
     }
-    const d: Device = { id: simpleUuid(), name: device, token: simpleUuid(), space: answer.space, folder: null }
+    const d: Device = { id: simpleUuid(), name: device, token: simpleUuid(), space: answer.space, folder: null, use }
     this.state.devices.push(d)
     saveState(this.state)
     this.emitEvent({ type: 'changed' })
@@ -818,6 +858,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       answer.relay,
       answer.name,
       this.p2pInfo(),
+      use,
     )
     return JSON.stringify({ type: 'aries_pair_ok', link })
   }
@@ -831,11 +872,13 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     space: string | null,
     pairing: string,
     folder: string | null,
+    agentsOnly: string | null,
   ): Promise<void> {
     // 3. The space's service, and frames both ways.
     const endpoint = discoverIn(this.homeOf(space))
     const service = this.track(await Socket.connect(endpoint.url, 10_000))
     const toPhone = (frame: Frame) => phone.send(sender.seal(frame))
+    const gate = agentsOnly ? new AgentsGate(agentsOnly, endpoint.credential ?? null) : null
     let heard = Date.now()
     let end: () => void = () => {}
     const ended = new Promise<void>((resolve) => (end = resolve))
@@ -848,6 +891,17 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     )
 
     service.onFrame((frame) => {
+      if (gate) {
+        const passed = gate.fromService(frame)
+        try {
+          if (passed.device !== null) toPhone(passed.device)
+        } catch {
+          end()
+        }
+        for (const waited of passed.service) service.send(waited)
+        if (passed.end) end()
+        return
+      }
       // … and is told of nothing outside its folder.
       if (folder && typeof frame === 'string') {
         const kept = folderScope.scope(frame, folder)
@@ -870,6 +924,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return
       }
       if (plain === null) return
+      if (gate) {
+        const capped = typeof plain === 'string' ? cappedRefusal(plain, space) : null
+        if (capped) toPhone(capped)
+        else for (const passed of gate.fromDevice(plain)) service.send(passed)
+        return
+      }
       if (typeof plain === 'string') {
         const own = this.ownAnswer(plain, toPhone, pairing, space, folder)
         if (own === 'answered') return
@@ -879,6 +939,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
             const v = JSON.parse(plain) as unknown
             if (isObject(v) && v.type === 'hello') {
               v.auth = { kind: 'localCredential', token: endpoint.credential }
+              delete v.lent
               if (isObject(v.capabilities)) delete v.capabilities.todo_interactive
               plain = JSON.stringify(v)
             }
