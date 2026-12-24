@@ -44,6 +44,19 @@ try {
   await search.fill(zh ? '后台压缩' : 'background compaction')
   await search.press('Enter')
   await page.locator('#setting-background-compaction').waitFor()
+  await search.fill(zh ? '习惯感知建议' : 'Habit Suggestions')
+  await search.press('Enter')
+  await page.locator('#setting-habit-suggestions').waitFor()
+  const habitsSwitch = page.getByRole('switch', { name: zh ? '启用习惯感知建议' : 'Enable habit suggestions' })
+  assert.equal(await habitsSwitch.isChecked(), false)
+  await request('experiments.set.request', { experiment: 'habitSuggestions', field: 'enabled', value: true })
+  await page
+    .getByRole('switch', { name: zh ? '启用习惯感知建议' : 'Enable habit suggestions', checked: true })
+    .waitFor()
+  await request('experiments.set.request', { experiment: 'habitSuggestions', field: 'enabled', value: false })
+  await page
+    .getByRole('switch', { name: zh ? '启用习惯感知建议' : 'Enable habit suggestions', checked: false })
+    .waitFor()
   const disabled = Object.fromEntries(families.map((id) => [id, { enabled: false }]))
   await request('set_daemon_config_request', { config: { providers: disabled } })
   await page

@@ -298,16 +298,33 @@ pub fn watch_checkouts(shared: &Shared) {
 
 impl Host {
     fn experiments_changed(&mut self, config: &Value) -> Result<(), String> {
+        let habit_enabled = crate::habits::Settings::from_config(config).enabled;
+        if !habit_enabled {
+            crate::habits::cancel_all(&self.home);
+        }
         let mut cleared = Vec::new();
         for (id, agent) in &mut self.state.agents {
+            let mut agent_cleared = false;
+            if !habit_enabled && crate::habits::clear_for_agent(&self.home, id, agent) {
+                agent_cleared = true;
+            }
             let live = self.sessions.get(id);
             if live.is_none() && !agent["promptSuggestion"].is_string() {
+                if agent_cleared {
+                    cleared.push(id.clone());
+                }
                 continue;
             }
             let Some(name) = agent["provider"].as_str() else {
+                if agent_cleared {
+                    cleared.push(id.clone());
+                }
                 continue;
             };
             let Some(family) = provider::family(name, &config["providers"][name]) else {
+                if agent_cleared {
+                    cleared.push(id.clone());
+                }
                 continue;
             };
             let next = crate::experiments::Experiments::for_agent(config, agent, family);
@@ -323,9 +340,12 @@ impl Host {
             }
             if !next.suggestions {
                 if agent["promptSuggestion"].is_string() {
-                    cleared.push(id.clone());
+                    agent_cleared = true;
                 }
                 clear_prediction(agent, live);
+            }
+            if agent_cleared {
+                cleared.push(id.clone());
             }
         }
         if !cleared.is_empty() {
@@ -1091,6 +1111,7 @@ impl Host {
         record["readTo"] = json!(end);
         record["updatedAt"] = now();
         clear_prediction(record, self.sessions.get(agent));
+        let _ = crate::habits::clear_for_agent(&self.home, agent, record);
         self.persist().map_err(|error| error.to_string())?;
         self.publish("agent.timeline.replacement", json!({"agentId":agent}));
         Ok(())
@@ -2013,6 +2034,7 @@ impl Host {
                         if let Some(record) = self.state.agents.get_mut(agent) {
                             clear_context_usage(record);
                             clear_prediction(record, self.sessions.get(agent));
+                            let _ = crate::habits::clear_for_agent(&self.home, agent, record);
                             record["cuts"] = json!(record["cuts"].as_u64().unwrap_or(0) + 1);
                         }
                         self.persist().map_err(|error| error.to_string())?;
@@ -2084,10 +2106,12 @@ impl Host {
                     return;
                 }
                 record["promptSuggestion"] = json!(text);
+                crate::habits::dedupe_against_prediction(record);
                 return self.update_agent(agent);
             }
             Event::Busy => {
                 clear_prediction(record, self.sessions.get(agent));
+                let _ = crate::habits::clear_for_agent(&self.home, agent, record);
                 if record["status"] == "running" {
                     self.touch_timeout_base(agent);
                     return;
@@ -2192,6 +2216,7 @@ impl Host {
                 return;
             }
             Event::Asked(request) => {
+                let _ = crate::habits::clear_for_agent(&self.home, agent, record);
                 match record["pendingPermissions"].as_array_mut() {
                     Some(asked) => asked.push(request.clone()),
                     None => record["pendingPermissions"] = json!([request]),
@@ -2544,6 +2569,9 @@ fn handle_event(shared: &Shared, agent: &str, generation: u64, event: Event) {
             let reply = shared.borrow_mut().finished(agent, &outcome);
             if let Some(reply) = reply {
                 crate::orchestration::on_finished(shared, agent, &outcome, reply.as_deref());
+                if matches!(outcome, Outcome::Completed) {
+                    crate::habits::on_turn_idle(shared, agent);
+                }
             }
         }
         Event::Settled(permission) => {
@@ -3001,6 +3029,7 @@ pub(crate) fn send_turn(
     let ts = now();
     record["status"] = json!("running");
     clear_prediction(record, host.sessions.get(agent_id));
+    let _ = crate::habits::clear_for_agent(&host.home, agent_id, record);
     if !running || record["turnStartedAt"].is_null() {
         record["turnStartedAt"] = ts.clone();
         record["timeoutBaseAt"] = ts.clone();
@@ -4092,6 +4121,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
     let mut archived_workspaces_cleanup: Vec<String> = Vec::new();
     let mut archived_workers_cleanup: Vec<String> = Vec::new();
     let mut trigger_worktree_sweep = false;
+    let mut trigger_habit_analyze = false;
     let mut payload = match kind {
         "session.events.set_subscription.request" | "agent.timeline.set_subscription.request" => {
             json!({})
@@ -4132,6 +4162,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 let config =
                     crate::config::update(&host.home, &patch).map_err(|error| error.to_string())?;
                 host.experiments_changed(&config)?;
+                if crate::habits::Settings::from_config(&config).enabled
+                    && crate::habits::load(&host.home).last_analyzed_at.is_none()
+                {
+                    trigger_habit_analyze = true;
+                }
                 config
             } else {
                 crate::config::read(&host.home).map_err(|error| error.to_string())?
@@ -4159,6 +4194,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             if request["config"].get("experiments").is_some() {
                 host.experiments_changed(&config)?;
+                if crate::habits::Settings::from_config(&config).enabled
+                    && crate::habits::load(&host.home).last_analyzed_at.is_none()
+                {
+                    trigger_habit_analyze = true;
+                }
             }
             host.restart_idle_sessions();
             if request["config"].get("providers").is_some()
@@ -5211,6 +5251,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
     }
     if trigger_worktree_sweep {
         crate::worktree_gc::spawn_periodic_sweep(shared);
+    }
+    if trigger_habit_analyze {
+        crate::habits::spawn_analyze(shared, false);
     }
     payload["requestId"] = request["requestId"].clone();
     Ok(envelope(&response, payload))

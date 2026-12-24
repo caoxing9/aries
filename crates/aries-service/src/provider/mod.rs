@@ -16,6 +16,7 @@ pub(crate) mod antigravity;
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod compaction;
+pub(crate) mod complete;
 pub(crate) mod diff;
 pub(crate) mod dsh;
 pub(crate) mod elicitation;

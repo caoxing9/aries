@@ -701,7 +701,7 @@ fn spawn(
 /// Antigravity's profiles take `~/.gemini`'s. Its sign-in and settings
 /// (the model and endpoint it uses, hooks, MCP, plugins and the skills
 /// they bring) stay its own.
-fn share(settings: &Value) {
+pub(super) fn share(settings: &Value) {
     let Some(home) = settings["env"]["CODEX_HOME"]
         .as_str()
         .map(Path::new)

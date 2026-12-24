@@ -276,7 +276,7 @@ fn profile_settings(settings: &Value, method: &str) -> Value {
 
 /// Keeps only the credential matching `method` in `settings["env"]`, and
 /// strips managed keys so stale keys from another method never leak.
-fn sanitized_settings(settings: &Value, method: &str) -> Value {
+pub(super) fn sanitized_settings(settings: &Value, method: &str) -> Value {
     let mut clean = settings.clone();
     if let Some(env) = clean.get_mut("env").and_then(Value::as_object_mut) {
         env.retain(|key, value| {

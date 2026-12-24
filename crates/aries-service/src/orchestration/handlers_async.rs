@@ -271,6 +271,7 @@ pub(crate) async fn handle_async(
                     auto_brief
                 );
                 {
+                    let home = host.home.clone();
                     let record = host.state.agents.get_mut(&agent_id).ok_or("Unknown agent")?;
                     let segment = json!({
                         "provider": from_provider,
@@ -293,6 +294,7 @@ pub(crate) async fn handle_async(
                     record["availableModes"] = provider::modes(target_family);
                     record["persistence"] = Value::Null;
                     record["promptSuggestion"] = Value::Null;
+                    let _ = crate::habits::clear_for_agent(&home, &agent_id, record);
                     record["featureValues"] = json!({});
                     crate::limits::forget(record);
                     if !features.is_empty() {
