@@ -53,7 +53,7 @@ import {
   WORKERS_PANEL_ID,
   WorkerView,
 } from '../orchestration'
-import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
+import { conversationContext, escapeComposer, invertedBehavior, runNative, steerFirstQueued } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
@@ -305,6 +305,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           }}
           onStop={stop}
           onEscape={() => escapeComposer(agent)}
+          onSendQueued={() => steerFirstQueued(agent.id)}
           running={running}
           busy={dispatching}
           autoFocus
