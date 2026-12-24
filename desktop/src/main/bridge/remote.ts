@@ -55,10 +55,6 @@ function env(options: ConnectOptions = {}): host.HostEnv {
   }
 }
 
-/** Where a paired host's bridge answers on this network now, if it is here. */
-export const lanNow = (addrs: string, key: Uint8Array, bonjour = true): Promise<string | null> =>
-  host.lanNow(env({ bonjour }), addrs, key)
-
 /** Opens a session with the host at `url` (a pairing link, or an address). */
 export const connectHost = (url: string, options: ConnectOptions = {}): Promise<Upstream> =>
   host.connectHost(env(options), url, { prefer: options.prefer?.() })
@@ -171,8 +167,8 @@ export class RemoteProxy {
       const link = upstream.via === 'relay' ? parsePairingLink(this.url) : null
       const lanCheck = link?.lan
         ? setInterval(() => {
-            void lanNow(link.lan!.addrs, link.lan!.key, this.options.bonjour !== false).then((found) => {
-              if (found) upstream.close()
+            void host.onLan(env(this.options), link.lan!.addrs, link.lan!.key).then((here) => {
+              if (here) upstream.close()
             })
           }, 15_000)
         : null

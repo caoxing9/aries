@@ -1,5 +1,7 @@
+import { x25519 } from '@noble/curves/ed25519.js'
 import { describe, expect, it } from 'vitest'
-import { connectHost, type HostEnv } from './host'
+import { respond } from './channel'
+import { connectHost, type HostEnv, onLan } from './host'
 import { formatPairingLink, formatRelayOffer } from './links'
 import type { WebSocketLike } from './socket'
 
@@ -66,5 +68,74 @@ describe('connectHost away from the LAN', () => {
 
   it('tries peer to peer when the relay is preferred but the link has none', async () => {
     expect(await tried(false, formatPairingLink(lan, null, null, { id, relay: null }), 'relay')).toEqual(['p2p'])
+  })
+})
+
+describe('the bridge on the LAN', () => {
+  const secret = new Uint8Array(32).fill(7)
+  const held = x25519.getPublicKey(secret)
+  const other = new Uint8Array(32).fill(9)
+
+  /** A network where every address takes a connection (a proxy's TUN mode), and only `bridges` answer, each with its key. */
+  function network(bridges: Record<string, Uint8Array>) {
+    const opened: string[] = []
+    const closed: string[] = []
+    const env: HostEnv = {
+      webSocket: (url) => {
+        const addr = url.slice('ws://'.length, -'/ws'.length)
+        opened.push(addr)
+        const ws = { ...failing(), readyState: 0 } as { -readonly [K in keyof WebSocketLike]: WebSocketLike[K] }
+        ws.onerror = null
+        ws.close = () => {
+          ws.readyState = 3
+          closed.push(addr)
+          ws.onclose?.({})
+        }
+        const mine = bridges[addr]
+        if (mine) {
+          ws.send = (data) => {
+            try {
+              const { ready } = respond(mine, data as string, { deflate: false })
+              setTimeout(() => ws.onmessage?.({ data: ready }), 0)
+            } catch {}
+          }
+          setTimeout(() => {
+            ws.readyState = 1
+            ws.onopen?.({})
+          }, 0)
+        }
+        return ws
+      },
+      deviceName: () => 'Mac',
+      reachable: async () => true,
+    }
+    return { env, opened, closed }
+  }
+
+  it('is not an address that only takes a connection', async () => {
+    const { env, closed } = network({})
+    expect(await onLan(env, '192.168.0.117:58770', held)).toBe(false)
+    expect(closed).toEqual(['192.168.0.117:58770'])
+  })
+
+  it('is not another computer at the address', async () => {
+    const { env } = network({ '192.168.0.117:58770': other })
+    expect(await onLan(env, '192.168.0.117:58770', held)).toBe(false)
+  })
+
+  it('is the one that holds the key, and the look at it is closed', async () => {
+    const { env, closed } = network({ '192.168.0.117:58770': secret })
+    expect(await onLan(env, '192.168.0.117:58770', held)).toBe(true)
+    expect(closed).toEqual(['192.168.0.117:58770'])
+  })
+
+  it('is connected to where it answers, past an address that does not, over the one socket', async () => {
+    const { env, opened, closed } = network({ '10.0.0.2:2': secret })
+    const link = formatPairingLink({ addrs: '10.0.0.1:1,10.0.0.2:2', key: held, token: 'tok' }, null)
+    const upstream = await connectHost(env, link)
+    expect(upstream.via).toBe('lan')
+    expect(opened).toEqual(['10.0.0.1:1', '10.0.0.2:2'])
+    expect(closed).toEqual([])
+    upstream.close()
   })
 })
