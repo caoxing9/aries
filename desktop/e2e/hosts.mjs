@@ -108,7 +108,8 @@ try {
   await until(
     async () => (await page.evaluate(() => window.aries.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`,
   )
-  await main.getByRole('button', { name: 'Pair…', exact: true }).click()
+  // Pair a device's: the page's other one pairs with a computer whose Claude is used here.
+  await main.getByRole('button', { name: 'Pair…', exact: true }).first().click()
   await dialog.getByText('Anywhere · relay').waitFor()
   await dialog.locator('[data-testid=pairing-qr] svg').waitFor()
   await page.waitForTimeout(400)
@@ -238,7 +239,8 @@ try {
     .getByText(/port 67\d\d · Running/)
     .first()
     .waitFor({ timeout: 30_000 })
-  await main.getByText('Lin', { exact: true }).waitFor({ timeout: 30_000 })
+  // Named in its row and, once switched to, atop the page's host card.
+  await main.getByText('Lin', { exact: true }).first().waitFor({ timeout: 30_000 })
   for (const d of readdirSync(join(t.home, '.aries', 'spaces'))) stopLater.push(join(t.home, '.aries', 'spaces', d))
   await scroll(page, 'Spaces')
   await page.waitForTimeout(800)
