@@ -153,7 +153,8 @@ function handle(req, res) {
         ['folder_edit', { path: 'README.md', old: '# A', new: '# A, from afar' }],
         ['folder_read', { path: '../outside.txt' }],
         ['folder_run', { command: 'cat README.md > copied.txt; cat ../outside.txt' }],
-        ['folder_run', { command: 'touch refused.txt' }],
+        ['folder_run', { command: 'touch allowed.txt', secrets: true }],
+        ['folder_run', { command: 'touch refused.txt', network: true }],
       ]
       const step = steps[tourStep(messages)]
       const last = messages.at(-1)

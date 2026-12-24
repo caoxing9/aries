@@ -2,7 +2,7 @@
 // conversation's box (`AgentsOfChip`), started there (`startOn`), and what
 // it may not do unasked, asked wherever the app is (`BorrowAskDialog`).
 
-import { Bot, Check, ChevronDown, Globe } from 'lucide-react'
+import { Bot, Check, ChevronDown, Globe, KeyRound } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { useStore } from 'zustand'
@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf } from '@/i18n'
-import { type GuestLink, visible } from '@/lib/appClient'
+import { askWarning, type GuestLink, visible } from '@/lib/appClient'
 import { client, failed, type NewAgent, notify, openMade, useApp } from '@/store/app'
 import type { Project, Provider } from '@aries/core/model'
 import { agentInput, emptySession, type Session } from '@aries/core/session'
@@ -163,7 +163,7 @@ export function AgentsOfChip({
         ))}
         <p className="px-2.5 pt-1 pb-1.5 text-[11.5px] leading-4 text-muted-foreground">
           {t(
-            "Another computer's agent runs there, with its sign-in, and works on this folder here. What it reads goes to that computer; commands ask you first",
+            "Another computer's agent runs there, with its sign-in, and works on this folder here. It reads and changes it freely, and what it reads goes to that computer; the network and files with secrets ask you first",
           )}
         </p>
       </DropdownMenuContent>
@@ -261,17 +261,15 @@ export function BorrowAskDialog() {
             <p className="text-[12px] leading-[18px] break-all text-muted-foreground">
               {tf('In {}', ask.cwd === '.' ? ask.folder : `${ask.folder}/${ask.cwd}`)}
             </p>
-            {ask.network && (
-              <p className="flex items-center gap-1.5 text-[12px] text-warning">
-                <Globe className="size-3.5 shrink-0" />
-                {t('With the network: it can send what it reads anywhere')}
+            <p className="flex items-center gap-1.5 text-[12px] leading-[18px] text-warning">
+              {ask.network ? <Globe className="size-3.5 shrink-0" /> : <KeyRound className="size-3.5 shrink-0" />}
+              {askWarning(ask)}
+            </p>
+            {ask.kind === 'command' && !ask.signIn && (
+              <p className="text-[12px] leading-[18px] text-muted-foreground">
+                {t('It can change only this folder, and cannot read your other files or use your apps')}
               </p>
             )}
-            <p className="text-[12px] leading-[18px] text-muted-foreground">
-              {ask.kind === 'command'
-                ? t('It can change only this folder, and cannot read your other files or use your apps')
-                : t('Its contents go to that computer and to the model')}
-            </p>
             <div className="flex items-center justify-end gap-2">
               {more > 0 && (
                 <span className="flex-1 text-[12px] text-muted-foreground">{tf('{} more waiting', more)}</span>

@@ -3,8 +3,8 @@
 // one only for its agents: never one to switch to, nothing of it seen here,
 // and nothing of this one's conversation listed there; its agent chosen under a new conversation's box here; it reads and
 // edits this computer's project, the conversation being in that project here,
-// is refused what is outside, and runs a command only once allowed in the
-// conversation; nothing of the project is left over there;
+// is refused what is outside, runs a command there without asking, and one
+// with the network or secrets only once allowed in the conversation; nothing of the project is left over there;
 // taken back in Settings, it can do no more.
 //   pnpm run build && node e2e/borrow.mjs [en|zh]
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -81,8 +81,12 @@ try {
   check((await page.getByTestId('computer-section').count()) === 0, 'the conversation is in the project here')
   await page.getByTestId('agent-of').getByText(words.of).waitFor()
   check(readFileSync(join(t.project, 'README.md'), 'utf8') === '# A, from afar\n', 'it read and edited the file here')
-  check(!existsSync(join(t.project, 'copied.txt')), 'its command waits for this computer’s user')
-  await ask.getByText('cat README.md > copied.txt').waitFor()
+  check(
+    readFileSync(join(t.project, 'copied.txt'), 'utf8') === '# A, from afar\n',
+    'a command kept to the folder ran here without asking',
+  )
+  await ask.getByText('touch allowed.txt').waitFor()
+  check(!existsSync(join(t.project, 'allowed.txt')), 'one that may read secrets waits for this computer’s user')
   check((await page.getByTestId('borrow-ask').count()) === 0, 'asked in the conversation, not over it')
   await page.keyboard.press('Shift+Meta+d')
   await page.getByText('README.md').first().waitFor()
@@ -90,10 +94,7 @@ try {
   await t.shot(`borrow-${lang}-2-ask`)
   await ask.getByRole('button', { name: words.allow, exact: true }).click()
   await ask.getByText('touch refused.txt').waitFor({ timeout: 30_000 })
-  check(
-    readFileSync(join(t.project, 'copied.txt'), 'utf8') === '# A, from afar\n',
-    'allowed, it ran here, in the folder',
-  )
+  check(existsSync(join(t.project, 'allowed.txt')), 'allowed, it ran here, in the folder')
   await ask.getByRole('button', { name: words.deny, exact: true }).click()
 
   await page.locator('main').getByText('All done there.').first().waitFor({ timeout: 60_000 })

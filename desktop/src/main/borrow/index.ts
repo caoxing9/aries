@@ -40,13 +40,13 @@ function ask(what: Omit<BorrowAsk, 'id'>, signal: AbortSignal): Promise<BorrowAn
 }
 
 export function startBorrow(host: Host): void {
-  let path: string | undefined
+  let env: NodeJS.ProcessEnv | undefined
   lender = new Lender({
     file: dataPath('lent-folders.json'),
     endpoint: host.endpoint,
     nameOf: host.nameOf,
     ask,
-    path: () => (path ??= serviceEnv(process.execPath).PATH ?? '/usr/bin:/bin'),
+    env: () => (env ??= { PATH: '/usr/bin:/bin', ...serviceEnv(process.execPath) }),
     changed,
   })
   const own = lender

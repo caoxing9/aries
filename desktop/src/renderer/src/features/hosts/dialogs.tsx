@@ -250,7 +250,7 @@ export function AddHostDialog({
       <p className="text-[12px] leading-[18px] text-muted-foreground">
         {agentsOnly
           ? t(
-              'Claude Code runs on that computer, with its sign-in, and works on the folders of this one that you choose. Files are read and changed here, and commands ask you first',
+              'Claude Code runs on that computer, with its sign-in, and works on the folders of this one that you choose. Files are read and changed and commands run here, in the folder; the network and files with secrets ask you first',
             )
           : t('Projects, files, conversations and agents are all those of that computer')}
       </p>
