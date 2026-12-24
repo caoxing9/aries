@@ -150,56 +150,94 @@ function told(text: string, onP2p?: OnP2p): boolean {
   return true
 }
 
-/** Through a bridge (on the LAN, peer to peer, or at the relay): the handshake, then its pairing token. */
-async function viaBridge(
+/** A socket to a bridge past its handshake: the other end holds the key. Nothing said over it yet. */
+interface Shaken {
+  socket: Socket
+  channel: Channel
+}
+
+async function shake(
   env: HostEnv,
   url: string,
   key: Uint8Array,
-  token: string | null,
-  via: Via,
   connectMs: number,
-  onP2p?: OnP2p,
-): Promise<Upstream> {
+  handshakeMs: number,
+  options: ChannelOptions = {},
+): Promise<Shaken> {
   const socket = await Socket.connect(env.webSocket, url, connectMs)
   try {
-    // Away from the LAN, where bytes are what is short, records are deflated.
-    // Offered to Aries's own bridge alone (the one a token is for): how
-    // another daemon takes a flag it does not know is not ours to say.
-    const deflate = via !== 'lan' && token !== null
-    const channel = await handshake(socket, key, via === 'relay' ? 20_000 : 10_000, { deflate })
-    if (token) {
-      const auth: Record<string, unknown> = { type: 'aries_bridge_auth', token, device: env.deviceName() }
-      // What this device can use, it asks for: how the bridge is reached peer to peer.
-      if (env.p2p) auth.p2p = true
-      socket.send(channel.sender.seal(JSON.stringify(auth)))
-    }
-    return sealed(socket, channel, via, onP2p)
+    return { socket, channel: await handshake(socket, key, handshakeMs, options) }
   } catch (error) {
     socket.close()
     throw error
   }
 }
 
+/** The session over a bridge's socket: its pairing token is the first frame. */
+function session(env: HostEnv, { socket, channel }: Shaken, token: string | null, via: Via, onP2p?: OnP2p): Upstream {
+  if (token) {
+    const auth: Record<string, unknown> = { type: 'aries_bridge_auth', token, device: env.deviceName() }
+    // What this device can use, it asks for: how the bridge is reached peer to peer.
+    if (env.p2p) auth.p2p = true
+    socket.send(channel.sender.seal(JSON.stringify(auth)))
+  }
+  return sealed(socket, channel, via, onP2p)
+}
+
+/** Through a bridge away from the LAN (peer to peer, or at the relay): the handshake, then its pairing token. */
+async function viaBridge(
+  env: HostEnv,
+  url: string,
+  key: Uint8Array,
+  token: string | null,
+  via: 'p2p' | 'relay',
+  connectMs: number,
+  onP2p?: OnP2p,
+): Promise<Upstream> {
+  // Away from the LAN, where bytes are what is short, records are deflated.
+  // Offered to Aries's own bridge alone (the one a token is for): how
+  // another daemon takes a flag it does not know is not ours to say.
+  const deflate = token !== null
+  const shaken = await shake(env, url, key, connectMs, via === 'relay' ? 20_000 : 10_000, { deflate })
+  return session(env, shaken, token, via, onP2p)
+}
+
 /**
- * Where a paired host's bridge answers on this network now, if it is here:
- * where Bonjour finds it, else the first of pairing's addresses that takes
- * a connection. All asked at once, for under a second.
+ * The paired host's bridge on this network, if it is here: where Bonjour
+ * finds it, or at one of pairing's addresses, all asked at once; the first
+ * past the handshake. That an address takes a connection says nothing: a
+ * proxy's TUN mode takes one to any address, and another device may have
+ * the computer's old one.
  */
-export async function lanNow(env: HostEnv, addrs: string, key: Uint8Array): Promise<string | null> {
-  const list = addrs.split(',').filter(Boolean)
-  // A healthy LAN answers in tens of milliseconds; the short bounds let a
-  // device away from home give up on the LAN fast and move to peer to peer.
-  const probes = list.map((a) => env.reachable(a, 400).then((ok) => (ok ? a : null)))
-  const named = env.find ? env.find(b64(key), 500).catch(() => null) : Promise.resolve(null)
+function lanBridge(env: HostEnv, addrs: string, key: Uint8Array): Promise<Shaken | null> {
+  const list = [...new Set(addrs.split(',').filter(Boolean))]
+  const asked = new Set<string>()
   return new Promise((resolve) => {
-    let left = probes.length + 1
-    const one = (found: string | null) => {
-      if (found) resolve(found)
-      else if (--left === 0) resolve(null)
+    let settled = false
+    const settle = (found: Shaken | null) => {
+      settled = true
+      resolve(found)
     }
-    named.then(one)
-    for (const p of probes) p.then(one)
+    const ask = async (addr: string | null) => {
+      if (!addr || settled || asked.has(addr)) return
+      asked.add(addr)
+      const shaken = await shake(env, `ws://${addr}/ws`, key, 2000, 3000)
+      if (settled) shaken.socket.close()
+      else settle(shaken)
+    }
+    // A healthy LAN answers in tens of milliseconds; the short bounds let a
+    // device away from home give up on the LAN fast and move to peer to peer.
+    const tries = list.map((a) => env.reachable(a, 400).then((ok) => ask(ok ? a : null)))
+    if (env.find) tries.push(env.find(b64(key), 500).then(ask))
+    void Promise.allSettled(tries).then(() => settled || settle(null))
   })
+}
+
+/** Whether a paired host's bridge answers on this network now, and is that host's (it holds `key`). */
+export async function onLan(env: HostEnv, addrs: string, key: Uint8Array): Promise<boolean> {
+  const found = await lanBridge(env, addrs, key)
+  found?.socket.close()
+  return found !== null
 }
 
 /**
@@ -233,14 +271,8 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
     // the LAN is looked at, as peer to peer is the path preferred after it.
     if (p2p) env.p2pWarm?.(p2p.relay)
     if (lan && !options.skipLan) {
-      const found = await lanNow(env, lan.addrs, lan.key)
-      if (found) {
-        try {
-          return await viaBridge(env, `ws://${found}/ws`, lan.key, lan.token, 'lan', 3000, options.onP2p)
-        } catch (error) {
-          errors.push((error as Error).message)
-        }
-      }
+      const found = await lanBridge(env, lan.addrs, lan.key)
+      if (found) return session(env, found, lan.token, 'lan', options.onP2p)
     }
     // Away from its LAN peer to peer is preferred: directly when the two
     // punch through, else through the relay for peer to peer.
