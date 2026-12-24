@@ -66,7 +66,18 @@ export function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string
   )
 }
 
-function RowButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+function RowButton({
+  label,
+  keys,
+  onClick,
+  children,
+}: {
+  label: string
+  /** Its shortcut, after the label in the tooltip. */
+  keys?: string
+  onClick: () => void
+  children: React.ReactNode
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -79,7 +90,7 @@ function RowButton({ label, onClick, children }: { label: string; onClick: () =>
           {children}
         </button>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>{keys ? `${label}  ${keys}` : label}</TooltipContent>
     </Tooltip>
   )
 }
@@ -150,7 +161,11 @@ export function QueueTrack({ agent }: { agent: Agent }) {
             <RowButton label={t('Edit')} onClick={() => editQueued(agent.id, m.id)}>
               <Pencil />
             </RowButton>
-            <RowButton label={t('Steer')} onClick={() => steerQueued(agent.id, m.id)}>
+            <RowButton
+              label={t('Steer')}
+              keys={m === queue[0] ? '⌃⏎' : undefined}
+              onClick={() => steerQueued(agent.id, m.id)}
+            >
               <ArrowUp />
             </RowButton>
             <RowButton label={t('Take back')} onClick={() => unqueue(agent.id, m.id)}>
