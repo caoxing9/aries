@@ -32,9 +32,13 @@ export interface BorrowAsk {
   /** Where in the folder the command runs (`.`: at its top). */
   cwd: string
   network: boolean
+  /** It may read the folder's files that hold secrets. */
+  secrets: boolean
+  /** It is `git push` or `git fetch`, with the user's sign-in. */
+  signIn: boolean
 }
 
-/** `always`: this conversation's commands without the network, until the app quits. */
+/** `always`: this conversation's commands that read secrets, without the network, until the app quits. */
 export type BorrowAnswer = 'no' | 'once' | 'always'
 
 export interface BorrowBridge {

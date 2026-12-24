@@ -71,6 +71,16 @@ export const placeIn = (directory: string): string | null =>
 export const visible = (text: string): string =>
   text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
 
+/** What the user should know before they allow it. */
+export function askWarning(ask: BorrowAsk): string {
+  if (ask.kind === 'read') return t('Its contents go to that computer and to the model')
+  if (ask.signIn) return t('It runs with your git sign-in, which that computer does not get')
+  if (ask.network && ask.secrets)
+    return t('With the network and your files with secrets, such as .env: it can send them anywhere')
+  if (ask.network) return t('With the network: it can send what it reads anywhere')
+  return t('It can read files with secrets, such as .env: what it prints goes to that computer and to the model')
+}
+
 /** What such an agent wants, as the conversation's card asks it. */
 function permission(ask: BorrowAsk): Json {
   const command = ask.kind === 'command'
@@ -86,11 +96,7 @@ function permission(ask: BorrowAsk): Json {
     detail: command
       ? { type: 'shell', command: visible(ask.text), cwd: at }
       : { type: 'read', filePath: visible(ask.text) },
-    warning: ask.network
-      ? t('With the network: it can send what it reads anywhere')
-      : command
-        ? t('It can change only this folder, and cannot read your other files or use your apps')
-        : t('Its contents go to that computer and to the model'),
+    warning: askWarning(ask),
     actions: [
       { id: 'once', label: 'Allow', behavior: 'allow' },
       ...(command && !ask.network

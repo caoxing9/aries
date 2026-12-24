@@ -22,14 +22,13 @@ const LARGEST_ANSWER = 200_000
 /** Folders named in a list but not gone into, nor searched. */
 const SKIPPED = new Set(['.git', 'node_modules', 'target', 'dist', 'build', 'out', '.next', '.venv', '__pycache__'])
 
-/** Written by no agent of another computer: each can run something here later. */
+/** Written by no agent of another computer: each can run something here later, but for `OPEN`. */
 export const PROTECTED = [
   '.git',
   '.husky',
   '.claude',
   '.codex',
   '.gemini',
-  '.agents',
   '.cursor',
   '.vscode',
   '.idea',
@@ -38,21 +37,48 @@ export const PROTECTED = [
   '.envrc',
 ]
 
+/** What the project keeps for agents to read, in those folders. */
+export const OPEN = [
+  '.claude/skills',
+  '.claude/commands',
+  '.claude/agents',
+  '.claude/rules',
+  '.codex/skills',
+  '.codex/prompts',
+  '.gemini/commands',
+  '.cursor/rules',
+]
+
+/** Folders of what is installed or built: what they hold is no one's settings, nor secrets. */
+export const INSTALLED = ['node_modules', '.venv', 'venv']
+
+/** Whether the file `parts` lead to is one of `PROTECTED`. */
+function isProtected(parts: string[]): boolean {
+  const names = parts.map((part) => part.toLowerCase())
+  if (names.includes('.git')) return true
+  if (names.some((name) => INSTALLED.includes(name))) return false
+  return names.some((name, i) => PROTECTED.includes(name) && !OPEN.includes(`${name}/${names[i + 1]}`))
+}
+
 /** Whether `root` may be handed out: not the home folder, nor one that holds it. */
 export function lendable(root: string, home = homedir()): boolean {
   const inHome = relative(root, home)
   return dirname(root) !== root && (inHome.startsWith('..') || isAbsolute(inHome))
 }
 
+const SECRET_ENDINGS = ['pem', 'key', 'p12', 'pfx', 'p8', 'keystore', 'jks', 'mobileprovision']
+const SECRET_NAMES = ['.npmrc', '.netrc', '.pypirc', 'credentials.json', 'secrets.json']
+
+/** The names of files that hold secrets, and of those that only look it, as expressions a sandbox reads too. */
+export const SECRET = `(\\.env(\\.[^/]+)?|[^/]+\\.(${SECRET_ENDINGS.join('|')})|id_(rsa|dsa|ecdsa|ed25519)[^/]*|${SECRET_NAMES.map(
+  (name) => name.replace('.', '\\.'),
+).join('|')})`
+export const NOT_SECRET = '\\.env(\\.[^/]+)?\\.(example|sample|template)'
+
 /** Whether `path` holds secrets by its name: the user is asked before it leaves this computer. */
 export function isSecret(path: string): boolean {
-  const name = basename(path).toLowerCase()
-  if (/^\.env(\..+)?$/.test(name)) return !/\.(example|sample|template)$/.test(name)
-  return (
-    /\.(pem|key|p12|pfx|p8|keystore|jks|mobileprovision)$/.test(name) ||
-    /^id_(rsa|dsa|ecdsa|ed25519)/.test(name) ||
-    ['.npmrc', '.netrc', '.pypirc', 'credentials.json', 'secrets.json'].includes(name)
-  )
+  const name = basename(path)
+  return new RegExp(`^${SECRET}$`, 'i').test(name) && !new RegExp(`^${NOT_SECRET}$`, 'i').test(name)
 }
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -180,7 +206,7 @@ export class Folder {
     if (Buffer.byteLength(content) > LARGEST_WRITE) throw new Refused('Too large to write')
     const parts = relative(this.root, path).split(sep)
     if (!parts[0]) throw new Refused('Not a file: .')
-    if (parts.some((part) => PROTECTED.includes(part.toLowerCase())))
+    if (isProtected(parts))
       throw new Refused(`${this.show(path)} is not written from another computer: tell the user what to change in it`)
     const nofollow = constants.O_NOFOLLOW ?? 0
     let file: FileHandle

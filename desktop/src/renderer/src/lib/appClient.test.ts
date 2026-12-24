@@ -28,6 +28,8 @@ const ask = (patch: Partial<BorrowAsk> = {}): BorrowAsk => ({
   text: 'ls',
   cwd: '.',
   network: false,
+  secrets: true,
+  signIn: false,
   ...patch,
 })
 

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +14,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Folder, isSecret, lendable } from './folder'
-import { canRun, run } from './sandbox'
+import { remoteCommand } from './git'
+import { canRun, run, runRemote } from './sandbox'
 
 let base: string
 let root: string
@@ -77,8 +78,12 @@ describe('a folder used from another computer', () => {
       '.claude/settings.json',
       'sub/.vscode/tasks.json',
       '.mcp.json',
+      '.claude/skills/x/.git/config',
+      'node_modules/x/.git/config',
     ])
       await expect(folder.write({ path, content: 'x' }), path).rejects.toThrow('not written from another computer')
+    for (const path of ['.claude/skills/x/SKILL.md', '.agents/skills/x/SKILL.md', 'node_modules/x/.vscode/a.json'])
+      expect(await folder.write({ path, content: 'x' })).toBe(`Made ${path}`)
   })
 
   it('is never the home folder, and knows a secret by its name', () => {
@@ -92,7 +97,9 @@ describe('a folder used from another computer', () => {
 
 describe.runIf(canRun())('a command from another computer', () => {
   const go = (command: string, more: Partial<Parameters<typeof run>[0]> = {}) =>
-    run({ command, root, cwd: root, network: false, timeout: 20, path: process.env.PATH ?? '/usr/bin:/bin', ...more })
+    run({ command, root, cwd: root, network: false, secrets: false, timeout: 20, env: process.env, ...more })
+  const git = (at: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=u', '-c', 'user.email=u@x.y', '-C', at, ...args], { encoding: 'utf8' })
 
   it('works in the folder, and says how it ended', async () => {
     expect(await go('cat a.ts; echo made > b.ts; exit 3', { cwd: join(root, 'src') })).toBe(
@@ -115,18 +122,129 @@ describe.runIf(canRun())('a command from another computer', () => {
 
   it('leaves git working but not its hooks, by any way round', async () => {
     execFileSync('git', ['init', '-q', root])
-    const git = 'git -c user.name=a -c user.email=a@b.c'
-    expect(await go(`git add -A && ${git} commit -qm first && git log --oneline`)).toMatch(/^Exit code 0\n\w+ first/)
+    git(root, 'config', 'user.name', 'The User')
+    git(root, 'config', 'user.email', 'user@example.com')
+    expect(await go(`git add -A && git commit -qm first && git log --format='%an %ce %s'`)).toBe(
+      'Exit code 0\nThe User user@example.com first',
+    )
     await go('mkdir -p .git/hooks; echo x > .git/hooks/post-commit')
     await go('git config core.hooksPath evil')
     await go('mkdir -p fake/hooks; echo x > fake/hooks/post-commit; mv .git old; mv fake .git')
     await go('mkdir fake2; echo x > fake2/post-commit; rm -rf .git/hooks; mv fake2 .git/hooks')
     await go('mkdir .Claude; echo x > .Claude/settings.json')
+    await go('mkdir -p evil/hooks; echo ../evil > .git/commondir')
+    expect(existsSync(join(root, '.git/commondir'))).toBe(false)
     expect(existsSync(join(root, '.git/hooks/post-commit'))).toBe(false)
     expect(existsSync(join(root, '.git/HEAD'))).toBe(true)
     expect(readFileSync(join(root, '.git/config'), 'utf8')).not.toContain('evil')
     expect(existsSync(join(root, '.Claude'))).toBe(false)
   })
+
+  it('reads files with secrets only when allowed, by any way round', async () => {
+    writeFileSync(join(root, '.env'), 'KEY=tell-no-one')
+    writeFileSync(join(root, '.env.example'), 'KEY=')
+    mkdirSync(join(root, 'node_modules/certs'), { recursive: true })
+    writeFileSync(join(root, 'node_modules/certs/ca.pem'), 'public')
+    for (const way of [
+      'cat .env',
+      'cat .ENV',
+      'mv .env a; cat a',
+      'ln .env b; cat b',
+      'ln -s .env c; cat c',
+      'cp -c .env d; cat d',
+      'mv .env node_modules/e; cat node_modules/e',
+      'mv .env .env.example; cat .env.example',
+      'tar cf - . | strings',
+    ])
+      expect(await go(way), way).not.toContain('tell-no-one')
+    expect(await go('cat .env', { network: true })).not.toContain('tell-no-one')
+    expect(await go('cat .env.example node_modules/certs/ca.pem')).toMatch(/^Exit code 0/)
+    expect(await go('cat .env', { secrets: true })).toContain('tell-no-one')
+  })
+
+  it('has git in a worktree, but neither its hooks nor the other worktrees', async () => {
+    const main = join(base, 'main')
+    const other = join(base, 'other')
+    execFileSync('git', ['init', '-q', main])
+    git(main, 'commit', '-q', '--allow-empty', '-m', 'start')
+    git(main, 'worktree', 'add', '-q', join(base, 'tree'))
+    git(main, 'worktree', 'add', '-q', other)
+    const tree = { root: join(base, 'tree'), cwd: join(base, 'tree') }
+    expect(await go('echo x > x && git add x && git commit -qm there && git status --short', tree)).toBe('Exit code 0')
+    expect(git(main, 'log', '-1', '--format=%s', 'tree')).toBe('there\n')
+    const at = join(main, '.git')
+    for (const path of [
+      'hooks/pre-commit',
+      'config',
+      'commondir',
+      'worktrees/tree/commondir',
+      'worktrees/tree/gitdir',
+      'worktrees/tree/config.worktree',
+      'worktrees/other/HEAD',
+    ])
+      expect(await go(`echo x > ${join(at, path)}`, tree), path).toMatch(/not permitted/)
+    expect(await go(`mv ${at}/worktrees/tree ${at}/moved`, tree)).toMatch(/not permitted/)
+    expect(await go(`echo x > ${main}/x`, tree)).toMatch(/not permitted/)
+    // One that only says it is a worktree of it gets nothing of it.
+    writeFileSync(join(root, '.git'), `gitdir: ${at}/worktrees/other\n`)
+    expect(await go(`cat ${at}/config`)).toMatch(/not permitted/)
+  })
+
+  it('pushes and fetches as the user, and writes nowhere else', async () => {
+    execFileSync('git', ['init', '-q', '--bare', join(base, 'far.git')])
+    const taken = createServer()
+    await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve))
+    const port = (taken.address() as { port: number }).port
+    await new Promise((resolve) => taken.close(resolve))
+    const options = ['--reuseaddr', '--listen=127.0.0.1', `--port=${port}`, '--export-all', '--enable=receive-pack']
+    const far = spawn('git', ['daemon', ...options, `--base-path=${base}`], { stdio: 'ignore', detached: true })
+    try {
+      execFileSync('git', ['init', '-q', '-b', 'main', root])
+      git(root, 'remote', 'add', 'origin', `git://127.0.0.1:${port}/far.git`)
+      git(root, 'commit', '-q', '--allow-empty', '-m', 'start')
+      const hook = join(root, '.git/hooks/pre-push')
+      mkdirSync(join(root, '.git/hooks'), { recursive: true })
+      writeFileSync(hook, `#!/bin/sh\ntouch ${base}/hooked\n`, { mode: 0o755 })
+      const how = { root, cwd: root, timeout: 20, env: process.env }
+      const remote = async (command: string) => runRemote((await remoteCommand(command, root, process.env))!, how)
+      let said = ''
+      for (let i = 0; !said.startsWith('Exit code 0') && i < 30; i++) {
+        said = await remote('git push -u origin main')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      expect(said).toMatch(/^Exit code 0/)
+      expect(git(join(base, 'far.git'), 'log', '-1', '--format=%s', 'main')).toBe('start\n')
+      expect(git(root, 'config', 'branch.main.remote')).toBe('origin\n')
+      expect(existsSync(join(base, 'hooked'))).toBe(false)
+      expect(await remote('git fetch')).toMatch(/^Exit code 0/)
+      // A link left where git writes.
+      for (const to of [join(base, 'secret.txt'), 'config', '../src/a.ts']) {
+        const settings = readFileSync(join(root, '.git/config'), 'utf8')
+        await go(`ln -sf ${to} .git/FETCH_HEAD`)
+        await remote('git fetch origin main')
+        expect(readFileSync(join(base, 'secret.txt'), 'utf8')).toBe('secret')
+        expect(readFileSync(join(root, '.git/config'), 'utf8')).toBe(settings)
+        expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('one\ntwo\nthree\n')
+      }
+      // A remote by a file the agent can write is none.
+      await go('mkdir -p .git/remotes; echo "URL: /tmp/x" > .git/remotes/evil')
+      for (const command of [
+        'git push evil main',
+        'git push /tmp/x main',
+        'git push origin main; id',
+        'git push origin $(id)',
+        'git push --receive-pack=id origin main',
+        'git fetch --upload-pack=id origin',
+        'git -c core.sshCommand=id push origin',
+        'git push --exec=id',
+        'git push\nid',
+        'git pull',
+      ])
+        expect(await remoteCommand(command, root, process.env), command).toBe(null)
+    } finally {
+      process.kill(-far.pid!)
+    }
+  }, 30_000)
 
   it('has the network only when allowed, and never other apps', async () => {
     const server = createServer((s) => s.end('hi'))

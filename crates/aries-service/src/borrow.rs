@@ -12,7 +12,7 @@
 //! answered with `borrow/result`.
 //!
 //! What a call may do is the other computer's to decide: it keeps to the
-//! folder, and asks its user before a command. Nothing of the folder is
+//! folder, and asks its user before the network or a secret is used. Nothing of the folder is
 //! kept here but what the conversation says of it.
 //!
 //! Nor does the agent have anything of this computer: Claude Code starts
@@ -416,10 +416,10 @@ fn mcp_tools() -> Value {
         },
         {
             "name": "folder_run",
-            "description": "Run a shell command in the project, on the user's computer. It can change only the project, and has no network unless network is true.",
+            "description": "Run a shell command in the project, on the user's computer. It can change only the project, and runs without asking the user unless network or secrets is true: network for any connection or server, also on that computer itself; secrets to read files such as .env. git push and git fetch have the user's sign-in when run alone, as a command of their own; the user is asked.",
             "inputSchema": {"type": "object", "properties": {
                 "command": {"type": "string"}, "path": path,
-                "network": {"type": "boolean"}, "timeout": {"type": "integer", "description": "Seconds; 120 unless said, 600 at most"}
+                "network": {"type": "boolean"}, "secrets": {"type": "boolean"}, "timeout": {"type": "integer", "description": "Seconds; 120 unless said, 600 at most"}
             }, "required": ["command"]}
         }
     ])

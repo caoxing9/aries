@@ -5,16 +5,20 @@
 // crates/aries-service/src/borrow.rs); it is done here, in the folder, or
 // refused, and answered with `borrow/result`.
 //
-// The user is asked before a command runs, and before a file that holds
-// secrets by its name is read. That is decided here, whatever the other
-// computer says.
+// A command kept to the folder runs without asking, as its files are changed.
+// The user is asked before one that has the network, or their git sign-in,
+// and before a file that holds secrets by its name is read, by a command or
+// not. That is decided here, whatever the other computer says.
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import WebSocket from 'ws'
 import type { EndpointResult } from '../../shared/bridge'
 import type { BorrowAnswer, BorrowAsk, LentFolder } from '../../shared/borrow'
 import { isObject, readJson, str, writePrivate } from '../bridge/files'
 import { Folder, isSecret, Refused } from './folder'
-import { run } from './sandbox'
+import { REMOTE_HINT, remoteCommand } from './git'
+import { run, runRemote } from './sandbox'
 
 type Json = Record<string, unknown>
 
@@ -27,8 +31,8 @@ export interface LenderOptions {
   nameOf: (host: string) => string | null
   /** Asks the user; `signal`: no longer waited for. */
   ask: (ask: Omit<BorrowAsk, 'id'>, signal: AbortSignal) => Promise<BorrowAnswer>
-  /** Where commands look for programs. */
-  path: () => string
+  /** The user's variables, for commands. */
+  env: () => NodeJS.ProcessEnv
   changed?: () => void
   /** The longest wait before a computer that is away is tried again. */
   retryMs?: number
@@ -46,10 +50,13 @@ interface Lent {
 
 const NO = 'The user did not allow it. Do not try it another way: say what you need it for, or go on without it.'
 
+const KEPT_HINT =
+  'Files that hold secrets by their name, such as .env, are read only with secrets: true (Bun, which reads .env by itself, ends without a word when it cannot), and a server or a connection, also to this computer itself, needs network: true. The user is asked for either.'
+
 export class Lender {
   private lent: Lent[]
   private readonly links = new Map<string, Link>()
-  /** The conversations whose commands need no asking, until the app quits. */
+  /** The conversations whose commands may read secrets without asking, until the app quits. */
   private readonly trusted = new Set<string>()
 
   constructor(private readonly options: LenderOptions) {
@@ -181,7 +188,14 @@ export class Lender {
         const path = await folder.resolve(args.path)
         // By either name, when it is reached through a link.
         if (isSecret(path) || isSecret(String(args.path ?? ''))) {
-          const what = { kind: 'read' as const, text: folder.show(path), cwd: '.', network: false }
+          const what = {
+            kind: 'read' as const,
+            text: folder.show(path),
+            cwd: '.',
+            network: false,
+            secrets: true,
+            signIn: false,
+          }
           if ((await this.options.ask({ ...asked, ...what }, signal)) === 'no') throw new Refused(NO)
         }
         return folder.read(args)
@@ -196,16 +210,40 @@ export class Lender {
         const cwd = await folder.directory(args.path)
         const network = args.network === true
         const seconds = typeof args.timeout === 'number' && args.timeout > 0 ? Math.min(600, args.timeout) : 120
-        // The network is asked for each time.
-        if (network || !this.trusted.has(lent.id)) {
-          const what = { kind: 'command' as const, text: command, cwd: folder.show(cwd), network }
-          const answer = await this.options.ask({ ...asked, ...what }, signal)
+        const env = this.options.env()
+        const remote = await remoteCommand(command, folder.root, env)
+        // The network, and the user's sign-in, are asked for each time.
+        const secrets = !remote && (args.secrets === true || (!network && this.trusted.has(lent.id)))
+        if (remote || network || (secrets && !this.trusted.has(lent.id))) {
+          const answer = await this.options.ask(
+            {
+              ...asked,
+              kind: 'command',
+              text: command,
+              cwd: folder.show(cwd),
+              network: network || !!remote,
+              secrets,
+              signIn: !!remote,
+            },
+            signal,
+          )
           if (answer === 'no') throw new Refused(NO)
-          if (answer === 'always') this.trusted.add(lent.id)
+          if (answer === 'always' && secrets && !network) this.trusted.add(lent.id)
         }
         // Taken back, or given up, while the user was asked.
         if (signal.aborted || !this.lent.includes(lent)) throw new Refused('Stopped')
-        return run({ command, root: folder.root, cwd, network, timeout: seconds, path: this.options.path(), signal })
+        const how = { root: folder.root, cwd, timeout: seconds, env, signal }
+        if (remote) return runRemote(remote, how)
+        const said = await run({ ...how, command, network, secrets })
+        const hints = said.startsWith('Exit code 0')
+          ? []
+          : [
+              ...(/\bgit\b.*\b(push|fetch|pull)\b/.test(command) ? [REMOTE_HINT] : []),
+              ...(!secrets && (/not permitted|EPERM|permission ?denied/i.test(said) || existsSync(join(cwd, '.env')))
+                ? [KEPT_HINT]
+                : []),
+            ]
+        return [said, ...hints.map((hint) => `(${hint})`)].join('\n')
       }
       default:
         throw new Refused('Unknown tool')
