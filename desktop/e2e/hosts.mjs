@@ -108,7 +108,8 @@ try {
   await until(
     async () => (await page.evaluate(() => window.aries.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`,
   )
-  await main.getByRole('button', { name: 'Pair…', exact: true }).click()
+  // Pair a device's: the page's other one pairs with a computer whose Claude is used here.
+  await main.getByRole('button', { name: 'Pair…', exact: true }).first().click()
   await dialog.getByText('Anywhere · relay').waitFor()
   await dialog.locator('[data-testid=pairing-qr] svg').waitFor()
   await page.waitForTimeout(400)

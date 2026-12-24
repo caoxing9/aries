@@ -192,7 +192,11 @@ async function run(lang) {
     await shot('connections')
     await toBottom()
     await shot('connections-end')
-    await main.getByRole('button', { name: tr('Pair…'), exact: true }).click()
+    // Pair a device's: the page's other one pairs with a computer whose Claude is used here.
+    await main
+      .getByRole('button', { name: tr('Pair…'), exact: true })
+      .first()
+      .click()
     await dialog.getByText(tr('Pair a device')).first().waitFor()
     await page.waitForTimeout(800)
     await shot('pair')

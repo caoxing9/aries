@@ -142,7 +142,9 @@ function handle(req, res) {
       (/Tour the timeline/.test(tourOf) || /Ask me a question/.test(tourOf) || /Plan the change/.test(tourOf))
     ) {
       const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim() ?? '/tmp'
-      const events = tour(tourOf, tourStep(messages), cwd, tools)
+      // Where Claude Code keeps a plan made in plan mode, when it names one.
+      const planFile = /(\/[^\s"'\\`]*\/plans\/[\w.-]+?\.md)/.exec(body)?.[1]
+      const events = tour(tourOf, tourStep(messages), cwd, tools, planFile)
       return sse(res, [['message_start', message(id)], ...events.blocks(id), ...end(events.stop)])
     }
     // An agent on another computer's folder (`e2e/borrow.mjs`): each step a call of the folder's tools, then what came of the last.
@@ -261,7 +263,7 @@ const REPORT =
   '<!doctype html><html><body style="font-family:-apple-system;padding:24px;background:#f5f2ea"><h1>Report</h1><p>The folder holds one file.</p></body></html>'
 
 /** The tour's step `step` (`null`: the usual turn). */
-function tour(latest, step, cwd, tools) {
+function tour(latest, step, cwd, tools, planFile) {
   const one = (stop, blocks) => ({ stop, blocks })
   if (/Ask me a question/.test(latest)) {
     if (step > 0 || !tools.includes('AskUserQuestion')) return one('end_turn', () => textBlock(0, 'Thanks, noted.'))
@@ -282,12 +284,14 @@ function tour(latest, step, cwd, tools) {
     )
   }
   if (/Plan the change/.test(latest)) {
-    if (step > 0) return one('end_turn', () => textBlock(0, 'Plan noted.'))
-    return one('tool_use', (id) =>
-      toolBlock(0, id, 'ExitPlanMode', {
-        plan: '## Plan\n\n1. Read `README.md`\n2. Add a line under its heading\n3. Write `report.html`',
-      }),
-    )
+    const plan = '## Plan\n\n1. Read `README.md`\n2. Add a line under its heading\n3. Write `report.html`'
+    // Claude Code shows the user its plan file, not a plan in the call: when
+    // it names one, the plan is written there first, then the call made.
+    if (planFile && step === 0)
+      return one('tool_use', (id) => toolBlock(0, id, 'Write', { file_path: planFile, content: plan }))
+    if (step === (planFile ? 1 : 0))
+      return one('tool_use', (id) => toolBlock(0, id, 'ExitPlanMode', planFile ? {} : { plan }))
+    return one('end_turn', () => textBlock(0, 'Plan noted.'))
   }
   const steps = [
     (id) => [

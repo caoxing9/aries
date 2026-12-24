@@ -57,7 +57,8 @@ try {
   await page
     .getByRole('switch', { name: zh ? '启用习惯感知建议' : 'Enable habit suggestions', checked: false })
     .waitFor()
-  const disabled = Object.fromEntries(families.map((id) => [id, { enabled: false }]))
+  // Habit suggestions come with any of these that is on (Antigravity's where its CLI is installed).
+  const disabled = Object.fromEntries([...families, 'antigravity', 'gemini'].map((id) => [id, { enabled: false }]))
   await request('set_daemon_config_request', { config: { providers: disabled } })
   await page
     .getByText(zh ? '这台主机上暂时没有可用的实验性功能。' : 'No experiments are available on this host yet.')

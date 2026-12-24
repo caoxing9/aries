@@ -218,9 +218,7 @@ async function run(lang) {
 
     step('history')
     await command('page.history')
-    await main
-      .getByPlaceholder(tr('Search agents, workspaces, branches and projects', '搜索对话、分支和项目'))
-      .waitFor()
+    await main.getByPlaceholder(tr('Search titles, projects and branches', '搜索标题、项目或分支')).waitFor()
     await page.waitForTimeout(500)
     await shot('15-history')
 
