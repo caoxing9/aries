@@ -113,11 +113,7 @@ function Code({ content, tokens, marks, kind }: { content: string; tokens?: Toke
       // A <mark>, not a span: the code's spans have no background of their own.
       out.push(
         inside ? (
-          <mark
-            key={key++}
-            style={tok.style}
-            className={cn('rounded-[2px] text-inherit dark:[color:var(--shiki-dark,inherit)]', wordTone[kind])}
-          >
+          <mark key={key++} style={tok.style} className={cn('rounded-[2px] text-inherit', wordTone[kind])}>
             {text}
           </mark>
         ) : (
