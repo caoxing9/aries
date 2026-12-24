@@ -4,7 +4,7 @@
 // and nothing of this one's conversation listed there; its agent chosen under a new conversation's box here; it reads and
 // edits this computer's project, the conversation being in that project here,
 // is refused what is outside, runs a command there without asking, and one
-// with the network or secrets only once allowed in the conversation; nothing of the project is left over there;
+// with the network or secrets only once allowed in the conversation, or in Bypass; nothing of the project is left over there;
 // taken back in Settings, it can do no more.
 //   pnpm run build && node e2e/borrow.mjs [en|zh]
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -14,8 +14,24 @@ import { launch } from './harness.mjs'
 const lang = process.argv[2] === 'zh' ? 'zh' : 'en'
 const words =
   lang === 'zh'
-    ? { of: 'Mac mini 的智能体', allow: '允许', deny: '拒绝', back: '停止访问', mode: '模式', bypass: /跳过确认/ }
-    : { of: 'Agent of Mac mini', allow: 'Allow', deny: 'Deny', back: 'Stop access', mode: 'Mode', bypass: /Bypass/ }
+    ? {
+        of: 'Mac mini 的智能体',
+        allow: '允许',
+        deny: '拒绝',
+        back: '停止访问',
+        mode: '模式',
+        ask: /每次询问/,
+        bypass: /跳过确认/,
+      }
+    : {
+        of: 'Agent of Mac mini',
+        allow: 'Allow',
+        deny: 'Deny',
+        back: 'Stop access',
+        mode: 'Mode',
+        ask: /Always Ask/,
+        bypass: /Bypass/,
+      }
 
 function check(ok, what) {
   if (!ok) throw new Error(`borrow: ${what}`)
@@ -61,10 +77,9 @@ try {
   await page.getByRole('menuitem', { name: 'Mac mini' }).click()
   await page.getByTestId('agents-of').getByText(words.of).waitFor()
   check(true, 'the other computer’s agent is chosen under the box')
-  // Every tool allowed over there (auto mode asks a classifier the mock
-  // cannot answer): what this computer asks its user does not hang on it.
+  // Not auto mode: it asks a classifier the mock cannot answer.
   await page.locator('main').getByRole('button', { name: words.mode, exact: true }).first().click()
-  await page.getByRole('menuitem', { name: words.bypass }).click()
+  await page.getByRole('menuitem', { name: words.ask }).click()
   const box = page.getByTestId('new-workspace').locator('.cm-content')
   await box.click()
   await page.keyboard.type(`Work on my folder, see @${join(mini.home, 'notes.txt')} for more`)
@@ -113,6 +128,18 @@ try {
   check(said.includes("Only the project's own files"), 'and it was told so')
   await page.waitForTimeout(500)
   await t.shot(`borrow-${lang}-3-done`)
+
+  // Set to skip asking, here: the same again runs with no question.
+  await page.locator('main').getByRole('button', { name: words.mode, exact: true }).first().click()
+  await page.getByRole('menuitem', { name: words.bypass }).click()
+  await page.locator('main .cm-content').first().click()
+  await page.keyboard.type('Work on my folder again')
+  await page.keyboard.press('Enter')
+  for (let i = 0; !existsSync(join(t.project, 'refused.txt')) && i < 300; i++) {
+    if (await ask.count()) throw new Error('borrow: asked, though set to skip that')
+    await page.waitForTimeout(100)
+  }
+  check(existsSync(join(t.project, 'refused.txt')), 'set to skip asking, its commands run unasked')
 
   // Over there: not listed, by the app nor by its service.
   check((await mini.page.getByText('Work on my folder').count()) === 0, 'the other computer does not list it')
@@ -179,7 +206,7 @@ try {
   const kind = page.getByRole('button', { name: lang === 'zh' ? '配对…' : 'Pair…' }).last()
   await kind.scrollIntoViewIfNeeded()
   await kind.click()
-  await page.getByText(lang === 'zh' ? '操作那台电脑' : 'Work on that computer').waitFor()
+  await page.getByText(lang === 'zh' ? '远程操作' : 'Remote control').waitFor()
   await page.waitForTimeout(400)
   await t.shot(`borrow-${lang}-5-add`)
   await page.keyboard.press('Escape')

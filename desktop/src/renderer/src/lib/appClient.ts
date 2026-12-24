@@ -47,6 +47,9 @@ interface Held {
 const ASK = 'borrow:'
 export const isLentAsk = (permissionId: string): boolean => permissionId.startsWith(ASK)
 
+/** The mode in which nothing is asked (Claude Code's, the only agent lent). */
+const BYPASS = 'bypassPermissions'
+
 const AGENT_EVENTS = new Set([
   'agent_stream',
   'agent.timeline.replacement',
@@ -74,6 +77,7 @@ export const visible = (text: string): string =>
 /** What the user should know before they allow it. */
 export function askWarning(ask: BorrowAsk): string {
   if (ask.kind === 'read') return t('Its contents go to that computer and to the model')
+  if (ask.outside) return t('It runs as you, with all your files and sign-ins, not only in this folder')
   if (ask.signIn) return t('It runs with your git sign-in, which that computer does not get')
   if (ask.network && ask.secrets)
     return t('With the network and your files with secrets, such as .env: it can send them anywhere')
@@ -121,6 +125,8 @@ export class AppClient extends ServiceClient {
   private readonly recalled = new Set<string>()
   /** Answers one of this computer's questions. */
   answer: (id: number, answer: BorrowAnswer) => void = () => {}
+  /** Has this computer ask nothing for conversation `agentId` on folder `place`, or ask again. */
+  setUnasked: (place: string, agentId: string, unasked: boolean) => void = () => {}
 
   constructor(...args: ConstructorParameters<typeof ServiceClient>) {
     super(...args)
@@ -182,13 +188,14 @@ export class AppClient extends ServiceClient {
     this.changed()
   }
 
-  /** The answer to a request to computer `host`, its records shown here. */
-  admit(host: string, payload: Json): Json {
+  /** The answer to a request to computer `host`, its records shown here; `modeId`: chosen here for the conversation it made. */
+  admit(host: string, payload: Json, modeId?: string): Json {
     const workspace = objectOf(payload.workspace)
     const agent = objectOf(payload.agent)
     const shown = { ...payload }
     if (workspace) shown.workspace = this.admitWorkspace(host, workspace) ?? workspace
     if (agent) shown.agent = this.admitAgent(host, agent) ?? agent
+    if (agent && modeId) this.chose(str(agent.id), modeId)
     if (workspace || agent) this.changed()
     return shown
   }
@@ -254,6 +261,12 @@ export class AppClient extends ServiceClient {
     return typeof body.cwd === 'string' ? undefined : this.workspaces.get(str(body.workspaceId))
   }
 
+  /** The user chose, here, the mode of a conversation: what this computer asks of it goes by that. */
+  private chose(agentId: string, modeId: string): void {
+    const held = this.agents.get(agentId)
+    if (held) this.setUnasked(held.place, agentId, modeId === BYPASS)
+  }
+
   private async askGuest(held: Held, type: string, body: Json, timeoutMs?: number): Promise<Json> {
     const link = this.guests.links[held.host]
     if (link?.state.status !== 'open') {
@@ -268,7 +281,17 @@ export class AppClient extends ServiceClient {
     const config = objectOf(body.config)
     const there = str(this.workspaces.get(str(body.workspaceId))?.raw.workspaceDirectory)
     const sent = config && there ? { ...body, config: { ...config, cwd: there } } : body
-    return this.admit(held.host, await link.request(type, sent, timeoutMs))
+    if (type !== 'set_agent_mode_request')
+      return this.admit(held.host, await link.request(type, sent, timeoutMs), str(config?.modeId))
+    const agentId = str(body.agentId)
+    this.chose(agentId, str(body.modeId))
+    try {
+      return this.admit(held.host, await link.request(type, sent, timeoutMs))
+    } catch (error) {
+      // Its mode is not that one: asked as before.
+      this.setUnasked(held.place, agentId, false)
+      throw error
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -377,6 +400,9 @@ export class AppClient extends ServiceClient {
     if (!id || !place || this.own.has(id)) return null
     const held = { host, place, raw }
     if (!this.projectOf(held)) return null
+    // It left that mode over there (a plan was approved, say): asked again. Never the other way round.
+    if (this.agents.get(id)?.raw.currentModeId === BYPASS && raw.currentModeId !== BYPASS)
+      this.setUnasked(place, id, false)
     this.agents.set(id, held)
     return this.tell(id)
   }

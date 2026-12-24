@@ -46,6 +46,7 @@ const hosts = {
   switchTo: call('hosts:switch'),
   add: call('hosts:add'),
   rename: call('hosts:rename'),
+  trust: call('hosts:trust'),
   remove: call('hosts:remove'),
   renameMySpace: call('hosts:renameMySpace'),
   createSpace: call('hosts:createSpace'),
@@ -96,6 +97,7 @@ const borrow = {
   close: call('borrow:close'),
   asks: call('borrow:asks'),
   answer: call('borrow:answer'),
+  setUnasked: call('borrow:setUnasked'),
   onChanged: (listener: () => void) => on<void>('borrow:changed', listener),
 } as BorrowBridge
 

@@ -65,6 +65,7 @@ function place(): void {
 export function startBorrowClient(): void {
   if (!window.aries?.borrow) return
   client.answer = (id, answer) => void api().answer(id, answer)
+  client.setUnasked = (place, agentId, unasked) => void api().setUnasked(place, agentId, unasked)
   client.onGuests(() => {
     const on = client.guestIds()
     const { on: before, asks, loose } = useBorrow.getState()
@@ -162,9 +163,7 @@ export function AgentsOfChip({
           </DropdownMenuItem>
         ))}
         <p className="px-2.5 pt-1 pb-1.5 text-[11.5px] leading-4 text-muted-foreground">
-          {t(
-            "Another computer's agent runs there, with its sign-in, and works on this folder here. It reads and changes it freely, and what it reads goes to that computer; the network and files with secrets ask you first",
-          )}
+          {t("Another computer's agent sends what it reads there")}
         </p>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -197,7 +196,7 @@ export async function startOn(host: string, folder: string, input: NewAgent): Pr
     )
     // Its place is known by now: what was made is shown in this computer's project.
     await refresh()
-    openMade(client.admit(host, payload), input)
+    openMade(client.admit(host, payload, input.modeId), input)
     return true
   } catch (error) {
     failed(t('Could not start the agent'))(error)
@@ -265,7 +264,7 @@ export function BorrowAskDialog() {
               {ask.network ? <Globe className="size-3.5 shrink-0" /> : <KeyRound className="size-3.5 shrink-0" />}
               {askWarning(ask)}
             </p>
-            {ask.kind === 'command' && !ask.signIn && (
+            {ask.kind === 'command' && !ask.signIn && !ask.outside && (
               <p className="text-[12px] leading-[18px] text-muted-foreground">
                 {t('It can change only this folder, and cannot read your other files or use your apps')}
               </p>

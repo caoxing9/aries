@@ -16,6 +16,8 @@ export interface HostProfile {
   name: string
   url: string
   password: string | null
+  /** Paired for its agents, and trusted with this whole computer: their commands may run as the user (`../borrow`). */
+  trusted?: boolean
 }
 
 interface HostsFile {
@@ -33,7 +35,8 @@ export function loadHosts(): HostsFile {
     const id = str(x.id)
     const url = str(x.url)
     if (id === undefined || url === undefined) return []
-    return [{ id, name: str(x.name) ?? '', url, password: str(x.password) ?? null }]
+    const trusted = x.trusted === true ? { trusted: true } : {}
+    return [{ id, name: str(x.name) ?? '', url, password: str(x.password) ?? null, ...trusted }]
   })
   const current = str(v.current) ?? null
   return { current: current && hosts.some((h) => h.id === current && !agentsOnly(h)) ? current : null, hosts }
@@ -42,7 +45,13 @@ export function loadHosts(): HostsFile {
 export function saveHosts(file: HostsFile): void {
   writePrivate(hostsPath(), {
     current: file.current,
-    hosts: file.hosts.map((h) => ({ id: h.id, name: h.name, url: h.url, password: h.password })),
+    hosts: file.hosts.map((h) => ({
+      id: h.id,
+      name: h.name,
+      url: h.url,
+      password: h.password,
+      ...(h.trusted ? { trusted: true } : {}),
+    })),
   })
 }
 
@@ -111,6 +120,18 @@ export function renameHost(id: string, name: string): void {
     saveHosts(file)
   }
 }
+
+/** Trusts a computer paired for its agents with all of this one, or no longer. */
+export function trustHost(id: string, trusted: boolean): void {
+  const file = loadHosts()
+  const h = file.hosts.find((x) => x.id === id && agentsOnly(x))
+  if (!h) return
+  h.trusted = trusted
+  saveHosts(file)
+}
+
+export const isTrusted = (id: string): boolean =>
+  loadHosts().hosts.some((h) => h.id === id && agentsOnly(h) && h.trusted)
 
 /** Removes a host; the one in use going, this Mac is in use again. */
 export function removeHost(id: string): HostProfile | null {

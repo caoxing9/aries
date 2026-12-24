@@ -8,7 +8,12 @@
 // A command kept to the folder runs without asking, as its files are changed.
 // The user is asked before one that has the network, or their git sign-in,
 // and before a file that holds secrets by its name is read, by a command or
-// not. That is decided here, whatever the other computer says.
+// not, unless they set the conversation to skip that (its mode, Bypass).
+//
+// A computer the user trusts fully may have commands run as they would run
+// them (`runFree`): one that asks for it (`outside`) once they allow it, and
+// every one in Bypass. All that is decided here, by what was chosen in this
+// app, whatever the other computer says.
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,7 +23,7 @@ import type { BorrowAnswer, BorrowAsk, LentFolder } from '../../shared/borrow'
 import { isObject, readJson, str, writePrivate } from '../bridge/files'
 import { Folder, isSecret, Refused } from './folder'
 import { REMOTE_HINT, remoteCommand } from './git'
-import { run, runRemote } from './sandbox'
+import { run, runFree, runRemote } from './sandbox'
 
 type Json = Record<string, unknown>
 
@@ -29,6 +34,8 @@ export interface LenderOptions {
   endpoint: (host: string) => Promise<EndpointResult>
   /** What computer `host` is called; `null`: it is no longer one of ours. */
   nameOf: (host: string) => string | null
+  /** Whether the user trusts computer `host` with all of this one. */
+  trusted: (host: string) => boolean
   /** Asks the user; `signal`: no longer waited for. */
   ask: (ask: Omit<BorrowAsk, 'id'>, signal: AbortSignal) => Promise<BorrowAnswer>
   /** The user's variables, for commands. */
@@ -46,12 +53,18 @@ interface Lent {
   path: string
   at: number
   used: number
+  /** Its conversations the user set, in this app, to ask nothing. */
+  unasked: string[]
 }
 
 const NO = 'The user did not allow it. Do not try it another way: say what you need it for, or go on without it.'
 
 const KEPT_HINT =
   'Files that hold secrets by their name, such as .env, are read only with secrets: true (Bun, which reads .env by itself, ends without a word when it cannot), and a server or a connection, also to this computer itself, needs network: true. The user is asked for either.'
+
+const NOT_TRUSTED =
+  'Only an agent of a computer the user trusts fully runs commands outside the folder. If you need one, tell them what for: they can turn that on in Settings → Connections, or run it themselves.'
+const OUTSIDE_HINT = 'With outside: true a command runs as the user, not kept to the folder; they are asked.'
 
 export class Lender {
   private lent: Lent[]
@@ -66,7 +79,8 @@ export class Lender {
       const [id, host, folder] = [str(x.id), str(x.host), str(x.folder)]
       const at = typeof x.at === 'number' ? x.at : 0
       const used = typeof x.used === 'number' ? x.used : at
-      return id && host && folder ? [{ id, host, folder, path: str(x.path) ?? folder, at, used }] : []
+      const unasked = (Array.isArray(x.unasked) ? x.unasked : []).flatMap((a) => str(a) ?? [])
+      return id && host && folder ? [{ id, host, folder, path: str(x.path) ?? folder, at, used, unasked }] : []
     })
   }
 
@@ -91,7 +105,7 @@ export class Lender {
     const made = await link.request({ type: 'borrow/open', name })
     const [id, cwd] = [str(made.id), str(made.cwd)]
     if (!id || !cwd) throw new Error('The other computer gave no place for the folder')
-    this.lent.push({ id, host, folder: folder.root, path, at: Date.now(), used: Date.now() })
+    this.lent.push({ id, host, folder: folder.root, path, at: Date.now(), used: Date.now(), unasked: [] })
     this.save()
     try {
       await link.serve()
@@ -116,6 +130,14 @@ export class Lender {
         .get(gone.host)
         ?.serve()
         .catch(() => {})
+  }
+
+  /** The user set conversation `agentId` on folder `id` to ask nothing, or to ask again. */
+  setUnasked(id: string, agentId: string, unasked: boolean): void {
+    const lent = this.lent.find((l) => l.id === id)
+    if (!lent || !agentId || lent.unasked.includes(agentId) === unasked) return
+    lent.unasked = unasked ? [...lent.unasked, agentId] : lent.unasked.filter((a) => a !== agentId)
+    this.save()
   }
 
   /** Computer `host` is no longer one of ours: nor are its agents. */
@@ -179,6 +201,7 @@ export class Lender {
       folder: lent.folder,
       conversation: (str(call.title) ?? '').slice(0, 120),
     }
+    const unasked = lent.unasked.includes(asked.agentId)
     switch (call.tool) {
       case 'folder_list':
         return folder.list(args)
@@ -187,7 +210,7 @@ export class Lender {
       case 'folder_read': {
         const path = await folder.resolve(args.path)
         // By either name, when it is reached through a link.
-        if (isSecret(path) || isSecret(String(args.path ?? ''))) {
+        if (!unasked && (isSecret(path) || isSecret(String(args.path ?? '')))) {
           const what = {
             kind: 'read' as const,
             text: folder.show(path),
@@ -195,6 +218,7 @@ export class Lender {
             network: false,
             secrets: true,
             signIn: false,
+            outside: false,
           }
           if ((await this.options.ask({ ...asked, ...what }, signal)) === 'no') throw new Refused(NO)
         }
@@ -211,10 +235,23 @@ export class Lender {
         const network = args.network === true
         const seconds = typeof args.timeout === 'number' && args.timeout > 0 ? Math.min(600, args.timeout) : 120
         const env = this.options.env()
+        const how = { root: folder.root, cwd, timeout: seconds, env, signal }
+        const trusted = this.options.trusted(host)
+        if (args.outside === true && !trusted) throw new Refused(NOT_TRUSTED)
+        if (trusted && (unasked || args.outside === true)) {
+          if (!unasked) {
+            const all = { network: true, secrets: true, signIn: false, outside: true }
+            const what = { ...asked, kind: 'command' as const, text: command, cwd: folder.show(cwd), ...all }
+            if ((await this.options.ask(what, signal)) === 'no') throw new Refused(NO)
+          }
+          // Taken back, trusted no longer, or given up, while the user was asked.
+          if (signal.aborted || !this.lent.includes(lent) || !this.options.trusted(host)) throw new Refused('Stopped')
+          return runFree(command, how)
+        }
         const remote = await remoteCommand(command, folder.root, env)
         // The network, and the user's sign-in, are asked for each time.
         const secrets = !remote && (args.secrets === true || (!network && this.trusted.has(lent.id)))
-        if (remote || network || (secrets && !this.trusted.has(lent.id))) {
+        if (!unasked && (remote || network || (secrets && !this.trusted.has(lent.id)))) {
           const answer = await this.options.ask(
             {
               ...asked,
@@ -224,6 +261,7 @@ export class Lender {
               network: network || !!remote,
               secrets,
               signIn: !!remote,
+              outside: false,
             },
             signal,
           )
@@ -232,7 +270,6 @@ export class Lender {
         }
         // Taken back, or given up, while the user was asked.
         if (signal.aborted || !this.lent.includes(lent)) throw new Refused('Stopped')
-        const how = { root: folder.root, cwd, timeout: seconds, env, signal }
         if (remote) return runRemote(remote, how)
         const said = await run({ ...how, command, network, secrets })
         const hints = said.startsWith('Exit code 0')
@@ -242,6 +279,7 @@ export class Lender {
               ...(!secrets && (/not permitted|EPERM|permission ?denied/i.test(said) || existsSync(join(cwd, '.env')))
                 ? [KEPT_HINT]
                 : []),
+              ...(trusted ? [OUTSIDE_HINT] : []),
             ]
         return [said, ...hints.map((hint) => `(${hint})`)].join('\n')
       }

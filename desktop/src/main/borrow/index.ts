@@ -12,6 +12,7 @@ import { Lender } from './lender'
 interface Host {
   endpoint: (host: string) => Promise<EndpointResult>
   nameOf: (host: string) => string | null
+  trusted: (host: string) => boolean
 }
 
 let lender: Lender | null = null
@@ -45,6 +46,7 @@ export function startBorrow(host: Host): void {
     file: dataPath('lent-folders.json'),
     endpoint: host.endpoint,
     nameOf: host.nameOf,
+    trusted: host.trusted,
     ask,
     env: () => (env ??= { PATH: '/usr/bin:/bin', ...serviceEnv(process.execPath) }),
     changed,
@@ -63,6 +65,12 @@ export function startBorrow(host: Host): void {
   ipcMain.handle('borrow:answer', (_e, id: number, answer: unknown) =>
     asks.get(id)?.answer(answer === 'once' || answer === 'always' ? answer : 'no'),
   )
+  ipcMain.handle('borrow:setUnasked', (_e, id: string, agentId: string, unasked: unknown) => {
+    own.setUnasked(String(id), String(agentId), unasked === true)
+    if (unasked !== true) return
+    // What it waits for now is allowed with it.
+    for (const { ask, answer } of [...asks.values()]) if (ask.place === id && ask.agentId === agentId) answer('once')
+  })
   app.on('before-quit', () => own.stop())
   own.start()
 }

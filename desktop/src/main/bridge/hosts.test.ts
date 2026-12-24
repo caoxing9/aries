@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { addHost, hostLabel, loadHosts, removeHost, slug, spaceHomeOf } from './hosts'
+import { addHost, hostLabel, isTrusted, loadHosts, removeHost, slug, spaceHomeOf, trustHost } from './hosts'
 import { PushRecord } from './push'
 import { wsUrl } from './remote'
 
@@ -48,6 +48,21 @@ describe('saved hosts', () => {
     expect(file.hosts[1]).toEqual({ id: added.id, name: "Lin's Mac", url: added.url, password: null })
     removeHost(added.id)
     expect(loadHosts().current).toBeNull()
+  })
+
+  it('trust only a computer paired for its agents, and only once told', () => {
+    const link = 'aries://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t'
+    const [lender, other] = [addHost('Mini', `${link}&use=agents`, ''), addHost('Studio', link, '')]
+    expect(isTrusted(lender.id)).toBe(false)
+    trustHost(lender.id, true)
+    trustHost(other.id, true)
+    expect([isTrusted(lender.id), isTrusted(other.id)]).toEqual([true, false])
+    trustHost(lender.id, false)
+    expect(isTrusted(lender.id)).toBe(false)
+    trustHost(lender.id, true)
+    // Paired anew, it is trusted anew.
+    removeHost(lender.id)
+    expect(isTrusted(addHost('Mini', lender.url, '').id)).toBe(false)
   })
 
   it('addresses become WebSocket URLs', () => {
