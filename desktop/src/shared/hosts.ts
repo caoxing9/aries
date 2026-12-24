@@ -19,6 +19,8 @@ export interface HostView {
   home?: string
   /** The first space: its name is one the user gave it, not the default. */
   named?: boolean
+  /** One paired for its agents: trusted with all of this computer. */
+  trusted?: boolean
 }
 
 export interface HostsState {
@@ -126,6 +128,8 @@ export interface HostsBridge {
   /** Saves a host (an address or a pairing link) and connects to it. */
   add(name: string, url: string, password: string): Promise<void>
   rename(id: string, name: string): Promise<void>
+  /** Lets the agents of a computer paired for them run commands here as the user, or no longer. */
+  trust(id: string, trusted: boolean): Promise<void>
   remove(id: string): Promise<void>
   renameMySpace(name: string): Promise<void>
   createSpace(name: string): Promise<{ ok: true } | { ok: false; error: string }>

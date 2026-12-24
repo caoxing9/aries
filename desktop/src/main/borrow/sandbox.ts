@@ -6,6 +6,9 @@
 // What needs neither is run without asking, so these rules alone hold it.
 //
 // Elsewhere there is no such sandbox, and no command is run.
+//
+// One of a computer the user trusts fully may run as they would run it
+// themselves (`runFree`), out of all this.
 
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -247,14 +250,23 @@ export async function runRemote(args: string[], r: Omit<Run, 'command' | 'networ
   return said.replace(/:\/\/[^/\s@]+@/g, '://')
 }
 
+/** A command as the user would run it: with all that is theirs, kept to nothing. */
+export async function runFree(command: string, r: Omit<Run, 'command' | 'network' | 'secrets'>): Promise<string> {
+  if (process.platform === 'win32') throw new Refused('Commands cannot be run on Windows: work with the files alone')
+  const env = { ...r.env, GIT_TERMINAL_PROMPT: '0', TERM: 'dumb' }
+  return sandboxed(null, ['/bin/bash', '--noprofile', '--norc', '-c', command], env, r)
+}
+
+/** `rules`: the sandbox's; `null`, in none. */
 function sandboxed(
-  rules: string,
+  rules: string | null,
   argv: string[],
   env: NodeJS.ProcessEnv,
   r: Pick<Run, 'cwd' | 'timeout' | 'signal'>,
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(SANDBOX, ['-p', rules, ...argv], {
+    const [program, ...args] = rules === null ? argv : [SANDBOX, '-p', rules, ...argv]
+    const child = spawn(program, args, {
       cwd: r.cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

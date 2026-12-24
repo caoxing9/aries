@@ -6,7 +6,7 @@
 // unpairing all).
 
 import { Activity, Copy, FolderPlus, Link2, Pencil, Trash2, ArrowDown } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
@@ -530,27 +530,41 @@ function Lenders({ onDialog }: { onDialog: (d: Dialog) => void }) {
     <SSection title={t("Other computers' Claude, used here")}>
       <SCard>
         {lenders.map((h) => (
-          <SRow key={h.id} title={h.name} hint={t('Its Claude Code works on the folders you choose here')}>
-            <div className="flex items-center gap-1">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={t('Rename')}
-                title={t('Rename')}
-                onClick={() => onDialog({ kind: 'rename', id: h.id!, name: h.name })}
-              >
-                <Pencil />
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                title={t('Its conversations here leave the list too')}
-                onClick={() => void api().remove(h.id!)}
-              >
-                {t('Remove')}
-              </Button>
-            </div>
-          </SRow>
+          <Fragment key={h.id}>
+            <SRow title={h.name} hint={t('Its Claude Code works on the folders you choose here')}>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t('Rename')}
+                  title={t('Rename')}
+                  onClick={() => onDialog({ kind: 'rename', id: h.id!, name: h.name })}
+                >
+                  <Pencil />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  title={t('Its conversations here leave the list too')}
+                  onClick={() => void api().remove(h.id!)}
+                >
+                  {t('Remove')}
+                </Button>
+              </div>
+            </SRow>
+            <SRow
+              title={tf('Trust “{}” fully', h.name)}
+              hint={t(
+                'Its commands can run as you, with all your files and sign-ins: you are asked each time, and in Bypass never. Only for a computer that is yours',
+              )}
+            >
+              <Switch
+                checked={h.trusted === true}
+                aria-label={tf('Trust “{}” fully', h.name)}
+                onCheckedChange={(on) => void api().trust(h.id!, on)}
+              />
+            </SRow>
+          </Fragment>
         ))}
         {folders.map((f) => (
           <SRow
@@ -618,7 +632,7 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
       <p className="text-[12px] leading-[18px] text-muted-foreground">
         {use === 'agents'
           ? t(
-              "Paste the link in Aries on the other computer (Add host → Use its Claude here). Claude Code then runs on this Mac, with the sign-in and the usage here, and works on that computer's folders. It cannot see the files, projects or conversations on this Mac, and its own conversations are not listed here. For one computer",
+              "Paste the link in Aries on the other computer (Add host → Borrow Claude). Claude Code then runs on this Mac, with the sign-in and the usage here, and works on that computer's folders. It cannot see the files, projects or conversations on this Mac, and its own conversations are not listed here. For one computer",
             )
           : t(
               "Scan with your phone's camera and open it in Aries. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted",

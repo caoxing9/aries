@@ -32,6 +32,7 @@ import {
   type HostProfile,
   hostKind,
   hostLabel,
+  isTrusted,
   loadHosts,
   makeSpaceHome,
   mySpaceName,
@@ -43,6 +44,7 @@ import {
   setMySpaceName,
   spaceHomeOf,
   spaces,
+  trustHost,
 } from './hosts'
 import { deviceName } from './net'
 import { readPrefs, writePrefs } from '../prefs'
@@ -232,7 +234,7 @@ function state(): HostsState {
   return {
     spaces: [mine, ...spaceViews],
     hosts: others.filter((h) => !agentsOnly(h)).map(view),
-    lenders: others.filter(agentsOnly).map(view),
+    lenders: others.filter(agentsOnly).map((h) => ({ ...view(h), trusted: h.trusted === true })),
     current,
     via: !h || !remote ? 'local' : (proxy?.status.via ?? null),
     error: remote ? (proxy?.status.error ?? null) : null,
@@ -414,6 +416,10 @@ export function startHosts(): void {
     renameHost(id, name)
     send({ type: 'hosts' })
   })
+  handle('hosts:trust', (id: string, trusted: boolean) => {
+    trustHost(String(id), trusted === true)
+    send({ type: 'hosts' })
+  })
   handle('hosts:remove', (id: string) => {
     const wasCurrent = currentHost()?.id === id
     const gone = removeHost(id)
@@ -494,6 +500,7 @@ export function startHosts(): void {
       const h = loadHosts().hosts.find((x) => x.id === id)
       return h ? hostLabel(h) : null
     },
+    trusted: isTrusted,
   })
 }
 

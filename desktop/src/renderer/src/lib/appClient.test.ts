@@ -30,6 +30,7 @@ const ask = (patch: Partial<BorrowAsk> = {}): BorrowAsk => ({
   network: false,
   secrets: true,
   signIn: false,
+  outside: false,
   ...patch,
 })
 
@@ -71,6 +72,8 @@ function mini(agent: Json = {}, status: 'open' | 'closed' = 'open') {
     state,
     request: async (type, body = {}) => {
       asked.push({ type, body })
+      if (body.modeId === 'refused') throw new Error('No such mode')
+      if (type === 'create_agent_request') return { agent: { id: 'a2', workspaceId: 'w1', cwd: THERE } }
       return { entries: records[type] ?? [] }
     },
     send: (type, body = {}) => void asked.push({ type, body }),
@@ -186,6 +189,40 @@ describe('AppClient', () => {
     expect([other.asked.length, sent.length]).toEqual([asked, 0])
     reply('theirs', { behavior: 'allow' })
     expect(other.asked.at(-1)!.type).toBe('agent_permission_response')
+  })
+
+  it('has nothing asked in the mode for it, when that is chosen here', async () => {
+    const { client } = await started()
+    const said: unknown[][] = []
+    client.setUnasked = (...args) => void said.push(args)
+    const other = mini()
+    client.setGuests(guests(other.link))
+    await vi.waitFor(() => expect(client.hostOf('a1')).toBe('mini'))
+    const mode = (modeId: string) => client.request('set_agent_mode_request', { agentId: 'a1', modeId })
+    const report = (currentModeId: string) =>
+      other.say('agent_update', { kind: 'upsert', agent: { id: 'a1', workspaceId: 'w1', cwd: THERE, currentModeId } })
+
+    // The other computer's word for it is not enough.
+    report('default')
+    report('bypassPermissions')
+    expect(said).toEqual([])
+    await mode('bypassPermissions')
+    expect(said).toEqual([[ID, 'a1', true]])
+    // But it is for asking again.
+    report('default')
+    expect(said.at(-1)).toEqual([ID, 'a1', false])
+    await mode('bypassPermissions')
+    await mode('auto')
+    expect(said.slice(2)).toEqual([
+      [ID, 'a1', true],
+      [ID, 'a1', false],
+    ])
+    await expect(mode('refused')).rejects.toThrow()
+    expect(said.at(-1)).toEqual([ID, 'a1', false])
+
+    const config = { provider: 'claude', cwd: '/app', modeId: 'bypassPermissions' }
+    await client.request('create_agent_request', { workspaceId: 'w1', config })
+    expect(said.at(-1)).toEqual([ID, 'a2', true])
   })
 
   it('never offers to allow all of what goes with the network', async () => {

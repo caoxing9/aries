@@ -36,6 +36,8 @@ export interface BorrowAsk {
   secrets: boolean
   /** It is `git push` or `git fetch`, with the user's sign-in. */
   signIn: boolean
+  /** It runs as the user, not kept to the folder: their computer is trusted. */
+  outside: boolean
 }
 
 /** `always`: this conversation's commands that read secrets, without the network, until the app quits. */
@@ -50,6 +52,8 @@ export interface BorrowBridge {
   /** What waits for an answer now, the oldest first. */
   asks(): Promise<BorrowAsk[]>
   answer(id: number, answer: BorrowAnswer): Promise<void>
+  /** Conversation `agentId` on folder `id` asks nothing, as its mode was chosen here, or asks again. */
+  setUnasked(id: string, agentId: string, unasked: boolean): Promise<void>
   /** The folders, or what waits for an answer, changed. */
   onChanged(listener: () => void): () => void
 }

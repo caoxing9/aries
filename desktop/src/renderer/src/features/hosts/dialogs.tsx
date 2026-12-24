@@ -242,17 +242,15 @@ export function AddHostDialog({
       <SharedSegmented
         value={use}
         options={[
-          { id: 'all', label: t('Work on that computer') },
-          { id: 'agents', label: t('Use its Claude here') },
+          { id: 'all', label: t('Remote control') },
+          { id: 'agents', label: t('Borrow Claude') },
         ]}
         onChange={setUse}
       />
       <p className="text-[12px] leading-[18px] text-muted-foreground">
         {agentsOnly
-          ? t(
-              'Claude Code runs on that computer, with its sign-in, and works on the folders of this one that you choose. Files are read and changed and commands run here, in the folder; the network and files with secrets ask you first',
-            )
-          : t('Projects, files, conversations and agents are all those of that computer')}
+          ? t("That computer's Claude works on folders here; what it reads goes there")
+          : t('Work on the projects and conversations of that computer')}
       </p>
       {open && <NearbyList use={use} onConnected={() => onOpenChange(false)} />}
       <p className="text-[12px] leading-[18px] text-muted-foreground">

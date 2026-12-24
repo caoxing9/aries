@@ -416,10 +416,10 @@ fn mcp_tools() -> Value {
         },
         {
             "name": "folder_run",
-            "description": "Run a shell command in the project, on the user's computer. It can change only the project, and runs without asking the user unless network or secrets is true: network for any connection or server, also on that computer itself; secrets to read files such as .env. git push and git fetch have the user's sign-in when run alone, as a command of their own; the user is asked.",
+            "description": "Run a shell command in the project, on the user's computer. It can change only the project, and runs without asking the user unless network or secrets is true: network for any connection or server, also on that computer itself; secrets to read files such as .env. git push and git fetch have the user's sign-in when run alone, as a command of their own; the user is asked. outside runs it as the user themselves would, with all their files, sign-ins (gh, ssh) and apps: only where they trust this computer fully, and they are asked.",
             "inputSchema": {"type": "object", "properties": {
                 "command": {"type": "string"}, "path": path,
-                "network": {"type": "boolean"}, "secrets": {"type": "boolean"}, "timeout": {"type": "integer", "description": "Seconds; 120 unless said, 600 at most"}
+                "network": {"type": "boolean"}, "secrets": {"type": "boolean"}, "outside": {"type": "boolean"}, "timeout": {"type": "integer", "description": "Seconds; 120 unless said, 600 at most"}
             }, "required": ["command"]}
         }
     ])
