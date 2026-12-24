@@ -37,13 +37,15 @@ interface HostsState {
   hosts: Host[]
   /** The host in use; none, the pairing screen. */
   current: string | null
+  /** The conversations of every computer in one list, not of the one in use alone. */
+  all: boolean
   /** Read from the Keychain yet. */
   ready: boolean
 }
 
 const KEY = 'aries.hosts'
 
-export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, ready: false }))
+export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, all: true, ready: false }))
 
 /**
  * The computers the earlier phone app (Rust, the same bundle id) had
@@ -85,7 +87,7 @@ export async function loadHosts(): Promise<void> {
     const parsed = saved ? (JSON.parse(saved) as Partial<HostsState>) : ((await earlierApp()) ?? {})
     const hosts = Array.isArray(parsed.hosts) ? parsed.hosts : []
     const current = hosts.some((h) => h.id === parsed.current) ? (parsed.current ?? null) : (hosts[0]?.id ?? null)
-    useHosts.setState({ hosts, current, ready: true })
+    useHosts.setState({ hosts, current, all: parsed.all !== false, ready: true })
     if (!saved && hosts.length) save()
   } catch {
     useHosts.setState({ ready: true })
@@ -93,8 +95,8 @@ export async function loadHosts(): Promise<void> {
 }
 
 function save(): void {
-  const { hosts, current } = useHosts.getState()
-  SecureStore.setItemAsync(KEY, JSON.stringify({ hosts, current })).catch((error: Error) =>
+  const { hosts, current, all } = useHosts.getState()
+  SecureStore.setItemAsync(KEY, JSON.stringify({ hosts, current, all })).catch((error: Error) =>
     console.warn('Could not keep the hosts', error.message),
   )
 }
@@ -133,6 +135,15 @@ export function switchHost(id: string | null): void {
   useHosts.setState({ current: id })
   save()
 }
+
+/** Every computer's conversations in one list, or those of the one in use. */
+export function showAllHosts(all: boolean): void {
+  useHosts.setState({ all })
+  save()
+}
+
+/** Whether the lists show every computer's conversations: asked for, and there are several. */
+export const allShown = (s: HostsState): boolean => s.all && s.hosts.length > 1
 
 export function renameHost(id: string, name: string): void {
   useHosts.setState((s) => ({

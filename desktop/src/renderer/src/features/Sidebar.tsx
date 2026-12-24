@@ -161,7 +161,8 @@ import {
 } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
-import { useHosts } from './hosts/store'
+import { followComputers, useHosts } from './hosts/store'
+import { ComputerSection, OtherLists, RecentsOfAll, useComputers } from './SidebarComputers'
 import { ensureTodoSubscription, useTodos } from './todos/store'
 import { removeProject } from './pages/Projects'
 import { openPalette, openProjectSettings } from './pages/store'
@@ -298,6 +299,7 @@ export function Sidebar() {
   const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
   useEffect(() => {
     ensureTodoSubscription()
+    followComputers()
   }, [])
   if (focused) {
     return (
@@ -431,7 +433,7 @@ function NavItem({
 }
 
 /** A row's small button: 24 pt, its icon 14. */
-function RowButton({
+export function RowButton({
   icon,
   label,
   onClick,
@@ -465,7 +467,7 @@ function RowButton({
 const RightClicked = createContext(false)
 
 /** A menu's row: its icon, its words and a line under them, a check when it is the one chosen. */
-function MenuRow({
+export function MenuRow({
   icon,
   label,
   description,
@@ -773,7 +775,36 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
 
 type Badges = Map<string, number>
 
+/**
+ * The lists: the computer in use's, and with others paired each one's under
+ * its name, in an order that does not change with the one in use. In one
+ * list, theirs are all in it.
+ */
 function ProjectList() {
+  const computers = useComputers()
+  const organize = useLayout((l) => l.organize)
+  if (computers.length < 2) return <OwnLists />
+  return (
+    <div
+      className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2"
+      data-testid="project-list"
+      data-organize={organize.mode}
+    >
+      {organize.mode === 'list' ? (
+        <RecentsOfAll computers={computers} heading={<ProjectsHeading />} />
+      ) : (
+        computers.map((c) => (
+          <ComputerSection key={c.id ?? 'mac'} computer={c}>
+            {c.current ? <OwnLists among /> : <OtherLists computer={c} />}
+          </ComputerSection>
+        ))
+      )}
+    </div>
+  )
+}
+
+/** The computer in use's lists; `among`: under its name, beside the others'. */
+function OwnLists({ among = false }: { among?: boolean }) {
   const all = useLists()
   const collapsed = useLayout((l) => l.collapsed)
   const organize = useLayout((l) => l.organize)
@@ -811,7 +842,7 @@ function ProjectList() {
       : rest.every((g) => g.agents.length === 0 && !g.group) && pinnedByConversation.length === 0
   if (nothing) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className={cn('flex flex-col', !among && 'min-h-0 flex-1')}>
         <ProjectsHeading always />
         <ServiceStatus />
       </div>
@@ -820,12 +851,8 @@ function ProjectList() {
   const pinned = groups.find((g) => !g.project)
   const projects = groups.filter((g) => g.project)
   const order = projects.map((p) => p.project!.id)
-  return (
-    <div
-      className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2"
-      data-testid="project-list"
-      data-organize={organize.mode}
-    >
+  const shown = (
+    <>
       {organize.mode === 'project' && pinned && (
         <PinnedGroup group={pinned} folded={collapsed.includes('pinned')} badges={badges} agents={lists.agents} />
       )}
@@ -877,6 +904,16 @@ function ProjectList() {
           ),
         )
       )}
+    </>
+  )
+  if (among) return shown
+  return (
+    <div
+      className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2"
+      data-testid="project-list"
+      data-organize={organize.mode}
+    >
+      {shown}
     </div>
   )
 }
@@ -886,7 +923,7 @@ function ProjectList() {
  * the pointer; the label darkens and a chevron after it shows. At rest, a
  * count with no rows under it tells a folded group. A press folds or unfolds the group.
  */
-function SectionHeading({
+export function SectionHeading({
   title,
   count,
   folded,
@@ -1435,7 +1472,7 @@ function NumberBadge({ n }: { n?: number }) {
  * open, its mark at its end otherwise (none while ⌘ shows its number). A
  * right-click anywhere on it opens the same menu where the pointer is.
  */
-function Row({
+export function Row({
   selected,
   activeChild = false,
   onOpen,
@@ -1714,18 +1751,21 @@ function RowMenu({
 }
 
 /** When a conversation waiting out the usage limit goes on, as its mark says it held over. */
-const continuesAt = (agent?: Agent): string | undefined =>
+export const continuesAt = (agent?: Agent): string | undefined =>
   agent?.continueAt ? tf('Continues by itself at {}', chatTime(agent.continueAt, undefined, isZh())) : undefined
 
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
-const ConversationRow = memo(function ConversationRow({
+export const ConversationRow = memo(function ConversationRow({
   agent,
   workspace,
   badge,
+  extra,
 }: {
   agent: Agent
   workspace?: Workspace
   badge?: number
+  /** At its title's end: the computer it is on, where several's are in one list. */
+  extra?: ReactNode
 }) {
   const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const status = useApp((s) => rowStatus(agent, s.agents))
@@ -1792,6 +1832,7 @@ const ConversationRow = memo(function ConversationRow({
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(agent) : undefined}
         badge={badge}
+        extra={extra}
         collapsedBadge={
           showTree && !treeExpanded ? (
             <SidebarTreeCollapsedCount

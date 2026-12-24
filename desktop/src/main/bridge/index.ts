@@ -52,7 +52,8 @@ import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 const isolated = !!process.env.ARIES_E2E
 
 let bridge: Bridge | null = null
-let proxy: RemoteProxy | null = null
+/** The proxies in front of other computers, by their address: the one in use, and those whose conversations the sidebar lists beside it. */
+const proxies = new Map<string, RemoteProxy>()
 /** This Mac reaching other computers peer to peer: made on first use. */
 let dialer: P2pDialer | null | undefined
 
@@ -70,11 +71,27 @@ export const connectPrefer = (): PathPreference => (readPrefs().connectPrefer ==
 /** Set now: a session with another computer starts again at once, the way preferred first. */
 function setConnectPrefer(value: PathPreference): void {
   writePrefs({ connectPrefer: value })
-  if (!proxy) return
-  // The page's client reconnects; the endpoint asked then is a new proxy.
-  proxy.stop()
-  proxy = null
+  if (!proxies.size) return
+  // The page's clients reconnect; the endpoints asked then are new proxies.
+  for (const url of [...proxies.keys()]) stopProxy(url)
   send({ type: 'hosts' })
+}
+
+function stopProxy(url: string): void {
+  proxies.get(url)?.stop()
+  proxies.delete(url)
+}
+
+function proxyOf(h: HostProfile): RemoteProxy {
+  const known = proxies.get(h.url)
+  if (known) return known
+  const made = new RemoteProxy(h.url, h.password, (_status: ProxyStatus) => send({ type: 'hosts' }), {
+    bonjour: !isolated,
+    dialer: p2pDialer(),
+    prefer: connectPrefer,
+  })
+  proxies.set(h.url, made)
+  return made
 }
 let pending: PairRequest | null = null
 let pairingNearby: AbortController | null = null
@@ -105,7 +122,7 @@ function spaceName(home: string | null): string | null {
 function detailOf(h: HostProfile): string {
   const home = spaceHomeOf(h.url)
   if (home !== null) return [short(home), portOf(home) ? `port ${portOf(home)}` : null].filter(Boolean).join(' · ')
-  const now = currentHost()?.id === h.id && proxy?.url === h.url ? proxy.status.via : null
+  const now = proxies.get(h.url)?.status.via ?? null
   const how =
     now === 'lan'
       ? 'over the LAN now'
@@ -126,32 +143,31 @@ function detailOf(h: HostProfile): string {
 
 // -------------------------------------------------------------- endpoint
 
-/**
- * Where the page's client connects: this Mac's service, another space's,
- * or the proxy in front of another computer. Asked again on every reconnect.
- */
-export async function hostEndpoint(): Promise<EndpointResult> {
-  const h = currentHost()
+/** Where the page's client connects: the host in use. Asked again on every reconnect. */
+export const hostEndpoint = (): Promise<EndpointResult> => endpointOf(currentHost())
+
+/** Where host `h` is reached: this Mac's service (`null`), another space's, or the proxy in front of another computer. */
+async function endpointOf(h: HostProfile | null): Promise<EndpointResult> {
   // "Run agents on this Mac" off: this Mac's services are not started.
   if ((!h || spaceHomeOf(h.url) !== null) && !localService())
     return { ok: false, error: 'Agents do not run on this Mac: Settings › Connections' }
   if (!h) return endpoint()
   const home = spaceHomeOf(h.url)
   if (home !== null) return endpointIn(home)
-  if (!proxy || proxy.url !== h.url) {
-    proxy?.stop()
-    proxy = new RemoteProxy(h.url, h.password, (_status: ProxyStatus) => send({ type: 'hosts' }), {
-      bonjour: !isolated,
-      dialer: p2pDialer(),
-      prefer: connectPrefer,
-    })
-  }
+  const proxy = proxyOf(h)
   try {
     const url = await proxy.start()
     return { ok: true, endpoint: { url, token: proxy.token, home: '' } }
   } catch (error) {
     return { ok: false, error: (error as Error).message }
   }
+}
+
+/** Where the sidebar reaches a host beside the one in use (`null`: this Mac's first space). */
+async function endpointById(id: string | null): Promise<EndpointResult> {
+  if (id === null) return endpointOf(null)
+  const h = loadHosts().hosts.find((x) => x.id === id)
+  return h ? endpointOf(h) : { ok: false, error: 'This host was removed' }
 }
 
 /** The service home the page is connected to when it is this Mac's (the first space's or another); `null`: another computer. */
@@ -163,12 +179,9 @@ export function currentLocalHome(): string | null {
 
 function switchTo(id: string | null): void {
   setCurrent(id)
-  if (proxy && currentHost()?.url !== proxy.url) {
-    proxy.stop()
-    proxy = null
-  }
+  // The proxy of the one left stays: its conversations are listed beside the new one's.
   send({ type: 'hosts' })
-  send({ type: 'switched' })
+  send({ type: 'switched', current: currentHost()?.id ?? null })
 }
 
 function state(): HostsState {
@@ -207,6 +220,7 @@ function state(): HostsState {
     }))
   const h = currentHost()
   const remote = h && spaceHomeOf(h.url) === null
+  const proxy = h ? proxies.get(h.url) : undefined
   return {
     spaces: [mine, ...spaceViews],
     hosts: others,
@@ -214,6 +228,7 @@ function state(): HostsState {
     via: !h || !remote ? 'local' : (proxy?.status.via ?? null),
     error: remote ? (proxy?.status.error ?? null) : null,
     computer: deviceName(),
+    localService: localService(),
   }
 }
 
@@ -359,6 +374,7 @@ export function startHosts(): void {
     ipcMain.handle(channel, (_event, ...args) => fn(...(args as A)))
 
   handle('hosts:state', state)
+  handle('hosts:endpoint', endpointById)
   handle('hosts:switch', (id: string | null) => switchTo(id))
   handle('hosts:add', (name: string, url: string, password: string) => {
     // A link saved already (opened again): that host, not a second one.
@@ -376,6 +392,7 @@ export function startHosts(): void {
     const gone = removeHost(id)
     // A space's service stops with it; its folder, with its conversations, stays.
     const home = gone ? spaceHomeOf(gone.url) : null
+    if (gone) stopProxy(gone.url)
     if (home) void daemon('stop', home).catch(() => {})
     if (wasCurrent) switchTo(null)
     else send({ type: 'hosts' })
@@ -432,7 +449,7 @@ export function startHosts(): void {
 
   app.on('before-quit', () => {
     void bridge?.stop()
-    proxy?.stop()
+    for (const p of proxies.values()) p.stop()
     dialer?.stop()
   })
   // Awake again (maybe on another network): peer to peer made anew, on fresh sockets.
@@ -462,7 +479,7 @@ function setLocalService(on: boolean): void {
   if (onThisMac) {
     const other = loadHosts().hosts.find((x) => spaceHomeOf(x.url) === null)
     if (other) switchTo(other.id)
-    else send({ type: 'switched' })
+    else send({ type: 'switched', current: h?.id ?? null })
   }
 }
 

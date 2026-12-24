@@ -957,9 +957,12 @@ export function bindSession(next: Session | null): void {
 // ---------------------------------------------------------------------------
 // Archive, with a way back
 
-/** Archives the conversation and says so, with Undo on the notice: the service restores it (with its workspace). */
-export async function archiveWithUndo(agentId: string): Promise<boolean> {
-  const s = session
+/**
+ * Archives the conversation and says so, with Undo on the notice: the service restores it (with its workspace).
+ * `on`: the session of the computer it is on, when that is not the one in use.
+ */
+export async function archiveWithUndo(agentId: string, on?: Session | null): Promise<boolean> {
+  const s = on ?? session
   if (!s) return false
   const ok = await s.archiveAgent(agentId)
   if (ok)

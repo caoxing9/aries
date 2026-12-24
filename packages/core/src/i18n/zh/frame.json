@@ -43,5 +43,6 @@
   "Branch": "分支",
   "Search branches…": "搜索分支…",
   "No branches found": "没有找到分支",
-  "Worktree from {}": "Worktree · 基于 {}"
+  "Worktree from {}": "Worktree · 基于 {}",
+  "Open on {}": "在 {} 上打开"
 }

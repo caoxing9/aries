@@ -356,6 +356,8 @@ export async function startPush(): Promise<void> {
     off = useActive.getState().session?.store.subscribe((state, before) => {
       if (state.conn.status === 'open' && before.conn.status !== 'open') void register()
     })
+    // Another computer in use, connected to already (its conversations were listed beside this one's).
+    if (session()?.store.getState().conn.status === 'open') void register()
   }
   watch()
   useActive.subscribe((a, before) => {

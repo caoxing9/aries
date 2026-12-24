@@ -10,13 +10,13 @@ import { FlatList, Pressable, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { placeName } from '@aries/core/attention'
-import { conversationTitle, hiddenRuns } from '@aries/core/sidebar'
+import { conversationTitle } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { ProjectList } from '@/features/projects/ProjectList'
 import { SearchField } from '@/features/projects/SearchField'
 import { newInProject, openWorkspace } from '@/features/projects/store'
-import { useApp } from '@/lib/app'
+import { chatsOf, moveTo, useComputerNames, useShownLists } from '@/features/chats/computers'
 import { t, useZh } from '@/lib/i18n'
 import type { SearchScope } from '@/lib/pullToSearch'
 
@@ -75,36 +75,30 @@ export default function Search() {
   )
 }
 
-/** The conversations whose title, workspace or project has `query` in it, the latest first. */
+/** The conversations whose title, workspace, project or computer has `query` in it, the latest first. */
 function Chats({ query, bottom }: { query: string; bottom: number }) {
-  const agents = useApp((s) => s.agents)
-  const workspaces = useApp((s) => s.workspaces)
-  const projects = useApp((s) => s.projects)
-  const found = useMemo(() => {
-    const all = Object.values(agents)
-    const hidden = hiddenRuns(all)
-    const q = query.trim().toLowerCase()
-    return all
-      .filter((a) => !a.archived && !a.parentId && !hidden.has(a.id))
-      .filter((a) => {
-        if (!q) return true
-        const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
-        return [conversationTitle(a), w?.name ?? '', w?.projectName ?? ''].some((f) => f.toLowerCase().includes(q))
-      })
-      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
-  }, [agents, workspaces, query])
+  const listed = useShownLists()
+  const names = useComputerNames()
+  const found = useMemo(() => chatsOf(listed, names, query), [listed, names, query])
   return (
     <FlatList
       data={found}
-      keyExtractor={(a) => a.id}
+      keyExtractor={(c) => c.key}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerStyle={{ paddingBottom: bottom }}
-      renderItem={({ item }) => {
+      renderItem={({ item: { hostId, agent: item } }) => {
+        const { workspaces, projects } = listed[hostId].lists
         const w = item.workspaceId ? workspaces[item.workspaceId] : undefined
-        const place = w ? placeName(w, projects) : ''
+        const place = [names[hostId], w ? placeName(w, projects) : ''].filter(Boolean).join(' · ')
         return (
-          <Pressable onPress={() => openChat(item.id)} className="gap-1 px-5 py-2.5 active:bg-accent">
+          <Pressable
+            onPress={() => {
+              moveTo(hostId)
+              openChat(item.id)
+            }}
+            className="gap-1 px-5 py-2.5 active:bg-accent"
+          >
             <View className="flex-row items-start gap-3">
               <Text className="flex-1 text-base font-medium text-foreground" numberOfLines={2}>
                 {conversationTitle(item)}

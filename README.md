@@ -204,7 +204,7 @@ Device Management*). Free signing lasts 7 days: run it again then.
 On Android, install the APK the Android workflow builds (Actions → Android → Run workflow), or `pnpm exec expo run:android`
 with the phone plugged in.
 
-**Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
+**Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. With several computers paired, *Chats* lists every one's conversations together; tap the button at its top right to see one computer's alone. On the Mac, *Add host…* in the menu at the top of the sidebar adds another computer, whose conversations are then listed beside this one's.
 
 On the same LAN, the phone can connect directly. From another network it reaches the Mac peer to peer, with nothing to set up: the two punch through to each other when they can, and go through a relay for peer to peer when they cannot (Aries's own, or the one your self-hosted `aries-relay` hosts). To have a relay as well, enter your self-hosted `aries-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes it; a pairing with a relay goes through it first, and peer to peer only when the relay does not answer. An existing v2 relay works with the Rust host.
 

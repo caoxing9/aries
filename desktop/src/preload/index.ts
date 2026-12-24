@@ -41,6 +41,7 @@ const call =
 /** Phones, other computers and spaces (`src/main/bridge`). */
 const hosts = {
   state: call('hosts:state'),
+  endpoint: call('hosts:endpoint'),
   switchTo: call('hosts:switch'),
   add: call('hosts:add'),
   rename: call('hosts:rename'),
