@@ -440,6 +440,25 @@ pub(crate) fn parse_route_spec(val: &Value) -> Result<RouteSpec, String> {
     })
 }
 
+/// Applies the cross-provider default for an authenticated agent request.
+/// An agent delegating without a target is asking for another provider, while
+/// an explicit route strategy remains authoritative.
+pub(super) fn agent_route_or_default(
+    raw_route: Option<&Value>,
+    raw_to: Option<&str>,
+    agent_initiated: bool,
+) -> Option<Value> {
+    let route = raw_route.filter(|v| !v.is_null());
+    if !agent_initiated || raw_to.is_some_and(|to| !to.trim().is_empty()) {
+        return route.cloned();
+    }
+    let mut route = route.cloned().unwrap_or_else(|| json!({}));
+    if route.is_object() && route["strategy"].is_null() {
+        route["strategy"] = json!("different_family");
+    }
+    Some(route)
+}
+
 /// Parses compact MCP/CLI `to` shorthand such as:
 /// - `route:different_provider`
 /// - `route:different_family`

@@ -342,7 +342,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 .filter(|s| !s.is_empty());
             let raw_route = request.get("route").filter(|v| !v.is_null());
             let res = if raw_to.is_none() {
-                let route_val = raw_route.cloned().unwrap_or_else(|| json!({}));
+                let route_val = agent_route_or_default(raw_route, raw_to, agent_initiated)
+                    .unwrap_or_else(|| json!({}));
                 resolve_route(&config, caller_provider.as_deref(), &route_val)?
             } else {
                 let (provider, family, label, model, route_reason, used_fallback, candidates) =

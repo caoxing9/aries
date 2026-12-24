@@ -1323,7 +1323,7 @@ fn read_cli_prompt(prompt_file: Option<&str>, words: &[&str]) -> Result<String, 
     Err("Prompt is required (pass inline words, --prompt-file FILE, or pipe via stdin)".into())
 }
 
-/// `aries delegate (--to TARGET | --route STRATEGY) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE] [--notify|--no-notify] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
+/// `aries delegate [--to TARGET | --route STRATEGY] [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE] [--notify|--no-notify] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
 async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut to: Option<String> = None;
     let mut route_strategy: Option<String> = None;
@@ -1351,7 +1351,8 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                    "Usage: aries delegate [--to <provider|provider:model> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                     Without `--to` or `--route`, an authenticated agent delegates to a ready provider from another family.\n\
                      Use `aries delegate --list [--json]` to list ready providers, models, capabilities, and cached quota.\n\
                      Reads prompt from stdin when piped."
                 );
