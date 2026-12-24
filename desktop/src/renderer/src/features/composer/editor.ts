@@ -2,9 +2,9 @@
 // Return sends,
 // Shift+Return (and ⌘/⌥/⌃+Return, ⌃J) breaks the line, ⌃K takes the rest
 // of the line, Tab takes a suggestion, ⇧⌘Return sends it the other way
-// while the agent works, Escape closes the suggestions or (in a
-// conversation) stops the agent. Chips are atoms: an arrow stops on one,
-// selecting it, Backspace takes it whole.
+// while the agent works, ↑ and ↓ go through what was sent, Escape closes
+// the suggestions or (in a conversation) stops the agent. Chips are atoms:
+// an arrow stops on one, selecting it, Backspace takes it whole.
 //
 // Each composer (by key) keeps its state for as long as the app runs, so
 // a draft keeps its chips, caret and undo history while another
@@ -52,6 +52,7 @@ import {
   parseModelMentionPath,
 } from './doc'
 import { markSvg } from './marks'
+import { recallField, recallSpec, sentFrom } from './recall'
 
 /** What the composer on screen with a key answers to; the editor's keys call these. */
 export interface Handlers {
@@ -328,14 +329,24 @@ function stepOverChip(forward: boolean) {
 // ---------------------------------------------------------------------------
 // Keys
 
+/** ↑ and ↓: the suggestions' while they show, else what was sent (`recall.ts`), else the caret's. */
+function upOrDown(key: 'up' | 'down') {
+  return (view: EditorView): boolean => {
+    if (of(view.state)?.menu?.(key)) return true
+    const spec = recallSpec(view.state, key === 'up', () => sentFrom(view.state.facet(composerKey)))
+    if (spec) view.dispatch(spec)
+    return !!spec
+  }
+}
+
 const runLater = (fn: () => void) => queueMicrotask(fn)
 
 const keys = Prec.highest(
   keymap.of([
-    { key: 'ArrowDown', run: (v) => of(v.state)?.menu?.('down') ?? false },
-    { key: 'Ctrl-n', run: (v) => of(v.state)?.menu?.('down') ?? false },
-    { key: 'ArrowUp', run: (v) => of(v.state)?.menu?.('up') ?? false },
-    { key: 'Ctrl-p', run: (v) => of(v.state)?.menu?.('up') ?? false },
+    { key: 'ArrowDown', run: upOrDown('down') },
+    { key: 'Ctrl-n', run: upOrDown('down') },
+    { key: 'ArrowUp', run: upOrDown('up') },
+    { key: 'Ctrl-p', run: upOrDown('up') },
     { key: 'ArrowLeft', run: (v) => (of(v.state)?.menu?.('left') ? true : stepOverChip(false)(v)) },
     { key: 'ArrowRight', run: (v) => (of(v.state)?.menu?.('right') ? true : stepOverChip(true)(v)) },
     {
@@ -430,6 +441,7 @@ const base: Extension = [
   chipDecorations,
   unsettledField,
   unsettledDecorations,
+  recallField,
   atomic,
   theme,
   EditorView.lineWrapping,

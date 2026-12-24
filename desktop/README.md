@@ -262,7 +262,10 @@ stops the old one and its reconnect starts the carried one
   dropped anywhere in the window or picked, sent as `[name]` where they
   stood; `@` paths and other conversations, whose words go after the
   message). Return sends, Shift/⌥/⌘+Return and ⌃J break the line, ⌃K takes
-  the rest of it, Tab takes the suggested next message; while the agent
+  the rest of it, Tab takes the suggested next message, ↑ from the start of
+  the text brings back the messages sent before (the conversation's own; in
+  a new one's composer the project's) and ↓ comes forward again, to the
+  draft; while the agent
   works a message waits (the setting), the send-as menu or ⇧⌘Return send it
   another way; Esc stops the agent and holds the queue, again takes it back,
   twice takes the last message back. Under it: where the agent works, the

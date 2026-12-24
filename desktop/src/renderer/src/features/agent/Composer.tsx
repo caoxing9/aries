@@ -18,6 +18,7 @@ import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
 import { draftChangeSpec, isEmpty, MODEL, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
 import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
+import { toLog } from '../composer/recall'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
 import { DictationStatus } from '../composer/DictationStatus'
@@ -124,6 +125,16 @@ export function Composer({
     return outgoing(view.state, conversationLabel)
   }
 
+  /** Gone: kept for ↑, and the composer cleared. */
+  const send = (o: Outgoing, by: (o: Outgoing) => boolean | Promise<boolean>) => {
+    const keep = toLog(key, o)
+    void Promise.resolve(by(o)).then((went) => {
+      if (!went) return
+      keep()
+      clear()
+    })
+  }
+
   // What the editor's keys call, read fresh each time.
   const latest = useRef({
     submit: () => {},
@@ -137,17 +148,13 @@ export function Composer({
     submit: () => {
       const o = message()
       if (!o || busy) return
-      void Promise.resolve(onSubmit(o)).then((went) => {
-        if (went) clear()
-      })
+      send(o, onSubmit)
     },
     submitOther: () => {
       const o = message()
       if (!o || busy) return
       if (!running || !onSubmitAs) return latest.current.submit()
-      void Promise.resolve(onSubmitAs(o, 'inverted')).then((went) => {
-        if (went) clear()
-      })
+      send(o, (m) => onSubmitAs(m, 'inverted'))
     },
     // A recording stopped without its words, before what Esc does here.
     escape: () => cancelDictation() || (onEscape?.() ?? false),
@@ -326,9 +333,7 @@ export function Composer({
               onSend={(b) => {
                 const o = message()
                 if (!o || busy) return
-                void Promise.resolve(onSubmitAs(o, b)).then((went) => {
-                  if (went) clear()
-                })
+                send(o, (m) => onSubmitAs(m, b))
               }}
             />
           )}
