@@ -83,7 +83,7 @@ for (const s of SCENES) {
   execFileSync('cwebp', ['-quiet', '-q', '88', '-m', '6', png, '-o', join(docs, `${s.name}.webp`)])
   console.log('composed', s.name)
 }
-const hero = join(shots, 'composed-conversation-dark.png')
+const hero = join(shots, 'composed-conversation-light.png')
 if (existsSync(hero)) {
   await page.setViewportSize({ width: 1200, height: 630 })
   await page.setContent(
