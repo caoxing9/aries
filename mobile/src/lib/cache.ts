@@ -55,6 +55,10 @@ export function writeCache(hostId: string, state: SessionState, recent: string[]
         timelines[id] = {
           items: t.items.slice(-ROWS),
           hasOlder: t.hasOlder || t.items.length > ROWS,
+          // Where they stand in the stream, so only what came since is asked for: known of all the rows, not of a part.
+          ...(t.items.length <= ROWS && !t.gap
+            ? { startCursor: t.startCursor, endCursor: t.endCursor, earlier: t.earlier }
+            : {}),
           loading: false,
           loadingOlder: false,
         }

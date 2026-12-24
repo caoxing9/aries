@@ -4,10 +4,13 @@
 
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
+import { useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import { isCut, withoutMark } from '@aries/core/conversation'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
+import { session } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 
@@ -138,15 +141,52 @@ function ArtifactCallout({
   )
 }
 
-export function ToolBody({
-  tool,
-  agentId,
-  subagents = [],
-}: {
+interface BodyProps {
   tool: Tool
   agentId: string
   subagents?: { id: string; title: string }[]
-}) {
+}
+
+/** A call's detail: its long output, cut when the conversation was loaded, asked for whole now that it is open. */
+export function ToolBody({ tool, ...rest }: BodyProps) {
+  const [whole, setWhole] = useState<{ of: Tool['detail']; tool: Tool } | null>(null)
+  const [failed, setFailed] = useState(false)
+  const cut = isCut(tool)
+  const { agentId } = rest
+  const load = () => {
+    const from = session()
+    if (!cut || !from) return
+    let gone = false
+    setFailed(false)
+    from.wholeTool(agentId, tool).then(
+      (item) => !gone && setWhole({ of: tool.detail, tool: item }),
+      () => !gone && setFailed(true),
+    )
+    return () => {
+      gone = true
+    }
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `tool.detail` is what is asked for
+  useEffect(load, [tool.detail, cut, agentId])
+  if (!cut) return <ToolDetail tool={tool} {...rest} />
+  if (whole?.of === tool.detail) return <ToolDetail tool={whole.tool} {...rest} />
+  return (
+    <View className="gap-3">
+      <ToolDetail tool={withoutMark(tool)} {...rest} />
+      {failed ? (
+        <Pressable onPress={load} className="flex-row items-center gap-2 py-1">
+          <Text className="text-xs text-muted-foreground">{t('Could not load the whole output')}</Text>
+          <Text className="text-xs text-primary">{t('Try again')}</Text>
+        </Pressable>
+      ) : (
+        <Text className="text-xs text-muted-foreground">{t('Loading the whole output…')}</Text>
+      )}
+    </View>
+  )
+}
+
+/** Laid out by what the call was. */
+function ToolDetail({ tool, agentId, subagents = [] }: BodyProps) {
   const d = tool.detail
   const parts: React.ReactNode[] = []
   switch (tool.detailType) {

@@ -1264,6 +1264,25 @@ export function Timeline({
     }
   }, [rows, agentId, scroller])
 
+  const older = () => {
+    const el = scroller.current
+    if (!el || readOnly || !timeline?.hasOlder || timeline.loadingOlder) return
+    anchor.current = { height: el.scrollHeight, top: el.scrollTop }
+    void loadOlder(agentId)
+  }
+
+  // A conversation opens with its last few rows, and older ones come as it is scrolled up. Where that cannot
+  // be: the rows do not fill the view (there is nothing to scroll), or it stands at the top and those that
+  // came folded into what was there already.
+  const hasOlder = !!timeline?.hasOlder
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || !el.clientHeight || !hasOlder) return
+    const short = el.scrollHeight <= el.clientHeight
+    if (short || (!atEnd.current && el.scrollTop < STICK_PX)) older()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when what is shown changes: one that failed is not asked again and again
+  }, [rows, hasOlder, agentId])
+
   // The rail asked for a message.
   useEffect(() => {
     if (!goTo) return
@@ -1280,10 +1299,7 @@ export function Timeline({
       far.current = !far.current
       onFarFromEnd(far.current)
     }
-    if (!readOnly && el.scrollTop < 400 && timeline?.hasOlder && !timeline.loadingOlder) {
-      anchor.current = { height: el.scrollHeight, top: el.scrollTop }
-      void loadOlder(agentId)
-    }
+    if (el.scrollTop < 400) older()
   }
 
   const loading = !!timeline?.loading && items.length === 0

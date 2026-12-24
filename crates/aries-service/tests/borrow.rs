@@ -362,6 +362,7 @@ async fn a_computer_paired_for_the_agents_sees_and_does_nothing_else() {
         json!({"type":"plugin/list"}),
         json!({"type":"delete_agents_request","agentIds":[of(&mine)]}),
         json!({"type":"fetch_agent_timeline_request","agentId":of(&mine)}),
+        json!({"type":"agent.tool_call.get.request","agentId":of(&mine),"callId":"c"}),
         json!({"type":"send_agent_message_request","agentId":of(&mine),"text":"hi"}),
         json!({"type":"create_agent_request","workspaceId":mine["workspace"]["id"],"config":{"provider":"claude"}}),
         json!({"type":"workspace.create.request","source":{"kind":"directory","path":project},"agent":{"config":{"provider":"claude"}}}),

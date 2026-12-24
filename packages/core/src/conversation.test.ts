@@ -30,6 +30,8 @@ import {
   textToSend,
   triggerAt,
   upsertSubagent,
+  wholeTool,
+  withoutMark,
 } from './conversation'
 
 describe('triggers', () => {
@@ -390,5 +392,39 @@ describe('sent messages', () => {
   it('tells a picture by its name', () => {
     expect(isImageName('a.HEIC')).toBe(true)
     expect(isImageName('a.md')).toBe(false)
+  })
+})
+
+describe('wholeTool', () => {
+  const tool = (detail: Record<string, unknown>) =>
+    ({
+      kind: 'tool',
+      callId: 'c',
+      name: 'Bash',
+      detailType: 'shell',
+      status: 'completed',
+      summary: '',
+      detail,
+    }) as const
+
+  it('asks once for a call that came cut, again after a failure, and not for one that is whole', async () => {
+    let asked = 0
+    const client = {
+      request: async () => {
+        if (++asked === 1) throw new Error('offline')
+        return {
+          item: { type: 'tool_call', callId: 'c', status: 'completed', detail: { type: 'shell', output: 'all' } },
+        }
+      },
+    } as unknown as Parameters<typeof wholeTool>[0]
+    const whole = tool({ type: 'shell', output: 'x' })
+    expect(await wholeTool(client, 'a', whole)).toBe(whole)
+    const cut = tool({ type: 'shell', output: 'x…y', outputCut: 9000 })
+    expect(withoutMark(cut).detail).toEqual({ type: 'shell', output: 'x…y' })
+    await expect(wholeTool(client, 'a', cut)).rejects.toThrow('offline')
+    await Promise.resolve()
+    expect((await wholeTool(client, 'a', cut)).detail.output).toBe('all')
+    await wholeTool(client, 'a', cut)
+    expect(asked).toBe(2)
   })
 })

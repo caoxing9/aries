@@ -23,6 +23,7 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { badgeOf } from '@/features/changes/diff'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
+import { useOlder } from '@/features/chat/older'
 import { RowView } from '@/features/chat/Rows'
 import { useToolDisplay, useTurnDuration } from '@/features/settings/store'
 import { useActive, useApp } from '@/lib/app'
@@ -80,6 +81,7 @@ const WorkerTimeline = memo(function WorkerTimeline({
     return folded.reverse()
   }, [items, running, open, display, turnDuration])
 
+  const handleEndReached = useOlder(workerId, rows.length)
   const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
   const renderRow = useCallback(
     ({ item }: { item: (typeof rows)[number] }) => (
@@ -130,6 +132,8 @@ const WorkerTimeline = memo(function WorkerTimeline({
       updateCellsBatchingPeriod={40}
       initialNumToRender={16}
       contentContainerClassName="px-4 pt-4 pb-6"
+      onEndReached={handleEndReached}
+      onEndReachedThreshold={0.6}
       renderItem={renderRow}
     />
   )

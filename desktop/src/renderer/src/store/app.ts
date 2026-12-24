@@ -27,18 +27,17 @@ import {
   type Item,
   itemOf,
   joinLive,
-  mergeTimelineTail,
-  pageOf,
-  settled,
+  type Earlier,
+  olderAsk,
+  refreshTail,
   type TimelineTailEvent,
+  withOlder,
 } from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 import { share } from './share'
 
 type Json = Record<string, unknown>
 
-/** A page of history at a time: older ones load as the conversation scrolls up. */
-const TIMELINE_PAGE = 200
 /** Maximum number of inactive, non-running conversation timelines retained in renderer memory. */
 const MAX_CACHED_TIMELINES = 30
 
@@ -48,6 +47,10 @@ export interface Timeline {
   startCursor?: Cursor
   // Where the rows end in the service's stream: live events at or before it are already in them.
   endCursor?: Cursor
+  /** The last message and task list, when they are before the rows loaded. */
+  earlier?: Earlier
+  /** Rows were missed between these: the next refresh takes the latest ones whole. */
+  gap?: boolean
   loading: boolean
   loadingOlder: boolean
   error?: string
@@ -710,40 +713,44 @@ function syncTimelineSubscription(extraId?: string): void {
   })
 }
 
-async function fetchTimelineTail(agentId: string): Promise<void> {
+/** A page of a conversation, the long outputs in it cut (`wholeTool` has one whole). */
+const askTimeline = (agentId: string, body: Json) =>
+  client.request('fetch_agent_timeline_request', { agentId, ...body, brief: true, projection: 'projected' })
+
+/** Brings a conversation's rows up to date; throws when they did not come. */
+async function refresh(agentId: string): Promise<void> {
   const request = ++nextTimelineTailRequest
+  const stale = () => timelineTailRequests.get(agentId) !== request
   timelineTailRequests.set(agentId, request)
   timelineTailEvents.set(agentId, { request, events: [] })
   try {
-    const payload = await client.request('fetch_agent_timeline_request', {
-      agentId,
-      direction: 'tail',
-      limit: TIMELINE_PAGE,
-      projection: 'projected',
+    const fresh = await refreshTail({
+      ask: (body) => askTimeline(agentId, body),
+      current: () => pendingStreams.get(agentId) ?? get().timelines[agentId],
+      events: () => timelineTailEvents.get(agentId)?.events ?? [],
+      stale,
+      // Rows sent from here that the record does not have yet stay.
+      keepUnconfirmed,
     })
-    const page = pageOf(payload)
-    if (timelineTailRequests.get(agentId) !== request) return
-    const buffered = timelineTailEvents.get(agentId)
-    if (buffered?.request === request) timelineTailEvents.delete(agentId)
-    const events = buffered?.events ?? []
-    patchTimeline(agentId, (t) => {
-      const merged = mergeTimelineTail(t, page, events, keepUnconfirmed)
-      const retained = merged.items === t.items
-      return {
-        items: merged.items,
-        hasOlder: merged.hasOlder ?? (retained ? t.hasOlder || page.hasOlder : page.hasOlder),
-        startCursor: merged.startCursor ?? (retained ? t.startCursor : page.startCursor),
-        endCursor: merged.endCursor,
-        loading: false,
-      }
-    })
-    const agent = agentOf(payload.agent)
+    if (!fresh || stale()) return
+    timelineTailEvents.delete(agentId)
+    patchTimeline(agentId, () => ({
+      ...fresh.timeline,
+      hasOlder: fresh.timeline.hasOlder === true,
+      loading: false,
+      error: undefined,
+    }))
+    const agent = agentOf(fresh.payload.agent)
     if (agent) upsertAgent(agent)
-  } catch {
-    if (timelineTailRequests.get(agentId) === request) timelineTailEvents.delete(agentId)
-    // Background worker tail prefetch is best-effort.
+  } catch (error) {
+    if (stale()) return
+    timelineTailEvents.delete(agentId)
+    throw error
   }
 }
+
+/** A running worker's latest rows, for its live line: best-effort. */
+const fetchTimelineTail = (agentId: string): Promise<void> => refresh(agentId).catch(() => {})
 
 /** A rewind to before `messageId` done: the message and what followed it gone from the screen at once. */
 export function cutTimeline(agentId: string, messageId: string): void {
@@ -751,40 +758,11 @@ export function cutTimeline(agentId: string, messageId: string): void {
 }
 
 export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
-  const request = ++nextTimelineTailRequest
-  timelineTailRequests.set(agentId, request)
-  timelineTailEvents.set(agentId, { request, events: [] })
   if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
   syncTimelineSubscription(agentId)
   try {
-    const payload = await client.request('fetch_agent_timeline_request', {
-      agentId,
-      direction: 'tail',
-      limit: TIMELINE_PAGE,
-      projection: 'projected',
-    })
-    const page = pageOf(payload)
-    if (timelineTailRequests.get(agentId) !== request) return
-    const buffered = timelineTailEvents.get(agentId)
-    if (buffered?.request === request) timelineTailEvents.delete(agentId)
-    const events = buffered?.events ?? []
-    patchTimeline(agentId, (t) => {
-      // Rows sent from here that the record does not have yet stay.
-      const merged = mergeTimelineTail(t, page, events, keepUnconfirmed)
-      const retained = merged.items === t.items
-      return {
-        items: merged.items,
-        hasOlder: merged.hasOlder ?? (retained ? t.hasOlder || page.hasOlder : page.hasOlder),
-        startCursor: merged.startCursor ?? (retained ? t.startCursor : page.startCursor),
-        endCursor: merged.endCursor,
-        loading: false,
-      }
-    })
-    const agent = agentOf(payload.agent)
-    if (agent) upsertAgent(agent)
+    await refresh(agentId)
   } catch (error) {
-    if (timelineTailRequests.get(agentId) !== request) return
-    timelineTailEvents.delete(agentId)
     patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
   }
 }
@@ -808,20 +786,8 @@ export async function loadOlder(agentId: string): Promise<void> {
   if (!timeline?.hasOlder || !timeline.startCursor || timeline.loadingOlder) return
   patchTimeline(agentId, () => ({ loadingOlder: true }))
   try {
-    const payload = await client.request('fetch_agent_timeline_request', {
-      agentId,
-      direction: 'before',
-      cursor: timeline.startCursor,
-      limit: TIMELINE_PAGE,
-      projection: 'projected',
-    })
-    const page = pageOf(payload)
-    patchTimeline(agentId, (t) => ({
-      items: settled([...page.items, ...t.items]),
-      hasOlder: page.hasOlder,
-      startCursor: page.startCursor ?? t.startCursor,
-      loadingOlder: false,
-    }))
+    const payload = await askTimeline(agentId, olderAsk(timeline))
+    patchTimeline(agentId, (t) => ({ ...withOlder(t, timeline, payload), loadingOlder: false }))
   } catch (error) {
     patchTimeline(agentId, () => ({ loadingOlder: false }))
     failed('Could not load earlier messages')(error)

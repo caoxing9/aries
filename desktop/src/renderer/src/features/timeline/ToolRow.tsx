@@ -28,7 +28,7 @@ import { t, tf } from '@/i18n'
 import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { notify } from '@/store/app'
+import { client, notify } from '@/store/app'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { useConversation } from '../conversation/store'
@@ -36,6 +36,7 @@ import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openSubagentView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { linesOf, targetShown } from '@aries/core/fold'
+import { isCut, wholeTool, withoutMark } from '@aries/core/conversation'
 import { hasBody, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
@@ -269,8 +270,52 @@ function ArtifactCallout({
   )
 }
 
-/** A call's detail, laid out by what the call was. */
+/** A call's detail: its long output, cut when the conversation was loaded, asked for whole now that it is open. */
 export function ToolBody({ tool }: { tool: Tool }) {
+  const agentId = useContext(TimelineActionsContext)?.agentId
+  const [whole, setWhole] = useState<{ of: Tool['detail']; tool: Tool } | null>(null)
+  const [failed, setFailed] = useState(false)
+  const cut = isCut(tool)
+  const load = () => {
+    if (!cut || !agentId) return
+    let gone = false
+    setFailed(false)
+    wholeTool(client, agentId, tool).then(
+      (item) => !gone && setWhole({ of: tool.detail, tool: item }),
+      () => !gone && setFailed(true),
+    )
+    return () => {
+      gone = true
+    }
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `tool.detail` is what is asked for
+  useEffect(load, [tool.detail, cut, agentId])
+  if (!cut) return <ToolDetail tool={tool} />
+  if (whole?.of === tool.detail) return <ToolDetail tool={whole.tool} />
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <ToolDetail tool={withoutMark(tool)} />
+      <div className="flex items-center gap-2 text-[12px] text-muted-foreground" data-testid="tool-whole">
+        {failed ? (
+          <>
+            <span>{t('Could not load the whole output')}</span>
+            <button type="button" onClick={load} className="text-foreground hover:underline">
+              {t('Try again')}
+            </button>
+          </>
+        ) : (
+          <>
+            <LoaderCircle className="size-3.5 animate-spin" />
+            <span>{t('Loading the whole output…')}</span>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Laid out by what the call was. */
+function ToolDetail({ tool }: { tool: Tool }) {
   const d = tool.detail
   const parts: React.ReactNode[] = []
   switch (tool.detailType) {

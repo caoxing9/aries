@@ -6,6 +6,7 @@
 
 import type { ServiceClient } from './client'
 import { plural, t, tf } from './i18n'
+import { type Item, itemOf } from './timeline'
 
 type Json = Record<string, unknown>
 
@@ -219,6 +220,35 @@ export async function messagePictures(
   } catch {
     return []
   }
+}
+
+type Tool = Extract<Item, { kind: 'tool' }>
+
+/** Whether a call's output came cut (`brief` pages): the whole of it is asked for when it is opened. */
+export const isCut = (tool: Tool): boolean => typeof tool.detail.outputCut === 'number'
+
+const wholes = new WeakMap<Tool['detail'], Promise<Tool>>()
+
+/** A call with the whole of its output (`agent.tool_call.get.request`), asked for once. */
+export function wholeTool(client: Pick<ServiceClient, 'request'>, agentId: string, tool: Tool): Promise<Tool> {
+  if (!isCut(tool)) return Promise.resolve(tool)
+  const known = wholes.get(tool.detail)
+  if (known) return known
+  const asked = client.request('agent.tool_call.get.request', { agentId, callId: tool.callId }).then((p) => {
+    const item = itemOf(p.item)
+    if (item?.kind !== 'tool') throw new Error('No such call')
+    return item
+  })
+  wholes.set(tool.detail, asked)
+  asked.catch(() => wholes.delete(tool.detail))
+  return asked
+}
+
+/** A call as it is shown until the whole of it is here: its output's two ends, without the mark that says so. */
+export function withoutMark(tool: Tool): Tool {
+  if (!isCut(tool)) return tool
+  const { outputCut: _cut, ...detail } = tool.detail
+  return { ...tool, detail }
 }
 
 /**

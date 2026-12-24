@@ -247,6 +247,7 @@ pub fn admit(shared: &Shared, who: &Connection, request: &Value) -> Result<Value
         "fetch_agent_request"
         | "fetch_agent_timeline_request"
         | "agent.pictures.request"
+        | "agent.tool_call.get.request"
         | "clear_agent_attention"
         | "cancel_agent_request"
         | "agent.continue.cancel.request"
@@ -266,6 +267,8 @@ pub fn admit(shared: &Shared, who: &Connection, request: &Value) -> Result<Value
                     "cursor",
                     "direction",
                     "limit",
+                    "brief",
+                    "callId",
                     "response",
                     "modelId",
                     "modeId",

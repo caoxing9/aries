@@ -4273,6 +4273,16 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             page["agent"] = enrich_agent(&host.home, &host.state, &host.state.agents[agent]);
             page
         }
+        // A call whole, for one a brief page of the timeline cut.
+        "agent.tool_call.get.request" => {
+            let (agent, call) = (text(request, "agentId")?, text(request, "callId")?);
+            let item = host
+                .timeline(agent)?
+                .call(call)
+                .cloned()
+                .ok_or("That call is not in this conversation")?;
+            json!({"agentId":agent,"item":item})
+        }
         // A message's pictures: kept here when it was sent, else in
         // Claude Code's record of it.
         "agent.pictures.request" => {

@@ -54,6 +54,42 @@ pub struct Timeline {
     unsaved: BTreeSet<u64>,
 }
 
+/// A call's output longer than this (in bytes) is cut in a brief page.
+const OUTPUT: usize = 2048;
+/// What is left of it at either end, in characters.
+const OUTPUT_ENDS: usize = 400;
+
+/// `item` as a brief page has it: the long output of a call by its two ends,
+/// `detail.outputCut` the bytes there were. The whole call is asked for when
+/// it is opened ([`Timeline::call`]), so one with no id is left as it is.
+fn brief(item: &Value) -> Value {
+    let whole = || item.clone();
+    if item["type"] != "tool_call" || item["callId"].as_str().is_none_or(str::is_empty) {
+        return whole();
+    }
+    let said;
+    let output = match &item["detail"]["output"] {
+        Value::Null => return whole(),
+        Value::String(text) => text.as_str(),
+        other => {
+            said = other.to_string();
+            said.as_str()
+        }
+    };
+    if output.len() <= OUTPUT {
+        return whole();
+    }
+    let place = |at: Option<(usize, char)>, none| at.map_or(none, |(at, _)| at);
+    let head = place(output.char_indices().nth(OUTPUT_ENDS), output.len());
+    let tail = place(output.char_indices().nth_back(OUTPUT_ENDS - 1), 0).max(head);
+    let cut = format!("{}\n…\n{}", &output[..head], &output[tail..]);
+    let bytes = output.len();
+    let mut item = whole();
+    item["detail"]["output"] = json!(cut);
+    item["detail"]["outputCut"] = json!(bytes);
+    item
+}
+
 fn text_row(item: &Value) -> bool {
     matches!(
         item["type"].as_str(),
@@ -475,8 +511,36 @@ impl Timeline {
             .collect()
     }
 
+    /// The call `id` as it stands, whole.
+    pub fn call(&self, id: &str) -> Option<&Value> {
+        self.call_index
+            .get(id)
+            .and_then(|&idx| self.rows.get(idx))
+            .map(|row| &row.item)
+    }
+
+    /// The last message and the last task list, each only when it is before
+    /// `rows` and none is in them: what a client shows of a conversation
+    /// whatever part of it is loaded.
+    fn earlier(&self, rows: &[&Row]) -> Value {
+        let mut out = json!({});
+        let Some(first) = rows.first() else {
+            return out;
+        };
+        let before = &self.rows[..self.rows.partition_point(|row| row.start < first.start)];
+        for (name, kind) in [("user", "user_message"), ("todo", "todo")] {
+            if rows.iter().all(|row| row.item["type"] != kind)
+                && let Some(row) = before.iter().rev().find(|row| row.item["type"] == kind)
+            {
+                out[name] = row.item.clone();
+            }
+        }
+        out
+    }
+
     /// A page of rows: the latest, those after a cursor, or those before
-    /// one. `epoch` names this conversation's stream; a cursor from
+    /// one. `brief`: long outputs are cut, and the latest page says what is
+    /// [`Timeline::earlier`]. `epoch` names this conversation's stream; a cursor from
     /// another gets the latest page, marked `reset`.
     pub fn page(&self, epoch: &str, request: &Value) -> Value {
         let limit = request["limit"].as_u64().unwrap_or(40).clamp(1, 200) as usize;
@@ -523,13 +587,25 @@ impl Timeline {
         } else {
             self.seq
         };
+        let short = request["brief"] == true;
         let entries: Vec<_> = rows
             .iter()
-            .map(|row| json!({"item":row.item,"seqStart":row.start,"seqEnd":row.end}))
+            .map(|row| {
+                let item = if short {
+                    brief(&row.item)
+                } else {
+                    row.item.clone()
+                };
+                json!({"item":item,"seqStart":row.start,"seqEnd":row.end})
+            })
             .collect();
-        json!({"entries":entries,"epoch":epoch,"reset":reset,"hasOlder":older,"hasNewer":newer,
+        let mut page = json!({"entries":entries,"epoch":epoch,"reset":reset,"hasOlder":older,"hasNewer":newer,
             "startCursor":{"epoch":epoch,"seq":rows.first().map_or(end, |row| row.start)},
-            "endCursor":{"epoch":epoch,"seq":end}})
+            "endCursor":{"epoch":epoch,"seq":end}});
+        if short && reset {
+            page["earlier"] = self.earlier(&rows);
+        }
+        page
     }
 }
 
@@ -664,6 +740,44 @@ mod tests {
             (starts(&none), none["endCursor"]["seq"].clone()),
             (vec![], json!(6))
         );
+    }
+
+    #[test]
+    fn a_brief_page_cuts_long_outputs_and_says_what_is_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        let long = "长".repeat(5000);
+        let call = |id: &str, output: Value| json!({"type":"tool_call","callId":id,"status":"completed","detail":{"type":"shell","output":output}});
+        rows.push(&json!({"type":"user_message","text":"go","messageId":"m"}));
+        rows.push(&json!({"type":"todo","items":[{"text":"a","completed":false}]}));
+        rows.push(&call("long", json!(long)));
+        rows.push(&call(
+            "object",
+            json!({"content":[{"data":"x".repeat(9000)}]}),
+        ));
+        rows.push(&call("short", json!("ok")));
+        rows.push(&call("", json!(long)));
+        let page = rows.page("a", &json!({"limit":4,"brief":true}));
+        let detail = |at: usize| page["entries"][at]["item"]["detail"].clone();
+        assert_eq!(detail(0)["outputCut"], 15000);
+        assert_eq!(
+            detail(0)["output"].as_str().unwrap().chars().count(),
+            2 * OUTPUT_ENDS + 3
+        );
+        assert!(detail(1)["outputCut"].as_u64().unwrap() > 9000);
+        assert_eq!(detail(2), json!({"type":"shell","output":"ok"}));
+        assert_eq!(detail(3)["output"], json!(long));
+        assert_eq!(page["earlier"]["user"]["messageId"], "m");
+        assert_eq!(page["earlier"]["todo"]["items"][0]["text"], "a");
+        assert_eq!(rows.call("long").unwrap()["detail"]["output"], json!(long));
+        assert!(rows.call("none").is_none());
+        // Who does not ask for it has everything.
+        let page = rows.page("a", &json!({"limit":4}));
+        assert_eq!(page["entries"][0]["item"]["detail"]["output"], json!(long));
+        assert!(page["earlier"].is_null());
+        // What is in the page is not said to be before it.
+        let page = rows.page("a", &json!({"brief":true}));
+        assert_eq!(page["earlier"], json!({}));
     }
 
     #[test]
