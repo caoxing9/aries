@@ -921,7 +921,12 @@ impl Claude {
                 self.limits(info);
             }
             Some("result") if self.lost(&event) => self.renew().await?,
-            Some("result") => self.result(&event),
+            Some("result") => {
+                if event["is_error"] != true {
+                    crate::claude_usage::answered(&self.start.settings);
+                }
+                self.result(&event);
+            }
             Some("control_request") => {
                 let id = event["request_id"].as_str().unwrap_or_default().to_owned();
                 if event["request"]["subtype"] == "can_use_tool" {

@@ -378,14 +378,28 @@ pub fn saw(settings: &Value, info: &Value) {
     seen.push((token, windows));
 }
 
-/// The windows last told for `token` that have not started over since.
-fn seen(token: &str) -> Vec<Value> {
+/// Notes that a conversation's Claude Code answered, where it runs on a setup
+/// token: with no windows told by then, there are none to wait for.
+pub fn answered(settings: &Value) {
+    let Some(token) = crate::models::claude_token(settings) else {
+        return;
+    };
+    let token = hashed(&token);
+    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if seen.iter().all(|(known, _)| *known != token) {
+        seen.push((token, Vec::new()));
+    }
+}
+
+/// The windows last told for `token` that have not started over since. None
+/// when nothing is known: no answer yet, or all told have started over.
+/// Empty when an answer came and told none.
+fn seen(token: &str) -> Option<Vec<Value>> {
     let token = hashed(token);
     let seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let windows = seen.iter().find(|(known, _)| *known == token);
-    windows
-        .into_iter()
-        .flat_map(|(_, windows)| windows)
+    let (_, told) = seen.iter().find(|(known, _)| *known == token)?;
+    let windows: Vec<Value> = told
+        .iter()
         .filter(|window| {
             window["resetsAt"]
                 .as_str()
@@ -393,7 +407,8 @@ fn seen(token: &str) -> Vec<Value> {
                 .is_none_or(|at| at > chrono::Utc::now())
         })
         .cloned()
-        .collect()
+        .collect();
+    (told.is_empty() || !windows.is_empty()).then_some(windows)
 }
 
 /// Asks Anthropic with `token`: the answer, or what to tell the person.
@@ -456,10 +471,17 @@ async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
         .unwrap_or(if name == "claude" { "Claude" } else { name });
     // The token goes before the sign-in kept here, maybe another account's.
     if let Some(token) = crate::models::claude_token(settings) {
-        let windows = seen(&token);
-        let error = windows.is_empty().then_some(
-            "Signed in with a setup token, Claude's usage shows once a message is sent from Aries",
-        );
+        let seen = seen(&token);
+        let error = match &seen {
+            None => Some(
+                "Signed in with a setup token, Claude's usage shows once a message is sent from Aries",
+            ),
+            Some(windows) if windows.is_empty() => Some(
+                "Signed in with a setup token, and Claude Code reported no usage with its last answer",
+            ),
+            Some(_) => None,
+        };
+        let windows = seen.unwrap_or_default();
         return Some(
             json!({"providerId":name,"family":"claude","displayName":label,"planLabel":null,"windows":windows,"error":error}),
         );
@@ -589,6 +611,37 @@ mod tests {
         other["env"]["CLAUDE_CODE_OAUTH_TOKEN"] = json!("sk-ant-oat01-other");
         let entry = read("claude", &other).await.unwrap();
         assert_eq!(entry["windows"], json!([]));
+        // An answer leaves the windows told before it as they are.
+        answered(&settings);
+        let entry = read("claude", &settings).await.unwrap();
+        assert_eq!(told(&entry), [("weekly".to_owned(), 41.5)]);
+    }
+
+    #[tokio::test]
+    async fn on_a_setup_token_an_answer_that_told_no_usage_is_said_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = json!({"env":{"CLAUDE_CONFIG_DIR":dir.path(),
+            "CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-untold"}});
+        let said = |entry: &Value| entry["error"].as_str().unwrap().to_owned();
+        let before = read("claude", &settings).await.unwrap();
+        assert!(said(&before).contains("once a message is sent"));
+
+        // Limits that name no window are no usage.
+        saw(&settings, &json!({"status":"allowed"}));
+        answered(&settings);
+        let entry = read("claude", &settings).await.unwrap();
+        assert_eq!(entry["windows"], json!([]));
+        assert!(said(&entry).contains("reported no usage"));
+
+        // Windows that have all started over are waited for again.
+        let now = chrono::Utc::now().timestamp();
+        saw(
+            &settings,
+            &json!({"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":now - 1}}}),
+        );
+        let entry = read("claude", &settings).await.unwrap();
+        assert_eq!(entry["windows"], json!([]));
+        assert!(said(&entry).contains("once a message is sent"));
     }
 
     #[test]
