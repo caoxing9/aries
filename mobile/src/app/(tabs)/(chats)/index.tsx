@@ -1,5 +1,5 @@
-// Chats: every conversation on the computer (features/chats/ChatList); a
-// search over their titles and workspaces. On a wide window the list is the
+// Chats: every conversation, of all the computers paired or of one
+// (features/chats/ChatList); a search over their titles and workspaces. On a wide window the list is the
 // sidebar beside this tab, which then says what to do.
 
 import { router, Stack } from 'expo-router'
@@ -34,20 +34,23 @@ export default function Chats() {
           title: t('Chats'),
           // iOS: the computer, Needs you bell (badged when non-empty), then a new conversation.
           unstable_headerRightItems: () =>
-            hostFirst([
-              {
-                type: 'button',
-                label: t('Needs you'),
-                icon: { type: 'sfSymbol', name: attentionCount > 0 ? 'bell.badge' : 'bell' },
-                onPress: openDecisions,
-              },
-              {
-                type: 'button',
-                label: t('New conversation'),
-                icon: { type: 'sfSymbol', name: 'square.and.pencil' },
-                onPress: compose,
-              },
-            ]),
+            hostFirst(
+              [
+                {
+                  type: 'button',
+                  label: t('Needs you'),
+                  icon: { type: 'sfSymbol', name: attentionCount > 0 ? 'bell.badge' : 'bell' },
+                  onPress: openDecisions,
+                },
+                {
+                  type: 'button',
+                  label: t('New conversation'),
+                  icon: { type: 'sfSymbol', name: 'square.and.pencil' },
+                  onPress: compose,
+                },
+              ],
+              true,
+            ),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions badge={attentionCount} />,
           // No search field taking room under the title: on iOS a pull on the list opens the search over it, on
           // Android (whose lists do not pull past their top) the magnifier in the bar opens the same one, not the
@@ -64,7 +67,7 @@ function AndroidActions({ badge }: { badge: number }) {
     <View className="flex-row items-center gap-2">
       {/* Narrower than the chip's own most: beside three buttons it left the title no room on a phone. */}
       <View className="max-w-[128px]">
-        <HostChip />
+        <HostChip chats />
       </View>
       <Pressable
         onPress={openSearch}

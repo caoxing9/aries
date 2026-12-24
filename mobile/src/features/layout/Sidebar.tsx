@@ -91,7 +91,7 @@ export function Sidebar() {
         style={{ paddingBottom: Math.max(insets.bottom, 8) }}
       >
         <View className="shrink grow items-start">
-          <HostChip />
+          <HostChip chats />
         </View>
         <TabButton href="/(tabs)/projects" sf="folder" md="folder" label={t('Projects')} pathname={pathname} />
         <TabButton href="/(tabs)/usage" sf="chart.bar" md="bar-chart" label={t('Usage')} pathname={pathname} />

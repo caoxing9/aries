@@ -896,7 +896,7 @@ export function openWorkspace(workspaceId: string): void {
 }
 
 /** The agent, and its workspace, seen: no dot left for them. */
-function clearAttention(agentId: string): void {
+export function clearAttention(agentId: string): void {
   const agent = get().agents[agentId]
   client.request('clear_agent_attention', { agentId }).catch(() => {})
   if (agent?.workspaceId) {

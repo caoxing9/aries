@@ -1,6 +1,8 @@
-// The session with the computer in use: made when the host changes, its
-// lists read with `useApp`. The conversation on screen and whether the app
-// is in front tell it what to keep fresh.
+// The sessions with the computers paired: the one in use, its lists read
+// with `useApp`, and, while the lists show every computer's conversations,
+// one with each of the others (`useSessions`), kept as the one in use
+// changes. The conversation on screen and whether the app is in front tell
+// them what to keep fresh.
 
 import { AppState } from 'react-native'
 import NetInfo from '@react-native-community/netinfo'
@@ -10,7 +12,7 @@ import { ServiceClient } from '@aries/core/client'
 import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
 import { readCache, writeCache } from './cache'
 import { opener, p2pAgain } from './connection'
-import { type Host, learnHostDictates, learnHostName, useHosts } from './hosts'
+import { allShown, type Host, learnHostDictates, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
 import { clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
@@ -35,7 +37,20 @@ export const useActive = create<Active>(() => ({
 export const useAppActive = (): boolean => useActive((a) => a.foreground)
 
 let foreground = AppState.currentState === 'active'
-let flushCurrentCache: (() => void) | null = null
+
+/** The sessions there are now, by their computer's id. */
+export const useSessions = create<{ sessions: Record<string, Session> }>(() => ({ sessions: {} }))
+
+/** The session with computer `hostId`, in use or not. */
+export const sessionOf = (hostId: string): Session | null => useSessions.getState().sessions[hostId] ?? null
+
+interface Kept {
+  url: string
+  password?: string
+  session: Session
+  flushCache: () => void
+}
+const pool = new Map<string, Kept>()
 
 /** The conversations opened lately, newest first: their last pages are kept offline. */
 const recent: string[] = []
@@ -52,7 +67,7 @@ function cacheableChanged(a: SessionState, b: SessionState): boolean {
   )
 }
 
-function sessionFor(host: Host): { session: Session; flushCache: () => void } {
+function sessionFor(host: Host): Kept {
   // Pings every 10 s; 25 s of silence is a dead link (a relay that lost it, sleep).
   const client = new ServiceClient(opener(host), {
     pingMs: 10_000,
@@ -68,9 +83,15 @@ function sessionFor(host: Host): { session: Session; flushCache: () => void } {
     waitOpenMs: 10_000,
   })
   // What was seen last time, shown until the computer answers.
-  const s = createSession(
+  const s: Session = createSession(
     client,
-    { notify, watching: (agentId) => foreground && useActive.getState().onScreen === agentId },
+    {
+      // Of a computer beside the one in use, only what was asked of it and refused is said, not that it is away.
+      notify: (message, tone) => {
+        if (useActive.getState().session === s || client.state.status === 'open') notify(message, tone)
+      },
+      watching: (agentId) => foreground && useActive.getState().onScreen === agentId,
+    },
     readCache(host.id),
   )
   // Persist cache only when cacheable slices actually change, debounced well
@@ -95,7 +116,17 @@ function sessionFor(host: Host): { session: Session; flushCache: () => void } {
     if (timer) clearTimeout(timer)
     timer = setTimeout(flushCache, 8000)
   })
-  return { session: s, flushCache }
+  s.store.subscribe((state, before) => {
+    if (state.conn.status !== 'open' || before.conn.status === 'open') return
+    learnHostName(host.id, state.conn.hostname)
+    // Whether it dictates (the composers' microphone): an Aries older
+    // than dictation refuses the question. One not answered says nothing.
+    client.request('speech/status').then(
+      () => learnHostDictates(host.id, true),
+      () => client.state.status === 'open' && learnHostDictates(host.id, false),
+    )
+  })
+  return { url: host.url, password: host.password, session: s, flushCache }
 }
 
 useActive.subscribe((a, before) => {
@@ -120,46 +151,56 @@ export function startApp(): void {
     if (reply.ok !== true) throw new Error(typeof reply.error === 'string' ? reply.error : 'GitHub did not answer')
     return (reply.data ?? {}) as Record<string, unknown>
   })
-  const use = (id: string | null) => {
-    flushCurrentCache?.()
-    flushCurrentCache = null
-    useActive.getState().session?.stop()
+  let unlisten: (() => void)[] = []
+  /** `session` in use from now on: what the screens read, its link shown, the chat's store bound to it. */
+  const use = (session: Session | null) => {
+    for (const off of unlisten) off()
     clearOrchestrationSelectorCaches()
-    const host = useHosts.getState().hosts.find((h) => h.id === id)
-    const built = host ? sessionFor(host) : null
-    const session = built?.session ?? null
-    flushCurrentCache = built?.flushCache ?? null
     useActive.setState({ session })
     resetLink()
-    session?.client.onState(noteConn)
-    session?.client.onLatency(noteLatency)
+    unlisten = session ? [session.client.onState(noteConn), session.client.onLatency(noteLatency)] : []
+    // One that was already there has its round trip known.
+    if (session?.client.latency !== undefined) noteLatency(session.client.latency)
     bindSession(session)
-    session?.store.subscribe((state, before) => {
-      if (host && state.conn.status === 'open' && before.conn.status !== 'open') {
-        learnHostName(host.id, state.conn.hostname)
-        // Whether it dictates (the composers' microphone): an Aries older
-        // than dictation refuses the question. One not answered says nothing.
-        const { client } = session
-        client.request('speech/status').then(
-          () => learnHostDictates(host.id, true),
-          () => client.state.status === 'open' && learnHostDictates(host.id, false),
-        )
-      }
-    })
-    session?.start()
   }
-  use(useHosts.getState().current)
+  /** The sessions there should be, as the computers and what the lists show now ask. */
+  const settle = () => {
+    const state = useHosts.getState()
+    const { hosts, current } = state
+    const wanted = current === null ? [] : hosts.filter((h) => h.id === current || allShown(state))
+    let changed = false
+    for (const [id, kept] of pool) {
+      const host = wanted.find((h) => h.id === id)
+      if (host && host.url === kept.url && host.password === kept.password) continue
+      kept.flushCache()
+      kept.session.stop()
+      pool.delete(id)
+      changed = true
+    }
+    for (const host of wanted) {
+      if (pool.has(host.id)) continue
+      pool.set(host.id, sessionFor(host))
+      changed = true
+    }
+    if (changed)
+      useSessions.setState({ sessions: Object.fromEntries([...pool].map(([id, kept]) => [id, kept.session])) })
+    const session = (current !== null && pool.get(current)?.session) || null
+    if (session !== useActive.getState().session) use(session)
+    // The one in use first; one started already is left as it is.
+    session?.start()
+    for (const kept of pool.values()) kept.session.start()
+  }
+  settle()
   useHosts.subscribe((s, before) => {
-    if (
-      s.current !== before.current ||
-      s.hosts.find((h) => h.id === s.current)?.url !== before.hosts.find((h) => h.id === before.current)?.url
-    )
-      use(s.current)
+    if (s.hosts !== before.hosts || s.current !== before.current || s.all !== before.all) settle()
   })
   // Back in front, or on another network: the connection checks itself; going to background flushes cache.
   // Only when it really went to the background (not the Control Center or
   // a notification pulled down): iOS may then have suspended it and taken
   // its sockets back, so peer to peer starts afresh, on new ones.
+  const checkAll = () => {
+    for (const kept of pool.values()) kept.session.client.check()
+  }
   let wentBackground = false
   AppState.addEventListener('change', (state) => {
     const was = foreground
@@ -167,11 +208,11 @@ export function startApp(): void {
     if (state === 'background') wentBackground = true
     if (foreground !== was) useActive.setState({ foreground })
     if (!foreground && was) {
-      flushCurrentCache?.()
+      for (const kept of pool.values()) kept.flushCache()
     } else if (foreground && !was) {
       if (wentBackground) p2pAgain()
       wentBackground = false
-      useActive.getState().session?.client.check()
+      checkAll()
     }
   })
   // Another network, or the network back: at once, not after the backoff.
@@ -183,7 +224,7 @@ export function startApp(): void {
     const changed = lastType !== undefined && (net.type !== lastType || (online && lastOnline === false))
     if (changed) {
       p2pAgain()
-      useActive.getState().session?.client.check()
+      checkAll()
     }
     lastType = net.type
     lastOnline = online

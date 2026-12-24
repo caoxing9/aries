@@ -3,6 +3,8 @@
 // reach it through its bridge, the hosts this app connects to, and the
 // spaces on this Mac.
 
+import type { EndpointResult } from './bridge'
+
 /** A host this app can connect to: this Mac's first space (`id` null), another space, or another computer. */
 export interface HostView {
   id: string | null
@@ -32,6 +34,8 @@ export interface HostsState {
   error: string | null
   /** What this computer calls itself. */
   computer: string
+  /** Whether this Mac runs agents of its own. */
+  localService: boolean
 }
 
 export interface ConnectionView {
@@ -97,7 +101,7 @@ export type HostsEvent =
   | { type: 'hosts' }
   | { type: 'devices' }
   /** The host in use changed: the page starts over on the new one. */
-  | { type: 'switched' }
+  | { type: 'switched'; current: string | null }
   | { type: 'pairRequest'; request: PairRequest }
   | { type: 'pairEnded'; id: number }
   | { type: 'deviceConnected'; device: string }
@@ -105,6 +109,8 @@ export type HostsEvent =
 
 export interface HostsBridge {
   state(): Promise<HostsState>
+  /** Where host `id` is reached (`null`: this Mac's first space), in use or not. */
+  endpoint(id: string | null): Promise<EndpointResult>
   /** Connects to host `id` (`null`: this Mac's first space). */
   switchTo(id: string | null): Promise<void>
   /** Saves a host (an address or a pairing link) and connects to it. */

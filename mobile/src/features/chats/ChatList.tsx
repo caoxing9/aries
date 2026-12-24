@@ -8,9 +8,12 @@ import { router } from 'expo-router'
 import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
+import { useStore } from 'zustand'
 import { placeName } from '@aries/core/attention'
-import { conversationTitle, groupOf, hiddenRuns, type RowStatus } from '@aries/core/sidebar'
+import { conversationTitle, groupOf, type RowStatus } from '@aries/core/sidebar'
 import type { Agent } from '@aries/core/model'
+import type { Session } from '@aries/core/session'
+import type { Listed } from '@aries/core/sessions'
 import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
@@ -21,9 +24,10 @@ import { choose } from '@/features/chat/Rows'
 import { archiveWithUndo } from '@/features/chat/store'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
 import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
-import { session, useApp } from '@/lib/app'
+import { sessionOf, useApp, useSessions } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
-import { useLink } from '@/lib/link'
+import { useLink, useLinkStore } from '@/lib/link'
+import { type Chat, chatsOf, moveTo, useComputerNames, useShownLists } from './computers'
 
 const NO_WORKERS: Agent[] = []
 
@@ -34,54 +38,42 @@ export function compose() {
 }
 
 /** `own`: a group the user made, its title their words (not translated). */
-type Section = { key: string; title: string; own?: boolean; data: Agent[] }
+type Section = { key: string; title: string; own?: boolean; data: Chat[] }
 
-/** The conversations matching `query` (title, workspace, project), the pinned first. */
-export function useChatSections(query: string): Section[] {
-  const agents = useApp((s) => s.agents)
-  const workspaces = useApp((s) => s.workspaces)
-  const groups = useApp((s) => s.sidebarGroups)
-  return useMemo(() => {
-    const all = Object.values(agents)
-    const hidden = hiddenRuns(all)
-    const q = query.trim().toLowerCase()
-    const shown = all
-      .filter((a) => !a.archived && !a.parentId && !hidden.has(a.id))
-      .filter((a) => {
-        if (!q) return true
-        const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
-        return [conversationTitle(a), w?.name ?? '', w?.projectName ?? ''].some((f) => f.toLowerCase().includes(q))
-      })
-      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
-    const isPinned = (a: Agent) => !!(a.pinned || (a.workspaceId && workspaces[a.workspaceId]?.pinned))
-    const pinned = shown.filter(isPinned)
-    const rest = shown.filter((a) => !isPinned(a))
-    // By the groups made: each with conversations in it, then those in none.
-    if (groups.length) {
-      const grouped: Section[] = groups
-        .map((g) => ({ key: `group:${g.id}`, title: g.name, own: true, data: rest.filter((a) => a.group === g.id) }))
-        .filter((g) => g.data.length)
-      const none = rest.filter((a) => !groupOf(groups, a))
-      return [
-        ...(pinned.length ? [{ key: 'pinned', title: 'Pinned', data: pinned }] : []),
-        ...grouped,
-        ...(none.length ? [{ key: 'ungrouped', title: 'Ungrouped', data: none }] : []),
-      ]
-    }
-    // Headed only when there is something pinned: else one plain list, as before.
-    if (!pinned.length) return rest.length ? [{ key: 'recent', title: '', data: rest }] : []
+/** The conversations matching `query` (title, workspace, project), the pinned first; groups of one name on several computers are one. */
+function sectionsOf(listed: Record<string, Listed>, names: Record<string, string>, query: string): Section[] {
+  const shown = chatsOf(listed, names, query)
+  const isPinned = ({ hostId, agent }: Chat) =>
+    !!(agent.pinned || (agent.workspaceId && listed[hostId].lists.workspaces[agent.workspaceId]?.pinned))
+  const pinned = shown.filter(isPinned)
+  const rest = shown.filter((c) => !isPinned(c))
+  // By the groups made: each with conversations in it, then those in none.
+  const groupNames = [...new Set(Object.values(listed).flatMap(({ lists }) => lists.sidebarGroups.map((g) => g.name)))]
+  if (groupNames.length) {
+    const by = new Map<string, Chat[]>(groupNames.map((name) => [name, []]))
+    const none: Chat[] = []
+    for (const c of rest) (by.get(groupOf(listed[c.hostId].lists.sidebarGroups, c.agent)?.name ?? '') ?? none).push(c)
     return [
-      { key: 'pinned', title: 'Pinned', data: pinned },
-      ...(rest.length ? [{ key: 'recent', title: 'Recent', data: rest }] : []),
+      ...(pinned.length ? [{ key: 'pinned', title: 'Pinned', data: pinned }] : []),
+      ...[...by]
+        .filter(([, data]) => data.length)
+        .map(([title, data]) => ({ key: `group:${title}`, title, own: true, data })),
+      ...(none.length ? [{ key: 'ungrouped', title: 'Ungrouped', data: none }] : []),
     ]
-  }, [agents, workspaces, groups, query])
+  }
+  // Headed only when there is something pinned: else one plain list, as before.
+  if (!pinned.length) return rest.length ? [{ key: 'recent', title: '', data: rest }] : []
+  return [
+    { key: 'pinned', title: 'Pinned', data: pinned },
+    ...(rest.length ? [{ key: 'recent', title: 'Recent', data: rest }] : []),
+  ]
 }
 
-type ListProps = Omit<ComponentProps<typeof SectionList<Agent, Section>>, 'sections' | 'renderItem'>
+type ListProps = Omit<ComponentProps<typeof SectionList<Chat, Section>>, 'sections' | 'renderItem'>
 
 /**
- * The list. `selected`: the conversation open beside it (the sidebar's), drawn picked.
- * `onOpen`: what a row does; pushes the conversation by default.
+ * The list: every computer's, each row saying which it is on, or the one's in use. `selected`: the conversation open beside it (the sidebar's), drawn picked.
+ * `onOpen`: what a row does, its computer in use by then; pushes the conversation by default.
  */
 export function ChatList({
   query,
@@ -90,11 +82,20 @@ export function ChatList({
   ...props
 }: ListProps & { query: string; selected?: string; onOpen?: (id: string) => void }) {
   useZh()
-  const sections = useChatSections(query)
-  const agents = useApp((s) => s.agents)
-  const workspaces = useApp((s) => s.workspaces)
-  const projects = useApp((s) => s.projects)
-  const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
+  const listed = useShownLists()
+  const names = useComputerNames()
+  const sections = useMemo(() => sectionsOf(listed, names, query), [listed, names, query])
+  const workers = useMemo(
+    () => Object.fromEntries(Object.entries(listed).map(([id, l]) => [id, indexSupervisedWorkers(l.lists.agents)])),
+    [listed],
+  )
+  const open = useCallback(
+    (hostId: string, id: string) => {
+      moveTo(hostId)
+      onOpen(id)
+    },
+    [onOpen],
+  )
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) =>
@@ -107,8 +108,10 @@ export function ChatList({
   )
 
   const renderItem = useCallback(
-    ({ item, index, section }: { item: Agent; index: number; section: Section }) => {
-      const childWorkers = workersByParent.get(item.id) ?? NO_WORKERS
+    ({ item: chat, index, section }: { item: Chat; index: number; section: Section }) => {
+      const { hostId, agent: item } = chat
+      const { workspaces, projects, sidebarGroups } = listed[hostId].lists
+      const childWorkers = workers[hostId]?.get(item.id) ?? NO_WORKERS
       const status = rowStatusFromWorkers(item, childWorkers)
       const squad = summarizeSquadFromWorkers(item, childWorkers)
       const hasSquad = squad.workers.length > 0 || squad.paused
@@ -137,6 +140,9 @@ export function ChatList({
 
       return (
         <Row
+          hostId={hostId}
+          computer={names[hostId] ?? ''}
+          grouping={sidebarGroups.length > 0}
           agentId={item.id}
           title={conversationTitle(item)}
           timestamp={item.updatedAt || item.createdAt}
@@ -154,11 +160,11 @@ export function ChatList({
           participantKey={squad.participantProviders.slice(0, 3).join(',')}
           last={index === section.data.length - 1}
           selected={item.id === selected}
-          onOpen={onOpen}
+          onOpen={open}
         />
       )
     },
-    [workersByParent, workspaces, projects, selected, onOpen],
+    [listed, names, workers, selected, open],
   )
 
   return (
@@ -175,6 +181,7 @@ export function ChatList({
       initialNumToRender={16}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
+      ListHeaderComponent={<Away names={names} />}
       ListEmptyComponent={<ChatListEmpty searching={!!query.trim()} />}
       {...props}
     />
@@ -211,7 +218,33 @@ function ChatListEmpty({ searching }: { searching: boolean }) {
   )
 }
 
-const keyOf = (a: Agent) => a.id
+/** The computers shown that cannot be reached now: what is listed of them is what was last seen. */
+function Away({ names }: { names: Record<string, string> }) {
+  const sessions = useSessions((s) => s.sessions)
+  return Object.keys(names).map((id) =>
+    sessions[id] ? <AwayLine key={id} session={sessions[id]} name={names[id]} /> : null,
+  )
+}
+
+function AwayLine({ session: s, name }: { session: Session; name: string }) {
+  // Tried and failed: not one being reached for the first time, or lost a moment ago.
+  const away = useStore(
+    s.store,
+    ({ conn }) => conn.status === 'closed' || (conn.status === 'connecting' && conn.attempt > 1),
+  )
+  const online = useLinkStore((l) => l.online)
+  if (!away || !online) return null
+  return (
+    <View className="flex-row items-center gap-2 px-5 pt-3">
+      <View className="size-2 rounded-full border-[1.5px] border-faint" />
+      <Text className="flex-1 text-[13px] text-muted-foreground" numberOfLines={1}>
+        {tf('{} can’t be reached, showing what was last seen', name)}
+      </Text>
+    </View>
+  )
+}
+
+const keyOf = (c: Chat) => c.key
 const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId: id } })
 
 /**
@@ -221,6 +254,9 @@ const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', pa
  * rounded fill, as a sidebar's selection is drawn.
  */
 const Row = memo(function Row({
+  hostId,
+  computer,
+  grouping,
   agentId,
   title,
   timestamp,
@@ -236,6 +272,11 @@ const Row = memo(function Row({
   selected,
   onOpen,
 }: {
+  hostId: string
+  /** The computer it is on, when several's are listed. */
+  computer: string
+  /** There are groups on its computer to move it to. */
+  grouping: boolean
   agentId: string
   title: string
   timestamp: string
@@ -249,14 +290,13 @@ const Row = memo(function Row({
   participantKey: string
   last: boolean
   selected: boolean
-  onOpen: (id: string) => void
+  onOpen: (hostId: string, id: string) => void
 }) {
   useZh()
   const pinLabel = ownPinned ? t('Unpin') : t('Pin')
   const archiveLabel = t('Archive')
   const renameLabel = t('Rename')
   const moveLabel = t('Move to group')
-  const grouping = useApp((s) => s.sidebarGroups.length > 0)
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
   const leading = useMemo(
     () => [
@@ -266,10 +306,10 @@ const Row = memo(function Row({
           ? { sf: 'pin.slash.fill' as const, md: 'push-pin' as const }
           : { sf: 'pin.fill' as const, md: 'push-pin' as const },
         tone: 'bg-primary',
-        run: () => session()?.pinAgent(agentId, !ownPinned),
+        run: () => sessionOf(hostId)?.pinAgent(agentId, !ownPinned),
       },
     ],
-    [agentId, ownPinned, pinLabel],
+    [hostId, agentId, ownPinned, pinLabel],
   )
   const trailing = useMemo(
     () => [
@@ -277,28 +317,28 @@ const Row = memo(function Row({
         label: archiveLabel,
         icon: { sf: 'archivebox.fill' as const, md: 'archive' as const },
         tone: 'bg-destructive',
-        run: () => void archiveWithUndo(agentId),
+        run: () => void archiveWithUndo(agentId, sessionOf(hostId)),
       },
     ],
-    [agentId, archiveLabel],
+    [hostId, agentId, archiveLabel],
   )
 
   const more = useMemo(
     () => [
       {
         label: renameLabel,
-        run: () => promptName(renameLabel, title, (name) => void session()?.renameAgent(agentId, name)),
+        run: () => promptName(renameLabel, title, (name) => void sessionOf(hostId)?.renameAgent(agentId, name)),
       },
       // Groups are turned on and made on the desktop; here, once there are some.
-      ...(grouping ? [{ label: moveLabel, run: () => moveToGroup(agentId) }] : []),
+      ...(grouping ? [{ label: moveLabel, run: () => moveToGroup(hostId, agentId) }] : []),
     ],
-    [agentId, title, renameLabel, moveLabel, grouping],
+    [hostId, agentId, title, renameLabel, moveLabel, grouping],
   )
 
   return (
     <SwipeRow leading={leading} more={more} trailing={trailing}>
       <Pressable
-        onPress={() => onOpen(agentId)}
+        onPress={() => onOpen(hostId, agentId)}
         onLongPress={rowLongPress}
         className="bg-background active:bg-accent"
         accessibilityState={{ selected }}
@@ -321,14 +361,23 @@ const Row = memo(function Row({
               )}
             </View>
           </View>
-          {(!!workspaceName || hasSquad) && (
+          {(!!workspaceName || !!computer || hasSquad) && (
             <View className="flex-row items-center gap-1.5">
+              {!!computer && (
+                <View className="max-w-[45%] shrink-0 flex-row items-center gap-1">
+                  <Icon sf="desktopcomputer" md="computer" size={11} color="muted-foreground" />
+                  <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
+                    {computer}
+                  </Text>
+                </View>
+              )}
+              {!!computer && !!workspaceName && <Text className="text-[13px] text-faint">·</Text>}
               {!!workspaceName && (
                 <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
                   {workspaceName}
                 </Text>
               )}
-              {!!workspaceName && hasSquad && <Text className="text-[13px] text-faint">·</Text>}
+              {(!!workspaceName || !!computer) && hasSquad && <Text className="text-[13px] text-faint">·</Text>}
               {hasSquad && (
                 <View className="flex-row items-center gap-1.5">
                   {participantProviders.length > 0 && (
@@ -357,8 +406,8 @@ const Row = memo(function Row({
 })
 
 /** A conversation's "Move to group": the groups made (its own marked), none, or a new one. */
-function moveToGroup(agentId: string): void {
-  const s = session()
+function moveToGroup(hostId: string, agentId: string): void {
+  const s = sessionOf(hostId)
   if (!s) return
   const { sidebarGroups: groups, agents } = s.store.getState()
   const current = agents[agentId]?.group
