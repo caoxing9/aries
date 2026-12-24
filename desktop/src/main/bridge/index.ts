@@ -15,6 +15,7 @@ import type {
   NearbyComputer,
   PairingProgress,
   PairRequest,
+  PairUse,
 } from '../../shared/hosts'
 import { daemon, endpoint, endpointIn, p2pProgram, serviceHome } from '../service'
 import { browse } from './bonjour'
@@ -26,6 +27,7 @@ import { parsePairingLink } from '@aries/bridge/links'
 import { firstSpaceHome } from './files'
 import {
   addHost,
+  agentsOnly,
   currentHost,
   type HostProfile,
   hostKind,
@@ -45,6 +47,7 @@ import {
 import { deviceName } from './net'
 import { readPrefs, writePrefs } from '../prefs'
 import { showMainWindow } from '../window'
+import { forgetComputer, startBorrow } from '../borrow'
 import { P2pDialer } from './p2p'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
@@ -184,6 +187,12 @@ function switchTo(id: string | null): void {
   send({ type: 'switched', current: currentHost()?.id ?? null })
 }
 
+/** A computer added, or opened again: switched to, or, one paired for its agents, there to choose. */
+function cameWith(h: HostProfile): void {
+  if (agentsOnly(h)) send({ type: 'hosts' })
+  else switchTo(h.id)
+}
+
 function state(): HostsState {
   const file = loadHosts()
   const current = file.current
@@ -209,21 +218,21 @@ function state(): HostsState {
       running: running(spaceHomeOf(h.url)!),
       home: spaceHomeOf(h.url)!,
     }))
-  const others: HostView[] = file.hosts
-    .filter((h) => spaceHomeOf(h.url) === null)
-    .map((h) => ({
-      id: h.id,
-      name: hostLabel(h),
-      kind: hostKind(h) as 'paired' | 'address',
-      detail: detailOf(h),
-      current: h.id === current,
-    }))
+  const view = (h: HostProfile): HostView => ({
+    id: h.id,
+    name: hostLabel(h),
+    kind: hostKind(h) as 'paired' | 'address',
+    detail: detailOf(h),
+    current: h.id === current,
+  })
+  const others = file.hosts.filter((h) => spaceHomeOf(h.url) === null)
   const h = currentHost()
   const remote = h && spaceHomeOf(h.url) === null
   const proxy = h ? proxies.get(h.url) : undefined
   return {
     spaces: [mine, ...spaceViews],
-    hosts: others,
+    hosts: others.filter((h) => !agentsOnly(h)).map(view),
+    lenders: others.filter(agentsOnly).map(view),
     current,
     via: !h || !remote ? 'local' : (proxy?.status.via ?? null),
     error: remote ? (proxy?.status.error ?? null) : null,
@@ -246,7 +255,9 @@ function devices(): DevicesState {
       relayed: c.relayed,
       p2p: c.p2p,
     })),
-    paired: bridge.devices().map((d) => ({ id: d.id, name: d.name, space: spaceName(d.space), folder: d.folder })),
+    paired: bridge
+      .devices()
+      .map((d) => ({ id: d.id, name: d.name, space: spaceName(d.space), folder: d.folder, use: d.use })),
   }
 }
 
@@ -260,10 +271,20 @@ function notifySystem(title: string, body: string): void {
 function onBridgeEvent(e: BridgeEvent): void {
   switch (e.type) {
     case 'pairRequest':
-      pending = { id: e.id, device: e.device === 'Unknown device' ? 'Unknown device' : e.device, code: e.code }
+      pending = {
+        id: e.id,
+        device: e.device === 'Unknown device' ? 'Unknown device' : e.device,
+        code: e.code,
+        use: e.use,
+      }
       send({ type: 'pairRequest', request: pending })
       // This Mac may be in another app's hands: the system says it too.
-      notifySystem('Pairing request', `“${e.device}” asks to connect to this Mac`)
+      notifySystem(
+        'Pairing request',
+        e.use === 'agents'
+          ? `“${e.device}” asks to use the agents on this Mac`
+          : `“${e.device}” asks to connect to this Mac`,
+      )
       break
     case 'pairEnded':
       if (pending?.id === e.id) pending = null
@@ -290,20 +311,22 @@ function onBridgeEvent(e: BridgeEvent): void {
   }
 }
 
-async function pairing(spaceId: string | null) {
+async function pairing(spaceId: string | null, use: PairUse = 'all') {
   if (!bridge) return { link: null, qrSvg: null, lanAddr: null, relay: null }
   const space = spaceId ? spaces().find((s) => s.id === spaceId) : undefined
   const home = space ? spaceHomeOf(space.url) : null
   const name = space ? `${deviceName()} · ${hostLabel(space)}` : null
-  const link = await bridge.pairingLink(home, name)
-  const qrSvg = link
-    ? await QRCode.toString(link, {
-        type: 'svg',
-        margin: 1,
-        errorCorrectionLevel: 'M',
-        color: { dark: '#1f1e1d', light: '#ffffff' },
-      })
-    : null
+  const link = use === 'agents' ? await bridge.agentsLink(home, name) : await bridge.pairingLink(home, name)
+  // A phone has no folder to have them work on.
+  const qrSvg =
+    link && use === 'all'
+      ? await QRCode.toString(link, {
+          type: 'svg',
+          margin: 1,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#1f1e1d', light: '#ffffff' },
+        })
+      : null
   return { link, qrSvg, lanAddr: (await bridge.addrs())?.split(',')[0] ?? null, relay: relayEndpoint() }
 }
 
@@ -317,16 +340,21 @@ async function nearby(): Promise<NearbyComputer[]> {
   return found
     .filter((f) => f.key !== own)
     .map((f) => {
-      const paired = hosts.find((h) => {
+      const paired = hosts.filter((h) => {
         const lan = /lanKey=([^&#]+)/.exec(h.url)?.[1]
         return lan ? decodeURIComponent(lan) === f.key : false
       })
-      return { ...f, hostId: paired?.id ?? null }
+      return {
+        ...f,
+        hostId: paired.find((h) => !agentsOnly(h))?.id ?? null,
+        lenderId: paired.find(agentsOnly)?.id ?? null,
+      }
     })
 }
 
-async function pairNearby(c: NearbyComputer): Promise<void> {
-  if (c.hostId) {
+async function pairNearby(c: NearbyComputer, use: PairUse): Promise<void> {
+  if (use === 'agents' && c.lenderId) return
+  if (use === 'all' && c.hostId) {
     switchTo(c.hostId)
     return
   }
@@ -346,11 +374,12 @@ async function pairNearby(c: NearbyComputer): Promise<void> {
         say()
       },
       abort.signal,
+      use,
     )
-    addHost(c.name, link, '')
+    const added = addHost(c.name, link, '')
     progress.done = true
     say()
-    switchTo(currentHost()?.id ?? null)
+    cameWith(added)
   } catch (error) {
     if (abort.signal.aborted) return
     const f = error instanceof PairError ? error.failure : { kind: 'failed' as const, error: (error as Error).message }
@@ -379,9 +408,7 @@ export function startHosts(): void {
   handle('hosts:add', (name: string, url: string, password: string) => {
     // A link saved already (opened again): that host, not a second one.
     const saved = loadHosts().hosts.find((h) => h.url === String(url ?? '').trim())
-    if (saved) return switchTo(saved.id)
-    addHost(String(name ?? ''), String(url ?? ''), String(password ?? ''))
-    switchTo(currentHost()?.id ?? null)
+    cameWith(saved ?? addHost(String(name ?? ''), String(url ?? ''), String(password ?? '')))
   })
   handle('hosts:rename', (id: string, name: string) => {
     renameHost(id, name)
@@ -392,7 +419,10 @@ export function startHosts(): void {
     const gone = removeHost(id)
     // A space's service stops with it; its folder, with its conversations, stays.
     const home = gone ? spaceHomeOf(gone.url) : null
-    if (gone) stopProxy(gone.url)
+    if (gone) {
+      forgetComputer(gone.id)
+      stopProxy(gone.url)
+    }
     if (home) void daemon('stop', home).catch(() => {})
     if (wasCurrent) switchTo(null)
     else send({ type: 'hosts' })
@@ -413,7 +443,7 @@ export function startHosts(): void {
     }
   })
   handle('hosts:devices', devices)
-  handle('hosts:pairing', pairing)
+  handle('hosts:pairing', (space: string | null, use?: PairUse) => pairing(space, use === 'agents' ? 'agents' : 'all'))
   handle('hosts:answerPairing', (id: number, allow: boolean, spaceId: string | null) => {
     if (pending?.id === id) pending = null
     // Asked in every window, answered in one.
@@ -444,7 +474,10 @@ export function startHosts(): void {
   handle('hosts:localService', () => localService())
   handle('hosts:setLocalService', (on: boolean) => setLocalService(on === true))
   handle('hosts:nearby', nearby)
-  handle('hosts:pairNearby', (c: NearbyComputer) => void pairNearby(c))
+  handle(
+    'hosts:pairNearby',
+    (c: NearbyComputer, use?: PairUse) => void pairNearby(c, use === 'agents' ? 'agents' : 'all'),
+  )
   handle('hosts:cancelPairNearby', () => pairingNearby?.abort())
 
   app.on('before-quit', () => {
@@ -455,6 +488,13 @@ export function startHosts(): void {
   // Awake again (maybe on another network): peer to peer made anew, on fresh sockets.
   powerMonitor.on('resume', () => dialer?.networkChanged())
   if (localService()) startBridge()
+  startBorrow({
+    endpoint: endpointById,
+    nameOf: (id) => {
+      const h = loadHosts().hosts.find((x) => x.id === id)
+      return h ? hostLabel(h) : null
+    },
+  })
 }
 
 /**
@@ -477,7 +517,7 @@ function setLocalService(on: boolean): void {
   void bridge?.stop()
   bridge = null
   if (onThisMac) {
-    const other = loadHosts().hosts.find((x) => spaceHomeOf(x.url) === null)
+    const other = loadHosts().hosts.find((x) => spaceHomeOf(x.url) === null && !agentsOnly(x))
     if (other) switchTo(other.id)
     else send({ type: 'switched', current: h?.id ?? null })
   }

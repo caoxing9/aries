@@ -4,7 +4,9 @@
 // - a relay offer: `https://app.paseo.sh/#offer=<base64url JSON>` (Aries's
 //   own: `aries://relay/#offer=…`) or `relay://host:port/<serverId>?key=…`;
 // - Aries's pairing link: `aries://pair?lan=…&lanKey=…&token=…[&p2p=…]
-//   [&p2pRelay=…][&name=…]#offer=…`: the LAN bridge first, the relay after.
+//   [&p2pRelay=…][&name=…][&use=agents]#offer=…`: the LAN bridge first, the
+//   relay after; `use=agents`, it opens only that computer's agents, for
+//   folders of the one that has the link.
 //   Read under the names it had before too (`sophon://pair` until 0.2.110,
 //   `victor://pair` before that): phones and computers keep the link they
 //   paired with, and without its LAN part there is no token to say hello
@@ -31,7 +33,11 @@ export interface PairingLink {
   /** The bridge's iroh endpoint id, and the relay it is found through. */
   p2p: string | null
   p2pRelay: string | null
+  /** What it opens: everything there, or only its agents. */
+  use: LinkUse
 }
+
+export type LinkUse = 'all' | 'agents'
 
 function key(text: string): Uint8Array | null {
   const t = text.trim()
@@ -157,6 +163,7 @@ export function parsePairingLink(input: string): PairingLink | null {
     name: name && name.trim() ? name : null,
     p2p: p2p && /^[A-Za-z0-9]+$/.test(p2p) ? p2p : null,
     p2pRelay: p2pRelay && /^https?:\/\//.test(p2pRelay) ? p2pRelay : null,
+    use: param('use') === 'agents' ? 'agents' : 'all',
   }
 }
 
@@ -179,6 +186,7 @@ export function formatPairingLink(
   relayLink: string | null,
   name: string | null = null,
   p2p: { id: string; relay: string | null } | null = null,
+  use: LinkUse = 'all',
 ): string {
   let s = 'aries://pair'
   const params: string[] = []
@@ -190,6 +198,7 @@ export function formatPairingLink(
     }
   }
   if (name && name.trim()) params.push(`name=${enc(name)}`)
+  if (use === 'agents') params.push('use=agents')
   if (params.length) s += `?${params.join('&')}`
   const at = relayLink?.indexOf('#offer=') ?? -1
   if (relayLink && at >= 0) s += relayLink.slice(at)
@@ -204,7 +213,7 @@ export function formatPairingLink(
 export function withP2p(url: string, id: string, relay: string | null): string | null {
   const link = parsePairingLink(url)
   if (!link?.lan || (link.p2p === id && link.p2pRelay === relay)) return null
-  return formatPairingLink(link.lan, url, link.name, { id, relay })
+  return formatPairingLink(link.lan, url, link.name, { id, relay }, link.use)
 }
 
 /**
@@ -227,7 +236,7 @@ export function withRelay(url: string, offer: string | null): string | null {
       b64(a.daemonKey) === b64(b.daemonKey))
   if (same(link.relay, now)) return null
   const p2p = link.p2p ? { id: link.p2p, relay: link.p2pRelay } : null
-  return formatPairingLink(link.lan, offer, link.name, p2p)
+  return formatPairingLink(link.lan, offer, link.name, p2p, link.use)
 }
 
 /** The relay half of a pairing link: Paseo's offer format, Aries's scheme. */

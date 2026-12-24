@@ -3,6 +3,7 @@
 // process only finds it, starts it and does what needs the system.
 
 import type { AppIconId } from '@aries/core/appIcons'
+import type { BorrowBridge } from './borrow'
 import type { HostsBridge } from './hosts'
 import type { IslandAsk, IslandState, MenuBarSide } from './island'
 import type { GithubAnswer, GithubOp } from './github'
@@ -265,6 +266,7 @@ export interface AriesBridge {
   pathForFile?(file: File): string
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+  borrow: BorrowBridge
   /** The island at the notch (`src/main/island.ts`): what it shows, and what is pressed on it. */
   island: {
     push(state: IslandState): void

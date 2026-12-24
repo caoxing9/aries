@@ -7,7 +7,7 @@
 // computer, the phone app to reach every one.
 
 import { b64, type Channel, type ChannelOptions, type Frame, Handshake } from './channel'
-import { offerUrl, parsePairingLink, parseRelayOffer, type RelayOffer } from './links'
+import { type LinkUse, offerUrl, parsePairingLink, parseRelayOffer, type RelayOffer } from './links'
 import { Socket, type WebSocketFactory } from './socket'
 
 export type Via = 'lan' | 'p2p' | 'relay' | 'direct'
@@ -308,7 +308,8 @@ export class PairError extends Error {
  * `onCode` gets the session's code as soon as it is known, for the person
  * to compare with the computer's. The answer is a pairing link with a
  * token of this device's own. `signal` withdraws the request (the
- * computer's prompt closes).
+ * computer's prompt closes). `use`: what it asks for, everything there or
+ * only the agents.
  */
 export async function requestPair(
   env: HostEnv,
@@ -317,6 +318,7 @@ export async function requestPair(
   device: string,
   onCode: (code: string) => void,
   signal?: AbortSignal,
+  use: LinkUse = 'all',
 ): Promise<string> {
   const fail = (error: string) => new PairError({ kind: 'failed', error })
   let socket: Socket
@@ -334,7 +336,9 @@ export async function requestPair(
     const code = channel.sender.pairingCode()
     if (!code) throw fail("The computer's Aries is too old to pair this way")
     onCode(code)
-    socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_pair_request', device })))
+    socket.send(
+      channel.sender.seal(JSON.stringify({ type: 'aries_pair_request', device, ...(use === 'agents' ? { use } : {}) })),
+    )
     // As long as the computer's own wait, and a little more.
     for (;;) {
       const frame = await socket.recv(200_000).catch(() => null)
@@ -342,7 +346,12 @@ export async function requestPair(
       const plain = channel.receiver.open(frame)
       if (typeof plain !== 'string') continue
       const answer = JSON.parse(plain) as Record<string, unknown>
-      if (answer.type === 'aries_pair_ok' && typeof answer.link === 'string') return answer.link
+      if (answer.type === 'aries_pair_ok' && typeof answer.link === 'string') {
+        // One from before there were two kinds gave everything: not what was asked for.
+        if (use === 'agents' && parsePairingLink(answer.link)?.use !== 'agents')
+          throw fail('update Aries on that computer first')
+        return answer.link
+      }
       throw new PairError(answer.busy === true ? { kind: 'busy' } : { kind: 'refused' })
     }
   } finally {

@@ -426,6 +426,11 @@ export class ServiceClient {
       }
       return
     }
+    this.deliver(type, payload)
+  }
+
+  /** An event, told to who listens. */
+  protected deliver(type: string, payload: Json): void {
     for (const listener of this.listeners) listener(type, payload)
   }
 

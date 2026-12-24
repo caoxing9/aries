@@ -45,6 +45,12 @@ export function computersOf(state: HostsState | null, space: string | null): Com
   return [{ id: mine.id, name, local: true, current: mine.id === state.current }, ...others]
 }
 
+/** The computers connected to beside the one in use: the sidebar's, and those whose agents work on folders here. */
+export const followedOf = (state: HostsState): Computer[] => [
+  ...computersOf(state, lastSpace(state)),
+  ...state.lenders.map((h) => ({ id: h.id, name: h.name, local: false, current: false })),
+]
+
 const SPACE_KEY = 'aries.last-space'
 
 /** The space of this Mac last in use, kept for while another computer is. */

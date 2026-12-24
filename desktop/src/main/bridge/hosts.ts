@@ -36,7 +36,7 @@ export function loadHosts(): HostsFile {
     return [{ id, name: str(x.name) ?? '', url, password: str(x.password) ?? null }]
   })
   const current = str(v.current) ?? null
-  return { current: current && hosts.some((h) => h.id === current) ? current : null, hosts }
+  return { current: current && hosts.some((h) => h.id === current && !agentsOnly(h)) ? current : null, hosts }
 }
 
 export function saveHosts(file: HostsFile): void {
@@ -84,7 +84,10 @@ export function hostKind(h: HostProfile): 'space' | 'paired' | 'address' {
   return parsePairingLink(h.url) ? 'paired' : 'address'
 }
 
-/** Adds a host (a pairing link that names its computer names it here) and makes it the one in use. */
+/** A computer paired only for its agents, which work on folders here: never the one in use. */
+export const agentsOnly = (h: HostProfile): boolean => parsePairingLink(h.url)?.use === 'agents'
+
+/** Adds a host (a pairing link that names its computer names it here) and makes it the one in use, if it can be. */
 export function addHost(name: string, url: string, password: string): HostProfile {
   const file = loadHosts()
   const named = parsePairingLink(url)?.name
@@ -95,7 +98,7 @@ export function addHost(name: string, url: string, password: string): HostProfil
     password: password ? password : null,
   }
   file.hosts.push(profile)
-  file.current = profile.id
+  if (!agentsOnly(profile)) file.current = profile.id
   saveHosts(file)
   return profile
 }
@@ -121,7 +124,7 @@ export function removeHost(id: string): HostProfile | null {
 
 export function setCurrent(id: string | null): void {
   const file = loadHosts()
-  file.current = id && file.hosts.some((h) => h.id === id) ? id : null
+  file.current = id && file.hosts.some((h) => h.id === id && !agentsOnly(h)) ? id : null
   saveHosts(file)
 }
 

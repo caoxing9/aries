@@ -29,7 +29,8 @@ export default function Scan() {
   const done = useRef(false)
   const onScan = (value: string) => {
     if (done.current) return
-    if (!parsePairingLink(value.trim())) {
+    // One that opens only a computer's agents is for another computer's folders.
+    if (parsePairingLink(value.trim())?.use !== 'all') {
       setWrong(true)
       return
     }

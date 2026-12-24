@@ -12,7 +12,7 @@ import { hostForGateway } from '@/lib/push'
 
 export async function redirectSystemPath({ path }: { path: string; initial: boolean }): Promise<string> {
   try {
-    if (parsePairingLink(path)) {
+    if (parsePairingLink(path)?.use === 'all') {
       if (!useHosts.getState().ready) await loadHosts()
       addHost(path)
       notify('Paired')

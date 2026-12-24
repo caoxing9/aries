@@ -2653,15 +2653,29 @@ fn session(
     if !host.state.agents.contains_key(agent_id) {
         return Err("Unknown agent".into());
     }
+    // Lent to another computer (`borrow`): it has nothing of this one's user,
+    // neither variables, instructions and memory nor tools and other agents.
+    let borrowed = host.state.agents[agent_id]["cwd"]
+        .as_str()
+        .is_some_and(|cwd| crate::borrow::of_cwd(&host.home, cwd).is_some());
     // The user's own variables first: what Aries sets for the agent goes
     // over them (none share a name; `vars` refuses Aries's).
-    let (mut env, references) = crate::vars::for_agents(&host.home);
+    let (mut env, references) = if borrowed {
+        Default::default()
+    } else {
+        crate::vars::for_agents(&host.home)
+    };
     let var_names: Vec<String> = env
         .iter()
         .map(|(name, _)| name.clone())
         .chain(references.iter().map(|(name, _, _)| name.clone()))
         .collect();
-    for (key, value) in crate::orchestration::environment(host, agent_id) {
+    let given = if borrowed {
+        Vec::new()
+    } else {
+        crate::orchestration::environment(host, agent_id)
+    };
+    for (key, value) in given {
         match env.iter_mut().find(|(name, _)| *name == key) {
             Some(entry) => entry.1 = value,
             None => env.push((key, value)),
@@ -2671,7 +2685,7 @@ fn session(
     // Shared memory's key for this conversation (`memory`), by name to its
     // `aries_memory` server, and follow-ups token (`todo`) when enabled.
     let mut tokens_dirty = false;
-    let memory_on = crate::memory::enabled(&config);
+    let memory_on = !borrowed && crate::memory::enabled(&config);
     if memory_on && let Some(agent) = host.state.agents.get_mut(agent_id) {
         let existed = agent["memoryToken"].as_str().is_some_and(|s| !s.is_empty());
         let token = crate::memory::ensure_token(agent);
@@ -2679,13 +2693,20 @@ fn session(
         env.retain(|(name, _)| name != "ARIES_MEMORY_TOKEN");
         env.push(("ARIES_MEMORY_TOKEN".to_owned(), token));
     }
-    let todo_on = crate::todo::enabled(&config);
+    let todo_on = !borrowed && crate::todo::enabled(&config);
     if todo_on && let Some(agent) = host.state.agents.get_mut(agent_id) {
         let existed = agent["todoToken"].as_str().is_some_and(|s| !s.is_empty());
         let token = crate::todo::ensure_token(agent);
         tokens_dirty |= !existed;
         env.retain(|(name, _)| name != "ARIES_TODO_TOKEN");
         env.push(("ARIES_TODO_TOKEN".to_owned(), token));
+    }
+    // The key to the other computer's folder.
+    if borrowed && let Some(agent) = host.state.agents.get_mut(agent_id) {
+        tokens_dirty |= agent["folderToken"].as_str().is_none_or(str::is_empty);
+        let token = crate::borrow::ensure_token(agent);
+        env.retain(|(name, _)| name != "ARIES_FOLDER_TOKEN");
+        env.push(("ARIES_FOLDER_TOKEN".to_owned(), token));
     }
     if tokens_dirty {
         let _ = host.persist();
@@ -2697,6 +2718,9 @@ fn session(
         return Err("Provider is disabled".into());
     }
     let family = provider::family(provider, &settings).ok_or("Unknown provider")?;
+    if borrowed && family != crate::borrow::FAMILY {
+        return Err("This agent cannot be kept to another computer's folder".into());
+    }
     let field = |key: &str| {
         agent[key]
             .as_str()
@@ -2704,15 +2728,18 @@ fn session(
             .map(str::to_owned)
     };
     let cwd = text(agent, "cwd")?.to_owned();
-    crate::skills::for_session(&host.home, family, &settings);
+    if !borrowed {
+        crate::skills::for_session(&host.home, family, &settings);
+    }
     let mut plugins = if family == "claude" {
         crate::schedule::brought(host, agent)
     } else {
         Vec::new()
     };
-    let can_orch =
-        crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
-    let can_message = crate::orchestration::can_message_in(Some(&host.home), &host.state, agent_id);
+    let can_orch = !borrowed
+        && crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
+    let can_message =
+        !borrowed && crate::orchestration::can_message_in(Some(&host.home), &host.state, agent_id);
     if family == "claude"
         && let Some(dir) = if can_orch {
             crate::orchestration::ensure_claude_plugin(&host.home)
@@ -2741,7 +2768,8 @@ fn session(
     // The apps on this computer (`crate::computer`), the browser among
     // them, while the user has computer use on: for an agent that may act,
     // not a read-only one, as it works in the user's signed-in apps.
-    let may_act = !matches!(access_policy, provider::AccessPolicy::ReadOnly);
+    // Nor one working for another computer: these are not its user's apps.
+    let may_act = !borrowed && !matches!(access_policy, provider::AccessPolicy::ReadOnly);
     let computer = may_act
         .then(|| crate::computer::for_session(&host.home, &config))
         .flatten();
@@ -2764,6 +2792,7 @@ fn session(
     }
     let user_prompt = config["appendSystemPrompt"]
         .as_str()
+        .filter(|_| !borrowed)
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned);
@@ -2778,12 +2807,16 @@ fn session(
         .is_some()
         .then(|| crate::computer::hint(skydive.is_some()));
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), computer_hint.as_deref());
+    let folder_hint = borrowed.then(|| crate::borrow::hint(&cwd));
+    let base_prompt = provider::join_instructions(base_prompt.as_deref(), folder_hint.as_deref());
     let names: Vec<&str> = var_names.iter().map(String::as_str).collect();
     let vars_hint = crate::vars::hint(&names);
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), vars_hint.as_deref());
     // What is remembered of the user and this project, read when the CLI
     // starts: a resumed session is told it again as it is then.
-    let memory = crate::memory::digest_for(&host.home, &config, &cwd, family);
+    let memory = memory_on
+        .then(|| crate::memory::digest_for(&host.home, &config, &cwd, family))
+        .flatten();
     let base_prompt = provider::join_instructions(base_prompt.as_deref(), memory.as_deref());
     let base_prompt = provider::join_instructions(
         base_prompt.as_deref(),
@@ -2810,6 +2843,7 @@ fn session(
         // Claude has it from its plugin folder instead.
         computer: computer.filter(|_| family != "claude"),
         skydive: skydive.filter(|_| family != "claude"),
+        borrowed,
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
     if let Some(board_shared) =

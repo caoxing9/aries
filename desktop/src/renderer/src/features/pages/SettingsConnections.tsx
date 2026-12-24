@@ -12,9 +12,11 @@ import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, useApp } from '@/store/app'
-import type { HostView, PairingView } from '../../../../shared/hosts'
+import type { HostView, PairingView, PairUse } from '../../../../shared/hosts'
 import { Spinner, Switch } from '@/components/blocks'
 import { capWords, SpaceCapDialog, useSpaceLimitsLive } from '../hosts/spaceLimits'
+import { useBorrow } from '../hosts/borrow'
+import { AddHostDialog } from '../hosts/dialogs'
 import { NO_SPACES, refreshDevices, refreshHosts, useHosts } from '../hosts/store'
 import { Actions, HostFolders, RenameSheet, Sheet } from './dialogs'
 import { SBlock, SCard, Seg, SRow, SSection } from './settingsKit'
@@ -31,6 +33,7 @@ type Dialog =
   | { kind: 'renameDevice'; id: string; name: string }
   | { kind: 'folder'; id: string; name: string; folder: string | null }
   | { kind: 'revoke' }
+  | { kind: 'addLender' }
 
 /** `~/…` for a folder under the home folder. */
 function short(path: string, home: string): string {
@@ -114,7 +117,9 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
       <SSection title={t('Devices')}>
         <Devices onDialog={setDialog} />
       </SSection>
+      <Lenders onDialog={setDialog} />
       {dialog?.kind === 'pair' && <PairDialog onClose={close} />}
+      {dialog?.kind === 'addLender' && <AddHostDialog open initial="agents" onOpenChange={(o) => !o && close()} />}
       {dialog?.kind === 'renameMine' && (
         <RenameSheet
           title={t('Rename space')}
@@ -460,11 +465,17 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
             : t('Connected now, over the LAN')
         if (c.space) hint += ` · ${c.space}`
         if (own?.folder) hint += ` · ${tf('only {}', own.folder)}`
+        if (own?.use === 'agents') hint += ` · ${t('only Claude Code here')}`
         return (
           <SRow key={`c${c.conn}`} title={c.device} hint={hint}>
             <div className="flex items-center gap-1">
               {own && renameButton(own.id, own.name)}
-              {own && folderButton(own.id, own.name, own.folder)}
+              {own?.use === 'all' && folderButton(own.id, own.name, own.folder)}
+              {own?.use === 'agents' && (
+                <Button size="sm" variant="outline" onClick={() => void api().revoke(own.id)}>
+                  {t('Remove')}
+                </Button>
+              )}
               <Button size="sm" variant="outline" onClick={() => void api().disconnect(c.conn)}>
                 {t('Disconnect')}
               </Button>
@@ -477,11 +488,16 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
         .map((p) => {
           let hint = p.space ? `${t('Paired')} · ${p.space}` : t('Paired')
           if (p.folder) hint += ` · ${tf('only {}', p.folder)}`
+          if (p.use === 'agents') hint += ` · ${t('only Claude Code here')}`
           return (
-            <SRow key={`p${p.id}`} title={p.name} hint={hint}>
+            <SRow
+              key={`p${p.id}`}
+              title={p.name || t('A pairing link not used yet')}
+              hint={p.name ? hint : t('Whoever has it can use Claude Code here')}
+            >
               <div className="flex items-center gap-1">
-                {renameButton(p.id, p.name)}
-                {folderButton(p.id, p.name, p.folder)}
+                {p.name && renameButton(p.id, p.name)}
+                {p.use === 'all' && folderButton(p.id, p.name, p.folder)}
                 <Button size="sm" variant="outline" onClick={() => void api().revoke(p.id)}>
                   {t('Remove')}
                 </Button>
@@ -504,30 +520,109 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
   )
 }
 
+const NO_LENDERS: HostView[] = []
+
+/** The computers whose Claude Code works on folders here, and those folders, each to take back. */
+function Lenders({ onDialog }: { onDialog: (d: Dialog) => void }) {
+  const lenders = useHosts((s) => s.state?.lenders ?? NO_LENDERS)
+  const folders = useBorrow((s) => s.folders)
+  return (
+    <SSection title={t("Other computers' Claude, used here")}>
+      <SCard>
+        {lenders.map((h) => (
+          <SRow key={h.id} title={h.name} hint={t('Its Claude Code works on the folders you choose here')}>
+            <div className="flex items-center gap-1">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t('Rename')}
+                title={t('Rename')}
+                onClick={() => onDialog({ kind: 'rename', id: h.id!, name: h.name })}
+              >
+                <Pencil />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                title={t('Its conversations here leave the list too')}
+                onClick={() => void api().remove(h.id!)}
+              >
+                {t('Remove')}
+              </Button>
+            </div>
+          </SRow>
+        ))}
+        {folders.map((f) => (
+          <SRow
+            key={f.id}
+            title={f.folder}
+            hint={`${f.computer} · ${f.connected ? t('Connected') : t('Not connected')} · ${tf('last used {}', new Date(f.used).toLocaleString())}`}
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              title={t('Its conversation leaves the list too')}
+              onClick={() => void window.aries.borrow.close(f.id)}
+            >
+              {t('Stop access')}
+            </Button>
+          </SRow>
+        ))}
+        <SRow
+          title={t("Use another computer's Claude here")}
+          hint={t('For a computer with no sign-in of its own: the other one thinks, the files stay here')}
+        >
+          <Button size="sm" variant="outline" onClick={() => onDialog({ kind: 'addLender' })}>
+            <Link2 />
+            {t('Pair…')}
+          </Button>
+        </SRow>
+      </SCard>
+    </SSection>
+  )
+}
+
 /** The QR code a phone scans, the ways it reaches this Mac, and the link to copy. */
 export function PairDialog({ onClose }: { onClose: () => void }) {
   const spaces = useHosts((s) => s.state?.spaces ?? NO_SPACES)
   const current = useHosts((s) => s.state?.current ?? null)
   const linkTick = useHosts((s) => s.linkTick)
   const space = spaces.some((s) => s.id === current) ? current : null
+  const [use, setUse] = useState<PairUse>('all')
+  // Making a link for the agents changes the devices, which is no reason to make it again.
+  const again = use === 'all' ? linkTick : 0
   const [pairing, setPairing] = useState<PairingView | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let live = true
+    setPairing(null)
     void api()
-      .pairing(space)
+      .pairing(space, use)
       .then((p) => live && setPairing(p))
       .catch((e: Error) => live && setError(e.message))
     return () => {
       live = false
     }
-  }, [space, linkTick])
+  }, [space, use, again])
   return (
     <Sheet title={t('Pair a device')} width={480} onOpenChange={(o) => !o && onClose()}>
+      <Seg<PairUse>
+        label={t('What it may use')}
+        value={use}
+        onChange={setUse}
+        options={[
+          { id: 'all', label: t('Everything on this Mac') },
+          { id: 'agents', label: t('Only Claude on this Mac') },
+        ]}
+      />
       <p className="text-[12px] leading-[18px] text-muted-foreground">
-        {t(
-          "Scan with your phone's camera and open it in Aries. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted",
-        )}
+        {use === 'agents'
+          ? t(
+              "Paste the link in Aries on the other computer (Add host → Use its Claude here). Claude Code then runs on this Mac, with the sign-in and the usage here, and works on that computer's folders. It cannot see the files, projects or conversations on this Mac, and its own conversations are not listed here. For one computer",
+            )
+          : t(
+              "Scan with your phone's camera and open it in Aries. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted",
+            )}
       </p>
       {!pairing && !error && (
         <div className="flex justify-center py-6">

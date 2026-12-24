@@ -275,6 +275,27 @@ pub(crate) fn claude_env(settings: &Value) -> impl Fn(&str) -> Option<String> {
     }
 }
 
+/// What the user's Claude Code settings say of how it signs in and reaches
+/// its model: for a session started without them (`borrow`).
+pub(crate) fn claude_sign_in(settings: &Value) -> Value {
+    let own = read(kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"));
+    let mut out = json!({});
+    for key in [
+        "env",
+        "apiKeyHelper",
+        "awsAuthRefresh",
+        "awsCredentialExport",
+        "gcpAuthRefresh",
+        "forceLoginMethod",
+        "forceLoginOrgUUID",
+    ] {
+        if !own[key].is_null() {
+            out[key] = own[key].clone();
+        }
+    }
+    out
+}
+
 /// The token of `claude setup-token` Claude Code runs on, if it does: given
 /// as a variable, it goes before the sign-in kept on the host, and after an
 /// API key. It may ask a model and nothing else: neither the account's

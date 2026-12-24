@@ -63,6 +63,7 @@ import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
 import { HabitSuggestionsBar } from './HabitSuggestionsBar'
 import { PermissionCard } from './PermissionCard'
+import { AgentOfLabel } from '../hosts/borrow'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
 import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
@@ -317,6 +318,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           left={
             <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
               <WhereChip workspaceId={agent.workspaceId} cwd={cwd} />
+              <AgentOfLabel agentId={agent.id} />
               <AdditionalDirsChip
                 provider={agent.provider}
                 cwd={cwd}

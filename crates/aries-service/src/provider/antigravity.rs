@@ -8052,6 +8052,7 @@ mod tests {
                 todo: false,
                 computer: None,
                 skydive: None,
+                borrowed: false,
             },
         };
         let without_orch = session_mcp_servers_for(&start, false, false);

@@ -7,6 +7,7 @@ import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { type Agent, isMuted, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
 import { isZh, t, tf } from '@/i18n'
 import { chatTime } from '@aries/core/text'
+import { isLentAsk } from '@/lib/appClient'
 import type { IslandRow, IslandStage, IslandState } from '../../../shared/island'
 
 /** How many rows it carries at most. */
@@ -68,8 +69,9 @@ export function islandRowOf(
       ...base,
       stage: question ? 'question' : 'waiting',
       detail: pending.description || pending.title,
-      // A question's answer is chosen in the conversation; an approval, here.
-      ...(question ? {} : { permissionId: pending.id }),
+      // A question's answer is chosen in the conversation; an approval, here,
+      // but for another computer's agent's, whose command is read whole first.
+      ...(question || isLentAsk(pending.id) ? {} : { permissionId: pending.id }),
     }
   }
   // Supervised workers without pending approvals only surface when non-notifying

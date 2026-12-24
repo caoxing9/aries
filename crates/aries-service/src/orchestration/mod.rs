@@ -332,6 +332,9 @@ fn auto_answer_permission_in(
             // Asking about a tool: no server is started from here.
             computer: None,
             skydive: None,
+            borrowed: agent["cwd"]
+                .as_str()
+                .is_some_and(|cwd| crate::borrow::of_cwd(home, cwd).is_some()),
         },
     };
     let is_acp = provider::uses_acp_permission_protocol(family);
@@ -547,6 +550,7 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("agentToken");
         obj.remove("memoryToken");
         obj.remove("todoToken");
+        obj.remove("folderToken");
         obj.remove("pendingHandoff");
         obj.remove("forkFrom");
         obj.remove("forkFallbackContext");

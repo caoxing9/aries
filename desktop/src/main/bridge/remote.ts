@@ -18,7 +18,7 @@ import * as host from '@aries/bridge/host'
 import type { WebSocketLike } from '@aries/bridge/socket'
 import { find } from './bonjour'
 import { isObject } from './files'
-import { parsePairingLink } from '@aries/bridge/links'
+import { type LinkUse, parsePairingLink } from '@aries/bridge/links'
 import { deviceName, reachable } from './net'
 import type { P2pDialer } from './p2p'
 import { Socket } from './socket'
@@ -70,7 +70,8 @@ export const requestPair = (
   device: string,
   onCode: (code: string) => void,
   signal?: AbortSignal,
-): Promise<string> => host.requestPair(env(), addr, key, device, onCode, signal)
+  use?: LinkUse,
+): Promise<string> => host.requestPair(env(), addr, key, device, onCode, signal, use)
 
 export interface ProxyStatus {
   via: Via | null
@@ -156,8 +157,9 @@ export class RemoteProxy {
         heard = Date.now()
         page.send(frame)
       })
-      page.onFrame((frame) => upstream.send(frame))
+      // The hello first: what the page sent meanwhile comes after it.
       upstream.send(JSON.stringify(hello))
+      page.onFrame((frame) => upstream.send(frame))
       // A ping every 10 s, which the service answers: a connection silent
       // for longer than 25 s is dead (a relay that dropped it, sleep).
       const ping = setInterval(() => {

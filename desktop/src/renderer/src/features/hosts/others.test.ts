@@ -16,6 +16,7 @@ const host = (id: string | null, name: string, named = false) => ({
 const state = (patch: Partial<HostsState>): HostsState => ({
   spaces: [host(null, 'MacBook')],
   hosts: [host('mini', 'Mac mini')],
+  lenders: [],
   current: null,
   via: 'local',
   error: null,

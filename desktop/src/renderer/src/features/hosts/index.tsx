@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { t } from '@/i18n'
 import { registerCommands } from '@/lib/registry'
 import { notify, showPage } from '@/store/app'
+import { BorrowAskDialog, startBorrowClient } from './borrow'
 import { PairingRequestDialog } from './dialogs'
 import { startHostsClient, useHosts } from './store'
 
@@ -54,6 +55,12 @@ if (typeof document !== 'undefined' && window.aries?.hosts) {
   const mount = document.createElement('div')
   mount.id = 'aries-hosts-overlay'
   document.body.appendChild(mount)
-  createRoot(mount).render(<PairingRequestDialog />)
+  createRoot(mount).render(
+    <>
+      <PairingRequestDialog />
+      <BorrowAskDialog />
+    </>,
+  )
   startHostsClient()
+  startBorrowClient()
 }

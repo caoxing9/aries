@@ -11,7 +11,8 @@ import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Segmented as SharedSegmented } from '@/components/blocks'
-import type { NearbyComputer } from '../../../../shared/hosts'
+import { notify } from '@/store/app'
+import type { NearbyComputer, PairUse } from '../../../../shared/hosts'
 import { answerPairing, NO_SPACES, useHosts } from './store'
 
 /** A dialog: its title, then what it holds. */
@@ -68,10 +69,15 @@ export function PairingRequestDialog() {
       {request && (
         <>
           <p className="text-[14px] leading-5 text-muted-foreground">
-            {tf(
-              '“{}” on this network asks to connect to this Mac. Allowed, it can use your agents here, from anywhere',
-              request.device,
-            )}
+            {request.use === 'agents'
+              ? tf(
+                  '“{}” on this network asks to use Claude Code on this Mac for its own folders, with the sign-in and the usage here. It cannot see the files, projects or conversations on this Mac, and its own conversations are not listed here',
+                  request.device,
+                )
+              : tf(
+                  '“{}” on this network asks to connect to this Mac. Allowed, it can use your agents here, from anywhere',
+                  request.device,
+                )}
           </p>
           <PairingCode code={request.code} />
           <p className="self-center text-[12px] text-muted-foreground">
@@ -103,7 +109,7 @@ export function PairingRequestDialog() {
 }
 
 /** The computers running Aries on this network: paired ones connected to, others asked to pair. */
-function NearbyList({ onConnected }: { onConnected: () => void }) {
+function NearbyList({ use, onConnected }: { use: PairUse; onConnected: () => void }) {
   const [nearby, setNearby] = useState<NearbyComputer[] | null>(null)
   const [searching, setSearching] = useState(false)
   const search = () => {
@@ -138,23 +144,26 @@ function NearbyList({ onConnected }: { onConnected: () => void }) {
             {nearby !== null && !searching ? t('No computer running Aries found on this network') : t('Searching…')}
           </div>
         ) : (
-          nearby!.map((c) => (
-            <button
-              key={c.key}
-              type="button"
-              onClick={() => {
-                void window.aries.hosts.pairNearby(c)
-                if (c.hostId) onConnected()
-              }}
-              className="flex h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-accent/60 [&+&]:border-t"
-            >
-              <Monitor className="size-[18px] text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate text-[14px]">{c.name}</span>
-              <span className={cn('text-[12px]', c.hostId ? 'text-muted-foreground' : 'text-primary')}>
-                {c.hostId ? t('Paired') : t('Pair')}
-              </span>
-            </button>
-          ))
+          nearby!.map((c) => {
+            const paired = !!(use === 'agents' ? c.lenderId : c.hostId)
+            return (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => {
+                  void window.aries.hosts.pairNearby(c, use)
+                  if (paired) onConnected()
+                }}
+                className="flex h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-accent/60 [&+&]:border-t"
+              >
+                <Monitor className="size-[18px] text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-[14px]">{c.name}</span>
+                <span className={cn('text-[12px]', paired ? 'text-muted-foreground' : 'text-primary')}>
+                  {paired ? t('Paired') : t('Pair')}
+                </span>
+              </button>
+            )
+          })
         )}
       </div>
     </div>
@@ -162,7 +171,17 @@ function NearbyList({ onConnected }: { onConnected: () => void }) {
 }
 
 /** Another computer: one nearby, or a pairing link, a LAN / Tailscale address or a tunnel URL. */
-export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function AddHostDialog({
+  open,
+  onOpenChange,
+  initial = 'all',
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** What the pairing is for, to begin with. */
+  initial?: PairUse
+}) {
+  const [use, setUse] = useState<PairUse>(initial)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [password, setPassword] = useState('')
@@ -172,8 +191,9 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       setName('')
       setUrl('')
       setPassword('')
+      setUse(initial)
     }
-  }, [open])
+  }, [open, initial])
 
   if (pairing) {
     const close = () => {
@@ -206,25 +226,54 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
   const connect = () => {
     if (!url.trim()) return
+    // The link says what it opens: one for everything does not do for the agents alone.
+    const agents = /[?&]use=agents(?:[&#]|$)/.test(url)
+    if (use === 'agents' && !agents) {
+      notify(t('This link is not for using the agents only: copy that one on the other computer'), 'error')
+      return
+    }
     void window.aries.hosts.add(name, url, password)
+    if (agents) notify(t('Paired'))
     onOpenChange(false)
   }
+  const agentsOnly = use === 'agents'
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('Add host')} width={520}>
-      {open && <NearbyList onConnected={() => onOpenChange(false)} />}
+      <SharedSegmented
+        value={use}
+        options={[
+          { id: 'all', label: t('Work on that computer') },
+          { id: 'agents', label: t('Use its Claude here') },
+        ]}
+        onChange={setUse}
+      />
       <p className="text-[12px] leading-[18px] text-muted-foreground">
-        {t(
-          'Paste a pairing link (Settings → Pair a device on the other machine) to connect from anywhere through the encrypted relay, or a LAN / Tailscale address, or a tunnel URL',
-        )}
+        {agentsOnly
+          ? t(
+              'Claude Code runs on that computer, with its sign-in, and works on the folders of this one that you choose. Files are read and changed here, and commands ask you first',
+            )
+          : t('Projects, files, conversations and agents are all those of that computer')}
       </p>
-      <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Name, e.g. Studio Mac')} />
+      {open && <NearbyList use={use} onConnected={() => onOpenChange(false)} />}
+      <p className="text-[12px] leading-[18px] text-muted-foreground">
+        {agentsOnly
+          ? t(
+              'Or paste a link: on the other computer, Settings → Connections → Pair a device → Only Claude on this Mac',
+            )
+          : t(
+              'Paste a pairing link (Settings → Pair a device on the other machine) to connect from anywhere through the encrypted relay, or a LAN / Tailscale address, or a tunnel URL',
+            )}
+      </p>
+      {!agentsOnly && (
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Name, e.g. Studio Mac')} />
+      )}
       <div className="flex items-center gap-2">
         <Input
           className="flex-1 font-mono"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && connect()}
-          placeholder={t('Address (192.168.1.20:6767) or a pairing link')}
+          placeholder={agentsOnly ? t('Pairing link') : t('Address (192.168.1.20:6767) or a pairing link')}
           autoFocus
         />
         <Button
@@ -240,17 +289,21 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           {t('Paste')}
         </Button>
       </div>
-      <Input
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        placeholder={t('Service password')}
-      />
-      <p className="text-[11px] text-muted-foreground/70">
-        {t(
-          'On that machine, let the service listen beyond localhost (daemon.listen, e.g. 0.0.0.0:6767) and set a password first',
-        )}
-      </p>
+      {!agentsOnly && (
+        <>
+          <Input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={t('Service password')}
+          />
+          <p className="text-[11px] text-muted-foreground/70">
+            {t(
+              'On that machine, let the service listen beyond localhost (daemon.listen, e.g. 0.0.0.0:6767) and set a password first',
+            )}
+          </p>
+        </>
+      )}
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={() => onOpenChange(false)}>
           {t('Cancel')}

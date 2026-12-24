@@ -325,7 +325,8 @@ pub(crate) fn detail(name: &str, input: &Value) -> Value {
         "Task" | "Agent" => json!({"type":"sub_agent","subAgentType":field("subagent_type"),
             "description":field("description"),"log":""}),
         "ExitPlanMode" => json!({"type":"plan","text":field("plan")}),
-        _ => json!({"type":"unknown","input":input}),
+        _ => crate::borrow::detail(name, input)
+            .unwrap_or_else(|| json!({"type":"unknown","input":input})),
     }
 }
 
@@ -1862,6 +1863,9 @@ fn build_cli_args(start: &Start) -> Vec<String> {
         )
     {
         args.extend(["--append-system-prompt".to_owned(), extra]);
+    }
+    if start.orchestration.borrowed {
+        args.extend(crate::borrow::claude_args(start));
     }
     for folder in &start.plugins {
         args.extend(["--plugin-dir".to_owned(), folder.clone()]);
