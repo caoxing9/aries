@@ -1041,6 +1041,15 @@ export function pinAgent(agentId: string, pinned: boolean): void {
     .catch(failed('Could not pin'))
 }
 
+/** Mutes a conversation: it notifies only of a question, an approval or a failure. */
+export function muteAgent(agentId: string, muted: boolean): void {
+  const agent = get().agents[agentId]
+  if (agent) upsertAgent({ ...agent, muted })
+  client
+    .request('update_agent_request', { agentId, labels: { 'aries.muted': muted ? '1' : '0' } })
+    .catch(failed('Could not change its notifications'))
+}
+
 // ---------------------------------------------------------------------------
 // After an archive: the row beside it
 

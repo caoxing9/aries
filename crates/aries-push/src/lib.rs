@@ -589,7 +589,7 @@ pub enum Kind {
 
 impl Kind {
     /// The notification's category: what the phone offers on it (allow and
-    /// deny on an approval; a reply on the rest; nothing on a limit).
+    /// deny on an approval; a reply and mute on the rest; nothing on a limit).
     fn category(self) -> &'static str {
         match self {
             Kind::Permission => "PERMISSION",
@@ -791,7 +791,8 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
                     "env": wants.env,
                     "title": title,
                     "body": clip_lines(&body, 240),
-                    "category": if failed > 0 { "ATTENTION" } else { "FINISHED" },
+                    // Of no one conversation: nothing to reply to or mute on it.
+                    "category": "AGENTS",
                     "thread": "finished",
                     "collapse": "finished",
                     "data": { "host": host },
@@ -1242,6 +1243,10 @@ pub enum Act {
         agent: String,
         text: String,
     },
+    /// Its conversation notifies only of what it asks and its failures from now on.
+    Mute {
+        agent: String,
+    },
     /// The device forgot this computer: its push registration (by the id
     /// it made for itself) goes, and so does its own pairing.
     Forget {
@@ -1269,6 +1274,9 @@ pub fn act_json(token: &str, at: u64, act: &Act) -> Value {
         }
         Act::Reply { agent, text } => {
             json!({ "token": token, "at": at, "kind": "reply", "agent": agent, "text": text })
+        }
+        Act::Mute { agent } => {
+            json!({ "token": token, "at": at, "kind": "mute", "agent": agent })
         }
         Act::Forget { device } => {
             json!({ "token": token, "at": at, "kind": "forget", "device": device })
@@ -1329,6 +1337,7 @@ fn check_act_inner(
             agent: s("agent"),
             text: s("text"),
         },
+        "mute" => Act::Mute { agent: s("agent") },
         "forget" => Act::Forget {
             device: s("device"),
         },
@@ -1354,6 +1363,7 @@ fn check_act_inner(
             agent, permission, ..
         } => !agent.is_empty() && !permission.is_empty(),
         Act::Reply { agent, text } => !agent.is_empty() && !text.trim().is_empty(),
+        Act::Mute { agent } => !agent.is_empty(),
         Act::Forget { device } => !device.is_empty(),
         Act::Activity { .. } => true,
     };

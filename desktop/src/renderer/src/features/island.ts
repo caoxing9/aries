@@ -14,7 +14,7 @@ import { useLimits } from './composer/bars'
 import { accountSummaryLeft, groupUsageByFamily } from './pages/records'
 import { openWorkerView } from './orchestration/store'
 import type { IslandRow, IslandState } from '../../../shared/island'
-import { islandRowsOf, islandSound, islandStateOf } from './islandState'
+import { heardRows, islandRowsOf, islandSound, islandStateOf } from './islandState'
 import { focusedProject, inFocus, useFocus } from '@/store/focus'
 
 /** What is left of each provider family's plan: its week, else its 5 hours (without families hidden from the pill). */
@@ -78,7 +78,7 @@ if (bridge) {
     if (focusChanged) before = all
     // What changed bounces the island and, as Settings › Notifications › Sound chooses, is heard in 8 bits; not the
     // lists' first coming.
-    const sound = loaded ? islandSound(before, all) : null
+    const sound = loaded ? islandSound(before, heardRows(all, agents)) : null
     if (loaded) before = all
     if (sound && (islandOn() || menuBarOn())) bump += 1
     if (sound && chiptuneHeard(useSettings.getState().alertSound)) playTune(sound)

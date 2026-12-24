@@ -194,6 +194,9 @@ fn p27_check_act_roundtrip_and_rejection_invariants() {
             agent: "ag-3".into(),
             text: "ship it".into(),
         },
+        Act::Mute {
+            agent: "ag-4".into(),
+        },
         Act::Forget {
             device: "dev-9".into(),
         },
@@ -253,6 +256,7 @@ fn p27_check_act_roundtrip_and_rejection_invariants() {
             agent: "a".into(),
             text: "   ".into(),
         },
+        Act::Mute { agent: "".into() },
         Act::Forget { device: "".into() },
         Act::Activity {
             live: "not-hex-zz!".into(),

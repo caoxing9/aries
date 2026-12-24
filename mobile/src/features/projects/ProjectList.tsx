@@ -183,6 +183,7 @@ export function ProjectList({
             agentId={item.agent.id}
             title={conversationTitle(item.agent)}
             pinned={item.agent.pinned}
+            muted={!!item.agent.muted}
             timestamp={item.agent.updatedAt || item.agent.createdAt}
             workspaceLabel={w ? w.name || w.branch || w.projectName : ''}
             workspaceIsBranch={!!w?.branch}
@@ -364,6 +365,7 @@ const ConversationRow = memo(function ConversationRow({
   agentId,
   title,
   pinned,
+  muted,
   timestamp,
   workspaceLabel,
   workspaceIsBranch,
@@ -379,6 +381,7 @@ const ConversationRow = memo(function ConversationRow({
   agentId: string
   title: string
   pinned: boolean
+  muted: boolean
   timestamp: string
   workspaceLabel: string
   workspaceIsBranch: boolean
@@ -394,18 +397,20 @@ const ConversationRow = memo(function ConversationRow({
   useZh()
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
   const pinLabel = pinned ? t('Unpin') : t('Pin')
+  const muteLabel = muted ? t('Unmute notifications') : t('Mute notifications')
   const renameLabel = t('Rename')
   const archiveLabel = t('Archive')
   const menu = useMemo(
     () => [
       { label: pinLabel, run: () => session()?.pinAgent(agentId, !pinned) },
+      { label: muteLabel, run: () => session()?.muteAgent(agentId, !muted) },
       {
         label: renameLabel,
         run: () => promptName(renameLabel, title, (name) => void session()?.renameAgent(agentId, name)),
       },
       { label: archiveLabel, destructive: true, run: () => void archiveWithUndo(agentId) },
     ],
-    [agentId, pinned, title, pinLabel, renameLabel, archiveLabel],
+    [agentId, pinned, muted, title, pinLabel, muteLabel, renameLabel, archiveLabel],
   )
 
   return (
@@ -426,6 +431,12 @@ const ConversationRow = memo(function ConversationRow({
                 </>
               )}
               {title}
+              {muted && (
+                <>
+                  {' '}
+                  <Icon sf="bell.slash.fill" md="notifications-off" size={11} color="muted-foreground" />
+                </>
+              )}
             </Text>
             <View className="flex-row items-center gap-1.5">
               {!!workspaceLabel && (

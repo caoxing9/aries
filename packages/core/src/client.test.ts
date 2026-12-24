@@ -100,6 +100,29 @@ describe('ServiceClient', () => {
     client.stop()
   })
 
+  it('goes from one computer to another without reading closed, unless the other cannot be reached', async () => {
+    let reachable = true
+    const client = new ServiceClient(async () => {
+      if (!reachable) throw new Error('no route')
+      return opened(fakeLink())
+    })
+    const states: ConnState['status'][] = []
+    client.start()
+    await vi.advanceTimersByTimeAsync(0)
+    client.onState((s) => states.push(s.status))
+    client.reconnect()
+    // At once, not after a wait.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.state.status).toBe('open')
+    expect(states).not.toContain('closed')
+
+    reachable = false
+    client.reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.state.status).toBe('closed')
+    client.stop()
+  })
+
   it('without a grace, says closed at once, as before', async () => {
     const client = new ServiceClient(async () => {
       throw new Error('no route')

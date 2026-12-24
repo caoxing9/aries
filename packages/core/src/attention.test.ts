@@ -55,6 +55,18 @@ describe('alertsBetween', () => {
     expect(alertsBetween({ a1: agent() }, { a1: agent({ title: 'Renamed' }) })).toEqual([])
   })
 
+  it('says of a muted conversation only what it asks and its failures', () => {
+    const was = { a1: agent({ status: 'running', muted: true }) }
+    expect(alertsBetween(was, { a1: agent({ muted: true }) })).toEqual([])
+    expect(alertsBetween(was, { a1: agent({ muted: true, status: 'error' }) })).toMatchObject([{ kind: 'failed' }])
+    const waits = agent({ muted: true, status: 'error', continueAt: '2026-12-17T07:00:00Z' })
+    expect(alertsBetween(was, { a1: waits })).toEqual([])
+    const asks = (kind: Permission['kind']) =>
+      alertsBetween(was, { a1: agent({ muted: true, status: 'running', pending: [permission({ kind })] }) })
+    expect(asks('tool')).toMatchObject([{ kind: 'needs-you' }])
+    expect(asks('question')).toMatchObject([{ kind: 'needs-you' }])
+  })
+
   it('finds a new request, once', () => {
     const asked = agent({ status: 'running', pending: [permission()] })
     expect(alertsBetween({ a1: agent({ status: 'running' }) }, { a1: asked })).toMatchObject([

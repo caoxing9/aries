@@ -896,6 +896,15 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       .catch(failed('Could not pin'))
   }
 
+  /** Mutes a conversation: it notifies only of a question, an approval or a failure. */
+  function muteAgent(agentId: string, muted: boolean): void {
+    const agent = get().agents[agentId]
+    if (agent) upsertAgent({ ...agent, muted })
+    client
+      .request('update_agent_request', { agentId, labels: { 'aries.muted': muted ? '1' : '0' } })
+      .catch(failed('Could not change its notifications'))
+  }
+
   const archiveAgent = (agentId: string): Promise<boolean> =>
     client
       .request('archive_agent_request', { agentId })
@@ -981,6 +990,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     handoffAgent,
     renameAgent,
     pinAgent,
+    muteAgent,
     saveSidebarGroups,
     setAgentGroup,
     addGroupWith,

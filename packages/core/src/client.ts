@@ -102,6 +102,8 @@ export class ServiceClient {
   private openedAt = 0
   /** Counts attempts to open: one made stale by a newer (a reconnect while it ran) is let go. */
   private generation = 0
+  /** The link is being closed to connect anew (`reconnect`): no outage, and what still comes on it is let go. */
+  private renewing = false
   state: ConnState = { status: 'connecting', attempt: 0 }
   /** The address last connected to (Settings › Connections shows it). */
   url = ''
@@ -131,8 +133,14 @@ export class ServiceClient {
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
     this.attempt = 0
-    if (this.link) this.link.close()
-    else void this.connect()
+    if (!this.link) {
+      void this.connect()
+      return
+    }
+    this.renewing = true
+    this.live = false
+    this.setState({ status: 'connecting', attempt: 0 })
+    this.link.close()
   }
 
   onEvent(listener: EventListener): () => void {
@@ -277,6 +285,7 @@ export class ServiceClient {
     let said: string | undefined
     this.heardAt = Date.now()
     link.onFrame((frame) => {
+      if (this.renewing) return
       this.heardAt = Date.now()
       if (typeof frame !== 'string') {
         for (const listener of this.binaryListeners) listener(frame)
@@ -324,7 +333,11 @@ export class ServiceClient {
       pending.reject(new ServiceError(t('The connection to the service closed')))
       this.pending.delete(id)
     }
-    if (!this.stopped) {
+    const renewing = this.renewing
+    this.renewing = false
+    if (this.stopped) return
+    if (renewing) void this.connect()
+    else {
       // After a session that was up, again at once: a network change, the relay
       // dropping it.
       const wasOpen = this.state.status === 'open'

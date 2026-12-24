@@ -147,6 +147,7 @@ export function ChatList({
           title={conversationTitle(item)}
           timestamp={item.updatedAt || item.createdAt}
           ownPinned={item.pinned}
+          muted={!!item.muted}
           pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
           // Where it runs as the desktop says it: the project (renamed or not), a worktree's branch; not the workspace's
           // own name, which for a project's folder is only the first conversation it was made for.
@@ -261,6 +262,7 @@ const Row = memo(function Row({
   title,
   timestamp,
   ownPinned,
+  muted,
   pinned,
   workspaceName,
   status,
@@ -281,6 +283,7 @@ const Row = memo(function Row({
   title: string
   timestamp: string
   ownPinned: boolean
+  muted: boolean
   pinned: boolean
   workspaceName: string
   status: RowStatus
@@ -297,6 +300,7 @@ const Row = memo(function Row({
   const archiveLabel = t('Archive')
   const renameLabel = t('Rename')
   const moveLabel = t('Move to group')
+  const muteLabel = muted ? t('Unmute notifications') : t('Mute notifications')
   const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
   const leading = useMemo(
     () => [
@@ -329,10 +333,11 @@ const Row = memo(function Row({
         label: renameLabel,
         run: () => promptName(renameLabel, title, (name) => void sessionOf(hostId)?.renameAgent(agentId, name)),
       },
+      { label: muteLabel, run: () => sessionOf(hostId)?.muteAgent(agentId, !muted) },
       // Groups are turned on and made on the desktop; here, once there are some.
       ...(grouping ? [{ label: moveLabel, run: () => moveToGroup(hostId, agentId) }] : []),
     ],
-    [hostId, agentId, title, renameLabel, moveLabel, grouping],
+    [hostId, agentId, title, muted, renameLabel, muteLabel, moveLabel, grouping],
   )
 
   return (
@@ -352,6 +357,12 @@ const Row = memo(function Row({
                 </>
               )}
               {title}
+              {muted && (
+                <>
+                  {' '}
+                  <Icon sf="bell.slash.fill" md="notifications-off" size={11} color="muted-foreground" />
+                </>
+              )}
             </Text>
             <View className="h-[22px] min-w-5 items-end justify-center">
               {status === 'idle' ? (
