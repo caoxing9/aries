@@ -24,6 +24,7 @@ import { type Model, providerFamily } from '@aries/core/model'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, MODEL, replaceMentionSpec, slashSpec, triggerOf } from './doc'
 import { Mark } from './marks'
+import { recalling } from './recall'
 import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
 
 export interface SuggestContext {
@@ -155,7 +156,8 @@ export function useSuggestions(
   ctx: SuggestContext,
   apply: (spec: (s: EditorState) => object) => void,
 ) {
-  const caret = state ? beforeCaret(state) : null
+  // A message brought back with ↑ asks for nothing: ↑ again goes further back, not up a list.
+  const caret = state && !recalling(state) ? beforeCaret(state) : null
   const trigger = caret ? triggerOf(caret.before) : null
   const triggerStart = trigger?.kind === 'slash' && !!trigger.start
   const triggerId = trigger ? `${trigger.kind}:${triggerStart ? '^' : ''}${trigger.query}` : null

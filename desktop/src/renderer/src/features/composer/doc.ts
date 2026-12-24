@@ -231,7 +231,7 @@ export function segments(text: string): Segment[] {
 // Edits
 
 /** The chips a draft's text has by its words alone (`@conversation:<id>` and `@model:<provider[:model]>`). */
-function inlineMentionChips(doc: string): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
+export function inlineMentionChips(doc: string): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
   const chips = [...doc.matchAll(/@((?:conversation:[\w-]+)|(?:model:[^\s￼]+))/g)].map((m) => ({
     from: m.index,
     to: m.index + m[0].length,
