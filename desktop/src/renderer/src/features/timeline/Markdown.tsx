@@ -17,6 +17,7 @@ import { openPullRequestInApp, useInbox, viewKey } from '../github/store'
 import { openPath, openWebLink, showPathBeside, statPaths, useTimelineUi } from './store'
 import { FileContextMenu } from './Cards'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
+import { remarkNormalizePullRequestAutolinks } from './markdownLinks'
 
 // One highlighter for the app, loaded on first use; a language is loaded
 // the first time a block in it is shown.
@@ -434,7 +435,11 @@ export const Markdown = memo(function Markdown({ text, className }: { text: stri
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={keepFileUrls}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkNormalizePullRequestAutolinks]}
+        components={components}
+        urlTransform={keepFileUrls}
+      >
         {text}
       </ReactMarkdown>
     </div>

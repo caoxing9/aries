@@ -76,6 +76,32 @@ export function isBarePullRequestLink(text: string, href: string): boolean {
   return normalizeUrlForCompare(clean) === normalizeUrlForCompare(href)
 }
 
+/**
+ * Recovers a bare PR link when a Markdown autolink parser has included the
+ * text immediately after it in the link node (for example, `.../pull/1（已`).
+ * Descriptive Markdown labels are deliberately ignored.
+ */
+export function splitBarePullRequestLink(text: string, href: string): { pr: PullRequestRef; trailing: string } | null {
+  const cleanText = text.trim()
+  const cleanHref = href.trim()
+  let decodedHref = cleanHref
+  try {
+    decodedHref = decodeURI(cleanHref)
+  } catch {}
+  if (!cleanText || cleanText !== decodedHref) return null
+  const parts = splitPullRequestLinks(cleanText)
+  const first = parts[0]
+  if (!first || !('pr' in first)) return null
+  if (parts.slice(1).some((part) => 'pr' in part)) return null
+  return {
+    pr: first.pr,
+    trailing: parts
+      .slice(1)
+      .map((part) => ('text' in part ? part.text : ''))
+      .join(''),
+  }
+}
+
 export type TextPrPart = { text: string } | { pr: PullRequestRef }
 
 const TRAILING_PUNCT = /[.,;:!?。，、；：！？"'`”’）】》」』]+$/
