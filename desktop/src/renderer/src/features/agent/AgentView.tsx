@@ -293,7 +293,7 @@ export function AgentView({ agent }: { agent: Agent }) {
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} model={agent.model} />
-        <HabitSuggestionsBar agent={agent} hidden={running || dispatching || bubbled.length > 0} />
+        <HabitSuggestionsBar key={agent.id} agent={agent} hidden={running || dispatching || bubbled.length > 0} />
         <Composer
           ctx={{ key: agent.id, cwd, agentId: agent.id, provider: agent.provider }}
           placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}
