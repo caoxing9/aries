@@ -7,7 +7,7 @@
 <meta name="description" content="Aries is a free, open source app to run and command AI coding agents (Claude Code, Codex, Gemini CLI, Antigravity, Grok Build, DeepSeek Harness) from your Mac, iPhone and Android: one memory, skills and MCP servers shared by every agent, review diffs, approve from your phone.">
 <link rel="canonical" href="https://caoxing9.github.io/aries/">
 <meta name="google-site-verification" content="IzGLW4eCwQ5q7MOkgwIXWCkoSwIvsZJQ42Gne-7BWeU">
-<meta name="theme-color" content="#0b0820">
+<meta name="theme-color" content="#fbf9f8">
 <meta name="apple-itunes-app" content="app-id=6843902835">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Aries">
@@ -47,23 +47,24 @@
 </script>
 <style>
   :root {
-    --bg: #0b0820;
-    --ink: #f4f1ff;
-    --dim: #a9a3c7;
-    --line: rgba(255, 255, 255, 0.09);
-    --card: rgba(255, 255, 255, 0.045);
-    --accent: #ff5fa8;
-    --accent2: #7c6cff;
-    color-scheme: dark;
+    --bg: #fbf9f8;
+    --ink: #1d1a22;
+    --dim: #625c6b;
+    --line: rgba(40, 24, 56, 0.1);
+    --card: rgba(255, 255, 255, 0.75);
+    --accent: #c92a66;
+    --accent2: #6a5cff;
+    --lan: #0b7a64;
+    color-scheme: light;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body {
     margin: 0;
     background:
-      radial-gradient(1200px 700px at 10% -10%, #6a5cff33, transparent 60%),
-      radial-gradient(1000px 600px at 100% 20%, #ff2d9522, transparent 60%),
-      linear-gradient(180deg, #0b0820 0%, #120b2a 50%, #0b0820 100%);
+      radial-gradient(1100px 700px at 8% -8%, #ffe3d380, transparent 65%),
+      radial-gradient(1000px 700px at 100% 0, #dcdcff80, transparent 65%),
+      var(--bg);
     color: var(--ink);
     font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -79,13 +80,13 @@
     color: var(--dim); text-decoration: none; font: inherit; font-size: 15px;
     background: none; border: 0; padding: 6px 12px; border-radius: 8px; cursor: pointer;
   }
-  nav .links a:hover, nav button:hover { color: var(--ink); background: var(--card); }
+  nav .links a:hover, nav button:hover { color: var(--ink); background: #2818380d; }
 
   header.hero { text-align: center; padding: 64px 0 40px; }
-  .hero img.icon { width: 112px; height: 112px; filter: drop-shadow(0 18px 40px #7c6cff55); }
+  .hero img.icon { width: 112px; height: 112px; filter: drop-shadow(0 16px 32px #6a5cff40); }
   h1 { font-size: clamp(44px, 7vw, 76px); line-height: 1.05; letter-spacing: -0.03em; margin: 22px 0 14px; font-weight: 700; }
-  h1 .grad { background: linear-gradient(90deg, #fff 0%, #ffb3d6 45%, #b3a9ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .tagline { font-size: clamp(19px, 2.4vw, 24px); color: var(--dim); max-width: 760px; margin: 0 auto; }
+  h1 .grad { background: linear-gradient(90deg, #1d1a22 0%, #c92a66 55%, #6a5cff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .tagline { font-size: clamp(19px, 2.4vw, 24px); color: var(--dim); max-width: 760px; margin: 0 auto; text-wrap: balance; }
   .agents { margin-top: 10px; color: var(--dim); font-size: 15px; }
 
   .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 34px 0 12px; }
@@ -95,7 +96,7 @@
     transition: transform .15s ease, background .15s ease;
   }
   .btn:hover { transform: translateY(-1px); }
-  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; color: #fff; box-shadow: 0 10px 30px #ff5fa833; }
+  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; color: #fff; box-shadow: 0 10px 26px #c92a6633; }
   .btn.ghost { background: var(--card); }
   .store { display: inline-flex; border-radius: 12px; transition: transform .15s ease; }
   .store:hover { transform: translateY(-1px); }
@@ -104,7 +105,7 @@
   .small { font-size: 14px; color: var(--dim); }
   .small a { color: var(--ink); }
 
-  .shot { display: block; width: 100%; height: auto; border-radius: 18px; }
+  .shot { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px #4a2f5c1f; }
   .hero-shot { margin: 48px auto 0; max-width: 1160px; }
 
   section { padding: 96px 0 0; }
@@ -119,36 +120,36 @@
   .feature p { color: var(--dim); margin: 0; font-size: 18px; }
 
   /* Same Wi-Fi: a radar sweeping the room, the Macs nearby popping up on it. */
-  .feature.lan .kicker { color: #5fe0c1; }
-  .feature.lan .lan-shot { width: 100%; max-width: 760px; justify-self: center; box-shadow: 0 30px 80px #5fe0c11f, 0 10px 30px #0008; }
+  .feature.lan .kicker { color: var(--lan); }
+  .feature.lan .lan-shot { width: 100%; max-width: 760px; justify-self: center; }
   .radar {
     position: relative; width: 100%; max-width: 340px; aspect-ratio: 1; margin: 30px 0 0;
     border-radius: 50%; overflow: hidden;
-    background: radial-gradient(closest-side, #5fe0c114, transparent), repeating-radial-gradient(closest-side, transparent 0 calc(25% - 1px), #5fe0c126 calc(25% - 1px) 25%);
+    background: radial-gradient(closest-side, #12a88a14, transparent), repeating-radial-gradient(closest-side, transparent 0 calc(25% - 1px), #12a88a33 calc(25% - 1px) 25%);
   }
   .radar .sweep {
     position: absolute; inset: 0; border-radius: 50%;
-    background: conic-gradient(from 0deg, #5fe0c155, transparent 70deg, transparent);
+    background: conic-gradient(from 0deg, #12a88a4d, transparent 70deg, transparent);
     animation: sweep 4s linear infinite;
   }
   .radar .ping {
     position: absolute; left: 50%; top: 50%; width: 100%; aspect-ratio: 1; border-radius: 50%;
-    border: 1px solid #5fe0c180; transform: translate(-50%, -50%) scale(0); opacity: 0;
+    border: 1px solid #12a88a80; transform: translate(-50%, -50%) scale(0); opacity: 0;
     animation: ping 4s ease-out infinite;
   }
   .radar .ping:nth-of-type(3) { animation-delay: 2s; }
   .radar .me {
     position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; transform: translate(-50%, -50%);
-    filter: drop-shadow(0 6px 18px #7c6cff88);
+    filter: drop-shadow(0 6px 14px #6a5cff59);
   }
   .radar .peer {
     position: absolute; display: flex; align-items: center; gap: 6px; white-space: nowrap;
     padding: 4px 10px 4px 8px; border-radius: 999px; font-size: 12px; color: var(--ink);
-    background: #120b2acc; border: 1px solid #5fe0c155; backdrop-filter: blur(6px);
+    background: #ffffffd9; border: 1px solid #12a88a55; box-shadow: 0 4px 12px #4a2f5c14; backdrop-filter: blur(6px);
     transform: translate(-50%, -50%) scale(.6); opacity: 0; animation: found 8s ease-out infinite;
   }
-  .radar .peer::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5fe0c1; box-shadow: 0 0 8px #5fe0c1; }
-  .radar .peer.paired::before { background: var(--accent2); box-shadow: 0 0 8px var(--accent2); }
+  .radar .peer::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #12a88a; }
+  .radar .peer.paired::before { background: var(--accent2); }
   .radar .p1 { left: 70%; top: 22%; animation-delay: .5s; }
   .radar .p2 { left: 78%; top: 66%; animation-delay: 1.5s; }
   .radar .p3 { left: 32%; top: 80%; animation-delay: 2.5s; }
@@ -161,29 +162,31 @@
     92%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
   }
 
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 36px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 88px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; position: relative; }
   .card b { display: block; margin-bottom: 6px; font-size: 17px; }
   .card span { color: var(--dim); font-size: 15px; }
+  .card b span { color: var(--ink); font-size: 17px; }
 
   .install { margin-top: 36px; max-width: 760px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 10px 16px; }
   .install .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: #00000040; border: 1px solid var(--line); }
+  .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: #2818380d; border: 1px solid var(--line); }
   .tabs button {
     font: inherit; font-size: 14px; font-weight: 500; color: var(--dim); background: none; border: 0;
     padding: 6px 14px; border-radius: 7px; cursor: pointer; transition: color .15s ease, background .15s ease;
   }
   .tabs button:hover { color: var(--ink); }
-  .tabs button[aria-selected="true"] { color: var(--ink); background: rgba(255, 255, 255, 0.1); }
+  .tabs button[aria-selected="true"] { color: var(--ink); background: #fff; box-shadow: 0 1px 3px #28183824; }
   .install .copy {
     font: 13px -apple-system, sans-serif; color: var(--dim); background: none; border: 1px solid var(--line);
     border-radius: 7px; padding: 5px 12px; cursor: pointer;
   }
-  .install .copy:hover { color: var(--ink); background: var(--card); }
+  .install .copy:hover { color: var(--ink); background: #2818380d; }
   pre {
-    margin: 12px 0 0; padding: 16px 18px; border-radius: 12px; background: #00000055; border: 1px solid var(--line);
-    white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.7 ui-monospace, "SF Mono", Menlo, monospace; color: #e9e4ff;
+    margin: 12px 0 0; padding: 16px 18px; border-radius: 12px; background: #f5f1f3; border: 1px solid var(--line);
+    white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.7 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink);
   }
+  pre code { font: inherit; }
   .install .small { margin: 14px 6px 0; }
 
   footer { margin: 120px 0 0; padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
@@ -241,7 +244,7 @@
       <span class="en">macOS 14 or later · Apple silicon · <a id="intel" href="https://github.com/caoxing9/aries/releases/latest">Intel version</a> · <span id="ver">free and open source</span> · iPhone <a href="https://testflight.apple.com/join/tBunR8gu">beta on TestFlight</a></span>
       <span class="zh">macOS 14 及以上 · Apple 芯片 · <a id="intel-zh" href="https://github.com/caoxing9/aries/releases/latest">Intel 版</a> · <span id="ver-zh">免费开源</span> · iPhone <a href="https://testflight.apple.com/join/tBunR8gu">TestFlight 公测版</a></span>
     </p>
-    <img class="shot hero-shot" src="screenshots/conversation-dark.webp" width="3264" height="2084" fetchpriority="high"
+    <img class="shot hero-shot" src="screenshots/conversation-light.webp" width="3264" height="2084" fetchpriority="high"
       alt="An agent's finished turn in Aries: its plan, changes and test results beside the reply, and the diff it left in the Changes panel">
   </header>
 
@@ -266,7 +269,7 @@
           <span class="peer p4">Sam's MacBook Air</span>
         </div>
       </div>
-      <img class="shot lan-shot" src="screenshots/nearby-dark.webp" width="2064" height="1662" loading="lazy"
+      <img class="shot lan-shot" src="screenshots/nearby-light.webp" width="2064" height="1662" loading="lazy"
         alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
     </div>
 
@@ -276,7 +279,7 @@
         <h3><span class="en">Split the work across models.</span><span class="zh">把活分给不同的模型。</span></h3>
         <p><span class="en">One conversation hands parts of its work to Claude, Codex, Gemini, Antigravity, Grok and DeepSeek, each on a worktree of its own, then has another model review it. The whole run folds into a line you can open.</span><span class="zh">一个对话把工作分给 Claude、Codex、Gemini、Antigravity、Grok 和 DeepSeek，各自在独立的 worktree 上完成，再交给别的模型审查。整个过程折叠成一行，点开即可查看。</span></p>
       </div>
-      <img class="shot" src="screenshots/orchestration-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/orchestration-light.webp" width="3264" height="2084" loading="lazy"
         alt="A conversation splitting its work between Codex and Grok, then asking Codex and Claude to review">
     </div>
 
@@ -286,7 +289,7 @@
         <h3><span class="en">Read every change before it lands.</span><span class="zh">每个改动，合并前都看一遍。</span></h3>
         <p><span class="en">Split or unified diffs, comments on a line that go back to the agent, then commit, push and open the pull request without leaving the app.</span><span class="zh">并排或单栏 diff，在某一行评论会发回给智能体；提交、推送、开 PR，都不用离开 App。</span></p>
       </div>
-      <img class="shot" src="screenshots/review-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/review-light.webp" width="3264" height="2084" loading="lazy"
         alt="A workspace's changes side by side, with a box to ask the agent about them">
     </div>
 
@@ -296,7 +299,7 @@
         <h3><span class="en">Know when an agent needs you.</span><span class="zh">智能体需要你时，一眼就知道。</span></h3>
         <p><span class="en">Agents report in the Mac's notch, the iPhone's Dynamic Island and the Lock Screen. Approve right there, or jump into the conversation.</span><span class="zh">智能体的进展显示在 Mac 刘海、iPhone 灵动岛和锁屏上。直接在那里批准，或者点开对话。</span></p>
       </div>
-      <img class="shot" src="screenshots/island-dark.webp" width="3360" height="1400" loading="lazy"
+      <img class="shot" src="screenshots/island-light.webp" width="3360" height="1400" loading="lazy"
         alt="The island open under the notch: a conversation waiting for approval, two running, one done, and each provider's usage left; on the iPhone, the same approval arriving">
     </div>
 
@@ -306,7 +309,7 @@
         <h3><span class="en">⌘K to anything.</span><span class="zh">⌘K，直达一切。</span></h3>
         <p><span class="en">Any conversation, project, automation or action, a few keys away, even while you type to an agent.</span><span class="zh">任意对话、项目、自动化或操作，敲几个键就到，给智能体打字时也能用。</span></p>
       </div>
-      <img class="shot" src="screenshots/palette-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/palette-light.webp" width="3264" height="2084" loading="lazy"
         alt="The command palette over a conversation">
     </div>
 
@@ -316,7 +319,7 @@
         <h3><span class="en">Tell one agent, and every agent knows.</span><span class="zh">告诉一个智能体，所有智能体都记得。</span></h3>
         <p><span class="en">One memory for Claude, Codex, Gemini, Antigravity, Grok and DeepSeek: how you like to work, and what each project needs. Agents search it and save to it through an MCP server; what a worker suggests waits for you to keep. It is plain files you can read and edit.</span><span class="zh">一份记忆，Claude、Codex、Gemini、Antigravity、Grok 和 DeepSeek 共用：你的工作习惯，以及每个项目要注意的事。智能体通过 MCP 服务查询和写入；子任务提出的记忆要等你确认才生效。都是普通文件，随时可以查看和修改。</span></p>
       </div>
-      <img class="shot" src="screenshots/memory-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/memory-light.webp" width="3264" height="2084" loading="lazy"
         alt="Settings, Memory: what every agent remembers of you and of each project, one memory a worker suggested waiting for review">
     </div>
 
@@ -326,7 +329,7 @@
         <h3><span class="en">Set it up once, for every agent.</span><span class="zh">配一次，所有智能体都能用。</span></h3>
         <p><span class="en">A skill or an MCP server one agent has, every agent can have: Aries writes each into that agent’s own files, the way it reads them. See who has what and how much each skill is used, and share the rest in one click.</span><span class="zh">某个智能体有的技能或 MCP 服务，其他智能体也都能用：Aries 按各自的格式写进它们自己的配置文件。谁有什么、每个技能用了多少，一目了然；没共享的一键共享。</span></p>
       </div>
-      <img class="shot" src="screenshots/skills-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/skills-light.webp" width="3264" height="2084" loading="lazy"
         alt="Settings, Skills: the skills each agent has, which are shared with every agent, and how much each is used">
     </div>
 
@@ -336,7 +339,7 @@
         <h3><span class="en">Secrets, without pasting them.</span><span class="zh">密钥不用再到处粘贴。</span></h3>
         <p><span class="en">Give agents their API keys as 1Password references. Aries reads them when an agent starts and hands them over as environment variables, telling the agent their names, never their values. With a service account, a conversation from your phone or a nightly automation can read them too.</span><span class="zh">用 1Password 引用把 API 密钥交给智能体。智能体启动时 Aries 从 1Password 读取，作为环境变量传进去，只告诉智能体变量名，从不暴露值。配上服务账号，手机上发起的对话、夜里跑的自动化也能读到。</span></p>
       </div>
-      <img class="shot" src="screenshots/secrets-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/secrets-light.webp" width="3264" height="2084" loading="lazy"
         alt="Settings, Environment: secrets kept as 1Password references, and how Aries reads them">
     </div>
 
@@ -346,7 +349,7 @@
         <h3><span class="en">Talk to your agents.</span><span class="zh">直接对智能体说话。</span></h3>
         <p><span class="en">Dictate with macOS, or with a speech model that runs on your Mac (SenseVoice, Qwen3-ASR) and knows your project’s terms. On the phone it is your Mac that listens, and the words appear as you speak.</span><span class="zh">用 macOS 自带听写，或在 Mac 上运行的语音模型（SenseVoice、Qwen3-ASR），还能认识你项目里的专有名词。在手机上说话时由 Mac 来识别，边说边出字。</span></p>
       </div>
-      <img class="shot" src="screenshots/voice-dark.webp" width="3264" height="2084" loading="lazy"
+      <img class="shot" src="screenshots/voice-light.webp" width="3264" height="2084" loading="lazy"
         alt="Settings, Dictation: macOS dictation, two speech models to run on the Mac, or a cloud service">
     </div>
 
