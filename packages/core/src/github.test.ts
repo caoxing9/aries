@@ -3,6 +3,7 @@ import {
   isBarePullRequestLink,
   parsePullRequestUrl,
   shortPullRequestLabel,
+  splitBarePullRequestLink,
   splitPullRequestLinks,
   validGithubRepo,
 } from './github'
@@ -83,6 +84,24 @@ describe('github pull request links', () => {
       isBarePullRequestLink('github.com/caoxing9/aries/pull/198', 'https://github.com/caoxing9/aries/pull/198'),
     ).toBe(true)
     expect(isBarePullRequestLink('PR #198', 'https://github.com/caoxing9/aries/pull/198')).toBe(false)
+  })
+
+  it('separates text that a Markdown autolink parser absorbed after a bare PR URL', () => {
+    expect(
+      splitBarePullRequestLink(
+        'https://github.com/caoxing9/aries/pull/570（已',
+        'https://github.com/caoxing9/aries/pull/570（已',
+      ),
+    ).toEqual({
+      pr: { repo: 'caoxing9/aries', number: 570, url: 'https://github.com/caoxing9/aries/pull/570' },
+      trailing: '（已',
+    })
+    expect(
+      splitBarePullRequestLink(
+        '完成 [PR](https://github.com/caoxing9/aries/pull/570)',
+        'https://github.com/caoxing9/aries/pull/570',
+      ),
+    ).toBeNull()
   })
 
   it('splits PR links out of plain text while preserving punctuation', () => {
