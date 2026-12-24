@@ -914,7 +914,11 @@ impl Claude {
                 }
             }
             // Said when where the plan's limits stand changes.
-            Some("rate_limit_event") => self.limits(&event["rate_limit_info"]),
+            Some("rate_limit_event") => {
+                let info = &event["rate_limit_info"];
+                crate::claude_usage::saw(&self.start.settings, info);
+                self.limits(info);
+            }
             Some("result") if self.lost(&event) => self.renew().await?,
             Some("result") => self.result(&event),
             Some("control_request") => {
@@ -1667,11 +1671,18 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
         "--verbose",
     ]
     .map(str::to_owned);
-    let mut process = Some(Process::spawn("claude", settings, cwd, &args, &[])?);
+    let answer = initialized(settings, cwd, &args).await?;
+    Ok(with_skills_marked(answer["commands"].clone()))
+}
+
+/// What a Claude Code of its own, started for this and stopped after,
+/// answers a client that introduces itself: its commands, its models.
+async fn initialized(settings: &Value, cwd: &str, args: &[String]) -> io::Result<Value> {
+    let mut process = Some(Process::spawn("claude", settings, cwd, args, &[])?);
     let asking = async {
         if let Some(process) = &mut process {
             process
-                .send(&json!({"type":"control_request","request_id":"commands","request":{"subtype":"initialize"}}))
+                .send(&json!({"type":"control_request","request_id":"hello","request":{"subtype":"initialize"}}))
                 .await?;
         }
         loop {
@@ -1682,8 +1693,8 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
                 continue;
             };
             let response = &event["response"];
-            if event["type"] == "control_response" && response["request_id"] == "commands" {
-                return Ok(with_skills_marked(response["response"]["commands"].clone()));
+            if event["type"] == "control_response" && response["request_id"] == "hello" {
+                return Ok(response["response"].clone());
             }
         }
     };
@@ -1700,9 +1711,9 @@ const MODELS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// that is marked stale, and a process started, with none of the user's MCP
 /// servers or hooks, and stopped once the new one is written. Nothing is
 /// sent to a model.
+///
+/// On a setup token it fetches none: the models it answers with are kept.
 pub(crate) async fn refresh_models(settings: &Value) -> Result<(), String> {
-    let before = crate::models::claude_fetched(settings);
-    crate::models::expire_claude(settings);
     let args = [
         "-p",
         "--input-format",
@@ -1716,6 +1727,14 @@ pub(crate) async fn refresh_models(settings: &Value) -> Result<(), String> {
     ]
     .map(str::to_owned);
     let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
+    if crate::models::claude_token(settings).is_some() {
+        let answer = initialized(settings, &cwd, &args)
+            .await
+            .map_err(|error| error.to_string())?;
+        return crate::models::keep_claude(settings, &answer["models"]);
+    }
+    let before = crate::models::claude_fetched(settings);
+    crate::models::expire_claude(settings);
     let mut process =
         Process::spawn("claude", settings, &cwd, &args, &[]).map_err(|error| error.to_string())?;
     let fetched = async {
@@ -1958,6 +1977,63 @@ exec sleep 30"#,
             .await;
         assert!(refreshed.unwrap_err().contains("stopped before"));
         assert!(started.elapsed() < MODELS_WAIT);
+        assert_eq!(crate::models::list("claude", &settings)[0]["id"], "old");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn on_a_setup_token_the_models_are_those_claude_code_answers_with() {
+        let dir = tempfile::tempdir().unwrap();
+        // It leaves the catalog of the sign-in before as it was.
+        let mut settings = keeping_a_catalog(
+            dir.path(),
+            r#"read asked
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"hello","response":{"models":[
+{"value":"default","resolvedModel":"claude-sonnet-5-6","displayName":"Default (recommended)","description":"Sonnet 5.6 · Efficient","supportedEffortLevels":["low","xhigh"]},
+{"value":"sonnet","resolvedModel":"claude-sonnet-5-6","displayName":"Sonnet","description":"Sonnet 5.6 · Efficient","supportedEffortLevels":["low","xhigh"]},
+{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work"},
+{"value":"mine","displayName":"Mine","description":"Custom model"}]}}}' | tr -d '\n'
+echo
+exec sleep 30"#,
+        );
+        // In Claude Code's own settings, as in the provider's.
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-models"}}"#,
+        )
+        .unwrap();
+        assert!(crate::provider::local_signed_in("claude", &settings));
+        let refreshed = tokio::task::LocalSet::new()
+            .run_until(refresh_models(&settings))
+            .await;
+        assert_eq!(refreshed, Ok(()));
+        let models = crate::models::list("claude", &settings);
+        let listed: Vec<_> = models
+            .iter()
+            .map(|model| {
+                (
+                    model["id"].as_str().unwrap(),
+                    model["label"].as_str().unwrap(),
+                    model["isDefault"] == true,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("claude-sonnet-5-6", "Sonnet 5.6", true),
+                ("claude-opus-5-6", "Opus 5.6", false),
+                ("mine", "Mine", false),
+            ]
+        );
+        assert_eq!(
+            models[0]["thinkingOptions"],
+            json!([{"id":"low","label":"Low"},{"id":"xhigh","label":"Extra high"}])
+        );
+        assert!(crate::models::claude_fetched(&settings) > 1000);
+
+        // An API key goes before the token: the catalog again.
+        settings["env"]["ANTHROPIC_API_KEY"] = json!("key");
         assert_eq!(crate::models::list("claude", &settings)[0]["id"], "old");
     }
 

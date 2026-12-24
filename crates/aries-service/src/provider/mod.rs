@@ -1206,15 +1206,6 @@ fn non_empty_env(settings: &Value, key: &str) -> bool {
         || env::var(key).is_ok_and(|v| !v.trim().is_empty())
 }
 
-fn truthy_env(settings: &Value, key: &str) -> bool {
-    let is_on = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
-    settings
-        .pointer(&format!("/env/{key}"))
-        .and_then(Value::as_str)
-        .is_some_and(is_on)
-        || env::var(key).is_ok_and(|v| is_on(&v))
-}
-
 fn non_empty_file(path: &std::path::Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
@@ -1234,11 +1225,22 @@ fn claude_json_has_oauth(path: &std::path::Path) -> bool {
 pub(crate) fn local_signed_in(family: &str, settings: &Value) -> bool {
     match family {
         "claude" => {
-            if non_empty_env(settings, "ANTHROPIC_API_KEY")
-                || non_empty_env(settings, "ANTHROPIC_AUTH_TOKEN")
-                || non_empty_env(settings, "ANTHROPIC_BASE_URL")
-                || truthy_env(settings, "CLAUDE_CODE_USE_BEDROCK")
-                || truthy_env(settings, "CLAUDE_CODE_USE_VERTEX")
+            let env = crate::models::claude_env(settings);
+            let on = |name| {
+                env(name).is_some_and(|value| {
+                    matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+                })
+            };
+            if [
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_BASE_URL",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+            ]
+            .into_iter()
+            .any(|name| env(name).is_some())
+                || on("CLAUDE_CODE_USE_BEDROCK")
+                || on("CLAUDE_CODE_USE_VERTEX")
             {
                 return true;
             }

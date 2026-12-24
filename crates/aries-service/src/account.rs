@@ -268,7 +268,7 @@ async fn codex(settings: &Value, method: &str, params: &Value) -> Result<Value, 
         .map_err(|error| error.to_string())
 }
 
-fn iso(date: &Value) -> Option<String> {
+pub(crate) fn iso(date: &Value) -> Option<String> {
     if let Some(number) = date.as_i64() {
         return if number < 1_000_000_000_000 {
             chrono::DateTime::from_timestamp(number, 0)

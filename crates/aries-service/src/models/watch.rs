@@ -71,9 +71,12 @@ impl Source {
             ),
             "grok" => provider::grok::profile(settings),
             "dsh" => provider::dsh::profile(settings),
-            "claude" => kept(settings, "CLAUDE_CONFIG_DIR", ".claude")
-                .display()
-                .to_string(),
+            "claude" => {
+                let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
+                // Another sign-in, another list.
+                let token = super::claude_token(settings).map_or("", |_| ":token");
+                format!("{}{token}", dir.display())
+            }
             _ => String::new(),
         };
         Self { program, profile }
