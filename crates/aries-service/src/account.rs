@@ -408,6 +408,40 @@ async fn codex_usage(name: &str, settings: &Value, force: bool) -> Option<Value>
         .await
 }
 
+/// The plan windows Codex reports, each named for how long it lasts
+/// (`windowDurationMins`): a plan may report only a weekly window, and reports it
+/// as `primary`. Only a window that does not say its length is named by its place.
+fn codex_windows(limits: &Value) -> Vec<Value> {
+    let mut windows = Vec::new();
+    for (id, kind, label) in [
+        ("primary", "session", "Session"),
+        ("secondary", "weekly", "Weekly"),
+    ] {
+        let window = &limits[id];
+        if !window.is_object() {
+            continue;
+        }
+        let (kind, label) = match window["windowDurationMins"].as_i64() {
+            Some(300) => ("session", "Session".to_owned()),
+            Some(10_080) => ("weekly", "Weekly".to_owned()),
+            // 28 to 31 days.
+            Some(40_320..=44_640) => ("monthly", "Monthly".to_owned()),
+            Some(1_440) => ("other", "Daily".to_owned()),
+            Some(mins) if mins > 0 && mins % 60 == 0 => ("other", format!("{} hours", mins / 60)),
+            Some(mins) if mins > 0 => ("other", format!("{mins} minutes")),
+            _ => (kind, label.to_owned()),
+        };
+        windows.push(json!({
+            "id": id,
+            "kind": kind,
+            "label": label,
+            "usedPct": window["usedPercent"],
+            "resetsAt": iso(&window["resetsAt"]),
+        }));
+    }
+    windows
+}
+
 async fn codex_usage_uncached(name: &str, settings: &Value) -> Option<Value> {
     provider::executable("codex", settings)?;
     let label = settings["label"]
@@ -419,21 +453,7 @@ async fn codex_usage_uncached(name: &str, settings: &Value) -> Option<Value> {
         match codex(settings, "account/rateLimits/read", &Value::Null).await {
             Ok(limits) => {
                 let limits = &limits["rateLimits"];
-                let mut windows = Vec::new();
-                for (id, kind, label) in [
-                    ("primary", "session", "Session"),
-                    ("secondary", "weekly", "Weekly"),
-                ] {
-                    if limits[id].is_object() {
-                        windows.push(json!({
-                            "id": id,
-                            "kind": kind,
-                            "label": label,
-                            "usedPct": limits[id]["usedPercent"],
-                            "resetsAt": iso(&limits[id]["resetsAt"]),
-                        }));
-                    }
-                }
+                let windows = codex_windows(limits);
                 json!({"providerId":name,"family":"codex","displayName":label,"planLabel":limits["planType"],"windows":windows})
             }
             Err(error) => {
@@ -585,6 +605,43 @@ mod tests {
         assert_eq!(hit["windows"][0]["usedPct"], 15.0);
         assert!(hit["cachedAgeSecs"].as_u64().is_some());
         assert!(cached_quota("test-cached-err").is_none());
+    }
+
+    #[test]
+    fn codex_windows_are_named_for_how_long_they_last() {
+        // A plan with only a weekly window reports it as `primary`.
+        let weekly_only = codex_windows(&json!({
+            "primary": {"usedPercent": 17, "windowDurationMins": 10080, "resetsAt": 1798431488},
+            "secondary": null,
+        }));
+        assert_eq!(weekly_only.len(), 1);
+        assert_eq!(weekly_only[0]["id"], "primary");
+        assert_eq!(weekly_only[0]["kind"], "weekly");
+        assert_eq!(weekly_only[0]["label"], "Weekly");
+        assert_eq!(weekly_only[0]["usedPct"], 17);
+
+        let both = codex_windows(&json!({
+            "primary": {"usedPercent": 1, "windowDurationMins": 300},
+            "secondary": {"usedPercent": 2, "windowDurationMins": 10080},
+        }));
+        let kinds: Vec<_> = both.iter().map(|w| w["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["session", "weekly"]);
+
+        // No length said: named by its place, as before.
+        let unsaid = codex_windows(&json!({
+            "primary": {"usedPercent": 1},
+            "secondary": {"usedPercent": 2, "windowDurationMins": null},
+        }));
+        let kinds: Vec<_> = unsaid.iter().map(|w| w["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["session", "weekly"]);
+
+        let odd = codex_windows(&json!({
+            "primary": {"usedPercent": 1, "windowDurationMins": 1440},
+            "secondary": {"usedPercent": 2, "windowDurationMins": 43200},
+        }));
+        assert_eq!(odd[0]["kind"], "other");
+        assert_eq!(odd[0]["label"], "Daily");
+        assert_eq!(odd[1]["kind"], "monthly");
     }
 
     #[test]
