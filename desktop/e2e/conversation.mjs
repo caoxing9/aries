@@ -1,7 +1,7 @@
 // The conversation area end to end, in the real app on a service of its
 // own: a picture pasted and a file uploaded, a sub-agent and its read-only
 // view, slash commands and @ mentions, a message queued while the agent
-// works, find and the outline, background work and its stop, rewind and
+// works, ⌃Return sending what is queued, find and the outline, background work and its stop, rewind and
 // fork. Screenshots go to e2e/shots/conversation-*.png.
 //   pnpm run build && node e2e/conversation.mjs
 import { writeFileSync } from 'node:fs'
@@ -258,6 +258,46 @@ try {
       .click()
     await page.waitForTimeout(700)
     await page.mouse.move(400, 400)
+  })
+
+  await step('⌃Return sends what is queued, first to last', async () => {
+    const queued = page.locator('[data-testid=queue]')
+    const sent = (words) => page.locator('[data-prompt]').filter({ hasText: words })
+    const draft = () =>
+      composer().evaluate((el) => [...el.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'))
+    const kept = async (want) => {
+      const got = await draft()
+      if (got !== want) throw new Error(`the draft: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)
+    }
+    await composer().fill('List the files slowly.')
+    await composer().press('Enter')
+    await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30_000 })
+    for (const words of ['Queued before', 'Queued after']) {
+      await composer().fill(words)
+      await composer().press('Enter')
+    }
+    await queued.getByText('Queued before').waitFor()
+    await composer().fill('half a thought')
+    await queued.getByRole('button', { name: 'Steer' }).hover()
+    await page.getByRole('tooltip').filter({ hasText: '⌃⏎' }).waitFor({ timeout: 5000 })
+    await shot('queued-steer-key')
+    await composer().press('Control+Enter')
+    await queued.getByText('Queued after').waitFor()
+    await sent('Queued before').waitFor()
+    if (await sent('Queued after').count()) throw new Error('⌃Return sent more than the first')
+    // With words typed, the send-as menu is what shows that it works.
+    if (!(await page.getByRole('button', { name: 'Send as' }).isVisible()))
+      throw new Error('the turn ended before ⌃Return was tried')
+    await kept('half a thought')
+    await composer().press('Control+Enter')
+    await queued.waitFor({ state: 'detached' })
+    await sent('Queued after').waitFor()
+    await kept('half a thought')
+    // Nothing queued: a new line, as before.
+    await composer().press('Control+Enter')
+    await kept('half a thought\n')
+    await composer().fill('')
+    await idle()
   })
 
   await step('background work and its stop', async () => {

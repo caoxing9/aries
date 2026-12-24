@@ -2,7 +2,8 @@
 // Return sends,
 // Shift+Return (and ⌘/⌥/⌃+Return, ⌃J) breaks the line, ⌃K takes the rest
 // of the line, Tab takes a suggestion, ⇧⌘Return sends it the other way
-// while the agent works, ↑ and ↓ go through what was sent, Escape closes
+// while the agent works, ⌃Return with messages queued sends the first of
+// them now, ↑ and ↓ go through what was sent, Escape closes
 // the suggestions or (in a conversation) stops the agent. Chips are atoms:
 // an arrow stops on one, selecting it, Backspace takes it whole.
 //
@@ -59,6 +60,8 @@ export interface Handlers {
   submit(): void
   /** ⇧⌘Return: the other way from the setting while the agent works. */
   submitOther?(): void
+  /** ⌃Return: the first queued message sent now; false with none queued (a new line then). */
+  sendQueued?(): boolean
   /** Escape with no suggestions open: true when taken. */
   escape?(): boolean
   /** The suggestions' keys while they show: true when taken. */
@@ -374,6 +377,8 @@ const keys = Prec.highest(
         return true
       },
     },
+    // With nothing queued, a new line (below).
+    { key: 'Ctrl-Enter', run: (v) => of(v.state)?.sendQueued?.() ?? false },
     // A new line: Claude Code's own keys for it too (⌥Return, ⌃J).
     ...['Shift-Enter', 'Mod-Enter', 'Alt-Enter', 'Ctrl-Enter', 'Ctrl-j'].map((key) => ({ key, run: insertNewline })),
     // macOS's ⌃K: the rest of the line, at its end the break after it.

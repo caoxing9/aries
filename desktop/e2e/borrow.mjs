@@ -62,6 +62,7 @@ try {
   await page.evaluate((l) => window.aries.hosts.add('Mac mini', l, ''), link)
   const paired = await page.evaluate(() => window.aries.hosts.state())
   check(paired.current === null && paired.hosts.length === 0, 'paired for its agents, it is not one to switch to')
+  check(paired.lenders[0].trusted === false, 'nor trusted fully, by a link alone')
   const id = paired.lenders[0].id
   await page.evaluate((h) => window.aries.hosts.rename(h, 'Mac mini'), id)
   await page.evaluate((h) => window.aries.hosts.switchTo(h), id)
@@ -207,6 +208,7 @@ try {
   await kind.scrollIntoViewIfNeeded()
   await kind.click()
   await page.getByText(lang === 'zh' ? '远程操作' : 'Remote control').waitFor()
+  await page.getByText(lang === 'zh' ? /配对后默认完全信任/ : /It is trusted fully/).waitFor()
   await page.waitForTimeout(400)
   await t.shot(`borrow-${lang}-5-add`)
   await page.keyboard.press('Escape')

@@ -25,7 +25,7 @@
 
 ---
 
-<img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel; in front, the same conversation on the iPhone">
+<img src="docs/screenshots/conversation-light.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel; in front, the same conversation on the iPhone">
 
 Aries runs your coding agents (Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and DeepSeek Harness) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
@@ -68,62 +68,66 @@ See the [native service guide](docs/native-service.md) for what the host service
 
 **On your phone.** The iPhone app (on the [App Store](https://apps.apple.com/app/aries-ai-agents/id6843902835)) pairs with your Mac by QR code or right over the Wi-Fi: every conversation, its diffs, and its approvals, wherever you are.
 
-<img src="docs/screenshots/nearby-dark.webp" alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
+<img src="docs/screenshots/nearby-light.webp" alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
 
 **At the notch, and on the phone.** The agents at work, at the top of the screen: answer an approval from there, or open a conversation. The iPhone gets the same approval.
 
-<img src="docs/screenshots/island-dark.webp" alt="The island at the notch, open: a conversation waiting for an approval, two running, one done, and what is left of each plan this week">
+<img src="docs/screenshots/island-light.webp" alt="The island at the notch, open: a conversation waiting for an approval, two running, one done, and what is left of each plan">
 
 **Several agents, one task.** Codex builds the index and Grok the page, each on its own worktree; then Codex and Claude review.
 
-<img src="docs/screenshots/orchestration-dark.webp" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side">
+<img src="docs/screenshots/orchestration-light.webp" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side">
 
 **Review.** Every change, side by side or in one column; comment on a line and it goes back to the agent.
 
-<img src="docs/screenshots/review-dark.webp" alt="All of a workspace's changes side by side, with a box to ask the agent about them">
+<img src="docs/screenshots/review-light.webp" alt="All of a workspace's changes side by side, with a box to ask the agent about them">
 
 **⌘K.** Any conversation, project, automation or action.
 
-<img src="docs/screenshots/palette-dark.webp" alt="The command palette over a conversation">
+<img src="docs/screenshots/palette-light.webp" alt="The command palette over a conversation">
 
 **Shared memory.** One memory for every agent, whichever provider: what you like and what each project needs. Agents search it and save to it; a worker's suggestion waits for you.
 
-<img src="docs/screenshots/memory-dark.webp" alt="Settings, Memory: what every agent remembers of you and of each project, one memory a worker suggested waiting for review">
+<img src="docs/screenshots/memory-light.webp" alt="Settings, Memory: what every agent remembers of you and of each project, one memory a worker suggested waiting for review">
 
 **Skills and MCP.** What one agent has, every agent can have: Aries writes each into the agent's own files.
 
-<img src="docs/screenshots/skills-dark.webp" alt="Settings, Skills: the skills each agent has, which are shared with every agent, and how much each is used">
+<img src="docs/screenshots/skills-light.webp" alt="Settings, Skills: the skills each agent has, which are shared with every agent, and how much each is used">
 
-<img src="docs/screenshots/mcp-dark.webp" alt="Settings, MCP: the MCP servers each agent has, and which are not shared with every agent yet">
+<img src="docs/screenshots/mcp-light.webp" alt="Settings, MCP: the MCP servers each agent has, and which are not shared with every agent yet">
 
 **1Password.** API keys as 1Password references, read when an agent starts; agents are told the names, never the values.
 
-<img src="docs/screenshots/secrets-dark.webp" alt="Settings, Environment: secrets kept as 1Password references, and how Aries reads them">
+<img src="docs/screenshots/secrets-light.webp" alt="Settings, Environment: secrets kept as 1Password references, and how Aries reads them">
 
 **Voice.** macOS dictation, or a speech model on your Mac; the phone dictates through the Mac.
 
-<img src="docs/screenshots/voice-dark.webp" alt="Settings, Dictation: macOS dictation, two speech models to run on the Mac, or a cloud service">
+<img src="docs/screenshots/voice-light.webp" alt="Settings, Dictation: macOS dictation, two speech models to run on the Mac, or a cloud service">
 
 <details>
-<summary>The same in light mode</summary>
+<summary>The same in dark mode</summary>
 
-<img src="docs/screenshots/conversation-light.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
+<img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
 
-<img src="docs/screenshots/orchestration-light.webp" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side">
+<img src="docs/screenshots/nearby-dark.webp" alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
 
-<img src="docs/screenshots/review-light.webp" alt="All of a workspace's changes side by side, with a box to ask the agent about them">
+<img src="docs/screenshots/island-dark.webp" alt="The island at the notch, open: a conversation waiting for an approval, two running, one done, and what is left of each plan">
 
-<img src="docs/screenshots/palette-light.webp" alt="The command palette over a conversation">
+<img src="docs/screenshots/orchestration-dark.webp" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side">
 
-<img src="docs/screenshots/memory-light.webp" alt="Settings, Memory, in light mode">
+<img src="docs/screenshots/review-dark.webp" alt="All of a workspace's changes side by side, with a box to ask the agent about them">
 
-<img src="docs/screenshots/skills-light.webp" alt="Settings, Skills, in light mode">
+<img src="docs/screenshots/palette-dark.webp" alt="The command palette over a conversation">
 
-<img src="docs/screenshots/mcp-light.webp" alt="Settings, MCP, in light mode">
+<img src="docs/screenshots/memory-dark.webp" alt="Settings, Memory, in dark mode">
 
-<img src="docs/screenshots/secrets-light.webp" alt="Settings, Environment, in light mode">
+<img src="docs/screenshots/skills-dark.webp" alt="Settings, Skills, in dark mode">
 
-<img src="docs/screenshots/voice-light.webp" alt="Settings, Dictation, in light mode">
+<img src="docs/screenshots/mcp-dark.webp" alt="Settings, MCP, in dark mode">
+
+<img src="docs/screenshots/secrets-dark.webp" alt="Settings, Environment, in dark mode">
+
+<img src="docs/screenshots/voice-dark.webp" alt="Settings, Dictation, in dark mode">
 
 </details>
 

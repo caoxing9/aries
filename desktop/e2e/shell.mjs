@@ -143,11 +143,11 @@ try {
   check(inset >= 110, `with the sidebar hidden the header starts at ${inset}px`)
   await t.shot('shell-2-sidebar-hidden')
   await nativeShot('shell-2-native')
-  // In full screen there are no traffic lights.
+  // In full screen there are no traffic lights: the controls go to the edge, the header with them.
   await send('window:state', { fullScreen: true, focused: true })
   await page.waitForTimeout(100)
   const insetFull = await page.locator('main header').evaluate((h) => parseFloat(getComputedStyle(h).paddingLeft))
-  check(insetFull < 90, `in full screen it starts at ${insetFull}px`)
+  check(inset - insetFull >= 60, `in full screen it starts at ${insetFull}px, ${inset - insetFull}px sooner`)
   await t.shot('shell-3-fullscreen')
   await send('window:state', { fullScreen: false, focused: true })
   await send('menu', 'sidebar.toggle')

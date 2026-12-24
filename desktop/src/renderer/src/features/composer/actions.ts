@@ -358,6 +358,14 @@ export function steerQueued(agentId: string, id: string): void {
   void deliver(agentId, m.text, m.images, m.attachments, agent && isRunning(agent) ? 'steer' : undefined)
 }
 
+/** ⌃Return: the first queued message into the running turn now, the draft left as it is; false with none queued. */
+export function steerFirstQueued(agentId: string): boolean {
+  const first = useConversation.getState().queues[agentId]?.[0]
+  if (!first) return false
+  steerQueued(agentId, first.id)
+  return true
+}
+
 export function unqueue(agentId: string, id: string): void {
   useConversation.setState((s) => ({
     queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q: Queued) => q.id !== id) },

@@ -378,7 +378,7 @@ async function pairNearby(c: NearbyComputer, use: PairUse): Promise<void> {
       abort.signal,
       use,
     )
-    const added = addHost(c.name, link, '')
+    const added = addHost(c.name, link, '', true)
     progress.done = true
     say()
     cameWith(added)
@@ -407,10 +407,10 @@ export function startHosts(): void {
   handle('hosts:state', state)
   handle('hosts:endpoint', endpointById)
   handle('hosts:switch', (id: string | null) => switchTo(id))
-  handle('hosts:add', (name: string, url: string, password: string) => {
+  handle('hosts:add', (name: string, url: string, password: string, byHand?: boolean) => {
     // A link saved already (opened again): that host, not a second one.
     const saved = loadHosts().hosts.find((h) => h.url === String(url ?? '').trim())
-    cameWith(saved ?? addHost(String(name ?? ''), String(url ?? ''), String(password ?? '')))
+    cameWith(saved ?? addHost(String(name ?? ''), String(url ?? ''), String(password ?? ''), byHand === true))
   })
   handle('hosts:rename', (id: string, name: string) => {
     renameHost(id, name)

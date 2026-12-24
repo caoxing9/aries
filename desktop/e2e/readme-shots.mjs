@@ -5,7 +5,10 @@
 //
 //   node e2e/readme-shots.mjs [--out <dir>] [--live] [--phone <simulator udid>]
 //
-// Each scene in light and dark, at twice the pixels. With `--phone`, the
+// Each scene in light and dark, at twice the pixels: the page captured alone
+// (`window-<scene>-<mode>.png`), then drawn as a window on its mode's
+// wallpaper (`readme-stage.mjs`). The window itself stays unseen and never
+// takes the keyboard, as in every e2e run. With `--phone`, the
 // phone app in that Simulator (booted, a Release build installed, see
 // mobile/README.md) pairs with the same computer and each scene is taken on
 // it too (`phone-<scene>-<mode>.png`). Then `readme-island.mjs` and
@@ -14,16 +17,17 @@
 // `--live` leaves the window open (visible) instead of capturing.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startMock } from './mock-anthropic.mjs'
+import { dataUrl, drawSheet, drawWindow } from './readme-stage.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(join(desktop, 'package.json'))
-const { _electron } = require('playwright-core')
+const { _electron, chromium } = require('playwright-core')
 const electronPath = require('electron')
 const service = process.env.ARIES_SERVICE_BIN || join(desktop, '..', 'target', 'debug', 'aries-service')
 
@@ -235,7 +239,7 @@ const MEMORY = [
     text: 'The theme is set from an inline script in <head>, before the first paint',
     origin: 'agent',
     provider: 'claude',
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
     conversation: 'Dark mode flickers on first load',
   },
   {
@@ -245,7 +249,7 @@ const MEMORY = [
     origin: 'agent',
     status: 'candidate',
     provider: 'codex',
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-astra',
     conversation: 'Review the rate limiter',
   },
 ]
@@ -291,7 +295,7 @@ files(home, {
     2,
   ),
   '.codex/config.toml':
-    'model = "gpt-5.5"\n\n[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n\n[mcp_servers.sentry]\nurl = "https://mcp.sentry.dev/mcp"\n',
+    'model = "gpt-6.2-astra"\n\n[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n\n[mcp_servers.sentry]\nurl = "https://mcp.sentry.dev/mcp"\n',
   '.gemini/settings.json': '{}',
   '.grok/config.toml': '',
 })
@@ -430,7 +434,7 @@ const timeline = (id, items) =>
   )
 
 // The hero: rate limiting, done, with its diff waiting in the worktree.
-agent('a-rate', 'w-rate', 'Add rate limiting to the public API', 'claude', 'claude-opus-5-5', 1)
+agent('a-rate', 'w-rate', 'Add rate limiting to the public API', 'claude', 'claude-opus-5-6', 1)
 const r = (p) => join(rateDir, p)
 timeline('a-rate', [
   {
@@ -526,7 +530,7 @@ Both tests pass. The buckets live in memory, so each instance counts on its own;
   },
 ])
 
-agent('a-rate-docs', 'w-rate', 'Review the rate limiter', 'codex', 'gpt-5.5', 2)
+agent('a-rate-docs', 'w-rate', 'Review the rate limiter', 'codex', 'gpt-6.2-astra', 2)
 timeline('a-rate-docs', [
   { type: 'user_message', messageId: 'u-rd', text: 'Review the rate limiter for edge cases.', at: ago(3) },
   {
@@ -536,7 +540,7 @@ timeline('a-rate-docs', [
   },
 ])
 
-agent('a-node', 'w-api', 'Upgrade to Node 22', 'codex', 'gpt-5.5', 44)
+agent('a-node', 'w-api', 'Upgrade to Node 22', 'codex', 'gpt-6.2-astra', 44)
 timeline('a-node', [
   {
     type: 'user_message',
@@ -551,7 +555,7 @@ timeline('a-node', [
   },
 ])
 
-agent('a-dark', 'w-web', 'Dark mode flickers on first load', 'claude', 'claude-sonnet-5-5', 6, {
+agent('a-dark', 'w-web', 'Dark mode flickers on first load', 'claude', 'claude-sonnet-5-6', 6, {
   requiresAttention: true,
   attentionReason: 'permission',
 })
@@ -595,8 +599,34 @@ timeline('a-notes', [
   { type: 'assistant_message', text: 'Added to `changelog.md`: 12 pull requests, grouped by area.', at: ago(180) },
 ])
 
+// Archived conversations that used the skills: Settings says how much each is used.
+for (const [provider, model, uses] of [
+  [
+    'claude',
+    'claude-opus-5-6',
+    { 'frontend-design': [95, 1500, 4400], 'release-notes': [1440], 'incident-triage': [7300] },
+  ],
+  ['codex', 'gpt-6.2-astra', { 'postgres-readonly': [310, 2900], pdf: [5800], 'release-notes': [11_500] }],
+]) {
+  const id = `a-skills-${provider}`
+  agent(id, 'w-api', 'Skills at work', provider, model, 95, { archivedAt: ago(90) })
+  timeline(
+    id,
+    Object.entries(uses).flatMap(([skill, times]) =>
+      times.map((min) => ({
+        type: 'tool_call',
+        callId: `${skill}-${min}`,
+        name: 'Skill',
+        status: 'completed',
+        detail: { type: 'unknown', input: { skill } },
+        at: ago(min),
+      })),
+    ),
+  )
+}
+
 // A conversation that split its work among agents of other providers.
-agent('a-search', 'w-web', 'Ship search v2', 'claude', 'claude-opus-5-5', 12, {
+agent('a-search', 'w-web', 'Ship search v2', 'claude', 'claude-opus-5-6', 12, {
   segments: [],
 })
 const worker = (id, title, provider, model, role, minutes, extra = {}) =>
@@ -619,7 +649,7 @@ const worker = (id, title, provider, model, role, minutes, extra = {}) =>
       ...extra,
     },
   })
-worker('o-index', 'Build the search index', 'codex', 'gpt-5.5', 'worker', 24, {
+worker('o-index', 'Build the search index', 'codex', 'gpt-6.2-astra', 'worker', 24, {
   worktreeDir: searchDirs['o-index'],
   branch: 'search/index',
   diffStat: { additions: 312, deletions: 48, files: ['lib/search/index.ts'] },
@@ -629,8 +659,8 @@ worker('o-ui', 'Search box and results page', 'grok', 'grok-build', 'worker', 22
   branch: 'search/ui',
   diffStat: { additions: 186, deletions: 21, files: ['app/search/page.tsx'] },
 })
-worker('o-review-a', 'Review: ranking and edge cases', 'codex', 'gpt-5.5', 'reviewer', 15)
-worker('o-review-b', 'Review: accessibility', 'claude', 'claude-sonnet-5-5', 'reviewer', 14)
+worker('o-review-a', 'Review: ranking and edge cases', 'codex', 'gpt-6.2-astra', 'reviewer', 15)
+worker('o-review-b', 'Review: accessibility', 'claude', 'claude-sonnet-5-6', 'reviewer', 14)
 const INDEX = `export interface Doc {
   id: string
   title: string
@@ -747,10 +777,10 @@ timeline('a-search', [
 
 | | Who | Result |
 | --- | --- | --- |
-| Index | Codex · GPT-5.5 | +312 −48, 41 tests |
+| Index | Codex · GPT-6.2 | +312 −48, 41 tests |
 | Results page | Grok Build | +186 −21 |
-| Ranking review | Codex · GPT-5.5 | 1 fix: empty queries |
-| Accessibility review | Claude · Sonnet 5.5 | Passed |
+| Ranking review | Codex · GPT-6.2 | 1 fix: empty queries |
+| Accessibility review | Claude · Sonnet 5.6 | Passed |
 
 Search answers in under 20 ms on 10,000 documents, against 900 ms before.`,
     at: ago(12),
@@ -798,20 +828,13 @@ const env = {
   ARIES_SERVICE_HOME: serviceHome,
   ARIES_SERVICE_BIN: join(bin, 'aries-service'),
   ARIES_E2E: '1',
-  // On screen for real: the sidebar's material is the system's, drawn only in a window that is shown.
-  ARIES_E2E_VISIBLE: '1',
+  ...(live ? { ARIES_E2E_VISIBLE: '1' } : {}),
 }
 delete env.ELECTRON_RUN_AS_NODE
 
-// The window's size, in points; the shots are the main screen's pixels (twice these on a Retina screen).
+// The window's size, in points.
 const W = 1520
 const H = 930
-// What the sidebar's material shows through: a wallpaper of our own, not the desktop's.
-const WALLPAPER = `<html><body style="margin:0;background:
-  radial-gradient(1200px 700px at 15% 100%, #ff2d9566, transparent 60%),
-  radial-gradient(1000px 600px at 90% 90%, #6a5cff66, transparent 60%),
-  radial-gradient(900px 500px at 50% 0%, #00e5ff22, transparent 60%),
-  linear-gradient(180deg,#0b0820 0%,#1a0f33 55%,#2b1144 100%)"></body></html>`
 
 const app = await _electron.launch({
   executablePath: electronPath,
@@ -826,44 +849,16 @@ page.on('pageerror', (e) => errors.push(e.message))
 await page.emulateMedia({ reducedMotion: 'reduce' })
 await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 
-/** The wallpaper behind, and the window in front of it at its size, focused (an unfocused window's material is greyer). */
-async function stage() {
-  await app.evaluate(
-    async ({ BrowserWindow, app: electron, screen }, { W, H, wallpaper }) => {
-      const area = screen.getPrimaryDisplay().workArea
-      const [main] = BrowserWindow.getAllWindows().filter((w) => w.getTitle() !== 'backdrop')
-      let back = globalThis.readmeBackdrop
-      if (!back) {
-        back = new BrowserWindow({
-          ...area,
-          frame: false,
-          focusable: false,
-          show: false,
-          hasShadow: false,
-          title: 'backdrop',
-        })
-        await back.loadURL(`data:text/html,${encodeURIComponent(wallpaper)}`)
-        back.setTitle('backdrop')
-        globalThis.readmeBackdrop = back
-      }
-      back.showInactive()
-      main.setBounds({
-        x: Math.round(area.x + (area.width - W) / 2),
-        y: Math.round(area.y + (area.height - H) / 2),
-        width: W,
-        height: H,
-      })
-      main.show()
-      main.moveTop()
-      electron.focus({ steal: true })
-      main.focus()
-    },
-    { W, H, wallpaper: WALLPAPER },
-  )
-}
+await app.evaluate(
+  ({ BrowserWindow }, { W, H }) => BrowserWindow.getAllWindows()[0].setBounds({ width: W, height: H }),
+  { W, H },
+)
+// Draws the windows on their wallpapers.
+const studio = await chromium.launch({ channel: 'chrome' })
 
 const cleanup = async () => {
   await app.close().catch(() => {})
+  await studio.close().catch(() => {})
   try {
     execFileSync(service, ['daemon', 'stop', '--home', serviceHome], { env, stdio: 'ignore' })
   } catch {}
@@ -878,7 +873,7 @@ async function appearance(mode) {
     const layout = JSON.parse(localStorage.getItem('aries.layout') ?? '{}')
     localStorage.setItem('aries.layout', JSON.stringify({ ...layout, rightWidth: 560 }))
   }, mode)
-  // The window's own appearance (its material, its traffic lights) follows the app's, not the page's.
+  // The app's own appearance too, not the page's only.
   await app.evaluate(({ nativeTheme }, mode) => {
     nativeTheme.themeSource = mode
   }, mode)
@@ -891,42 +886,19 @@ async function appearance(mode) {
     nativeTheme.themeSource = mode
   }, mode)
   await page.waitForTimeout(500)
-  await stage()
 }
 
-/** Around the window in a shot: the wallpaper its shadow falls on, in points. */
-const MARGIN = 56
-
 /**
- * The window on its wallpaper, as the screen shows it: the sidebar's material
- * with the wallpaper through it, the traffic lights, corners and shadow. A
- * window captured alone has no material (nothing behind it is composited),
- * so this is the screen around it. Screen Recording is granted to an app:
- * ARIES_SHOT_APP is one that takes `rect <x> <y> <w> <h> <out.png>` (a capture
- * made from a shell is the shell's host's to grant), else `screencapture -R`.
+ * The window's page alone, transparent where the sidebar's material would show
+ * (`window-<name>.png`), and drawn as a window on its wallpaper (`<name>.png`).
  */
-const shot = async (name, clip = null) => {
-  await stage()
+const shot = async (scene, mode) => {
+  const name = `${scene}-${mode}`
   await page.waitForTimeout(900)
-  const b = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((w) => w.getTitle() !== 'backdrop')
-      .getBounds(),
-  )
-  // `clip`: a part of the window (its points), instead of all of it on its wallpaper.
-  const rect = (
-    clip
-      ? [b.x + clip.x, b.y + clip.y, clip.width, clip.height]
-      : [b.x - MARGIN, b.y - MARGIN, b.width + 2 * MARGIN, b.height + 2 * MARGIN]
-  ).map((n) => String(Math.round(n)))
   const path = join(out, `${name}.png`)
-  rmSync(path, { force: true })
-  if (process.env.ARIES_SHOT_APP) {
-    execFileSync('open', ['-n', '-W', process.env.ARIES_SHOT_APP, '--args', 'rect', ...rect, path])
-  } else {
-    execFileSync('screencapture', ['-x', `-R${rect.join(',')}`, path])
-  }
-  if (!existsSync(path)) throw new Error(`no capture of ${name}`)
+  const alone = join(out, `window-${name}.png`)
+  await page.screenshot({ path: alone, omitBackground: true })
+  await drawWindow(studio, dataUrl(alone), { width: W, height: H }, mode, path)
   console.log('captured', path)
 }
 
@@ -1063,6 +1035,14 @@ if (live) {
 }
 
 try {
+  // The computers nearby are made up: the real network's are colleagues'.
+  await app.evaluate(({ ipcMain }, list) => {
+    ipcMain.removeHandler('hosts:nearby')
+    ipcMain.handle('hosts:nearby', async () => {
+      await new Promise((r) => setTimeout(r, 200))
+      return list
+    })
+  }, NEARBY)
   for (const mode of ['light', 'dark']) {
     await appearance(mode)
     await open('Add rate limiting to the public API')
@@ -1075,11 +1055,11 @@ try {
     for (const f of ['docs/api.md', 'src/__tests__/rateLimit.test.ts']) {
       await changes.getByText(f, { exact: true }).first().click()
     }
-    await shot(`conversation-${mode}`)
+    await shot('conversation', mode)
 
     await page.keyboard.press('Meta+k')
     await page.waitForTimeout(400)
-    await shot(`palette-${mode}`)
+    await shot('palette', mode)
     await page.keyboard.press('Escape')
 
     await changes.getByRole('button', { name: 'Open in a tab' }).first().click()
@@ -1089,7 +1069,7 @@ try {
     for (const f of ['docs/api.md', 'src/__tests__/rateLimit.test.ts', 'src/middleware/rateLimit.ts']) {
       await tab.getByText(f, { exact: true }).first().click()
     }
-    await shot(`review-${mode}`)
+    await shot('review', mode)
     await page.getByRole('button', { name: 'Toggle explorer' }).first().click()
 
     await open('Ship search v2')
@@ -1100,7 +1080,7 @@ try {
       .first()
       .click()
     await page.getByTestId('workers-panel').waitFor({ timeout: 10_000 })
-    await shot(`orchestration-${mode}`)
+    await shot('orchestration', mode)
 
     // What every agent shares, in Settings.
     await page.keyboard.press('Meta+Comma')
@@ -1116,41 +1096,32 @@ try {
       await page.getByText(ready).first().waitFor({ timeout: 15_000 })
       await page.waitForTimeout(800)
       await page.mouse.move(0, 0)
-      await shot(`${scene}-${mode}`)
+      await shot(scene, mode)
     }
     await nav.getByRole('button', { name: 'General' }).click()
     await page.getByText('Recognition').first().scrollIntoViewIfNeeded()
     await page.waitForTimeout(600)
-    await shot(`voice-${mode}`)
+    await shot('voice', mode)
+    await page.keyboard.press('Escape')
+
+    // Same Wi-Fi: the Add host sheet listing the computers nearby, with room on its right for the phone.
+    await open('Add rate limiting to the public API')
+    await page.locator('aside, nav').getByText('Aries', { exact: true }).first().click()
+    await page.waitForTimeout(300)
+    await page.getByText('Add host…', { exact: true }).first().click()
+    await page.getByText("Mia's MacBook Pro").first().waitFor({ timeout: 10_000 })
+    await page.waitForTimeout(400)
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => document.activeElement?.blur())
+    const sheet = page.getByRole('dialog').first()
+    const box = await sheet.boundingBox()
+    const radius = await sheet.evaluate((el) => Number.parseFloat(getComputedStyle(el).borderTopLeftRadius))
+    const alone = join(out, `sheet-nearby-${mode}.png`)
+    await page.waitForTimeout(900)
+    await page.screenshot({ path: alone, clip: box })
+    await drawSheet(studio, dataUrl(alone), box, radius, 400, mode, join(out, `nearby-${mode}.png`))
     await page.keyboard.press('Escape')
   }
-
-  // Same Wi-Fi: the Add host sheet listing the computers nearby (made-up
-  // ones: the real network's are colleagues'), with room on its right for
-  // the phone.
-  await open('Add rate limiting to the public API')
-  await app.evaluate(({ ipcMain }, list) => {
-    ipcMain.removeHandler('hosts:nearby')
-    ipcMain.handle('hosts:nearby', async () => {
-      await new Promise((r) => setTimeout(r, 200))
-      return list
-    })
-  }, NEARBY)
-  await page.locator('aside, nav').getByText('Aries', { exact: true }).first().click()
-  await page.waitForTimeout(300)
-  await page.getByText('Add host…', { exact: true }).first().click()
-  await page.getByText("Mia's MacBook Pro").first().waitFor({ timeout: 10_000 })
-  await page.waitForTimeout(400)
-  await page.mouse.move(0, 0)
-  await page.evaluate(() => document.activeElement?.blur())
-  const sheet = await page.getByRole('dialog').first().boundingBox()
-  await shot('nearby-dark', {
-    x: sheet.x - 40,
-    y: sheet.y - 40,
-    width: Math.min(W - sheet.x + 40, sheet.width + 80 + 400),
-    height: sheet.height + 80,
-  })
-  await page.keyboard.press('Escape')
 
   if (phone)
     for (const mode of ['light', 'dark']) {
@@ -1158,10 +1129,8 @@ try {
       await phoneShot(`orchestration-${mode}`, mode, 'aries://chat/a-search')
       await phoneShot(`review-${mode}`, mode, 'aries://diff?workspaceId=w-rate&path=src%2Fserver.ts')
       await phoneShot(`palette-${mode}`, mode, null)
-      if (mode === 'dark') {
-        await phoneShot('nearby-dark', mode, 'aries://hosts')
-        await phoneApproval('island-dark', mode)
-      }
+      await phoneShot(`nearby-${mode}`, mode, 'aries://hosts')
+      await phoneApproval(`island-${mode}`, mode)
     }
   if (errors.length) console.error('page errors:\n' + errors.join('\n'))
 } catch (e) {

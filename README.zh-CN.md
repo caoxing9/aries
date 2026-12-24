@@ -25,7 +25,7 @@
 
 ---
 
-<img src="docs/screenshots/conversation-dark.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff；前面是 iPhone 上的同一个对话">
+<img src="docs/screenshots/conversation-light.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff；前面是 iPhone 上的同一个对话">
 
 Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini CLI、Antigravity、Grok Build 和 DeepSeek Harness。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
@@ -55,62 +55,66 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 
 **手机上。** iPhone 版（[App Store](https://apps.apple.com/app/aries-ai-agents/id6843902835) 下载）扫码或在同一个 Wi-Fi 下直接和 Mac 配对：所有对话、改动和审批，走到哪儿都能处理。
 
-<img src="docs/screenshots/nearby-dark.webp" alt="添加主机：同一网络里找到四台 Mac，其中一台已配对；旁边是通过局域网连着这台 Mac 的 iPhone">
+<img src="docs/screenshots/nearby-light.webp" alt="添加主机：同一网络里找到四台 Mac，其中一台已配对；旁边是通过局域网连着这台 Mac 的 iPhone">
 
 **刘海灵动岛，还有手机。** 智能体的进展就在屏幕顶部：在这里直接批准，或点开对话。iPhone 上也会收到同一条审批。
 
-<img src="docs/screenshots/island-dark.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成，下方是各服务商本周剩余用量">
+<img src="docs/screenshots/island-light.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成，下方是各服务商剩余用量">
 
 **多个智能体协作。** Codex 写索引、Grok 写页面，各自在独立的 worktree 上；完成后交给 Codex 和 Claude 审查。
 
-<img src="docs/screenshots/orchestration-dark.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查；右侧打开了其中一个子任务">
+<img src="docs/screenshots/orchestration-light.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查；右侧打开了其中一个子任务">
 
 **代码审查。** 逐个查看改动，并排或单栏；在某一行评论，会发回给智能体。
 
-<img src="docs/screenshots/review-dark.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
+<img src="docs/screenshots/review-light.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
 
 **⌘K。** 任意对话、项目、自动化或操作。
 
-<img src="docs/screenshots/palette-dark.webp" alt="对话上方的命令面板">
+<img src="docs/screenshots/palette-light.webp" alt="对话上方的命令面板">
 
 **共享记忆。** 所有智能体共用一份记忆，不管是哪家的：你的习惯、每个项目要注意的事。智能体会查询和写入；子任务提出的记忆等你确认。
 
-<img src="docs/screenshots/memory-dark.webp" alt="设置 › 记忆：所有智能体记得的关于你和各项目的事，还有一条子任务提出、等你确认的记忆">
+<img src="docs/screenshots/memory-light.webp" alt="设置 › 记忆：所有智能体记得的关于你和各项目的事，还有一条子任务提出、等你确认的记忆">
 
 **技能与 MCP。** 一个智能体有的，所有智能体都能有：Aries 按各自的格式写进它们自己的配置文件。
 
-<img src="docs/screenshots/skills-dark.webp" alt="设置 › 技能：每个智能体有哪些技能、哪些已共享给所有智能体、各用了多少">
+<img src="docs/screenshots/skills-light.webp" alt="设置 › 技能：每个智能体有哪些技能、哪些已共享给所有智能体、各用了多少">
 
-<img src="docs/screenshots/mcp-dark.webp" alt="设置 › MCP：每个智能体有哪些 MCP 服务，哪些还没共享给所有智能体">
+<img src="docs/screenshots/mcp-light.webp" alt="设置 › MCP：每个智能体有哪些 MCP 服务，哪些还没共享给所有智能体">
 
 **1Password。** API 密钥以 1Password 引用的形式保存，智能体启动时读取；只告诉智能体变量名，从不暴露值。
 
-<img src="docs/screenshots/secrets-dark.webp" alt="设置 › 环境：以 1Password 引用保存的密钥，以及 Aries 读取它们的方式">
+<img src="docs/screenshots/secrets-light.webp" alt="设置 › 环境：以 1Password 引用保存的密钥，以及 Aries 读取它们的方式">
 
 **语音输入。** macOS 自带听写，或在 Mac 上运行的语音模型；手机说话也由 Mac 识别。
 
-<img src="docs/screenshots/voice-dark.webp" alt="设置 › 听写：macOS 听写、两个可在 Mac 上运行的语音模型，或云端服务">
+<img src="docs/screenshots/voice-light.webp" alt="设置 › 听写：macOS 听写、两个可在 Mac 上运行的语音模型，或云端服务">
 
 <details>
-<summary>浅色模式</summary>
+<summary>深色模式</summary>
 
-<img src="docs/screenshots/conversation-light.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff">
+<img src="docs/screenshots/conversation-dark.webp" alt="Aries 里智能体完成的一轮：计划、改动和测试结果在回复旁边，右侧「改动」面板里是它留下的 diff">
 
-<img src="docs/screenshots/orchestration-light.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查；右侧打开了其中一个子任务">
+<img src="docs/screenshots/nearby-dark.webp" alt="添加主机：同一网络里找到四台 Mac，其中一台已配对；旁边是通过局域网连着这台 Mac 的 iPhone">
 
-<img src="docs/screenshots/review-light.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
+<img src="docs/screenshots/island-dark.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成，下方是各服务商剩余用量">
 
-<img src="docs/screenshots/palette-light.webp" alt="对话上方的命令面板">
+<img src="docs/screenshots/orchestration-dark.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查；右侧打开了其中一个子任务">
 
-<img src="docs/screenshots/memory-light.webp" alt="设置 › 记忆（浅色）">
+<img src="docs/screenshots/review-dark.webp" alt="工作区的全部改动并排显示，下方可以直接问智能体">
 
-<img src="docs/screenshots/skills-light.webp" alt="设置 › 技能（浅色）">
+<img src="docs/screenshots/palette-dark.webp" alt="对话上方的命令面板">
 
-<img src="docs/screenshots/mcp-light.webp" alt="设置 › MCP（浅色）">
+<img src="docs/screenshots/memory-dark.webp" alt="设置 › 记忆（深色）">
 
-<img src="docs/screenshots/secrets-light.webp" alt="设置 › 环境（浅色）">
+<img src="docs/screenshots/skills-dark.webp" alt="设置 › 技能（深色）">
 
-<img src="docs/screenshots/voice-light.webp" alt="设置 › 听写（浅色）">
+<img src="docs/screenshots/mcp-dark.webp" alt="设置 › MCP（深色）">
+
+<img src="docs/screenshots/secrets-dark.webp" alt="设置 › 环境（深色）">
+
+<img src="docs/screenshots/voice-dark.webp" alt="设置 › 听写（深色）">
 
 </details>
 

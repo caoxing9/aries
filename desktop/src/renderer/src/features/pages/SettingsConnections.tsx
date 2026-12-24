@@ -555,7 +555,7 @@ function Lenders({ onDialog }: { onDialog: (d: Dialog) => void }) {
             <SRow
               title={tf('Trust “{}” fully', h.name)}
               hint={t(
-                'Its commands can run as you, with all your files and sign-ins: you are asked each time, and in Bypass never. Only for a computer that is yours',
+                'Its commands can run as you, with all your files and sign-ins: you are asked each time, and in Bypass never. Turn it off for a computer that is not yours',
               )}
             >
               <Switch

@@ -34,6 +34,7 @@ export function Composer({
   onSubmitAs,
   onStop,
   onEscape,
+  onSendQueued,
   running = false,
   busy = false,
   suggestion,
@@ -52,6 +53,8 @@ export function Composer({
   onStop?: () => void
   /** Escape with no suggestions open: true when taken. */
   onEscape?: () => boolean
+  /** ⌃Return: the first queued message sent now; false with none queued. */
+  onSendQueued?: () => boolean
   running?: boolean
   busy?: boolean
   /** What the agent guesses comes next: offered in the empty composer, Tab takes it. */
@@ -139,6 +142,7 @@ export function Composer({
   const latest = useRef({
     submit: () => {},
     submitOther: () => {},
+    sendQueued: (): boolean => false,
     escape: (): boolean => false,
     menu: suggest.menu,
     editModelChip: suggest.editModelChip,
@@ -156,6 +160,7 @@ export function Composer({
       if (!running || !onSubmitAs) return latest.current.submit()
       send(o, (m) => onSubmitAs(m, 'inverted'))
     },
+    sendQueued: () => onSendQueued?.() ?? false,
     // A recording stopped without its words, before what Esc does here.
     escape: () => cancelDictation() || (onEscape?.() ?? false),
     menu: suggest.menu,
@@ -192,6 +197,7 @@ export function Composer({
     const unhandle = setHandlers(key, {
       submit: () => latest.current.submit(),
       submitOther: () => latest.current.submitOther(),
+      sendQueued: () => latest.current.sendQueued(),
       escape: () => latest.current.escape(),
       menu: (k) => latest.current.menu(k),
       takeSuggestion: () => latest.current.take(),
