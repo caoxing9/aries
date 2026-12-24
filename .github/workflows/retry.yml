@@ -1,0 +1,61 @@
+# Runs a release again when GitHub had no Mac for it. A job no machine takes
+# within 15 minutes is ended by GitHub ("not acquired by Runner"), not one
+# step of it run, and nothing else would start it again: the version stayed
+# out, or the iPhone app behind, until the next merge.
+#
+# Only that: a build that ran and failed is left as it is. Only the newest
+# run of its workflow, too: an older one started again would cancel (Release)
+# or displace (iOS) the newer, which has everything it had. Up to 10 attempts,
+# each some 15 minutes of waiting, that is about two and a half hours.
+#
+# By hand: Actions → Retry without a Mac → Run workflow, with a run's id.
+name: Retry without a Mac
+
+on:
+  workflow_run:
+    workflows: [Release, iOS]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "The id of the run to look at"
+        required: true
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run it again if no machine took it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ inputs.run || github.event.workflow_run.id }}
+          MAX: 10
+        run: |
+          set -euo pipefail
+          read -r ATTEMPT WORKFLOW STATUS < <(gh api "repos/$REPO/actions/runs/$RUN" --jq '"\(.run_attempt) \(.workflow_id) \(.status)"')
+          [ "$STATUS" = completed ] || { echo "run $RUN is $STATUS: left alone"; exit 0; }
+
+          # Every job that did not finish has to be one no machine took.
+          JOBS=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .id')
+          [ -n "$JOBS" ] || { echo "no job of run $RUN failed"; exit 0; }
+          for job in $JOBS; do
+            N=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '[.[] | select(.message | contains("not acquired by Runner"))] | length')
+            [ "$N" != 0 ] || { echo "job $job had a machine: left alone"; exit 0; }
+          done
+
+          if [ "$ATTEMPT" -ge "$MAX" ]; then
+            echo "::error::GitHub had no machine for run $RUN in $ATTEMPT attempts; not tried again"
+            exit 1
+          fi
+          NEWEST=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?per_page=1" --jq '.workflow_runs[0].id')
+          [ "$NEWEST" = "$RUN" ] || { echo "run $NEWEST is newer: left to it"; exit 0; }
+
+          gh run rerun "$RUN" --repo "$REPO" --failed
+          echo "run $RUN started again (attempt $((ATTEMPT + 1)) of $MAX)"
