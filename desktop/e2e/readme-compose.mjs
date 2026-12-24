@@ -1,6 +1,7 @@
 // The README's and the site's pictures: each Mac shot (`readme-shots.mjs`,
 // `readme-island.mjs`) with the iPhone's of the same scene in front of it, in
-// a drawn iPhone, written as WebP into docs/screenshots (`cwebp` on PATH).
+// a drawn iPhone, written as WebP into docs/screenshots (`cwebp` on PATH),
+// and the site's link preview (docs/og.jpg) cut from its first picture.
 //
 //   node e2e/readme-compose.mjs [shots dir]
 
@@ -21,10 +22,8 @@ const { chromium } = require('playwright-core')
 // Mac shot's height and width).
 const SCENES = []
 for (const mode of ['light', 'dark'])
-  for (const scene of ['conversation', 'palette', 'review', 'orchestration'])
+  for (const scene of ['conversation', 'palette', 'review', 'orchestration', 'nearby', 'island'])
     SCENES.push({ name: `${scene}-${mode}`, mac: `${scene}-${mode}.png`, phone: `phone-${scene}-${mode}.png`, mode })
-SCENES.push({ name: 'nearby-dark', mac: 'nearby-dark.png', phone: 'phone-nearby-dark.png', mode: 'dark' })
-SCENES.push({ name: 'island-dark', mac: 'island-open.png', phone: 'phone-island-dark.png', mode: 'dark' })
 // What the phone has no page for: the Mac's alone.
 for (const mode of ['light', 'dark'])
   for (const scene of ['memory', 'skills', 'mcp', 'secrets', 'voice'])
@@ -32,8 +31,8 @@ for (const mode of ['light', 'dark'])
 
 const LAYOUT = {
   default: { height: 0.74, right: 0.035, bottom: 0.03 },
-  'nearby-dark': { height: 0.84, right: 0.04, bottom: 0.08 },
-  'island-dark': { height: 0.92, right: 0.06, bottom: 0.04 },
+  nearby: { height: 0.84, right: 0.04, bottom: 0.08 },
+  island: { height: 0.92, right: 0.06, bottom: 0.04 },
 }
 
 const dataUrl = (path) => `data:image/png;base64,${readFileSync(path).toString('base64')}`
@@ -58,7 +57,7 @@ for (const s of SCENES) {
   }
   const m = size(mac)
   const p = size(phone)
-  const l = LAYOUT[s.name] ?? LAYOUT.default
+  const l = LAYOUT[s.name.replace(/-(light|dark)$/, '')] ?? LAYOUT.default
   // The phone's screen, its height a part of the Mac shot's; the frame around it.
   const h = Math.round(m.height * l.height)
   const w = Math.round((h * p.width) / p.height)
@@ -71,7 +70,8 @@ for (const s of SCENES) {
     .phone{position:absolute;right:${Math.round(m.width * l.right)}px;bottom:${Math.round(m.height * l.bottom)}px;
       padding:${bezel}px;border-radius:${radius + bezel}px;background:#0b0b0d;
       box-shadow:0 0 0 ${Math.max(2, Math.round(bezel * 0.22))}px ${s.mode === 'dark' ? '#3a3a40' : '#c9c9cf'},
-        0 ${Math.round(h * 0.03)}px ${Math.round(h * 0.09)}px rgba(0,0,0,.55),0 ${Math.round(h * 0.008)}px ${Math.round(h * 0.02)}px rgba(0,0,0,.35)}
+        0 ${Math.round(h * 0.03)}px ${Math.round(h * 0.09)}px ${s.mode === 'dark' ? 'rgba(0,0,0,.55)' : 'rgba(74,47,92,.34)'},
+        0 ${Math.round(h * 0.008)}px ${Math.round(h * 0.02)}px ${s.mode === 'dark' ? 'rgba(0,0,0,.35)' : 'rgba(74,47,92,.2)'}}
     .phone img{display:block;width:${w}px;height:${h}px;border-radius:${radius}px}
   </style></head><body>
     <img class="mac" src="${dataUrl(mac)}">
@@ -82,5 +82,15 @@ for (const s of SCENES) {
   await page.screenshot({ path: png, omitBackground: true })
   execFileSync('cwebp', ['-quiet', '-q', '88', '-m', '6', png, '-o', join(docs, `${s.name}.webp`)])
   console.log('composed', s.name)
+}
+const hero = join(shots, 'composed-conversation-dark.png')
+if (existsSync(hero)) {
+  await page.setViewportSize({ width: 1200, height: 630 })
+  await page.setContent(
+    `<style>body{margin:0;background:url(${dataUrl(hero)}) center/cover}</style><img src="${dataUrl(hero)}" hidden>`,
+  )
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: join(docs, '..', 'og.jpg'), type: 'jpeg', quality: 88 })
+  console.log('cut og.jpg')
 }
 await browser.close()

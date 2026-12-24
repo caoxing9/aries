@@ -210,7 +210,8 @@ html.vibrant body {
 }
 @media (prefers-color-scheme: dark) {
   .shiki,
-  .shiki span {
+  .shiki span,
+  .shiki mark {
     color: var(--shiki-dark) !important;
   }
 }
