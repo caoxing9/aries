@@ -48,6 +48,20 @@ describe('providerOf and providerFamily', () => {
     expect(providerFamily('antigravity-personal')).toBe('antigravity')
     expect(providerFamily('claude_work')).toBe('claude')
   })
+
+  it('reads the plan its account is on, with only a secure link to raise it', () => {
+    const on = (plan: unknown) => providerOf({ provider: 'work', status: 'ready', plan })?.plan
+    expect(
+      on({ name: 'Antigravity Starter Quota', id: 'free-tier', upgradeUri: 'https://antigravity.google/g1-upgrade' }),
+    ).toEqual({
+      name: 'Antigravity Starter Quota',
+      id: 'free-tier',
+      upgradeUri: 'https://antigravity.google/g1-upgrade',
+    })
+    expect(on({ name: 'Pro', upgradeUri: 'javascript:alert(1)' })).toEqual({ name: 'Pro' })
+    expect(on({ id: 'free-tier' })).toBeUndefined()
+    expect(on(undefined)).toBeUndefined()
+  })
 })
 
 describe('permissionOf', () => {

@@ -34,9 +34,9 @@ Claude Code 和 Codex 的会话也可以在终端里接着聊（`claude --resume
   - 禁用 CLI 自更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`），清掉宿主环境里的 `GEMINI_API_KEY`、`GOOGLE_*` 等变量。
   - **Google 个人账号（`oauth-personal`）**：设置 `SSH_CONNECTION` 和 `AGY_ACP_FORCE_FILE_STORAGE=1`，让 `agy` 1.5.x 把登录凭据存进各自目录的 `antigravity-acp/antigravity-oauth-token` 而非全局共用的系统钥匙串；在 Aries 里点击登录时，服务端启动 `agy acp --login`（清掉 `DISPLAY`/`WAYLAND_DISPLAY`），捕获 Google 授权链接并在浏览器打开，用户把 `antigravity.google/oauth-callback` 页面显示的授权码（或完整地址）粘贴回 Aries，随后用 ACP `authenticate` + `session/new` 验证并缓存可用模型列表。
   - **Gemini Enterprise（`oauth-business`）**与密钥/ADC（`gemini-api-key`、`agent-platform`）：不设 `SSH_CONNECTION`，直接走 ACP `authenticate`（Enterprise 走本地回环 OAuth，远程设备支持粘贴回调地址转发）。
-  - 支持在设置页退出登录（`provider.logout.request`，调用 ACP 原生 `logout` RPC 并清掉缓存的模型列表）。
+  - 支持在设置页退出登录（`provider.logout.request`，调用 ACP 原生 `logout` RPC 并清掉缓存的模型列表和套餐）。
   - 服务不读凭据，也不直接调 Google 的接口。
-  - 模型和思考强度取自会话的 `configOptions`。
+  - 模型和思考强度取自会话的 `configOptions`。账号能用哪些模型由它的套餐决定（免费套餐只有少数几个）：会话打开时 `_meta.antigravity.tier` 里的套餐名和升级地址缓存在 `antigravity-acp/aries-plan.json`，随提供方列表发出（`plan`），设置页的模型列表上方显示套餐名，可以升级的套餐还显示升级链接。
   - 读取、搜索直接放行，其余按所选模式决定是否弹审批卡。
   - 回合中追加的消息会并入当前回合。
   - 停止时等 CLI 结束回合，15 秒内没结束就结束进程。

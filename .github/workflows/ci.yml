@@ -248,7 +248,7 @@ jobs:
             cache_key: desktop-e2e
             rust_workspaces: "."
           - shard: sidebar
-            tests: "sidebar-organize parity-pages-plugins parity-pages-dialogs"
+            tests: "sidebar-organize parity-pages-plugins parity-pages-dialogs provider-plan"
             interop: true
             cache_key: desktop-e2e-interop
             rust_workspaces: |

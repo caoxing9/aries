@@ -945,6 +945,7 @@ async fn verify_and_cache_models(
         }
     }
     let saved = save_models(home, models, false, process.as_ref());
+    save_plan(home, &opened, true, process.as_ref());
     if discover_levels {
         saved.map_err(|error| error.to_string())?;
     }
@@ -1923,6 +1924,7 @@ pub async fn login(
             false,
             process.as_ref(),
         );
+        save_plan(&models_home, &opened, true, process.as_ref());
         save_auth_state(&models_home, method, "authenticated");
         drop(process);
         Ok(())
@@ -1995,7 +1997,7 @@ pub async fn logout(settings: &Value) -> Result<(), String> {
     .map_err(|_| "Antigravity sign-out timed out".to_owned())?
     .map_err(|e| e.to_string())?
     .map_err(|(_, said)| said)?;
-    let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
+    forget_account(&home);
     save_auth_state(&home, method, "unauthenticated");
     drop(process);
     Ok(())
@@ -2489,6 +2491,7 @@ pub async fn commands(
         }
         if !outdated.get() {
             let _ = save_models(&home, offered_models(&opened), false, process.as_ref());
+            save_plan(&home, &opened, true, process.as_ref());
         }
         Ok(found.unwrap_or_else(default_commands))
     };
@@ -2506,6 +2509,68 @@ pub(crate) fn models(settings: &Value) -> Vec<Value> {
         .and_then(|home| std::fs::read(home.join(APP_DATA).join("aries-models.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
         .unwrap_or_default()
+}
+
+/// Where the plan the account is on is kept, by its models.
+const PLAN_FILE: &str = "aries-plan.json";
+
+/// The plan the account is on, as `agy acp` tells it when a session opens
+/// (`_meta.antigravity.tier`): its name, its id, and where to raise it
+/// when it can be raised (its models are the plan's: a free one offers few).
+fn offered_plan(opened: &Value) -> Option<Value> {
+    let tier = &opened["_meta"]["antigravity"]["tier"];
+    let text = |key: &str| {
+        tier[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let mut plan = json!({"name": text("name")?});
+    if let Some(id) = text("id") {
+        plan["id"] = json!(id);
+    }
+    if let Some(link) = text("upgradeUri").filter(|link| link.starts_with("https://")) {
+        plan["upgradeUri"] = json!(link);
+    }
+    Some(plan)
+}
+
+/// Keeps the plan an opened session told by the models in `home`, saying
+/// whether what is kept changed. A new session that tells none clears it;
+/// a resumed one that tells none leaves it (it may tell it only when new).
+fn save_plan(home: &Path, opened: &Value, new: bool, process: Option<&Process>) -> bool {
+    if process.is_some_and(|process| !process.current()) {
+        return false;
+    }
+    let told = offered_plan(opened);
+    if (told.is_none() && !new) || told == plan_in(home) {
+        return false;
+    }
+    let dir = home.join(APP_DATA);
+    match told {
+        Some(plan) => serde_json::to_vec(&plan)
+            .is_ok_and(|bytes| crate::state::write(&dir, PLAN_FILE, &bytes).is_ok()),
+        None => std::fs::remove_file(dir.join(PLAN_FILE)).is_ok(),
+    }
+}
+
+fn plan_in(home: &Path) -> Option<Value> {
+    std::fs::read(home.join(APP_DATA).join(PLAN_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(|plan| plan["name"].is_string())
+}
+
+/// The plan the provider's account was on when a session last opened, if
+/// Antigravity told it (kept in its folder, by its models).
+pub(crate) fn plan(settings: &Value) -> Option<Value> {
+    home(settings).and_then(|home| plan_in(&home))
+}
+
+/// Forgets what was kept of the account: its models and its plan.
+fn forget_account(home: &Path) {
+    let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
+    let _ = std::fs::remove_file(home.join(APP_DATA).join(PLAN_FILE));
 }
 
 static DISCOVERED_AGENTS_CACHE: std::sync::Mutex<
@@ -5438,8 +5503,10 @@ impl Antigravity {
             let models = offered_models(&opened);
             let models_changed =
                 save_models(&home, models, resumed_existing, self.process.as_ref());
+            // Kept as told: a resumed or forked session may not tell it.
+            let plan_changed = save_plan(&home, &opened, false, self.process.as_ref());
             save_auth_state(&home, method, "authenticated");
-            if matches!(models_changed, Ok(true)) {
+            if matches!(models_changed, Ok(true)) || plan_changed {
                 (self.emit)(Event::ProviderModels);
             }
         }
@@ -5453,7 +5520,7 @@ impl Antigravity {
 
     fn signed_out(&mut self, home: &Path, method: &str) {
         if !self.outdated.get() && self.process.as_ref().is_some_and(Process::current) {
-            let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
+            forget_account(home);
             save_auth_state(home, method, "unauthenticated");
             (self.emit)(Event::ProviderModels);
         }
@@ -7784,6 +7851,74 @@ mod tests {
                 .all(|model| model["thinkingOptions"] == json!([])
                     && model["defaultThinkingOptionId"].is_null())
         );
+    }
+
+    #[test]
+    fn the_plan_a_session_tells_is_kept_and_listed_with_the_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(APP_DATA)).unwrap();
+        let settings = json!({"extends":"antigravity","env":{"GEMINI_HOME":dir.path()}});
+        let free = json!({"sessionId":"s","_meta":{"antigravity":{"tier":{
+            "name":"Antigravity Starter Quota","id":"free-tier",
+            "upgradeUri":"https://antigravity.google/g1-upgrade"}}}});
+        assert!(save_plan(dir.path(), &free, true, None));
+        assert_eq!(
+            plan(&settings),
+            Some(json!({"name":"Antigravity Starter Quota","id":"free-tier",
+                "upgradeUri":"https://antigravity.google/g1-upgrade"}))
+        );
+        // Told again as it was, nothing changes.
+        assert!(!save_plan(dir.path(), &free, true, None));
+        let config = json!({"providers":{"work":settings}});
+        let listed = || {
+            crate::provider::snapshot(&config)["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["provider"] == "work")
+                .cloned()
+                .unwrap()
+        };
+        let listed = listed();
+        assert_eq!(listed["plan"]["name"], "Antigravity Starter Quota");
+        assert_eq!(
+            listed["plan"]["upgradeUri"],
+            "https://antigravity.google/g1-upgrade"
+        );
+        // A resumed session that tells none leaves it; a new one clears it.
+        assert!(!save_plan(
+            dir.path(),
+            &json!({"sessionId":"s"}),
+            false,
+            None
+        ));
+        assert!(plan(&settings).is_some());
+        assert!(save_plan(dir.path(), &json!({"sessionId":"s"}), true, None));
+        assert_eq!(plan(&settings), None);
+        assert!(
+            crate::provider::snapshot(&config)["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["plan"].is_null())
+        );
+        // Signing out forgets it with the models.
+        save_plan(dir.path(), &free, true, None);
+        forget_account(dir.path());
+        assert_eq!(plan(&settings), None);
+    }
+
+    #[test]
+    fn a_plan_is_its_name_and_only_a_secure_link_to_raise_it() {
+        let tier = |tier: Value| json!({"_meta":{"antigravity":{"tier":tier}}});
+        assert_eq!(
+            offered_plan(&tier(
+                json!({"name":" Pro ","id":"","upgradeUri":"http://x"})
+            )),
+            Some(json!({"name":"Pro"}))
+        );
+        assert_eq!(offered_plan(&tier(json!({"id":"free-tier"}))), None);
+        assert_eq!(offered_plan(&json!({"sessionId":"s"})), None);
     }
 
     #[test]
