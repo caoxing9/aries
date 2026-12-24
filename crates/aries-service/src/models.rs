@@ -3,7 +3,9 @@
 //!
 //! - Claude Code: its catalog cache (`<config>/cache/model-catalog/*-cc.json`,
 //!   the list `/model` shows) and its `settings.json` (`model`,
-//!   `effortLevel`: what it starts on when told nothing).
+//!   `effortLevel`: what it starts on when told nothing). Signed in with a
+//!   token of `claude setup-token` it keeps no catalog: the list is the one
+//!   it answers a client with, kept in `<config>/cache/aries-models.json`.
 //! - Codex: the catalog its `config.toml` names (`model_catalog_json`,
 //!   a gateway's), else its own cache (`models_cache.json`), and that
 //!   config's `model` and `model_reasoning_effort`.
@@ -258,6 +260,87 @@ fn claude_catalogs(dir: &Path) -> impl Iterator<Item = PathBuf> {
         .map(|entry| entry.path())
 }
 
+/// Claude Code's variables, as its process has them: its `settings.json`'s
+/// `env`, which it puts over what it was started with, else the provider's,
+/// else the service's. An empty one is none.
+pub(crate) fn claude_env(settings: &Value) -> impl Fn(&str) -> Option<String> {
+    let own = read(kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"));
+    move |name| {
+        [&own, settings]
+            .into_iter()
+            .filter_map(|from| from["env"][name].as_str().map(str::to_owned))
+            .chain(env::var(name).ok())
+            .map(|value| value.trim().to_owned())
+            .find(|value| !value.is_empty())
+    }
+}
+
+/// The token of `claude setup-token` Claude Code runs on, if it does: given
+/// as a variable, it goes before the sign-in kept on the host, and after an
+/// API key. It may ask a model and nothing else: neither the account's
+/// catalog nor its usage.
+pub(crate) fn claude_token(settings: &Value) -> Option<String> {
+    let env = claude_env(settings);
+    if env("ANTHROPIC_API_KEY").is_some() || env("ANTHROPIC_AUTH_TOKEN").is_some() {
+        return None;
+    }
+    env("CLAUDE_CODE_OAUTH_TOKEN")
+}
+
+/// Where the models Claude Code answered with are kept, in its folder.
+const CLAUDE_SAID: &str = "aries-models.json";
+
+/// Keeps the `models` Claude Code answers a client's `initialize` with, as
+/// a catalog of its own would say them. The first is the one it starts on
+/// (`default`), listed again under its own name.
+pub(crate) fn keep_claude(settings: &Value, said: &Value) -> Result<(), String> {
+    let mut models: Vec<Value> = Vec::new();
+    let mut aliases = serde_json::Map::new();
+    for model in said.as_array().into_iter().flatten() {
+        let Some(name) = model["value"].as_str() else {
+            continue;
+        };
+        let Some(id) = model["resolvedModel"]
+            .as_str()
+            .or_else(|| (name != "default").then_some(name))
+        else {
+            continue;
+        };
+        if name != "default" {
+            aliases.insert(name.to_owned(), json!({"default":id}));
+        }
+        if models.iter().any(|known| known["id"] == id) {
+            continue;
+        }
+        // "Opus 5.6 · For complex work", under the name "Opus".
+        let description = model["description"].as_str().unwrap_or_default();
+        let (label, description) = description
+            .split_once(" · ")
+            .unwrap_or((model["displayName"].as_str().unwrap_or(id), description));
+        let efforts: Vec<Value> = model["supportedEffortLevels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|level| json!({"id":level,"name":title(level)}))
+            .collect();
+        models.push(json!({"id":id,"name":label,"description":description,
+            "thinking":{"effort_options":efforts}}));
+    }
+    if models.is_empty() {
+        return Err("Claude Code named no models".to_owned());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| now.as_millis() as u64);
+    let catalog = json!({"fetchedAt":now,
+        "catalog":{"config":{"models":models,"provider_alias_targets":aliases}}});
+    let folder = kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("cache");
+    fs::create_dir_all(&folder)
+        .and_then(|()| crate::state::write(&folder, CLAUDE_SAID, catalog.to_string().as_bytes()))
+        .map_err(|error| error.to_string())
+}
+
 /// The catalog fetched last, of those kept.
 fn claude_catalog(dir: &Path) -> Value {
     claude_catalogs(dir)
@@ -270,7 +353,12 @@ fn claude_catalog(dir: &Path) -> Value {
 /// epoch (0: it has none).
 pub(crate) fn claude_fetched(settings: &Value) -> u64 {
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
-    claude_catalog(&dir)["fetchedAt"].as_u64().unwrap_or(0)
+    let catalog = if claude_token(settings).is_some() {
+        read(dir.join("cache").join(CLAUDE_SAID))
+    } else {
+        claude_catalog(&dir)
+    };
+    catalog["fetchedAt"].as_u64().unwrap_or(0)
 }
 
 /// Marks Claude Code's catalogs as gone stale, so the next process of it
@@ -446,7 +534,14 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
         return codex(&cached.catalog, &cached.config);
     }
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
-    claude(&claude_catalog(&dir), &read(dir.join("settings.json")))
+    let own = read(dir.join("settings.json"));
+    if claude_token(settings).is_some() {
+        let said = claude(&read(dir.join("cache").join(CLAUDE_SAID)), &own);
+        if !said.is_empty() {
+            return said;
+        }
+    }
+    claude(&claude_catalog(&dir), &own)
 }
 
 /// Gemini CLI's models, as its sessions offer them (it lists them only to

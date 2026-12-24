@@ -8,6 +8,11 @@
 //! sent to api.anthropic.com alone, and kept nowhere; it is never renewed
 //! here (that is Claude Code's to do: a token renewed twice signs it out).
 //!
+//! A token of `claude setup-token` may not ask (it is for asking a model
+//! alone). There the windows are those Anthropic tells with each of the
+//! model's answers, which Claude Code passes on ([`saw`]): as of the last
+//! message sent from here, and none before the first.
+//!
 //! A provider set up for another endpoint (a gateway, Bedrock, Vertex) has
 //! no plan of Anthropic's to ask about and is left out.
 
@@ -334,6 +339,63 @@ pub fn cached(name: &str) -> Option<Value> {
     }))
 }
 
+/// The windows last told with a model's answer, by the setup token it was
+/// asked with (its hash).
+static SEEN: Mutex<Vec<(u64, Vec<Value>)>> = Mutex::new(Vec::new());
+
+fn hashed(token: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    token.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Notes the windows in what a conversation's Claude Code says of the plan's
+/// limits (`rate_limit_info`), where it runs on a setup token.
+pub fn saw(settings: &Value, info: &Value) {
+    let told = &info["unifiedWindows"];
+    let windows: Vec<Value> = [
+        ("five_hour", "five_hour", "Session"),
+        ("seven_day", "weekly", "Weekly"),
+    ]
+    .into_iter()
+    .filter_map(|(field, id, label)| {
+        // A fraction there, a percentage here.
+        let used = (told[field]["utilization"].as_f64()? * 1000.0).round() / 10.0;
+        let resets = json!(crate::account::iso(&told[field]["resetsAt"]));
+        window(id, label, &json!(used), &resets)
+    })
+    .collect();
+    if windows.is_empty() {
+        return;
+    }
+    let Some(token) = crate::models::claude_token(settings) else {
+        return;
+    };
+    let token = hashed(&token);
+    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    seen.retain(|(known, _)| *known != token);
+    seen.push((token, windows));
+}
+
+/// The windows last told for `token` that have not started over since.
+fn seen(token: &str) -> Vec<Value> {
+    let token = hashed(token);
+    let seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let windows = seen.iter().find(|(known, _)| *known == token);
+    windows
+        .into_iter()
+        .flat_map(|(_, windows)| windows)
+        .filter(|window| {
+            window["resetsAt"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_none_or(|at| at > chrono::Utc::now())
+        })
+        .cloned()
+        .collect()
+}
+
 /// Asks Anthropic with `token`: the answer, or what to tell the person.
 async fn ask(token: &str) -> Result<Value, (String, Option<Duration>)> {
     // The token goes to curl on its input, not among its arguments, which
@@ -387,12 +449,22 @@ pub async fn read(name: &str, settings: &Value) -> Option<Value> {
 }
 
 async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
-    let login = signed_in(settings).await?;
     let label = settings["label"]
         .as_str()
         .map(str::trim)
         .filter(|label| !label.is_empty())
         .unwrap_or(if name == "claude" { "Claude" } else { name });
+    // The token goes before the sign-in kept here, maybe another account's.
+    if let Some(token) = crate::models::claude_token(settings) {
+        let windows = seen(&token);
+        let error = windows.is_empty().then_some(
+            "Signed in with a setup token, Claude's usage shows once a message is sent from Aries",
+        );
+        return Some(
+            json!({"providerId":name,"family":"claude","displayName":label,"planLabel":null,"windows":windows,"error":error}),
+        );
+    }
+    let login = signed_in(settings).await?;
     let entry = |windows: Vec<Value>, error: Option<&str>| json!({"providerId":name,"family":"claude","displayName":label,"planLabel":login.plan,"windows":windows,"error":error});
     let now = Instant::now();
     let (recent, waiting) = kept(name, |kept| {
@@ -471,6 +543,52 @@ mod tests {
         );
         assert_eq!(login(r#"{"claudeAiOauth":{}}"#), None);
         assert_eq!(login("not json"), None);
+    }
+
+    #[tokio::test]
+    async fn on_a_setup_token_the_windows_are_those_told_with_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = json!({"env":{"CLAUDE_CONFIG_DIR":dir.path(),
+            "CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-usage"}});
+        let before = read("claude", &settings).await.unwrap();
+        assert_eq!(before["windows"], json!([]));
+        assert!(before["error"].as_str().unwrap().contains("setup token"));
+
+        let now = chrono::Utc::now().timestamp();
+        let info = |session: i64| {
+            json!({"status":"allowed","unifiedWindows":{
+                "five_hour":{"utilization":0.23,"resetsAt":session},
+                "seven_day":{"utilization":0.415,"resetsAt":now + 90_000}}})
+        };
+        let told = |entry: &Value| -> Vec<(String, f64)> {
+            entry["windows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|window| {
+                    (
+                        window["id"].as_str().unwrap().to_owned(),
+                        window["usedPct"].as_f64().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        saw(&settings, &info(now + 3600));
+        let entry = read("claude", &settings).await.unwrap();
+        assert_eq!(
+            told(&entry),
+            [("five_hour".to_owned(), 23.0), ("weekly".to_owned(), 41.5)]
+        );
+        assert!(entry["error"].is_null());
+        // A session that started over since is not known any more.
+        saw(&settings, &info(now - 1));
+        let entry = read("claude", &settings).await.unwrap();
+        assert_eq!(told(&entry), [("weekly".to_owned(), 41.5)]);
+        // Another token is another account.
+        let mut other = settings.clone();
+        other["env"]["CLAUDE_CODE_OAUTH_TOKEN"] = json!("sk-ant-oat01-other");
+        let entry = read("claude", &other).await.unwrap();
+        assert_eq!(entry["windows"], json!([]));
     }
 
     #[test]
