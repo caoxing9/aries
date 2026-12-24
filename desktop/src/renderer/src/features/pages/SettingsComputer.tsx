@@ -4,7 +4,7 @@
 // Screen Recording grants, which the driver acts with.
 
 import { Check, Cpu, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { ErrorLine, Spinner, Switch } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -80,6 +80,30 @@ export function ComputerSection() {
   }
   const enabled = status?.enabled ?? false
   const showGrants = enabled && mine && grants?.mac && status?.embedded
+  // Under OpenSkydive's own switch, which it needs on; that switch is only on
+  // this Mac, so for another computer it stays with the driver.
+  const browserRow = status && enabled && status.embedded && status.browser && (
+    <SRow
+      id="computer-browser"
+      title={t('Web pages through OpenSkydive')}
+      hint={
+        status.skydive
+          ? t(
+              'Agents work in your browser as you would, so Chrome does not ask you to allow debugging. The browser comes to the front while they do. Off: through Cua Driver, in the background.',
+            )
+          : t('Turn on OpenSkydive first. Until then web pages go through Cua Driver.')
+      }
+    >
+      <Switch
+        checked={status.browser === 'openskydive'}
+        disabled={!status.skydive && status.browser !== 'openskydive'}
+        onCheckedChange={(on) =>
+          void ask('computer/set', { browser: on ? 'openskydive' : 'cua-driver' }).then(() => loadConfig())
+        }
+        aria-label={t('Web pages through OpenSkydive')}
+      />
+    </SRow>
+  )
   return (
     <>
       <SCard>
@@ -122,28 +146,7 @@ export function ComputerSection() {
             ) : null}
           </SRow>
         )}
-        {status && enabled && status.embedded && status.browser && (
-          <SRow
-            id="computer-browser"
-            title={t('Web pages through OpenSkydive')}
-            hint={
-              status.skydive
-                ? t(
-                    'Agents work in your browser as you would, so Chrome does not ask you to allow debugging. The browser comes to the front while they do. Off: through Cua Driver, in the background.',
-                  )
-                : t('Turn on OpenSkydive first. Until then web pages go through Cua Driver.')
-            }
-          >
-            <Switch
-              checked={status.browser === 'openskydive'}
-              disabled={!status.skydive && status.browser !== 'openskydive'}
-              onCheckedChange={(on) =>
-                void ask('computer/set', { browser: on ? 'openskydive' : 'cua-driver' }).then(() => loadConfig())
-              }
-              aria-label={t('Web pages through OpenSkydive')}
-            />
-          </SRow>
-        )}
+        {!mine && browserRow}
         {showGrants && grants && (
           <>
             <SRow
@@ -182,7 +185,7 @@ export function ComputerSection() {
           {t('Sessions started from now on have it; a running one gets it when it starts again.')}
         </p>
       )}
-      {mine && <SkydiveSection />}
+      {mine && <SkydiveSection browserRow={browserRow} />}
     </>
   )
 }
@@ -236,9 +239,10 @@ const trimServer = (url: string): string => url.trim().replace(/\/+$/, '')
  * does not carry it: turning it on downloads it. Then the live model it
  * talks to, its key and whether it answers aloud. OpenSkydive keeps them
  * itself (its defaults, the login keychain); here they are read and set
- * through `openskydive config`.
+ * through `openskydive config`. `browserRow`: whether the agents' web pages go
+ * through it, shown right under its switch.
  */
-function SkydiveSection() {
+function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
   const computer = window.aries.computer
   const [status, setStatus] = useState<SkydiveStatus | null>(null)
   const [config, setConfig] = useState<SkydiveConfig | null>()
@@ -311,6 +315,7 @@ function SkydiveSection() {
           <Switch checked={!!status.enabled} onCheckedChange={enable} aria-label="OpenSkydive" />
         )}
       </SRow>
+      {browserRow}
     </SCard>
   )
   const about = t('Talk to your Mac: ⌃⌥Space or the star in the sidebar brings up the capsule. Click its mic to speak.')

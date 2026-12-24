@@ -40,6 +40,10 @@ try {
   await toggle('computer-enabled').click()
   const browser = toggle('computer-browser')
   await browser.waitFor()
+  check(
+    (await page.locator('#setting-skydive-enabled + #setting-computer-browser').count()) === 1,
+    'the choice is right under OpenSkydive’s own switch',
+  )
   check(await browser.isDisabled(), 'while OpenSkydive is off, web pages cannot go through it')
 
   await toggle('skydive-enabled').click()
