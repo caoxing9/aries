@@ -22,6 +22,7 @@ import { EdgeFade, Glass, GLASS } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ToLatest } from '@/features/chat/ToLatest'
+import { useOlder } from '@/features/chat/older'
 import { useTapToDismiss } from '@/features/chat/tapToDismiss'
 import { newConversationPlace } from '@/features/projects/newPlace'
 import { useToolDisplay, useTurnDuration } from '@/features/settings/store'
@@ -428,9 +429,7 @@ const ChatTimeline = memo(function ChatTimeline({
       setDraft(agentId, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agentId] ?? ''}`),
     [agentId],
   )
-  const handleEndReached = useCallback(() => {
-    void session()?.loadOlder(agentId)
-  }, [agentId])
+  const handleEndReached = useOlder(agentId, rows.length)
   // The latest `items` go to every row as they are: `RowView`'s memo keeps the rows that did not change.
   const renderItem = useCallback(
     ({ item }: { item: (typeof rows)[number] }) => (

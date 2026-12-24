@@ -241,6 +241,11 @@ describe('a conversation opened', () => {
 
     const load = session.loadTimeline('a', { quiet: true })
     await settle()
+    // What changed since is asked for first; a service that answers with its latest rows instead is asked for as many as are shown.
+    expect(fake.timelineAsks[0]).toMatchObject({ direction: 'after', cursor: { epoch: 'a', seq: 3 } })
+    fake.answerTimeline(0, { epoch: 'a', reset: true, entries: [] })
+    await settle()
+    expect(fake.timelineAsks[0]).toMatchObject({ direction: 'tail', limit: 10 })
     fake.answerTimeline(0, {
       epoch: 'a',
       hasOlder: true,

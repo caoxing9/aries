@@ -176,12 +176,12 @@ const escaped = new Map<string, number>()
 const takingBack = new Set<string>()
 
 function lastSent(agentId: string): Extract<Item, { kind: 'user' }> | undefined {
-  const items = useApp.getState().timelines[agentId]?.items ?? []
+  const { items = [], earlier } = useApp.getState().timelines[agentId] ?? {}
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
     if (it.kind === 'user' && it.messageId && (it.text.trim() || it.images?.length)) return it
   }
-  return undefined
+  return earlier?.user?.messageId ? earlier.user : undefined
 }
 
 /** A sent message written again: the conversation goes back to before it, its words (after what is typed) stand in the composer. */

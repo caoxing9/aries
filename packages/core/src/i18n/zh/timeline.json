@@ -59,5 +59,7 @@
   "Could not turn it off": "无法关闭",
   "Usage limit lifted · continued by itself": "用量限制已解除 · 已自动继续",
   "From 《{}》": "来自《{}》",
-  "another conversation": "另一个会话"
+  "another conversation": "另一个会话",
+  "Loading the whole output…": "正在加载完整输出…",
+  "Could not load the whole output": "完整输出加载失败"
 }

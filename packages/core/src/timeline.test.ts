@@ -9,9 +9,14 @@ import {
   type Item,
   joinLive,
   mergeTimelineTail,
+  olderAsk,
   pageOf,
+  refreshTail,
   settled,
+  type TimelineTailEvent,
+  type TimelineTailState,
   visibleInlineTodos,
+  withOlder,
 } from './timeline'
 
 type Json = Record<string, unknown>
@@ -495,5 +500,165 @@ describe('session-scoped todo projection', () => {
     const done = { kind: 'todo' as const, live: true, lines: [step('A1', true)] }
     const items: Item[] = [{ kind: 'user', text: 't1' }, done, { kind: 'user', text: 't2' }, done]
     expect([...visibleInlineTodos(items, true)]).toEqual([1])
+  })
+})
+
+/** A stand-in for the service's rows: made of the stream as it makes them, paged as it pages them. */
+function service() {
+  const rows: { start: number; end: number; item: Json }[] = []
+  let seq = 0
+  const asks: Json[] = []
+  return {
+    asks,
+    lose: (to: number) => (seq = to),
+    push(item: Json): TimelineTailEvent {
+      seq++
+      const last = rows[rows.length - 1]
+      const same = item.type === 'tool_call' ? rows.find((r) => r.item.callId === item.callId) : undefined
+      if (item.type === 'assistant_message' && last?.item.type === item.type) {
+        last.item = { ...last.item, text: `${last.item.text as string}${item.text as string}` }
+        last.end = seq
+      } else if (same) Object.assign(same, { item, end: seq })
+      else rows.push({ start: seq, end: seq, item })
+      return { epoch: 'e', seq, item: itemOf(item)! }
+    },
+    page(body: Json): Json {
+      asks.push(body)
+      const limit = body.limit as number
+      const at = (body.cursor as { seq: number } | undefined)?.seq ?? 0
+      const from =
+        body.direction === 'after'
+          ? rows.filter((r) => r.end > at)
+          : body.direction === 'before'
+            ? rows.filter((r) => r.start < at).slice(-limit)
+            : rows.slice(-limit)
+      return {
+        epoch: 'e',
+        reset: body.direction === 'tail',
+        hasOlder: from.length > 0 && from[0].start > rows[0].start,
+        hasNewer: false,
+        startCursor: { epoch: 'e', seq: from[0]?.start ?? seq },
+        endCursor: { epoch: 'e', seq },
+        entries: from.map((r) => ({ item: r.item, seqStart: r.start, seqEnd: r.end })),
+      }
+    },
+  }
+}
+
+describe('refreshTail', () => {
+  const user = (n: number) => ({ type: 'user_message', text: `m${n}`, messageId: `m${n}` })
+  const say = (text: string) => ({ type: 'assistant_message', text })
+  const call = (id: string, status: string) => ({ type: 'tool_call', callId: id, name: 'Bash', status, detail: {} })
+  const said = (t: TimelineTailState) =>
+    t.items.map((i) => (i.kind === 'tool' ? `${i.callId}:${i.status}` : 'text' in i ? i.text : i.kind))
+
+  /** Refreshes `shown`; `during` is what happens before the answer to each ask is here. */
+  async function refresh(
+    from: ReturnType<typeof service>,
+    shown?: TimelineTailState,
+    during: () => TimelineTailEvent[] = () => [],
+  ): Promise<TimelineTailState> {
+    let current = shown
+    const events: TimelineTailEvent[] = []
+    const fresh = await refreshTail({
+      ask: async (body) => {
+        const page = from.page(body)
+        for (const e of during()) {
+          events.push(e)
+          if (current) current = { ...current, ...joinLive(current, e.item, { epoch: e.epoch, seq: e.seq }) }
+        }
+        return page
+      },
+      current: () => current,
+      events: () => events,
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    return fresh!.timeline
+  }
+
+  it('opens with the last few rows, and then asks only for what changed', async () => {
+    const from = service()
+    from.push(call('early', 'running'))
+    for (let n = 0; n < 20; n++) from.push(user(n))
+    from.push(call('late', 'running'))
+    from.push(say('Wor'))
+    const first = await refresh(from)
+    expect(first.items).toHaveLength(10)
+    expect(first.hasOlder).toBe(true)
+
+    // Nothing new: the same rows, the very same array.
+    expect((await refresh(from, first)).items).toBe(first.items)
+
+    from.push(say('king'))
+    from.push(call('late', 'completed'))
+    from.push(call('early', 'completed'))
+    from.push(user(20))
+    const next = await refresh(from, first)
+    expect(from.asks.map((a) => a.direction)).toEqual(['tail', 'after', 'after'])
+    // The call that ended before the rows loaded is not put among them.
+    expect(said(next)).toEqual([...said(first).slice(0, -2), 'late:completed', 'Working', 'm20'])
+    expect(next.startCursor).toEqual(first.startCursor)
+  })
+
+  it('joins what is streamed while it asks once', async () => {
+    const from = service()
+    from.push(user(0))
+    const first = await refresh(from)
+    from.push(say('a'))
+    let more = [say('b'), user(1)]
+    const next = await refresh(from, first, () => {
+      const events = more.map((item) => from.push(item))
+      more = []
+      return events
+    })
+    expect(said(next)).toEqual(['m0', 'ab', 'm1'])
+    expect(next.endCursor?.seq).toBe(4)
+    expect(from.asks.map((a) => a.direction)).toEqual(['tail', 'after'])
+  })
+
+  it('takes the latest rows whole when some between were missed, or the service fell behind', async () => {
+    const from = service()
+    from.push(user(0))
+    const first = await refresh(from)
+    from.push(user(1))
+    const e = from.push(user(2))
+    const holed = { ...first, ...joinLive(first, e.item, { epoch: 'e', seq: e.seq }) }
+    expect(holed.gap).toBe(true)
+    const whole = await refresh(from, holed)
+    expect(said(whole)).toEqual(['m0', 'm1', 'm2'])
+    expect(whole.gap).toBe(false)
+    expect(from.asks.map((a) => a.direction)).toEqual(['tail', 'tail'])
+
+    from.lose(2)
+    await refresh(from, whole)
+    expect(from.asks.map((a) => a.direction)).toEqual(['tail', 'tail', 'after', 'tail'])
+  })
+
+  it('puts older rows before those shown, each call once and in its place', async () => {
+    const from = service()
+    from.push(call('early', 'running'))
+    for (let n = 0; n < 12; n++) from.push(user(n))
+    const first = await refresh(from)
+    const e = from.push(call('early', 'completed'))
+    const shown = { ...first, ...joinLive(first, e.item, { epoch: 'e', seq: e.seq }) }
+    expect(said(shown).at(-1)).toBe('early:completed')
+    const all = withOlder(shown, first, from.page(olderAsk(first)))!
+    expect(all.items.map((i) => (i.kind === 'tool' ? i.status : i.kind === 'user' && i.text))).toEqual([
+      'completed',
+      ...Array.from({ length: 12 }, (_, n) => `m${n}`),
+    ])
+    expect(all.hasOlder).toBe(false)
+    // Loaded anew meanwhile: these no longer go before it.
+    expect(withOlder({ ...shown, startCursor: { epoch: 'e', seq: 9 } }, first, from.page(olderAsk(first)))).toBeNull()
+  })
+
+  it('knows the task list before the rows loaded', () => {
+    const todo = itemOf({ type: 'todo', items: [{ text: 'a', completed: false }] })
+    const page = pageOf({ entries: [], earlier: { todo: { type: 'todo', items: [{ text: 'a', completed: false }] } } })
+    expect(page.earlier).toEqual({ todo })
+    expect(activeTodos([], page.earlier)).toHaveLength(1)
+    const done = itemOf({ type: 'todo', items: [{ text: 'a', completed: true }] })!
+    expect(activeTodos([done], page.earlier)).toBeNull()
   })
 })

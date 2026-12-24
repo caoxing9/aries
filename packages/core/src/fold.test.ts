@@ -526,7 +526,7 @@ describe('fold', () => {
         run1At,
         '2026-12-08T07:59:50Z',
       ),
-    ).toBe(run1At)
+    ).toBe(Date.parse('2026-12-08T07:59:50Z'))
     expect(
       resolveLiveTurnStart(
         'agent-repeat-hint',
@@ -536,7 +536,7 @@ describe('fold', () => {
         run2At,
         '2026-12-08T11:59:50Z',
       ),
-    ).toBe(run2At)
+    ).toBe(Date.parse('2026-12-08T11:59:50Z'))
     clearLiveTurnStart('agent-repeat-hint')
 
     // 14. Sliding-window tail poll (both when the opening prompt itself rolls off the 300-item window

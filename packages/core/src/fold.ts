@@ -404,8 +404,10 @@ export function resolveLiveTurnStart(
     }
     return humanAtMs
   }
-  const candidate =
-    fallbackAtMs !== undefined && Number.isFinite(fallbackAtMs) && fallbackAtMs <= now ? fallbackAtMs : now
+  const seen = fallbackAtMs !== undefined && Number.isFinite(fallbackAtMs) && fallbackAtMs <= now ? fallbackAtMs : now
+  // The opening message is before the rows loaded: when it was sent is known all the same.
+  const sent = turnKey === 'tm:mid' && runHint ? Date.parse(runHint) : NaN
+  const candidate = sent <= seen ? sent : seen
   const sameRun =
     !!prev && prev.runHint === runHint && (prev.key === turnKey || turnKey === 'tm:mid' || prev.key === 'tm:mid')
   const startedAt = sameRun ? Math.min(prev.startedAt, candidate) : candidate

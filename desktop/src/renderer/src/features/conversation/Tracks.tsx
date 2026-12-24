@@ -71,7 +71,7 @@ type Part = 'todo' | 'children'
 export function WorkTracks({ agent }: { agent: Agent }) {
   useZh()
   const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
-  const todos = useApp((s) => activeTodos(s.timelines[agent.id]?.items))
+  const todos = useApp((s) => activeTodos(s.timelines[agent.id]?.items, s.timelines[agent.id]?.earlier))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const summary = useMemo(
     () => summarizeUnifiedChildren(agent.id, agent, managedWorkers, subs),
