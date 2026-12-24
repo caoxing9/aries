@@ -4,7 +4,7 @@
 // first (`./island.ts` sends it).
 
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { type Agent, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
+import { type Agent, isMuted, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
 import { isZh, t, tf } from '@/i18n'
 import { chatTime } from '@aries/core/text'
 import type { IslandRow, IslandStage, IslandState } from '../../../shared/island'
@@ -131,6 +131,12 @@ export function islandStateOf(
     usage: [],
   }
 }
+
+/** The rows that may bounce the island or sound: a muted conversation's only when it asks for something or failed. */
+export const heardRows = (rows: IslandRow[], agents: Record<string, Agent>): IslandRow[] =>
+  rows.filter(
+    (r) => ['waiting', 'question', 'failed'].includes(r.stage) || !agents[r.id] || !isMuted(agents[r.id], agents),
+  )
 
 export type IslandSound = 'attention' | 'done' | 'failed'
 

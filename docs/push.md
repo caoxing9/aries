@@ -3,7 +3,8 @@
 A paired iPhone (and through it an Apple Watch) hears when an agent on the
 computer needs its owner: it waits for an approval, asks a question,
 finished or failed its turn, or the plan's limit is near. An approval is
-answered from the notification, and any of them can be replied to.
+answered from the notification; any other can be replied to, or its
+conversation muted.
 
 ```
 Aries service (each space's) ──ws──▶ push gateway (aries-relay /push) ──HTTP/2──▶ APNs ──▶ iPhone ──▶ Watch
@@ -54,6 +55,11 @@ its reply says it.
 - Nothing for a turn the user stopped, an agent another started, an
   automation's run that finished as it should (a failed one is said), or
   anything before the service started.
+- **A muted conversation** (Mute notifications in its menu, or Mute this
+  conversation on a notification; the label `aries.muted`), its subtasks
+  with it: only an approval, a question or a failure is told, on the Mac and
+  the phone; no finish or usage limit, and it is on the Live Activity only
+  while it asks or once it failed.
 - **Someone at the Mac:** pushed all the same. The Mac notifies too (for
   any conversation not on screen there), so the phone and the Mac both
   hear of it.
@@ -213,7 +219,7 @@ Computer → gateway:
   "app": "<the app's bundle id, its APNs topic; optional>",
   "title": "修登录页",
   "body": "需要授权 · aries\nnpm test",
-  "category": "PERMISSION" | "FINISHED" | "ATTENTION" | "USAGE",
+  "category": "PERMISSION" | "FINISHED" | "ATTENTION" | "USAGE" | "AGENTS",
   "thread": "<agent id, groups them>",
   "collapse": "<replaces an earlier one with the same id, optional>",
   "data": { "...": "the app's own fields, copied into the payload under `aries`" }
@@ -311,6 +317,7 @@ An action, sealed to the computer:
 { "token": "<the device's pairing token>", "at": 1794450000,
   "kind": "permission", "agent": "<id>", "permission": "<id>", "allow": true }
 { "token": "…", "at": 1794450000, "kind": "reply", "agent": "<id>", "text": "run the tests" }
+{ "token": "…", "at": 1794450000, "kind": "mute", "agent": "<id>" }
 { "token": "…", "at": 1794450000, "kind": "forget", "device": "<the id it registered with>" }
 { "token": "…", "at": 1794450000, "kind": "activity", "live": "<its Live Activity's token, hex; empty: it ended>" }
 ```

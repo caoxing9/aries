@@ -97,6 +97,10 @@ function menu(agent: Agent, others: Agent[], firsts: Firsts): void {
     },
     { label: agent.pinned ? t('Unpin') : t('Pin'), run: () => s?.pinAgent(agent.id, !agent.pinned) },
     {
+      label: agent.muted ? t('Unmute notifications') : t('Mute notifications'),
+      run: () => s?.muteAgent(agent.id, !agent.muted),
+    },
+    {
       label: t('Archive agent'),
       destructive: true,
       run: () =>
@@ -207,6 +211,12 @@ function nativeMenu(agent: Agent, others: Agent[], firsts: Firsts): (MenuItem | 
       label: agent.pinned ? t('Unpin') : t('Pin'),
       icon: sf(agent.pinned ? 'pin.slash' : 'pin'),
       onPress: () => s?.pinAgent(agent.id, !agent.pinned),
+    },
+    {
+      type: 'action',
+      label: agent.muted ? t('Unmute notifications') : t('Mute notifications'),
+      icon: sf(agent.muted ? 'bell' : 'bell.slash'),
+      onPress: () => s?.muteAgent(agent.id, !agent.muted),
     },
     {
       type: 'action',

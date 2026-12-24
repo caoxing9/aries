@@ -34,7 +34,7 @@ import { toggleCollapsed, useLayout } from '@/store/layout'
 import { type Computer, computerKey, computersOf, lastSpace, openOn, useOthers } from './hosts/others'
 import { useHosts } from './hosts/store'
 import { closeWorkerView, ProviderStack } from './orchestration'
-import { continuesAt, ConversationRow, MenuRow, Row, RowButton, SectionHeading } from './Sidebar'
+import { continuesAt, ConversationRow, MenuRow, MuteRow, Row, RowButton, SectionHeading } from './Sidebar'
 
 /** The computers listed; one or none, the sidebar is as it was with this Mac alone. */
 export function useComputers(): Computer[] {
@@ -326,6 +326,7 @@ const OtherRow = memo(function OtherRow({
       title={title}
       status={status}
       statusTitle={status === 'waiting' ? continuesAt(agent) : undefined}
+      muted={agent?.muted}
       extra={extra}
       actions={
         reached && (
@@ -343,6 +344,7 @@ const OtherRow = memo(function OtherRow({
             onSelect={open}
           />
           {reached && <MenuRow icon={<PinIcon />} label={pinLabel} onSelect={pin} />}
+          {reached && agent && <MuteRow muted={!!agent.muted} onMute={(m) => session.muteAgent(agent.id, m)} />}
           {reached && archive && <MenuRow icon={<Archive />} label={t('Archive')} onSelect={archive} />}
         </>
       }

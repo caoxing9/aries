@@ -1,7 +1,7 @@
 // Push notifications (docs/push.md): Apple's token goes to the computer in
 // use (`aries_push_register`), which says where its gateway is
 // (`aries_push_info`). An approval is answered from the notification and
-// any of them replied to; with the app connected to that computer the
+// any of them replied to, or its conversation muted; with the app connected to that computer the
 // answer goes straight to it, else sealed to its bridge key through the
 // gateway. A press opens the conversation; the one on screen is not shown
 // a banner about itself. A computer forgotten here is told so (`forget`),
@@ -105,8 +105,13 @@ async function categories(): Promise<void> {
     textInput: { submitButtonTitle: t('Send'), placeholder: t('Message') },
     options: { opensAppToForeground: false },
   }
-  await Notifications.setNotificationCategoryAsync('FINISHED', [reply])
-  await Notifications.setNotificationCategoryAsync('ATTENTION', [reply])
+  const mute = {
+    identifier: 'mute',
+    buttonTitle: t('Mute this conversation'),
+    options: { opensAppToForeground: false },
+  }
+  await Notifications.setNotificationCategoryAsync('FINISHED', [reply, mute])
+  await Notifications.setNotificationCategoryAsync('ATTENTION', [reply, mute])
   await Notifications.setNotificationCategoryAsync('USAGE', [])
 }
 
@@ -169,13 +174,14 @@ function credentialsOf(host: Host): { key: Uint8Array; token: string } | null {
 async function answer(
   host: Host,
   fields: { agent?: string; permission?: string },
-  kind: 'allow' | 'deny' | 'reply',
+  kind: 'allow' | 'deny' | 'reply' | 'mute',
   text?: string,
 ): Promise<void> {
   const s = session()
   const live = s && useHosts.getState().current === host.id && s.store.getState().conn.status === 'open'
   if (live && fields.agent) {
-    if (kind === 'reply' && text?.trim()) void s.sendMessage(fields.agent, text.trim())
+    if (kind === 'mute') s.muteAgent(fields.agent, true)
+    else if (kind === 'reply' && text?.trim()) void s.sendMessage(fields.agent, text.trim())
     else if (fields.permission) s.answerPermission(fields.agent, fields.permission, kind === 'allow')
     return
   }
@@ -186,14 +192,16 @@ async function answer(
   const action: Json =
     kind === 'reply'
       ? { token: cred.token, at, kind: 'reply', agent: fields.agent, text: text ?? '' }
-      : {
-          token: cred.token,
-          at,
-          kind: 'permission',
-          agent: fields.agent,
-          permission: fields.permission,
-          allow: kind === 'allow',
-        }
+      : kind === 'mute'
+        ? { token: cred.token, at, kind: 'mute', agent: fields.agent }
+        : {
+            token: cred.token,
+            at,
+            kind: 'permission',
+            agent: fields.agent,
+            permission: fields.permission,
+            allow: kind === 'allow',
+          }
   await act(g, cred.key, action)
 }
 
@@ -201,7 +209,7 @@ async function onResponse(response: Notifications.NotificationResponse): Promise
   const fields = fieldsOf(response.notification.request)
   const host = hostOfGateway(fields.host)
   const id = response.actionIdentifier
-  if (id === 'allow' || id === 'deny' || id === 'reply') {
+  if (id === 'allow' || id === 'deny' || id === 'reply' || id === 'mute') {
     if (host) await answer(host, fields, id, response.userText)
     return
   }

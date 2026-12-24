@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent } from '@aries/core/model'
 import type { IslandRow } from '../../../shared/island'
-import { islandSound, islandStateOf } from './islandState'
+import { heardRows, islandSound, islandStateOf } from './islandState'
 
 const agent = (id: string, over: Partial<Agent>): Agent => ({
   id,
@@ -228,6 +228,16 @@ describe('what the island sounds', () => {
     expect(islandSound([row('a', 'running'), row('b', 'running')], [row('a', 'done'), row('b', 'failed')])).toBe(
       'failed',
     )
+  })
+
+  it('is silent for a muted conversation, unless it asks or failed', () => {
+    const agents = { a: agent('a', { muted: true }), w: agent('w', { parentId: 'a' }) }
+    const heard = (after: IslandRow) => islandSound([row(after.id, 'running')], heardRows([after], agents))
+    expect(heard(row('a', 'done'))).toBeNull()
+    expect(heard(row('a', 'failed'))).toBe('failed')
+    expect(heard(row('w', 'done'))).toBeNull()
+    expect(heard(row('a', 'waiting'))).toBe('attention')
+    expect(heard(row('a', 'question'))).toBe('attention')
   })
 
   it('is silent when nothing changed, or one is only read', () => {

@@ -723,6 +723,8 @@ export interface Agent {
   lastError?: string
   archived: boolean
   pinned: boolean
+  /** Its notifications are off but for a question, an approval or a failure (the label `aries.muted`). */
+  muted?: boolean
   /** Its title was given by someone (Rename; the label `aries.named`), not taken from its first message. */
   named?: boolean
   /** The sidebar group of the user's it is in (the label `aries.group`). */
@@ -939,6 +941,7 @@ export function agentOf(v: unknown): Agent | null {
     ...(str(v, 'lastError') ? { lastError: str(v, 'lastError') } : {}),
     archived: isSet(v, 'archivedAt'),
     pinned: str(labels, 'aries.pinned') === '1',
+    ...(str(labels, 'aries.muted') === '1' ? { muted: true } : {}),
     named: str(labels, 'aries.named') === '1',
     ...(str(labels, 'aries.group') ? { group: str(labels, 'aries.group') } : {}),
     scheduled: isSet(labels, 'aries.schedule-id') || isSet(labels, 'paseo.schedule-id'),
@@ -1225,6 +1228,17 @@ export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): 
 
 /** True when `a` is a supervised child worker rolled up under its parent instead of cluttering the sidebar. */
 export const isSupervisedWorker = (a: Agent): boolean => !!a.parentId && a.lineage?.visibility !== 'promoted'
+
+/** Whether `a` is muted, or the conversation it is a supervised worker of (as the service's `push::muted`). */
+export function isMuted(a: Agent, agents: Record<string, Agent>): boolean {
+  const seen = new Set<string>()
+  for (let at: Agent | undefined = a; at && !seen.has(at.id);) {
+    if (at.muted) return true
+    seen.add(at.id)
+    at = isSupervisedWorker(at) ? agents[at.parentId!] : undefined
+  }
+  return false
+}
 
 const childrenByParentCache = new WeakMap<
   Record<string, Agent>,

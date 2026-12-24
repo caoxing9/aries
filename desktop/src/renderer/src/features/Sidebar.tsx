@@ -11,6 +11,7 @@ import {
   FolderInput,
   Users,
   Bell,
+  BellOff,
   Bot,
   List,
   PanelLeft,
@@ -139,6 +140,7 @@ import {
   onNewChat,
   openAgent,
   openWorkspace,
+  muteAgent,
   pinAgent,
   pinWorkspace,
   recoverWorkspace,
@@ -1481,6 +1483,7 @@ export function Row({
   title,
   status,
   statusTitle,
+  muted,
   badge,
   extra,
   collapsedBadge,
@@ -1501,6 +1504,8 @@ export function Row({
   status: RowStatus
   /** What its mark says held over, when more than its state's name. */
   statusTitle?: string
+  /** Its conversation is muted: a crossed-out bell after the title. */
+  muted?: boolean
   badge?: number
   extra?: ReactNode
   /** Quiet resting-only indicator (e.g. collapsed subtask count) that smoothly yields to hover actions. */
@@ -1562,6 +1567,13 @@ export function Row({
                 >
                   {title}
                 </span>
+                {muted && (
+                  <BellOff
+                    className="size-3 shrink-0 text-muted-foreground/70"
+                    aria-label={t('Notifications muted')}
+                    data-testid="row-muted"
+                  />
+                )}
                 <NumberBadge n={badge} />
               </button>
             )}
@@ -1681,6 +1693,18 @@ function PinActions({
   )
 }
 
+/** Mutes a conversation, or has it notify again. */
+export function MuteRow({ muted, onMute }: { muted: boolean; onMute: (muted: boolean) => void }) {
+  return (
+    <MenuRow
+      icon={muted ? <Bell /> : <BellOff />}
+      label={muted ? t('Unmute notifications') : t('Mute notifications')}
+      description={muted ? undefined : t('Still notifies for questions, approvals and failures')}
+      onSelect={() => onMute(!muted)}
+    />
+  )
+}
+
 /** Pins or unpins a row (`pinChanges`). */
 function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean): void {
   const changes = pinChanges(row, pinned)
@@ -1726,6 +1750,7 @@ function RowMenu({
         label={pinned ? t('Unpin') : t('Pin')}
         onSelect={() => onPin(!pinned)}
       />
+      {agent && <MuteRow muted={!!agent.muted} onMute={(m) => muteAgent(agent.id, m)} />}
       {agent && custom && <MoveToGroup agent={agent} />}
       {workspaceId && (
         <>
@@ -1831,6 +1856,7 @@ export const ConversationRow = memo(function ConversationRow({
         onRename={(name) => renameAgent(agent.id, name)}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(agent) : undefined}
+        muted={agent.muted}
         badge={badge}
         extra={extra}
         collapsedBadge={
@@ -1943,6 +1969,7 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
         onRename={(name) => (shown ? renameAgent(shown.id, name) : renameWorkspace(w.id, name))}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(shown) : undefined}
+        muted={shown?.muted}
         badge={badge}
         extra={
           w.labels?.length ? (

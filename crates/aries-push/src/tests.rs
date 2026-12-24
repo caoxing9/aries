@@ -248,7 +248,7 @@ fn agents_done_at_once_are_one_push() {
     assert_eq!(p["body"], "修登录页\n写周报（执行失败）");
     assert_eq!(
         (p["category"].as_str(), p["collapse"].as_str()),
-        (Some("ATTENTION"), Some("finished"))
+        (Some("AGENTS"), Some("finished"))
     );
     // One alone is its own push; none, none.
     let waits = Note {

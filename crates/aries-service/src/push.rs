@@ -504,6 +504,12 @@ fn take(shared: &Shared, token: &str, act: Act) {
             }
             json!({ "type": "send_agent_message_request", "agentId": agent, "text": text.trim(), "messageId": crate::state::id(), "requestId": crate::state::id() })
         }
+        Act::Mute { agent } => {
+            if !shared.borrow().state.agents.contains_key(&agent) {
+                return;
+            }
+            json!({ "type": "update_agent_request", "agentId": agent, "labels": { "aries.muted": "1" }, "requestId": crate::state::id() })
+        }
         Act::Forget { device } => {
             // Off the list here at once; the app takes it off its record and
             // revokes the device's pairing when it next looks.
@@ -529,7 +535,32 @@ fn take(shared: &Shared, token: &str, act: Act) {
 /// Where the service keeps its devices' Live Activity tokens.
 const LIVES: &str = "push-activity.json";
 
-/// What an agent's record says of it for a notification.
+/// Whether the user muted conversation `agent` (the label `aries.muted`), or
+/// the one it is a supervised worker of: only what it asks and its failures
+/// are told then.
+fn muted(state: &crate::state::State, agent: &str) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut next = Some(agent);
+    while let Some(id) = next.filter(|id| seen.insert(*id)) {
+        let Some(record) = state.agents.get(id) else {
+            return false;
+        };
+        if record
+            .pointer("/labels/aries.muted")
+            .and_then(Value::as_str)
+            == Some("1")
+        {
+            return true;
+        }
+        next = record["parentAgentId"]
+            .as_str()
+            .filter(|_| is_supervised_worker(record));
+    }
+    false
+}
+
+/// What an agent's record says of it for a notification; none for a muted
+/// conversation's, unless it asks for something or failed.
 pub fn note_of(
     state: &crate::state::State,
     agent: &str,
@@ -538,6 +569,9 @@ pub fn note_of(
     permission: Option<String>,
 ) -> Option<Note> {
     let record = state.agents.get(agent)?;
+    if matches!(kind, Kind::Finished | Kind::Limited) && muted(state, agent) {
+        return None;
+    }
     let project = record["workspaceId"]
         .as_str()
         .and_then(|ws| state.workspaces.get(ws))
@@ -654,6 +688,14 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 .as_array()
                 .and_then(|a| a.first());
             let attention = record["requiresAttention"] == true;
+            // A muted conversation shows only while it asks for something, or failed.
+            let failed = record["status"] != "running"
+                && record["continueAt"].is_null()
+                && attention
+                && record["attentionReason"] == "error";
+            if asked.is_none() && !failed && muted(state, id) {
+                return None;
+            }
 
             if has_parent {
                 // Supervised workers waiting on approval/questions ALWAYS surface to the phone.
@@ -1112,6 +1154,61 @@ mod tests {
                 .project,
             "aries / feat"
         );
+    }
+
+    #[test]
+    fn a_muted_conversation_is_told_of_only_when_it_asks_or_failed() {
+        let mut state = crate::state::State::default();
+        let worker = |visibility: &str| {
+            json!({ "parentAgentId": "m", "requiresAttention": true, "attentionReason": "finished",
+                "lineage": { "parentAgentId": "m", "visibility": visibility, "notifyParent": false } })
+        };
+        for (id, record) in [
+            (
+                "m",
+                agent("running", json!({ "labels": { "aries.muted": "1" } })),
+            ),
+            (
+                "back",
+                agent("running", json!({ "labels": { "aries.muted": "0" } })),
+            ),
+            ("w", agent("running", worker("supervised"))),
+            ("promoted", agent("running", worker("promoted"))),
+        ] {
+            state.agents.insert(id.into(), record);
+        }
+        let told = |id: &str, kind| note_of(&state, id, kind, String::new(), None).is_some();
+        for kind in [Kind::Finished, Kind::Limited] {
+            assert!(!told("m", kind));
+            assert!(!told("w", kind), "its worker is muted with it");
+            assert!(told("back", kind));
+            assert!(told("promoted", kind), "a conversation of its own");
+        }
+        for kind in [Kind::Permission, Kind::Question, Kind::Failed] {
+            assert!(told("m", kind) && told("w", kind));
+        }
+        let shown = |state: &crate::state::State| {
+            let mut ids: Vec<_> = summary(state, NOW)
+                .rows
+                .into_iter()
+                .map(|r| r.agent)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(shown(&state), ["back", "promoted"]);
+        let m = state.agents.get_mut("m").unwrap();
+        m["status"] = json!("error");
+        m["requiresAttention"] = json!(true);
+        m["attentionReason"] = json!("error");
+        m["updatedAt"] = json!("2026-12-03T07:39:00Z");
+        assert_eq!(shown(&state), ["back", "m", "promoted"]);
+        // Stopped by the usage limit, it goes on by itself.
+        state.agents.get_mut("m").unwrap()["continueAt"] = json!("2026-12-03T09:00:00Z");
+        assert_eq!(shown(&state), ["back", "promoted"]);
+        state.agents.get_mut("m").unwrap()["pendingPermissions"] =
+            json!([{ "id": "p", "kind": "tool", "name": "Bash" }]);
+        assert_eq!(shown(&state), ["back", "m", "promoted"]);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { t, tf } from './i18n'
 import {
   type Agent,
   folderName,
+  isMuted,
   isSupervisedWorker,
   isWorkerActionableForApply,
   MAX_CONSECUTIVE_WORKER_FAILURES,
@@ -27,7 +28,8 @@ const working = (status: string) => status === 'running' || status === 'initiali
 /**
  * The alerts between two sets of agents. Agents seen for the first time
  * (the first load, one just made) say nothing; sub-agents and archived ones
- * neither: their parent speaks for them.
+ * neither: their parent speaks for them. A muted conversation's only when
+ * it asks for something or failed.
  */
 export function alertsBetween(before: Record<string, Agent>, after: Record<string, Agent>): Alert[] {
   const alerts: Alert[] = []
@@ -40,7 +42,9 @@ export function alertsBetween(before: Record<string, Agent>, after: Record<strin
       // Workers waiting on user approval/questions ALWAYS alert even when supervised.
       alerts.push({ kind: 'needs-you', agent, permission })
     } else if (!isSupervisedWorker(agent) && working(was.status) && !working(agent.status) && !agent.pending.length) {
-      if (agent.status === 'error') alerts.push({ kind: agent.continueAt ? 'limited' : 'failed', agent })
+      const failed = agent.status === 'error' && !agent.continueAt
+      if (!failed && isMuted(agent, after)) continue
+      if (agent.status === 'error') alerts.push({ kind: failed ? 'failed' : 'limited', agent })
       else if (agent.status === 'idle') alerts.push({ kind: 'finished', agent })
     }
   }
