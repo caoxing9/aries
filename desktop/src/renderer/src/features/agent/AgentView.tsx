@@ -61,6 +61,7 @@ import { McpDialog } from '../composer/Mcp'
 import { native } from '@aries/core/slash'
 import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
+import { HabitSuggestionsBar } from './HabitSuggestionsBar'
 import { PermissionCard } from './PermissionCard'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
 import { AdditionalDirsChip, WhereChip } from './WhereChip'
@@ -292,6 +293,7 @@ export function AgentView({ agent }: { agent: Agent }) {
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} model={agent.model} />
+        <HabitSuggestionsBar agent={agent} hidden={running || dispatching || bubbled.length > 0} />
         <Composer
           ctx={{ key: agent.id, cwd, agentId: agent.id, provider: agent.provider }}
           placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}

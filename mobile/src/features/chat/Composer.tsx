@@ -13,6 +13,7 @@ import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { type Queued, sentSegments } from '@aries/core/conversation'
+import { visibleHabitSuggestions } from '@aries/core/experiments'
 import { mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
@@ -570,21 +571,27 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
   const canSend = useCanSend(key)
   const dictating = useDictating(key)
-  const suggestion = !running && !text && !canSend && !dispatching && !dictating && agent.promptSuggestion
+  const idleEmpty = !running && !text && !canSend && !dispatching && !dictating
+  const suggestion = idleEmpty ? agent.promptSuggestion : undefined
+  const habitItems = useMemo(
+    () => (idleEmpty ? visibleHabitSuggestions(agent.habitSuggestions, agent.promptSuggestion) : []),
+    [idleEmpty, agent.habitSuggestions, agent.promptSuggestion],
+  )
+  const fillDraft = (value: string) => {
+    const state = useChat.getState()
+    if (state.drafts[key] || state.attachments[key]?.length || state.chips[key]?.length) return
+    setDraft(key, value)
+    setCaret(value.length)
+  }
 
   return (
     <View style={{ paddingBottom: bottom }}>
       <Queue agent={agent} />
-      {suggestion ? (
+      {suggestion && !habitItems.length ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tf('Use suggestion “{}”', suggestion)}
-          onPress={() => {
-            const state = useChat.getState()
-            if (state.drafts[key] || state.attachments[key]?.length || state.chips[key]?.length) return
-            setDraft(key, suggestion)
-            setCaret(suggestion.length)
-          }}
+          onPress={() => fillDraft(suggestion)}
           className="mx-4 mb-2 min-h-11 flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3 py-2 active:bg-accent"
         >
           <Text className="flex-1 text-sm text-foreground" numberOfLines={2}>
@@ -592,6 +599,47 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
           </Text>
           <Icon sf="arrow.down.left" md="south-west" size={14} color="muted-foreground" />
         </Pressable>
+      ) : habitItems.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="mb-2"
+          contentContainerClassName="gap-2 px-4"
+        >
+          {suggestion ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tf('Use suggestion “{}”', suggestion)}
+              onPress={() => fillDraft(suggestion)}
+              className="h-9 max-w-[260px] flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 active:bg-accent"
+            >
+              <Text className="shrink text-sm text-foreground" numberOfLines={1}>
+                {suggestion}
+              </Text>
+              <Icon sf="arrow.down.left" md="south-west" size={12} color="muted-foreground" />
+            </Pressable>
+          ) : null}
+          {habitItems.map((item) => (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              accessibilityLabel={tf('Use suggestion “{}”', item.label)}
+              onPress={() => fillDraft(item.prompt)}
+              onLongPress={() => {
+                void Haptics.selectionAsync()
+                void session()
+                  ?.client.request('habits/dismiss', { agentId: agent.id, suggestionId: item.id })
+                  .catch(() => {})
+              }}
+              className="h-9 max-w-[260px] flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 active:bg-accent"
+            >
+              <Icon sf="sparkles" md="auto-awesome" size={13} color="primary" />
+              <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
+                {item.label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       ) : null}
       <Suggestions
         chatKey={key}

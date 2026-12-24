@@ -16,6 +16,7 @@ target/debug/aries-service daemon stop
 
 Mac 和手机上的「设置 › 实验性功能」是独立入口，集中管理 Aries 和智能体的实验。设置保存在宿主的 `config.json` 顶层 `experiments`，连接同一宿主的设备共享。与服务商相关的选项适用于该类 CLI 的所有账号，不改写 CLI 的全局配置。
 
+- **习惯感知建议**（`habitSuggestions`）。默认关闭。开启后，由所选提供商模型（默认自动跟随文本生成模型或选用轻量快模型，走各 CLI 公开的非交互单轮模式且不写会话记录）在后台增量归纳你在历史对话中的重复工作流习惯（保存在 `<home>/habits.json`，权限 `0600`），并在交互式回合结束后结合当前对话与 Git 状态，在输入框上方生成 0–2 条贴合语境的下一步建议。不想要的习惯可在设置页直接删除，删除后模型不会再重复归纳。
 - **输入预测**（`promptSuggestions`）。根据当前对话预测用户的下一条消息。Aries 为 Claude Code 保留默认开启的设置。Codex 和 Grok Build 默认关闭，开启后分别用 `thread/sample` 和 Grok 的 ACP 扩展 `_x.ai/suggestPrompt` 请求建议，可能消耗额外额度。Mac 按 Tab、手机点建议即可填入草稿，确认后再发送。CLI 不支持或没有返回建议时，可以照常输入。
 - **后台上下文压缩**（`backgroundCompaction`）。默认跟随服务商。明确开启或关闭后，Codex 在支持时使用会话级 `features.async_compaction.enabled`，Grok Build 使用进程级 `GROK_TWO_PASS_COMPACTION`。修改在下次启动或恢复会话时生效。关闭后台压缩后，服务商仍可在上下文接近上限时自动压缩。
 

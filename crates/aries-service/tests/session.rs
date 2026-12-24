@@ -4510,6 +4510,150 @@ async fn claude_code_s_guess_at_the_next_message_is_offered_until_one_is_sent() 
 }
 
 #[tokio::test]
+async fn habit_suggestions_learn_generate_dismiss_delete_and_clear() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "claude",
+        r#"#!/bin/sh
+case "$*" in
+    *"--no-session-persistence"*)
+        body=$(cat)
+        case "$body" in
+            *"RECENT_CONVERSATIONS:"*)
+                printf '%s\n' '{"habits":[{"summary":"改完代码先 review 并提 PR，CI 过了合并","scope":null},{"summary":"修完 bug 顺手补回归单测","scope":null}]}'
+                exit 0 ;;
+            *"USER_HABITS:"*)
+                printf '%s\n' '{"suggestions":[{"label":"Review 并提 PR 合并","prompt":"review 一下刚才的改动，没问题就提 PR，CI 过了合并"},{"label":"补回归单测","prompt":"顺手补两条边界回归单测"}]}'
+                exit 0 ;;
+        esac
+        printf '%s\n' '{}'
+        exit 0 ;;
+esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"user"'*)
+            say '{"type":"system","subtype":"init","session_id":"s-h"}'
+            say '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[{"type":"text","text":"已修复边界问题并跑通测试"}]}}'
+            say '{"type":"result","is_error":false}' ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    // Start an interactive conversation so history has a usable user message.
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request","source":{"kind":"directory","path":service.0.path()},
+            "agent":{"config":{"provider":"claude"},"initialPrompt":"帮我修一下边界问题，review 后提 PR"}}),
+    )
+    .await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    finished(&mut socket).await;
+
+    // Enable habit suggestions and configure model via experiments RPC.
+    ask(
+        &mut socket,
+        json!({"type":"experiments.set.request","experiment":"habitSuggestions","field":"model","value":{"provider":"claude","model":"claude-haiku-4-5"}}),
+    )
+    .await;
+    let set = ask(
+        &mut socket,
+        json!({"type":"experiments.set.request","experiment":"habitSuggestions","field":"enabled","value":true}),
+    )
+    .await;
+    assert_eq!(
+        set["payload"]["experiments"]["habitSuggestions"]["enabled"],
+        true
+    );
+    assert_eq!(
+        set["payload"]["experiments"]["habitSuggestions"]["model"],
+        "claude-haiku-4-5"
+    );
+
+    // Wait for background habit induction to finish and store 2 habits.
+    let mut habits = Vec::new();
+    for _ in 0..60 {
+        let listed = ask(&mut socket, json!({"type":"habits/list"})).await;
+        if listed["payload"]["analyzing"] == false
+            && let Some(arr) = listed["payload"]["habits"].as_array()
+            && !arr.is_empty()
+        {
+            habits = arr.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(habits.len(), 2, "expected 2 induced habits");
+
+    // Next completed turn triggers live contextual habit suggestions.
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"测试跑完了吗"}),
+    )
+    .await;
+    finished(&mut socket).await;
+
+    let mut suggestions = Vec::new();
+    for _ in 0..60 {
+        let rec = record(&mut socket, &agent).await;
+        if let Some(arr) = rec["habitSuggestions"].as_array()
+            && !arr.is_empty()
+        {
+            suggestions = arr.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(suggestions.len(), 2);
+    assert_eq!(suggestions[0]["label"], "Review 并提 PR 合并");
+
+    // Dismissing one suggestion removes only that pill.
+    let first_id = suggestions[0]["id"].as_str().unwrap().to_owned();
+    ask(
+        &mut socket,
+        json!({"type":"habits/dismiss","agentId":agent,"suggestionId":first_id}),
+    )
+    .await;
+    let after_dismiss = record(&mut socket, &agent).await;
+    assert_eq!(
+        after_dismiss["habitSuggestions"].as_array().unwrap().len(),
+        1
+    );
+
+    // Deleting a habit removes it, clears stale live suggestions, and blocks re-learning it.
+    let deleted_id = habits[0]["id"].as_str().unwrap().to_owned();
+    let after_delete = ask(&mut socket, json!({"type":"habits/delete","id":deleted_id})).await;
+    assert_eq!(
+        after_delete["payload"]["habits"].as_array().unwrap().len(),
+        1
+    );
+    assert!(record(&mut socket, &agent).await["habitSuggestions"].is_null());
+
+    // Re-analyzing must NOT re-add the deleted habit.
+    ask(&mut socket, json!({"type":"habits/analyze"})).await;
+    for _ in 0..60 {
+        let listed = ask(&mut socket, json!({"type":"habits/list"})).await;
+        if listed["payload"]["analyzing"] == false {
+            assert_eq!(listed["payload"]["habits"].as_array().unwrap().len(), 1);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Disabling clears everything cleanly.
+    ask(
+        &mut socket,
+        json!({"type":"experiments.set.request","experiment":"habitSuggestions","field":"enabled","value":false}),
+    )
+    .await;
+    assert!(record(&mut socket, &agent).await["habitSuggestions"].is_null());
+}
+
+#[tokio::test]
 async fn a_workspace_tells_its_branch_and_uncommitted_lines() {
     let service = Service(tempfile::tempdir().unwrap());
     install_provider(service.0.path());

@@ -693,6 +693,12 @@ export interface AgentWorkerState {
   capabilities?: { canRetrySamePolicy?: boolean; canChangeModeLive?: boolean }
 }
 
+export interface HabitSuggestion {
+  id: string
+  label: string
+  prompt: string
+}
+
 export interface Agent {
   id: string
   workspaceId?: string
@@ -726,6 +732,7 @@ export interface Agent {
   pending: Permission[]
   lastUserMessageAt: string
   promptSuggestion?: string
+  habitSuggestions?: HabitSuggestion[]
   /** The provider's own session (Claude Code's), when it has one. */
   sessionId?: string
   /** Its switches and choices (fast mode, …). */
@@ -940,6 +947,17 @@ export function agentOf(v: unknown): Agent | null {
       .filter((p): p is Permission => !!p),
     lastUserMessageAt: str(v, 'lastUserMessageAt') ?? '',
     promptSuggestion: str(v, 'promptSuggestion')?.trim() || undefined,
+    ...((): { habitSuggestions?: HabitSuggestion[] } => {
+      const list = arr(v, 'habitSuggestions')
+        .map((item): HabitSuggestion | null => {
+          const id = str(item, 'id')?.trim()
+          const label = str(item, 'label')?.trim()
+          const prompt = str(item, 'prompt')?.trim()
+          return id && label && prompt ? { id, label, prompt } : null
+        })
+        .filter((x): x is HabitSuggestion => !!x)
+      return list.length ? { habitSuggestions: list } : {}
+    })(),
     sessionId: str(obj(v, 'persistence'), 'sessionId'),
     features: featuresOf(v),
     ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),

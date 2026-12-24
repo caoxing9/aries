@@ -377,6 +377,13 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'restart-service', tab: 'maintenance', label: 'Restart service', keywords: 'daemon reload 重启 服务' },
   { id: 'copy-diagnostics', tab: 'maintenance', label: 'Copy diagnostics', keywords: 'logs report bug 诊断 日志' },
   {
+    id: 'habit-suggestions',
+    tab: 'experiments',
+    label: 'Habit Suggestions',
+    keywords:
+      'labs habits routines workflow next steps recurring prompts ai suggestions 习惯感知建议 惯用指令 常用下一步 习惯 实验室',
+  },
+  {
     id: 'prompt-suggestions',
     tab: 'experiments',
     label: 'Input Predictions',

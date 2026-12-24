@@ -11,6 +11,7 @@ mod files;
 #[cfg(test)]
 mod formal_verify;
 mod git;
+mod habits;
 mod history;
 mod host;
 mod import;
@@ -450,6 +451,14 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             // own tools, by their token.
                             kind if kind.starts_with("memory/") => {
                                 let reply = memory::handle(&shared, request).unwrap_or_else(|error| {
+                                    envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
+                                });
+                                let _ = done.send(Done::Reply(reply));
+                                continue;
+                            }
+                            // AI-learned recurring workflow habits and live suggestions.
+                            kind if kind.starts_with("habits/") => {
+                                let reply = habits::handle(&shared, request).unwrap_or_else(|error| {
                                     envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
                                 });
                                 let _ = done.send(Done::Reply(reply));

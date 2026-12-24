@@ -45,10 +45,58 @@ impl Experiments {
 /// rest of config.json (which can contain provider credentials).
 pub(crate) fn patch(request: &Value) -> Result<Value, String> {
     let name = request["experiment"].as_str().unwrap_or_default();
-    let family = request["family"].as_str().unwrap_or_default();
     let Some(value) = request.get("value") else {
         return Err("Missing experimental setting".into());
     };
+    if name == "habitSuggestions" {
+        let field = request["field"].as_str().unwrap_or_default();
+        return match field {
+            "enabled" if value.is_boolean() => {
+                Ok(json!({"experiments":{"habitSuggestions":{"enabled":value}}}))
+            }
+            "model" if value.is_null() => Ok(json!({
+                "experiments": {
+                    "habitSuggestions": {
+                        "provider": Value::Null,
+                        "model": Value::Null
+                    }
+                }
+            })),
+            "model" if value.is_object() => {
+                let provider = value["provider"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 80 && !s.contains(char::is_control))
+                    .ok_or("Invalid habit suggestions provider")?;
+                let model = match value.get("model") {
+                    None | Some(Value::Null) => Value::Null,
+                    Some(v) => {
+                        let s = v
+                            .as_str()
+                            .map(str::trim)
+                            .ok_or("Invalid habit suggestions model")?;
+                        if s.is_empty() {
+                            Value::Null
+                        } else if s.len() <= 120 && !s.contains(char::is_control) {
+                            json!(s)
+                        } else {
+                            return Err("Invalid habit suggestions model".into());
+                        }
+                    }
+                };
+                Ok(json!({
+                    "experiments": {
+                        "habitSuggestions": {
+                            "provider": provider,
+                            "model": model
+                        }
+                    }
+                }))
+            }
+            _ => Err("Invalid experimental setting".into()),
+        };
+    }
+    let family = request["family"].as_str().unwrap_or_default();
     match (name, family) {
         ("promptSuggestions", "claude" | "codex" | "grok") if value.is_boolean() => {}
         ("backgroundCompaction", "codex" | "grok") if value.is_boolean() || value.is_null() => {}
@@ -104,6 +152,34 @@ mod tests {
             patch(&json!({"experiment":"backgroundCompaction","family":"grok","value":null}))
                 .unwrap(),
             json!({"experiments":{"backgroundCompaction":{"grok":null}}})
+        );
+        assert_eq!(
+            patch(&json!({"experiment":"habitSuggestions","field":"enabled","value":true}))
+                .unwrap(),
+            json!({"experiments":{"habitSuggestions":{"enabled":true}}})
+        );
+        assert_eq!(
+            patch(&json!({
+                "experiment":"habitSuggestions",
+                "field":"model",
+                "value":{"provider":"claude","model":"claude-haiku-4-5"}
+            }))
+            .unwrap(),
+            json!({"experiments":{"habitSuggestions":{"provider":"claude","model":"claude-haiku-4-5"}}})
+        );
+        assert_eq!(
+            patch(&json!({"experiment":"habitSuggestions","field":"model","value":null})).unwrap(),
+            json!({"experiments":{"habitSuggestions":{"provider":null,"model":null}}})
+        );
+        assert!(
+            patch(
+                &json!({"experiment":"habitSuggestions","field":"model","value":{"provider":""}})
+            )
+            .is_err()
+        );
+        assert!(
+            patch(&json!({"experiment":"habitSuggestions","field":"enabled","value":"true"}))
+                .is_err()
         );
     }
 
