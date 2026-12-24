@@ -345,5 +345,6 @@
   "Stop sub-agent": "停止该子智能体",
   "Built-in · Read-only": "内置 · 只读",
   "In progress": "进行中",
-  "No active sub-agents or shared notes": "暂无子智能体或共享资料"
+  "No active sub-agents or shared notes": "暂无子智能体或共享资料",
+  "Could not load the messages": "消息加载失败"
 }

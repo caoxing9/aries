@@ -47,6 +47,13 @@ function fakeLink() {
         payload: { requestId: ask.requestId, entries: [], ...payload },
       })
     },
+    /** The service's refusal of one timeline request. */
+    failTimeline(index: number, error: string) {
+      const ask = timelineAsks[index]
+      if (!ask) throw new Error(`No timeline request at index ${index}`)
+      timelineAsks.splice(index, 1)
+      say({ type: 'rpc_error', payload: { requestId: ask.requestId, error } })
+    },
     emitEvent(type: string, payload: Record<string, unknown>) {
       say({ type, payload })
     },
@@ -103,6 +110,38 @@ describe('a conversation opened', () => {
     fake.answerTimelines()
     await settle()
     expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: false })
+    client.stop()
+  })
+
+  it('keeps the failure of a load that never came, and drops it once a later one gets through', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(client, { notify: () => {}, watching: () => false })
+    session.start()
+    await settle()
+
+    session.openAgent('a')
+    await settle()
+    fake.failTimeline(0, 'fetch_agent_timeline_request timed out')
+    await settle()
+    // Nothing to show and the reason kept: what a screen needs to say so and offer another try.
+    expect(session.store.getState().timelines.a).toMatchObject({
+      items: [],
+      loading: false,
+      error: 'fetch_agent_timeline_request timed out',
+    })
+
+    // The conversation opened again with that (empty) timeline kept: a quiet refresh.
+    session.openAgent('a')
+    await settle()
+    fake.answerTimelines()
+    await settle()
+    expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: false })
+    expect(session.store.getState().timelines.a?.error).toBeUndefined()
     client.stop()
   })
 
