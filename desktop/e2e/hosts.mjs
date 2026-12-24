@@ -239,7 +239,8 @@ try {
     .getByText(/port 67\d\d · Running/)
     .first()
     .waitFor({ timeout: 30_000 })
-  await main.getByText('Lin', { exact: true }).waitFor({ timeout: 30_000 })
+  // Named in its row and, once switched to, atop the page's host card.
+  await main.getByText('Lin', { exact: true }).first().waitFor({ timeout: 30_000 })
   for (const d of readdirSync(join(t.home, '.aries', 'spaces'))) stopLater.push(join(t.home, '.aries', 'spaces', d))
   await scroll(page, 'Spaces')
   await page.waitForTimeout(800)
