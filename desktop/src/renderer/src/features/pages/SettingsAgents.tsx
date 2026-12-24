@@ -40,7 +40,7 @@ import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
 import { elapsed } from '@aries/core/installs'
-import { type Provider, providerAvailable } from '@aries/core/model'
+import { type Provider, type ProviderPlan, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { notify, useApp } from '@/store/app'
 import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
@@ -879,6 +879,37 @@ interface Listed {
   reported: boolean
 }
 
+/**
+ * The plan the provider's account is on, as its CLI tells it (Antigravity's):
+ * its models are the plan's, so a plan that can be raised says more come
+ * with a higher one, and where to raise it.
+ */
+function PlanNote({ plan }: { plan: ProviderPlan }) {
+  const link = plan.upgradeUri
+  return (
+    <div
+      data-testid="provider-plan"
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground"
+    >
+      <span>{tf('Plan: {}', plan.name)}</span>
+      {link && (
+        <>
+          <span>·</span>
+          <span>{t('A higher plan offers more models')}</span>
+          <button
+            type="button"
+            className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
+            onClick={() => void window.aries.openExternal(link)}
+          >
+            {t('Upgrade plan')}
+            <ExternalLink className="size-3" />
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
 function ModelsSection({ provider: p, family }: { provider: Provider; family: string }) {
   const s = useSettings()
   const local = useLocal((st) => st.models)
@@ -972,6 +1003,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
           </button>
         )}
       </div>
+      {p.plan && <PlanNote plan={p.plan} />}
       {showFilter && (
         <div className="flex items-center gap-2">
           <Input

@@ -1380,6 +1380,11 @@ pub fn snapshot(config: &Value) -> Value {
             if let Some(note) = orchestration_note {
                 entry["orchestrationNote"] = json!(note);
             }
+            if family == Some("antigravity")
+                && let Some(plan) = antigravity::plan(settings)
+            {
+                entry["plan"] = plan;
+            }
             entry
         })
         .collect();

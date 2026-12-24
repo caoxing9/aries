@@ -5,10 +5,10 @@
 // `SettingsAgents.tsx` shows them.
 
 import { useEffect, useMemo, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Linking, Pressable, Text, View } from 'react-native'
 import { create } from 'zustand'
 import { elapsed, type Installs, installsListed, installTold } from '@aries/core/installs'
-import { type Provider, providerAvailable } from '@aries/core/model'
+import { type Provider, type ProviderPlan, providerAvailable } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -355,6 +355,29 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
+/** The plan its account is on, as the Mac app's models section tells it. */
+function PlanNote({ plan }: { plan: ProviderPlan }) {
+  const link = plan.upgradeUri
+  return (
+    <View className="mb-1.5 gap-0.5">
+      <Text selectable className="text-xs text-foreground">
+        {tf('Plan: {}', plan.name)}
+      </Text>
+      {!!link && (
+        <Pressable
+          accessibilityRole="link"
+          className="flex-row items-center gap-1 active:opacity-60"
+          onPress={() => void Linking.openURL(link)}
+        >
+          <Text className="text-[11px] text-muted-foreground">{t('A higher plan offers more models')}</Text>
+          <Text className="text-[11px] font-medium text-primary">{t('Upgrade plan')}</Text>
+          <Icon sf="arrow.up.right" md="open-in-new" size={11} color="primary" />
+        </Pressable>
+      )}
+    </View>
+  )
+}
+
 function Details({
   provider: p,
   diagnostic: d,
@@ -416,6 +439,7 @@ function Details({
         </Field>
       )}
       <Field label={t('Models')}>
+        {!!p.plan && <PlanNote plan={p.plan} />}
         {p.models.length === 0 ? (
           <Text className="text-xs text-muted-foreground">{t('None reported')}</Text>
         ) : (

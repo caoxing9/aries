@@ -197,6 +197,29 @@ export interface Provider {
   /** Optional short specialty/role note surfaced to orchestration target discovery. */
   orchestrationNote?: string
   capabilities?: ProviderCapabilities
+  /** The plan its account is on, when its CLI tells it (Antigravity's): its models are the plan's. */
+  plan?: ProviderPlan
+}
+
+export interface ProviderPlan {
+  name: string
+  /** Its id (`free-tier`), when told. */
+  id?: string
+  /** Where to raise it, when it can be raised (an https link). */
+  upgradeUri?: string
+}
+
+function planOf(v: unknown): ProviderPlan | undefined {
+  const p = obj(v, 'plan')
+  const name = str(p, 'name')?.trim()
+  if (!name) return undefined
+  const id = str(p, 'id')
+  const upgradeUri = str(p, 'upgradeUri')
+  return {
+    name,
+    ...(id ? { id } : {}),
+    ...(upgradeUri?.startsWith('https://') ? { upgradeUri } : {}),
+  }
 }
 
 function capabilitiesOf(v: unknown): ProviderCapabilities | undefined {
@@ -250,6 +273,7 @@ export function providerOf(v: unknown): Provider | null {
   const defaultThinking = str(v, 'defaultThinking')
   const allowAutoRoute = bool(v, 'allowAutoRoute')
   const orchestrationNote = str(v, 'orchestrationNote')
+  const plan = planOf(v)
   return {
     id,
     family: str(v, 'family'),
@@ -266,6 +290,7 @@ export function providerOf(v: unknown): Provider | null {
     ...(allowAutoRoute !== undefined ? { allowAutoRoute } : {}),
     ...(orchestrationNote ? { orchestrationNote } : {}),
     ...(capabilities ? { capabilities } : {}),
+    ...(plan ? { plan } : {}),
   }
 }
 

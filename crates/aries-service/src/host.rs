@@ -3215,7 +3215,13 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     // asked again next time; till then what it last said them all as
     // stands, else what it could say (Codex's own commands without its
     // skills), else none.
-    let before_models = (family == "antigravity").then(|| provider::antigravity::models(&settings));
+    let account = |settings: &Value| {
+        (
+            provider::antigravity::models(settings),
+            provider::antigravity::plan(settings),
+        )
+    };
+    let before_models = (family == "antigravity").then(|| account(&settings));
     let outdated = shared
         .borrow_mut()
         .models
@@ -3228,7 +3234,7 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
                 .commands
                 .insert(place, (Instant::now(), list.clone()));
             if let Some(before) = before_models
-                && provider::antigravity::models(&settings) != before
+                && account(&settings) != before
                 && let Ok(config) = crate::config::read(&shared.borrow().home)
             {
                 shared
