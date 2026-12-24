@@ -232,7 +232,7 @@ export function AddHostDialog({
       notify(t('This link is not for using the agents only: copy that one on the other computer'), 'error')
       return
     }
-    void window.aries.hosts.add(name, url, password)
+    void window.aries.hosts.add(name, url, password, true)
     if (agents) notify(t('Paired'))
     onOpenChange(false)
   }
@@ -252,6 +252,13 @@ export function AddHostDialog({
           ? t("That computer's Claude works on folders here; what it reads goes there")
           : t('Work on the projects and conversations of that computer')}
       </p>
+      {agentsOnly && (
+        <p className="text-[12px] leading-[18px] text-warning">
+          {t(
+            "It is trusted fully: its commands can run as you, with all your files and sign-ins. You are asked each time, and in Bypass never. For someone else's computer, turn that off in Settings → Connections",
+          )}
+        </p>
+      )}
       {open && <NearbyList use={use} onConnected={() => onOpenChange(false)} />}
       <p className="text-[12px] leading-[18px] text-muted-foreground">
         {agentsOnly

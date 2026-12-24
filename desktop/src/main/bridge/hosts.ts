@@ -96,8 +96,13 @@ export function hostKind(h: HostProfile): 'space' | 'paired' | 'address' {
 /** A computer paired only for its agents, which work on folders here: never the one in use. */
 export const agentsOnly = (h: HostProfile): boolean => parsePairingLink(h.url)?.use === 'agents'
 
-/** Adds a host (a pairing link that names its computer names it here) and makes it the one in use, if it can be. */
-export function addHost(name: string, url: string, password: string): HostProfile {
+/**
+ * Adds a host (a pairing link that names its computer names it here) and
+ * makes it the one in use, if it can be. `byHand`: the user paired with it
+ * in the app, which says that one paired for its agents is trusted fully;
+ * one from a link opened elsewhere is not, as a click is all that took.
+ */
+export function addHost(name: string, url: string, password: string, byHand = false): HostProfile {
   const file = loadHosts()
   const named = parsePairingLink(url)?.name
   const profile: HostProfile = {
@@ -106,6 +111,7 @@ export function addHost(name: string, url: string, password: string): HostProfil
     url: url.trim(),
     password: password ? password : null,
   }
+  if (byHand && agentsOnly(profile)) profile.trusted = true
   file.hosts.push(profile)
   if (!agentsOnly(profile)) file.current = profile.id
   saveHosts(file)

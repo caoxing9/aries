@@ -50,7 +50,7 @@ describe('saved hosts', () => {
     expect(loadHosts().current).toBeNull()
   })
 
-  it('trust only a computer paired for its agents, and only once told', () => {
+  it('trust a computer paired for its agents in the app, and one from an opened link only once told', () => {
     const link = 'aries://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t'
     const [lender, other] = [addHost('Mini', `${link}&use=agents`, ''), addHost('Studio', link, '')]
     expect(isTrusted(lender.id)).toBe(false)
@@ -60,9 +60,14 @@ describe('saved hosts', () => {
     trustHost(lender.id, false)
     expect(isTrusted(lender.id)).toBe(false)
     trustHost(lender.id, true)
-    // Paired anew, it is trusted anew.
+    // Paired anew, it is trusted anew: by the user's hand, from the start.
     removeHost(lender.id)
     expect(isTrusted(addHost('Mini', lender.url, '').id)).toBe(false)
+    const paired = addHost('Mini', lender.url, '', true)
+    expect(isTrusted(paired.id)).toBe(true)
+    trustHost(paired.id, false)
+    expect(isTrusted(paired.id)).toBe(false)
+    expect(isTrusted(addHost('Studio', link, '', true).id)).toBe(false)
   })
 
   it('addresses become WebSocket URLs', () => {

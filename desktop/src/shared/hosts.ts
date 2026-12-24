@@ -125,8 +125,11 @@ export interface HostsBridge {
   endpoint(id: string | null): Promise<EndpointResult>
   /** Connects to host `id` (`null`: this Mac's first space). */
   switchTo(id: string | null): Promise<void>
-  /** Saves a host (an address or a pairing link) and connects to it. */
-  add(name: string, url: string, password: string): Promise<void>
+  /**
+   * Saves a host (an address or a pairing link) and connects to it. `byHand`:
+   * from the app's own dialog, which trusts one paired for its agents fully.
+   */
+  add(name: string, url: string, password: string, byHand?: boolean): Promise<void>
   rename(id: string, name: string): Promise<void>
   /** Lets the agents of a computer paired for them run commands here as the user, or no longer. */
   trust(id: string, trusted: boolean): Promise<void>
