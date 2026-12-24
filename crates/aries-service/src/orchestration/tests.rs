@@ -34,6 +34,7 @@ fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
         desc.contains("native"),
         "schema should mention native subagent boundary: {desc}"
     );
+    assert!(desc.contains("targets") && desc.contains("models") && desc.contains("scripts"));
     assert!(
         !desc.contains("coding"),
         "schema should be domain-agnostic: {desc}"
@@ -139,6 +140,24 @@ fn target_resolution_supports_provider_model_and_custom_extends() {
     let (p2, f2, _) = resolve_target(&cfg, "codex").unwrap();
     assert_eq!((p2.as_str(), f2), ("codex", "codex"));
     assert!(resolve_target(&cfg, "disabled-codex").is_err());
+}
+
+#[test]
+fn agent_route_defaults_to_different_family_without_overriding_explicit_strategy() {
+    assert_eq!(
+        agent_route_or_default(None, None, true),
+        Some(json!({"strategy": "different_family"}))
+    );
+    assert_eq!(
+        agent_route_or_default(Some(&json!({"preferQuota": true})), None, true),
+        Some(json!({"strategy": "different_family", "preferQuota": true}))
+    );
+    assert_eq!(
+        agent_route_or_default(Some(&json!({"strategy": "any"})), None, true),
+        Some(json!({"strategy": "any"}))
+    );
+    assert_eq!(agent_route_or_default(None, Some("codex"), true), None);
+    assert_eq!(agent_route_or_default(None, None, false), None);
 }
 
 #[test]
@@ -1655,6 +1674,25 @@ fn mcp_call_request_forwards_context_notify_and_route_preview() {
     let plain = mcp_call_request("tok", &json!({"action": "delegate", "prompt": "x"})).unwrap();
     assert!(plain["context"].is_null());
     assert_eq!(plain["notifyParent"], true);
+    assert_eq!(plain["route"], json!({"strategy": "different_family"}));
+    let empty_route = mcp_call_request(
+        "tok",
+        &json!({"action": "delegate", "prompt": "x", "route": {}}),
+    )
+    .unwrap();
+    assert_eq!(
+        empty_route["route"],
+        json!({"strategy": "different_family"})
+    );
+    let quota_route = mcp_call_request(
+        "tok",
+        &json!({"action": "delegate", "prompt": "x", "route": {"preferQuota": true}}),
+    )
+    .unwrap();
+    assert_eq!(
+        quota_route["route"],
+        json!({"strategy": "different_family", "preferQuota": true})
+    );
 
     // `path` attaches a file (mode `attach` unless given) or a board item.
     let file = mcp_call_request(

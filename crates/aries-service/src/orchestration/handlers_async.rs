@@ -613,12 +613,14 @@ pub(crate) async fn handle_async(
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
                 let raw_route = request.get("route").filter(|v| !v.is_null());
+                let route_for_resolve =
+                    agent_route_or_default(raw_route, raw_to, from_token.is_some());
                 let (prov, family, _label, resolved_model, route_reason, used_fallback, _candidates) =
                     resolve_target_or_route_with_quota(
                         &config,
                         Some(parent_prov),
                         raw_to,
-                        raw_route,
+                        route_for_resolve.as_ref(),
                         from_token.is_some(),
                         crate::account::cached_quota,
                     )?;

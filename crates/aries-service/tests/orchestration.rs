@@ -2345,7 +2345,7 @@ done
         writeln!(
             stdin,
             "{}",
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"spawn","to":"codex","role":"reviewer","label":"via-mcp","effort":"high","prompt":"Check via MCP"}}})
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"spawn","role":"reviewer","label":"via-mcp","effort":"high","prompt":"Check via MCP"}}})
         )
         .unwrap();
     }
@@ -2377,6 +2377,7 @@ done
     let worker_id = spawned["workerId"].as_str().unwrap();
     let state_json: Value =
         serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    assert_ne!(state_json["agents"][worker_id]["provider"], "claude");
     assert_eq!(state_json["agents"][worker_id]["thinkingOptionId"], "high");
 
     // Restore `aries.pid` and verify `daemon stop` cleans up `aries.sock`.

@@ -63,6 +63,7 @@ When to delegate:
 - Same-provider parallel work: use your provider's native tools, not Aries.
 
 How to delegate well:
+- The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `aries_orch` with `action: "targets"` when you need the current list, or omit `to` on `action: "delegate"` and let the service choose a ready provider from another family.
 - Write a self-contained prompt and share no more than the task needs. What a worker is given besides your prompt:
   - `worker` with no `context`: nothing.
   - `reviewer` with no `context`: also your current uncommitted diff. Right for reviewing your code changes; for a read-only independent opinion or consultation, pass `context: "clean"` so your changes are not shared.
@@ -78,7 +79,7 @@ How to delegate well:
 - Preview a target without starting anything: `{"action": "route", "to": "...", "route": {...}}` (same fields as delegate; same answer delegate would get).
 - Delegate (async): `{"action": "delegate", "to": "<provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
   `notifyParent` defaults to `true` (results come back to you). With `false` nothing is delivered back: use it only for work whose result you will not report, and don't promise the user its result. Fallbacks are opt-in and never reach manual-only accounts.
-  CLI: `aries delegate (--to <target> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
+  CLI: `aries delegate [--to <target> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
   `<focused instructions>`
   `EOF`
   `effort` / `--effort` sets the worker's reasoning strength: one of the ids the target model's `efforts` lists in `targets`, passed as listed; left out, the worker runs at the model's default. Each id is its own level, lowest to highest typically `low`, `medium`, `high`, `xhigh` (extra high), `max`, `ultra`: never swap one for another (`high` is not `xhigh`, `xhigh` is not `max`), and when the user names a level ("high", "高"), pass that one.
@@ -524,7 +525,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tool (or `aries delegate` / `aries worker`). Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
+        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tool (or `aries delegate` / `aries worker`). The service already knows the providers and models, so never write a discovery script. Use `targets` for a list, or delegate without `to` for an automatic different-family route. Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
         skill_path.display(),
         targets
     ))

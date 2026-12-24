@@ -5,7 +5,7 @@ use super::*;
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider only; else native tools",
+        "description": "Cross-provider: targets=providers/models; delegate; no scripts; native otherwise.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -20,13 +20,13 @@ pub(crate) fn mcp_tool_schema() -> Value {
                 "context": {"type": "string"},
                 "notifyParent": {"type": "boolean"},
                 "group": {"type": "string"},
-                "label": {"type": "string"},
+                "label": {},
                 "full": {"type": "boolean"},
                 "force": {"type": "boolean"},
                 "op": {"type": "string"},
                 "itemId": {"type": "string"},
-                "title": {"type": "string"},
-                "kind": {"type": "string"},
+                "title": {},
+                "kind": {},
                 "path": {"type": "string"}
             },
             "required": ["action"]
@@ -70,11 +70,15 @@ pub(crate) fn mcp_call_request(token: &str, args: &Value) -> Result<Value, Strin
             "to": args["to"],
             "route": args["route"],
         })),
-        "delegate" | "spawn" => Ok(json!({
+        "delegate" | "spawn" => {
+            let to = args["to"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let route = agent_route_or_default(args.get("route"), to, !token.trim().is_empty())
+                .unwrap_or(Value::Null);
+            Ok(json!({
             "type": "agent.worker.spawn.request",
             "token": token,
             "to": args["to"],
-            "route": args["route"],
+            "route": route,
             "context": mcp_delegate_context(args),
             "prompt": args["prompt"],
             "role": args["role"],
@@ -83,7 +87,8 @@ pub(crate) fn mcp_call_request(token: &str, args: &Value) -> Result<Value, Strin
             "label": args["label"],
             "thinkingOptionId": args["effort"],
             "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
-        })),
+            }))
+        }
         "status" => Ok(json!({
             "type": "agent.worker.list.request",
             "token": token,
