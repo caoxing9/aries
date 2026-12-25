@@ -7,13 +7,14 @@ import { type ConfigPlugin, withAndroidManifest } from 'expo/config-plugins'
 
 import pkg from './package.json'
 
-// The icons one can pick in Settings (the magic circle in other colours, as
+// The icons one can pick in Settings (the magic circle in several colours, as
 // slime, the pet as jelly, a lotus, or a pair of suspenders,
 // `assets/app-icon/build.sh`): iOS's full-bleed one (tinted: the lines in
-// white, as the app's own) and Android's adaptive foreground over its dark.
+// white) and Android's adaptive foreground over its dark.
 // The ids are `@aries/core/appIcons`' (which Expo's config loader cannot
 // import from here), each named in PascalCase as `nativeIconName` gives.
 const ALTERNATE_ICONS: Record<string, string> = {
+  synthwave: '#090C1F',
   ember: '#0D0A0A',
   slime: '#0A1F17',
   jelly: '#170A24',
@@ -25,7 +26,7 @@ const ALTERNATE_ICONS: Record<string, string> = {
 // A slime's, the pet's, the lotus's or the suspenders' tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
 const OWN_TINTED = new Set(['slime', 'jelly', 'inky', 'lotus', 'suspenders'])
 const tintedOf = (id: string) =>
-  OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : '../assets/app-icon/icon-tinted-1024.png'
+  OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : './assets/icons/circle-tinted.png'
 const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) => ({
   name: id[0].toUpperCase() + id.slice(1),
   ios: {
@@ -108,8 +109,8 @@ const config: ExpoConfig = {
   android: {
     package: 'dev.aries.app',
     versionCode: Number(process.env.BUILD_NUMBER ?? 1),
-    // The magic circle alone over the dark it is drawn on (the launcher masks the shape).
-    adaptiveIcon: { backgroundColor: '#090C1F', foregroundImage: './assets/adaptive-icon.png' },
+    // The horns alone over the black they are drawn on (the launcher masks the shape).
+    adaptiveIcon: { backgroundColor: '#28292D', foregroundImage: './assets/adaptive-icon.png' },
   },
   plugins: [
     'expo-router',

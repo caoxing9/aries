@@ -1,10 +1,11 @@
-// The app icons one can pick (Settings › Appearance › App icon): the magic
-// circle in other colours, as slime, the pet as jelly, a lotus, or a pair of suspenders. Synthwave is the app's own; the others are drawn by
+// The app icons one can pick (Settings › Appearance › App icon): the ram's
+// horns, the app's own; the magic circle in several colours, or as slime; the
+// pet as jelly, a lotus, or a pair of suspenders. They are drawn by
 // `assets/app-icon/gen_icon.py` (its THEMES, the same ids) and built by its
 // `build.sh` into the phone's alternate icons (`mobile/assets/icons`) and
 // the Mac's Dock icons (`desktop/resources/app-icons`).
 
-export type AppIconId = 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'lotus' | 'ivory' | 'suspenders'
+export type AppIconId = 'horns' | 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'lotus' | 'ivory' | 'suspenders'
 
 export interface AppIcon {
   id: AppIconId
@@ -12,9 +13,12 @@ export interface AppIcon {
   name: string
 }
 
-export const DEFAULT_APP_ICON: AppIconId = 'synthwave'
+export const DEFAULT_APP_ICON: AppIconId = 'horns'
 
 export const APP_ICONS: AppIcon[] = [
+  // The ram's horns, white on black.
+  { id: 'horns', name: 'Horns' },
+  // The magic circle in neon: the app's own before the horns.
   { id: 'synthwave', name: 'Synthwave' },
   // The icon the app had first.
   { id: 'ember', name: 'Ember' },

@@ -474,6 +474,23 @@ html[data-motion='reduced'] .tree-flow-stroke {
     --mark-runes: var(--look-dark-runes);
   }
 }
+/* The app's own icon's mark: the horns grow from the foot in to their tips, are held, and go the same way
+ * (@aries/core/mark's HORNS_TIMING and HORNS_CAST). Not animated, they are whole. */
+.mark-horns {
+  animation: mark-horns 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@keyframes mark-horns {
+  0% {
+    stroke-dashoffset: var(--horns);
+  }
+  42%,
+  60% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: calc(var(--horns) * -1);
+  }
+}
 /* The slime icons' mark, the circle as goo: it wobbles (@aries/core/mark's wobbleAt), the star is cast,
  * each drip stretches from its top, lets its drop go and springs back (dripAt, DRIP), the drop falling
  * DROP_FALL and fading. Each drip's delay is its phase. */
@@ -638,6 +655,7 @@ html[data-motion='reduced'] .tree-flow-stroke {
   stroke-dashoffset: 0;
 }
 @media (prefers-reduced-motion: reduce) {
+  .mark-horns,
   .mark-working-rings,
   .mark-working-runes,
   .mark-working-dashed,

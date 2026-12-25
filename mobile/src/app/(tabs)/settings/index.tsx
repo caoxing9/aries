@@ -119,7 +119,7 @@ function AppIconRow() {
       <View className="gap-0.5 px-4">
         <Text className="text-base text-foreground">{t('App icon')}</Text>
         <Text className="text-xs leading-4 text-muted-foreground">
-          {t('The magic circle in another colour on the Home Screen')}
+          {t('Another icon on the Home Screen; what shows while Aries works follows it')}
         </Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 px-4">

@@ -1,10 +1,11 @@
-// Aries's mark: the app icon's magic circle (assets/app-icon/gen_icon.py,
-// the same geometry), drawn here so it is sharp at every size and can move.
-// Still, it is the icon. Loading (`animate`), the circle is cast: the outer
+// Aries's mark: the app icon (assets/app-icon/gen_icon.py, the same
+// geometry), drawn here so it is sharp at every size and can move. It is the
+// picked icon's (Settings › App icon) mark on its backdrop, WorkingMark's
+// drawing of it: the app's own is the horns, which grow. Ember's is drawn
+// here, glow and all, the magic circle. Still, it is the icon. Loading
+// (`animate`), the circle is cast: the outer
 // rings turn one way, the runes the other, the star is drawn in its one
-// stroke, held, and let go, again. Reduced motion shows it still. With
-// another icon picked (Settings › App icon) it is that icon's mark, on its
-// backdrop: WorkingMark's drawing of it.
+// stroke, held, and let go, again. Reduced motion shows it still.
 
 import { type CSSProperties, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AppIconId } from '@aries/core/appIcons'
@@ -43,7 +44,11 @@ export function Mark({ size = 72, animate = false }: { size?: number; animate?: 
 
 /** Another icon's mark, as the icon: its backdrop, its drawing on it. */
 function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; animate: boolean }) {
-  const [c0, c1, c2] = small.markLook(icon).tile
+  const {
+    motif,
+    tile: [c0, c1, c2],
+  } = small.markLook(icon)
+  const horns = motif === 'horns'
   return (
     <div
       className="relative flex shrink-0 items-center justify-center overflow-hidden shadow-lg"
@@ -51,7 +56,9 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
         width: size,
         height: size,
         borderRadius: size * 0.24,
-        background: `radial-gradient(85% 85% at 50% 45%, ${c0} 0%, ${c1} 60%, ${c2} 100%)`,
+        background: horns
+          ? `linear-gradient(${c0}, ${c1}, ${c2})`
+          : `radial-gradient(85% 85% at 50% 45%, ${c0} 0%, ${c1} 60%, ${c2} 100%)`,
       }}
       data-testid="mark"
       data-animate={animate || undefined}
@@ -61,7 +68,7 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
         icon={icon}
         ground={small.tileIsDark(icon) ? 'dark' : 'light'}
         still={!animate}
-        className="size-[76%]"
+        className={horns ? 'size-[72%] translate-y-[2.5%]' : 'size-[76%]'}
       />
     </div>
   )
@@ -158,13 +165,14 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
 /**
  * The mark made small, for waiting: an agent at work (the live line under a
  * running conversation) and whatever the app loads. The Dock icon's own
- * (Settings › App icon): the magic circle, the rings turning, the runes
+ * (Settings › App icon): the horns, growing from the foot in to their tips, held, gone the same way, again; for
+ * Synthwave, Ember and Ivory the magic circle, the rings turning, the runes
  * between them the other way, the star cast in its one stroke, held, let go,
- * again; for the slime icons the circle as goo, wobbling, dripping; for Inky
+ * again; for the slime icons it as goo, wobbling, dripping; for Inky
  * the pet, hopping; for the lotus its rings of petals, growing from the heart; for the suspenders
  * whoever wears them, from behind, typed out in a console's characters, dancing. In the icon's
  * colours: its neon's deeper stops on a light ground, its neon on a dark one. A colour in `className`
- * paints it the circle in that colour. Sized by `className` (16px by
+ * paints it the horns, or for any other icon the circle, in that colour. Sized by `className` (16px by
  * default), its lines thicker the smaller it is. Still where motion is
  * reduced. Its paths and timings are `@aries/core/mark`'s, as the phone's.
  */
@@ -194,10 +202,10 @@ export function WorkingMark({
     if (w) setPx(w)
   }, [className])
   const classes = cn('mark-working size-4 shrink-0 overflow-visible text-primary', className)
-  // Its own colours only in the accent's place; given a colour, the circle in it.
+  // Its own colours only in the accent's place; given a colour, the horns or the circle in it.
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
-  const motif = themed ? look.motif : 'circle'
+  const motif = themed || look.motif === 'horns' ? look.motif : 'circle'
   const style: Record<string, string | number> = { ['--star']: small.STAR_LENGTH }
   let lookAttr: string | undefined
   if (themed && ground) {
@@ -246,7 +254,9 @@ export function WorkingMark({
         </linearGradient>
         <path id={`${id}-runes`} d={small.RUNES_PATH} />
       </defs>
-      {motif === 'goo' ? (
+      {motif === 'horns' ? (
+        <HornsDrawing id={id} paint={paint} px={px} />
+      ) : motif === 'goo' ? (
         <GooDrawing paint={paint} m={m} />
       ) : motif === 'jelly' ? (
         <JellyDrawing id={id} m={m} />
@@ -258,6 +268,29 @@ export function WorkingMark({
         <CircleDrawing id={id} paint={paint} m={m} />
       )}
     </svg>
+  )
+}
+
+/** The horns, faint, and over them the same growing: a line drawn along their middles, seen only inside them. */
+function HornsDrawing({ id, paint, px }: { id: string; paint: string; px: number }) {
+  const horns = small.hornsAt(px)
+  return (
+    <>
+      <clipPath id={`${id}-horns`}>
+        <path d={horns} />
+      </clipPath>
+      <path d={horns} fill={paint} opacity={small.HORNS_GHOST} />
+      <g
+        clipPath={`url(#${id}-horns)`}
+        fill="none"
+        stroke={paint}
+        strokeDasharray={small.HORNS_DASH}
+        style={{ ['--horns' as string]: small.HORNS_LENGTH } as CSSProperties}
+      >
+        <path className="mark-horns" d={small.HORNS_BODY} strokeWidth={small.HORNS_BRUSH.body} />
+        <path className="mark-horns" d={small.HORNS_LINE} strokeWidth={small.HORNS_BRUSH.line} />
+      </g>
+    </>
   )
 }
 

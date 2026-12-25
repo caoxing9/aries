@@ -1,5 +1,5 @@
-// The Dock's icon (Settings › Appearance › App icon): the magic circle in
-// another colour, while the app runs. The bundle's own icon (Finder,
+// The Dock's icon (Settings › Appearance › App icon): another of the
+// app's icons, while the app runs. The bundle's own icon (Finder,
 // Launchpad, the Dock when Aries is closed) stays: changing it would break
 // the app's signature. The choice is kept in the prefs so the Dock shows it
 // as the app starts, before the window's page has loaded.

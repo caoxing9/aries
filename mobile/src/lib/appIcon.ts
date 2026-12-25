@@ -1,5 +1,5 @@
 // The Home Screen icon: the app's own or one of its alternates (the magic
-// circle in other colours, slime, the pet, the lotus, the suspenders; `app.config.ts`'s expo-alternate-app-icons). The
+// circle in several colours, slime, the pet, the lotus, the suspenders; `app.config.ts`'s expo-alternate-app-icons). The
 // system keeps the choice, so there is nothing of ours to save; `useAppIcon`
 // holds it while the app runs, so the mark that waits (WorkingMark) is the icon's.
 
@@ -11,6 +11,7 @@ export { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
 
 /** Settings' previews, small (`assets/app-icon/build.sh`). */
 export const APP_ICON_THUMBS: Record<AppIconId, number> = {
+  horns: require('../../assets/icons/thumbs/horns.png'),
   ember: require('../../assets/icons/thumbs/ember.png'),
   synthwave: require('../../assets/icons/thumbs/synthwave.png'),
   slime: require('../../assets/icons/thumbs/slime.png'),
