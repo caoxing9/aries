@@ -260,6 +260,38 @@ try {
   )
   await shot('environment-picked')
 
+  // A long list: it scrolls in its card, adding stays in reach, and a search
+  // finds by name or shown value, in both tabs, never by a secret's value.
+  for (let n = 1; n <= 12; n++) await request('env/set', { name: `MANY_${n}_KEY`, value: `hidden-${n}`, secret: true })
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'General' }).click()
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Environment' }).click()
+  await row('MANY_12_KEY').waitFor()
+  const scroller = vars.locator('.scroll-thin')
+  const size = await scroller.evaluate((el) => ({ shown: el.clientHeight, all: el.scrollHeight }))
+  check(size.shown <= 480 && size.all > size.shown, `a long list scrolls in its card (${size.shown} of ${size.all})`)
+  const find = page.getByPlaceholder('Search secrets and variables')
+  await shot('environment-long')
+  await find.fill('many_1')
+  check((await vars.locator('[data-slot="settings-row"]').count()) === 4, 'a search finds by name')
+  await shot('environment-search')
+  await find.fill('example.com')
+  check((await tab('Variables').innerText()).includes('1'), 'each tab counts what it has of a search')
+  await vars.getByText('Nothing matches').waitFor()
+  await tab('Variables').click()
+  check(await row('PLAIN_URL').isVisible(), 'a variable is found by its value')
+  await tab('Secrets').click()
+  await find.fill('hidden-3')
+  await vars.getByText('Nothing matches').waitFor()
+  check(true, "a secret's value is not searched")
+  await add('ADDED_LAST', 'x')
+  check((await find.inputValue()) === '', 'adding clears the search')
+  const inView = await row('ADDED_LAST').evaluate((el) => {
+    const card = el.parentElement.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    return box.top >= card.top - 1 && box.bottom <= card.bottom + 1
+  })
+  check(inView, 'and the list scrolls to the one added')
+
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`)
 } finally {
   await close()

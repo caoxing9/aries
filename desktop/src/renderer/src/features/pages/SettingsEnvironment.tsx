@@ -7,7 +7,7 @@
 
 import { Bot, Check, ExternalLink, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Variable } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Confirm, Empty, ErrorLine, Spinner } from '@/components/blocks'
+import { Badge, Confirm, Empty, ErrorLine, SearchField, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
@@ -56,6 +56,12 @@ const isReference = (value: string): boolean => value.startsWith('op://') || val
 
 /** A 1Password reference is a secret, whatever it was saved as. */
 export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password' ? 'secrets' : 'variables')
+
+/** Found by its name, or by what its row shows of its value: a secret's is never here to search. */
+export const matches = (v: EnvVar, query: string): boolean => {
+  const q = query.trim().toLowerCase()
+  return !q || [v.name, v.value, v.environment].some((text) => text?.toLowerCase().includes(q))
+}
 
 const stateOf = (payload: Record<string, unknown>): EnvState => ({
   vars: Array.isArray(payload.vars) ? (payload.vars as unknown as EnvVar[]) : [],
@@ -641,6 +647,7 @@ export function EnvironmentSection() {
   const [state, setState] = useState<EnvState | null>(null)
   const [error, setError] = useState<string>()
   const [kind, setKind] = useState<Kind>('secrets')
+  const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<EnvVar | 'new' | null>(null)
   const [removing, setRemoving] = useState<EnvVar | null>(null)
   const [importing, setImporting] = useState(false)
@@ -664,6 +671,15 @@ export function EnvironmentSection() {
   }
   useEffect(load, [])
   useEffect(loadAgents, [])
+  // One added goes last: the list scrolls to it.
+  const list = useRef<HTMLDivElement>(null)
+  const known = useRef<number | undefined>(undefined)
+  const total = state?.vars.length
+  useEffect(() => {
+    if (known.current !== undefined && total !== undefined && total > known.current)
+      list.current?.scrollTo({ top: list.current.scrollHeight })
+    known.current = total
+  }, [total])
   const saved = (next: EnvState): void => {
     setState(next)
     setEditing(null)
@@ -680,8 +696,11 @@ export function EnvironmentSection() {
       </SCard>
     )
   const taken = state.vars.map((v) => v.name)
-  const shown = state.vars.filter((v) => kindOf(v) === kind)
-  const count = (k: Kind): number => state.vars.filter((v) => kindOf(v) === k).length
+  const ofKind = state.vars.filter((v) => kindOf(v) === kind)
+  // The one being changed stays, whatever is searched: its form is not lost.
+  const shown = ofKind.filter((v) => matches(v, query) || (editing !== 'new' && editing?.name === v.name))
+  // While searching, each tab counts what it has of it.
+  const count = (k: Kind): number => state.vars.filter((v) => kindOf(v) === k && matches(v, query)).length
   const tab = (k: Kind, label: string) => (
     <span className="flex items-center gap-1.5">
       {label}
@@ -689,6 +708,11 @@ export function EnvironmentSection() {
     </span>
   )
   const secrets = kind === 'secrets'
+  // What is added shows: no search left to hide it.
+  const add = (open: () => void): void => {
+    setQuery('')
+    open()
+  }
   // Found in an agent's settings and not set here: the first agent's, to name it.
   const unset = agents
     .map((a) => ({ a, n: a.vars.filter((v) => !v.set && !v.refused && !taken.includes(v.name)).length }))
@@ -704,20 +728,30 @@ export function EnvironmentSection() {
   return (
     <>
       <SSection title={t('Secrets and variables')}>
-        <Seg<Kind>
-          value={kind}
-          label={t('Secrets and variables')}
-          options={[
-            { id: 'secrets', label: tab('secrets', t('Secrets')) },
-            { id: 'variables', label: tab('variables', t('Variables')) },
-          ]}
-          onChange={(k) => {
-            setKind(k)
-            setEditing(null)
-          }}
-        />
+        <div className="flex items-center gap-2">
+          <Seg<Kind>
+            value={kind}
+            label={t('Secrets and variables')}
+            options={[
+              { id: 'secrets', label: tab('secrets', t('Secrets')) },
+              { id: 'variables', label: tab('variables', t('Variables')) },
+            ]}
+            onChange={(k) => {
+              setKind(k)
+              setEditing(null)
+            }}
+          />
+          {state.vars.length > 0 && (
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              placeholder={t('Search secrets and variables')}
+              className="flex-1"
+            />
+          )}
+        </div>
         <SCard id="setting-env-vars">
-          {shown.length === 0 && editing === null ? (
+          {ofKind.length === 0 && editing === null ? (
             <div className="p-4">
               {secrets ? (
                 <Empty icon={<KeyRound />} title={t('No secrets yet')}>
@@ -734,50 +768,60 @@ export function EnvironmentSection() {
               )}
             </div>
           ) : null}
-          {shown.map((v) =>
-            editing !== 'new' && editing?.name === v.name ? (
-              <VarForm
-                key={v.name}
-                kind={kind}
-                editing={v}
-                taken={taken}
-                onSaved={saved}
-                onCancel={() => setEditing(null)}
-              />
+          {ofKind.length > 0 &&
+            (shown.length === 0 ? (
+              <div className="py-8 text-center text-[12.5px] text-muted-foreground">{t('Nothing matches')}</div>
             ) : (
-              <VarRow
-                key={`${v.name}\n${v.value ?? ''}`}
-                v={v}
-                from={readFrom(v)}
-                onEdit={() => setEditing(v)}
-                onRemove={() => setRemoving(v)}
-              />
-            ),
-          )}
-          {editing === 'new' ? (
-            <VarForm kind={kind} editing={null} taken={taken} onSaved={saved} onCancel={() => setEditing(null)} />
-          ) : (
-            <SBlock>
-              <div className="flex gap-2">
-                <Button size="sm" variant="secondary" onClick={() => setEditing('new')}>
-                  <Plus />
-                  {secrets ? t('New secret') : t('New variable')}
-                </Button>
-                {secrets && (
-                  <Button size="sm" variant="secondary" onClick={() => setImporting(true)}>
-                    <KeyRound />
-                    {t('Add from 1Password')}
-                  </Button>
-                )}
-                {agents.length > 0 && (
-                  <Button size="sm" variant="secondary" onClick={() => setFromAgents(true)}>
-                    <Bot />
-                    {t('Import from an agent')}
-                  </Button>
+              <div key={kind} ref={list} className="scroll-thin max-h-[min(480px,60vh)] overflow-y-auto">
+                {shown.map((v) =>
+                  editing !== 'new' && editing?.name === v.name ? (
+                    <VarForm
+                      key={v.name}
+                      kind={kind}
+                      editing={v}
+                      taken={taken}
+                      onSaved={saved}
+                      onCancel={() => setEditing(null)}
+                    />
+                  ) : (
+                    <VarRow
+                      key={`${v.name}\n${v.value ?? ''}`}
+                      v={v}
+                      from={readFrom(v)}
+                      onEdit={() => setEditing(v)}
+                      onRemove={() => setRemoving(v)}
+                    />
+                  ),
                 )}
               </div>
-            </SBlock>
-          )}
+            ))}
+          {/* Under the list, not in it: adding is in reach however long it is. */}
+          <div className={ofKind.length > 0 ? 'border-t' : undefined}>
+            {editing === 'new' ? (
+              <VarForm kind={kind} editing={null} taken={taken} onSaved={saved} onCancel={() => setEditing(null)} />
+            ) : (
+              <SBlock>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => add(() => setEditing('new'))}>
+                    <Plus />
+                    {secrets ? t('New secret') : t('New variable')}
+                  </Button>
+                  {secrets && (
+                    <Button size="sm" variant="secondary" onClick={() => add(() => setImporting(true))}>
+                      <KeyRound />
+                      {t('Add from 1Password')}
+                    </Button>
+                  )}
+                  {agents.length > 0 && (
+                    <Button size="sm" variant="secondary" onClick={() => add(() => setFromAgents(true))}>
+                      <Bot />
+                      {t('Import from an agent')}
+                    </Button>
+                  )}
+                </div>
+              </SBlock>
+            )}
+          </div>
         </SCard>
         <p className="px-1 text-[12px] leading-snug text-muted-foreground">
           {secrets
