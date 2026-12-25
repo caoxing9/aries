@@ -23,7 +23,7 @@ import {
 
 const ORDER = ['workers', 'artifacts', 'changes', 'browser', 'pull-request', 'files']
 const BROWSER_PANEL_ID = 'browser'
-const MAX_ACTIVE_BROWSERS = 2
+const MAX_ACTIVE_BROWSERS = 6
 
 export function selectActiveBrowserTabs(
   openedBrowserTabs: string[],
@@ -56,7 +56,19 @@ function useTerminalPanel(): PanelDef | undefined {
   return useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
 }
 
-function PanelTab({ panel, tab, workspace, on }: { panel: PanelDef; tab: string; workspace: Workspace; on: boolean }) {
+function PanelTab({
+  panel,
+  tab,
+  workspace,
+  on,
+  suspended,
+}: {
+  panel: PanelDef
+  tab: string
+  workspace: Workspace
+  on: boolean
+  suspended?: boolean
+}) {
   const TabLabel = panel.tabLabel
   return (
     <div
@@ -64,6 +76,7 @@ function PanelTab({ panel, tab, workspace, on }: { panel: PanelDef; tab: string;
         'no-drag group flex h-7 min-w-0 shrink items-center gap-1 rounded-lg pr-1 pl-2 transition-colors hover:bg-accent',
         on && 'bg-accent',
       )}
+      data-suspended={suspended || undefined}
     >
       <button
         type="button"
@@ -71,7 +84,12 @@ function PanelTab({ panel, tab, workspace, on }: { panel: PanelDef; tab: string;
         onClick={() => showExplorerTab(tab)}
         className="min-w-0 truncate text-left"
       >
-        <span className={cn('text-[12px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>
+        <span
+          className={cn(
+            'text-[12px] font-medium',
+            on ? 'text-foreground' : suspended ? 'text-muted-foreground/55' : 'text-muted-foreground',
+          )}
+        >
           {TabLabel ? <TabLabel workspace={workspace} tab={tab} /> : t(panel.label)}
         </span>
       </button>
@@ -93,6 +111,7 @@ function PanelTab({ panel, tab, workspace, on }: { panel: PanelDef; tab: string;
 function AddMenu({ panels }: { panels: PanelDef[] }) {
   const tabs = useLayout((l) => l.explorerTabs)
   const terminal = useTerminalPanel()
+  const picked = useRef(false)
   const opened = new Set(tabs.map(panelOfTab))
   const shown = panels.filter((p) => !p.ephemeral || opened.has(p.id))
   return (
@@ -107,9 +126,23 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
           <Plus className="size-4" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-52">
+      <DropdownMenuContent
+        align="start"
+        className="min-w-52"
+        onCloseAutoFocus={(event) => {
+          if (!picked.current) return
+          picked.current = false
+          event.preventDefault()
+        }}
+      >
         {shown.map((p) => (
-          <DropdownMenuItem key={p.id} onSelect={() => openPanelTab(p)}>
+          <DropdownMenuItem
+            key={p.id}
+            onSelect={() => {
+              picked.current = true
+              openPanelTab(p)
+            }}
+          >
             <span className="flex [&>svg]:size-4">{p.icon}</span>
             <span className="flex-1">{t(p.label)}</span>
             {!p.multiple && opened.has(p.id) && <Check className="size-4" />}
@@ -117,7 +150,12 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
           </DropdownMenuItem>
         ))}
         {terminal && (
-          <DropdownMenuItem onSelect={() => togglePanel(terminal.id, 'bottom')}>
+          <DropdownMenuItem
+            onSelect={() => {
+              picked.current = true
+              togglePanel(terminal.id, 'bottom')
+            }}
+          >
             <SquareTerminal className="size-4" />
             <span className="flex-1">{t(terminal.label)}</span>
             {terminal.shortcut && <DropdownMenuShortcut>{terminal.shortcut}</DropdownMenuShortcut>}
@@ -208,15 +246,20 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
   )
   recentBrowsersRef.current = activeBrowserTabs
   const activeBrowserSet = new Set(activeBrowserTabs)
-  const mounted = opened.filter((o) =>
-    o.panel.id === BROWSER_PANEL_ID ? activeBrowserSet.has(o.tab) : o.tab === shown?.tab,
-  )
+  const mounted = opened.filter((o) => (o.panel.id === BROWSER_PANEL_ID ? activeBrowserSet.has(o.tab) : true))
   return (
     <div className="relative flex h-full flex-col bg-background" data-testid="explorer">
       <div className="drag flex h-10 shrink-0 items-center gap-0.5 px-2">
         <div className="flex min-w-0 shrink items-center gap-0.5">
           {opened.map((o) => (
-            <PanelTab key={o.tab} panel={o.panel} tab={o.tab} workspace={workspace} on={o.tab === shown?.tab} />
+            <PanelTab
+              key={o.tab}
+              panel={o.panel}
+              tab={o.tab}
+              workspace={workspace}
+              on={o.tab === shown?.tab}
+              suspended={o.panel.id === BROWSER_PANEL_ID && !activeBrowserSet.has(o.tab)}
+            />
           ))}
         </div>
         <AddMenu panels={panels} />

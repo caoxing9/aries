@@ -249,7 +249,7 @@ describe('stream coalescing and agent removal cleanup', () => {
     expect(stableItemId(items[2])).toBe(firstTextId)
   })
 
-  it('cancels pending rAF on visibilitychange and re-checks document.hidden inside setTimeout', () => {
+  it('schedules rAF directly when visible, flushes immediately on hide, and coalesces via setTimeout while hidden', () => {
     vi.useFakeTimers()
     const listeners = new Set<() => void>()
     let hidden = false
@@ -293,28 +293,34 @@ describe('stream coalescing and agent removal cleanup', () => {
         },
       })
 
-      vi.advanceTimersByTime(100)
       bufferStreamItem(agentId, { kind: 'assistant', text: 'one' }, { epoch: 'e1', seq: 1 })
       scheduleStreamFlush()
       expect(requestRaf).toHaveBeenCalledTimes(1)
       expect(useApp.getState().timelines[agentId].items).toHaveLength(0)
 
+      const firstCb = [...frames.values()][0]
+      frames.clear()
+      firstCb(16)
+      expect(useApp.getState().timelines[agentId].items).toEqual([{ kind: 'assistant', text: 'one', at: undefined }])
+
+      bufferStreamItem(agentId, { kind: 'assistant', text: ' two' }, { epoch: 'e1', seq: 2 })
+      scheduleStreamFlush()
+      expect(requestRaf).toHaveBeenCalledTimes(2)
+
       hidden = true
       for (const fn of listeners) fn()
       expect(cancelRaf).toHaveBeenCalledTimes(1)
-      expect(useApp.getState().timelines[agentId].items).toEqual([{ kind: 'assistant', text: 'one', at: undefined }])
-
-      hidden = false
-      for (const fn of listeners) fn()
-      bufferStreamItem(agentId, { kind: 'assistant', text: ' two' }, { epoch: 'e1', seq: 2 })
-      scheduleStreamFlush()
-      expect(requestRaf).toHaveBeenCalledTimes(1)
-
-      hidden = true
-      vi.advanceTimersByTime(50)
-      expect(requestRaf).toHaveBeenCalledTimes(1)
       expect(useApp.getState().timelines[agentId].items).toEqual([
         { kind: 'assistant', text: 'one two', at: undefined },
+      ])
+
+      bufferStreamItem(agentId, { kind: 'assistant', text: ' three' }, { epoch: 'e1', seq: 3 })
+      scheduleStreamFlush()
+      expect(requestRaf).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(50)
+      expect(requestRaf).toHaveBeenCalledTimes(2)
+      expect(useApp.getState().timelines[agentId].items).toEqual([
+        { kind: 'assistant', text: 'one two three', at: undefined },
       ])
     } finally {
       Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })

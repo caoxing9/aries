@@ -11,17 +11,20 @@ import {
   Settings2,
   Workflow,
 } from 'lucide-react'
-import { lazy, Suspense } from 'react'
+import { lazy } from 'react'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { showPage } from '@/store/app'
 import { useTodos } from '../todos/store'
 import { OrchestrationOverlays } from '../orchestration'
-import { openImportProjects, useDialog } from './dialogStore'
+import { PageDialogs } from './dialogs'
+import { openImportProjects } from './dialogStore'
 import './look'
 import { Palette } from './Palette'
+import { ProjectDialogs } from './Projects'
 import { openNewAutomation } from './scheduleStore'
+import { SearchPage } from './Search'
 import './shortcuts'
-import { openAddProject, usePages } from './store'
+import { openAddProject } from './store'
 
 export { useShortcuts } from './shortcuts'
 export { ProjectMenu } from './projectActions'
@@ -29,7 +32,6 @@ export { ImportLink } from './importActions'
 export { openAddProject } from './store'
 export { openChooseFolder, openImportProjects, openUpdate } from './dialogStore'
 
-const SearchPage = lazy(() => import('./Search').then((m) => ({ default: m.SearchPage })))
 const ArchivePage = lazy(() => import('./History').then((m) => ({ default: m.ArchivePage })))
 const ImportPage = lazy(() => import('./Import').then((m) => ({ default: m.ImportPage })))
 const SchedulesPage = lazy(() => import('./Schedules').then((m) => ({ default: m.SchedulesPage })))
@@ -41,9 +43,6 @@ const SettingsPage = lazy(() => import('./Settings').then((m) => ({ default: m.S
 const UsagePage = lazy(() => import('./Usage').then((m) => ({ default: m.UsagePage })))
 const InboxPage = lazy(() => import('./Inbox').then((m) => ({ default: m.InboxPage })))
 const PullRequestPage = lazy(() => import('./Inbox').then((m) => ({ default: m.PullRequestPage })))
-
-const LazyProjectDialogs = lazy(() => import('./Projects').then((m) => ({ default: m.ProjectDialogs })))
-const LazyPageDialogs = lazy(() => import('./dialogs').then((m) => ({ default: m.PageDialogs })))
 
 const openSettings = (tab?: string): void => showPage('settings', tab ? { tab } : undefined)
 
@@ -273,32 +272,12 @@ registerCommands([
   },
 ])
 
-function ProjectDialogsGate() {
-  const open = usePages((s) => s.addProject !== null || s.projectSettings !== null)
-  if (!open) return null
-  return (
-    <Suspense fallback={null}>
-      <LazyProjectDialogs />
-    </Suspense>
-  )
-}
-
-function PageDialogsGate() {
-  const open = useDialog((s) => s.dialog !== null)
-  if (!open) return null
-  return (
-    <Suspense fallback={null}>
-      <LazyPageDialogs />
-    </Suspense>
-  )
-}
-
 export function Overlays() {
   return (
     <>
       <Palette />
-      <ProjectDialogsGate />
-      <PageDialogsGate />
+      <ProjectDialogs />
+      <PageDialogs />
       <OrchestrationOverlays />
     </>
   )

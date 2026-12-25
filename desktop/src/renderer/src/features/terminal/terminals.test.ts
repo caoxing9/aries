@@ -52,9 +52,10 @@ describe('TerminalWriteBatcher', () => {
     ])
   })
 
-  it('buffers writes for inactive tabs up to the cap and flushes once activated', () => {
+  it('buffers writes for inactive tabs under the cap and flushes intact once activated', () => {
     const frames: (() => void)[] = []
     let nextId = 1
+    const resyncs: string[] = []
     const batcher = new TerminalWriteBatcher(
       (cb) => {
         frames.push(cb)
@@ -62,7 +63,8 @@ describe('TerminalWriteBatcher', () => {
       },
       () => {},
       () => false,
-      10,
+      12,
+      (id) => resyncs.push(id),
     )
     const writes: [string, boolean][] = []
     batcher.attach('t2', { write: (data, reset) => writes.push([data, reset]) }, false)
@@ -71,11 +73,72 @@ describe('TerminalWriteBatcher', () => {
     batcher.enqueue('t2', '789012', false)
     expect(frames).toHaveLength(0)
     expect(writes).toHaveLength(0)
+    expect(batcher.isOverflowed('t2')).toBe(false)
 
     batcher.setActive('t2', true)
+    expect(resyncs).toEqual([])
     expect(frames).toHaveLength(1)
     frames.shift()!()
-    expect(writes).toEqual([['789012', false]])
+    expect(writes).toEqual([['123456789012', false]])
+  })
+
+  it('marks overflow without slicing mid-escape and triggers clean full-snapshot resync on activation or visibility', () => {
+    const frames: (() => void)[] = []
+    let nextId = 1
+    let hidden = false
+    const resyncs: string[] = []
+    const batcher = new TerminalWriteBatcher(
+      (cb) => {
+        frames.push(cb)
+        return nextId++
+      },
+      () => {},
+      () => hidden,
+      10,
+      (id) => resyncs.push(id),
+    )
+    const writes: [string, boolean][] = []
+    batcher.attach('t-over', { write: (data, reset) => writes.push([data, reset]) }, false)
+
+    batcher.enqueue('t-over', '\x1b[38;2;255', false)
+    batcher.enqueue('t-over', ';0;0m😀', false)
+    expect(batcher.isOverflowed('t-over')).toBe(true)
+    expect(frames).toHaveLength(0)
+
+    batcher.enqueue('t-over', 'ignored-stale', false)
+    hidden = true
+    batcher.setActive('t-over', true)
+    expect(resyncs).toEqual([])
+
+    hidden = false
+    batcher.onVisible()
+    expect(resyncs).toEqual(['t-over'])
+    expect(frames).toHaveLength(0)
+
+    batcher.onVisible()
+    expect(resyncs).toEqual(['t-over'])
+
+    batcher.enqueue('t-over', 'pre-snapshot-live', false)
+    expect(frames).toHaveLength(0)
+    expect(writes).toEqual([])
+
+    batcher.enqueue('t-over', 'clean-snapshot', true)
+    expect(batcher.isOverflowed('t-over')).toBe(false)
+    batcher.enqueue('t-over', '+live', false)
+    expect(frames).toHaveLength(1)
+    frames.shift()!()
+    expect(writes).toEqual([['clean-snapshot+live', true]])
+
+    hidden = true
+    batcher.enqueue('t-over', '0123456789overflow', false)
+    expect(batcher.isOverflowed('t-over')).toBe(true)
+    hidden = false
+    batcher.onVisible()
+    expect(resyncs).toEqual(['t-over', 't-over'])
+
+    batcher.resyncFailed('t-over')
+    batcher.onVisible()
+    expect(resyncs).toEqual(['t-over', 't-over', 't-over'])
   })
 })
 
@@ -331,6 +394,62 @@ describe('files dirty tracking, single-fetch refresh, and visibility gating', ()
       expect(useFiles.getState().files[oldKey]).toBeUndefined()
       expect(useFiles.getState().files[newKey]?.draft).toBe('v2')
       expect(useFiles.getState().files[newKey]?.saved).toBe('v2')
+    } finally {
+      unregister()
+      closeFile(cwd, newPath)
+    }
+  })
+
+  it('resets draft to saved in markFileDirty(false) so reverting edits after renaming a dirty file clears isDirty', async () => {
+    const cwd = '/repo-dirty-rename'
+    const oldPath = 'src/dirty.ts'
+    const newPath = 'src/renamed.ts'
+    const oldKey = fileKey(cwd, oldPath)
+    const newKey = fileKey(cwd, newPath)
+    useFiles.setState({
+      listings: { [cwd]: { src: { entries: [], loading: false } } },
+      tabs: { [cwd]: [oldPath] },
+      files: {
+        [oldKey]: {
+          path: oldPath,
+          status: 'ready',
+          kind: 'text',
+          saved: 'original',
+          draft: 'original',
+          dirty: false,
+          modifiedAt: 'm1',
+          size: 8,
+          saving: false,
+          conflict: false,
+          version: 1,
+        },
+      },
+    })
+
+    let liveText = 'original'
+    const unregister = registerDraftBinding(oldKey, {
+      read: () => liveText,
+      onSaved: () => false,
+    })
+
+    vi.spyOn(client, 'request').mockImplementation(async (method) => {
+      if (method === 'fs.entry.rename.request') return { parentPath: 'src' }
+      return { directory: { entries: [] } }
+    })
+
+    try {
+      liveText = 'edited'
+      markFileDirty(cwd, oldPath, true)
+      expect(isDirty(useFiles.getState().files[oldKey])).toBe(true)
+
+      await fileOp(cwd, { op: 'rename', path: oldPath, name: 'renamed.ts' })
+      expect(useFiles.getState().files[newKey]?.draft).toBe('edited')
+      expect(isDirty(useFiles.getState().files[newKey])).toBe(true)
+
+      markFileDirty(cwd, newPath, false)
+      expect(useFiles.getState().files[newKey]?.draft).toBe('original')
+      expect(useFiles.getState().files[newKey]?.dirty).toBe(false)
+      expect(isDirty(useFiles.getState().files[newKey])).toBe(false)
     } finally {
       unregister()
       closeFile(cwd, newPath)

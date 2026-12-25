@@ -102,28 +102,32 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
             <stop offset=".6" stopColor="#0d0a0a" />
             <stop offset="1" stopColor="#050404" />
           </radialGradient>
-          <radialGradient id={`${id}-glow`} cx=".5" cy=".5" r=".5">
-            <stop offset="0" stopColor="#e2683f" stopOpacity=".28" />
-            <stop offset=".5" stopColor="#e2683f" stopOpacity=".14" />
-            <stop offset=".8" stopColor="#e2683f" stopOpacity=".04" />
-            <stop offset="1" stopColor="#e2683f" stopOpacity="0" />
-          </radialGradient>
           <linearGradient id={`${id}-neon`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#ffe6d3" />
             <stop offset=".5" stopColor="#f6a073" />
             <stop offset="1" stopColor="#e06a40" />
           </linearGradient>
+          <filter id={`${id}-b5`} x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="5" />
+          </filter>
+          <filter id={`${id}-b18`} x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="18" />
+          </filter>
+          <filter id={`${id}-b90`} x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="90" />
+          </filter>
           <path id={`${id}-runes`} d={circle(325)} />
         </defs>
         <rect width="1024" height="1024" fill={`url(#${id}-bg)`} />
-        <circle cx={C} cy={C} r="460" fill={`url(#${id}-glow)`} />
-        <g fill="none" stroke={neon} strokeLinejoin="round" strokeLinecap="round">
-          <path d={RINGS} strokeWidth="34" opacity=".12" />
-          <path d={RINGS} strokeWidth="18" opacity=".24" />
-          <g className="mark-star">
-            <path d={STAR} strokeWidth="34" opacity=".12" />
-            <path d={STAR} strokeWidth="18" opacity=".26" />
-            <path d={STAR} strokeWidth="9" />
+        <circle cx={C} cy={C} r="330" fill="#e2683f" opacity=".22" filter={`url(#${id}-b90)`} />
+        <g fill="none" stroke={neon} strokeLinejoin="round">
+          <path d={RINGS} strokeWidth="26" opacity=".45" filter={`url(#${id}-b18)`} />
+          <g opacity=".45">
+            <path d={STAR} className="mark-star" strokeWidth="26" filter={`url(#${id}-b18)`} />
+          </g>
+          <path d={RINGS} strokeWidth="9" opacity=".8" filter={`url(#${id}-b5)`} />
+          <g opacity=".8">
+            <path d={STAR} className="mark-star" strokeWidth="9" filter={`url(#${id}-b5)`} />
           </g>
         </g>
         <g className="mark-turn" fill="none" stroke={neon}>
@@ -142,6 +146,15 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
             <textPath href={`#${id}-runes`}>{RUNES}</textPath>
           </text>
         </g>
+        <path
+          d={STAR}
+          className="mark-star"
+          fill="none"
+          stroke={neon}
+          strokeWidth="9"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
         <path
           d={circle(170)}
           className="mark-turn-back slow"
@@ -188,7 +201,7 @@ export function WorkingMark({
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
   const motif = themed || look.motif === 'horns' ? look.motif : 'circle'
-  const style: Record<string, string | number> = {}
+  const style: Record<string, string | number> = { ['--star']: small.STAR_LENGTH }
   let lookAttr: string | undefined
   if (themed && ground) {
     const p = ground === 'dark' ? look.dark : (look.light ?? look.dark)
@@ -235,7 +248,7 @@ export function WorkingMark({
         <path id={`${id}-runes`} d={small.RUNES_PATH} />
       </defs>
       {motif === 'horns' ? (
-        <HornsDrawing paint={paint} px={px} />
+        <HornsDrawing id={id} paint={paint} px={px} />
       ) : motif === 'goo' ? (
         <GooDrawing paint={paint} m={m} />
       ) : motif === 'jelly' ? (
@@ -251,12 +264,24 @@ export function WorkingMark({
   )
 }
 
-function HornsDrawing({ paint, px }: { paint: string; px: number }) {
+function HornsDrawing({ id, paint, px }: { id: string; paint: string; px: number }) {
   const horns = small.hornsAt(px)
   return (
     <>
+      <clipPath id={`${id}-horns`}>
+        <path d={horns} />
+      </clipPath>
       <path d={horns} fill={paint} opacity={small.HORNS_GHOST} />
-      <path className="mark-horns" d={horns} fill={paint} />
+      <g
+        clipPath={`url(#${id}-horns)`}
+        fill="none"
+        stroke={paint}
+        strokeDasharray={small.HORNS_DASH}
+        style={{ ['--horns' as string]: small.HORNS_LENGTH } as CSSProperties}
+      >
+        <path className="mark-horns" d={small.HORNS_BODY} strokeWidth={small.HORNS_BRUSH.body} />
+        <path className="mark-horns" d={small.HORNS_LINE} strokeWidth={small.HORNS_BRUSH.line} />
+      </g>
     </>
   )
 }
@@ -285,10 +310,10 @@ function CircleDrawing({ id, paint, m }: { id: string; paint: string; m: number 
         />
         <path d={small.OCTAGON} strokeWidth={halo(W.octagon)} opacity={small.HALO.opacity * small.OPACITY.octagon} />
         <path d={small.OCTAGON} strokeWidth={W.octagon * m} opacity={small.OPACITY.octagon} />
-        <g className="mark-working-star">
-          <path d={small.STAR} strokeWidth={halo(W.star)} opacity={small.HALO.opacity} />
-          <path d={small.STAR} strokeWidth={W.star * m} />
+        <g opacity={small.HALO.opacity}>
+          <path className="mark-working-star" d={small.STAR} strokeWidth={halo(W.star)} />
         </g>
+        <path className="mark-working-star" d={small.STAR} strokeWidth={W.star * m} />
       </g>
       <g className="mark-working-runes">
         <text
@@ -334,6 +359,7 @@ function GooDrawing({ paint, m }: { paint: string; m: number }) {
           strokeWidth={GW.star * m}
           strokeLinejoin="round"
           strokeLinecap="round"
+          style={{ ['--star' as string]: small.GOO_STAR_LENGTH } as CSSProperties}
         />
         <path d={small.GOO_GLOSS} stroke="#fff" strokeWidth={10 * m} strokeLinecap="round" opacity={0.8} />
       </g>
@@ -615,24 +641,28 @@ function LotusDrawing({ id, px, dark }: { id: string; px: number; dark: boolean 
         const sheen = ring.kind === 'glass' ? 0.6 : undefined
         return (
           <g key={ring.index} className={cn('mark-lotus-ring', ring.step > 0 && `mark-lotus-${tier}-${ring.step}`)}>
-            {ring.petals.map((petal, i) => (
-              <g key={i} transform={`translate(${c} ${c}) rotate(${petal.angle.toFixed(2)})`}>
-                <g className="mark-lotus-petal">
-                  <g
-                    transform={`translate(0 ${-ring.base}) rotate(${petal.lean.toFixed(2)}) scale(${petal.sx.toFixed(3)} ${petal.sy.toFixed(3)})`}
-                  >
-                    <use href={`#${id}-u${ring.index}`} />
-                    {ring.kind !== 'core' && (
-                      <>
-                        <use href={shape} fill={paint(`x${petal.sheen[0]}`)} opacity={sheen} />
-                        <use href={shape} fill={paint(`y${petal.sheen[1]}`)} opacity={sheen} />
-                      </>
-                    )}
-                    <use href={`#${id}-o${ring.index}`} />
+            <g
+              style={tiny || ring.kind === 'glass' ? undefined : { filter: `drop-shadow(0 16px 16px ${look.shadow})` }}
+            >
+              {ring.petals.map((petal, i) => (
+                <g key={i} transform={`translate(${c} ${c}) rotate(${petal.angle.toFixed(2)})`}>
+                  <g className="mark-lotus-petal">
+                    <g
+                      transform={`translate(0 ${-ring.base}) rotate(${petal.lean.toFixed(2)}) scale(${petal.sx.toFixed(3)} ${petal.sy.toFixed(3)})`}
+                    >
+                      <use href={`#${id}-u${ring.index}`} />
+                      {ring.kind !== 'core' && (
+                        <>
+                          <use href={shape} fill={paint(`x${petal.sheen[0]}`)} opacity={sheen} />
+                          <use href={shape} fill={paint(`y${petal.sheen[1]}`)} opacity={sheen} />
+                        </>
+                      )}
+                      <use href={`#${id}-o${ring.index}`} />
+                    </g>
                   </g>
                 </g>
-              </g>
-            ))}
+              ))}
+            </g>
           </g>
         )
       })}

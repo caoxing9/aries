@@ -25,7 +25,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import {
@@ -476,28 +476,109 @@ function MadeImage({ path }: { path: string }) {
   )
 }
 
+const HTML_PREVIEW_MARGIN_PX = 1200
+const HTML_PREVIEW_MARGIN = `${HTML_PREVIEW_MARGIN_PX}px 0px`
+const MAX_RETAINED_HTML_PREVIEWS = 8
+
+interface HtmlPreviewSlot {
+  visible: boolean
+  onEvict: () => void
+}
+
+export class HtmlPreviewPool {
+  private entries = new Map<number, HtmlPreviewSlot>()
+  private nextId = 1
+
+  constructor(private readonly maxRetained = MAX_RETAINED_HTML_PREVIEWS) {}
+
+  acquire(): number {
+    return this.nextId++
+  }
+
+  setVisible(id: number, visible: boolean, onEvict: () => void): boolean {
+    if (visible) {
+      this.entries.delete(id)
+      this.entries.set(id, { visible: true, onEvict })
+      this.evict()
+      return true
+    }
+    const cur = this.entries.get(id)
+    if (!cur) return false
+    this.entries.delete(id)
+    this.entries.set(id, { visible: false, onEvict })
+    this.evict()
+    return this.entries.has(id)
+  }
+
+  release(id: number): void {
+    this.entries.delete(id)
+  }
+
+  size(): number {
+    return this.entries.size
+  }
+
+  private evict(): void {
+    if (this.entries.size <= this.maxRetained) return
+    for (const [id, entry] of [...this.entries]) {
+      if (this.entries.size <= this.maxRetained) break
+      if (entry.visible) continue
+      this.entries.delete(id)
+      entry.onEvict()
+    }
+  }
+}
+
+const htmlPreviewPool = new HtmlPreviewPool()
+
+function isNearViewport(el: HTMLElement): boolean {
+  if (typeof window === 'undefined') return false
+  const rect = el.getBoundingClientRect()
+  if (rect.width === 0 && rect.height === 0) return false
+  const vh = window.innerHeight || document.documentElement.clientHeight
+  return rect.bottom >= -HTML_PREVIEW_MARGIN_PX && rect.top <= vh + HTML_PREVIEW_MARGIN_PX
+}
+
 function MadePreview({ path }: { path: string }) {
   const name = nameOf(path)
   const { word, icon } = fileKind(name)
   const dir = shortDir(path)
   const ext = extOf(name)
   const isHtml = ext === 'html' || ext === 'htm'
+  const src = isHtml ? fileUrl(path) : ''
   const boxRef = useRef<HTMLDivElement>(null)
-  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+  const slotIdRef = useRef<number | null>(null)
+  const [mounted, setMounted] = useState(isHtml && typeof IntersectionObserver === 'undefined')
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
+  const loaded = mounted && loadedSrc === src
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isHtml || typeof IntersectionObserver === 'undefined') return
     const el = boxRef.current
     if (!el) return
+    const id = slotIdRef.current ?? (slotIdRef.current = htmlPreviewPool.acquire())
+    const evict = () => {
+      setMounted(false)
+      setLoadedSrc(null)
+    }
+    const update = (visible: boolean) => {
+      const keep = htmlPreviewPool.setVisible(id, visible, evict)
+      setMounted(keep)
+      if (!keep) setLoadedSrc(null)
+    }
+    if (isNearViewport(el)) update(true)
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0]
-        if (entry) setVisible(entry.isIntersecting)
+        if (entry) update(entry.isIntersecting)
       },
-      { rootMargin: '300px 0px' },
+      { rootMargin: HTML_PREVIEW_MARGIN },
     )
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      htmlPreviewPool.release(id)
+    }
   }, [isHtml])
 
   if (icon === 'image') return <MadeImage path={path} />
@@ -514,18 +595,26 @@ function MadePreview({ path }: { path: string }) {
         className="relative flex w-full items-center justify-center overflow-hidden bg-secondary hover:opacity-[0.72]"
         style={{ height: PREVIEW_H }}
       >
-        {isHtml && visible ? (
+        <span
+          className={cn(
+            'flex size-16 items-center justify-center rounded-2xl border bg-background transition-opacity duration-150',
+            isHtml && loaded && 'opacity-0',
+          )}
+        >
+          <KindIcon name={name} size={30} />
+        </span>
+        {isHtml && mounted && (
           <iframe
             title={name}
-            src={fileUrl(path)}
+            src={src}
             sandbox=""
             tabIndex={-1}
-            className="pointer-events-none absolute inset-y-0 left-0 h-full w-[calc(100%+16px)] border-0 bg-white"
+            onLoad={() => setLoadedSrc(src)}
+            className={cn(
+              'pointer-events-none absolute inset-y-0 left-0 h-full w-[calc(100%+16px)] border-0 bg-white transition-opacity duration-150',
+              loaded ? 'opacity-100' : 'opacity-0',
+            )}
           />
-        ) : (
-          <span className="flex size-16 items-center justify-center rounded-2xl border bg-background">
-            <KindIcon name={name} size={30} />
-          </span>
         )}
       </button>
       <div className="flex items-center gap-2 border-t px-3 py-2">

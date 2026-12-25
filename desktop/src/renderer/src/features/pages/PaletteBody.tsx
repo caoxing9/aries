@@ -1,6 +1,6 @@
 import { CalendarClock, CornerDownLeft, Folder, MessageSquare, Zap, X } from 'lucide-react'
 import { Dialog as D } from 'radix-ui'
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { type CommandDef, useRegistry } from '@/lib/registry'
 import { cn, tildify } from '@/lib/utils'
@@ -212,6 +212,10 @@ export function PaletteBody() {
   const [query, setQuery] = useState('')
   const { conversations, archived, projects, automations, actions, moreActions } = useEntries(query.trim() !== '')
   const [tab, setTab] = useState<Tab>('all')
+  const inputRef = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    inputRef.current?.focus()
+  }, [])
 
   const { flat, groups } = useMemo(() => {
     const pool: Record<Tab, Entry[]> = {
@@ -290,7 +294,7 @@ export function PaletteBody() {
           className="fixed top-[12%] left-1/2 z-50 flex h-[min(560px,76vh)] w-[680px] max-w-[92vw] -translate-x-1/2 flex-col overflow-hidden rounded-[22px] border border-foreground/10 bg-popover shadow-2xl outline-none"
           onOpenAutoFocus={(e) => {
             e.preventDefault()
-            document.getElementById('palette-input')?.focus()
+            inputRef.current?.focus()
           }}
         >
           <D.Title className="sr-only">{t('Command palette')}</D.Title>
@@ -298,7 +302,9 @@ export function PaletteBody() {
           <div className="shrink-0 border-b px-3 pt-2 pb-2.5">
             <div className="flex h-11 items-center gap-2 pl-2">
               <input
+                ref={inputRef}
                 id="palette-input"
+                autoFocus
                 value={query}
                 spellCheck={false}
                 autoComplete="off"

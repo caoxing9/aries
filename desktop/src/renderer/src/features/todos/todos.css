@@ -158,17 +158,12 @@
   inset: 4px;
   border-radius: 50%;
   background: radial-gradient(circle, color-mix(in srgb, var(--primary) 26%, transparent) 0%, transparent 72%);
-  opacity: 0.78;
+  animation: tdHaloBreath 3.5s ease-in-out infinite;
 }
 
 .td-ember-wrap.sleep .td-ember-halo {
-  opacity: 0.5;
-}
-
-.td-ember-wrap:hover .td-ember-halo,
-.td-ember-wrap.scanning .td-ember-halo,
-.td-ember-wrap.happy .td-ember-halo {
-  animation: tdHaloBreath 3.5s ease-in-out infinite;
+  animation-duration: 5.2s;
+  opacity: 0.55;
 }
 
 @keyframes tdHaloBreath {
@@ -204,15 +199,11 @@
   height: 64px;
   position: relative;
   z-index: 2;
+  animation: tdFloatSlow 3.3s ease-in-out infinite;
 }
 
 .td-ember-wrap.sleep .td-ember-svg {
-  transform: translateY(3px) scale(0.96);
-}
-
-.td-ember-wrap:hover .td-ember-svg,
-.td-ember-wrap.scanning .td-ember-svg {
-  animation: tdFloatSlow 3.3s ease-in-out infinite;
+  animation: tdFloatSleep 4.6s ease-in-out infinite;
 }
 
 @keyframes tdFloatSlow {
@@ -225,11 +216,18 @@
   }
 }
 
-.td-ember-eyes {
-  transform-origin: center;
+@keyframes tdFloatSleep {
+  0%,
+  100% {
+    transform: translateY(3px) scale(0.96);
+  }
+  50% {
+    transform: translateY(6px) scale(0.99, 0.93);
+  }
 }
 
-.td-ember-wrap.awake:hover .td-ember-eyes {
+.td-ember-eyes {
+  transform-origin: center;
   animation: tdBlink 4.7s infinite;
 }
 
@@ -255,11 +253,6 @@
 }
 
 .td-ember-wrap.sleep .td-zzz {
-  opacity: 0.65;
-  transform: translate(4px, -2px);
-}
-
-.td-ember-wrap.sleep:hover .td-zzz {
   animation: tdFloatZ 2.6s ease-in-out infinite;
 }
 

@@ -78,6 +78,5 @@ html[data-timestamps='true'] .hover-time {
 }
 
 .timeline-row-settled {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 48px;
+  contain: layout style;
 }

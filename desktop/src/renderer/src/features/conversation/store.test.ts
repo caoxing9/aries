@@ -3,6 +3,7 @@ import type { Agent } from '@aries/core/model'
 import { client, useApp } from '@/store/app'
 import { findPictures, picturesKey, useTimelineUi } from '../timeline/store'
 import { scrollFindRangeIntoView } from './Find'
+import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
 import {
   capRecord,
   commandsKey,
@@ -109,7 +110,20 @@ describe('sub-timeline merging & cache bounds', () => {
     expect('m-99' in pruned.sent).toBe(true)
   })
 
-  it('drops full uncompressed images from sent cache once thumbnails exist and prunes slices for removed agents', async () => {
+  it('populates sent cache synchronously, retains bounded full-res LRU until persisted, and prunes removed agents', async () => {
+    const prevWin = globalThis.window
+    const resolvers = new Map<string, { resolve: () => void; reject: (err: Error) => void }>()
+    const keep = vi.fn(
+      (messageId: string) =>
+        new Promise<void>((resolve, reject) => {
+          resolvers.set(messageId, { resolve, reject })
+        }),
+    )
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { aries: { pictures: { keep, find: vi.fn(async () => []) } } },
+    })
+
     const mk = (id: string): Agent => ({
       id,
       provider: 'claude',
@@ -126,39 +140,78 @@ describe('sub-timeline merging & cache bounds', () => {
       pending: [],
     })
     useApp.setState({ agents: { a1: mk('a1'), a2: mk('a2') } })
-    await keepSent('msg-1', 'hello', [{ name: 'pic.png', mime: 'image/png', data: 'AAAA' }], ['doc.txt'], 'a1')
-    const saved = useConversation.getState().sent['msg-1']
-    expect(saved).toBeDefined()
-    expect(saved?.images).toEqual([])
-    expect(saved?.thumbs).toHaveLength(1)
-    expect(saved?.files).toEqual(['doc.txt'])
+    useConversation.setState({ sent: {}, sentByText: {} })
 
-    useConversation.setState((s) => ({
-      subagents: {
-        ...s.subagents,
-        a1: [{ id: 'sub-1', parentId: 'a1', title: 'S1', subtitle: '', status: 'completed', swarm: false }],
-        a2: [{ id: 'sub-2', parentId: 'a2', title: 'S2', subtitle: '', status: 'completed', swarm: false }],
-      },
-      subTimelines: {
-        ...s.subTimelines,
-        'sub-1': { items: [], loading: false },
-        'sub-2': { items: [], loading: false },
-      },
-      background: { ...s.background, a1: [], a2: [] },
-      commands: { ...s.commands, a1: [], a2: [] },
-      queues: { ...s.queues, a1: [], a2: [] },
-    }))
+    try {
+      const first = keepSent(
+        'msg-1',
+        'hello-1',
+        [{ name: 'pic1.png', mime: 'image/png', data: 'AAAA' }],
+        ['doc.txt'],
+        'a1',
+      )
+      const immediate = useConversation.getState().sent['msg-1']
+      expect(immediate?.thumbs).toEqual(['data:image/png;base64,AAAA'])
+      expect(immediate?.images).toEqual(['data:image/png;base64,AAAA'])
+      expect(immediate?.files).toEqual(['doc.txt'])
 
-    useApp.setState({ agents: { a2: mk('a2') } })
-    const st = useConversation.getState()
-    expect(st.subagents.a1).toBeUndefined()
-    expect(st.subTimelines['sub-1']).toBeUndefined()
-    expect(st.background.a1).toBeUndefined()
-    expect(st.commands.a1).toBeUndefined()
-    expect(st.queues.a1).toBeUndefined()
-    expect(st.sent['msg-1']).toBeUndefined()
-    expect(st.subagents.a2).toHaveLength(1)
-    expect(st.subTimelines['sub-2']).toBeDefined()
+      const tasks: Promise<void>[] = [first]
+      for (let i = 2; i <= 7; i++) {
+        tasks.push(
+          keepSent(`msg-${i}`, `hello-${i}`, [{ name: `pic${i}.png`, mime: 'image/png', data: `D${i}` }], [], 'a1'),
+        )
+      }
+
+      for (let i = 2; i <= 7; i++) resolvers.get(`msg-${i}`)?.resolve()
+      await Promise.all(tasks.slice(1))
+      expect(useConversation.getState().sent['msg-1']?.images).toEqual(['data:image/png;base64,AAAA'])
+
+      resolvers.get('msg-1')?.resolve()
+      await first
+      expect(useConversation.getState().sent['msg-1']?.images).toEqual([])
+      expect(useConversation.getState().sentByText['hello-1']?.images).toEqual([])
+      expect(useConversation.getState().sent['msg-1']?.thumbs).toHaveLength(1)
+      for (let i = 2; i <= 7; i++) {
+        expect(useConversation.getState().sent[`msg-${i}`]?.images).toEqual([`data:image/png;base64,D${i}`])
+      }
+
+      const failTask = keepSent('msg-8', 'hello-8', [{ name: 'pic8.png', mime: 'image/png', data: 'D8' }], [], 'a1')
+      expect(useConversation.getState().sent['msg-2']?.images).toEqual([])
+      expect(useConversation.getState().sentByText['hello-2']?.images).toEqual([])
+      resolvers.get('msg-8')?.reject(new Error('disk full'))
+      await failTask
+      expect(useConversation.getState().sent['msg-8']?.images).toEqual(['data:image/png;base64,D8'])
+
+      useConversation.setState((s) => ({
+        subagents: {
+          ...s.subagents,
+          a1: [{ id: 'sub-1', parentId: 'a1', title: 'S1', subtitle: '', status: 'completed', swarm: false }],
+          a2: [{ id: 'sub-2', parentId: 'a2', title: 'S2', subtitle: '', status: 'completed', swarm: false }],
+        },
+        subTimelines: {
+          ...s.subTimelines,
+          'sub-1': { items: [], loading: false },
+          'sub-2': { items: [], loading: false },
+        },
+        background: { ...s.background, a1: [], a2: [] },
+        commands: { ...s.commands, a1: [], a2: [] },
+        queues: { ...s.queues, a1: [], a2: [] },
+      }))
+
+      useApp.setState({ agents: { a2: mk('a2') } })
+      const st = useConversation.getState()
+      expect(st.subagents.a1).toBeUndefined()
+      expect(st.subTimelines['sub-1']).toBeUndefined()
+      expect(st.background.a1).toBeUndefined()
+      expect(st.commands.a1).toBeUndefined()
+      expect(st.queues.a1).toBeUndefined()
+      expect(st.sent['msg-1']).toBeUndefined()
+      expect(st.sent['msg-8']).toBeUndefined()
+      expect(st.subagents.a2).toHaveLength(1)
+      expect(st.subTimelines['sub-2']).toBeDefined()
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+    }
   })
 
   it('pauses watchElsewhere polling while document is hidden and refreshes immediately when visible', () => {
@@ -393,5 +446,222 @@ describe('scrollFindRangeIntoView', () => {
     scrollFindRangeIntoView(visibleRange, root)
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
     expect(scrollTo).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('MessageActions selection tracking and clipping', () => {
+  it('shares a single document selectionchange listener and cleans it up at zero subscribers', () => {
+    const prevDoc = globalThis.document
+    const added: Record<string, Set<() => void>> = {}
+    const addEventListener = vi.fn((type: string, fn: () => void) => {
+      ;(added[type] ??= new Set()).add(fn)
+    })
+    const removeEventListener = vi.fn((type: string, fn: () => void) => {
+      added[type]?.delete(fn)
+    })
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { addEventListener, removeEventListener },
+    })
+    try {
+      const a = vi.fn()
+      const b = vi.fn()
+      const offA = subscribeSelectionChange(a)
+      const offB = subscribeSelectionChange(b)
+      expect(addEventListener).toHaveBeenCalledTimes(1)
+
+      for (const fn of added.selectionchange ?? []) fn()
+      expect(a).toHaveBeenCalledTimes(1)
+      expect(b).toHaveBeenCalledTimes(1)
+
+      offA()
+      expect(removeEventListener).not.toHaveBeenCalled()
+      for (const fn of added.selectionchange ?? []) fn()
+      expect(a).toHaveBeenCalledTimes(1)
+      expect(b).toHaveBeenCalledTimes(2)
+
+      offB()
+      expect(removeEventListener).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
+    }
+  })
+
+  it('extracts intersecting selection text while ignoring data-find-skip and empty boundary intersections', () => {
+    const prevWin = globalThis.window
+    const prevDoc = globalThis.document
+    const prevRange = globalThis.Range
+
+    interface FakeNode {
+      nodeType: number
+      tagName?: string
+      nodeValue?: string
+      attrs?: Record<string, string>
+      classes?: Set<string>
+      firstChild: FakeNode | null
+      nextSibling: FakeNode | null
+      hasAttribute: (k: string) => boolean
+      classList: { contains: (c: string) => boolean }
+    }
+
+    const textNode = (value: string): FakeNode => ({
+      nodeType: 3,
+      nodeValue: value,
+      firstChild: null,
+      nextSibling: null,
+      hasAttribute: () => false,
+      classList: { contains: () => false },
+    })
+
+    const elemNode = (
+      tagName: string,
+      children: FakeNode[],
+      attrs: Record<string, string> = {},
+      classes: string[] = [],
+    ): FakeNode => {
+      for (let i = 0; i < children.length - 1; i++) children[i].nextSibling = children[i + 1]
+      return {
+        nodeType: 1,
+        tagName,
+        attrs,
+        classes: new Set(classes),
+        firstChild: children[0] ?? null,
+        nextSibling: null,
+        hasAttribute: (k: string) => k in attrs,
+        classList: { contains: (c: string) => classes.includes(c) },
+      }
+    }
+
+    const fragment = (children: FakeNode[]): FakeNode => {
+      for (let i = 0; i < children.length - 1; i++) children[i].nextSibling = children[i + 1]
+      return {
+        nodeType: 11,
+        firstChild: children[0] ?? null,
+        nextSibling: null,
+        hasAttribute: () => false,
+        classList: { contains: () => false },
+      }
+    }
+
+    type MockRangeState = {
+      start: number
+      end: number
+      intersects: (node: unknown) => boolean
+      text: string
+      slice: (start: number, end: number) => FakeNode
+    }
+
+    let currentRange!: MockRangeState
+    const rootBounds = new Map<unknown, [number, number]>()
+    const rootA = { contains: () => false } as unknown as HTMLElement
+    const rootB = { contains: () => false } as unknown as HTMLElement
+    rootBounds.set(rootA, [0, 10])
+    rootBounds.set(rootB, [10, 20])
+
+    const makeRange = (start = 0, end = 0) => {
+      const r = {
+        startContainer: { pos: start },
+        startOffset: start,
+        endContainer: { pos: end },
+        endOffset: end,
+        commonAncestorContainer: {},
+        get collapsed() {
+          return this.startOffset >= this.endOffset
+        },
+        intersectsNode: (node: unknown) => currentRange.intersects(node),
+        selectNodeContents(node: unknown) {
+          const [s, e] = rootBounds.get(node) ?? [0, 0]
+          this.startContainer = { pos: s }
+          this.startOffset = s
+          this.endContainer = { pos: e }
+          this.endOffset = e
+        },
+        cloneRange() {
+          return makeRange(this.startOffset, this.endOffset)
+        },
+        setStart(c: { pos: number }, o: number) {
+          this.startContainer = c
+          this.startOffset = o
+        },
+        setEnd(c: { pos: number }, o: number) {
+          this.endContainer = c
+          this.endOffset = o
+        },
+        compareBoundaryPoints(how: number, other: { startOffset: number; endOffset: number }) {
+          if (how === 0) return Math.sign(this.startOffset - other.startOffset)
+          if (how === 2) return Math.sign(this.endOffset - other.endOffset)
+          return 0
+        },
+        cloneContents() {
+          return currentRange.slice(this.startOffset, this.endOffset)
+        },
+      }
+      return r
+    }
+
+    Object.defineProperty(globalThis, 'Range', {
+      configurable: true,
+      value: { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 },
+    })
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { createRange: () => makeRange() },
+    })
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        getSelection: () => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => makeRange(currentRange.start, currentRange.end),
+          toString: () => currentRange.text,
+        }),
+      },
+    })
+
+    try {
+      currentRange = {
+        start: 3,
+        end: 10,
+        intersects: (node) => node === rootA || node === rootB,
+        text: 'triple clicked line',
+        slice: (s, e) => {
+          if (s === 3 && e === 10) {
+            return fragment([
+              elemNode('P', [textNode('triple clicked line')]),
+              elemNode('DIV', [textNode('15:39')], { 'data-find-skip': '' }, ['select-none']),
+            ])
+          }
+          return fragment([])
+        },
+      }
+      expect(selectedTextIn(rootA)).toBe('triple clicked line')
+      expect(selectedTextIn(rootB)).toBeNull()
+
+      currentRange = {
+        start: 5,
+        end: 15,
+        intersects: (node) => node === rootA || node === rootB,
+        text: 'tail of A\nhead of B',
+        slice: (s, e) => {
+          if (s === 5 && e === 10) {
+            return fragment([
+              elemNode('P', [textNode('tail of A')]),
+              elemNode('DIV', [textNode('15:39')], { 'data-find-skip': '' }),
+            ])
+          }
+          if (s === 10 && e === 15) {
+            return fragment([elemNode('P', [textNode('head of B')])])
+          }
+          return fragment([])
+        },
+      }
+      expect(selectedTextIn(rootA)).toBe('tail of A')
+      expect(selectedTextIn(rootB)).toBe('head of B')
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
+      Object.defineProperty(globalThis, 'Range', { configurable: true, value: prevRange })
+    }
   })
 })

@@ -231,12 +231,7 @@ const timelineTailEvents = new Map<string, { request: number; events: TimelineTa
 let nextTimelineTailRequest = 0
 let streamFlushRaf: number | null = null
 let streamFlushTimeout: ReturnType<typeof setTimeout> | null = null
-let lastStreamFlushAt = 0
 let streamVisibilityDoc: Document | null = null
-
-function nowMs(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now()
-}
 
 function emptyTimeline(): Timeline {
   return { items: [], hasOlder: false, loading: false, loadingOlder: false }
@@ -423,7 +418,6 @@ export function flushPendingStreams(onlyAgentId?: string): void {
   }
   if (pendingStreams.size === 0) return
   cancelStreamFlush()
-  lastStreamFlushAt = nowMs()
   const batch = [...pendingStreams.entries()]
   pendingStreams.clear()
   set((s) => {
@@ -440,8 +434,7 @@ export function scheduleStreamFlush(): void {
   if (streamFlushRaf !== null || streamFlushTimeout !== null) return
   ensureStreamVisibilityListener()
   const hidden = typeof document !== 'undefined' && document.hidden
-  const wait = hidden ? STREAM_FLUSH_MS : Math.max(0, STREAM_FLUSH_MS - (nowMs() - lastStreamFlushAt))
-  if (!hidden && wait === 0 && typeof requestAnimationFrame === 'function') {
+  if (!hidden && typeof requestAnimationFrame === 'function') {
     streamFlushRaf = requestAnimationFrame(() => {
       streamFlushRaf = null
       flushPendingStreams()
@@ -459,7 +452,7 @@ export function scheduleStreamFlush(): void {
     } else {
       flushPendingStreams()
     }
-  }, wait)
+  }, STREAM_FLUSH_MS)
 }
 
 function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {

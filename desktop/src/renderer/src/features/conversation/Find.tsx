@@ -150,7 +150,7 @@ function FindBarOpen({
 
   return (
     <div
-      className="absolute top-2 right-6 z-20 flex h-10 w-[360px] items-center gap-1 rounded-xl border bg-popover pr-1 pl-3 shadow-lg"
+      className="absolute top-2 right-6 z-20 flex h-10 w-[360px] items-center gap-1 rounded-xl border bg-popover/95 pr-1 pl-3 shadow-lg backdrop-blur"
       data-testid="find"
       data-find-skip
     >

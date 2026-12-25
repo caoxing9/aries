@@ -18,7 +18,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import {
@@ -47,6 +47,7 @@ import {
   weekly,
 } from './cadence'
 import { openFromHistory } from './historyStore'
+import { MarkdownEditor } from './MarkdownEditor'
 import {
   loadSchedules,
   openAutomation,
@@ -72,8 +73,6 @@ import {
   took,
 } from './records'
 import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
-
-const MarkdownEditor = lazy(() => import('./MarkdownEditor').then((m) => ({ default: m.MarkdownEditor })))
 
 export { loadSchedules, openAutomation, useScheduleList }
 
@@ -1208,23 +1207,15 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           </>
         ) : (
           <>
-            <Suspense
-              fallback={
-                <div className="flex min-h-[180px] items-center justify-center rounded-xl border bg-background">
-                  <Spinner />
-                </div>
-              }
-            >
-              <MarkdownEditor
-                value={prompt}
-                onChange={setPrompt}
-                placeholder={t('Tell the agent what to do each time this runs…')}
-                label={t('Instructions')}
-                least={180}
-                most={460}
-                resetKey={existing?.id ?? 'new'}
-              />
-            </Suspense>
+            <MarkdownEditor
+              value={prompt}
+              onChange={setPrompt}
+              placeholder={t('Tell the agent what to do each time this runs…')}
+              label={t('Instructions')}
+              least={180}
+              most={460}
+              resetKey={existing?.id ?? 'new'}
+            />
             {runsOn && !repicking ? (
               <div className={foot}>
                 <Cpu className="size-3.5 text-muted-foreground/70" />

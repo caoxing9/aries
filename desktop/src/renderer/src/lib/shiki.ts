@@ -153,6 +153,7 @@ export function resolveLanguage(raw: string): string | null {
 }
 
 let highlighterPromise: Promise<HighlighterCore> | null = null
+let highlighterInstance: HighlighterCore | null = null
 const loadedThemes = new Set<string>(['github-light-default', 'github-dark-default'])
 const pendingThemes = new Map<string, Promise<void>>()
 const loadedLangs = new Set<string>()
@@ -239,13 +240,18 @@ export function storeHighlightHtml(
 }
 
 async function getHighlighter(): Promise<HighlighterCore> {
-  highlighterPromise ??= Promise.all([import('shiki/core'), import('shiki/engine/javascript')]).then(([core, engine]) =>
-    core.createHighlighterCore({
-      themes: [THEME_LOADERS['github-light-default'], THEME_LOADERS['github-dark-default']],
-      langs: [],
-      engine: engine.createJavaScriptRegexEngine({ forgiving: true }),
-    }),
-  )
+  highlighterPromise ??= Promise.all([import('shiki/core'), import('shiki/engine/javascript')])
+    .then(([core, engine]) =>
+      core.createHighlighterCore({
+        themes: [THEME_LOADERS['github-light-default'], THEME_LOADERS['github-dark-default']],
+        langs: [],
+        engine: engine.createJavaScriptRegexEngine({ forgiving: true }),
+      }),
+    )
+    .then((instance) => {
+      highlighterInstance = instance
+      return instance
+    })
   return highlighterPromise
 }
 
@@ -303,6 +309,27 @@ export async function loadHighlighterForLanguage(
     ensureLanguage(highlighter, id),
   ])
   return { highlighter, langId: id, pair }
+}
+
+export function highlightCodeHtmlSync(
+  code: string,
+  lang: string,
+  theme: Settings['codeTheme'] = 'github',
+  cache = true,
+): string | null {
+  const hit = cachedHighlightHtml(code, lang, theme)
+  if (hit !== null) return hit
+  const id = resolveLanguage(lang)
+  if (!id || !highlighterInstance) return null
+  const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
+  if (!loadedThemes.has(pair.light) || !loadedThemes.has(pair.dark) || !loadedLangs.has(id)) return null
+  const html = highlighterInstance.codeToHtml(code, {
+    lang: id,
+    themes: { light: pair.light, dark: pair.dark },
+    defaultColor: 'light',
+  })
+  if (cache) storeHighlightHtml(code, lang, theme, html)
+  return html
 }
 
 export async function highlightCodeHtml(

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Row } from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
+import { HtmlPreviewPool } from './Cards'
 import {
   areRowPropsEqual,
   createStickScheduler,
@@ -184,5 +185,28 @@ describe('Timeline settled prefix and title lookup helpers', () => {
     expect(resolveAgentIdByTitle(agents, 'Build Fix')).toBe('a2')
     expect(resolveAgentIdByTitle(agents, 'Other')).toBe('a3')
     expect(resolveAgentIdByTitle(agents, 'Missing')).toBeUndefined()
+  })
+})
+
+describe('HtmlPreviewPool', () => {
+  it('retains recently visible HTML previews up to the bounded LRU cap and evicts oldest non-visible cards', () => {
+    const pool = new HtmlPreviewPool(3)
+    const evicted: number[] = []
+    const ids = [pool.acquire(), pool.acquire(), pool.acquire(), pool.acquire()]
+
+    for (const id of ids.slice(0, 3)) {
+      expect(pool.setVisible(id, true, () => evicted.push(id))).toBe(true)
+      expect(pool.setVisible(id, false, () => evicted.push(id))).toBe(true)
+    }
+    expect(pool.size()).toBe(3)
+    expect(evicted).toEqual([])
+
+    expect(pool.setVisible(ids[0], true, () => evicted.push(ids[0]))).toBe(true)
+    expect(pool.setVisible(ids[3], true, () => evicted.push(ids[3]))).toBe(true)
+    expect(evicted).toEqual([ids[1]])
+    expect(pool.size()).toBe(3)
+
+    pool.release(ids[0])
+    expect(pool.size()).toBe(2)
   })
 })

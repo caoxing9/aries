@@ -437,7 +437,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
   const providers = useApp((s) => s.providers)
-  const [shown, setShown] = useState<string | null>(null)
+  const [shownIndex, setShownIndex] = useState<number | null>(null)
   const [notes, afterNotes] = splitNotes(item.text)
   const [quotes, rest] = splitQuotes(afterNotes)
   const at = rest.indexOf(CONTEXT_MARK)
@@ -454,6 +454,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   }, [sent, named, cwd, agentId, item.messageId, item.text, item.images])
   const unnamed = pictures.slice(named)
   const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
+  const shown = shownIndex !== null ? (whole[shownIndex] ?? pictures[shownIndex] ?? null) : null
   let picture = 0
   return (
     <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
@@ -477,7 +478,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
                 name={unnamedNames[i]}
                 thumb={url}
                 big={whole[named + i]}
-                onOpen={() => setShown(whole[named + i] ?? url)}
+                onOpen={() => setShownIndex(named + i)}
               />
             ))}
           </div>
@@ -507,9 +508,18 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
                     ),
                   )
                 }
-                const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
-                const big = thumb ? (whole[picture - 1] ?? thumb) : undefined
-                return <SentChip key={i} name={p.chip} thumb={thumb} big={big} onOpen={() => big && setShown(big)} />
+                const imageIndex = isImageName(p.chip) ? picture++ : -1
+                const thumb = imageIndex >= 0 ? pictures[imageIndex] : undefined
+                const big = thumb ? (whole[imageIndex] ?? thumb) : undefined
+                return (
+                  <SentChip
+                    key={i}
+                    name={p.chip}
+                    thumb={thumb}
+                    big={big}
+                    onOpen={() => imageIndex >= 0 && setShownIndex(imageIndex)}
+                  />
+                )
               })}
               {unnamed.length > 0 && ' '}
               {unnamed.map((url, i) => (
@@ -518,7 +528,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
                   name={unnamedNames[i]}
                   thumb={url}
                   big={whole[named + i]}
-                  onOpen={() => setShown(whole[named + i] ?? url)}
+                  onOpen={() => setShownIndex(named + i)}
                 />
               ))}
               {sent?.files
@@ -532,7 +542,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
         )}
         <MessageTime at={item.at} />
       </div>
-      <ImageViewer url={shown} onClose={() => setShown(null)} />
+      <ImageViewer url={shown} onClose={() => setShownIndex(null)} />
     </div>
   )
 }

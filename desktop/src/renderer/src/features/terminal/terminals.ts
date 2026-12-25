@@ -127,6 +127,8 @@ interface PendingWrite {
   chars: number
   reset: boolean
   active: boolean
+  overflowed: boolean
+  resyncing: boolean
 }
 
 const MAX_PAUSED_CHARS = 512_000
@@ -142,10 +144,19 @@ export class TerminalWriteBatcher {
       typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id),
     private readonly isDocumentHidden: () => boolean = () => typeof document !== 'undefined' && document.hidden,
     private readonly maxPausedChars = MAX_PAUSED_CHARS,
+    private readonly onOverflowResync: (id: string) => void = () => {},
   ) {}
 
   attach(id: string, screen: Screen, active = true): void {
-    this.buffers.set(id, { screen, chunks: [], chars: 0, reset: false, active })
+    this.buffers.set(id, {
+      screen,
+      chunks: [],
+      chars: 0,
+      reset: false,
+      active,
+      overflowed: false,
+      resyncing: false,
+    })
   }
 
   detach(id: string, screen?: Screen): boolean {
@@ -163,6 +174,10 @@ export class TerminalWriteBatcher {
     return this.buffers.has(id)
   }
 
+  isOverflowed(id: string): boolean {
+    return this.buffers.get(id)?.overflowed ?? false
+  }
+
   keys(): IterableIterator<string> {
     return this.buffers.keys()
   }
@@ -171,53 +186,70 @@ export class TerminalWriteBatcher {
     return this.buffers.size
   }
 
+  resyncFailed(id: string): void {
+    const buf = this.buffers.get(id)
+    if (buf) buf.resyncing = false
+  }
+
   setActive(id: string, active: boolean): void {
     const buf = this.buffers.get(id)
     if (!buf || buf.active === active) return
     buf.active = active
-    if (active && (buf.reset || buf.chunks.length > 0)) this.schedule()
+    if (!active || this.isDocumentHidden()) return
+    if (buf.overflowed) {
+      this.triggerResync(id, buf)
+      return
+    }
+    if (buf.reset || buf.chunks.length > 0) this.schedule()
   }
 
   enqueue(id: string, data: string, reset: boolean): void {
     const buf = this.buffers.get(id)
     if (!buf) return
+    const paused = !buf.active || this.isDocumentHidden()
     if (reset) {
       buf.chunks = []
       buf.chars = 0
       buf.reset = true
+      buf.overflowed = false
+      buf.resyncing = false
+    } else if (buf.overflowed) {
+      return
     }
     if (data) {
+      if (paused && buf.chars + data.length > this.maxPausedChars) {
+        buf.chunks = []
+        buf.chars = 0
+        buf.reset = false
+        buf.overflowed = true
+        buf.resyncing = false
+        return
+      }
       buf.chunks.push(data)
       buf.chars += data.length
-      if ((!buf.active || this.isDocumentHidden()) && buf.chars > this.maxPausedChars) {
-        while (buf.chunks.length > 1 && buf.chars > this.maxPausedChars) {
-          const dropped = buf.chunks.shift()
-          if (dropped) buf.chars -= dropped.length
-        }
-        if (buf.chars > this.maxPausedChars && buf.chunks.length === 1) {
-          buf.chunks[0] = buf.chunks[0].slice(-this.maxPausedChars)
-          buf.chars = buf.chunks[0].length
-        }
-      }
     }
-    if (buf.active && !this.isDocumentHidden()) this.schedule()
+    if (!paused) this.schedule()
   }
 
   onVisible(): void {
     if (this.isDocumentHidden()) return
-    for (const buf of this.buffers.values()) {
-      if (buf.active && (buf.reset || buf.chunks.length > 0)) {
-        this.schedule()
-        return
+    let needsFlush = false
+    for (const [id, buf] of this.buffers) {
+      if (!buf.active) continue
+      if (buf.overflowed) {
+        this.triggerResync(id, buf)
+      } else if (buf.reset || buf.chunks.length > 0) {
+        needsFlush = true
       }
     }
+    if (needsFlush) this.schedule()
   }
 
   flush(): void {
     this.frameId = null
     if (this.isDocumentHidden()) return
     for (const buf of this.buffers.values()) {
-      if (!buf.active || (!buf.reset && buf.chunks.length === 0)) continue
+      if (!buf.active || buf.overflowed || (!buf.reset && buf.chunks.length === 0)) continue
       const data = buf.chunks.length === 1 ? buf.chunks[0] : buf.chunks.join('')
       const reset = buf.reset
       buf.chunks = []
@@ -227,6 +259,12 @@ export class TerminalWriteBatcher {
     }
   }
 
+  private triggerResync(id: string, buf: PendingWrite): void {
+    if (buf.resyncing) return
+    buf.resyncing = true
+    this.onOverflowResync(id)
+  }
+
   private schedule(): void {
     if (this.frameId !== null) return
     this.frameId = this.scheduleFrame(() => this.flush())
@@ -234,7 +272,9 @@ export class TerminalWriteBatcher {
 }
 
 const frames = new TerminalFrames()
-const batcher = new TerminalWriteBatcher()
+const batcher = new TerminalWriteBatcher(undefined, undefined, undefined, MAX_PAUSED_CHARS, (id) => {
+  void subscribe(id)
+})
 let visibilityBound = false
 
 function onTerminalVisibility(): void {
@@ -247,8 +287,14 @@ async function subscribe(id: string): Promise<void> {
       terminalId: id,
       restore: { mode: 'full-snapshot', scrollbackLines: 2000 },
     })
-    if (typeof p.slot === 'number' && batcher.has(id)) frames.attach(p.slot, id)
-  } catch {}
+    if (typeof p.slot === 'number' && batcher.has(id)) {
+      frames.attach(p.slot, id)
+    } else {
+      batcher.resyncFailed(id)
+    }
+  } catch {
+    batcher.resyncFailed(id)
+  }
 }
 
 export function attachScreen(id: string, screen: Screen, active = true): () => void {

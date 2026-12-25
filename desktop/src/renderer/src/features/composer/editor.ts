@@ -423,13 +423,31 @@ const events = EditorView.domEventHandlers({
   },
 })
 
+const selectionWatchers = new Map<string, Set<() => void>>()
+
+export function onComposerSelectionChange(key: string, cb: () => void): () => void {
+  let watchers = selectionWatchers.get(key)
+  if (!watchers) {
+    watchers = new Set()
+    selectionWatchers.set(key, watchers)
+  }
+  watchers.add(cb)
+  return () => {
+    const cur = selectionWatchers.get(key)
+    if (!cur) return
+    cur.delete(cb)
+    if (cur.size === 0) selectionWatchers.delete(key)
+  }
+}
+
 export function triggerKeyOf(state: EditorState): string | null {
   if (recalling(state)) return null
   const caret = beforeCaret(state)
   const trigger = caret ? triggerOf(caret.before) : null
-  if (!trigger) return null
+  if (!caret || !trigger) return null
+  const from = caret.head - trigger.query.length - 1
   const start = trigger.kind === 'slash' && !!trigger.start
-  return `${trigger.kind}:${start ? '^' : ''}${trigger.query}`
+  return `${trigger.kind}:${from}:${start ? '^' : ''}${trigger.query}`
 }
 
 export function shouldNotifyComposerChange(
@@ -445,6 +463,12 @@ export function shouldNotifyComposerChange(
 }
 
 const listener = EditorView.updateListener.of((u) => {
+  if (u.selectionSet) {
+    const watchers = selectionWatchers.get(u.state.facet(composerKey))
+    if (watchers) {
+      for (const cb of [...watchers]) cb()
+    }
+  }
   if (shouldNotifyComposerChange(u.startState, u.state, u.docChanged, u.selectionSet)) {
     of(u.state)?.changed?.(u.state, u.docChanged)
   }

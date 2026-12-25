@@ -1,8 +1,9 @@
 import { lazy, type ReactNode, Suspense, useState } from 'react'
+import { DelayedFallback } from '@/components/DelayedFallback'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
-import { WorkingMark } from '@/features/shell/Mark'
 import { PullRequestPane } from '../github'
+import { DiffPane } from '../review/DiffPane'
 import { ConfirmDialog } from '../terminal/ConfirmDialog'
 import { closeFile, fileKey, isDirty, useFiles } from '../terminal/files'
 import { nameOf } from '../terminal/paths'
@@ -12,13 +13,6 @@ import { usePanes } from './store'
 export { useHasTabs }
 
 const FilePane = lazy(() => import('../terminal/FilePane').then((m) => ({ default: m.FilePane })))
-const DiffPane = lazy(() => import('../review/DiffPane').then((m) => ({ default: m.DiffPane })))
-
-const paneFallback = (
-  <div className="flex flex-1 items-center justify-center text-muted-foreground">
-    <WorkingMark className="size-5" />
-  </div>
-)
 
 export function TabStrip(props: { workspace: Workspace; agentId?: string; drafting: boolean }) {
   const cwd = props.workspace.directory
@@ -45,16 +39,11 @@ export function TabStrip(props: { workspace: Workspace; agentId?: string; drafti
 export function useWorkspacePane(workspace: Workspace | undefined): ReactNode | null {
   const pane = usePanes((s) => (workspace ? s.shown[workspace.directory] : undefined))
   if (!pane || !workspace) return null
-  if (pane.kind === 'diff')
-    return (
-      <Suspense fallback={paneFallback}>
-        <DiffPane key={pane.path ?? ''} workspace={workspace} path={pane.path} />
-      </Suspense>
-    )
+  if (pane.kind === 'diff') return <DiffPane key={pane.path ?? ''} workspace={workspace} path={pane.path} />
   if (pane.kind === 'pr')
     return <PullRequestPane key={`${pane.repo}#${pane.number}`} workspace={workspace} pane={pane} />
   return (
-    <Suspense fallback={paneFallback}>
+    <Suspense fallback={<DelayedFallback className="flex-1" />}>
       <FilePane key={pane.path} cwd={workspace.directory} path={pane.path} />
     </Suspense>
   )

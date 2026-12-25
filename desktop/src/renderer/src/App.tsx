@@ -5,6 +5,7 @@ import { t } from '@/i18n'
 import { useRegistry } from '@/lib/registry'
 import { SIDEBAR_MAX, SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } from '@/store/layout'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { DelayedFallback } from '@/components/DelayedFallback'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
 import { DropOverlay } from '@/features/composer/DropOverlay'
 import { LentProviders } from '@/features/hosts/borrow'
@@ -14,7 +15,7 @@ import { WorkspaceView } from '@/features/WorkspaceView'
 import { FrameDialogs } from '@/features/shell/dialogs'
 import { ReportIssueDialog } from '@/features/shell/Feedback'
 import { useQuitHint } from '@/features/shell/frame'
-import { Mark, WorkingMark } from '@/features/shell/Mark'
+import { Mark } from '@/features/shell/Mark'
 import { NoticeBar } from '@/features/shell/Notices'
 import { TitlebarControls, useTitlebarInset } from '@/features/shell/TitlebarControls'
 import { showNewWorkspace, startClient, useApp } from '@/store/app'
@@ -25,13 +26,7 @@ function Page({ id, params }: { id: string; params?: Record<string, string> }) {
   if (!page) return null
   const Component = page.component
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-full items-center justify-center text-muted-foreground">
-          <WorkingMark className="size-5" />
-        </div>
-      }
-    >
+    <Suspense fallback={<DelayedFallback />}>
       <Component params={params} />
     </Suspense>
   )

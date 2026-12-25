@@ -369,7 +369,7 @@ function Island() {
   const height = open ? band + bodyHeight : band
   const top = rows[0]
   const compact = !open && place.notch
-  const animate = open && !hidden
+  const animate = !hidden
 
   return (
     <div className="flex h-full w-full justify-center" style={{ paddingTop: place.notch ? 0 : place.barHeight + 6 }}>

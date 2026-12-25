@@ -21,7 +21,7 @@ import {
 } from '@aries/core/github'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 import { t } from '@/i18n'
-import { cachedHighlightHtml, CODE_THEMES, highlightCodeHtml } from '@/lib/shiki'
+import { CODE_THEMES, highlightCodeHtml, highlightCodeHtmlSync } from '@/lib/shiki'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
@@ -64,19 +64,53 @@ export function CopyButton({ text, className }: { text: string; className?: stri
   )
 }
 
+const STREAM_HIGHLIGHT_MS = 80
+const STREAM_HIGHLIGHT_MAX_CHARS = 24_000
+
 export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const theme = useSettings((s) => s.codeTheme)
   const incomplete = useIsCodeFenceIncomplete()
   const normalizedLang = lang?.toLowerCase()
-  const cached = !incomplete && normalizedLang ? cachedHighlightHtml(code, normalizedLang, theme) : null
-  const [highlighted, setHighlighted] = useState<string | null>(cached)
+  const syncHtml = !incomplete && normalizedLang ? highlightCodeHtmlSync(code, normalizedLang, theme, true) : null
+  const [highlighted, setHighlighted] = useState<string | null>(syncHtml)
+  const lastStreamAt = useRef(0)
   const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
   useEffect(() => {
-    if (incomplete || !normalizedLang) {
+    if (!normalizedLang) {
       setHighlighted(null)
       return
     }
-    const hit = cachedHighlightHtml(code, normalizedLang, theme)
+    if (incomplete) {
+      if (code.length > STREAM_HIGHLIGHT_MAX_CHARS) {
+        setHighlighted(null)
+        return
+      }
+      let live = true
+      const elapsed = Date.now() - lastStreamAt.current
+      const runHighlight = () => {
+        lastStreamAt.current = Date.now()
+        const sync = highlightCodeHtmlSync(code, normalizedLang, theme, false)
+        if (sync !== null) {
+          if (live) setHighlighted(sync)
+          return
+        }
+        highlightCodeHtml(code, normalizedLang, theme, false)
+          .then((out) => live && out !== null && setHighlighted(out))
+          .catch(() => {})
+      }
+      if (elapsed >= STREAM_HIGHLIGHT_MS) {
+        runHighlight()
+        return () => {
+          live = false
+        }
+      }
+      const timer = setTimeout(runHighlight, STREAM_HIGHLIGHT_MS - elapsed)
+      return () => {
+        live = false
+        clearTimeout(timer)
+      }
+    }
+    const hit = highlightCodeHtmlSync(code, normalizedLang, theme, true)
     if (hit !== null) {
       setHighlighted(hit)
       return
@@ -89,7 +123,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string;
       live = false
     }
   }, [code, normalizedLang, theme, incomplete])
-  const html = incomplete ? null : (cached ?? highlighted)
+  const html = syncHtml ?? highlighted
   return (
     <div
       className={cn('group/code relative my-3 overflow-hidden rounded-xl border', !pair.bg && 'bg-secondary/70')}

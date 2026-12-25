@@ -6,10 +6,12 @@ import { clearKept, keptCount } from './attach'
 import {
   clearSessions,
   existingSession,
+  onComposerSelectionChange,
   sameChipData,
   session,
   sessionCount,
   shouldNotifyComposerChange,
+  triggerKeyOf,
 } from './editor'
 import { slashRows } from './Suggestions'
 
@@ -122,6 +124,20 @@ describe('composer memory bounds and cursor-move filtering', () => {
     const outOfTrigger = withinTrigger.update({ selection: EditorSelection.cursor(3) }).state
     expect(shouldNotifyComposerChange(withinTrigger, outOfTrigger, false, true)).toBe(true)
     expect(shouldNotifyComposerChange(movedPlain, movedPlainAgain, true, false)).toBe(true)
+    clearSessions()
+  })
+
+  it('distinguishes adjacent identical triggers by start offset in triggerKeyOf', () => {
+    clearSessions()
+    const baseState = session('dup-trigger', () => '@foo and @foo')
+    const first = baseState.update({ selection: EditorSelection.cursor(4) }).state
+    const second = baseState.update({ selection: EditorSelection.cursor(13) }).state
+    expect(triggerKeyOf(first)).toBe('mention:0:foo')
+    expect(triggerKeyOf(second)).toBe('mention:9:foo')
+    expect(shouldNotifyComposerChange(first, second, false, true)).toBe(true)
+
+    const off = onComposerSelectionChange('dup-trigger', () => {})
+    off()
     clearSessions()
   })
 

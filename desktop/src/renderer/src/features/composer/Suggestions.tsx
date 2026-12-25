@@ -25,6 +25,7 @@ import {
   type Trigger,
   triggerOf,
 } from './doc'
+import { onComposerSelectionChange, triggerKeyOf } from './editor'
 import { Mark } from './marks'
 import { recalling } from './recall'
 import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
@@ -158,7 +159,7 @@ export function useSuggestions(
   const caret = state && !recalling(state) ? beforeCaret(state) : null
   const trigger = caret ? triggerOf(caret.before) : null
   const triggerStart = trigger?.kind === 'slash' && !!trigger.start
-  const triggerId = trigger ? `${trigger.kind}:${triggerStart ? '^' : ''}${trigger.query}` : null
+  const triggerId = state ? triggerKeyOf(state) : null
   const [closedFor, setClosedFor] = useState<string | null>(null)
   const [chipSwitch, setChipSwitch] = useState<ChipSwitchState | null>(null)
   const menuRef = useRef<(key: MenuKey) => boolean>(() => false)
@@ -170,6 +171,11 @@ export function useSuggestions(
   useEffect(() => {
     setChipSwitch(null)
   }, [state, ctx.key])
+
+  useEffect(() => {
+    if (!chipSwitch) return
+    return onComposerSelectionChange(ctx.key, () => setChipSwitch(null))
+  }, [chipSwitch, ctx.key])
 
   const editModelChip = (range: { from: number; to: number }, path: string) => {
     const parsed = parseModelMentionPath(path)
@@ -438,6 +444,10 @@ function ActiveSuggestions({
       if (key === 'close' || key === 'left') {
         setChipSwitch(null)
         return true
+      }
+      if (key === 'right') {
+        setChipSwitch(null)
+        return false
       }
       return false
     }

@@ -4,6 +4,7 @@ import {
   clearHighlightCache,
   highlightCacheStats,
   highlightCodeHtml,
+  highlightCodeHtmlSync,
   loadHighlighterForLanguage,
   resolveLanguage,
   storeHighlightHtml,
@@ -45,6 +46,13 @@ describe('shiki core highlighter and byte-budgeted LRU cache', () => {
 
     const unknown = await highlightCodeHtml('Plot[Sin[x], {x, 0, 6}]', 'wolfram', 'github')
     expect(unknown).toBeNull()
+
+    clearHighlightCache()
+    const syncHtml = highlightCodeHtmlSync('const y = 99', 'ts', 'github')
+    expect(syncHtml).toContain('<pre')
+    expect(syncHtml).toContain('99')
+    expect(cachedHighlightHtml('const y = 99', 'typescript', 'github')).toBe(syncHtml)
+    expect(highlightCodeHtmlSync('select 1', 'wolfram', 'github')).toBeNull()
   })
 
   it('enforces byte-budgeted LRU eviction and promotes hits to MRU', () => {

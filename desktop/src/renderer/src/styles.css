@@ -201,78 +201,65 @@ html.vibrant body {
 }
 
 @keyframes light-sweep {
-  0%,
-  100% {
-    opacity: 0.48;
+  from {
+    background-position: 100% 0;
   }
-  50% {
-    opacity: 1;
+  to {
+    background-position: 0% 0;
   }
 }
 .light-sweep-text {
-  color: var(--foreground);
-  animation: light-sweep 2s ease-in-out infinite;
+  --sweep-dim: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+  --sweep-glow: color-mix(in oklab, var(--foreground) 70%, var(--muted-foreground));
+  background: linear-gradient(
+    90deg,
+    var(--sweep-dim) 0%,
+    var(--sweep-dim) 43%,
+    var(--sweep-glow) 47.5%,
+    var(--foreground) 50%,
+    var(--sweep-glow) 52.5%,
+    var(--sweep-dim) 57%,
+    var(--sweep-dim) 100%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: light-sweep 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .light-sweep-text {
+    background: none;
     color: var(--muted-foreground);
-    opacity: 1;
     animation: none;
   }
 }
 html[data-motion='reduced'] .light-sweep-text {
+  background: none;
   color: var(--muted-foreground);
-  opacity: 1;
   animation: none;
 }
 
 @keyframes tree-flow {
-  0%,
-  100% {
-    opacity: 0.25;
+  from {
+    stroke-dashoffset: 18;
   }
-  50% {
-    opacity: 0.95;
+  to {
+    stroke-dashoffset: 0;
   }
 }
 .tree-flow-stroke {
-  animation: tree-flow 1.4s ease-in-out infinite;
+  stroke-dasharray: 5 13;
+  animation: tree-flow 0.95s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .tree-flow-stroke {
-    opacity: 0.7;
+    stroke-dasharray: none;
     animation: none;
   }
 }
 html[data-motion='reduced'] .tree-flow-stroke {
-  opacity: 0.7;
-  animation: none;
-}
-
-@keyframes spark-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(0.76) rotate(0deg);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06) rotate(90deg);
-  }
-}
-.spark-glyph {
-  animation: spark-pulse 1.2s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .spark-glyph {
-    opacity: 1;
-    transform: none;
-    animation: none;
-  }
-}
-html[data-motion='reduced'] .spark-glyph {
-  opacity: 1;
-  transform: none;
+  stroke-dasharray: none;
   animation: none;
 }
 
@@ -354,27 +341,29 @@ html[data-motion='reduced'] .spark-glyph {
 .mark-cast .mark-turn-back.slow {
   animation-duration: 30s;
 }
-.mark-cast .mark-star,
-.mark-working-star,
-.mark-goo-star {
-  transform-box: view-box;
-  transform-origin: 512px 512px;
-  animation: mark-star-pulse 2.4s ease-in-out infinite;
+.mark-cast .mark-star {
+  stroke-dasharray: 4435;
+  stroke-dashoffset: 4435;
+  animation: mark-draw 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 @keyframes mark-turn {
   to {
     transform: rotate(360deg);
   }
 }
-@keyframes mark-star-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.92);
-  }
-  50% {
+@keyframes mark-draw {
+  0% {
+    stroke-dashoffset: 4435;
     opacity: 1;
-    transform: scale(1);
+  }
+  45%,
+  70% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
   }
 }
 .mark-working-rings,
@@ -391,6 +380,26 @@ html[data-motion='reduced'] .spark-glyph {
 .mark-working-dashed {
   animation-duration: 30s;
   animation-direction: reverse;
+}
+.mark-working-star {
+  stroke-dasharray: var(--star);
+  stroke-dashoffset: var(--star);
+  animation: mark-working-cast 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@keyframes mark-working-cast {
+  0% {
+    stroke-dashoffset: var(--star);
+    opacity: 1;
+  }
+  45%,
+  70% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
 }
 @media (prefers-color-scheme: dark) {
   .mark-working.text-primary {
@@ -415,25 +424,29 @@ html[data-motion='reduced'] .spark-glyph {
   }
 }
 .mark-horns {
-  transform-box: view-box;
-  transform-origin: 512px 512px;
-  animation: mark-horns 2.2s ease-in-out infinite;
+  animation: mark-horns 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 @keyframes mark-horns {
-  0%,
-  100% {
-    opacity: 0.25;
-    transform: scale(0.95);
+  0% {
+    stroke-dashoffset: var(--horns);
   }
-  50% {
-    opacity: 1;
-    transform: scale(1);
+  42%,
+  60% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: calc(var(--horns) * -1);
   }
 }
 .mark-goo {
   transform-box: view-box;
   transform-origin: 512px 512px;
   animation: mark-goo-wobble 1.8s ease-in-out infinite;
+}
+.mark-goo-star {
+  stroke-dasharray: var(--star);
+  stroke-dashoffset: var(--star);
+  animation: mark-working-cast 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 .mark-goo-tongue,
 .mark-goo-drop {
@@ -577,8 +590,7 @@ html[data-motion='reduced'] .spark-glyph {
 .mark-still .mark-horns,
 .mark-still .mark-working-star,
 .mark-still .mark-goo-star {
-  opacity: 1;
-  transform: none;
+  stroke-dashoffset: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .mark-horns,
@@ -595,15 +607,13 @@ html[data-motion='reduced'] .spark-glyph {
   .mark-jelly-sparks,
   .mark-lotus-heart {
     animation: none;
-    opacity: 1;
-    transform: none;
+    stroke-dashoffset: 0;
   }
   .mark-cast .mark-turn,
   .mark-cast .mark-turn-back,
   .mark-cast .mark-star {
     animation: none;
-    opacity: 1;
-    transform: none;
+    stroke-dashoffset: 0;
   }
 }
 
@@ -611,8 +621,8 @@ html[data-motion='reduced'] .mark-horns,
 html[data-motion='reduced'] .mark-working-star,
 html[data-motion='reduced'] .mark-goo-star,
 html[data-motion='reduced'] .mark-cast .mark-star {
-  opacity: 1;
-  transform: none;
+  animation: none;
+  stroke-dashoffset: 0;
 }
 html[data-motion='reduced'] *,
 html[data-motion='reduced'] ::before,

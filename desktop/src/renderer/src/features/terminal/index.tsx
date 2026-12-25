@@ -8,19 +8,13 @@ import { closeArtifacts, useTimelineUi } from '../timeline/store'
 import { closePane, usePanes } from '../tabs/store'
 import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, useFiles } from './files'
 import { askTerminalFocus, createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
-import { WorkingMark } from '@/features/shell/Mark'
+import { DelayedFallback } from '@/components/DelayedFallback'
 
 function later(load: () => Promise<ComponentType<{ workspace: Workspace }>>): ComponentType<{ workspace: Workspace }> {
   const Panel = lazy(() => load().then((component) => ({ default: component })))
   return function LaterPanel(props) {
     return (
-      <Suspense
-        fallback={
-          <div className="flex h-full items-center justify-center text-muted-foreground">
-            <WorkingMark className="size-4" />
-          </div>
-        }
-      >
+      <Suspense fallback={<DelayedFallback markClassName="size-4" />}>
         <Panel {...props} />
       </Suspense>
     )

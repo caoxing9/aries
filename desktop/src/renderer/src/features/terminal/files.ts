@@ -223,8 +223,14 @@ export function editFile(cwd: string, path: string, draft: string): void {
 
 export function markFileDirty(cwd: string, path: string, dirty: boolean): void {
   const cur = get().files[fileKey(cwd, path)]
-  if (!cur || cur.dirty === dirty) return
-  patchFile(cwd, path, { dirty })
+  if (!cur) return
+  if (dirty) {
+    if (cur.dirty) return
+    patchFile(cwd, path, { dirty: true })
+    return
+  }
+  if (!cur.dirty && cur.draft === cur.saved) return
+  patchFile(cwd, path, cur.draft === cur.saved ? { dirty: false } : { dirty: false, draft: cur.saved })
 }
 
 export function reloadFile(cwd: string, path: string): Promise<void> {

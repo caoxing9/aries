@@ -88,6 +88,7 @@ interface ConversationState {
 
 const SENT_KEY = 'aries.sentPictures'
 const SENT_KEPT = 80
+const SENT_FULL_KEPT = 6
 const MAX_SUB_TIMELINES = 20
 
 export function capRecord<T>(record: Record<string, T>, max: number, keepKey?: string): Record<string, T> {
@@ -339,6 +340,78 @@ function thumbnail(url: string, max = 360): Promise<string> {
 }
 
 const sentOwner = new Map<string, string>()
+const sentPersisted = new Set<string>()
+const fullImageLru = new Set<string>()
+
+function replaceSentEntry(
+  s: ConversationState,
+  messageId: string,
+  prevEntry: Sent,
+  nextEntry: Sent,
+): Pick<ConversationState, 'sent' | 'sentByText'> {
+  const sent = { ...s.sent, [messageId]: nextEntry }
+  let sentByText = s.sentByText
+  let textChanged = false
+  for (const [k, v] of Object.entries(s.sentByText)) {
+    if (v === prevEntry) {
+      if (!textChanged) {
+        sentByText = { ...s.sentByText }
+        textChanged = true
+      }
+      sentByText[k] = nextEntry
+    }
+  }
+  return { sent, sentByText }
+}
+
+function evictFullImages(): void {
+  const curSent = get().sent
+  for (const id of [...fullImageLru]) {
+    if (!(id in curSent) || curSent[id].images.length === 0) {
+      fullImageLru.delete(id)
+    }
+  }
+  const ids = [...fullImageLru]
+  const cutoff = ids.length - SENT_FULL_KEPT
+  if (cutoff <= 0) return
+  const evictIds: string[] = []
+  for (let i = 0; i < cutoff; i++) {
+    const id = ids[i]
+    if (sentPersisted.has(id)) evictIds.push(id)
+  }
+  if (evictIds.length === 0) return
+  set((s) => {
+    let sent = s.sent
+    let sentByText = s.sentByText
+    let changed = false
+    let textCopied = false
+    const evictedRefs = new Map<Sent, Sent>()
+    for (const id of evictIds) {
+      fullImageLru.delete(id)
+      const prev = sent[id]
+      if (!prev || prev.images.length === 0) continue
+      if (!changed) {
+        sent = { ...sent }
+        changed = true
+      }
+      const next: Sent = { ...prev, images: [] }
+      sent[id] = next
+      evictedRefs.set(prev, next)
+    }
+    if (!changed) return s
+    for (const [k, v] of Object.entries(sentByText)) {
+      const next = evictedRefs.get(v)
+      if (next) {
+        if (!textCopied) {
+          sentByText = { ...sentByText }
+          textCopied = true
+        }
+        sentByText[k] = next
+      }
+    }
+    return { sent, sentByText }
+  })
+}
 
 function saveSent(): void {
   const { sent } = get()
@@ -362,28 +435,65 @@ export async function keepSent(
   if (!images.length && !files.length) return
   if (agentId) sentOwner.set(messageId, agentId)
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
-  const keptOnDisk =
-    whole.length && typeof window !== 'undefined'
-      ? window.aries?.pictures?.keep(messageId, text, whole).catch(() => {})
-      : undefined
-  const thumbs = whole.length ? await Promise.all(whole.map((url) => thumbnail(url))) : []
-  await keptOnDisk
-  if (agentId && !sentOwner.has(messageId)) return
-  if (whole.length) clearEmptyPictures(messageId, text)
-  const small: Sent = { thumbs, images: [], imageNames: images.map((i) => i.name), files }
+  const imageNames = images.map((i) => i.name)
+  const immediate: Sent = { thumbs: whole, images: whole, imageNames, files }
+  sentPersisted.delete(messageId)
+  if (whole.length) {
+    fullImageLru.delete(messageId)
+    fullImageLru.add(messageId)
+  } else {
+    fullImageLru.delete(messageId)
+  }
   set((s) => {
     const { [messageId]: _oldId, ...restSent } = s.sent
-    const { [text]: _oldText, ...restByText } = s.sentByText
-    const nextSent = { ...restSent, [messageId]: small }
-    const pruned = pruneSentCache(nextSent, { ...restByText, [text]: small }, SENT_KEPT)
+    const nextSent = { ...restSent, [messageId]: immediate }
+    let nextByText = s.sentByText
+    if (text) {
+      const { [text]: _oldText, ...restByText } = s.sentByText
+      nextByText = { ...restByText, [text]: immediate }
+    }
+    const pruned = pruneSentCache(nextSent, nextByText, SENT_KEPT)
     if (pruned.sent !== nextSent) {
       for (const id of Object.keys(nextSent)) {
-        if (!(id in pruned.sent)) sentOwner.delete(id)
+        if (!(id in pruned.sent)) {
+          sentOwner.delete(id)
+          sentPersisted.delete(id)
+          fullImageLru.delete(id)
+        }
       }
     }
     return pruned
   })
+  if (!whole.length) {
+    saveSent()
+    return
+  }
+  evictFullImages()
+  let persisted = false
+  const keptOnDisk =
+    typeof window !== 'undefined' && window.aries?.pictures
+      ? window.aries.pictures
+          .keep(messageId, text, whole)
+          .then(() => {
+            persisted = true
+          })
+          .catch(() => {})
+      : undefined
+  const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
+  if (agentId && !sentOwner.has(messageId)) return
+  set((s) => {
+    const cur = s.sent[messageId]
+    if (!cur) return s
+    return replaceSentEntry(s, messageId, cur, { ...cur, thumbs })
+  })
   saveSent()
+  await keptOnDisk
+  if (agentId && !sentOwner.has(messageId)) return
+  clearEmptyPictures(messageId, text)
+  if (persisted) {
+    sentPersisted.add(messageId)
+    evictFullImages()
+  }
 }
 
 export function sentOf(item: Extract<Item, { kind: 'user' }>): Sent | undefined {
@@ -574,6 +684,8 @@ function pruneRemovedAgents(agents: Record<string, Agent>, prevAgents: Record<st
     const goneEntries = new Set<Sent>()
     for (const msgId of removedSentIds) {
       sentOwner.delete(msgId)
+      sentPersisted.delete(msgId)
+      fullImageLru.delete(msgId)
       if (msgId in sent) {
         if (!sentChanged) {
           sent = { ...sent }
