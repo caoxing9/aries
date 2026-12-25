@@ -46,7 +46,6 @@ vi.mock('@/store/app', async (importOriginal) => {
   }
 })
 
-// Keep child components pure (no nested hooks) so `recordedHooks` reflects `WorkerView`'s own hook order.
 vi.mock('../composer/marks', () => ({
   Mark: () => null,
 }))
@@ -156,7 +155,6 @@ describe('WorkerView hook ordering regression', () => {
     expect(active.html).not.toContain('Forward')
     expect(active.html).not.toContain('Publish to board')
     expect(active.html).toContain('different_family')
-    // Must match missing & archived renders exactly — zero hooks after `if (!worker || worker.archived)`.
     expect(active.hooks).toEqual(missing.hooks)
     expect(active.hooks.filter((h) => h === 'useMemo')).toHaveLength(2)
 

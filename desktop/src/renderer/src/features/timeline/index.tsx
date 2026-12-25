@@ -1,8 +1,3 @@
-// The conversation (`Timeline`), and what it adds to the app: the
-// browser beside it and the Artifacts page in the right panel, their
-// commands and keys, the dialogs its rows open, and the watch on
-// conversations that go on outside Aries.
-
 import { FileText, Globe, Layers } from 'lucide-react'
 import { registerCommands, registerHeaderItem, registerPanel } from '@/lib/registry'
 import { openAgentId, useApp } from '@/store/app'
@@ -29,7 +24,6 @@ registerPanel({
   component: ArtifactsPanel,
 })
 
-// A file a reply names, pressed: a tab only while there is one.
 registerPanel({
   id: PREVIEW_PANEL,
   label: 'Preview',
@@ -52,7 +46,6 @@ registerPanel({
   shortcut: '⇧⌘B',
 })
 
-/** What the conversation's rows open over the window. */
 function TimelineOverlays() {
   return (
     <>
@@ -62,7 +55,6 @@ function TimelineOverlays() {
   )
 }
 
-// Not a thing in the header: the dialogs the conversation opens.
 registerHeaderItem({ id: 'timeline.overlays', slot: 'actions', order: 1001, component: TimelineOverlays })
 
 const inWorkspace = () => useApp.getState().view.kind === 'workspace'
@@ -111,7 +103,6 @@ registerCommands([
   },
 ])
 
-// ⇧⌘B, caught before anything focused takes it.
 window.addEventListener(
   'keydown',
   (e) => {
@@ -123,7 +114,6 @@ window.addEventListener(
   true,
 )
 
-// A page in a browser tab opened a link in a new window (`target=_blank`, ⌘-click): a new browser tab.
 window.aries?.onBrowserNewTab?.(({ url, background }) => openInBrowser(url, { newTab: true, background }))
 
 startFollowing()

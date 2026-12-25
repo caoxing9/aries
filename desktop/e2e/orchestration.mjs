@@ -1,11 +1,3 @@
-// End-to-end Electron test of lightweight multi-provider orchestration:
-//   1. /btw read-only side chat + Quote to main
-//   2. Cross-provider cohort delegation (claude -> 2x codex worktree workers)
-//   3. WorkTracks Managed Workers board + WorkerView + Apply changes
-//   4. Review changes in Changes panel + /review-with + Send to fix
-//   5. Structured in-place Handoff (claude -> codex) + handoff timeline divider
-//   6. Global Needs you (Decisions) inbox page
-//   pnpm run build && node e2e/orchestration.mjs
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -23,7 +15,6 @@ const install = (name, body) => {
   return path
 }
 
-// Service wrapper that pins mockBin + target/debug at the front of PATH.
 const serviceWrapper = install(
   'aries-service',
   `#!/bin/sh
@@ -32,7 +23,6 @@ exec "${realService}" "$@"
 `,
 )
 
-// Mock Claude CLI (stream-json)
 install(
   'claude',
   `#!/bin/sh
@@ -83,7 +73,6 @@ done
 `,
 )
 
-// Mock Codex CLI (app-server JSON-RPC)
 install(
   'codex',
   `#!/bin/sh
@@ -211,7 +200,6 @@ try {
     await box.press('Enter')
     const dlg = page.getByTestId('delegate-dialog')
     await dlg.waitFor({ timeout: 10_000 })
-    // Signed-in partner Codex is pre-selected ahead of unsigned-in providers.
     await dlg.getByRole('button', { name: /Delegate to Codex/i }).waitFor({ timeout: 5_000 })
     await shot('delegate-dialog')
     await dlg.getByRole('button', { name: 'Cancel' }).click()
@@ -251,9 +239,7 @@ try {
     const panel = page.getByTestId('workers-panel')
     await panel.waitFor({ timeout: 20_000 })
     await panel.getByText('README.md contains the heading # A.').first().waitFor({ timeout: 30_000 })
-    // Main conversation stays visible side-by-side beside the right workspace!
     await page.getByText('I verified the Codex cache expiry finding.').first().waitFor({ timeout: 10_000 })
-    // The follow-up box is one line however the panel opened, and grows with its text.
     const followUp = panel.getByTestId('worker-composer')
     const input = followUp.getByRole('textbox')
     const tall = async () => (await followUp.boundingBox()).height
@@ -282,10 +268,8 @@ try {
       await inspector.waitFor({ timeout: 10_000 })
       await inspector.getByTestId('inspector-waiting-workers').waitFor({ timeout: 10_000 })
       await shot('live-worker-in-main-and-summary')
-      // Close inspector so subsequent steps start from clean state.
       await trigger.click()
       await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
-      // Reviewer finishes and automatically wakes the parent conversation!
       await page.getByText('Received reviewer callback automatically').first().waitFor({ timeout: 30_000 })
       await liveWorkers.waitFor({ state: 'hidden', timeout: 10_000 })
     },
@@ -296,13 +280,11 @@ try {
     await box.fill('DELEGATE_COHORT')
     await box.press('Enter')
     await page.getByText('Synthesized both Codex workers cleanly.').first().waitFor({ timeout: 45_000 })
-    // Agent itself applied w1 via `aries-service worker apply` during synthesis.
     if (!existsSync(join(t.project, 'worker1.txt'))) {
       throw new Error('worker1.txt was not applied to main project directory by agent')
     }
     const content = readFileSync(join(t.project, 'worker1.txt'), 'utf8')
     if (content.trim() !== 'from-worker-1') throw new Error(`unexpected worker1.txt content: ${content}`)
-    // Multi-wave cohort settles into one collapsed OrchestrationRunRow above the final synthesis reply.
     const runRow = page.getByTestId('orchestration-run-row').last()
     await runRow.waitFor({ timeout: 15_000 })
     await page.waitForFunction(
@@ -321,7 +303,6 @@ try {
     await delivery.getByRole('button', { name: /w1/ }).first().click()
     const panel = page.getByTestId('workers-panel')
     await panel.getByText('Implemented worker1.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
-    // Settled agent-managed worker shows sleek bottom status bar and NO ghost Apply changes button.
     await panel.getByTestId('worker-status-bar').waitFor({ timeout: 10_000 })
     if ((await panel.getByRole('button', { name: 'Apply changes' }).count()) > 0) {
       throw new Error('settled agent-managed worker should not show ghost Apply changes button')
@@ -348,7 +329,6 @@ try {
     const content = readFileSync(join(t.project, 'user-worker1.txt'), 'utf8')
     if (content.trim() !== 'from-user-worker-1') throw new Error(`unexpected user-worker1.txt content: ${content}`)
 
-    // Spawn a second user-initiated worktree worker and leave it unapplied so Sidebar tree & Needs you surface it.
     await box.fill('/delegate Edit user-worker-2')
     await box.press('Enter')
     await dlg.waitFor({ timeout: 10_000 })
@@ -400,7 +380,6 @@ try {
     await box2.fill('Continue implementing the cache')
     await box2.press('Enter')
     await page.getByText('Codex picked up the handoff and completed cleanly.').first().waitFor({ timeout: 30_000 })
-    // Verify sidebar row shows stacked provider marks (claude -> codex = count 2)
     await page.locator('[data-testid="provider-stack"][data-count="2"]').first().waitFor({ timeout: 10_000 })
     await shot('timeline-after-handoff')
   })
@@ -411,7 +390,6 @@ try {
       const trigger = page.getByTestId('session-inspector-trigger')
       const inspector = page.getByTestId('session-inspector')
 
-      // Explorer is currently open on the 1280px viewport (narrow conversation pane -> temporary overlay mode).
       await trigger.click()
       await inspector.waitFor({ timeout: 10_000 })
       if ((await inspector.getAttribute('data-summary-mode')) !== 'overlay') {
@@ -421,14 +399,11 @@ try {
       if (await inspector.getByRole('button', { name: /Handoff to another model|Delegate subtask/ }).count()) {
         throw new Error('Unexpected manual summary actions')
       }
-      // Escape never closes the floating Summary card.
       await page.keyboard.press('Escape')
       await inspector.waitFor({ state: 'visible', timeout: 3_000 })
-      // Clicking outside auto-hides the temporary overlay.
       await composer().click()
       await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
 
-      // Close the right Explorer so the conversation pane has room for pinned floating mode.
       await page.getByRole('button', { name: 'Toggle explorer' }).click()
       await trigger.click()
       await page.locator('[data-testid="session-inspector"][data-summary-mode="pinned"]').waitFor({
@@ -436,11 +411,9 @@ try {
         timeout: 10_000,
       })
       await shot('session-inspector-card')
-      // Pressing Escape or clicking elsewhere keeps the pinned Summary card open.
       await page.keyboard.press('Escape')
       await inspector.waitFor({ state: 'visible', timeout: 3_000 })
 
-      // Switch subtasks display to Sidebar tree via Organize menu (pinned Summary stays open)
       await page.getByRole('button', { name: 'Organize sidebar' }).click()
       await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
       await page.getByRole('menuitem', { name: 'Sidebar tree' }).click()
@@ -448,7 +421,6 @@ try {
       await inspector.waitFor({ state: 'visible', timeout: 3_000 })
       await shot('sidebar-tree-mode')
 
-      // The parent's title only opens it: the subtask tree is folded by its chevron alone, and stays as it was left.
       const tree = page.getByTestId('sidebar-worker-tree').first()
       const parentRow = page
         .locator('[data-testid="conversation-row"], [data-testid="workspace-row"]')
@@ -468,13 +440,11 @@ try {
       await tree.waitFor({ timeout: 5_000 })
       await inspector.waitFor({ state: 'visible', timeout: 3_000 })
 
-      // Opening right Explorer auto-hides the pinned card; closing Explorer auto-restores it.
       await page.getByRole('button', { name: 'Toggle explorer' }).click()
       await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
       await page.getByRole('button', { name: 'Toggle explorer' }).click()
       await inspector.waitFor({ state: 'visible', timeout: 5_000 })
 
-      // Clicking the trigger again closes the pinned Summary card.
       await trigger.click()
       await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
     },
@@ -491,7 +461,6 @@ try {
       .getByText(/Edit user-worker-2/i)
       .first()
       .waitFor({ timeout: 10_000 })
-    // Agent-managed worker w2 must never trigger a ghost Needs you alert.
     if ((await decisionsPage.getByText(/^w2$/).count()) > 0) {
       throw new Error('agent-managed worker w2 should not appear in Needs you')
     }

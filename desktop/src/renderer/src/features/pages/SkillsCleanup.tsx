@@ -1,10 +1,3 @@
-// Settings › Skills › Clean up: what is worth a look in the skills, each
-// with its remedy. Versions of a name that differ (an agent may take another
-// than the one thought), copies of one kept twice as folders, links to what
-// is gone and skills an agent cannot read right, those not used for a while
-// (from the agents' records of their conversations), and the backups of what
-// was moved aside. Nothing is deleted but the backups, and those when asked.
-
 import { FolderOpen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Confirm, Modal, Spinner } from '@/components/blocks'
@@ -28,17 +21,13 @@ interface Backups {
   size: number
 }
 
-/** Versions of it that differ. */
 export const conflicted = (s: Skill): boolean => s.versions > 1 && !s.magpie
 
-/** One version, kept as more than one folder. */
 export const duplicated = (s: Skill): boolean =>
   s.versions === 1 && !s.magpie && s.copies.filter((c) => !c.link).length > 1
 
-/** Something an agent would not read right. */
 export const troubled = (s: Skill): boolean => s.copies.some((c) => (c.problems ?? []).length > 0)
 
-/** Not used since `days` ago, or not at all in what was read. */
 export function unused(s: Skill, usage: Record<string, SkillUsage>, days: number, now = Date.now()): boolean {
   if (s.magpie) return false
   const last = usage[s.name]?.last
@@ -115,9 +104,7 @@ export function SkillsCleanup({
   onOpenChange: (open: boolean) => void
   skills: Skill[]
   broken: BrokenLink[]
-  /** Uses by name; null while they are being counted. */
   usage: Record<string, SkillUsage> | null
-  /** Since when the conversations read go back. */
   since?: number | null
   onSkills: (payload: Record<string, unknown>) => void
   onOpenSkill: (s: Skill) => void
@@ -381,7 +368,6 @@ export function SkillsCleanup({
   )
 }
 
-/** Which copy each agent takes, said for a skill with versions that differ. */
 export function TakenBy({ skill, labels }: { skill: Skill; labels: [string, string][] }) {
   return (
     <span className="flex flex-col gap-0.5">

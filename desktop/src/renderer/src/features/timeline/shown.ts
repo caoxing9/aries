@@ -1,11 +1,6 @@
-// Whether Aries shows a file itself (a picture, a page, a PDF, a video,
-// Markdown and text) or hands it to its own app: pressed, a file Aries
-// cannot show opens there straight away, with no stop at a page that says so.
-
 import { extOf, isPicture } from '@aries/core/text'
 import type { Artifact } from './store'
 
-/** Files shown as their text: Markdown rendered, the others as they are, in a fixed-width font. */
 const MARKDOWN = new Set(['md', 'markdown', 'mdx'])
 const TEXT = new Set([
   'txt',
@@ -54,7 +49,6 @@ export const textKind = (a: Artifact): 'markdown' | 'text' | null => {
   return MARKDOWN.has(ext) ? 'markdown' : TEXT.has(ext) ? 'text' : null
 }
 
-/** Whether the preview shows `a` itself, as `Shown` does. */
 export function shownHere(a: Artifact): boolean {
   const ext = extOf(a.name || a.path) || a.extension.replace(/^\./, '').toLowerCase()
   return (

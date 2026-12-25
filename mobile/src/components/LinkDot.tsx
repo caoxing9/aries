@@ -1,8 +1,3 @@
-// The connection as a dot (the host chip, Settings › Computer): while
-// connected its colour is the round trip, while connecting it breathes, and a
-// grey ring when the computer cannot be reached. Still when the system asks
-// for less motion. And the round trip itself, in its colour.
-
 import { useEffect } from 'react'
 import { Text, View } from 'react-native'
 import Animated, {
@@ -41,7 +36,6 @@ export function LinkDot({ link }: { link: Pick<Link, 'tone' | 'breathing'> }) {
   return <Animated.View style={style} className={`size-2 rounded-full ${FILL[link.tone]}`} />
 }
 
-/** "42 ms", green, amber or red as the dot is. */
 export function Latency({ ms }: { ms: number }) {
   return (
     <Text

@@ -14,7 +14,6 @@ import { Timeline } from '../timeline/Timeline'
 import { TimelineActionsContext } from './MessageActions'
 import { loadSubTimeline, stopBackground, useConversation } from './store'
 
-/** How often a running sub-agent's conversation is read again (the service does not stream it). */
 const POLL_MS = 2000
 
 const STATUS: Record<string, string> = {
@@ -24,11 +23,6 @@ const STATUS: Record<string, string> = {
   canceled: 'Stopped',
 }
 
-/**
- * A provider-native sub-agent's (or Swarm worker's) read-only conversation view.
- * Shown side-by-side inside the right-hand Explorer panel (`embedded`) on normal
- * screens — matching `WorkerView` visually — and full-pane on narrow windows.
- */
 export function SubagentView({
   parentId,
   id,
@@ -37,9 +31,7 @@ export function SubagentView({
 }: {
   parentId: string
   id: string
-  /** True when mounted inside the right-hand Explorer panel beside the main conversation. */
   embedded?: boolean
-  /** Compact inline sibling switcher rendered on the right of the header bar. */
   siblingNav?: ReactNode
 }) {
   useZh()
@@ -103,7 +95,6 @@ export function SubagentView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="subagent-view" data-embedded={embedded || undefined}>
-      {/* Single sleek header bar: title + quiet model/subtitle on left, stepper + controls on right */}
       <div className={cn('flex h-10 shrink-0 items-center gap-1.5 border-b bg-card/30', embedded ? 'px-3' : 'px-5')}>
         {!embedded && (
           <>
@@ -166,7 +157,6 @@ export function SubagentView({
         </div>
       </TimelineActionsContext.Provider>
 
-      {/* Sleek 32px bottom status bar matching WorkerView */}
       <div
         className={cn(
           'mx-auto w-full',

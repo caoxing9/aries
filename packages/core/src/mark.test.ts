@@ -84,7 +84,6 @@ describe('the mark', () => {
   it('writes the runes between its rings, the star on the inner one', () => {
     expect(RUNES_R).toBeGreaterThan(INNER_R)
     expect(RUNES_R).toBeLessThan(OUTER_R)
-    // The outer ring and its glow stay in the square at every weight (no renderer clips it differently).
     for (const w of [1, 2.4]) expect(OUTER_R + (WIDTHS.outer * w + HALO.extra) / 2).toBeLessThanOrEqual(512)
     expect(STAR.startsWith(`M512.0,${(512 - INNER_R).toFixed(1)}`)).toBe(true)
     expect(STAR_LENGTH).toBeGreaterThan(5500)
@@ -94,7 +93,6 @@ describe('the mark', () => {
 describe("each icon's mark", () => {
   it('has a look for every icon, the slime ones as goo and Inky as the pet', () => {
     for (const icon of APP_ICONS) expect(MARK_LOOKS[icon.id]).toBeDefined()
-    // The app's own icon in its neon on either ground, as the others.
     for (const icon of APP_ICONS) expect(MARK_LOOKS[icon.id].light).not.toBeNull()
     expect(MARK_LOOKS.slime.motif).toBe('goo')
     expect(MARK_LOOKS.jelly.motif).toBe('goo')
@@ -116,7 +114,6 @@ describe("each icon's mark", () => {
   })
 
   it('grows the horns, holds them, and they go the way they came', () => {
-    // One dash as long as the line, 3 lengths a period: L and 2L away nothing shows, at 0 (and 3L) all of it.
     expect(hornsOffset(0)).toBe(HORNS_LENGTH)
     expect(hornsOffset(HORNS_CAST.grown)).toBe(0)
     expect(hornsOffset(HORNS_CAST.held)).toBe(0)
@@ -162,12 +159,10 @@ describe("each icon's mark", () => {
       'core',
       'core',
     ])
-    // The outermost ring is the last to grow; the heart's rings do not.
     expect(LOTUS.full.rings.map((r) => r.step)).toEqual([6, 5, 4, 3, 2, 1, 0, 0])
     expect(LOTUS.small.growing).toBe(2)
     for (const flower of [LOTUS.full, LOTUS.small]) {
       for (const ring of flower.rings) {
-        // Its tips inside the square, however its petals drifted.
         expect(ring.base + ring.length * 1.05).toBeLessThan(MARK_VIEW / 2)
         expect(ring.tuck).toBeGreaterThan(0)
         expect(ring.tuck).toBeLessThanOrEqual(1)
@@ -177,7 +172,6 @@ describe("each icon's mark", () => {
         }
       }
     }
-    // gen_icon.py draws the same numbers (its lehmer, its lotus_rings).
     expect(LOTUS.full.rings[0].petals[0].angle).toBeCloseTo(-0.0254, 3)
   })
 
@@ -197,16 +191,12 @@ describe("each icon's mark", () => {
     const n = LOTUS.full.growing
     const times = lotusTimes(n)
     expect(lotusRingAt(n, 1, 0)).toEqual({ out: 0, opacity: 0 })
-    // The first ring is out while the last has not started.
     const first = lotusRingTimes(n, 1)
     const last = lotusRingTimes(n, n)
     expect(lotusRingAt(n, 1, first.out).out).toBeCloseTo(1, 5)
     expect(lotusRingAt(n, n, first.out).out).toBe(0)
-    // It arrives a little past its place.
     expect(lotusRingAt(n, 1, first.from + LOTUS_GROW.grow * 0.7).out).toBeGreaterThan(1)
-    // Held: every ring in its place, showing.
     for (let step = 1; step <= n; step++) expect(lotusRingAt(n, step, times.held)).toEqual({ out: 1, opacity: 1 })
-    // The outermost goes first; the innermost is the last gone, at the cycle's `gone`.
     expect(last.back).toBe(times.held)
     expect(first.gone).toBe(times.gone)
     expect(lotusRingAt(n, n, last.gone).out).toBe(0)
@@ -229,11 +219,9 @@ describe("each icon's mark", () => {
     }
   })
 
-  /** Every coordinate a path has (its `M`, `L` and `A` ends are all pairs). */
   const pairs = (d: string) => [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((q) => [Number(q[1]), Number(q[2])])
 
   it('raises the right shoulder as the left drops, the chest with it and the hips the other way', () => {
-    // The top's corners: a shoulder, the collar it bends by, the other shoulder, a side, the waist's two ends.
     const corners = (d: string) => {
       const [tl, , tr, , br, bl] = pairs(d)
       return { tl, tr, br, bl }
@@ -244,10 +232,8 @@ describe("each icon's mark", () => {
     expect(tr[0]).toBeGreaterThan(rest.tr[0])
     expect(br[0]).toBeLessThan(rest.br[0])
     expect(bl[1]).toBe(br[1])
-    // Its hands go with its shoulders.
     expect(swayFrame(1, 1, 0, 1).handR.cy).toBeLessThan(swayRest(1).handR.cy)
     expect(swayFrame(1, 1, 0, 1).handL.cy).toBeGreaterThan(swayRest(1).handL.cy)
-    // Still, it stands upright, its shoulders level, the hair in its place, the ball on the floor.
     expect(rest.tl[1]).toBe(rest.tr[1])
     const { hair } = swayRest(1)
     expect([hair.x, hair.y, hair.turn].map(Math.abs)).toEqual([0, 0, 0])
@@ -255,7 +241,6 @@ describe("each icon's mark", () => {
   })
 
   it('lifts a foot off the floor: up and in, its hem and knee with it, the other leg standing', () => {
-    // A shoe's two ends, a leg's: the left's, then the right's.
     const shoes = (d: string) => {
       const [l0, l1, r0, r1] = pairs(d)
       return { left: [l0, l1], right: [r0, r1] }
@@ -290,8 +275,6 @@ describe("each icon's mark", () => {
             expect(y).toBeGreaterThan(0)
           }
         }
-        // The Y is the left strap and the stem, six corners, and the right strap, four, none of them thrown
-        // far off by lines that barely cross (the stem goes on over the waistband, into the trousers).
         const strap = pairs(pose.strap)
         const torso = pairs(pose.torso)
         expect(strap).toHaveLength(10)
@@ -301,10 +284,8 @@ describe("each icon's mark", () => {
           expect(x).toBeGreaterThan(Math.min(...xs) - 4 * SWAY_UNIT)
           expect(x).toBeLessThan(Math.max(...xs) + 4 * SWAY_UNIT)
           expect(y).toBeGreaterThan(Math.min(...ys) - 4 * SWAY_UNIT)
-          // A slipped strap hangs down to the hip, swinging, a little past the top.
           expect(y).toBeLessThan(Math.max(...ys) + 7 * SWAY_UNIT)
         }
-        // The ball waits on the floor where it is.
         expect(pose.ball).toEqual(swayRest(m).ball)
         expect(pose.shadow).toEqual(swayRest(m).shadow)
         for (const hand of [pose.handL, pose.handR]) {
@@ -314,7 +295,6 @@ describe("each icon's mark", () => {
         }
       }
     }
-    // What is written on the grid is set in the square.
     for (const d of [SWAY_HAIR, SWAY_HAIR_STRANDS]) {
       for (const [x, y] of pairs(d)) {
         expect(x).toBeGreaterThan(60)
@@ -324,7 +304,6 @@ describe("each icon's mark", () => {
       }
     }
     expect(SWAY_BALL.cx + SWAY_BALL.r * 1.06).toBeLessThan(MARK_VIEW)
-    // On a dark ground the top is light and its straps dark, as the ground.
     expect(SWAY_INK.dark.top).not.toEqual(SWAY_INK.light.top)
     expect(SWAY_INK.dark.strap).not.toBe(SWAY_INK.light.strap)
     expect(SWAY_INK.dark.ball).toEqual(SWAY_INK.light.ball)
@@ -336,7 +315,6 @@ describe("each icon's mark", () => {
     expect(film).toHaveLength(n + 1)
     expect(film[n]).toEqual(film[0])
     expect(danceAt(1)).toEqual(danceAt(0))
-    // Nothing jumps from one frame to the next: every move eases.
     for (let i = 1; i <= DANCE_FRAMES; i++) {
       const [a, b] = [danceAt((i - 1) / DANCE_FRAMES), danceAt(i / DANCE_FRAMES)]
       expect(Math.abs(b.squat - a.squat)).toBeLessThan(0.5)
@@ -351,13 +329,11 @@ describe("each icon's mark", () => {
     const shoes = (d: string) => pairs(d)
     const rest = swayRest(1)
     const floor = shoes(rest.shoes)
-    // On one leg: the right knee up, its foot off the floor, the left on it; the arms folded in front.
     const flamingo = shoes(pose(1).shoes)
     expect(at(1).knee).toBe(1)
     expect(at(1).fold).toBe(1)
     expect(flamingo[0][1]).toBeCloseTo(floor[0][1], 0)
     expect(flamingo[3][1]).toBeLessThan(floor[3][1] - 10 * SWAY_UNIT)
-    // Wide and straight: both feet down, apart, no squat, upright.
     for (const f of [9, 33]) {
       const wide = at(f)
       expect(wide.knee).toBe(0)
@@ -367,11 +343,9 @@ describe("each icon's mark", () => {
       const feet = shoes(pose(f).shoes)
       expect(feet[3][0] - feet[0][0]).toBeGreaterThan(floor[3][0] - floor[0][0])
     }
-    // The hair whipped as it stands wide, one way and back.
     expect(at(8.5).whip).toBeLessThan(-20)
     expect(at(10.5).whip).toBeGreaterThan(15)
     expect(at(32.5).whip).toBeLessThan(-20)
-    // The deep squat, bent forward, the top thrown right, then left; and right once more.
     for (const f of [18, 24, 43]) {
       expect(at(f).squat).toBeGreaterThan(0.9)
       expect(at(f).bow).toBeGreaterThan(3)
@@ -380,8 +354,6 @@ describe("each icon's mark", () => {
     expect(at(24).lean).toBeLessThan(-10)
     expect(at(43).lean).toBeGreaterThan(10)
     expect(pose(18).hair.y).toBeGreaterThan(rest.hair.y)
-    // The right strap: on its shoulder to begin with, off it and hanging to the hip from the squat's throw
-    // until the hop, its end then well below where it was.
     for (const f of [0, 5, 52]) expect(at(f).slip).toBe(0)
     for (const f of [27, 33, 40, 46]) expect(at(f).slip).toBeCloseTo(1, 5)
     const top = (d: string) =>
@@ -391,11 +363,9 @@ describe("each icon's mark", () => {
           .map((q) => q[1]),
       )
     expect(top(pose(33).strap)).toBeGreaterThan(top(rest.strap) + 4 * SWAY_UNIT)
-    // The head and hair come after the top: thrown right, they are behind it, to its left.
     expect(at(17).trail).toBeLessThan(0)
     expect(at(23).trail).toBeGreaterThan(0)
     expect(at(33).trail).toBeCloseTo(0, 5)
-    // The hop: off the floor, coming back onto one leg.
     expect(at(48).lift).toBeGreaterThan(2)
     const hop = shoes(pose(48).shoes)
     expect(hop[0][1]).toBeLessThan(floor[0][1])
@@ -409,12 +379,10 @@ describe("each icon's mark", () => {
         const full = dancePose(p, m)
         expect(full).toEqual(dancePose(p, m, true))
         const coarse = dancePose(p, m, false)
-        // Fine-only paths are non-empty by default and skipped when fine=false.
         for (const k of ['patch', 'folds', 'soles', 'cuffs', 'band', 'seams'] as const) {
           expect(full[k].length).toBeGreaterThan(0)
           expect(coarse[k]).toBe('')
         }
-        // Core geometry, transforms and button coordinates stay identical.
         expect({
           ...coarse,
           patch: full.patch,

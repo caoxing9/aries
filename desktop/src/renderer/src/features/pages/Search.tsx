@@ -1,6 +1,3 @@
-// Search: every workspace and conversation found by its title, project or
-// branch as it is typed, and opened from the keyboard.
-
 import { GitBranch, MessageSquare, Search as SearchIcon, SquareStack } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { type Agent, folderName, type Workspace } from '@aries/core/model'
@@ -19,13 +16,11 @@ export interface Found {
   kind: 'workspace' | 'agent'
   id: string
   title: string
-  /** The project and where, in words. */
   where: string
   branch?: string
   at: string
   status: string
   worktree?: boolean
-  /** An archived conversation: opening it restores it first. */
   archived?: Agent
 }
 
@@ -37,18 +32,12 @@ function agentStatus(a: Agent): string {
   return a.requiresAttention ? 'done' : ''
 }
 
-/** Where a conversation is, in words: its project, and its workspace when someone named it. */
 function whereIn(w: Workspace | undefined, cwd: string): string {
   const project = w ? w.projectName || folderName(w.projectRoot) : folderName(cwd)
   const own = w ? workspaceOwnName(w) : ''
   return own ? `${project} · ${own}` : project
 }
 
-/**
- * Everything one can open by name: workspaces and their conversations. A
- * workspace goes by its conversation's title, as the sidebar names it, and
- * that conversation is not listed again on its own.
- */
 export function useFindable(): Found[] {
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
@@ -83,7 +72,6 @@ export function useFindable(): Found[] {
   }, [workspaces, agents])
 }
 
-/** The archived conversations, once something is being searched for: they come after the live ones. */
 export function useArchivedFindable(searching: boolean): Found[] {
   const archived = useArchivedAgents(searching)
   const workspaces = useApp((s) => s.workspaces)
@@ -110,7 +98,6 @@ export function useArchivedFindable(searching: boolean): Found[] {
   )
 }
 
-/** How many archived conversations a search shows. */
 export const ARCHIVED_SHOWN = 20
 
 export const foundFields = (f: Found) => [f.title, f.where, f.branch]
@@ -173,12 +160,10 @@ function SearchPage() {
   const all = useFindable()
   const [query, setQuery] = useState('')
   const archivedAll = useArchivedFindable(query.trim() !== '')
-  // Workspaces first, then conversations, each best first: the arrows go down the list as it shows.
   const { found, workspaces, conversations, archived } = useMemo(() => {
     const ranked = rank(all, query, foundFields).slice(0, query.trim() ? 80 : 30)
     const workspaces = ranked.filter((f) => f.kind === 'workspace')
     const conversations = ranked.filter((f) => f.kind === 'agent')
-    // Archived ones only when something is asked for, after the live ones.
     const archived = query.trim() ? rank(archivedAll, query, foundFields).slice(0, ARCHIVED_SHOWN) : []
     return { found: [...workspaces, ...conversations, ...archived], workspaces, conversations, archived }
   }, [all, archivedAll, query])

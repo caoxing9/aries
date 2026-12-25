@@ -1,7 +1,3 @@
-// Import: the Claude Code and Codex sessions on this host that Aries does
-// not have yet, one at a time or by project, each as a conversation in its
-// folder's project.
-
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, FolderGit2, Folder, MessageSquare } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
@@ -18,14 +14,8 @@ import { Mark } from '../composer/marks'
 import { importChoice } from '../agent/pickers'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
-// ---------------------------------------------------------------------------
-// Importing, one session after another: each loads a conversation on the
-// host, and all at once would start them all at once.
-
 interface ImportState {
-  /** Handles being imported now or waiting their turn. */
   busy: Set<string>
-  /** Handles imported while this page was open. */
   done: Set<string>
   progress?: { done: number; total: number }
 }
@@ -35,7 +25,6 @@ export const useImporting = create<ImportState>(() => ({ busy: new Set(), done: 
 async function importOne(s: RecentSession): Promise<string | null> {
   useImporting.setState((st) => ({ busy: new Set(st.busy).add(s.handle) }))
   try {
-    // Settings › New conversations for its agent, where the session's own record does not name its model.
     const choice = importChoice(useApp.getState().providers.find((p) => p.id === s.provider))
     const payload = await client.request(
       'import_agent_request',
@@ -63,7 +52,6 @@ async function importOne(s: RecentSession): Promise<string | null> {
   }
 }
 
-/** One session, opened once it is in. */
 export async function importSession(s: RecentSession): Promise<void> {
   try {
     const id = await importOne(s)
@@ -96,8 +84,6 @@ export async function importSessions(sessions: RecentSession[]): Promise<void> {
   )
 }
 
-// ---------------------------------------------------------------------------
-
 function ProviderMark({ provider }: { provider: string }) {
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary">
@@ -106,7 +92,6 @@ function ProviderMark({ provider }: { provider: string }) {
   )
 }
 
-/** Sessions by folder, the folder of the latest first (each folder's sessions as they came, latest first). */
 function byFolder(sessions: RecentSession[]): { cwd: string; sessions: RecentSession[] }[] {
   const groups = new Map<string, RecentSession[]>()
   for (const s of sessions) groups.set(s.cwd, [...(groups.get(s.cwd) ?? []), s])
@@ -118,7 +103,6 @@ function SessionsTab() {
   const [sessions, setSessions] = useState<RecentSession[] | null>(null)
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
-  // The folders folded away, and those of what a search found: each search shows all it finds at first.
   const [folded, setFolded] = useState<Set<string>>(new Set())
   const [foundFolded, setFoundFolded] = useState<Set<string>>(new Set())
   const busy = useImporting((s) => s.busy)
@@ -149,7 +133,6 @@ function SessionsTab() {
     return () => clearTimeout(timer)
   }, [query, attempt])
 
-  // A session with no folder cannot come in: it has no project to go to.
   const shown = useMemo(() => sessions?.filter((s) => !done.has(s.handle)) ?? null, [sessions, done])
   const importable = useMemo(() => shown?.filter((s) => s.cwd) ?? [], [shown])
   const groups = useMemo(() => byFolder(shown ?? []), [shown])
@@ -157,7 +140,6 @@ function SessionsTab() {
   const hidden = searching ? foundFolded : folded
   const setHidden = searching ? setFoundFolded : setFolded
   const allHidden = groups.every((g) => hidden.has(g.cwd))
-  // As shown: a ⇧ press ticks nothing in a folder folded away.
   const order = useMemo(
     () => groups.filter((g) => !hidden.has(g.cwd)).flatMap((g) => g.sessions.filter((s) => s.cwd).map((s) => s.handle)),
     [groups, hidden],
@@ -238,7 +220,6 @@ function SessionsTab() {
                   : t('Import')}
             </Button>
           </div>
-          {/* Clipped, not hidden: a folder's row stays in sight under the bar while its sessions pass. */}
           <div className="overflow-clip rounded-xl border bg-card">
             {groups.map((g) => {
               const handles = g.sessions.filter((s) => s.cwd).map((s) => s.handle)
@@ -268,7 +249,6 @@ function SessionsTab() {
                             else next.delete(g.cwd)
                             return next
                           })
-                          // Folded from its middle, its row is where the eye was, not far above.
                           if (open) requestAnimationFrame(() => folder?.scrollIntoView({ block: 'nearest' }))
                         }}
                         className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-none hover:text-foreground focus-visible:text-foreground"
@@ -332,7 +312,6 @@ function SessionsTab() {
   )
 }
 
-/** By repository (every clone and worktree of one origin together), then the folders that are none. */
 function groupsOf(projects: ImportProject[]): { label: string; git: boolean; items: ImportProject[] }[] {
   const groups = new Map<string, { label: string; git: boolean; items: ImportProject[] }>()
   for (const p of projects) {
@@ -348,7 +327,6 @@ function ProjectsTab() {
   const known = useApp((s) => s.projects)
   const [found, setFound] = useState<ImportProject[] | null>(null)
   const [error, setError] = useState<string>()
-  // None to begin with: what comes in is what was ticked here.
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const progress = useImporting((s) => s.progress)
 
@@ -485,7 +463,6 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
   )
 }
 
-/** The way to the projects of Claude Code's and Codex's history, from the New workspace page ("Import projects"). */
 export function ImportLink() {
   return (
     <Button variant="ghost" size="sm" onClick={openImportProjects}>

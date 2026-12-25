@@ -1,8 +1,3 @@
-// Reporting an issue from the phone: the Mac app's form (`shell/Feedback.tsx`)
-// as a sheet, screenshots from the library attached. Submit files it through
-// Aries's relay, no GitHub account needed, the screenshots kept by the relay
-// and linked; "Open in GitHub" opens GitHub's new-issue page filled with it.
-
 import { File } from 'expo-file-system'
 import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
@@ -31,7 +26,6 @@ import { t, tf, useZh } from '@/lib/i18n'
 
 const INPUT = 'px-4 py-3 text-base text-foreground'
 
-/** A screenshot attached: where it is on the phone, for its thumbnail, and its bytes. */
 interface Shot {
   uri: string
   name: string
@@ -40,7 +34,6 @@ interface Shot {
 
 export default function Feedback() {
   useZh()
-  // A report started from somewhere (an error): what happened, filled in.
   const params = useLocalSearchParams<{ what?: string }>()
   const primary = useCSSVariable('--color-primary')
   const [kind, setKind] = useState<Kind>('bug')
@@ -82,7 +75,6 @@ export default function Feedback() {
   const addShots = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      // JPEG, which the relay takes (not HEIC), and smaller.
       quality: 0.9,
       allowsMultipleSelection: true,
       selectionLimit: Math.max(1, ATTACHMENTS_MAX - shots.length),
@@ -129,7 +121,6 @@ export default function Feedback() {
             : t('It could not be sent now: try again, or open it in GitHub')
       : null
 
-  // The title's Next key goes on to the first field under it ("what happened").
   const firstArea = useRef<React.ComponentRef<typeof TextInput>>(null)
   const area = (value: string, set: (v: string) => void, placeholder: string, height: number, first = false) => (
     <TextInput
@@ -262,7 +253,6 @@ export default function Feedback() {
           value={withEnv}
           onValueChange={setWithEnv}
           trackColor={{ true: typeof primary === 'string' ? primary : undefined }}
-          // Android tints an on switch's thumb with the theme's accent, not the track's colour: white on it instead.
           thumbColor={Platform.OS === 'android' && withEnv ? '#ffffff' : undefined}
         />
       </View>

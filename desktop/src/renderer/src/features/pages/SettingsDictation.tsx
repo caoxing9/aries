@@ -1,9 +1,3 @@
-// Settings › General › Dictation: what makes the words (macOS's dictation,
-// a model the service runs, or a cloud service of one's own:
-// `composer/speech.ts`), the models (downloaded, downloading, or not there
-// yet: each is a download of its own, not part of the app), the cloud
-// service's address, key and model, and the terms to expect.
-
 import { Download, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { fileSize } from '@aries/core/text'
@@ -97,13 +91,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-/** The cloud service: its address, key and model, saved together. The key is shown to no one once saved. */
 function CloudForm({ cloud }: { cloud: SpeechCloud }) {
   const [baseUrl, setBaseUrl] = useState(cloud.baseUrl)
   const [model, setModel] = useState(cloud.model)
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
-  // As the service has them now (saved here, or on another device).
   useEffect(() => {
     setBaseUrl(cloud.baseUrl)
     setModel(cloud.model)
@@ -187,7 +179,6 @@ function CloudForm({ cloud }: { cloud: SpeechCloud }) {
   )
 }
 
-/** Words to expect: names and commands no model would guess. */
 function TermsField({ terms }: { terms: string }) {
   const [typed, setTyped] = useState(terms)
   useEffect(() => setTyped(terms), [terms])
@@ -231,7 +222,6 @@ export function DictationEngineCard() {
   }, [])
   const choose = (dictationEngine: Settings['dictationEngine']) => {
     updateSettings({ dictationEngine })
-    // Chosen, and downloaded at once if it is not there.
     const model = models?.find((m) => m.id === dictationEngine)
     if (model && (model.state === 'absent' || model.state === 'failed')) void downloadModel(model.id)
   }
@@ -243,7 +233,6 @@ export function DictationEngineCard() {
         : t(
             'A model on the computer the service runs on: the words appear as you speak, and the recording goes nowhere else',
           )
-  // Fn is macOS's key: the app never sees it pressed.
   const fn = engine !== 'system' && key === 'Fn' ? t("Fn still starts macOS's dictation: record another key below") : ''
   return (
     <SCard>
@@ -274,7 +263,6 @@ export function DictationEngineCard() {
             checked={sound}
             onCheckedChange={(dictationSound) => {
               updateSettings({ dictationSound })
-              // Turned on: what it sounds like.
               if (dictationSound) playTune('listening')
             }}
             aria-label={t('Sounds')}

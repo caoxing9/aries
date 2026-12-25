@@ -29,7 +29,6 @@ import {
   summarizeSquadFromWorkers,
 } from './helpers'
 
-// The app's foreground state alone (no native modules): what the shared 1 s ticker listens to.
 vi.mock('@/lib/app', async () => {
   const { create } = await import('zustand')
   return { useActive: create(() => ({ session: null, onScreen: null, foreground: true })) }
@@ -123,7 +122,6 @@ describe('mobile orchestration attention integration', () => {
     expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w2'])
     expect(summary.total).toBe(3)
     expect(globalAttentionCount(agents)).toBe(3)
-    // Parent list row bubbles child waiting-approval status when `agents` is passed.
     expect(rowStatus(parent, agents)).toBe('needs-you')
   })
 })
@@ -208,7 +206,6 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
     expect(squad.paused).toBe(false)
     expect(squad.participantProviders).toEqual(['claude', 'antigravity', 'codex', 'grok', 'gemini'])
 
-    // Plain single-agent conversation returns empty squad and zero providers.
     const solo = makeAgent({ id: 'solo', provider: 'claude' })
     const soloSquad = summarizeConversationSquad(solo, { solo })
     expect(soloSquad.workers).toHaveLength(0)
@@ -256,10 +253,8 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
     expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
     expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(['w1', 'w1-child', 'promoted-1'])
     expect(summarizeSquadFromWorkers(root, indexed.get('root') ?? [])).toEqual(summarizeConversationSquad(root, agents))
-    // Grandchild waiting approval bubbles up to the root list row.
     expect(rowStatusFromWorkers(root, indexed.get('root') ?? [])).toBe('needs-you')
     expect(cachedAttentionCount(agents)).toBe(globalAttentionCount(agents))
-    // Cached bubbled pending reflects fresh permission details when agents map updates.
     const firstPending = cachedBubbledPending(agents, 'root')
     expect(firstPending?.permission.title).toBe('Bash')
     const refreshedAgents = {
@@ -272,7 +267,6 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
       },
     }
     expect(cachedBubbledPending(refreshedAgents, 'root')?.permission.title).toBe('Updated Bash Warning')
-    // Workspace agents cache reuses a single array reference across unrelated agent updates.
     const wsFirst = cachedWorkspaceAgents(agents, 'w1')
     expect(cachedWorkspaceAgents(agents, 'w1')).toBe(wsFirst)
     expect(cachedWorkspaceAgents({ ...agents, other: makeAgent({ id: 'other', workspaceId: 'w2' }) }, 'w1')).toBe(
@@ -364,7 +358,6 @@ describe('mobile live worker activity summaries', () => {
     expect(workerActivitySummary(running, toolItems)).toBe('Running cargo test --test webhook')
     expect(workerActivitySummary(running, [{ kind: 'reasoning', text: 'Thinking about edge cases' }])).toBe('Thinking…')
     expect(workerActivitySummary(running, [])).toBe('Working…')
-    // Follow-up turn boundary: never bleed prior-turn tools or replies while the new turn is starting.
     expect(
       workerActivitySummary(running, [
         ...toolItems,
@@ -500,12 +493,10 @@ describe('mobile worker spawn planning, delivery parsing, and worker matching', 
     ]
     expect(matchDeliveredWorker(parsedMulti.entries[0], uniqueWorkers)?.id).toBe('w-codex')
     expect(matchDeliveredWorker(parsedMulti.entries[1], uniqueWorkers)?.id).toBe('w-gemini')
-    // Provider or model mismatch must never cross-link to a different worker.
     expect(
       matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex', model: 'other-model' }, uniqueWorkers),
     ).toBeUndefined()
     expect(matchDeliveredWorker({ label: 'Concurrency audit', provider: 'claude' }, uniqueWorkers)).toBeUndefined()
-    // Ambiguous repeated-label workers remain safely unlinked.
     const duplicateWorkers = [
       ...uniqueWorkers,
       makeAgent({
@@ -517,7 +508,6 @@ describe('mobile worker spawn planning, delivery parsing, and worker matching', 
       }),
     ]
     expect(matchDeliveredWorker(parsedMulti.entries[0], duplicateWorkers)).toBeUndefined()
-    // Archived predecessor + newer worker with same label/provider/model must never link historical delivery to the newer worker.
     const archivedAndNewer = [
       makeAgent({
         id: 'w-archived',
@@ -537,7 +527,6 @@ describe('mobile worker spawn planning, delivery parsing, and worker matching', 
       }),
     ]
     expect(matchDeliveredWorker(parsedMulti.entries[0], archivedAndNewer, '2026-12-04T02:00:00Z')).toBeUndefined()
-    // Even without the archived record, a worker created after the delivery timestamp cannot match it.
     expect(matchDeliveredWorker(parsedMulti.entries[0], [archivedAndNewer[1]], '2026-12-04T02:00:00Z')).toBeUndefined()
 
     const excerpt = conciseReplyExcerpt(
@@ -573,15 +562,12 @@ describe('mobile cached worker lookups for streaming-hot selectors', () => {
     const first = cachedSupervisedWorkers(agents, 'root')
     expect(first.map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
     expect(cachedSupervisedWorkers(agents, 'root')).toBe(first)
-    // Another conversation changing: the same workers, the same array (no re-render downstream).
     const unrelated = { ...agents, other: makeAgent({ id: 'other', workspaceId: 'w2' }) }
     expect(cachedSupervisedWorkers(unrelated, 'root')).toBe(first)
-    // One of its workers changing: a fresh array with the fresh worker.
     const changed = { ...unrelated, w2: { ...w2, status: 'idle' as const } }
     const next = cachedSupervisedWorkers(changed, 'root')
     expect(next).not.toBe(first)
     expect(next.find((a) => a.id === 'w2')?.status).toBe('idle')
-    // No workers: one shared empty array.
     expect(cachedSupervisedWorkers({ solo: makeAgent({ id: 'solo' }) }, 'solo')).toBe(
       cachedSupervisedWorkers({ other: makeAgent({ id: 'other' }) }, 'other'),
     )
@@ -610,7 +596,6 @@ describe('mobile cached worker lookups for streaming-hot selectors', () => {
     const agents = { root, archived, newer, promoted, elsewhere }
 
     const candidates = cachedDeliveryCandidates(agents, 'root')
-    // Same set as the row's former full scan: supervised direct children, archived included.
     const scanned = Object.values(agents).filter(
       (a) =>
         !!a.parentId &&
@@ -619,12 +604,10 @@ describe('mobile cached worker lookups for streaming-hot selectors', () => {
     )
     expect(candidates.map((a) => a.id).sort()).toEqual(scanned.map((a) => a.id).sort())
     expect(candidates.map((a) => a.id)).toContain('w-archived')
-    // Reference-stable across unrelated updates (the next snapshot of the same children).
     expect(cachedDeliveryCandidates({ ...agents, x: makeAgent({ id: 'x' }) }, 'root')).toBe(candidates)
     expect(
       matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex' }, candidates, '2026-12-04T02:00:00Z'),
     ).toBeUndefined()
-    // Without the archived one, the newer worker alone matches.
     const withoutArchived = { root, newer, promoted, elsewhere }
     expect(
       matchDeliveredWorker(
@@ -671,7 +654,6 @@ describe('mobile shared 1 s ticker', () => {
     expect(cb).toHaveBeenCalledTimes(2)
 
     useActive.setState({ foreground: true })
-    // An immediate tick on return, then every second again.
     expect(cb).toHaveBeenCalledTimes(3)
     vi.advanceTimersByTime(1000)
     expect(cb).toHaveBeenCalledTimes(4)

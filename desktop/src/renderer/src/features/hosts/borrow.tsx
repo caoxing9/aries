@@ -1,7 +1,3 @@
-// Another computer's agent on a folder of this one: chosen under a new
-// conversation's box (`AgentsOfChip`), started there (`startOn`), and what
-// it may not do unasked, asked wherever the app is (`BorrowAskDialog`).
-
 import { Bot, Check, ChevronDown, Globe, KeyRound } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -30,9 +26,7 @@ import { followComputers, onAnotherComputer, useHosts } from './store'
 interface Borrow {
   asks: BorrowAsk[]
   folders: LentFolder[]
-  /** The conversations and workspaces of this computer's folders that are on another: its host, by their id. */
   on: Record<string, string>
-  /** What is asked by a conversation not listed here now. */
   loose: BorrowAsk[]
 }
 
@@ -43,7 +37,6 @@ const api = () => window.aries.borrow
 async function refresh(): Promise<void> {
   const [asks, folders] = await Promise.all([api().asks(), api().list()])
   useBorrow.setState({ asks, folders })
-  // Their computers are connected to by the sidebar, or, with none in this window, now.
   if (folders.length) followComputers()
   place()
 }
@@ -51,7 +44,6 @@ async function refresh(): Promise<void> {
 const NONE: LentFolder[] = []
 let projects: { of: unknown; list: Project[] } = { of: null, list: [] }
 
-/** Other computers' agents on folders here, shown among this one's conversations while it is the one in use. */
 function place(): void {
   const state = useHosts.getState().state
   const here = !!state && !onAnotherComputer(state)
@@ -82,13 +74,11 @@ export function startBorrowClient(): void {
   void refresh()
 }
 
-/** The computer conversation `agentId` runs on, when it is another's agent working on a folder here. */
 export function useAgentsHost(id: string | undefined): HostView | null {
   const host = useBorrow((s) => (id ? s.on[id] : undefined))
   return useHosts((s) => (host && s.state?.lenders.find((h) => h.id === host)) || null)
 }
 
-/** Whose agent a conversation has, under its box: another computer's, and whether it is there. */
 export function AgentOfLabel({ agentId }: { agentId: string }) {
   const host = useAgentsHost(agentId)
   const session = useOthers((s) => (host ? s.sessions[computerKey(host.id)] : undefined))
@@ -107,7 +97,6 @@ export function AgentOfLabel({ agentId }: { agentId: string }) {
   )
 }
 
-/** The pickers within offer the agents of the computer the conversation is on. */
 export function LentProviders({ id, children }: { id: string; children: ReactNode }) {
   const host = useAgentsHost(id)
   return <ProvidersOf value={useAgentsOf(host?.id ?? null)}>{children}</ProvidersOf>
@@ -115,7 +104,6 @@ export function LentProviders({ id, children }: { id: string; children: ReactNod
 
 const NO_HOSTS: HostView[] = []
 
-/** The computers paired for their agents, which can work on a folder here while the app is on this one. */
 export function useLenders(): HostView[] {
   const state = useHosts((s) => s.state)
   return !state || onAnotherComputer(state) ? NO_HOSTS : state.lenders
@@ -124,11 +112,9 @@ export function useLenders(): HostView[] {
 const EMPTY = emptySession()
 const nothing = { getState: () => EMPTY, getInitialState: () => EMPTY, subscribe: () => () => {} }
 
-/** Whether the user trusts computer `host`, paired for its agents, with all of this one. */
 export const useTrusted = (host: string | null): boolean =>
   useHosts((s) => !!host && s.state?.lenders.find((h) => h.id === host)?.trusted === true)
 
-/** The agents computer `host` offers, as the sidebar's session with it knows them; `null`: this computer's are used. */
 export function useAgentsOf(host: string | null): Provider[] | null {
   const session = useOthers((s) => (host ? s.sessions[computerKey(host)] : undefined))
   const providers = useStore((session?.store ?? nothing) as Session['store'], (s) => s.providers)
@@ -136,7 +122,6 @@ export function useAgentsOf(host: string | null): Provider[] | null {
   return useMemo(() => (host ? (trusted ? trustedAgents(providers) : providers) : null), [host, trusted, providers])
 }
 
-/** Whose agent a new conversation gets: this computer's, or another's, which works on the folder here. */
 export function AgentsOfChip({
   value,
   onChange,
@@ -176,7 +161,6 @@ export function AgentsOfChip({
   )
 }
 
-/** Starts a conversation with an agent of computer `host` on `folder` of this one, and opens it. */
 export async function startOn(host: string, folder: string, input: NewAgent): Promise<boolean> {
   const session = useOthers.getState().sessions[computerKey(host)]
   const name = useHosts.getState().state?.lenders.find((h) => h.id === host)?.name ?? ''
@@ -200,7 +184,6 @@ export async function startOn(host: string, folder: string, input: NewAgent): Pr
       },
       120_000,
     )
-    // Its place is known by now: what was made is shown in this computer's project.
     await refresh()
     openMade(client.admit(host, payload, input.modeId), input)
     return true
@@ -212,11 +195,6 @@ export async function startOn(host: string, folder: string, input: NewAgent): Pr
   }
 }
 
-/**
- * Another's agent wants to run a command here, or read a file with secrets:
- * asked in its conversation (`lib/appClient`), or, when that is not listed
- * here now (another computer is in use), over whatever is shown.
- */
 export function BorrowAskDialog() {
   const loose = useBorrow((s) => s.loose)
   const ask = loose[0]
@@ -247,7 +225,6 @@ export function BorrowAskDialog() {
         data-testid="borrow-ask"
         className="flex flex-col gap-3 sm:max-w-none"
         style={{ width: 'min(520px, 92vw)' }}
-        // Enter answers nothing by itself: the focus starts on no button.
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {ask && (

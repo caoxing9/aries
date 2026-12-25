@@ -1,10 +1,3 @@
-// The pictures of messages a device sent through the bridge, given back
-// when it asks (`aries_pictures_request`): the service's history has a
-// message's words alone. They are kept under `sent-pictures` in the data
-// folder, a file per message (its id, or its words' hash); failing that,
-// they come from the agent's own record of the conversation (Claude Code's
-// `projects/<folder>/*.jsonl`, Codex's `sessions/**/*.jsonl`).
-
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -13,14 +6,12 @@ import { dataPath, isObject } from './files'
 
 const dir = (): string => dataPath('sent-pictures')
 
-/** A name a file can have, whatever the id holds. */
 const idKey = (id: string): string =>
   [...id]
     .filter((c) => /[A-Za-z0-9-]/.test(c))
     .slice(0, 80)
     .join('')
 
-/** The same for the same words on every run (FNV-1a over the trimmed words). */
 export function textKey(text: string): string {
   let h = 0xcbf29ce484222325n
   for (const b of Buffer.from(text.trim(), 'utf8')) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
@@ -43,12 +34,10 @@ function sameWords(words: string): string[] {
 
 function write(key: string, pictures: string[]): void {
   if (!key || pictures.length === 0) return
-  // Megabytes, at times: not waited for.
   mkdirSync(dir(), { recursive: true })
   void writeFile(join(dir(), `${key}.json`), JSON.stringify(pictures)).catch(() => {})
 }
 
-/** Keeps `pictures` (data URIs) for the message with this id, and under its words too. */
 export function keep(messageId: string, text: string, pictures: string[]): void {
   const key = idKey(messageId)
   if (!key || pictures.length === 0) return
@@ -64,7 +53,6 @@ export function keep(messageId: string, text: string, pictures: string[]): void 
   write(key, pictures)
 }
 
-/** Keeps them for a message known by its words alone (the one that starts a conversation). */
 export const keepForText = (text: string, pictures: string[]): void => write(textKey(text), pictures)
 
 function read(key: string, depth = 0): string[] | null {
@@ -81,13 +69,11 @@ function read(key: string, depth = 0): string[] | null {
   }
 }
 
-/** The pictures kept for a message: by its id, else by its words. */
 export function of(messageId: string, text: string): string[] {
   const key = idKey(messageId)
   return (key ? read(key) : null) ?? (text.trim() ? read(textKey(text)) : null) ?? []
 }
 
-/** Keeps the pictures a device's message carries: under its id, or its words. */
 export function keepFrom(frame: unknown): void {
   const m = isObject(frame) ? frame.message : undefined
   if (!isObject(m) || !Array.isArray(m.images)) return
@@ -104,9 +90,6 @@ export function keepFrom(frame: unknown): void {
   }
 }
 
-// ------------------------------------------------- the agents' own records
-
-/** Where Claude Code and Codex keep their conversations here. */
 function roots(): { claude: string[]; codex: string[] } {
   const home = homedir()
   const configured = (process.env.CLAUDE_CONFIG_DIR ?? '').trim()
@@ -118,7 +101,6 @@ function roots(): { claude: string[]; codex: string[] } {
   return { claude: claude.filter((p) => existsSync(p)), codex: codex.filter((p) => existsSync(p)) }
 }
 
-/** The `.jsonl` files under `dir`, the latest first. */
 function records(root: string): string[] {
   const out: { path: string; at: number }[] = []
   const walk = (d: string, depth: number) => {
@@ -185,7 +167,6 @@ function codexPictures(line: string, id: string, text: string): string[] | null 
 
 const missed = new Set<string>()
 
-/** The pictures of the message with this id (or, for Codex, these words) in the conversations of `cwd`. */
 export async function findInRecords(cwd: string, messageId: string, words: string): Promise<string[]> {
   const key = `${cwd}\n${messageId}\n${words}`
   if (missed.has(key)) return []

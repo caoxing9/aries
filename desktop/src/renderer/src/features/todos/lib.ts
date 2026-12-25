@@ -1,6 +1,3 @@
-// Pure helpers for Follow-ups ("待办"): categorization, logarithmic multi-year
-// time horizon bucketing, monthly grouping, and formatting.
-
 import type { HorizonBucketDef, HorizonBucketKey, TodoItem } from './types'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -82,7 +79,6 @@ export function hasEditableDraft(item: TodoItem): boolean {
   )
 }
 
-/** Exact destination resolved from the action payload itself (not just display `who.name`). */
 export function actionRecipientOf(item: TodoItem): string | null {
   if (item.action.kind === 'mock_message') {
     return item.action.recipient.trim() || null
@@ -98,7 +94,6 @@ export function actionRecipientOf(item: TodoItem): string | null {
   return null
 }
 
-/** Exact verified outgoing preview shown before confirming an external send. */
 export function outgoingPreviewOf(
   item: TodoItem,
   draftOverride?: string,
@@ -124,7 +119,6 @@ export function outgoingPreviewOf(
   return { channel, recipient, text }
 }
 
-/** Segment-safe path prefix check (avoids `/repo` matching `/repo-2`). */
 export function pathWithinRoot(cwd: string, rootPath: string): boolean {
   const normCwd = cwd.replace(/\/+$/, '')
   const normRoot = rootPath.replace(/\/+$/, '')
@@ -161,7 +155,6 @@ function collectText(value: unknown, depth = 0): string {
   return ''
 }
 
-/** Extracts `[td_...]` from either plain string outputs (Claude/ACP) or structured MCP result objects (Codex). */
 export function extractProposedTodoId(output: unknown): string | null {
   const text = collectText(output)
   if (!text) return null
@@ -198,7 +191,6 @@ export function cardBadgeOf(item: TodoItem): { text: string; tone: 'live' | 'war
   return { text: '待处理', tone: 'muted' }
 }
 
-/** Logarithmic time horizon bucket: days -> weeks -> month -> quarter -> half-year -> multi-year. */
 export function horizonBucketFor(remindAtMs: number | undefined, nowMs: number = Date.now()): HorizonBucketKey {
   if (!remindAtMs || remindAtMs <= nowMs) return 'this_week'
   const diffDays = (remindAtMs - nowMs) / DAY_MS
@@ -210,7 +202,6 @@ export function horizonBucketFor(remindAtMs: number | undefined, nowMs: number =
   return 'next_year'
 }
 
-/** Computes a weekday 10:00 local timestamp when dropping a card onto a horizon bucket. */
 export function targetTimestampForBucket(bucket: HorizonBucketKey, nowMs: number = Date.now()): number {
   const daysByBucket: Record<HorizonBucketKey, number> = {
     this_week: 3,
@@ -222,7 +213,6 @@ export function targetTimestampForBucket(bucket: HorizonBucketKey, nowMs: number
   }
   const d = new Date(nowMs + daysByBucket[bucket] * DAY_MS)
   d.setHours(10, 0, 0, 0)
-  // Shift Saturday/Sunday to Monday 10:00.
   const dow = d.getDay()
   if (dow === 6) d.setDate(d.getDate() + 2)
   else if (dow === 0) d.setDate(d.getDate() + 1)

@@ -1,7 +1,3 @@
-// Pull requests as the service answers them: the inbox's items, one pull
-// request, its checks, the prompt asking an agent to fix failing checks,
-// and grouping by repository. Shared by Desktop and Mobile.
-
 type Json = Record<string, unknown>
 
 export const INBOX_PAGE = 80
@@ -17,7 +13,6 @@ export interface InboxItem {
   author: string
   updatedAt: string
   createdAt: string
-  /** `open`, `merged` or `closed`. */
   state: string
   labels: string[]
   reviewRequested: boolean
@@ -25,7 +20,6 @@ export interface InboxItem {
 
 export interface Inbox {
   items: InboxItem[]
-  /** The project folder here of a repository, by `owner/name`. */
   local: Record<string, string>
 }
 
@@ -33,14 +27,12 @@ export interface Comment {
   author: string
   body: string
   at: string
-  /** A review's decision (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`); empty for a comment. */
   review: string
 }
 
 export interface Detail {
   number: number
   title: string
-  /** `OPEN`, `CLOSED` or `MERGED`. */
   state: string
   draft: boolean
   author: string
@@ -53,7 +45,6 @@ export interface Detail {
   additions: number
   deletions: number
   changedFiles: number
-  /** `MERGEABLE`, `CONFLICTING` or `UNKNOWN`. */
   mergeable: string
   reviewDecision: string
   labels: string[]
@@ -143,19 +134,16 @@ export const checksOf = (v: Json): CheckRow[] =>
 export const isOpen = (d: Detail): boolean => d.state.toLowerCase() === 'open'
 export const isMerged = (d: Detail): boolean => d.state.toLowerCase() === 'merged'
 
-/** The project folder here of `repo`, if one is. */
 export function localOf(local: Record<string, string>, repo: string): string | undefined {
   const key = Object.keys(local).find((r) => r.toLowerCase() === repo.toLowerCase())
   return key ? local[key] : undefined
 }
 
-/** What an agent is asked to fix the failing checks of a pull request. */
 export function fixPrompt(repo: string, d: Detail, failing: CheckRow[]): string {
   const evidence = failing.map((c) => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.url}`)
   return `Investigate and repair the failing CI checks of ${repo}#${d.number} (${d.title}): ${d.url}\n\nFailing:\n${evidence.join('\n')}\n\nRead the check logs (\`gh run view --log-failed\`), reproduce the failures, fix them on the branch ${d.head}, and run the relevant checks before pushing.`
 }
 
-/** The pull requests by repository: those with a project here first, then the latest; in each, those asking for a review first. */
 export function byRepository(local: Record<string, string>, items: InboxItem[]): [string, InboxItem[]][] {
   const sorted = [...items].sort(
     (a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || b.updatedAt.localeCompare(a.updatedAt),

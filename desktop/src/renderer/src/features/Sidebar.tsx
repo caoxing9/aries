@@ -1,7 +1,3 @@
-// The sidebar: the host line and its menu, New workspace,
-// Search, Automations and Artifacts, then the pinned and the projects with their
-// workspaces and conversations, and a row of icons at the foot.
-
 import {
   Activity,
   AppWindow,
@@ -189,7 +185,6 @@ import { focusLists, useFocus } from '@/store/focus'
 const NO_SUBS: Subagent[] = []
 const NO_AGENTS: Agent[] = []
 
-/** The pages the foot's "…" leads to, by the ids a page may be registered under. */
 const PULL_REQUESTS = ['inbox', 'pull-requests']
 const INTEGRATIONS = ['integrations']
 const PLUGINS = ['extensions', 'plugins']
@@ -198,9 +193,6 @@ function usePageId(ids: string[]): string | undefined {
   const pages = useRegistry((s) => s.pages)
   return ids.find((id) => pages.some((p) => p.id === id))
 }
-
-// ---------------------------------------------------------------------------
-// The lists
 
 function useLists() {
   const projects = useApp((s) => s.projects)
@@ -211,7 +203,6 @@ function useLists() {
   return useMemo(() => ({ projects, workspaces, agents, order, open }), [projects, workspaces, agents, order, open])
 }
 
-/** The sidebar's rows that ⌘1–⌘9 open, as it lists them now. */
 export function currentSidebarEntries(): SidebarEntry[] {
   const { projects, workspaces, agents, view, providers } = useApp.getState()
   const { projectOrder, collapsed, organize } = useLayout.getState()
@@ -231,8 +222,6 @@ export function currentSidebarEntries(): SidebarEntry[] {
   )
 }
 
-// Custom groups came behind a setting (off) after they were out: one who already has groups, or a sidebar by group,
-// has it on, once. Once on (so, or by hand), it is left as chosen.
 const GROUPS_KEPT_KEY = 'aries.custom-groups-kept'
 const keepGroups = () => {
   try {
@@ -250,7 +239,6 @@ useApp.subscribe((s, prev) => {
   if (s.sidebarGroups !== prev.sidebarGroups) keepGroups()
 })
 
-// Custom groups turned off: a sidebar by group goes back to by project.
 const offGroups = () => {
   if (!useSettings.getState().customGroups && useLayout.getState().organize.mode === 'group')
     setOrganize({ mode: 'project' })
@@ -258,10 +246,8 @@ const offGroups = () => {
 offGroups()
 useSettings.subscribe(offGroups)
 
-// What opens when the open row is archived: the row beside it, as listed now.
 setSidebarRows(currentSidebarEntries)
 
-/** ⌘`n`: the sidebar's `n`th row (1 is the first). */
 export function openSidebarEntry(n: number): void {
   const entry = currentSidebarEntries()[n - 1]
   if (!entry) return
@@ -269,7 +255,6 @@ export function openSidebarEntry(n: number): void {
   else openWorkspace(entry.workspaceId)
 }
 
-/** Whether ⌘ is held: the rows show their ⌘1–9. Only attaches listeners when numberShortcuts is enabled. */
 function useCommandHeld(enabled: boolean): boolean {
   const [held, setHeld] = useState(false)
   useEffect(() => {
@@ -291,12 +276,9 @@ function useCommandHeld(enabled: boolean): boolean {
   return enabled && held
 }
 
-// ---------------------------------------------------------------------------
-
 export function Sidebar() {
   const view = useApp((s) => s.view)
   const todoEnabled = useTodos((s) => s.enabled)
-  // Focus mode: the project in focus, if it still exists.
   const focus = useFocus((s) => s.projectId)
   const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
   useEffect(() => {
@@ -324,7 +306,6 @@ export function Sidebar() {
   }
   return (
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
-      {/* Where the title bar was: it drags the window; the traffic lights and the toggle sit on it. */}
       <div className="drag h-10 shrink-0" />
       <HostLine />
       <div className="px-2 pb-2">
@@ -369,10 +350,6 @@ const FOCUS_SECTIONS = [
   ['rest', 'Everything else'],
 ] as const
 
-/**
- * The sidebar in focus mode: the project's conversations only, in one list
- * by what each asks of you, the rest folded (`@/store/focus`).
- */
 function FocusList({ projectId }: { projectId: string }) {
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
@@ -434,7 +411,6 @@ function NavItem({
   )
 }
 
-/** A row's small button: 24 pt, its icon 14. */
 export function RowButton({
   icon,
   label,
@@ -465,10 +441,8 @@ export function RowButton({
   )
 }
 
-/** A row's menu is the same from its "…" and from a right-click: whether it is the right-click's, for its rows to be that menu's. */
 const RightClicked = createContext(false)
 
-/** A menu's row: its icon, its words and a line under them, a check when it is the one chosen. */
 export function MenuRow({
   icon,
   label,
@@ -497,15 +471,10 @@ export function MenuRow({
   )
 }
 
-/** The line between a row's menu's groups. */
 function MenuLine() {
   return useContext(RightClicked) ? <ContextMenuSeparator /> : <DropdownMenuSeparator />
 }
 
-// ---------------------------------------------------------------------------
-// The host line
-
-/** The connection's mark: the loader while it is being reached, a dot once it answers or cannot be reached. */
 function ConnMark() {
   const conn = useApp((s) => s.conn)
   return (
@@ -532,9 +501,7 @@ function HostLine() {
   const current = hosts?.current ? all.find((h) => h.id === hosts.current) : undefined
   const otherSpaces = hosts?.spaces.filter((s) => s.id !== null) ?? []
   const mySpace = hosts?.spaces.find((s) => s.id === null)
-  // This Mac's first space's name: the one it was given, else "My space" once there are others beside it.
   const myName = mySpace?.named ? mySpace.name : otherSpaces.length ? t('My space') : undefined
-  // Another computer's or space's name; this Mac's first space's when it has one.
   const remote = current?.name ?? myName
   const words =
     conn.status === 'connecting'
@@ -609,8 +576,6 @@ function HostLine() {
             label={t('Pair a device…')}
             onSelect={() => showPage('settings', { tab: 'connections', pair: String(Date.now()) })}
           />
-          {/* The space in use, renamed here as in Settings › Connections (the only one too: its name then heads
-              this line); its removal stays there, with what it keeps. */}
           {mySpace && (!current || hosts?.spaces.some((s) => s.id === current.id)) && (
             <MenuRow
               icon={<Pencil />}
@@ -645,9 +610,6 @@ function HostLine() {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Projects
-
 const MODE_TITLE: Record<SidebarMode, string> = {
   project: 'Projects',
   agent: 'Conversations by agent',
@@ -655,12 +617,6 @@ const MODE_TITLE: Record<SidebarMode, string> = {
   group: 'Groups',
 }
 
-/**
- * The heading over the lists: what they are grouped by, the menu that
- * organizes them. Grouped by project there is none (as Claude's): that menu
- * is on each project's row, under the pointer, beside its +; with no
- * project yet, a low strip at the right holds it and New conversation.
- */
 function ProjectsHeading({ always = false }: { always?: boolean }) {
   const organize = useLayout((l) => l.organize)
   const bare = organize.mode === 'project'
@@ -676,7 +632,6 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
         <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
       )}
       <OrganizeMenu organize={organize} />
-      {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
       {bare && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
       {organize.mode === 'group' && (
         <RowButton icon={<Plus />} label={t('New group…')} onClick={() => openFrameDialog({ kind: 'new-group' })} />
@@ -685,7 +640,6 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
   )
 }
 
-/** Menu body for OrganizeMenu; mounted only while open so closed project rows don't subscribe to `s.agents`. */
 function OrganizeMenuContent({ organize }: { organize: Organize }) {
   const providers = useApp((s) => s.providers)
   const agents = useApp((s) => s.agents)
@@ -753,7 +707,6 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
   )
 }
 
-/** As Claude's: how the sidebar groups and orders conversations, and whose it shows. */
 function OrganizeMenu({ organize }: { organize: Organize }) {
   const [open, setOpen] = useState(false)
   return (
@@ -777,11 +730,6 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
 
 type Badges = Map<string, number>
 
-/**
- * The lists: the computer in use's, and with others paired each one's under
- * its name, in an order that does not change with the one in use. In one
- * list, theirs are all in it.
- */
 function ProjectList() {
   const computers = useComputers()
   const organize = useLayout((l) => l.organize)
@@ -805,7 +753,6 @@ function ProjectList() {
   )
 }
 
-/** The computer in use's lists; `among`: under its name, beside the others'. */
 function OwnLists({ among = false }: { among?: boolean }) {
   const all = useLists()
   const collapsed = useLayout((l) => l.collapsed)
@@ -813,7 +760,6 @@ function OwnLists({ among = false }: { among?: boolean }) {
   const grouping = useApp((s) => s.sidebarGroups)
   const providers = useApp((s) => s.providers)
   const label = useMemo(() => (id: string) => providers.find((p) => p.id === id)?.label ?? id, [providers])
-  // By project, what the agent filter takes away is not in its project.
   const lists = useMemo(() => projectLists(all, organize), [all, organize])
   const groups = useMemo(() => groupsOf(lists), [lists])
   const rest = useMemo(
@@ -835,7 +781,6 @@ function OwnLists({ among = false }: { among?: boolean }) {
     return map
   }, [held, numbers, all, collapsed, organize, label, grouping])
 
-  // A project's new conversation unfolds it.
   useEffect(() => onNewChat((projectId) => expand(projectId)), [])
 
   const nothing =
@@ -920,11 +865,6 @@ function OwnLists({ among = false }: { among?: boolean }) {
   )
 }
 
-/**
- * A group's heading, as Claude's: a label, not a row. No background under
- * the pointer; the label darkens and a chevron after it shows. At rest, a
- * count with no rows under it tells a folded group. A press folds or unfolds the group.
- */
 export function SectionHeading({
   title,
   count,
@@ -934,13 +874,10 @@ export function SectionHeading({
   handle,
 }: {
   title: string
-  /** How many entries it holds, at the heading's end (none when empty; the menu takes its place). Without it, the chevron stays while folded. */
   count?: number
   folded: boolean
   onToggle: () => void
-  /** A group of the user's: its menu, under the pointer at the heading's end. */
   menu?: ReactNode
-  /** A group of the user's: what picks it up to drag it among the others. */
   handle?: DragHandle
 }) {
   if (menu) {
@@ -964,7 +901,6 @@ export function SectionHeading({
       aria-roledescription={handle ? t('Group, can be dragged into another place') : undefined}
       onClick={onToggle}
       onKeyDown={(e) => {
-        // Enter folds or unfolds; Space picks the group up for the arrow keys.
         if (e.key === 'Enter') return
         handle?.listeners?.onKeyDown?.(e)
       }}
@@ -992,20 +928,14 @@ export function SectionHeading({
   )
 }
 
-/** What a conversation's row carries while dragged into a group. */
 const DRAGGED = 'application/x-aries-agent'
 
-/** What drags a group of the user's: dnd-kit's activator, put on its heading. */
 type DragHandle = {
   ref: (el: HTMLElement | null) => void
   attributes: ReturnType<typeof useSortable>['attributes']
   listeners: ReturnType<typeof useSortable>['listeners']
 }
 
-/**
- * The user's groups, in the order dragged (as the projects): a drag starts
- * once the pointer has gone 5px from the heading (a press alone folds it).
- */
 function SortableGroups({ order, children }: { order: string[]; children: ReactNode }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -1029,7 +959,6 @@ function SortableGroups({ order, children }: { order: string[]; children: ReactN
   )
 }
 
-/** A group of the user's, dragged by its heading among the others. */
 function SortableSection(props: { group: ConversationGroup; folded: boolean; badges: Badges }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: props.group.group!.id,
@@ -1052,7 +981,6 @@ function SortableSection(props: { group: ConversationGroup; folded: boolean; bad
   )
 }
 
-/** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent, a group of the user's. */
 function ConversationSection({
   group,
   folded,
@@ -1070,7 +998,6 @@ function ConversationSection({
   }
 }) {
   const own = group.group
-  // A group of the user's, or Ungrouped: a conversation dropped on it is put in it (or in none).
   const target = !!own || group.key === 'ungrouped'
   const [over, setOver] = useState(false)
   const carries = (e: DragEvent) => target && e.dataTransfer.types.includes(DRAGGED)
@@ -1122,7 +1049,6 @@ function ConversationSection({
   )
 }
 
-/** A group of the user's: renamed, moved among the others, taken away (its conversations stay, in none). */
 function GroupMenu({ group }: { group: UserGroup }) {
   const groups = useApp((s) => s.sidebarGroups)
   const at = groups.findIndex((g) => g.id === group.id)
@@ -1161,7 +1087,6 @@ function GroupMenu({ group }: { group: UserGroup }) {
   )
 }
 
-/** A conversation's "Move to group": the user's groups, none, a new one. */
 function MoveToGroup({ agent }: { agent: Agent }) {
   const groups = useApp((s) => s.sidebarGroups)
   const right = useContext(RightClicked)
@@ -1224,11 +1149,6 @@ function PinnedGroup({
   )
 }
 
-/**
- * The projects, in the order dragged: dnd-kit's sortable list. A drag
- * starts once the pointer has gone 5px (a press alone folds the project);
- * Space or Enter on a focused header picks it up for the arrow keys.
- */
 function SortableProjects({ order, children }: { order: string[]; children: ReactNode }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -1312,8 +1232,6 @@ function ProjectGroup({
           aria-roledescription={t('Project, can be dragged into another place')}
           onClick={onHeaderClick}
           onKeyDown={(e) => {
-            // Enter triggers the primary folder action (expand/collapse or start a chat in an empty folder);
-            // Space stays reserved for @dnd-kit keyboard drag-and-drop reordering.
             if (e.key === 'Enter' && !isDragging) {
               e.preventDefault()
               onHeaderClick()
@@ -1406,7 +1324,6 @@ function ProjectGroup({
   )
 }
 
-/** The new conversation being written in a project (its + or ⌘T), first in its list until its first message makes it. */
 function DraftRow({ project }: { project: Project }) {
   const here = useApp((s) => s.view.kind === 'new' && !!s.view.scoped && s.view.projectId === project.id)
   if (!here) return null
@@ -1423,7 +1340,6 @@ function DraftRow({ project }: { project: Project }) {
   )
 }
 
-/** A workspace: its conversations each a row when it has several, else its own row; nothing for a project's bare folder. */
 function WorkspaceEntry({
   workspace,
   badges,
@@ -1458,7 +1374,6 @@ function WorkspaceEntry({
   )
 }
 
-/** A row's ⌘1–9 while ⌘ is held, at the row's right end however long its title. */
 function NumberBadge({ n }: { n?: number }) {
   if (!n) return null
   return (
@@ -1468,12 +1383,6 @@ function NumberBadge({ n }: { n?: number }) {
   )
 }
 
-/**
- * The frame of a row (a conversation's, a workspace's): its fill when chosen,
- * the pointer's over it; its actions under the pointer and while its menu is
- * open, its mark at its end otherwise (none while ⌘ shows its number). A
- * right-click anywhere on it opens the same menu where the pointer is.
- */
 export function Row({
   selected,
   activeChild = false,
@@ -1494,28 +1403,21 @@ export function Row({
   onRename,
 }: {
   selected: boolean
-  /** True when a supervised child worker of this conversation is currently selected. */
   activeChild?: boolean
   onOpen: (event: MouseEvent) => void
   leading?: ReactNode
-  /** Interactive leading slot (e.g. hover-only tree fold toggle) rendered outside the main title button. */
   leadingAction?: ReactNode
   title: string
   status: RowStatus
-  /** What its mark says held over, when more than its state's name. */
   statusTitle?: string
-  /** Its conversation is muted: a crossed-out bell after the title. */
   muted?: boolean
   badge?: number
   extra?: ReactNode
-  /** Quiet resting-only indicator (e.g. collapsed subtask count) that smoothly yields to hover actions. */
   collapsedBadge?: ReactNode
   actions: ReactNode
   menu: ReactNode
   testId: string
-  /** A conversation's id, to be dragged into a group of the user's. */
   dragId?: string
-  /** Given, a double-click on the title renames the row in place. */
   onRename?: (name: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -1578,13 +1480,10 @@ export function Row({
               </button>
             )}
             {extra}
-            {/* While its title is typed in, the field has the row: none of its actions beside it. */}
             {!badge && !editing && (
               <div
                 className={cn(
                   'flex shrink-0 items-center overflow-hidden transition-opacity',
-                  // Under the pointer, and while the keyboard is on the row (its actions are reached by Tab):
-                  // not after a click in it, whose focus would keep them up once the pointer has left.
                   menuOpen
                     ? 'max-w-[200px] opacity-100'
                     : 'max-w-0 opacity-0 group-has-focus-visible:max-w-[200px] group-has-focus-visible:opacity-100 group-hover:max-w-[200px] group-hover:opacity-100',
@@ -1635,14 +1534,9 @@ export function Row({
   )
 }
 
-/**
- * A row's title as a field, from a double-click on it: Return or a click away keeps the name (`onDone` with it,
- * or with nothing when unchanged or left blank), Escape leaves it.
- */
 function RowTitleField({ title, onDone }: { title: string; onDone: (name: string | null) => void }) {
   const [typed, setTyped] = useState(title)
   const field = useRef<HTMLInputElement>(null)
-  // Return, then the blur of the field going away: one rename.
   const done = useRef(false)
   const finish = (keep: boolean) => {
     if (done.current) return
@@ -1660,7 +1554,6 @@ function RowTitleField({ title, onDone }: { title: string; onDone: (name: string
       onChange={(e) => setTyped(e.target.value)}
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
-        // The row's own keys (and the sidebar's) stay out of the field.
         e.stopPropagation()
         if (e.nativeEvent.isComposing) return
         if (e.key === 'Enter') finish(true)
@@ -1693,7 +1586,6 @@ function PinActions({
   )
 }
 
-/** Mutes a conversation, or has it notify again. */
 export function MuteRow({ muted, onMute }: { muted: boolean; onMute: (muted: boolean) => void }) {
   return (
     <MenuRow
@@ -1705,18 +1597,12 @@ export function MuteRow({ muted, onMute }: { muted: boolean; onMute: (muted: boo
   )
 }
 
-/** Pins or unpins a row (`pinChanges`). */
 function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean): void {
   const changes = pinChanges(row, pinned)
   for (const [id, p] of changes.agents) pinAgent(id, p)
   for (const [id, p] of changes.workspaces) pinWorkspace(id, p)
 }
 
-/**
- * A row's menu, from its "…" or a right-click, the same for a conversation's row and a workspace's: what both
- * have, in the same places; then what is its workspace's (a conversation of a project's own folder shares that
- * workspace with every other started there, so its row has none of it); its archive last.
- */
 function RowMenu({
   agent,
   onRename,
@@ -1725,12 +1611,10 @@ function RowMenu({
   workspaceId,
   archive,
 }: {
-  /** The conversation the row shows, if any. */
   agent?: Agent
   onRename: () => void
   pinned: boolean
   onPin: (pinned: boolean) => void
-  /** A workspace's row: its unread mark, labels and files. */
   workspaceId?: string
   archive: ReactNode
 }) {
@@ -1775,11 +1659,9 @@ function RowMenu({
   )
 }
 
-/** When a conversation waiting out the usage limit goes on, as its mark says it held over. */
 export const continuesAt = (agent?: Agent): string | undefined =>
   agent?.continueAt ? tf('Continues by itself at {}', chatTime(agent.continueAt, undefined, isZh())) : undefined
 
-/** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
 export const ConversationRow = memo(function ConversationRow({
   agent,
   workspace,
@@ -1789,7 +1671,6 @@ export const ConversationRow = memo(function ConversationRow({
   agent: Agent
   workspace?: Workspace
   badge?: number
-  /** At its title's end: the computer it is on, where several's are in one list. */
   extra?: ReactNode
 }) {
   const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
@@ -1838,9 +1719,7 @@ export const ConversationRow = memo(function ConversationRow({
         selected={selected}
         activeChild={isCurrentAgent && hasOpenChild}
         onOpen={(e) => {
-          // ⌘-click: in a window of its own.
           if (e.metaKey) return openInNewWindow(agent.id)
-          // The title only opens the row: its subtask tree is folded by the chevron and the count alone.
           closeWorkerView()
           openAgent(agent.id)
         }}
@@ -1895,7 +1774,6 @@ export const ConversationRow = memo(function ConversationRow({
 })
 
 const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: number }) {
-  // The row shows its newest conversation: its pin is that conversation's.
   const shown = useApp((s) => workspaceShownAgent(w, s.agents))
   const status = useApp((s) => workspaceStatus(w, s.agents))
   const workers = useApp(useShallow((s) => (shown ? supervisedWorkersOf(s.agents, shown.id) : NO_AGENTS)))
@@ -1952,7 +1830,6 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
         activeChild={isCurrentWorkspace && hasOpenChild}
         onOpen={(e) => {
           if (e.metaKey && shown) return openInNewWindow(shown.id)
-          // The title only opens the row: its subtask tree is folded by the chevron and the count alone.
           closeWorkerView()
           openWorkspace(w.id)
         }}
@@ -1965,7 +1842,6 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
           ) : undefined
         }
         title={title}
-        // The row shows its newest conversation, by that one's title: a rename names it.
         onRename={(name) => (shown ? renameAgent(shown.id, name) : renameWorkspace(w.id, name))}
         status={status}
         statusTitle={status === 'waiting' ? continuesAt(shown) : undefined}
@@ -2003,7 +1879,6 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
           <RowMenu
             agent={shown}
             onRename={() => {
-              // The row shows its newest conversation, by that one's title: a rename names it.
               if (shown) openFrameDialog({ kind: 'rename-agent', id: shown.id, name: conversationTitle(shown) })
               else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
             }}
@@ -2021,7 +1896,6 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
   )
 })
 
-/** With no projects: what the service is doing, and a way to start it again when it would not start. */
 function ServiceStatus() {
   const conn = useApp((s) => s.conn)
   const remote = useHosts((s) => !!s.state?.current)
@@ -2046,9 +1920,6 @@ function ServiceStatus() {
     </div>
   )
 }
-
-// ---------------------------------------------------------------------------
-// The foot
 
 function FootButton({
   icon,
@@ -2084,10 +1955,8 @@ function FootButton({
 }
 
 function Footer() {
-  // OpenSkydive's star shows only while it is on and downloaded (Settings › Computer use).
   const skydiveOn = useSkydiveOn()
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
-  // Primitive selectors backed by WeakMap-cached `globalAttentionSummary` so Footer matches DecisionsPage 1:1.
   const decisionsBadgeCount = useApp((s) => globalAttentionSummary(s.agents).total)
   const hasUrgentDecision = useApp((s) => {
     const summary = globalAttentionSummary(s.agents)
@@ -2097,7 +1966,6 @@ function Footer() {
   const integrations = usePageId(INTEGRATIONS)
   const plugins = usePageId(PLUGINS)
   const elsewhere = !!page && [pulls, integrations, plugins].includes(page)
-  // Integrations are the plugins page's other kind until they have a page of their own.
   const openIntegrations = integrations
     ? () => showPage(integrations)
     : plugins === 'plugins'
@@ -2186,7 +2054,6 @@ function Footer() {
   )
 }
 
-/** Whether OpenSkydive is on and on this Mac; follows Settings turning it on or off. */
 function useSkydiveOn(): boolean {
   const [on, setOn] = useState(false)
   useEffect(() => {
@@ -2199,7 +2066,6 @@ function useSkydiveOn(): boolean {
   return on
 }
 
-/** Brings up OpenSkydive's capsule; before its model is set up (a key, a server, Codex), its settings instead. */
 async function openSkydive(): Promise<void> {
   const computer = window.aries?.computer
   const config = await computer?.skydiveConfig?.().catch(() => null)
@@ -2217,7 +2083,6 @@ async function openSkydive(): Promise<void> {
   await computer?.skydive?.()
 }
 
-/** OpenSkydive's mark, Aries's eight-pointed star in one line ({8/3}). */
 const SKYDIVE_STAR = Array.from({ length: 8 }, (_, i) => {
   const a = (((i * 3) % 8) * Math.PI) / 4 - Math.PI / 2
   return `${(12 + 10.5 * Math.cos(a)).toFixed(2)},${(12 + 10.5 * Math.sin(a)).toFixed(2)}`
@@ -2231,11 +2096,6 @@ function SkydiveMark() {
   )
 }
 
-/**
- * The way to a newer version, at the foot's right end: a round arrow in the
- * accent with a dot, its words under the pointer ("Update to 0.2.45",
- * "Downloading 40%"); there only while there is one.
- */
 function UpdateButton() {
   const update = useShell((s) => s.update)
   if (update.status !== 'ready' && update.status !== 'downloading') return null

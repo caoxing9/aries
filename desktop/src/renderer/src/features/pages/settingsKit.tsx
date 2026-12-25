@@ -1,9 +1,3 @@
-// The settings page's parts: a section's small label over a card of rows, or
-// its heading and a line about it; a row's title and hint on the left, its
-// control on the right; a collapsible Advanced fold at the foot of a card
-// (after T3 Code's AdvancedSettings); the segmented control; a select's trigger
-// and its menu.
-
 import { Check, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react'
 import { createContext, type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import {
@@ -18,7 +12,6 @@ import { cn } from '@/lib/utils'
 
 const SettingsHighlightContext = createContext<string | null>(null)
 
-/** Provides the setting row id jumped to from search so rows highlight and folded sections open. */
 export function SettingsHighlightProvider({ targetId, children }: { targetId: string | null; children: ReactNode }) {
   return <SettingsHighlightContext.Provider value={targetId}>{children}</SettingsHighlightContext.Provider>
 }
@@ -27,7 +20,6 @@ export function useSettingsHighlight(): string | null {
   return useContext(SettingsHighlightContext)
 }
 
-/** A card: rounded, bordered, on the card colour. */
 export function SCard({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
@@ -37,7 +29,6 @@ export function SCard({ className, ...props }: ComponentProps<'div'>) {
   )
 }
 
-/** A section: its small label over its card. */
 export function SSection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
@@ -47,7 +38,6 @@ export function SSection({ title, children }: { title: ReactNode; children: Reac
   )
 }
 
-/** A section with a heading and a line about it over its card. */
 export function SSectionAbout({ title, about, children }: { title: ReactNode; about: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
@@ -60,7 +50,6 @@ export function SSectionAbout({ title, about, children }: { title: ReactNode; ab
   )
 }
 
-/** A subtle reset-to-default icon button that sits beside a modified setting control. */
 export function SResetButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
@@ -75,7 +64,6 @@ export function SResetButton({ label, onClick }: { label: string; onClick: () =>
   )
 }
 
-/** A settings row: title and hint on the left, the control on the right; a line above all but the first. */
 export function SRow({
   id,
   title,
@@ -124,7 +112,6 @@ export function SRow({
   )
 }
 
-/** A row of its own shape (a field under its words): the same padding and line. */
 export function SBlock({ id, children, className }: { id?: string; children: ReactNode; className?: string }) {
   const highlighted = useSettingsHighlight()
   const active = !!id && highlighted === id
@@ -151,10 +138,6 @@ export function SBlock({ id, children, className }: { id?: string; children: Rea
   )
 }
 
-/**
- * Folds lower-frequency rows at the foot of an SCard (after T3 Code's AdvancedSettings).
- * Opens automatically when search jumps to one of `targetIds`.
- */
 export function SAdvanced({
   label,
   targetIds = [],
@@ -189,7 +172,6 @@ export function SAdvanced({
   )
 }
 
-/** One of a few choices: shadcn's tabs list, as a segmented control. */
 export function Seg<T extends string | number | boolean | null>({
   value,
   options,
@@ -234,7 +216,6 @@ export function Seg<T extends string | number | boolean | null>({
   )
 }
 
-/** A select's trigger: its icon, what is chosen, a chevron. */
 export function SelectTrigger({
   icon,
   label,
@@ -270,7 +251,6 @@ export interface MenuGroup {
   items: MenuItem[]
 }
 
-/** A select: its trigger and a menu of groups, the chosen one checked. */
 export function Select({
   icon,
   label,

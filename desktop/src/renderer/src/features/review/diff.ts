@@ -1,9 +1,3 @@
-// A checkout's changed files as the service sends them
-// (`subscribe_checkout_diff_response`, `checkout_diff_update`,
-// `checkout.commits.file_diff.response`), and the rows a diff is drawn
-// with: one column (unified) or old beside new (split). Pure: tested in
-// `diff.test.ts`.
-
 import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
 
 export {
@@ -19,10 +13,6 @@ export {
   totals,
 } from '@aries/core/diffView'
 
-// ---------------------------------------------------------------------------
-// Rows
-
-/** One side of a line: its number in that version of the file. */
 export type Side = 'old' | 'new'
 
 export interface UnifiedRow {
@@ -31,7 +21,6 @@ export interface UnifiedRow {
   content: string
   oldLine?: number
   newLine?: number
-  /** Index of the hunk, and of the line in it: what highlighting is keyed by. */
   hunk: number
   index: number
 }
@@ -39,9 +28,7 @@ export interface UnifiedRow {
 export interface HunkHeader {
   type: 'hunk'
   hunk: number
-  /** `@@ -12,7 +12,9 @@` */
   label: string
-  /** Lines between the last hunk and this one that are not shown. */
   hidden: number
 }
 
@@ -77,11 +64,6 @@ export interface SplitRow {
   new?: SplitCell
 }
 
-/**
- * Old beside new: context on both sides; within a change, removed lines
- * paired with the added lines after them, one for one, the longer side's
- * rest beside nothing.
- */
 export function splitRows(file: DiffFile): (SplitRow | HunkHeader)[] {
   const rows: (SplitRow | HunkHeader)[] = []
   let lastOldEnd = 1
@@ -107,7 +89,6 @@ export function splitRows(file: DiffFile): (SplitRow | HunkHeader)[] {
           new: { kind: 'context', content: l.content, line: newLine++, hunk: hi, index: li },
         })
       } else if (l.kind === 'remove') {
-        // A removal after additions starts a new change.
         if (added.length) flush()
         removed.push({ kind: 'remove', content: l.content, line: oldLine++, hunk: hi, index: li })
       } else {
@@ -120,15 +101,10 @@ export function splitRows(file: DiffFile): (SplitRow | HunkHeader)[] {
   return rows
 }
 
-/** Split means something only with both sides. */
 export function oneSided(file: DiffFile): boolean {
   return file.isNew || file.isDeleted || file.additions === 0 || file.deletions === 0
 }
 
-/**
- * Each hunk's text on one side (context and that side's lines), for the
- * highlighter: line `i` of the result is the hunk's `map[i]`-th line.
- */
 export function sideText(hunk: DiffHunk, side: Side): { code: string; map: number[] } {
   const lines: string[] = []
   const map: number[] = []
@@ -146,20 +122,10 @@ export function splitPath(path: string): { name: string; dir: string } {
   return i < 0 ? { name: path, dir: '' } : { name: path.slice(i + 1), dir: path.slice(0, i) }
 }
 
-// ---------------------------------------------------------------------------
-// Words changed within a line
-
-/** A span of a line's characters: [from, to). */
 export type Span = [number, number]
 
 const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu
 
-/**
- * What changed between a removed line and the added line beside it, word by
- * word (the longest common run of words kept): the spans of `a` gone and of
- * `b` new. Nothing when the lines share too little to say (all of it
- * changed) or are too long to compare.
- */
 export function wordSpans(a: string, b: string): [Span[], Span[]] {
   const ta = a.match(TOKEN) ?? []
   const tb = b.match(TOKEN) ?? []
@@ -167,7 +133,6 @@ export function wordSpans(a: string, b: string): [Span[], Span[]] {
   const m = tb.length
   if (!n || !m) return [[], []]
 
-  // Strip identical leading and trailing tokens so the LCS runs only on the differing middle.
   let prefix = 0
   while (prefix < n && prefix < m && ta[prefix] === tb[prefix]) prefix++
   let suffix = 0
@@ -189,7 +154,6 @@ export function wordSpans(a: string, b: string): [Span[], Span[]] {
   }
 
   if (midN > 0 && midM > 0) {
-    // Flat LCS table over only the middle slice.
     const cols = midM + 1
     const table = new Uint16Array((midN + 1) * cols)
     for (let i = midN - 1; i >= 0; i--) {
@@ -231,7 +195,6 @@ export function wordSpans(a: string, b: string): [Span[], Span[]] {
       }
       at = end
     }
-    // Blanks at a span's edges are not what changed.
     const trimmed: Span[] = []
     for (let k = 0; k < out.length; k++) {
       let [from, to] = out[k]
@@ -244,15 +207,10 @@ export function wordSpans(a: string, b: string): [Span[], Span[]] {
   const sa = spans(ta, keptA, a)
   const sb = spans(tb, keptB, b)
   const changed = (list: Span[], len: number) => list.reduce((t, [f, e]) => t + e - f, 0) / Math.max(1, len)
-  // Hardly anything in common: the whole line changed, nothing to point at.
   if (changed(sa, a.length) > 0.7 && changed(sb, b.length) > 0.7) return [[], []]
   return [sa, sb]
 }
 
-/**
- * Each changed line's changed words, by `hunk:index`: within a change, the
- * removed lines paired one for one with the added lines after them.
- */
 export function wordMarks(file: DiffFile): Map<string, Span[]> {
   const marks = new Map<string, Span[]>()
   file.hunks.forEach((h, hi) => {
@@ -279,9 +237,6 @@ export function wordMarks(file: DiffFile): Map<string, Span[]> {
   return marks
 }
 
-// ---------------------------------------------------------------------------
-// Review
-
 export interface LineComment {
   id: string
   path: string
@@ -300,11 +255,6 @@ export function rangeLabel(c: Pick<LineComment, 'start' | 'end'>): string {
   return c.start === c.end ? `Line ${c.start}` : `Lines ${c.start}–${c.end}`
 }
 
-/**
- * The review as one message to the agent:
- * "Review of `path`:" (or "the uncommitted changes" across files), each
- * comment a bullet with its lines, then the note.
- */
 export function reviewMessage(comments: LineComment[], note: string, path?: string | null): string {
   const paths = comments.length ? [...new Set(comments.map((c) => c.path))] : path ? [path] : []
   const bullets = (list: LineComment[]) =>
@@ -325,7 +275,6 @@ export function reviewMessage(comments: LineComment[], note: string, path?: stri
   return `Review of ${what}:\n\n${parts.join('\n\n')}`
 }
 
-/** What a commit made of nothing says: "Update a.ts", "Update a.ts and 2 more files". */
 export function defaultCommitMessage(files: DiffFile[]): string {
   if (!files.length) return 'Update'
   const names = files.map((f) => splitPath(f.path).name)

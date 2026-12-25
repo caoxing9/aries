@@ -1,9 +1,3 @@
-// Settings › Providers says which plan an Antigravity account is on, under
-// its models: Antigravity offers the models of the account's plan, so a
-// free one lists few, and a plan that can be raised says so and where. The
-// plan and models are seeded as the service keeps them when a session
-// opens (`agy` itself is not run). Screenshots to e2e/shots/provider-plan-*.png.
-//   npm run build && node e2e/provider-plan.mjs
 import assert from 'node:assert/strict'
 import { launch } from './harness.mjs'
 
@@ -39,7 +33,6 @@ const zh = process.env.ARIES_LANG === 'zh'
 const word = (en, cn) => (zh ? cn : en)
 const main = page.locator('main')
 
-// The link opens in the browser: caught here instead.
 await app.evaluate(({ shell }) => {
   globalThis.opened = []
   shell.openExternal = async (url) => void globalThis.opened.push(url)

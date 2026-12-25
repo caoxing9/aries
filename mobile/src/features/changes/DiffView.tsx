@@ -1,7 +1,3 @@
-// A unified diff to read: each hunk's head, then its lines with their old
-// and new numbers, the added ones tinted green and the removed ones red, in
-// monospace. Long lines are not wrapped: the whole diff scrolls sideways.
-
 import { LegendList } from '@legendapp/list/react-native'
 import { memo, useCallback, useMemo } from 'react'
 import { Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native'
@@ -12,10 +8,8 @@ import { badgeOf, type DiffFile, type DiffRow, unifiedRows } from './diff'
 export const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 const SIZE = 12
 const LINE = 18
-/** Menlo at 12 pt (Android's monospace is as wide): a Latin character's width, and a wide (CJK) one's. */
 const NARROW = 7.25
 const WIDE = 12.5
-/** Past this many characters a line's width is not measured further. */
 const MAX_CHARS = 2000
 
 const COLOR_NAMES = [
@@ -63,7 +57,6 @@ function useColors(): DiffPalette {
   }, [key])
 }
 
-/** A 6-digit hex colour with an alpha (`0`–`1`) after it. */
 export function alpha(hex: string, a: number): string {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex
   return (
@@ -186,8 +179,6 @@ export function DiffView({
   useZh()
   const c = useColors()
   const { width: screen, fontScale } = useWindowDimensions()
-  // Android grows text with its font size setting (many phones ship above 100%), and a line measured at the
-  // plain size would then wrap inside its row: measure at the size drawn.
   const scale = Platform.OS === 'android' ? Math.max(1, fontScale) : 1
   const binary = t('Binary file')
   const tooLarge = t('This diff is too large to show')
@@ -231,7 +222,6 @@ export function DiffView({
   )
 }
 
-/** "3 files · +12 −4" */
 export function summaryOf(count: number, additions: number, deletions: number): string {
   return `${count === 1 ? t('1 file') : tf('{} files', count)} · +${additions} −${deletions}`
 }

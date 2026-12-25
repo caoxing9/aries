@@ -1,17 +1,3 @@
-// The Electron app's bridge, relay and push against the earlier phone app's
-// Rust code (`aries-interop`: its `relay.rs` as it was, `crates/aries-push`),
-// wire to wire:
-//
-// - a phone (Rust) pairs with the bridge (TypeScript), lists projects of a
-//   real `aries-service` through it, over the LAN and through a local
-//   `aries-relay`, registers for push, and is cut off when revoked;
-// - this app's client (TypeScript) reaches a Mac's bridge (Rust), and an old
-//   daemon on the legacy box channel;
-// - pairing links and push's sealed values and files read the same both ways.
-//
-// Everything runs in a throwaway home: its own service, relay and data
-// folder. Nothing of the real `~/.aries`, `~/.paseo` or any relay is used.
-
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import {
   chmodSync,
@@ -45,7 +31,6 @@ for (const [what, path] of [
   if (!existsSync(path)) throw new Error(`Build ${what} first: ${path}`)
 }
 
-// A home of its own, before anything reads where Aries keeps its files.
 const root = mkdtempSync(join(tmpdir(), 'aries-interop-'))
 const home = join(root, 'home')
 const serviceHome = join(home, '.aries', 'service')
@@ -72,7 +57,6 @@ const nacl = (await import('tweetnacl')).default
 
 type Line = Record<string, unknown> & { event: string }
 
-/** Runs `aries-interop`, its JSON lines as they come. */
 function interop(...args: string[]) {
   const child = spawn(INTEROP, args, { env: { ...process.env, RUST_BACKTRACE: '1' } })
   const lines: Line[] = []
@@ -100,7 +84,6 @@ function interop(...args: string[]) {
     lines,
     exited,
     stderr: () => stderr,
-    /** The first line (seen or to come) that is `event`. */
     next(event: string, ms = 30_000): Promise<Line> {
       const seen = lines.find((l) => l.event === event)
       if (seen) return Promise.resolve(seen)
@@ -120,7 +103,6 @@ function interop(...args: string[]) {
         })
       })
     },
-    /** Runs to the end: every line. */
     async all(): Promise<Line[]> {
       await exited
       return lines
@@ -152,7 +134,6 @@ let realProject: string
 let bridge: InstanceType<typeof Bridge>
 const events: { type: string; [k: string]: unknown }[] = []
 
-/** A request straight to the service, as the app makes it. */
 async function serviceRequest(type: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const { url, credential } = discoverIn(serviceHome)
   const ws = new WebSocket(url)
@@ -177,7 +158,6 @@ async function serviceRequest(type: string, body: Record<string, unknown> = {}):
 }
 
 beforeAll(async () => {
-  // A relay of its own, on loopback.
   relayPort = await freePort()
   relayProcess = spawn(RELAY, [`127.0.0.1:${relayPort}`], {
     env: { ...process.env, RELAY_STATE_DIR: join(root, 'relay') },
@@ -187,7 +167,6 @@ beforeAll(async () => {
     join(serviceHome, 'config.json'),
     JSON.stringify({ daemon: { relay: { endpoint: `127.0.0.1:${relayPort}`, useTls: false } } }),
   )
-  // The service, in the throwaway home (its HOME too: it adopts what it finds there).
   serviceProcess = spawn(SERVICE, ['daemon', 'run', '--home', serviceHome], {
     env: { PATH: '/usr/bin:/bin', HOME: home, ARIES_SERVICE_LISTEN: '127.0.0.1:0' },
     stdio: 'ignore',
@@ -204,8 +183,6 @@ beforeAll(async () => {
   await serviceRequest('project.add.request', { cwd: project })
   realProject = realpathSync(project)
 
-  // What stands for `aries-p2p` (crates/aries-p2p has its own tests): it
-  // says what it was started with, and stays until its input ends.
   const p2pProgram = join(root, 'aries-p2p')
   writeFileSync(
     p2pProgram,
@@ -220,10 +197,8 @@ beforeAll(async () => {
     refusedMs: 1500,
     p2pProgram,
   })
-  // Each event with the connections as they were then.
   bridge.on('event', (e) => events.push({ ...e, connections: bridge.connections() } as never))
   await bridge.start()
-  // At the relay (its control socket), before a phone comes there.
   await new Promise((r) => setTimeout(r, 600))
 })
 
@@ -277,7 +252,6 @@ describe('a phone (Rust) through this bridge', () => {
         env: 'development',
         app: '',
         lang: 'en',
-        // An app that names no icon (an older one's), and no subtasks' turns.
         icon: '',
         hide: false,
         pairing: qr,
@@ -291,7 +265,6 @@ describe('a phone (Rust) through this bridge', () => {
     expect(service.gateway).toBe(`127.0.0.1:${relayPort}`)
     expect(service.id).toBe(read.spaceId)
     expect(read.record).toEqual(PushRecord.load().toJson())
-    // Another space's id at the gateway, as the Rust side makes it.
     const spaced = await interop(
       'push-read',
       serviceHome,
@@ -344,13 +317,11 @@ describe('a phone (Rust) through this bridge', () => {
     const device = bridge.devices().find((d) => d.token === parsed.lan.token)!
     expect(device.name).toBe('Test Phone')
 
-    // Its own token works, under its own name.
     const own = await interop('phone', answer.link, 'lan', 'ignored').all()
     expect(own.find((l) => l.event === 'projects')).toMatchObject({
       payload: { projects: [{ projectRootPath: realProject }] },
     })
 
-    // Named here: kept in the file, and what it connects as from then on.
     bridge.renameDevice(device.id, '  Kitchen phone ')
     bridge.renameDevice(device.id, '   ')
     expect(bridge.devices().find((d) => d.id === device.id)!.name).toBe('Kitchen phone')
@@ -358,13 +329,11 @@ describe('a phone (Rust) through this bridge', () => {
     await interop('phone', answer.link, 'lan', 'ignored').all()
     expect(events.filter((e) => e.type === 'connected').at(-1)!.device).toBe('Kitchen phone')
 
-    // Kept to a folder the project is not in: the list leaves it out.
     bridge.setFolder(device.id, join(home, 'elsewhere'))
     const kept = await interop('phone', answer.link, 'lan', 'ignored').all()
     expect(kept.find((l) => l.event === 'projects')).toMatchObject({ payload: { projects: [] } })
     bridge.setFolder(device.id, null)
 
-    // Refused: nothing paired.
     const refused = interop('pair', `127.0.0.1:${bridge.port}`, b64(bridge.publicKey), 'Other Phone')
     await refused.next('code')
     await until(() => events.filter((e) => e.type === 'pairRequest').length === 2)
@@ -372,7 +341,6 @@ describe('a phone (Rust) through this bridge', () => {
     expect(((await refused.next('answer')).answer as Record<string, string>).type).toBe('aries_pair_denied')
     expect(bridge.devices()).toHaveLength(1)
 
-    // Revoked: its token no longer opens anything.
     bridge.revoke(device.id)
     const gone = interop('phone', answer.link, 'lan', 'ignored')
     expect(await gone.exited).not.toBe(0)
@@ -383,7 +351,6 @@ describe('a phone (Rust) through this bridge', () => {
     const said: string[] = []
     const warn = console.warn
     console.warn = (...args: unknown[]) => void said.push(args.join(' '))
-    // A token that opens nothing; and the right one in a frame from before Aries.
     for (const auth of [
       { type: 'aries_bridge_auth', token: 'revoked-long-ago', device: 'Stale Phone' },
       { type: 'sophon_bridge_auth', token: bridgeFile().token, device: 'Earlier Phone' },
@@ -392,29 +359,24 @@ describe('a phone (Rust) through this bridge', () => {
       const channel = await handshake(socket, bridge.publicKey)
       const at = Date.now()
       socket.send(channel.sender.seal(JSON.stringify(auth)))
-      // Its hello, as it says it without waiting: dropped.
       socket.send(channel.sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
       const told = JSON.parse(String(channel.receiver.open((await socket.recv(3000))!)))
       expect(told).toMatchObject({ type: 'hello.rejected', reason: expect.stringMatching(/not paired/) })
       expect(bridge.connections().some((c) => c.device === auth.device)).toBe(false)
-      // Nothing more comes, and it is let go only after the wait.
       expect(await socket.recv(5000)).toBeNull()
       expect(Date.now() - at).toBeGreaterThanOrEqual(1400)
     }
-    // One that leaves first is not waited for.
     const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
     const channel = await handshake(socket, bridge.publicKey)
     socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: 'no', device: 'Gone' })))
     await socket.recv(3000)
     socket.close()
     console.warn = warn
-    // Named in the log, each once: which device it is.
     expect(said.filter((l) => l.includes('"Stale Phone" (aries_bridge_auth)'))).toHaveLength(1)
     expect(said.filter((l) => l.includes('"Earlier Phone" (sophon_bridge_auth)'))).toHaveLength(1)
   })
 
   it('a phone gone silent is let go', async () => {
-    // The handshake and the token, then nothing: no ping.
     const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
     const channel = await handshake(socket, bridge.publicKey)
     socket.send(
@@ -442,19 +404,16 @@ describe('this app (TypeScript) through this bridge', () => {
         })
       })
 
-    // As a phone away from home: no LAN address answers, so its place at the relay.
     const away = formatPairingLink({ addrs: '127.0.0.1:1', key: bridge.publicKey, token }, offer, 'Mac')
     const upstream = await connectHost(away, { bonjour: false })
     expect(upstream.via).toBe('relay')
     upstream.send(JSON.stringify({ type: 'hello', protocolVersion: 1 }))
-    // A request long enough to be deflated: the bridge reads it as it was written.
     const pad = 'the same words again and again. '.repeat(400)
     const got = projects(upstream, `z-${pad.length}`)
     upstream.send(list(pad))
     expect((await got).projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([realProject])
     upstream.close()
 
-    // What the relay carries of it: binary, and a fraction of the words.
     const wire = async (url: string, deflate: boolean) => {
       const socket = await Socket.connect(url, 3000)
       const channel = await handshake(socket, bridge.publicKey, 10_000, { deflate })
@@ -467,7 +426,6 @@ describe('this app (TypeScript) through this bridge', () => {
     const deflated = await wire(relayUrl, true)
     expect(deflated).toBeInstanceOf(Uint8Array)
     expect((deflated as Uint8Array).length).toBeLessThan(pad.length / 10)
-    // The bridge on the LAN takes no deflated records, whatever is offered.
     const plain = await wire(`ws://127.0.0.1:${bridge.port}/ws`, true)
     expect(typeof plain).toBe('string')
     expect((plain as string).length).toBeGreaterThan(pad.length)
@@ -479,13 +437,11 @@ describe('peer to peer, through this bridge', () => {
     await until(() => existsSync(join(root, 'p2p-key')))
     const key = bridgeFile().p2p as string
     expect(readFileSync(join(root, 'p2p-key'), 'utf8').trim()).toBe(key)
-    // The local relay hosts no relay for peer to peer: Aries's own.
     const [mode, port, relay] = readFileSync(join(root, 'p2p-args'), 'utf8').trim().split(' ')
     expect([mode, relay]).toEqual(['host', DEFAULT_P2P_RELAY])
     const id = idOf(new Uint8Array(Buffer.from(key, 'base64')))
     expect(parsePairingLink((await bridge.pairingLink())!)).toMatchObject({ p2p: id, p2pRelay: DEFAULT_P2P_RELAY })
 
-    // What `aries-p2p` hands the bridge, byte for byte: a device's WebSocket.
     const socket = await Socket.connect(`ws://127.0.0.1:${port}/ws`, 3000)
     const channel = await handshake(socket, bridge.publicKey, 10_000, { deflate: true })
     const token = bridgeFile().token as string
@@ -493,13 +449,11 @@ describe('peer to peer, through this bridge', () => {
       channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: 'P2P Phone', p2p: true })),
     )
     const opened = async () => JSON.parse(String(channel.receiver.open((await socket.recv(5000))!)))
-    // And where it is at the relay now, which the phone keeps in place of its link's.
     const offer = formatRelayOffer(bridgeFile().relayId, bridge.publicKey, `127.0.0.1:${relayPort}`, false)
     expect(await opened()).toEqual({ type: 'aries_bridge_p2p', id, relay: DEFAULT_P2P_RELAY, offer })
     socket.send(channel.sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
     const list = { type: 'project.list.request', requestId: 'p2p-1', pad: 'again and again. '.repeat(200) }
     const sealed = channel.sender.seal(JSON.stringify({ type: 'session', message: list }))
-    // Away from the LAN, records are deflated.
     expect(sealed).toBeInstanceOf(Uint8Array)
     socket.send(sealed)
     for (;;) {
@@ -523,7 +477,6 @@ describe('peer to peer, through this bridge', () => {
     const lan = { addrs: '127.0.0.1:1', key: bridge.publicKey, token: bridgeFile().token as string }
     const asked: [string, string | null, number][] = []
     const told: [string, string | null][] = []
-    // As the phone's: `p2p` stands for modules/aries-p2p, whose loopback port reaches the bridge's.
     const env: HostEnv = {
       webSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
       deviceName: () => 'Away P2P Phone',
@@ -547,7 +500,6 @@ describe('peer to peer, through this bridge', () => {
     }
     const onP2p = (i: string, r: string | null) => told.push([i, r])
 
-    // Paired before the bridge had an endpoint: the relay, and the bridge says how it is reached.
     const before = formatPairingLink(lan, offer, 'Mac')
     const relayed = await connectHostShared(env, before, { onP2p })
     expect(relayed.via).toBe('relay')
@@ -556,7 +508,6 @@ describe('peer to peer, through this bridge', () => {
     expect(asked).toEqual([])
     expect(told).toEqual([[id, DEFAULT_P2P_RELAY]])
 
-    // With it kept: peer to peer first, as a phone prefers unless it says.
     const after = withP2p(before, ...told[0])!
     const first = await connectHostShared(env, after, { onP2p })
     expect(first.via).toBe('p2p')
@@ -564,13 +515,11 @@ describe('peer to peer, through this bridge', () => {
     expect(await projects(first)).toEqual([realProject])
     first.close()
 
-    // The relay preferred, and answering: the relay, peer to peer not asked.
     const again = await connectHostShared(env, after, { onP2p, prefer: 'relay' })
     expect(again.via).toBe('relay')
     expect(asked).toHaveLength(1)
     again.close()
 
-    // The relay preferred but not answering: peer to peer, after it.
     const deadOffer = formatRelayOffer(bridgeFile().relayId, bridge.publicKey, '127.0.0.1:1', false)
     const deadRelay = formatPairingLink(lan, deadOffer, 'Mac', { id, relay: DEFAULT_P2P_RELAY })
     const direct = await connectHostShared(env, deadRelay, { onP2p, prefer: 'relay' })
@@ -579,21 +528,18 @@ describe('peer to peer, through this bridge', () => {
     expect(await projects(direct)).toEqual([realProject])
     direct.close()
 
-    // No relay set: peer to peer straight after the LAN.
     const noRelay = formatPairingLink(lan, null, 'Mac', { id, relay: DEFAULT_P2P_RELAY })
     const only = await connectHostShared(env, noRelay, { onP2p })
     expect(only.via).toBe('p2p')
     expect(asked).toHaveLength(3)
     only.close()
 
-    // Neither: an error, and peer to peer rests.
     const failed: string[] = []
     const failing: HostEnv = {
       ...env,
       p2p: async () => Promise.reject(new Error('not reached')),
       p2pFailed: (i) => failed.push(i),
     }
-    // What it says is the way tried last: the relay, unless that was tried first.
     await expect(connectHostShared(failing, deadRelay)).rejects.toThrow('Could not connect')
     await expect(connectHostShared(failing, deadRelay, { prefer: 'relay' })).rejects.toThrow('not reached')
     expect(failed).toEqual([id, id])
@@ -620,7 +566,6 @@ describe('this app (TypeScript) reaching a Mac (Rust)', () => {
       expect((await got).projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([realProject])
       upstream.close()
 
-      // As the page connects: a loopback socket and the proxy's token.
       const proxy = new RemoteProxy(link, null, () => {}, { bonjour: false })
       const proxyUrl = await proxy.start()
       const ws = new WebSocket(proxyUrl)
@@ -643,7 +588,6 @@ describe('this app (TypeScript) reaching a Mac (Rust)', () => {
       expect(info.hostname).toBeTruthy()
       expect(proxy.status.via).toBe('lan')
       ws.close()
-      // Someone else on this machine, without the token: refused.
       const stranger = new WebSocket(proxyUrl)
       const refused = await new Promise<string>((resolve) => {
         stranger.on('open', () =>

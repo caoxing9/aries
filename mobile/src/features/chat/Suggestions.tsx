@@ -1,8 +1,3 @@
-// What a composer lists over itself as it is typed in: after a `/` that
-// starts the message, the agent's commands; after an `@`, other
-// conversations (their words go with the message), the other models, and
-// the files and folders of where the agent works.
-
 import { useEffect, useMemo } from 'react'
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { applyPick, filterCommands, relativeTo, type Trigger, triggerAt } from '@aries/core/conversation'
@@ -14,20 +9,15 @@ import { useApp } from '@/lib/app'
 import { t } from '@/lib/i18n'
 import { loadCommands, pickConversation, pickMention, setDraft, suggestFiles, useChat } from './store'
 
-/** At most this many conversations, models and files after an `@`, and commands after a `/`. */
 const MOST = 8
 
 interface Props {
-  /** The composer's draft. */
   chatKey: string
   caret: number
   onCaret: (at: number) => void
-  /** The conversation it is in, if it has begun: its commands, and not listed itself. */
   agentId?: string
   provider: string
-  /** The provider's family, for what a command does here. */
   family: string
-  /** Where the agent works: its files are listed. */
   cwd?: string
 }
 
@@ -40,7 +30,6 @@ export function Suggestions(props: Props) {
   return null
 }
 
-/** The list's card: as tall as what it has, up to a third of the screen (the keyboard has its own), then it scrolls. */
 function Panel({ children }: { children: React.ReactNode }) {
   const { height } = useWindowDimensions()
   return (
@@ -63,7 +52,6 @@ function Commands({
   trigger,
 }: Props & { agentId: string; text: string; trigger: Trigger }) {
   const commands = useChat((s) => s.commands[agentId])
-  // Asked for once each time the list opens, not for each letter typed after the `/`.
   useEffect(() => loadCommands(agentId), [agentId])
   const rows = useMemo(
     () =>
@@ -132,7 +120,6 @@ function Mentions({
     if (cwd) suggestFiles(cwd, query)
   }, [query, cwd])
 
-  // Conversations first: a model's row is tall with its models, and a few of them would push the rest out of sight.
   const conversations = useMemo(() => mentionableConversations(agents, agentId, query), [agents, agentId, query])
   const models = useMemo(() => filterMentionableProviders(providers, provider, query), [providers, provider, query])
   const files =
@@ -144,7 +131,6 @@ function Mentions({
       : []
   if (!conversations.length && !models.length && !files.length) return null
 
-  /** A model is named in words (`@codex:gpt-5.4 `): by the provider's id, as accounts may share a label. */
   const pickModel = (providerId: string, model?: string) => {
     const insert = `@${providerId}${model ? `:${model}` : ''} `
     setDraft(chatKey, text.slice(0, from) + insert + text.slice(to), from + insert.length)

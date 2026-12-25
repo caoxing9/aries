@@ -1,7 +1,3 @@
-// Settings: how the phone looks and sends, the notifications it wants, what
-// it keeps; the computer it follows and that computer's coding agents. The
-// computer's own settings are the Mac app's.
-
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
 import * as Haptics from '@/lib/haptics'
@@ -101,7 +97,6 @@ function AppearanceSection() {
   )
 }
 
-/** The Home Screen icon: the magic circle in each colour, the one in use ringed. */
 function AppIconRow() {
   const [current, setCurrent] = useState<AppIconId>(currentAppIcon)
   const pick = (id: AppIconId) => {
@@ -374,7 +369,6 @@ function ComputerSection() {
           onChange={(value) => {
             if (value === prefer) return
             setConnectPrefer(value)
-            // At once: a session away from the computer's network starts again, that way first.
             if (conn.status !== 'open' || conn.via !== 'lan') useActive.getState().session?.client.reconnect()
           }}
           choices={[

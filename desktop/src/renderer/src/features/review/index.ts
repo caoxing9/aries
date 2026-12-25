@@ -1,8 +1,3 @@
-// Code review and git: the explorer's Changes page
-// (⇧⌘D), the diff tabs it and ⌘P open, the scripts menu in the workspace's
-// header, and git's commands in the palette (commit, push, pull, switch
-// branch, stash, pull requests).
-
 import { createElement } from 'react'
 import { FileDiff } from 'lucide-react'
 import { registerCommands, registerHeaderItem, registerPanel } from '@/lib/registry'
@@ -28,8 +23,6 @@ registerPanel({
   shortcut: '⇧⌘D',
 })
 
-// Not things in the header: what keeps git's state fresh, and the dialogs git's commands open.
-// Project scripts now live cleanly inside the top-right SessionInspector card.
 registerHeaderItem({ id: 'review.refresh', slot: 'actions', order: 999, component: GitRefresh })
 registerHeaderItem({ id: 'review.dialogs', slot: 'actions', order: 1000, component: ReviewDialogs })
 registerHeaderItem({ id: 'review.changed-files', slot: 'actions', order: 1001, component: ChangedFiles })
@@ -104,7 +97,6 @@ registerCommands([
     run: git({ kind: 'pop' }),
     when: inWorkspace,
   },
-  // An open pull request is merged; without one, one is made.
   {
     id: 'review.create-pr',
     label: 'Create pull request',
@@ -131,7 +123,6 @@ registerCommands([
   },
 ])
 
-// ⇧⌘D shows the Changes page or, shown, closes it; ⌘P finds a changed file.
 window.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || !openCwd()) return
   const key = e.key.toLowerCase()

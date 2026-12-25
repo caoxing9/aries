@@ -1,6 +1,3 @@
-// Pairing by hand: a pairing link pasted (the Mac app's Copy link), or an
-// address with the service's password (`direct`).
-
 import * as Clipboard from 'expo-clipboard'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useRef, useState } from 'react'
@@ -27,7 +24,6 @@ export default function Pair() {
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
-  // The keyboard's action key walks the fields (address, password, name) and on the last connects.
   const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null)
   const nameRef = useRef<React.ComponentRef<typeof TextInput>>(null)
   const valid = direct ? /\S/.test(url) : parsePairingLink(url.trim())?.use === 'all'

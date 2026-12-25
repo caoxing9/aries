@@ -1,12 +1,3 @@
-// Interactive & automated visual showcase of Aries Multi-Agent Orchestration V2:
-// Runs the real Electron Desktop app against a throwaway HOME + real local git
-// repo + real on-disk git worktrees + real `target/debug/aries-service`.
-// Never touches `~/.aries` or spends real tokens.
-//
-// Usage:
-//   node e2e/demo-orchestration-v2.mjs --capture [--shots-dir /abs/path]
-//   node e2e/demo-orchestration-v2.mjs --live
-
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -58,7 +49,6 @@ exec "${realService}" "$@"
 `,
 )
 
-// Mock Claude CLI for live follow-ups or side chats inside the interactive demo
 installBin(
   'claude',
   `#!/bin/sh
@@ -80,10 +70,6 @@ done
 `,
 )
 
-// Mock Codex CLI supporting:
-//   - DEMO_APPROVAL: runs a command and pauses on a REAL approval card until approved/denied
-//   - DEMO_LIVE_WORK:<cmd>: stays live with an active inProgress tool step
-//   - Normal follow-ups: replies cleanly
 installBin(
   'codex',
   `#!/bin/sh
@@ -136,9 +122,6 @@ done
 `,
 )
 
-// ---------------------------------------------------------------------------
-// 1. Build a real local Git repository + real worktrees on disk
-// ---------------------------------------------------------------------------
 const git = (cwd, ...args) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
@@ -173,9 +156,6 @@ git(
 )
 const baseSha = git(project, 'rev-parse', 'HEAD')
 
-// Create 4 real on-disk worktrees for Scenario 1 whose changes are ALSO merged onto `main`
-// so `reconcileWorkers()` genuinely verifies `worktree_changes_already_in_target()` -> `已合并`
-// and clicking `清理已完成` genuinely removes them from disk!
 const s1Worktrees = [
   {
     id: 'w-s1-2a',
@@ -208,12 +188,10 @@ for (const wt of s1Worktrees) {
   const dir = join(worktreesRoot, wt.id)
   git(project, 'worktree', 'add', '-q', '-b', wt.branch, dir, baseSha)
   writeFileSync(join(dir, wt.file), wt.content)
-  // Also commit the exact same merged result onto `main` (simulating squash-merged PRs #342 & #343)
   writeFileSync(join(project, wt.file), wt.content)
   wtDirs[wt.id] = dir
 }
 
-// Scenario 3 Worker B: agent-managed worktree whose test file is already committed on `main`
 const s3MergedDir = join(worktreesRoot, 'w-s3-merged')
 git(project, 'worktree', 'add', '-q', '-b', 'aries/demo-s3-agent-tests', s3MergedDir, baseSha)
 const mergedTestContent = `import { describe, it, expect } from 'vitest'\n\ndescribe('auth cache baseline', () => {\n  it('keeps ttl bounded', () => {\n    expect(60_000).toBeGreaterThan(0)\n  })\n})\n`
@@ -233,7 +211,6 @@ git(
 )
 const mainSha = git(project, 'rev-parse', 'HEAD')
 
-// Scenario 3 Worker A: user-initiated worktree with REAL unmerged edits (so Preview Diff + Apply work live!)
 const s3UserDir = join(worktreesRoot, 'w-s3-user')
 git(project, 'worktree', 'add', '-q', '-b', 'aries/demo-s3-user-auth', s3UserDir, mainSha)
 writeFileSync(
@@ -245,9 +222,6 @@ writeFileSync(
   '# Aries Demo Workspace\n\nMulti-agent orchestration V2 live showcase.\n\n- Added `AuthTokenCache` middleware in `src/auth-cache.ts`.\n',
 )
 
-// ---------------------------------------------------------------------------
-// 2. Seed rich state.json + timelines/<id>.jsonl covering all 4 demo scenarios
-// ---------------------------------------------------------------------------
 const nowMs = Date.now()
 const ts = (minsAgo) => new Date(nowMs - minsAgo * 60_000).toISOString()
 
@@ -295,7 +269,6 @@ const makeAgent = ({
   ...(segments ? { segments } : {}),
 })
 
-// ---- Scenario 1: 重度 2 阶段多 Agent 协作（8 子任务，1 诚实中断，4 已合并 worktree） ----
 const s1Id = 'agent-demo-s1-heavy'
 const s1Workers = [
   makeAgent({
@@ -711,7 +684,6 @@ for (const w of s1Workers) {
   ])
 }
 
-// ---- Scenario 2: 高并发实时协作（6 并行运行中 + 1 真实待审批 + 1 已中断） ----
 const s2Id = 'agent-demo-s2-live'
 const s2Parent = makeAgent({
   id: s2Id,
@@ -772,7 +744,6 @@ writeTimeline(s2Id, [
   },
 ])
 
-// ---- Scenario 3: Worktree 归属对照（人工派发可合入 vs 主 Agent 托管已合并） ----
 const s3Id = 'agent-demo-s3-ownership'
 const s3Parent = makeAgent({
   id: s3Id,
@@ -899,7 +870,6 @@ writeTimeline(s3AgentWorker.id, [
   },
 ])
 
-// ---- Scenario 4: 历史旧时间线零迁移兼容验证（无 orchestration 元数据） ----
 const s4Id = 'agent-demo-s4-legacy'
 const s4Parent = makeAgent({
   id: s4Id,
@@ -926,7 +896,6 @@ writeTimeline(s4Id, [
     type: 'user_message',
     messageId: 'msg-s4-legacy-1',
     source: 'orchestration',
-    // Intentionally NO `orchestration` metadata — tests legacy fallback parser!
     text: 'Worker result: Stage 2 Review (B3 WorkingMark + B1.1 DiffView) (parker, completed)',
     at: ts(50),
   },
@@ -1007,9 +976,6 @@ writeFileSync(
   }),
 )
 
-// ---------------------------------------------------------------------------
-// 3. Launch real Electron Desktop app (`ARIES_LANG=zh`, 1440x900)
-// ---------------------------------------------------------------------------
 const env = {
   ...process.env,
   ARIES_LANG: 'zh',
@@ -1063,7 +1029,6 @@ async function rpc(type, body = {}) {
   })
 }
 
-// Spawn 6 real live workers under Scenario 2 (5 actively running + 1 waiting for real approval!)
 const liveSpecs = [
   {
     label: 'Rust 服务端编排单测',
@@ -1112,7 +1077,6 @@ for (const spec of liveSpecs) {
     prompt: spec.prompt,
   })
 }
-// Wait briefly so live workers emit their inProgress steps & approval request
 await page.waitForTimeout(1200)
 
 const cleanup = async () => {
@@ -1132,7 +1096,6 @@ if (captureMode) {
       console.log(`captured ${p}`)
     }
 
-    // Close right Explorer initially (open by default on a fresh profile) so the 1440px viewport showcases wide pinned Summary cleanly
     const explorerCloseBtn = page
       .getByRole('button', { name: '切换资源面板' })
       .or(page.getByRole('button', { name: 'Toggle explorer' }))
@@ -1142,16 +1105,13 @@ if (captureMode) {
     await explorerCloseBtn.click().catch(() => {})
     await page.waitForTimeout(250)
 
-    // ---- Shot 1: Scenario 1 collapsed (clean sidebar + collapsed OrchestrationRunRow + pinned Summary auto-reconciled) ----
     await page.getByTestId('orchestration-run-row').first().waitFor({ timeout: 10_000 })
     await page.getByTestId('session-inspector-trigger').click()
     await page.getByTestId('session-inspector').waitFor({ timeout: 10_000 })
-    // Wait for auto-reconcile to flip all 4 merged worktrees to 已合并 & show 清理已完成
     await page.getByTestId('inspector-cleanup-settled-btn').waitFor({ timeout: 10_000 })
     await page.waitForTimeout(400)
     await shot('demo-01-s1-collapsed-and-summary')
 
-    // ---- Shot 2: Scenario 1 expanded run + side-by-side WorkerView (interrupted parker review) ----
     await page.getByTestId('session-inspector-trigger').click()
     await page.getByTestId('orchestration-run-row').first().locator('button').first().click()
     await page.getByTestId('orchestration-delivery').first().waitFor({ timeout: 10_000 })
@@ -1163,7 +1123,6 @@ if (captureMode) {
     await page.waitForTimeout(400)
     await shot('demo-02-s1-expanded-and-interrupted-worker')
 
-    // ---- Shot 8 & 9: Click Stage 2A -> "引用回主对话" compact strip -> inline edit -> close last Explorer tab auto-collapses ----
     await page
       .getByRole('button', { name: /Stage 2A: B3 WorkingMark/ })
       .first()
@@ -1179,13 +1138,11 @@ if (captureMode) {
     await page.waitForTimeout(250)
     await shot('demo-09-composer-quote-editing')
 
-    // Finish editing & verify closing the last Explorer tab auto-collapses the right Explorer pane!
     await page.getByTestId('composer-quote-editor').getByRole('button', { name: '完成' }).click()
     await page.getByTestId('explorer').getByRole('button', { name: '关闭' }).first().click()
     await page.getByTestId('explorer').waitFor({ state: 'detached', timeout: 5_000 })
     await page.waitForTimeout(250)
 
-    // ---- Shot 3: Scenario 2 live 6 concurrent + 1 pending approval + Live Activity Pill expanded ----
     await page.getByText('2. 高并发实时协作').first().click()
     await page.getByTestId('work-tracks').waitFor({ timeout: 10_000 })
     await page.getByTestId('work-tracks-workers-toggle').click()
@@ -1196,7 +1153,6 @@ if (captureMode) {
     await shot('demo-03-s2-live-concurrent-and-approval')
     await page.getByTestId('session-inspector-trigger').click()
 
-    // ---- Shot 4: Scenario 3 ownership contrast (user-initiated Apply vs agent-managed Merged) ----
     await page.getByText('3. Worktree 归属对照').first().click()
     await page.getByTestId('orchestration-run-row').first().waitFor({ timeout: 10_000 })
     await page.getByTestId('session-inspector-trigger').click()
@@ -1205,7 +1161,6 @@ if (captureMode) {
     await shot('demo-04-s3-ownership-contrast')
     await page.getByTestId('session-inspector-trigger').click()
 
-    // ---- Shot 5: Scenario 4 legacy timeline fallback (zero English leakage, preserved parentheses, stripped gateway) ----
     await page.getByText('4. 历史旧记录零迁移兼容验证').first().click()
     await page.getByTestId('orchestration-run-row').first().waitFor({ timeout: 10_000 })
     await page.getByTestId('orchestration-run-row').first().locator('button').first().click()
@@ -1213,7 +1168,6 @@ if (captureMode) {
     await page.waitForTimeout(300)
     await shot('demo-05-s4-legacy-compat')
 
-    // ---- Shot 6: Global Needs you (Decisions) page — shows ONLY real approval + user worktree + interrupted (0 ghost agent worktrees!) ----
     await page
       .getByRole('button', { name: /待你处理|Needs you/i })
       .first()
@@ -1222,7 +1176,6 @@ if (captureMode) {
     await page.waitForTimeout(300)
     await shot('demo-06-decisions-inbox')
 
-    // ---- Verify clicking "允许" in Scenario 2 NEVER pops a bogus pending-inbox-banner while 5 siblings still run ----
     await page.getByText('2. 高并发实时协作').first().click()
     await page.getByRole('button', { name: '允许', exact: true }).first().click()
     await page.waitForTimeout(1000)
@@ -1244,7 +1197,6 @@ if (captureMode) {
     await cleanup()
   }
 } else {
-  // Interactive live mode: open Scenario 1 cleanly, close default right Explorer so pinned Summary shines, and stay running.
   await page
     .getByText('1. 重度两阶段协作')
     .first()
@@ -1266,7 +1218,6 @@ if (captureMode) {
     .first()
     .waitFor({ timeout: 10_000 })
     .catch(() => {})
-  // Bring the interactive demo window visibly to the foreground on macOS.
   await app
     .evaluate(({ BrowserWindow, app: electronApp }) => {
       electronApp.dock?.show()

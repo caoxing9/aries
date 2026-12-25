@@ -1,9 +1,3 @@
-// A question the agent can go on without: unremarked at first, then a
-// countdown on its card in the last minute; picking an answer stops it and
-// the question waits, while one left alone is let go and the agent goes on.
-// The service's grace is 65 s here (2 min in use), so the countdown shows
-// after 5 s. Screenshots go to e2e/shots/question-countdown-<lang>-*.png.
-//   pnpm run build && node e2e/question-countdown.mjs
 import { launch } from './harness.mjs'
 import { settle, startConversation } from './timeline-seed.mjs'
 

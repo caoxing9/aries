@@ -1,11 +1,3 @@
-// What the conversation needs of this Mac: whether the
-// files a reply names are here, opening one in its own app, a message's
-// pictures from the agents' own records and from those kept when it was
-// sent (`~/.aries/sent-pictures`, shared with the bridge), and the
-// stamps of the records of conversations that may go on outside Aries.
-// Local files are shown through `aries-file://` (previews of pictures,
-// pages and PDFs), not `file://`.
-
 import { isUtf8 } from 'node:buffer'
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, readdir, readFile, stat as fsStat } from 'node:fs/promises'
@@ -17,7 +9,6 @@ import { dataDir } from './bridge/files'
 
 export const FILE_SCHEME = 'aries-file'
 
-/** Before the app is ready: the scheme loads like a page's own files (images, frames, PDFs). */
 export function registerFileScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
@@ -34,11 +25,8 @@ export function registerFileScheme(): void {
   ])
 }
 
-// A page written for a site's root links its files as `/css/app.css`; here that is `aries-file://local/css/app.css`,
-// which is nowhere. The folders of the pages shown lately (newest first) tell where the root was meant to be.
 const pageDirs: string[] = []
 
-/** Notes the folder of a page that was shown, newest first. */
 export function rememberPageDir(dir: string, max = 8): void {
   const at = pageDirs.indexOf(dir)
   if (at >= 0) pageDirs.splice(at, 1)
@@ -46,10 +34,6 @@ export function rememberPageDir(dir: string, max = 8): void {
   pageDirs.length = Math.min(pageDirs.length, max)
 }
 
-/**
- * The file a root-relative link (`/css/app.css`) means, as the page's folder and each folder above it (up to `home`)
- * taken as the site's root, nearest first; null when none has it.
- */
 export async function rootRelative(
   path: string,
   dirs: string[],
@@ -68,7 +52,6 @@ export async function rootRelative(
   return null
 }
 
-/** Whether `bytes` read as UTF-8, a few broken ones aside; text in another encoding breaks at nearly every character. */
 function readsAsUtf8(bytes: Uint8Array): boolean {
   if (isUtf8(bytes)) return true
   const text = new TextDecoder().decode(bytes)
@@ -77,23 +60,15 @@ function readsAsUtf8(bytes: Uint8Array): boolean {
   return whole > broken * 4
 }
 
-/**
- * The `Content-Type` of a page or a plain text, so that it shows as a browser shows it from disk. Chromium guesses the
- * encoding of text that names none, but takes UTF-8 for an answer only over `file://`: over our scheme such a page
- * would be read as windows-1252, and Chinese shows as garbage. So UTF-8 is said here; a byte order mark, a page's own
- * `<meta charset>` and the guess of the other encodings (GBK, Big5, Shift_JIS…) are left to Chromium.
- */
 export function textType(type: string, bytes: Uint8Array): string {
   const kind = /^text\/(?:html|plain)(?=\s*(?:;|$))/i.exec(type)?.[0]
   if (!kind || /charset=/i.test(type)) return type
   if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return type
-  // Where a browser looks for it: the first 1024 bytes.
   const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
   if (/html$/i.test(kind) && /<meta\s[^>]*charset\s*=/i.test(head)) return type
   return readsAsUtf8(bytes) ? `${kind}; charset=utf-8` : type
 }
 
-/** The folder of the page a request came from (its referrer), if that is a page of ours. */
 function referrerDir(referrer: string): string | null {
   try {
     const url = new URL(referrer)
@@ -131,9 +106,6 @@ async function stat(path: string): Promise<FileStat> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The agents' records (`usage::scan::roots`)
-
 async function roots(kind: 'claude' | 'codex'): Promise<string[]> {
   const home = homedir()
   const candidates =
@@ -152,7 +124,6 @@ async function roots(kind: 'claude' | 'codex'): Promise<string[]> {
   return candidates.filter((_, i) => checks[i])
 }
 
-/** The `.jsonl` files under `dir`, the latest first. */
 async function records(
   dir: string,
   depth = 0,
@@ -177,18 +148,13 @@ async function records(
   return out
 }
 
-/** The name Claude Code gives a folder's conversations. */
 export const claudeFolder = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
-
-// ---------------------------------------------------------------------------
-// Pictures
 
 const MAX_MISSED = 500
 const MAX_PATHS = 500
 
 const missed = new Set<string>()
 
-/** Inserts `key` into a bounded Set, evicting the oldest entry past `max`. */
 export function addBoundedSet(set: Set<string>, key: string, max = MAX_MISSED): void {
   if (set.has(key)) set.delete(key)
   set.add(key)
@@ -199,7 +165,6 @@ export function addBoundedSet(set: Set<string>, key: string, max = MAX_MISSED): 
   }
 }
 
-/** Inserts `key`/`value` into a bounded Map, evicting the oldest entry past `max`. */
 export function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, max = MAX_PATHS): void {
   if (map.has(key)) map.delete(key)
   map.set(key, value)
@@ -249,7 +214,6 @@ function codexPictures(line: string, id: string, text: string): string[] | null 
   }
 }
 
-/** A message's pictures in the agents' records on this Mac (`agent_pictures::find`). */
 async function agentPictures(cwd: string, messageId: string, text: string): Promise<string[]> {
   const key = `${cwd}\n${messageId}\n${text}`
   if (missed.has(key)) return []
@@ -292,7 +256,6 @@ async function agentPictures(cwd: string, messageId: string, text: string): Prom
 const sentDir = (): string => join(dataDir(), 'sent-pictures')
 const idKey = (id: string): string => id.replace(/[^A-Za-z0-9-]/g, '').slice(0, 80)
 
-/** The same for the same words on every run (FNV-1a). */
 export function textKey(text: string): string {
   let hash = 0xcbf29ce484222325n
   for (const b of Buffer.from(text.trim(), 'utf8')) hash = ((hash ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
@@ -327,10 +290,6 @@ function keepSent(messageId: string, text: string, pictures: string[]): void {
   }
   writeFileSync(join(sentDir(), `${key}.json`), JSON.stringify(pictures))
 }
-
-// ---------------------------------------------------------------------------
-// Following conversations that go on outside Aries: the
-// stamps of their records, the renderer decides.
 
 const paths = new Map<string, { path: string | null; at: number }>()
 
@@ -376,11 +335,8 @@ async function stampOf(
 
 export function registerTimeline(): void {
   protocol.handle(FILE_SCHEME, async (request) => {
-    // `aries-file://local/<path>`: a file on this Mac.
     const url = new URL(request.url)
     const requested = decodeURIComponent(url.pathname)
-    // Read by the page's own `fetch` too (a text file's preview, a file attached to a message), from
-    // another origin than the page's (the dev server, the built page's `file://`): allowed.
     let path = requested
     if (!(await pathExists(path))) {
       const from = referrerDir(request.referrer)
@@ -392,7 +348,6 @@ export function registerTimeline(): void {
     const headers = new Headers(file.headers)
     headers.set('Access-Control-Allow-Origin', '*')
     headers.set('Accept-Ranges', 'bytes')
-    // A video or a sound seeks by asking for a range of the file: that part, else it plays only from the start.
     const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
     if (file.ok && range) {
       void file.body?.cancel()
@@ -427,7 +382,6 @@ export function registerTimeline(): void {
     const [c, id, t] = [String(cwd ?? ''), String(messageId ?? ''), String(text ?? '')]
     const kept = sentPictures(id, t)
     if (kept.length) return kept
-    // The test harness runs on a throwaway home: the agents' records there are its own.
     return agentPictures(c, id, t)
   })
   ipcMain.handle('pictures:keep', (_event, messageId: unknown, text: unknown, pictures: unknown) => {

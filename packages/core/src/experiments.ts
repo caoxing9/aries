@@ -1,6 +1,3 @@
-// Host experiments are independent of account configuration. Provider-backed
-// settings apply to all accounts of the same CLI family; product experiments
-// apply across all agents on the host.
 import { createStore } from 'zustand/vanilla'
 import type { ServiceClient } from './client'
 import { type HabitSuggestion, type Model, providerAvailable, providerFamily, type Provider } from './model'
@@ -98,7 +95,6 @@ function normalizePrompt(text: string): string {
   return text.toLowerCase().replace(/[\s\p{P}]+/gu, '')
 }
 
-/** Drops habit suggestions that duplicate the provider's inline input prediction. */
 export function visibleHabitSuggestions(
   suggestions: readonly HabitSuggestion[] | undefined,
   promptSuggestion: string | undefined,
@@ -118,8 +114,6 @@ interface State {
   saving: boolean
 }
 
-/** Keep the two settings screens in sync without transferring the host's
- * provider credentials. Re-read on reconnect and discard late replies. */
 export function experimentSettings(client: Pick<ServiceClient, 'onEvent' | 'onState' | 'request'>) {
   const store = createStore<State>(() => ({ saving: false }))
   let revision = 0
@@ -143,7 +137,6 @@ export function experimentSettings(client: Pick<ServiceClient, 'onEvent' | 'onSt
     connect() {
       const off = client.onEvent((event, payload) => {
         if (event !== 'experiments_update') return
-        // A push can overtake a read in flight when the page opens.
         if (!store.getState().saving) revision++
         receive(payload)
       })
@@ -211,7 +204,6 @@ function parseHabits(
   }
 }
 
-/** Keeps the learned habits list synced across devices via `habits/*` RPCs and `habits_update`. */
 export function habitListStore(client: Pick<ServiceClient, 'onEvent' | 'onState' | 'request'>) {
   const store = createStore<HabitStoreState>(() => ({
     habits: [],

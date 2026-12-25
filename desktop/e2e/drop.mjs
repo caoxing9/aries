@@ -1,7 +1,3 @@
-// Files dragged over the window: the main area marked as a place to drop
-// them; let go on the composer's text or on the empty middle of the page,
-// they attach to the composer on screen.
-//   pnpm run build && node e2e/drop.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch({ env: { ARIES_LANG: 'zh' } })
@@ -39,13 +35,11 @@ try {
   await page.getByTestId('drop-overlay').waitFor()
   await t.shot('drop-overlay')
 
-  // Let go on the composer's text.
   await drag('.cm-content', 'dragover', 'on-text.txt')
   await drag('.cm-content', 'drop', 'on-text.txt')
   if (await page.getByTestId('drop-overlay').count()) fail('overlay stays after the drop')
   await page.getByText('on-text.txt').first().waitFor({ timeout: 5000 })
 
-  // Let go in the empty middle of the page.
   await drag(null, 'dragenter', 'in-middle.txt')
   await drag(null, 'drop', 'in-middle.txt')
   await page.getByText('in-middle.txt').first().waitFor({ timeout: 5000 })

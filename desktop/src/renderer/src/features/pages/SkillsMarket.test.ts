@@ -1,4 +1,3 @@
-// The market's list: by vendor, found by what is typed (its name first).
 import { describe, expect, it } from 'vitest'
 import { installs, type MarketSkill, marketFilter } from './SkillsMarket'
 

@@ -1,17 +1,3 @@
-// Aries's mark made small, for waiting, as the Mac app's: an agent at work
-// (the live line, a running conversation's row) and whatever loads. It is
-// the Home Screen icon's own (Settings › App icon): the horns, growing from
-// the foot in to their tips, held, gone the same way, again; for Synthwave,
-// Ember and Ivory the magic circle, its
-// rings turning, the runes between them and the dashed ring the other way,
-// the star cast in its one stroke, held, let go, again; for the slime icons
-// the circle as goo, wobbling, dripping; for Inky the pet, hopping; for the
-// lotus its rings of petals, growing from the heart out and drawn back in again; for the
-// suspenders whoever wears them, from behind, typed out in a console's characters, dancing. In the
-// icon's colours: its neon's deeper stops on a light ground, its neon on a
-// dark one. Its lines thicker the smaller it is. Still when
-// the system asks for less motion. Paths and timings: @aries/core/mark.
-
 import {
   createContext,
   Fragment,
@@ -63,21 +49,18 @@ const L = mark.STAR_LENGTH
 const W = mark.WIDTHS
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' })
 
-/** How it is painted: a gradient of three, or one colour (the accent); the runes' ink. */
 interface Paint {
   lines: readonly [string, string, string] | null
   solid: string
   runes: string
 }
 
-/** Visibility gate for containers kept mounted offscreen outside React Navigation (e.g. collapsed/closed Sidebar). */
 const VisibilityContext = createContext(true)
 
 export function MarkVisibility({ visible, children }: { visible: boolean; children: ReactNode }) {
   return <VisibilityContext.Provider value={visible}>{children}</VisibilityContext.Provider>
 }
 
-/** Safe screen-focus check via NavigationContext: returns `true` when rendered outside a navigation screen. */
 function useScreenFocused(): boolean {
   const navigation = useContext(NavigationContext)
   const [focused, setFocused] = useState(() =>
@@ -134,7 +117,6 @@ export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: num
   )
 })
 
-/** A value going 0 → `to` over `ms`, again and again (left at `rest` when still). */
 function useLoop(ms: number, still: boolean, rest = 0, to = 1): SharedValue<number> {
   const v = useSharedValue(still ? rest : 0)
   useEffect(() => {
@@ -152,7 +134,6 @@ function useLoop(ms: number, still: boolean, rest = 0, to = 1): SharedValue<numb
 
 function useGradient(paint: Paint) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  // Each layer its own drawing (each turns by itself), each with the paint in it.
   const fill = (layer: string) => (paint.lines ? `url(#${id}-${layer})` : paint.solid)
   const defs = (layer: string) =>
     paint.lines ? (
@@ -165,8 +146,6 @@ function useGradient(paint: Paint) {
   return { id, fill, defs }
 }
 
-/** The app's own icon: the horns, faint, and over them the same growing, a line drawn along their middles and seen
- *  only inside them. */
 function HornsMark({ size, color, still }: { size: number; color: string; still: boolean }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const round = useLoop(mark.HORNS_TIMING, still, mark.HORNS_CAST.grown)
@@ -202,7 +181,6 @@ function HornsMark({ size, color, still }: { size: number; color: string; still:
   )
 }
 
-/** The magic circle: Synthwave, Ember, Ivory. */
 function CircleMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {
   const { id, fill, defs } = useGradient(paint)
   const showRunes = size > 20
@@ -303,7 +281,6 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
   )
 }
 
-/** Mounted only when `size > 20` so compact marks skip the runes loop and TextPath layer. */
 function CircleRunesLayer({
   id,
   size,
@@ -340,7 +317,6 @@ function CircleRunesLayer({
   )
 }
 
-/** Mounted only when `size > 20` so compact marks skip the extra per-frame `castAt` halo pass. */
 function CircleStarHalo({
   cast,
   stroke,
@@ -368,7 +344,6 @@ function CircleStarHalo({
   )
 }
 
-/** The circle as goo (Slime, Jelly): fat, glossy, wobbling, the star cast in it, drips stretching and letting go. */
 function GooMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {
   const { fill, defs } = useGradient(paint)
   const showDrips = size > 24
@@ -429,7 +404,6 @@ function GooMark({ size, paint, still }: { size: number; paint: Paint; still: bo
   )
 }
 
-/** Mounted only when `size > 24` so compact marks avoid 3 per-frame Bezier drip paths and 6 `useAnimatedProps`. */
 function GooDrips({ still, fill }: { still: boolean; fill: string }) {
   const drip = useLoop(mark.GOO_TIMING.drip, still, 0.45)
   return (
@@ -441,7 +415,6 @@ function GooDrips({ still, fill }: { still: boolean; fill: string }) {
   )
 }
 
-/** One drip: its tongue stretching from the ring, the drop under it falling away. */
 function Drip({ drip, progress, fill }: { drip: mark.Drip; progress: SharedValue<number>; fill: string }) {
   const [x, top] = mark.dripTop(drip)
   const r = mark.dropR(drip)
@@ -452,7 +425,6 @@ function Drip({ drip, progress, fill }: { drip: mark.Drip; progress: SharedValue
   const drop = useAnimatedProps(() => {
     const p = (progress.value + drip.phase) % 1
     const s = mark.dripAt(p)
-    // While it forms it hangs from the tip; let go, from where the tip was, stretched full.
     const tip = top + (drip.length + 10) * (p >= mark.DRIP.letGo ? 1 : s.stretch)
     return { cy: tip + r * 0.7 * s.drop + mark.DROP_FALL * s.fall, r: r * s.drop, fillOpacity: s.opacity }
   })
@@ -464,13 +436,11 @@ function Drip({ drip, progress, fill }: { drip: mark.Drip; progress: SharedValue
   )
 }
 
-/** Inky: the pet as dark glass jelly, hopping in place, its shadow shrinking under it, the sparks twinkling. */
 function JellyMark({ size, sparks: spark, still }: { size: number; sparks: string; still: boolean }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const hop = useLoop(mark.JELLY_TIMING.hop, still, 0.9)
   const twinkle = useLoop(mark.JELLY_TIMING.twinkle, still, 0.25)
   const unit = size / V
-  // Squashed onto its footprint: the scale about the foot, not the middle.
   const foot = (mark.JELLY_FOOT - C) * unit
 
   const body = useAnimatedStyle(() => {
@@ -549,10 +519,6 @@ function JellyMark({ size, sparks: spark, still }: { size: number; sparks: strin
   )
 }
 
-/**
- * The typed dance's clock: one timer for all the marks, a step every frame of the GIF, so they dance
- * together; running only while some mark is watching it.
- */
 const typing = (() => {
   const listeners = new Set<() => void>()
   let timer: ReturnType<typeof setInterval> | undefined
@@ -577,19 +543,8 @@ const typing = (() => {
 })()
 const typingStill = () => () => {}
 const stillTick = () => -1
-/** How wide a monospace character is, of its size (Menlo's, and Android's monospace near enough). */
 const MONO_ADVANCE = 0.602
 
-/**
- * The suspenders, typed out: whoever wears them in a console's characters, from behind (the hair '@',
- * the top the code it runs, the Y of the straps in bold slashes, the legs' own slants, the shoes '=', a
- * ball by them), dancing the trainee clip's green-screen loop a frame at a time, as the GIF does: on one
- * leg; down wide, the hair whipped; the deep squat, the top thrown right and left, the right strap
- * slipping off; up, the hair whipped again; down once more and a hop back onto one leg
- * (@aries/core/markAscii, from mark's danceAt). Still, it stands, typed out. One text, a line a row of
- * the grid, its size such that a row is as wide as the square. Small (under ASCII_TYPED_MIN, a character
- * well under a pixel and only a faint grey), each cell is a block instead.
- */
 function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
   const tick = useSyncExternalStore(still ? typingStill : typing.subscribe, still ? stillTick : typing.now)
   const frame = tick < 0 ? ascii.asciiRest() : ascii.asciiDanceAt(tick)
@@ -609,7 +564,6 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
     fontFamily: MONO,
     fontSize: size / cols / MONO_ADVANCE,
     lineHeight: size / rows,
-    // Wider than the square, so no row wraps; the square cuts off nothing (each row is as wide as it).
     width: size * 2,
     includeFontPadding: false,
   } as const
@@ -641,12 +595,6 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
   )
 }
 
-/**
- * The lotus, growing: the coral heart stays; each ring of petals comes out from under the ring inside it, a
- * step after it, the light behind growing with them; held; then drawn back under, the outermost first; again
- * (lotusRingAt, lotusLightAt). The heart beats. Still, it is full grown. A ring grows here as one (from its
- * `tuck`), not petal by petal as on the Mac: at these sizes the same to the eye, and one view to move.
- */
 function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
   const look = mark.lotusPalette(dark)
   const flower = mark.lotusAt(size)
@@ -655,7 +603,6 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const { growing } = flower
   const times = mark.lotusTimes(growing)
-  // The time into the cycle, ms.
   const at = useLoop(times.cycle, still, times.held, times.cycle)
   const beat = useLoop(mark.LOTUS_BEAT, still, 0)
   const lightStyle = useAnimatedStyle(() => {
@@ -699,7 +646,6 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
   )
 }
 
-/** The gradients a drawing needs, of the lotus's (each Svg has its own): the lights', a petal's. */
 const LOTUS_HAZE = /^(haze|haze2)$/
 const LOTUS_HEART = /^heart$/
 const LOTUS_CORE = /^(core|fold)$/
@@ -730,11 +676,6 @@ function LotusDefs({ id, look, only }: { id: string; look: mark.LotusPalette; on
   )
 }
 
-/**
- * One ring of the lotus's petals: pearl under two sheens of its own, gold at its middle under a milky veil,
- * shaded where the ring inside lies over its root, creased, lit at its tip, edged; the outermost glass, the
- * heart's coral. Coming out from under the ring inside it in its step (the heart's stay).
- */
 function LotusRing({
   id,
   ring,

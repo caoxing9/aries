@@ -90,7 +90,6 @@ describe('Experimental features', () => {
     expect(rows.habits.enabled).toBe(true)
     expect(rows.habits.provider).toBe('claude')
     expect(rows.habits.model).toBe('claude-haiku-4-5')
-    // Grok is excluded from habit model groups; unavailable gemini is excluded.
     expect(rows.habits.groups.map((g) => g.providerId)).toEqual(['claude', 'codex'])
 
     const deduped = visibleHabitSuggestions(

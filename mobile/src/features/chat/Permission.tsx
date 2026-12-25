@@ -1,7 +1,3 @@
-// The first thing the agent waits on you for, over the composer: a
-// question form, a plan to approve, or a tool to allow (the Mac app's
-// agent/PermissionCard.tsx).
-
 import * as Haptics from '@/lib/haptics'
 import { useEffect, useState } from 'react'
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
@@ -87,11 +83,6 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
   )
 }
 
-/**
- * Leaf countdown shown only during a question's final 60 s (`AUTO_RESOLVE_SHOWN_MS`).
- * Uses a single wake timer before the window and the shared 1 s ticker inside it
- * (stopping once expired or backgrounded) so the surrounding Questions form never re-renders.
- */
 function AutoResolveCountdown({ permission }: { permission: Permission }) {
   const autoResolveAt = permission.autoResolveAt
   const active = useAppActive()
@@ -244,7 +235,6 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
           </View>
         ))}
       </ScrollView>
-      {/* One the agent can go on without counts down in its last minute; starting on an answer stops that. */}
       <AutoResolveCountdown permission={permission} />
       <View className="flex-row gap-2">
         <Button label={t('Dismiss')} onPress={() => answer(agentId, permission, false)} />

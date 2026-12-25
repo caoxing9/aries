@@ -1,9 +1,3 @@
-// Settings › Coding agents, read-only on the phone (the Mac app changes
-// them) but for installing a CLI the computer lacks: each provider the
-// computer has, how it stands and what it is signed in with; pressed, its
-// details: the account, where its CLI is, its models. As the Mac app's
-// `SettingsAgents.tsx` shows them.
-
 import { useEffect, useMemo, useState } from 'react'
 import { Linking, Pressable, Text, View } from 'react-native'
 import { create } from 'zustand'
@@ -70,7 +64,6 @@ const methodName = (m: string | undefined): string | undefined => {
   return label ? t(label) : undefined
 }
 
-/** Each provider's diagnostic, asked once per session; `loading` while asked. */
 function useDiagnostics(ids: string[]): Record<string, Diagnostic | 'loading'> {
   const current = useActive((a) => a.session)
   const open = useApp((s) => s.conn.status === 'open')
@@ -149,7 +142,6 @@ function AgentRow({
   onToggle: () => void
 }) {
   const standing = standingOf(p, d)
-  // Its CLI is being installed: not there yet, and nothing wrong.
   const installing = useInstalls((s) => standing === 'missing' && !!installOf(p.id)(s)?.running)
   const summary: string[] = []
   if (standing === 'missing')
@@ -204,15 +196,12 @@ function AgentRow({
   )
 }
 
-/** The CLIs the service installs on its host, each with its own installer. */
 const INSTALLABLE = ['claude', 'codex', 'gemini', 'grok', 'antigravity', 'dsh']
 
-/** The installs on the computer this phone is on, by provider, and whose they are. */
 const useInstalls = create<{ of: unknown; list: Installs }>(() => ({ of: null, list: {} }))
 
 const installOf = (id: string) => (s: { of: unknown; list: Installs }) => (s.of === session() ? s.list[id] : undefined)
 
-/** Follows the computer's installs while the card is shown: what runs there now, then as the service tells it. */
 function useInstallNews(): void {
   const current = useActive((a) => a.session)
   const open = useApp((s) => s.conn.status === 'open')
@@ -223,7 +212,6 @@ function useInstallNews(): void {
       useInstalls.setState((st) => ({ of: s, list: next(st.of === s ? st.list : {}) }))
     s.client.request('provider.installs.request').then(
       (payload) => put((list) => installsListed(list, payload, Date.now())),
-      // A service from before it told its installs.
       () => {},
     )
     return s.onServiceEvent('provider.install.update', (payload) =>
@@ -232,7 +220,6 @@ function useInstallNews(): void {
   }, [current, open])
 }
 
-/** Installs the provider's CLI on the computer, showing how it goes; the provider list follows by itself. */
 function InstallButton({ provider }: { provider: string }) {
   const install = useInstalls(installOf(provider))
   const [, tick] = useState(0)
@@ -249,7 +236,6 @@ function InstallButton({ provider }: { provider: string }) {
     const put = (next: (list: Installs) => Installs) =>
       useInstalls.setState((st) => ({ of: s, list: next(st.of === s ? st.list : {}) }))
     put((list) => ({ ...list, [provider]: { running: true, startedAt: Date.now() } }))
-    // The service told how it ended already; one that tells nothing is answered here.
     const ended = (error?: string) =>
       put((list) => {
         if (!list[provider]?.running) return list
@@ -355,7 +341,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-/** The plan its account is on, as the Mac app's models section tells it. */
 function PlanNote({ plan }: { plan: ProviderPlan }) {
   const link = plan.upgradeUri
   return (

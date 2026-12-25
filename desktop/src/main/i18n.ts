@@ -1,7 +1,3 @@
-// The menu bar's and the main process's words in the page's language: the
-// same tables (`@aries/core/i18n`), the language the page tells
-// (`app:language`) once it has resolved the user's choice.
-
 import { ipcMain } from 'electron'
 
 import { zhTable } from '@aries/core/i18n'
@@ -18,7 +14,6 @@ export function tf(en: string, ...args: (string | number)[]): string {
   return t(en).replace(/\{\}/g, () => String(args[i++] ?? ''))
 }
 
-/** Called again when the language changes (the menu is built anew). */
 export function onLanguage(listener: () => void): void {
   listeners.add(listener)
 }

@@ -1,6 +1,3 @@
-// The window around the app: full screen or not, focused or not, the app's
-// own update, and back and forward over the views shown.
-
 import { create } from 'zustand'
 import type { UpdateState, WindowState } from '../../../shared/bridge'
 import { type History, startHistory, step, visit } from '@aries/core/history'
@@ -19,9 +16,6 @@ export const useShell = create<Shell>(() => ({
   history: startHistory<View>(useApp.getState().view),
 }))
 
-// ---------------------------------------------------------------------------
-// Back and forward
-
 const key = (v: View) =>
   JSON.stringify([
     v.kind,
@@ -34,7 +28,6 @@ const key = (v: View) =>
 
 const same = (a: View, b: View) => key(a) === key(b)
 
-/** Whether a view can still be shown: its workspace, agent or page is still there. */
 function stillThere(view: View): boolean {
   const { workspaces, agents } = useApp.getState()
   if (view.kind === 'workspace') {
@@ -45,7 +38,6 @@ function stillThere(view: View): boolean {
   return true
 }
 
-/** While a step back or forward shows its view: not a new step. */
 let stepping = false
 
 function show(view: View): void {
@@ -75,9 +67,6 @@ useApp.subscribe((state, before) => {
   if (state.view === before.view || stepping) return
   useShell.setState((s) => ({ history: visit(s.history, state.view, same) }))
 })
-
-// ---------------------------------------------------------------------------
-// The window and updates, from the main process
 
 let started = false
 

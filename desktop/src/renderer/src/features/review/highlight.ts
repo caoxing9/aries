@@ -1,8 +1,3 @@
-// Syntax colours for a diff's lines. Each hunk is highlighted a side at a
-// time (its context with the added lines, its context with the removed
-// ones), so a line inside a comment or a string reads as one. Shiki, and
-// each language, load on first use.
-
 import { useEffect, useState } from 'react'
 import type { BundledLanguage, BundledTheme, HighlighterGeneric } from 'shiki'
 import { type DiffFile, sideText } from './diff'
@@ -12,10 +7,8 @@ export interface Token {
   style?: Record<string, string>
 }
 
-/** A file's tokens by `hunk:line`, one entry for every line shown. */
 export type Tokens = Map<string, Token[]>
 
-/** Past this, a file is shown without colours: highlighting it would stall the panel. */
 const MAX_LINES = 4000
 
 const EXT: Record<string, string> = {
@@ -41,7 +34,6 @@ const EXT: Record<string, string> = {
 
 const NAMES: Record<string, string> = { Dockerfile: 'docker', Makefile: 'make', 'Cargo.lock': 'toml', Justfile: 'just' }
 
-/** The Shiki language a path's name suggests, or none. */
 export function languageOf(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf('/') + 1)
   if (NAMES[name]) return NAMES[name]
@@ -83,7 +75,6 @@ async function tokenize(file: DiffFile, lang: string): Promise<Tokens | null> {
       })
       tokens.forEach((line, i) => {
         const at = map[i]
-        // A context line is in both sides: the new one's colours serve.
         if (at === undefined || (side === 'old' && hunk.lines[at]?.kind === 'context')) return
         out.set(
           `${hi}:${at}`,
@@ -95,8 +86,6 @@ async function tokenize(file: DiffFile, lang: string): Promise<Tokens | null> {
   return out
 }
 
-// The last files highlighted, by their text: an update of the changes
-// that leaves a file as it was does not highlight it again.
 const cache = new Map<string, Promise<Tokens | null>>()
 
 function keyOf(file: DiffFile): string {
@@ -110,7 +99,6 @@ function keyOf(file: DiffFile): string {
   return `${file.path}\0${file.hunks.length}\0${hash >>> 0}`
 }
 
-/** The file's tokens once highlighted; `null` until then, or when it is not. */
 export function useTokens(file: DiffFile): Tokens | null {
   const [tokens, setTokens] = useState<Tokens | null>(null)
   const lang = languageOf(file.path)
@@ -132,7 +120,6 @@ export function useTokens(file: DiffFile): Tokens | null {
     return () => {
       live = false
     }
-    // `key` stands for the file's text: a new object with the same lines is the same file.
   }, [key, lang])
   return tokens
 }

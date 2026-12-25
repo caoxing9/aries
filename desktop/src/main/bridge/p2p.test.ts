@@ -16,7 +16,6 @@ const until = async (ok: () => boolean, ms = 5000) => {
 
 describe('idOf', () => {
   it('is the Ed25519 public key in hex, as iroh writes an endpoint id', () => {
-    // crates/aries-p2p's `an_id_is_the_public_key_in_hex` has the same pair.
     expect(idOf(new Uint8Array(32).fill(7))).toBe('ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c')
     const secret = newSecret()
     expect(idOf(secret)).toMatch(/^[0-9a-f]{64}$/)
@@ -30,7 +29,6 @@ describe('hostedRelay', () => {
     for (const s of servers.splice(0)) s.close()
   })
 
-  /** A relay server whose `/p2p` answers `answer` (`undefined`: no `/p2p`). */
   const relayServer = async (answer: unknown) => {
     const http = createServer((_req, res) => res.writeHead(400).end())
     const wss = new WebSocketServer({ noServer: true })
@@ -61,7 +59,6 @@ describe('P2pHost', () => {
     dir = null
   })
 
-  /** A program that says how it was started (each start a line), says it is online, and stays until told. */
   const program = () => {
     dir = mkdtempSync(join(tmpdir(), 'aries-p2p-'))
     const path = join(dir, 'aries-p2p')
@@ -92,7 +89,6 @@ describe('P2pHost', () => {
     expect(p.starts().trim().split('\n')).toEqual([`host 4321 https://one:3443 ${key}`])
     expect(host.relay).toBe('https://one:3443')
 
-    // The relay server unreachable now: it stays where it is.
     relay = undefined
     await new Promise((r) => setTimeout(r, 200))
     expect(p.starts().trim().split('\n')).toHaveLength(1)
@@ -112,7 +108,6 @@ describe('P2pDialer', () => {
     dir = null
   })
 
-  /** `aries-p2p dial` as a stand-in: what it is asked goes to a file; a port for each forward, an error for "bad", nothing for "slow". */
   const program = () => {
     dir = mkdtempSync(join(tmpdir(), 'aries-p2p-dial-'))
     const path = join(dir, 'aries-p2p')
@@ -152,7 +147,6 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     const d = new P2pDialer(p.path)
     await expect(d.forward('slow', null, 10)).rejects.toThrow('did not answer')
     await expect(d.forward('die', null, 8000)).rejects.toThrow('stopped')
-    // The third asked: answered by a program started again.
     expect(await d.forward('abc', null, 8000)).toBe('127.0.0.1:40003')
     d.stop()
   })

@@ -13,10 +13,8 @@ describe('planPicked', () => {
   })
 
   it('names a picture by the bytes it sends, not by the file it was in the library', () => {
-    // The first bytes of a JPEG (FF D8 FF E0 …) and of a PNG (89 50 4E 47 …), in base64.
     const jpeg = '/9j/4AAQSkZJ'
     const png = 'iVBORw0KGgoA'
-    // A PNG screenshot the picker re-encoded as JPEG.
     expect(planPicked({ type: 'image', mimeType: 'image/png', fileName: 'IMG_0002.PNG', base64: jpeg })).toEqual({
       kind: 'image',
       name: 'IMG_0002.jpg',
@@ -27,7 +25,6 @@ describe('planPicked', () => {
       name: 'image.jpg',
       mime: 'image/jpeg',
     })
-    // Those that agree are left as they are.
     expect(planPicked({ type: 'image', mimeType: 'image/jpeg', fileName: 'IMG_0003.JPEG', base64: jpeg })).toEqual({
       kind: 'image',
       name: 'IMG_0003.JPEG',
@@ -38,7 +35,6 @@ describe('planPicked', () => {
       name: 'a.png',
       mime: 'image/png',
     })
-    // Bytes of no known kind: what the picker says stands.
     expect(planPicked({ type: 'image', mimeType: 'image/heic', fileName: 'a.heic', base64: 'AAAA' })).toEqual({
       kind: 'image',
       name: 'a.heic',

@@ -70,7 +70,6 @@ import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
 const NO_SUBS: Subagent[] = []
 
-/** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
   const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const timeline = useApp((s) => s.timelines[agent.id])
@@ -94,8 +93,6 @@ export function AgentView({ agent }: { agent: Agent }) {
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)
-  // The timeline's scrollbar, when the Mac shows one: the composer's column
-  // leaves the same room on its right, so their edges line up.
   const [scrollbar, setScrollbar] = useState(0)
   useEffect(() => {
     const el = scroller.current
@@ -111,7 +108,6 @@ export function AgentView({ agent }: { agent: Agent }) {
   const [dispatching, setDispatching] = useState(false)
   useZh()
 
-  // Its sub-agents and background work, now and on every reconnect.
   useEffect(() => onConnected(() => loadAgentWork(agent.id)), [agent.id])
   useEffect(() => {
     const open = useConversation.getState().openSub
@@ -119,7 +115,6 @@ export function AgentView({ agent }: { agent: Agent }) {
     if ((open && open.parentId !== agent.id) || (w && w.parentId !== agent.id)) closeWorkerView()
   }, [agent.id])
 
-  // ⌘F finds in the conversation.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
@@ -136,9 +131,6 @@ export function AgentView({ agent }: { agent: Agent }) {
     }
   }, [])
 
-  // One of Claude Code's interactive commands is Aries's to do; leading `@model`
-  // mentions dispatch straight to the chosen model(s) with zero modal; mid-sentence
-  // `@model` or plain spoken requests go straight to the main agent.
   const submit = async (out: Outgoing): Promise<boolean> => {
     const allProviders = useApp.getState().providers
     const pendingQuotes = quotesOf(agent.id).filter((q) => q.text.trim())
@@ -196,7 +188,6 @@ export function AgentView({ agent }: { agent: Agent }) {
           return true
         }
         if (created.length > 0 && failedTargets.length > 0) {
-          // Keep pending quotes intact alongside retry tokens so retrying failed targets sends the exact same context.
           const retryTokens = failedTargets
             .map((x) => `@${MODEL_MENTION_PREFIX}${x.provider}${x.model ? `:${x.model}` : ''}`)
             .join(' ')
@@ -217,12 +208,10 @@ export function AgentView({ agent }: { agent: Agent }) {
     if (!went) setSendNextAs(null)
     return went
   }
-  // Stopped with messages queued: they wait instead of going at once.
   const stop = () => {
     if (queued) holdQueue(agent.id, true)
     stopAgent(agent.id)
   }
-  // If a child agent (worker or native sub-agent) was opened in narrow-window inline mode and the user widens the window, dock it into Explorer.
   useEffect(() => {
     if (fitsExplorer && (openWorker || openSub) && !useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
       showExplorerTab(WORKERS_PANEL_ID)
@@ -233,7 +222,6 @@ export function AgentView({ agent }: { agent: Agent }) {
     [agent.id],
   )
 
-  // On normal screens all child agents (workers & native sub-agents) dock side-by-side in the right Explorer; narrow windows fall back inline.
   if (openSub && !fitsExplorer) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
   if (openWorker && !fitsExplorer) return <WorkerView parentId={openWorker.parentId} workerId={openWorker.workerId} />
 
@@ -354,11 +342,9 @@ function placeholderWhileWorking(): string {
   }
 }
 
-/** A new agent in a workspace that has one already (a new tab): a draft. */
 export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const key = `new:${workspaceId}`
   const cwd = useApp((s) => s.workspaces[workspaceId]?.directory)
-  // Another computer's agents, in a workspace of theirs.
   const providers = useProviders()
   const lent = useAgentsHost(workspaceId)
   const trusted = lent?.trusted === true
@@ -410,7 +396,6 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
-    // What another's agent starts with, its Bypass above all, is not for this computer's.
     if (!lent) rememberChoice(activeChoice)
     const ok = await createAgent(workspaceId, { ...activeChoice, ...first })
     setBusy(false)

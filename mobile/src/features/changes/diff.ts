@@ -1,4 +1,3 @@
-// Checkout diff models & patch parsing shared via @aries/core/diffView, plus mobile unifiedRows.
 import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
 
 export {
@@ -23,11 +22,6 @@ export type DiffRow =
   | { type: 'line'; key: string; kind: LineKind; content: string; oldLine?: number; newLine?: number }
   | { type: 'note'; key: string; text: string }
 
-/**
- * The files' rows, one column: each hunk's head (the lines skipped before
- * it), then its lines with their numbers on either side. `heads`: a row
- * naming each file first (a pull request's several files).
- */
 export function unifiedRows(files: DiffFile[], heads: boolean, notes: { binary: string; tooLarge: string }): DiffRow[] {
   const rows: DiffRow[] = []
   files.forEach((file, fi) => {

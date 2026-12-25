@@ -1,4 +1,3 @@
-// Re-exported from @aries/core/pr and @aries/core/diffView (shared with Mobile).
 export { parsePatch } from '@aries/core/diffView'
 export {
   byRepository,

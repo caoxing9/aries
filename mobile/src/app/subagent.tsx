@@ -1,5 +1,3 @@
-// A sub-agent's conversation, read only, kept fresh while it works.
-
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
@@ -46,8 +44,6 @@ export default function SubagentPage() {
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
   }, [items, running, turnDuration])
-  // Preserve `parent.id` so Markdown actions (e.g. "Ask agent" from a PR link) navigate to the real
-  // conversation route; `subId` is passed separately to isolate tool links and live-clock identity.
   const subAgent = useMemo(
     () => (parent ? { ...parent, status: running ? 'running' : 'idle', pending: [] } : undefined),
     [parent, running],

@@ -1,8 +1,3 @@
-// ↑ and ↓ in the composer: what was sent, typed again. A conversation's own
-// messages (a command among them), the draft back past the latest, a menu
-// that stays shut, a new conversation's composer with the project's, and
-// all of it still there when the page is read again.
-//   pnpm run build && node e2e/recall.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch({ serviceBin: process.env.ARIES_SERVICE_BIN })

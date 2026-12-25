@@ -1,8 +1,3 @@
-// The right panel's pages of this area (the explorer): the
-// browser beside the conversation (a reply's links open in it), and the
-// Artifacts page (what the conversation, or its whole project, made); the
-// artifacts shown large, and the question of where links open.
-
 import {
   ChevronLeft,
   ChevronRight,
@@ -59,7 +54,6 @@ import { textKind } from './shown'
 import { extOf, fileUrl } from '@aries/core/text'
 import { WorkingMark } from '@/features/shell/Mark'
 
-/** An empty panel's message, centred: a glyph on a soft disc, a title and a line under it. */
 export function EmptyState({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-12 text-center">
@@ -110,7 +104,6 @@ type WebView = HTMLElement & {
   getTitle(): string
 }
 
-/** A browser tab's name: its page's title, else its host, else "Browser". */
 export function BrowserTabLabel({ tab = BROWSER_PANEL }: { tab?: string }) {
   const browser = useTimelineUi((s) => s.browsers[tab])
   let host = ''
@@ -121,7 +114,6 @@ export function BrowserTabLabel({ tab = BROWSER_PANEL }: { tab?: string }) {
   return <span title={browser?.url || undefined}>{name}</span>
 }
 
-/** A web page beside the conversation, one browser tab's: an address bar over it (back, forward, reload, the default browser), the page under it. */
 export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
   const browser = useTimelineUi((s) => s.browsers[tab]) ?? NO_PAGE
   const page = useRef<WebView | null>(null)
@@ -197,14 +189,11 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {browser.source ? (
-          // `<webview>`: the page in a process of its own, no Node, no preload (`will-attach-webview`).
           <webview
             ref={page as never}
             src={browser.source}
             className="absolute inset-0 flex"
             partition="persist:browser"
-            // Without it a page's new windows (`target=_blank`, `window.open`) are dropped before main sees them; main turns each into a new tab.
-            // A string: React's types say boolean, but React drops a boolean `true` on an attribute it does not know.
             allowpopups={'true' as unknown as boolean}
             data-browser-tab={tab}
           />
@@ -220,7 +209,6 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
   )
 }
 
-/** The kinds a list can be narrowed to, in order, with their words. */
 const KINDS: [string, string][] = [
   ['image', 'Images'],
   ['page', 'Pages'],
@@ -252,12 +240,9 @@ function dayOf(ms: number): string {
 const size = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`
 
-/** What is read of a text file to show: its start (a preview, not the whole of a large one). */
 const TEXT_LIMIT = 200_000
-/** A Markdown file's front matter (`---` … `---`) is not part of what it reads as. */
 const withoutFrontMatter = (text: string) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
 
-/** A text file's text, read once for each path; `null` while it is read or when it cannot be. */
 function useFileText(path: string, enabled: boolean): string | null {
   const [text, setText] = useState<{ path: string; text: string } | null>(null)
   useEffect(() => {
@@ -274,7 +259,6 @@ function useFileText(path: string, enabled: boolean): string | null {
   return text?.path === path ? text.text : null
 }
 
-/** A text file's start in a card: Markdown small and rendered, code as it is; faded out at the foot. */
 function TextPreview({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 'text' }) {
   const text = useFileText(artifact.path, true)
   return (
@@ -298,7 +282,6 @@ function TextPreview({ artifact, kind }: { artifact: Artifact; kind: 'markdown' 
   )
 }
 
-/** A file of this Mac's attached to the next message, as a dropped one is. */
 async function attach(path: string): Promise<void> {
   const agentId = openAgentId()
   if (!agentId) return
@@ -329,7 +312,6 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
         ) : textKind(artifact) ? (
           <TextPreview artifact={artifact} kind={textKind(artifact)!} />
         ) : artifact.kind === 'page' ? (
-          // The page at half size (scripts off, as shown large), not to be pressed into: the card opens it large.
           <div className="pointer-events-none relative h-[170px] overflow-hidden bg-white">
             <iframe
               title={artifact.name}
@@ -370,7 +352,6 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
           </Button>
         </div>
         <span className="text-[11px] text-muted-foreground">{meta}</span>
-        {/* Each label on one line: too narrow for both side by side, the second goes under the first. */}
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -402,7 +383,6 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
 
 const NO_ARTIFACTS: Artifact[] = []
 
-/** The explorer's "Artifacts" page (as T3 Code's artifact wall): what the open conversation made, or every conversation of its project. */
 export function ArtifactsPanel() {
   const agentId = useApp((s) => (s.view.kind === 'workspace' ? s.view.agentId : undefined))
   const running = useApp((s) => (agentId && s.agents[agentId] ? isRunning(s.agents[agentId]) : false))
@@ -410,7 +390,6 @@ export function ArtifactsPanel() {
   const all = useTimelineUi((s) => (agentId ? s.artifacts[artifactsKey(agentId, project)] : undefined))
   const kind = useTimelineUi((s) => s.artifactsKind)
   const picked = useTimelineUi((s) => s.pickedArtifact)
-  // Asked again when the page shows, the conversation changes, or its turn ends (what it made is there then).
   useEffect(() => {
     if (agentId) loadArtifacts()
   }, [agentId, running, project])
@@ -523,7 +502,6 @@ export function ArtifactsPanel() {
   )
 }
 
-/** An artifact as it is: a picture, a page (scripts off), a PDF, a video; anything else its kind and its app. */
 function Shown({ artifact, scripts = false }: { artifact: Artifact; scripts?: boolean }) {
   const ext = extOf(artifact.name || artifact.path) || artifact.extension.replace(/^\./, '').toLowerCase()
   if (artifact.kind === 'image')
@@ -534,8 +512,6 @@ function Shown({ artifact, scripts = false }: { artifact: Artifact; scripts?: bo
       <iframe
         title={artifact.name}
         src={fileUrl(artifact.path)}
-        // `allow-same-origin` gives the page its own origin (`aries-file://local`, not the app's), so
-        // `localStorage` and the like work; it still cannot reach the app's window.
         sandbox={scripts ? 'allow-scripts allow-same-origin' : ''}
         className="size-full border-0 bg-white"
       />
@@ -559,7 +535,6 @@ function Shown({ artifact, scripts = false }: { artifact: Artifact; scripts?: bo
   return <div className="size-full overflow-hidden rounded-lg bg-background">{inner}</div>
 }
 
-/** A text file large: Markdown as a page to read, code as it is; scrolled. */
 function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 'text' }) {
   const text = useFileText(artifact.path, true)
   if (text === null)
@@ -579,7 +554,6 @@ function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 
   )
 }
 
-/** The right panel's Preview tab: the file a reply named, pressed; a page runs its scripts (in a sandbox of its own), as a browser would. */
 export function PreviewPanel() {
   const agentId = useApp((s) => (s.view.kind === 'workspace' ? s.view.agentId : undefined))
   const artifact = useTimelineUi((s) => (agentId ? s.previews[agentId] : undefined))
@@ -623,7 +597,6 @@ export function PreviewPanel() {
   )
 }
 
-/** The files a conversation made, large, over the whole window: arrows (and ← →) to the ones beside it, Escape or the cross to close. */
 export function ArtifactsViewer() {
   const viewing = useTimelineUi((s) => s.viewing)
   useEffect(() => {
@@ -655,11 +628,8 @@ export function ArtifactsViewer() {
       {icon}
     </button>
   )
-  // On the body, and no-drag: the title bars' drag strips (the explorer's runs under the buttons in the
-  // top right corner) take a press as a drag of the window even under an element drawn over them.
   return createPortal(
     <div className="no-drag fixed inset-0 z-50 flex bg-black/55" data-testid="artifacts-viewer">
-      {/* A press on the dark around the file closes it, as Quick Look's. */}
       <div
         className={cn(
           'flex flex-1 items-center justify-center px-[72px] pt-16 pb-6',
@@ -669,9 +639,6 @@ export function ArtifactsViewer() {
       >
         <Shown artifact={artifact} scripts />
       </div>
-      {/* The name sits in the middle: the corner on the left is the window's traffic lights. Only the pill and the
-          buttons take a press: the strips around them (and the arrows' full-height columns below) let it through to
-          the dark, so it closes there as anywhere else. */}
       <div className="pointer-events-none absolute inset-x-4 top-4 grid grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-3">
         <span />
         <div className="pointer-events-auto flex h-8 min-w-0 items-center gap-2 rounded-full bg-black/45 px-3">
@@ -716,7 +683,6 @@ export function ArtifactsViewer() {
   )
 }
 
-/** Where a reply's links open: asked the first time (Claude's dialog), then as chosen (Settings). */
 export function LinkDialog() {
   const url = useTimelineUi((s) => s.askLink)
   return (

@@ -1,5 +1,3 @@
-// Live Follow-ups ("待办") store connected to `todo/*` RPCs and `todo_update` events.
-
 import { create } from 'zustand'
 import { client, failed, notify, onConnected, onServiceEvent, setDraft, showNewWorkspace, useApp } from '@/store/app'
 import { setConfig } from '../pages/store'
@@ -41,7 +39,6 @@ const CHECK_TIMEOUT_MS = 35_000
 const ACTION_TIMEOUT_MS = 85_000
 const BATCH_CHECK_TIMEOUT_MS = 180_000
 
-/** Reuses unchanged TodoItem references across list refreshes so inline cards don't re-render needlessly. */
 export function reconcileTodoItems(prev: TodoItem[], next: TodoItem[]): TodoItem[] {
   if (prev.length === 0) return next
   const byId = new Map<string, TodoItem>()
@@ -113,7 +110,6 @@ export function ensureTodoSubscription(): void {
 
 export async function loadTodos(): Promise<void> {
   const seq = ++loadSeq
-  // Only show loading state before the initial fetch; background refreshes stay quiet.
   if (!useTodos.getState().loaded) {
     useTodos.setState({ loading: true })
   }
@@ -203,9 +199,7 @@ export async function updateTodoDraft(id: string, draftText: string): Promise<vo
     const res = await client.request('todo/update_draft', { id, draftText })
     const item = res.item as TodoItem | undefined
     if (item) upsertItem(item)
-  } catch {
-    // quiet on background draft save
-  }
+  } catch {}
 }
 
 export async function completeTodo(id: string, seal = '已完成'): Promise<TodoItem | null> {
@@ -302,7 +296,6 @@ export async function checkBatchTodos(ids?: string[]): Promise<{
   }
 }
 
-/** Phase 1: ask service (and plugin in read-only preview mode) for exact destination + text + single-use confirmToken. */
 export async function prepareTodoAction(
   id: string,
   draftText?: string,
@@ -340,7 +333,6 @@ function handoffStartAgent(prompt: string, cwd?: string): void {
   showNewWorkspace(matched?.id)
 }
 
-/** Phase 2: execute a pre-verified action bound to its single-use `confirmToken` and `expectedRevision`. */
 export async function runTodoAction(
   itemId: string,
   prepared: PreparedAction,

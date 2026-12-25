@@ -1,13 +1,5 @@
-// What the README's and the site's pictures stand on: a wallpaper for each
-// mode, and the app's window drawn on it from a capture of its page alone
-// (transparent where the sidebar is): the sidebar's material with the
-// wallpaper through it, the corners, the traffic lights and the shadow, as
-// macOS draws them. Nothing is taken from the screen, so the windows stay
-// out of the way of whoever is at the Mac.
-
 import { readFileSync } from 'node:fs'
 
-/** The desktop behind the window, light and dark (CSS backgrounds). */
 export const WALLPAPER = {
   light: `
     radial-gradient(60% 75% at 8% 100%, #ffc9b0 0%, transparent 70%),
@@ -22,10 +14,8 @@ export const WALLPAPER = {
     linear-gradient(180deg, #0b0820 0%, #1a0f33 55%, #2b1144 100%)`,
 }
 
-/** Around the window in a picture: the wallpaper its shadow falls on, in points. */
 export const MARGIN = 56
 
-/** The styles of `windowHtml`. */
 export const WINDOW_CSS = `
   .window{position:relative;border-radius:16px}
   .window .page{position:relative;display:block;width:100%;border-radius:16px}
@@ -38,7 +28,6 @@ export const WINDOW_CSS = `
   .window.dark-mode .material{background:#2c2b30b8}
   .window.dark-mode .edge{box-shadow:inset 0 0 0 .5px #ffffff2e}`
 
-/** The window with `src` (its page's capture) in it, `width` points wide, in `mode`. */
 export const windowHtml = (src, width, mode) => `
   <div class="window ${mode}-mode" style="width:${width}px">
     <div class="material"></div>
@@ -49,7 +38,6 @@ export const windowHtml = (src, width, mode) => `
 
 export const dataUrl = (path) => `data:image/png;base64,${readFileSync(path).toString('base64')}`
 
-/** Draws `body` on the mode's wallpaper, `size` points, at twice the pixels, into `path`. */
 async function draw(browser, body, size, mode, path) {
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: 2 })
   await page.setContent(`<!doctype html><style>
@@ -62,7 +50,6 @@ async function draw(browser, body, size, mode, path) {
   await page.close()
 }
 
-/** The window, `size` points, on its wallpaper. */
 export const drawWindow = (browser, src, size, mode, path) =>
   draw(
     browser,
@@ -72,7 +59,6 @@ export const drawWindow = (browser, src, size, mode, path) =>
     path,
   )
 
-/** A sheet alone (its capture, `size` points, corners of `radius`) on the wallpaper, with `room` on its right for the phone. */
 export const drawSheet = (browser, src, size, radius, room, mode, path) =>
   draw(
     browser,

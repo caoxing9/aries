@@ -116,7 +116,6 @@ describe('subagents unified child model', () => {
       parentId: 'p1',
       id: 'w1',
     })
-    // Phase 1 workers (w1, w2) + live worker (w5) + native subagents (s2, s1)
     expect(siblings.map(childKey)).toEqual(['worker:w1', 'worker:w2', 'worker:w5', 'native:s2', 'native:s1'])
   })
 
@@ -169,13 +168,11 @@ describe('subagents unified child model', () => {
     expect(sum.completedCount).toBe(1)
     expect(sum.runningCount).toBe(1)
 
-    // When a native subagent is explicitly opened, panel selection resolves to native (NOT fallback worker w2!)
     expect(resolvePanelSelectedChild('p1', parent, [w1, w2], [s1, s2], null, { parentId: 'p1', id: 's2' })).toEqual({
       kind: 'native',
       parentId: 'p1',
       id: 's2',
     })
-    // When neither is explicitly selected, resolves to the highest-urgency child (running worker w2)
     expect(resolvePanelSelectedChild('p1', parent, [w1, w2], [s1, s2], null, null)).toEqual({
       kind: 'worker',
       parentId: 'p1',

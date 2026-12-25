@@ -1,8 +1,3 @@
-// Mobile "Needs you" Decisions screen: aggregates pending approvals/questions
-// across all conversations & supervised workers, paused/failed problems with
-// 1-tap Resume, ready workers with unapplied worktree diffs or isolated-dir
-// artifacts (1-tap Apply/Copy or Inspect), and unseen finished conversations.
-
 import { router, Stack } from 'expo-router'
 import { useMemo } from 'react'
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
@@ -97,7 +92,6 @@ export function DecisionsScreen() {
           </View>
         )}
 
-        {/* 1. Decisions (inline permission & question cards across all threads & workers) */}
         {decisions.length > 0 && (
           <View className="gap-2.5">
             <SectionHeader title={t('Decisions')} count={decisions.length} tone="primary" />
@@ -131,7 +125,6 @@ export function DecisionsScreen() {
           </View>
         )}
 
-        {/* 2. Problems (stopped collaboration, tripped circuit breakers, failed/interrupted turns) */}
         {problems.length > 0 && (
           <View className="gap-2">
             <SectionHeader
@@ -262,7 +255,6 @@ export function DecisionsScreen() {
           </View>
         )}
 
-        {/* 3. Ready to review (finished workers with diffs/artifacts/outputs) */}
         {readyWorkers.length > 0 && (
           <View className="gap-2">
             <SectionHeader title={t('Ready to review')} count={readyWorkers.length} tone="muted" />

@@ -1,4 +1,3 @@
-// Re-exported from @aries/core/pr (shared by Desktop and Mobile).
 export {
   byRepository,
   type Check,

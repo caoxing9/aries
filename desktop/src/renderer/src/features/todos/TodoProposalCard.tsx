@@ -1,6 +1,3 @@
-// Compact inline follow-up proposal strip rendered in the conversation timeline
-// when Aries's `aries_todo` MCP proposes a follow-up, allowing 1-click accept ("好") or dismiss ("不用").
-
 import { Check, Sparkles, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { showPage } from '@/store/app'

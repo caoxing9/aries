@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ran: string[][] = []
-/** What `gh` answers, by its arguments. */
 let reply: (args: string[]) => string = () => '[]'
 
 vi.mock('electron', () => ({ ipcMain: { handle: () => {} } }))

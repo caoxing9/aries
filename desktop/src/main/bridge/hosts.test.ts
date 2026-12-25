@@ -60,7 +60,6 @@ describe('saved hosts', () => {
     trustHost(lender.id, false)
     expect(isTrusted(lender.id)).toBe(false)
     trustHost(lender.id, true)
-    // Paired anew, it is trusted anew: by the user's hand, from the start.
     removeHost(lender.id)
     expect(isTrusted(addHost('Mini', lender.url, '').id)).toBe(false)
     const paired = addHost('Mini', lender.url, '', true)

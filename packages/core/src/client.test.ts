@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ConnState, type Link, type Opened, ServiceClient } from './client'
 
-/** A link the test drives: it answers the hello with `server_info`, and echoes requests back answered. */
 function fakeLink(refuse = false): Link & { drop(): void } {
   let listener: (frame: string | Uint8Array) => void = () => {}
   let end: () => void = () => {}
@@ -63,7 +62,6 @@ describe('ServiceClient', () => {
     client.start()
     await vi.advanceTimersByTimeAsync(40)
     expect(client.latency).toBe(40)
-    // 40, 400 → 400 (the upper of two); then 40, 50, 60, 400, 2000 → 60: one slow pong does not take it.
     for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(10_000)
     expect(client.latency).toBe(60)
     expect(seen).toContain(400)
@@ -111,7 +109,6 @@ describe('ServiceClient', () => {
     await vi.advanceTimersByTimeAsync(0)
     client.onState((s) => states.push(s.status))
     client.reconnect()
-    // At once, not after a wait.
     await vi.advanceTimersByTimeAsync(0)
     expect(client.state.status).toBe('open')
     expect(states).not.toContain('closed')
@@ -198,7 +195,6 @@ describe('ServiceClient', () => {
     await vi.advanceTimersByTimeAsync(250)
     expect(client.state.status).toBe('open')
 
-    // Lost again a second later: it did not last, so this one waits.
     await vi.advanceTimersByTimeAsync(1000)
     links[1].drop()
     await vi.advanceTimersByTimeAsync(0)
@@ -207,7 +203,6 @@ describe('ServiceClient', () => {
     await vi.advanceTimersByTimeAsync(waited)
     expect(client.state.status).toBe('open')
 
-    // Up for 30 s: lost, it is retried at once again.
     await vi.advanceTimersByTimeAsync(30_000)
     links[2].drop()
     await vi.advanceTimersByTimeAsync(0)

@@ -1,4 +1,3 @@
-// The slash list is asked for each time it opens, so a skill put in since shows.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { client } from '@/store/app'
 import {
@@ -14,7 +13,6 @@ import type { Item } from '@aries/core/timeline'
 
 type Answer = { resolve: (value: unknown) => void; reject: (error: unknown) => void }
 
-/** `client.request` held: each question waits until the test answers it. */
 function held() {
   const answers: Answer[] = []
   const request = vi

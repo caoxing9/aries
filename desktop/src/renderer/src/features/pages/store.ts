@@ -1,8 +1,3 @@
-// What the app's pages keep between visits: the overlays they open (the
-// palette, the project dialogs), the service's own config, and each
-// provider's diagnostic and sign-in. Loaded on every connect; changed
-// through the service and read back from its answers.
-
 import { create } from 'zustand'
 import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
@@ -13,7 +8,6 @@ import { type Diagnostic, parseDiagnostic } from './records'
 
 type Json = Record<string, unknown>
 
-/** Where a provider's sign-in from here stands. */
 export type SignIn =
   | { step: 'starting' }
   | {
@@ -21,7 +15,7 @@ export type SignIn =
       url: string
       code?: string
       paste: boolean
-      /** The Antigravity page shows a code to paste back. */ codeLogin?: boolean
+      codeLogin?: boolean
     }
   | { step: 'verifying' }
   | { step: 'done' }
@@ -29,18 +23,13 @@ export type SignIn =
 
 interface PagesState {
   paletteOpen: boolean
-  /** The Add project dialog, and on which of its tabs. */
   addProject: 'open' | 'create' | null
-  /** The project whose settings file is open. */
   projectSettings: Project | null
-  /** The service's config (`get_daemon_config_request`); null until it answers. */
   config: Json | null
   configError?: string
   diagnostics: Record<string, Diagnostic | 'loading'>
   signIns: Record<string, SignIn>
-  /** A local CLI's update, by the program the service runs: how it was installed, its newest version, an update under way or failed. */
   agentUpdates: Record<string, AgentUpdate>
-  /** Installing an agent Aries installs itself (Claude Code, Codex), by provider. */
   agentInstalls: Installs
 }
 
@@ -69,9 +58,6 @@ export const openPalette = (open = true): void => set({ paletteOpen: open })
 export const openAddProject = (tab: 'open' | 'create' = 'open'): void => set({ addProject: tab })
 export const openProjectSettings = (project: Project | null): void => set({ projectSettings: project })
 
-// ---------------------------------------------------------------------------
-// The service's config
-
 export async function loadConfig(): Promise<void> {
   try {
     const payload = await client.request('get_daemon_config_request')
@@ -81,7 +67,6 @@ export async function loadConfig(): Promise<void> {
   }
 }
 
-/** The value at `/a/b` of the config. */
 export function configAt(config: Json | null, pointer: string): unknown {
   let node: unknown = config
   for (const key of pointer.replace(/^\//, '').split('/')) {
@@ -91,7 +76,6 @@ export function configAt(config: Json | null, pointer: string): unknown {
   return node
 }
 
-/** The patch that sets only `pointer` to `value`: the service merges it, so every other key stays. */
 export function configPatch(pointer: string, value: unknown): Json {
   const keys = pointer.replace(/^\//, '').split('/')
   const patch: Json = {}
@@ -120,7 +104,6 @@ function merge(target: Json, patch: Json): Json {
   return out
 }
 
-/** Changes the service's config by a patch; shown at once, the service's answer replaces it. */
 export async function patchConfig(patch: Json, what = 'Could not save the setting'): Promise<boolean> {
   const before = usePages.getState().config
   if (before && !('removeProviders' in patch)) set({ config: merge(before, patch) })
@@ -137,9 +120,6 @@ export async function patchConfig(patch: Json, what = 'Could not save the settin
 
 export const setConfig = (pointer: string, value: unknown): Promise<boolean> => patchConfig(configPatch(pointer, value))
 
-// ---------------------------------------------------------------------------
-// Providers: diagnostics and sign-ins
-
 export async function loadDiagnostic(provider: string): Promise<void> {
   set((s) => ({ diagnostics: { ...s.diagnostics, [provider]: s.diagnostics[provider] ?? 'loading' } }))
   try {
@@ -151,10 +131,8 @@ export async function loadDiagnostic(provider: string): Promise<void> {
   }
 }
 
-/** Forgets how the last sign-in went (an account just added starts afresh). */
 export const clearSignIn = (provider: string): void => setSignIn(provider, null)
 
-/** Asks every provider for its version and sign-in again, the service for its list, and re-checks local CLI updates. */
 export function refreshProviders(ids: string[]): void {
   client.request('refresh_providers_snapshot_request', undefined, 60_000).catch(() => {})
   const checked = new Set<string>()
@@ -169,7 +147,6 @@ export function refreshProviders(ids: string[]): void {
   }
 }
 
-/** Has `provider`'s CLI list its models anew (Claude Code's catalog, Antigravity's over ACP). */
 export async function refreshProviderModels(provider: string): Promise<boolean> {
   try {
     await client.request('refresh_providers_snapshot_request', { provider }, 60_000)
@@ -189,7 +166,6 @@ function setSignIn(provider: string, signIn: SignIn | null): void {
   })
 }
 
-/** Signs a provider in through its page in the browser (Codex with ChatGPT, Antigravity with Google). */
 export async function signIn(provider: string, device = false): Promise<void> {
   setSignIn(provider, { step: 'starting' })
   try {
@@ -207,7 +183,6 @@ export async function signIn(provider: string, device = false): Promise<void> {
       setSignIn(provider, { step: 'failed', error: 'No sign-in page was returned' })
       return
     }
-    // The sign-in, waited on for as long as a person takes.
     const done = await client.request('provider.login.wait.request', { provider }, 15 * 60_000)
     if (done.success === true) {
       setSignIn(provider, { step: 'done' })
@@ -223,7 +198,6 @@ export async function signIn(provider: string, device = false): Promise<void> {
   }
 }
 
-/** The code or address pasted back from the sign-in page. */
 export async function sendSignInReply(provider: string, url: string): Promise<void> {
   try {
     await client.request('provider.login.callback.request', { provider, url })
@@ -248,12 +222,6 @@ export async function signOut(provider: string): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// The agents' CLIs on this Mac: their updates, installing them, and the ones the service does not find
-
-/** Whether the computer connected to is this Mac (a space of it). */
 function onThisMac(): boolean {
   const conn = useApp.getState().conn
   return conn.status === 'open' && !!window.aries?.settings && localHost
@@ -281,7 +249,6 @@ function bumpAgentUpdateGen(path: string): number {
   return next
 }
 
-/** Looks up how the CLI at `path` was installed and its newest version (once a run, or again when `force` is set). */
 export async function loadAgentUpdate(path: string, force = false): Promise<void> {
   if (!onThisMac()) return
   const existing = usePages.getState().agentUpdates[path]
@@ -311,13 +278,11 @@ export async function loadAgentUpdate(path: string, force = false): Promise<void
       },
     }))
   } catch {
-    // nothing to offer
   } finally {
     if (checkingAgentUpdates.get(path) === gen) checkingAgentUpdates.delete(path)
   }
 }
 
-/** Updates the CLI at `path` the way it was installed, then asks the providers again. */
 export async function updateAgent(path: string, providers: string[]): Promise<void> {
   const now = usePages.getState().agentUpdates[path]
   if (!now?.install || now.updating) return
@@ -342,18 +307,15 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
   }
 }
 
-/** Installs an agent's CLI with its own installer, then asks the providers again. */
 export async function installAgent(provider: string): Promise<void> {
   if (usePages.getState().agentInstalls[provider]?.running) return
   set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true, startedAt: Date.now() } } }))
   let error: string | undefined
   try {
-    // On the host the provider runs on, by its own installer: minutes on a slow line.
     await client.request('provider.install.request', { provider }, 16 * 60_000)
   } catch (e) {
     error = (e as Error).message
   }
-  // The service told how it ended already (with its log, when it failed); one that tells nothing is answered here.
   set((st) => {
     const now = st.agentInstalls[provider]
     if (!now?.running) return st
@@ -365,7 +327,6 @@ export async function installAgent(provider: string): Promise<void> {
   if (!error) refreshProviders([provider])
 }
 
-/** Stops the install of a provider's CLI, where it runs. */
 export function cancelInstall(provider: string): void {
   client.request('provider.install.cancel.request', { provider }).catch(() => {})
 }
@@ -374,22 +335,15 @@ onServiceEvent('provider.install.update', (payload) => {
   set((st) => ({ agentInstalls: installTold(st.agentInstalls, payload, Date.now()) }))
 })
 
-// An install goes on without this window: what runs is asked on every (re)connect.
 onConnected(() => {
   client.request('provider.installs.request').then(
     (payload) => set((st) => ({ agentInstalls: installsListed(st.agentInstalls, payload, Date.now()) })),
-    // A service from before it told its installs.
     () => {},
   )
 })
 
 const bundledSent = new Set<string>()
 
-/**
- * Claude Code and Codex the service does not find (installed where its
- * `PATH` does not reach, or only inside the Claude and Codex apps): the
- * service is pointed at them, and follows the app's CLI to its updates.
- */
 async function useBundledClis(): Promise<void> {
   if (!onThisMac()) return
   const { providers } = useApp.getState()
@@ -421,7 +375,6 @@ onConnected(() => {
 useApp.subscribe((st, before) => {
   if (st.providers !== before.providers && usePages.getState().config) void useBundledClis()
 })
-// Another client changed the providers: the config may have changed with them.
 onServiceEvent('providers_snapshot_update', () => {
   if (usePages.getState().config) void loadConfig()
 })

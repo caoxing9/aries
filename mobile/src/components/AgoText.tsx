@@ -1,7 +1,3 @@
-// Live relative timestamp (`ago(at)`) isolated to a single leaf `<Text>` backed
-// by one shared 60-second ticker so memoized list rows stay untouched while
-// visible timestamps stay accurate over time.
-
 import { memo, useEffect, useState } from 'react'
 import { Text } from 'react-native'
 import { ago } from '@aries/core/time'

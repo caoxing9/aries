@@ -1,6 +1,3 @@
-// Organizing the sidebar, as Claude's: by project, in one list, by agent;
-// sorted; by the user's own groups.
-//   pnpm run build && node e2e/sidebar-organize.mjs [en|zh]
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 
@@ -21,7 +18,6 @@ async function pass(lang) {
       .first()
       .click()
     for (const [i, item] of path.entries()) {
-      // Submenus by the keyboard (→), as one would without a pointer; the last item pressed.
       const entry = page.getByRole('menuitem', { name: item, exact: i === path.length - 1 })
       await entry.waitFor()
       if (i < path.length - 1) {
@@ -35,7 +31,6 @@ async function pass(lang) {
     await sidebar.getByText('Create the invoice notes').waitFor()
     check((await page.getByTestId('project-list').getAttribute('data-organize')) === 'project', 'by project at first')
 
-    // In one list: every conversation its own row, none grouped under a workspace.
     await organize(T('Organize sidebar', '整理侧边栏'), T('In one list', '单一列表'))
     await page.locator('[data-organize="list"]').waitFor()
     await sidebar.getByText(T('Recents', '最近')).first().waitFor()
@@ -46,19 +41,16 @@ async function pass(lang) {
     )
     await shot('1-list')
 
-    // By agent: a group per agent.
     await organize(T('Organize sidebar', '整理侧边栏'), T('By agent', '按智能体'))
     await page.locator('[data-organize="agent"]').waitFor()
     await sidebar.getByRole('button', { name: 'Claude', exact: true }).waitFor()
     check(true, 'by agent: a Claude group')
     await shot('2-by-agent')
 
-    // Sorted by creation.
     await organize(T('Sort by', '排序方式'), T('Date created', '创建时间'))
     const sort = await page.evaluate(() => JSON.parse(localStorage.getItem('aries.layout') ?? '{}').organize?.sort)
     check(sort === 'created', 'sorted by date created, and kept')
 
-    // By the user's own groups: only once turned on in Settings.
     await sidebar
       .getByRole('button', { name: T('Organize sidebar', '整理侧边栏') })
       .first()
@@ -80,7 +72,6 @@ async function pass(lang) {
     await page.reload()
     await sidebar.getByTestId('conversation-row').first().waitFor()
 
-    // A group made by hand, a conversation moved in from its menu.
     await organize(T('Organize sidebar', '整理侧边栏'), T('By group', '按自定义分组'))
     await page.locator('[data-organize="group"]').waitFor()
     await sidebar.getByRole('button', { name: T('New group…', '新建分组…') }).click()
@@ -97,14 +88,12 @@ async function pass(lang) {
     await page.getByRole('menuitem', { name: 'Acme', exact: true }).click()
     await acme.getByText('Create the invoice notes').waitFor()
     check(true, 'moved into Acme')
-    // Or dragged onto the group.
     const ungrouped = sidebar.locator('[data-testid="sidebar-section"]:not([data-group])').last()
     const dragged = ungrouped.getByTestId('conversation-row').first()
     const name = (await dragged.innerText()).split('\n')[0].trim()
     await dragged.dragTo(acme.getByRole('button', { name: 'Acme', exact: true }))
     await acme.getByText(name).waitFor()
     check((await acme.getByTestId('conversation-row').count()) === 2, `dragged “${name}” into Acme`)
-    // Kept by the service (every client's), not this window: so after a reload.
     await page.reload()
     await acme.getByText('Create the invoice notes').waitFor()
     check(
@@ -112,7 +101,6 @@ async function pass(lang) {
       'kept by the service: Acme still has both after a reload',
     )
     await shot('3-by-group')
-    // A second group, dragged by its heading above the first; kept by the service too.
     await sidebar.getByRole('button', { name: T('New group…', '新建分组…') }).click()
     await page.getByRole('dialog').locator('input').fill('Beta')
     await page.getByRole('button', { name: T('Create', '创建') }).click()
@@ -142,7 +130,6 @@ async function pass(lang) {
     await page.reload()
     await sidebar.getByRole('button', { name: 'Beta', exact: true }).waitFor()
     check((await names()).join() === 'Beta,Acme', 'the order kept by the service after a reload')
-    // One who had groups before the setting (off, never on here): it comes on by itself, once.
     await page.evaluate(() => {
       const s = JSON.parse(localStorage.getItem('aries.settings') ?? '{}')
       localStorage.setItem('aries.settings', JSON.stringify({ ...s, customGroups: false }))

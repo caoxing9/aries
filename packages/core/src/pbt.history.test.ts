@@ -1,6 +1,3 @@
-// Property-based test suite derived from Aries's full git bug-fix history (P1-P23).
-// Deterministic Mulberry32 PRNG, zero external dependencies, fast (<1s).
-
 import { describe, expect, it } from 'vitest'
 import zhApp from './i18n/zh/app.json'
 import zhCommon from './i18n/zh/common.json'
@@ -40,9 +37,6 @@ import {
 } from './sidebar'
 import { applyLive, cutBefore, type Item, joinLive, settled } from './timeline'
 import { nowDoing } from './tools'
-
-// ---------------------------------------------------------------------------
-// Deterministic seeded PRNG & generator helpers
 
 function makeRng(seed: number) {
   let s = seed >>> 0
@@ -127,9 +121,6 @@ function isoFromMinutes(m: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + m * 60_000).toISOString()
 }
 
-// ---------------------------------------------------------------------------
-// P1–P4: timeline.ts & session.ts
-
 describe('PBT history: timeline.ts & session.ts (P1–P4)', () => {
   it('P1: joinLive suppresses replayed seq <= endCursor.seq and strictly advances on newer seq', () => {
     forall(200, 1001, (rng) => {
@@ -182,11 +173,8 @@ describe('PBT history: timeline.ts & session.ts (P1–P4)', () => {
       const target = rng.pick(userIds)
       const cut = cutBefore(items, target.id)
       expect(cut).toEqual(items.slice(0, target.idx))
-      // Idempotency
       expect(cutBefore(cut, target.id)).toEqual(cut)
-      // Unknown id is a no-op
       expect(cutBefore(items, 'non-existent-id')).toEqual(items)
-      // Never contains target id
       expect(cut.some((it) => it.kind === 'user' && it.messageId === target.id)).toBe(false)
     })
   })
@@ -218,7 +206,6 @@ describe('PBT history: timeline.ts & session.ts (P1–P4)', () => {
       }
 
       const checkPerTurnTodo = (list: Item[]) => {
-        // Split raw into turns and compare last todo per turn
         const rawTurns: Item[][] = [[]]
         for (const it of raw) {
           if (it.kind === 'user' && rawTurns[rawTurns.length - 1].length > 0) rawTurns.push([])
@@ -285,9 +272,6 @@ describe('PBT history: timeline.ts & session.ts (P1–P4)', () => {
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// P5–P6: diff.ts
 
 describe('PBT history: diff.ts (P5–P6)', () => {
   const DIFF_LINES = ['a', 'b', 'c', '', '+plus', '-minus', '+++ b/x', '--- a/x', '@@ -1,1 +1,1 @@', '  ctx', '中文行']
@@ -356,11 +340,8 @@ describe('PBT history: diff.ts (P5–P6)', () => {
         expect(added).toBe(0)
         expect(removed).toBe(0)
       } else {
-        // Reconstruction
         expect(applyUnifiedHunks(splitLines(oldText), lines)).toEqual(splitLines(newText))
-        // Conservation law
         expect(added - removed).toBe(lineCount(newText) - lineCount(oldText))
-        // Hunk-aware classifier & counter agree even when lines start with +++/---/@@
         const withHeaders = ['diff --git a/f b/f', '--- a/f', '+++ b/f', ...lines]
         const [countedAdd, countedDel] = countUnifiedDiff(withHeaders.join('\n'))
         expect(countedAdd).toBe(added)
@@ -373,9 +354,6 @@ describe('PBT history: diff.ts (P5–P6)', () => {
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// P7–P10: fold.ts
 
 describe('PBT history: fold.ts (P7–P10)', () => {
   it('P7: made() never returns a cited URL or filename appearing only inside a URL', () => {
@@ -430,11 +408,9 @@ describe('PBT history: fold.ts (P7–P10)', () => {
       for (const display of ['quiet', 'stream'] as const) {
         for (const running of [true, false]) {
           const rows = foldAs(items, running, {}, display)
-          // P10: strictly unique rowKeys
           const keys = rows.map(rowKey)
           expect(new Set(keys).size).toBe(keys.length)
 
-          // P8: in quiet mode every assistant item is present in original order
           if (display === 'quiet') {
             const shownAssistants = rows
               .filter((r): r is Extract<typeof r, { kind: 'item' }> => r.kind === 'item')
@@ -445,7 +421,6 @@ describe('PBT history: fold.ts (P7–P10)', () => {
         }
       }
 
-      // P9: thought-only turn keeps thought row before assistant row both live and settled
       const thoughtTurn: Item[] = [
         { kind: 'user', text: 'hi', messageId: 't1', at: '2026-01-01T00:00:00.000Z' },
         { kind: 'reasoning', text: 'hmm' },
@@ -457,21 +432,16 @@ describe('PBT history: fold.ts (P7–P10)', () => {
         const ansIdx = rows.findIndex((r) => r.kind === 'item' && r.index === 2)
         expect(thIdx).toBeGreaterThan(-1)
         expect(ansIdx).toBeGreaterThan(thIdx)
-        // Never emits a 0-tool 'group' or 'work' row on a thought-only turn
         expect(rows.some((r) => r.kind === 'group' || r.kind === 'work')).toBe(false)
       }
     })
   })
 })
 
-// ---------------------------------------------------------------------------
-// P11: tools.ts
-
 describe('PBT history: tools.ts (P11)', () => {
   it('P11: nowDoing respects turn boundary and prioritizes running tool over interim assistant text', () => {
     forall(200, 1011, (rng) => {
       const items: Item[] = []
-      // Previous turn with a stale running tool
       items.push({ kind: 'user', text: 'old turn' })
       items.push({
         kind: 'tool',
@@ -511,15 +481,11 @@ describe('PBT history: tools.ts (P11)', () => {
         expect(doing.kind).toBe('shell')
         expect(doing.kind).not.toBe('said')
       } else {
-        // Must NEVER bleed stale running tool from previous turn
         expect(doing.kind).not.toBe('shell')
       }
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// P12–P14: sidebar.ts
 
 describe('PBT history: sidebar.ts (P12–P14)', () => {
   it('P12–P13: sidebar sort consistency across hierarchy, ⌘1-9 parity, and visibility invariants', () => {
@@ -574,7 +540,6 @@ describe('PBT history: sidebar.ts (P12–P14)', () => {
         const gs = groups(lists)
         const flat = sidebarEntries(lists, [])
 
-        // P12: pinned conversations sorted non-increasing by sortStamp
         const pinnedGroup = gs.find((g) => !g.project)
         if (pinnedGroup) {
           for (let i = 1; i < pinnedGroup.conversations.length; i++) {
@@ -584,7 +549,6 @@ describe('PBT history: sidebar.ts (P12–P14)', () => {
           }
         }
 
-        // P12: within every workspaceEntry, conversations are sorted non-increasing by sortStamp
         for (const g of gs) {
           for (const w of g.workspaces) {
             const entry = workspaceEntry(w, agents, openWs, sort)
@@ -598,7 +562,6 @@ describe('PBT history: sidebar.ts (P12–P14)', () => {
           }
         }
 
-        // P13: archived & supervised workers NEVER appear in groups or sidebarEntries
         for (const e of flat) {
           if (e.kind === 'conversation') {
             const a = agents[e.agentId]
@@ -606,14 +569,12 @@ describe('PBT history: sidebar.ts (P12–P14)', () => {
             expect(isSupervisedWorker(a)).toBe(false)
           }
         }
-        // Check hiddenRuns contract for scheduled-only workspaces
         const hidden = hiddenRuns(Object.values(agents), openWs)
         for (const wid of Object.keys(workspaces)) {
           const nonWorkers = Object.values(agents).filter((a) => !isSupervisedWorker(a) && a.workspaceId === wid)
           const allScheduled = nonWorkers.length > 0 && nonWorkers.every((a) => a.scheduled)
           expect(hidden.has(wid)).toBe(allScheduled && wid !== openWs)
         }
-        // P12: flat sidebarEntries matches collapsing nothing across groups
         expect(gs.map(groupKey).length).toBe(gs.length)
       }
     })
@@ -636,9 +597,6 @@ describe('PBT history: sidebar.ts (P12–P14)', () => {
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// P15–P17: attention.ts
 
 describe('PBT history: attention.ts (P15–P17)', () => {
   it('P15: globalAttentionSummary total === decisions + problems + readyWorkers; idle finished chats contribute 0', () => {
@@ -667,7 +625,6 @@ describe('PBT history: attention.ts (P15–P17)', () => {
       expect(sum.total).toBe(sum.decisions.length + sum.problems.length + sum.readyWorkers.length)
       expect(globalAttentionCount(agents)).toBe(sum.total)
 
-      // Pure finished unread chats MUST contribute 0
       const finishedUnread: Record<string, Agent> = {}
       for (let i = 0; i < 6; i++) {
         finishedUnread[`u-${i}`] = makeAgent({
@@ -718,19 +675,14 @@ describe('PBT history: attention.ts (P15–P17)', () => {
             : [],
         })
       }
-      // Identical map or deep-cloned unchanged map => 0 alerts
       expect(alertsBetween(map, map)).toEqual([])
       const cloned = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, { ...v, pending: [...v.pending] }]))
       expect(alertsBetween(map, cloned)).toEqual([])
 
-      // Newly seen agents emit 0 alerts
       expect(alertsBetween({}, map)).toEqual([])
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// P18–P23: models.ts, conversation.ts, markAscii.ts, i18n, github.ts, newFolder.ts
 
 describe('PBT history: models, conversation, markAscii, i18n, github, newFolder (P18–P23)', () => {
   it('P18: pickableModels provides Claude aliases when empty and always retains current without duplicates', () => {
@@ -790,7 +742,7 @@ describe('PBT history: models, conversation, markAscii, i18n, github, newFolder 
     for (let tick = -5; tick < 20; tick++) {
       const frame = asciiDanceAt(tick)
       const blocks = asciiBlocks(frame)
-      expect(asciiBlocks(frame)).toBe(blocks) // WeakMap memoization
+      expect(asciiBlocks(frame)).toBe(blocks)
       const seenParts = new Set<string>()
       let rectCells = 0
       const w = MARK_VIEW / frame.text[0].length
@@ -842,7 +794,6 @@ describe('PBT history: models, conversation, markAscii, i18n, github, newFolder 
         seen.set(k, { file, val: v })
         const kCount = (k.match(/\{\}/g) ?? []).length
         const vCount = (v.match(/\{\}/g) ?? []).length
-        // `plural(1, '1 item', '{} items')` passes `n=1` into the `one` template, so `1 ...` keys allow vCount <= 1.
         if (kCount === 0 && /(?:^|\s)1\s/.test(k)) {
           expect(vCount, `Placeholder mismatch for ${JSON.stringify(k)} in ${file}`).toBeLessThanOrEqual(1)
         } else {

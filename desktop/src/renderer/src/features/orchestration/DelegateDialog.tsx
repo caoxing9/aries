@@ -1,8 +1,3 @@
-// Unified cross-model collaboration modal with progressive disclosure:
-// First screen asks ONLY two things — who to ask (Auto-route or 1+ models) and
-// what to do — while summarizing Isolation, Context, Delivery, Model, Permissions,
-// and Label in a single calm natural-language strip that expands on click.
-
 import {
   AlertTriangle,
   Check,
@@ -69,7 +64,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
       (workspace?.additions ?? 0) > 0 ||
       (workspace?.deletions ?? 0) > 0)
 
-  // Order signed-in other providers first so cross-model collaboration is one click away.
   const ordered = useMemo(
     () => [
       ...providers.filter((p) => p.id !== state.agent.provider && p.signedIn),
@@ -108,7 +102,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const routeSeq = useRef(0)
 
   const [selectedProviders, setSelectedProviders] = useState<string[]>(initialSelected)
-  // Preserves multi-model targets on the same provider (e.g. `@codex:gpt-5.4 @codex:o3`) until the user edits selection.
   const [pinnedTargets, setPinnedTargets] = useState(() =>
     initialTargets.length > initialSelected.length ? initialTargets : null,
   )
@@ -146,7 +139,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const [showOptions, setShowOptions] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
-  // Live Meta-Router dry-run preview whenever auto-route parameters change.
   useEffect(() => {
     if (!autoRoute) {
       setRoutePreview(null)
@@ -173,7 +165,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
       })
   }, [autoRoute, preferQuota, routeStrategy, state.agent])
 
-  // If `diff` was selected but git status settles as clean / non-git, fall back to `clean`.
   const effectiveContextMode: ContextMode = contextMode === 'diff' && !hasGitChanges ? 'clean' : contextMode
 
   const toggleProvider = (id: string) => {
@@ -281,7 +272,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         </DialogHeader>
 
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-1">
-          {/* Step 1: Target selection (Auto-route or 1+ providers) */}
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -328,7 +318,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               )}
             </div>
 
-            {/* Calm 1-line live route preview when Auto-route is enabled */}
             {autoRoute && (
               <div
                 className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-[12.5px]"
@@ -362,7 +351,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             )}
           </div>
 
-          {/* Attached context preview strip (only shown when triggered from a message / worker / note) */}
           {effectiveContextMode === 'attach' && attachments.length > 0 && (
             <div
               className="flex items-start gap-2.5 rounded-xl border bg-muted/30 px-3 py-2 text-[12px] text-muted-foreground"
@@ -391,7 +379,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             </div>
           )}
 
-          {/* Step 2: Focused instruction textarea */}
           <textarea
             autoFocus
             rows={5}
@@ -411,7 +398,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             className="scroll-thin min-h-[132px] w-full resize-y rounded-xl border bg-background px-3.5 py-2.5 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
           />
 
-          {/* Progressive disclosure summary strip for secondary controls */}
           <div className="flex flex-col overflow-hidden rounded-xl border bg-muted/20">
             <button
               type="button"
@@ -432,7 +418,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                 className="flex flex-col gap-3.5 border-t bg-background/60 px-3.5 py-3.5"
                 data-testid="delegate-options-panel"
               >
-                {/* Isolation mode */}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -476,7 +461,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </button>
                 </div>
 
-                {/* Context + Delivery */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="mr-0.5 text-[12px] font-medium text-muted-foreground">{t('Context')}</span>
@@ -524,7 +508,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </div>
                 </div>
 
-                {/* Auto-route strategy OR explicit model/permissions selectors */}
                 {autoRoute ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {(['different_family', 'different_provider'] as const).map((strat) => (
@@ -633,7 +616,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </div>
                 )}
 
-                {/* Optional label */}
                 <div className="flex flex-col gap-1">
                   <label htmlFor="delegate-label" className="text-[11.5px] font-medium text-muted-foreground">
                     {t('Label (optional)')}

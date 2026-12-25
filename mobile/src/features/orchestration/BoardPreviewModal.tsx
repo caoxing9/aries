@@ -1,9 +1,3 @@
-// Shared Notes read-only Markdown/text viewer on mobile:
-// Reads full durable content on demand (`agent.board.read.request`), renders
-// Markdown or monospace text cleanly, and supports Copy and confirm-gated
-// removal of off-track items. Exports `BoardNoteReader` for inline use inside
-// `CollabOverviewSheet` as well as the root `BoardPreviewModal`.
-
 import * as Clipboard from 'expo-clipboard'
 import { useEffect, useState } from 'react'
 import { Alert, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
@@ -47,9 +41,7 @@ export function BoardNoteReader({
 }: {
   boardId: string
   item: BoardItem
-  /** Optional leading back button (used when embedded inside `CollabOverviewSheet`). */
   onBack?: () => void
-  /** Optional trailing close button (used in standalone modal presentation). */
   onClose?: () => void
   onDeleted?: () => void
 }) {
@@ -229,8 +221,6 @@ export function BoardPreviewModal() {
   if (!preview) return null
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={closeBoardPreview}>
-      {/* iOS shows it as a page sheet, below the status bar; an Android modal is edge to edge, so its header
-          steps down from under the status bar's icons. */}
       <View className="flex-1 bg-background" style={{ paddingTop: Platform.OS === 'android' ? insets.top : 0 }}>
         <BoardNoteReader boardId={preview.boardId} item={preview.item} onClose={closeBoardPreview} />
       </View>

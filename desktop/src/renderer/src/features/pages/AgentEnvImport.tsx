@@ -1,9 +1,3 @@
-// Settings › Environment: bringing over what an agent was given in its own
-// settings (Claude Code's `settings.json` `env`, Codex's `config.toml`,
-// the Gemini CLI's `.env`), so every agent has it. The service reads the
-// files and hands back names only (`agent_env.rs`); the values go from
-// there to the store without coming to this window.
-
 import { useEffect, useState } from 'react'
 import { ErrorLine, Modal, Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
@@ -14,19 +8,14 @@ import { Seg } from './settingsKit'
 
 export interface AgentVar {
   name: string
-  /** Whether it looks like a secret, by its name or a password in an address. */
   secret: boolean
-  /** Whether one of that name is set here already. */
   set: boolean
-  /** Why it may not be set here, if it may not. */
   refused: string | null
 }
 
 export interface AgentSource {
-  /** The provider: `claude`, or an account's name. */
   id: string
   label: string
-  /** The file it is in, the home folder as `~`. */
   path: string
   vars: AgentVar[]
 }
@@ -36,7 +25,6 @@ export async function agentSources(): Promise<AgentSource[]> {
   return Array.isArray(p.sources) ? (p.sources as unknown as AgentSource[]) : []
 }
 
-/** What an import ticks first: what is not set here yet and may be. */
 export const firstTicked = (source: AgentSource): Set<string> =>
   new Set(source.vars.filter((v) => !v.set && !v.refused).map((v) => v.name))
 

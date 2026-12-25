@@ -1,8 +1,3 @@
-// One GitHub pull request: its status, title, metadata, actions (merge, draft,
-// close, Ask, Review on GitHub), and its Summary, Code (diff), and Checks tabs.
-// Shared between the Inbox page, the right Explorer PR panel (`compact`),
-// workspace PR tabs (`full`), and the standalone PR page (`full`).
-
 import {
   ArrowLeft,
   Check,
@@ -389,7 +384,6 @@ function Actions({
 }) {
   const [confirm, setConfirm] = useState<string | null>(null)
   const [way, setWay] = useState<'merge' | 'squash' | 'rebase'>('squash')
-  // An action waits on GitHub until it shows: the merge button turns with it.
   const acting = useInbox((st) => !!st.loading[viewKey(repo, d.number)])
   useEffect(() => {
     setConfirm(null)
@@ -434,7 +428,6 @@ function Actions({
 
   return (
     <div className="flex flex-col gap-2">
-      {/* The question before an action floats under the buttons, nothing below it moving. */}
       <Popover open={!!confirm} onOpenChange={(next) => !next && setConfirm(null)}>
         <PopoverAnchor asChild>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -575,7 +568,6 @@ function Actions({
         <PopoverContent
           align="start"
           className="flex w-[340px] flex-col gap-1 p-3"
-          // A menu closing hands its focus back to its button: not a reason to close the question it opened.
           onFocusOutside={(e) => e.preventDefault()}
         >
           {asked && (
@@ -917,23 +909,14 @@ function Tab({ label, on, lead, onClick }: { label: string; on: boolean; lead?: 
 export interface PullRequestProps {
   repo: string
   number: number
-  /** Original clicked URL (keeps anchors like `#issuecomment-…` for opening in browser). */
   url?: string
-  /** Initial tab (`code` for `/files`, `checks` for `/checks`). */
   initialTab?: PullRequestTab
-  /** Monotonic trigger stamp when the same PR link is clicked again. */
   openedAt?: number
-  /** `'compact'` for the right Explorer panel; `'full'` for Inbox, workspace tabs, and full page. */
   variant?: 'full' | 'compact'
-  /** Active conversation id when opened from chat (Ask / Fix with agent fills its composer). */
   agentId?: string
-  /** Active workspace id when opened from a workspace (including draft chats). */
   workspaceId?: string
-  /** Optional back handler (e.g. PR-to-PR navigation history in the Explorer panel). */
   onBack?: () => void
-  /** Promotes the compact panel into a full-width workspace tab, keeping the active sub-tab. */
   onOpenInTab?: (tab: PullRequestTab) => void
-  /** Docks a full-width workspace PR tab back into the right Explorer panel. */
   onOpenInPanel?: (tab: PullRequestTab) => void
 }
 

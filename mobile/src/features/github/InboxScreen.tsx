@@ -1,8 +1,3 @@
-// Pull requests that involve the user, through the computer's `gh`: open,
-// drafts, merged or closed; by repository (the projects here first, in
-// each those asking for a review first); more on request. With `root` (a
-// project's folder) all of that project's repository's instead.
-
 import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useMemo } from 'react'
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
@@ -41,7 +36,6 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
   const inbox = useMemo(() => (answer?.ok ? inboxOf(answer.data, filter.state) : null), [answer, filter.state])
   const sections = useMemo(() => {
     if (!inbox) return []
-    // An older Aries on the computer has the merged among a project's closed ones: those apart.
     const items = inbox.items.filter((i) => (!filter.drafts || i.draft) && (!root || i.state === filter.state))
     return byRepository(inbox.local, items).map(([repo, data]) => {
       const root = localOf(inbox.local, repo)

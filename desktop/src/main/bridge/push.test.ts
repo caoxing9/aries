@@ -66,7 +66,6 @@ describe('one phone', () => {
     r.register('other', { ...phone(''), token: 'ee' })
     expect(r.register('new-id', phone('bb'))).toBe(true)
     expect(r.devices.map(([id]) => id)).toEqual(['other', 'new-id'])
-    // Turned off under the new id: the others stay.
     r.register('new-id', { ...phone(''), token: '' })
     expect(r.devices.map(([id]) => id)).toEqual(['other'])
   })

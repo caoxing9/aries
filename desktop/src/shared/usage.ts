@@ -1,12 +1,3 @@
-// Token and cost statistics from the agents' own session logs on this
-// computer (Claude Code's and Codex's JSONL files), and the history of the
-// plan limits the service reports, with a forecast of when one runs out,
-// as plain functions the main process (which reads the
-// files) and the page (which shows the sums) share.
-//
-// A report travels as JSON (`reportToJson`), which a phone asking this
-// computer for its usage reads.
-
 import {
   civil,
   dayLabel,
@@ -47,14 +38,11 @@ export {
   windowLength,
 } from '@aries/core/usage'
 
-/** One model response's usage, as a log records it. */
 export interface Entry {
-  /** Unix seconds. */
   at: number
   source: Source
   model: string
   tokens: Tokens
-  /** What identifies the response across lines and files (`null`: counted as it is). */
   key: string | null
 }
 
@@ -63,9 +51,6 @@ export const rangeDays = (r: Range): number => (r === 'today' ? 1 : r === 'week'
 const zero = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
 const empty = (): Totals => ({ tokens: zero(), cost: 0, unpriced: 0, responses: 0 })
 
-// ---------------------------------------------------------------- prices
-
-/** USD per million tokens. */
 export interface Price {
   input: number
   output: number
@@ -80,7 +65,6 @@ const p = (input: number, output: number, cacheWrite: number, cacheRead: number)
   cacheRead,
 })
 
-/** Anthropic's and OpenAI's pricing pages as of 2026-11-11. */
 const TABLE: [string, Price][] = [
   ['claude-fable-5-2', p(8.0, 40.0, 10.0, 0.2)],
   ['claude-fable-5-1', p(10.0, 50.0, 12.5, 0.25)],
@@ -108,14 +92,12 @@ const TABLE: [string, Price][] = [
   ['gpt-5-mini', p(0.25, 2.0, 0.0, 0.025)],
 ]
 
-/** The prices fetched from models.dev, by model id; empty until loaded. */
 let live: Map<string, Price> | null = null
 
 export function setLivePrices(prices: Map<string, Price> | null): void {
   live = prices
 }
 
-/** A model's id as the table and the list are keyed: no route prefix, no date suffix, lower case. */
 export function priceKey(model: string): string {
   const id = (model.split('/').pop() ?? model).toLowerCase()
   const dash = id.lastIndexOf('-')
@@ -126,7 +108,6 @@ export function priceKey(model: string): string {
   return id
 }
 
-/** The price of `model`, matched whole: a newer model never takes an older one's price. */
 export function priceOf(model: string): Price | null {
   const id = priceKey(model)
   const fetched = live?.get(id)
@@ -146,7 +127,6 @@ export function costOf(model: string, t: Tokens): number | null {
   )
 }
 
-/** The prices in models.dev's list, by model id; a model many resell is priced as its maker sells it. */
 export function parsePriceList(text: string): Map<string, Price> {
   const MAKERS = ['anthropic', 'openai', 'google', 'xai', 'deepseek', 'moonshotai', 'zhipuai', 'alibaba']
   const prices = new Map<string, Price>()
@@ -176,8 +156,6 @@ export function parsePriceList(text: string): Map<string, Price> {
   return prices
 }
 
-// ---------------------------------------------------------------- parsing
-
 const num = (v: unknown, k: string): number => {
   const x = (v as Record<string, unknown> | null)?.[k]
   return typeof x === 'number' && x >= 0 ? x : 0
@@ -185,7 +163,6 @@ const num = (v: unknown, k: string): number => {
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 
-/** A line of Claude Code's session log: an assistant message's usage. */
 export function claudeLine(line: string): Entry | null {
   if (!line.includes('"assistant"') || !line.includes('"usage"')) return null
   let v: Record<string, unknown> | null
@@ -215,7 +192,6 @@ export function claudeLine(line: string): Entry | null {
   return { at, source: 'claude', model, tokens, key }
 }
 
-/** What a Codex log said before: the model of the turn, the running total (repeats are not new). */
 export interface CodexState {
   model: string | null
   lastTotal: number | null
@@ -223,7 +199,6 @@ export interface CodexState {
 
 export const codexState = (): CodexState => ({ model: null, lastTotal: null })
 
-/** A line of a Codex session log: a turn's context (its model) or a token count. */
 export function codexLine(state: CodexState, line: string): Entry | null {
   if (!line.includes('"token_count"') && !line.includes('"turn_context"')) return null
   let v: Record<string, unknown> | null
@@ -262,12 +237,8 @@ export function codexLine(state: CodexState, line: string): Entry | null {
   return { at, source: 'codex', model: state.model ?? 'unknown', tokens, key: `codex\u0000${stamp}\u0000${total ?? 0}` }
 }
 
-// ---------------------------------------------------------------- sums
-
-/** Seconds east of UTC at `at`, this computer's time zone. */
 export const localOffset = (at: number): number => -new Date(at * 1000).getTimezoneOffset() * 60
 
-/** The local day of `at`: days since the epoch in local time. */
 export const localDay = (at: number, offset: (at: number) => number = localOffset): number =>
   Math.floor((at + offset(at)) / 86_400)
 
@@ -286,7 +257,6 @@ function addEntry(t: Totals, e: Entry): void {
   else t.cost += c
 }
 
-/** Each response once: of a key's copies, the one with the most output. */
 function dedupe(entries: Iterable<Entry>, keep: (e: Entry) => boolean): Entry[] {
   const keyed = new Map<string, Entry>()
   const loose: Entry[] = []
@@ -301,7 +271,6 @@ function dedupe(entries: Iterable<Entry>, keep: (e: Entry) => boolean): Entry[] 
   return [...keyed.values(), ...loose]
 }
 
-/** What `entries` cost in the local calendar month of `now` (a space's monthly cap). */
 export function monthCost(entries: Iterable<Entry>, now: number, offset: (at: number) => number = localOffset): number {
   const [year, month] = civil(localDay(now, offset))
   const kept = dedupe(entries, (e) => {
@@ -311,7 +280,6 @@ export function monthCost(entries: Iterable<Entry>, now: number, offset: (at: nu
   return kept.reduce((sum, e) => sum + (costOf(e.model, e.tokens) ?? 0), 0)
 }
 
-/** The report over `entries` at `now`. */
 export function aggregate(entries: Iterable<Entry>, now: number, offset: (at: number) => number = localOffset): Report {
   const today = localDay(now, offset)
   const first = today - 30 + 1
@@ -346,8 +314,6 @@ export function aggregate(entries: Iterable<Entry>, now: number, offset: (at: nu
   return { today: stats('today'), week: stats('week'), month: stats('month'), lastDay: today, files: 0 }
 }
 
-// ---------------------------------------------------------------- the trip
-
 const tokensJson = (t: Tokens) => [t.input, t.output, t.cacheRead, t.cacheWrite]
 const totalsJson = (t: Totals) => ({ t: tokensJson(t.tokens), c: t.cost, u: t.unpriced, r: t.responses })
 const statsJson = (s: Stats) => ({
@@ -356,7 +322,6 @@ const statsJson = (s: Stats) => ({
   days: s.days.map(totalsJson),
 })
 
-/** A report as it travels to a phone. */
 export function reportToJson(r: Report): Record<string, unknown> {
   return {
     today: statsJson(r.today),
@@ -367,9 +332,6 @@ export function reportToJson(r: Report): Record<string, unknown> {
   }
 }
 
-// ---------------------------------------------------------------- words
-
-/** A moment in local time: `14:05` today, `11-12 14:05` otherwise. */
 export function timeLabel(at: number, offset: (at: number) => number = localOffset): string {
   const local = at + offset(at)
   const secs = ((local % 86_400) + 86_400) % 86_400

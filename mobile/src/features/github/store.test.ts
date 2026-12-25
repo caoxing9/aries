@@ -20,7 +20,6 @@ const all = listKey('open', ROOT)
 const own = listKey('open', ROOT, true)
 const asked: { op: Record<string, unknown>; key: string }[] = []
 
-/** The computer: one that knows `mine`, or an older one that answers with everyone's. */
 const computer = (knowsMine: boolean) =>
   setGithubTransport(async (op, key) => {
     asked.push({ op, key })
@@ -41,7 +40,6 @@ describe("a project's pull requests", () => {
     setMine(true, ROOT)
     await vi.waitFor(() => expect(useGitHub.getState().data[own]).toMatchObject({ ok: true, data: { items: ['a'] } }))
     expect(useGitHub.getState().data[all]).toMatchObject({ data: { items: ['a', 'b'] } })
-    // Answers are told apart by their key alone.
     expect(asked.map((a) => a.key)).toEqual([all, own])
     expect(saved['aries.githubMine']).toBe('true')
   })

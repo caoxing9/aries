@@ -1,14 +1,3 @@
-// Runs the built app (`pnpm run build` first) against a service of its own:
-// a throwaway HOME with a git project in it, `aries-service` from the
-// workspace's `target/`, and Claude Code pointed at a local mock of the
-// Anthropic API. Nothing of the real `~/.aries`, `~/.paseo` or account is
-// touched, and no tokens are spent.
-//
-//   const t = await launch()
-//   await t.request('project.add.request', { cwd: t.project })
-//   await t.shot('home')
-//   await t.close()
-
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -26,11 +15,8 @@ export async function launch({
   shots = join(desktop, 'e2e', 'shots'),
   width = 1280,
   height = 820,
-  /** More environment for the app and its service (a stand-in `gh` on `PATH`). */
   env: extraEnv = {},
-  /** Files to put in the throwaway HOME before the app starts, by path in it (a `.zshrc`). */
   files = {},
-  /** The service program the app starts, in place of the workspace's build (a wrapper around it). */
   serviceBin,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'aries-e2e-'))
@@ -62,7 +48,6 @@ export async function launch({
 
   const built = join(desktop, '..', 'target', 'debug', 'aries-service')
   const service = serviceBin ?? built
-  // English unless a test asks for Chinese (`env: { ARIES_LANG: 'zh' }`): the tests find things by their English words.
   const env = {
     ...process.env,
     ARIES_LANG: 'en',
@@ -74,10 +59,8 @@ export async function launch({
   }
   delete env.ELECTRON_RUN_AS_NODE
 
-  // Its own profile (localStorage: the layout, settings), not the one a dev run keeps.
   const app = await _electron.launch({
     executablePath: electronPath,
-    // Muted: a fresh profile's alert sound is the 8-bit one, heard on the machine running the tests.
     args: [desktop, `--user-data-dir=${join(root, 'user-data')}`, '--mute-audio'],
     cwd: desktop,
     env,
@@ -87,12 +70,9 @@ export async function launch({
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   await page.setViewportSize({ width, height }).catch(() => {})
-  // No animations: a click never lands on a menu still sliding in.
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  // Connected: the host line's mark turns from the loader to a dot.
   await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 
-  /** A request straight to the service, as another client would make it. */
   async function request(type, body = {}, capabilities = { compaction_status: true }) {
     const pid = JSON.parse(readFileSync(join(serviceHome, 'aries.pid'), 'utf8'))
     const token = readFileSync(join(serviceHome, 'local-credential'), 'utf8').trim()
@@ -136,7 +116,6 @@ export async function launch({
     errors,
     request,
     close,
-    /** A screenshot into `e2e/shots/<name>.png`. */
     shot: (name) => page.screenshot({ path: join(shots, `${name}.png`) }),
   }
 }

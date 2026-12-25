@@ -35,12 +35,7 @@ import './computer'
 import './usage'
 import { registerSettings } from './settings'
 
-// The app's own data (window place, the page's storage) in a folder of its
-// own; under the e2e harness, in its throwaway home.
-// The name in its menus and dialogs (the data folder is set by path below, not by it).
 app.setName('Aries')
-// `ARIES_LANG=en|zh`: the page's language whatever the system's (tests,
-// screenshots); the page reads it as the system's.
 if (process.env.ARIES_LANG) {
   app.commandLine.appendSwitch('lang', process.env.ARIES_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
 }
@@ -52,12 +47,7 @@ if (process.env.ARIES_USER_DATA) {
   app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.aries.desktop' : 'dev.aries.desktop.dev'))
 }
 
-// Aries was Sophon before 0.2.110: the data kept under the old name moves
-// (once; Sophon.app takes its name as it quits, see start()).
 if (!process.env.ARIES_E2E) {
-  // From HOME, as the service's folders are (Electron's appData is the
-  // account's whatever HOME says): a run with a HOME of its own moves only
-  // what is in it.
   const own = (name: string): boolean => !!process.env[name]
   try {
     const moved = moveEarlierData({
@@ -74,7 +64,6 @@ if (!process.env.ARIES_E2E) {
   }
 }
 
-// One Aries at a time: a second one hands its links to the first and quits.
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
@@ -86,9 +75,6 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function start(): void {
-  // Sophon.app → Aries.app as it quits: not while it runs from there, not
-  // when an update downloaded goes in as it quits (where the app is), and
-  // only this instance (a second one quits at once).
   if (app.isPackaged && process.platform === 'darwin') {
     app.on('will-quit', () => {
       if (updateState().status !== 'ready') renameBundle(process.execPath)
@@ -99,17 +85,14 @@ function start(): void {
   setUpLinks()
   registerFileScheme()
 
-  // Light, dark or the system's, from before the window opens.
   const appearance = readPrefs().appearance
   if (appearance) nativeTheme.themeSource = appearance
 
-  // This Mac's service, another space's, or another computer's (`bridge/`).
   ipcMain.handle('service:endpoint', () => hostEndpoint())
   ipcMain.handle('shell:openExternal', (_event, url: string) => {
     if (typeof url === 'string' && /^(https?|mailto):/.test(url)) return shell.openExternal(url)
   })
   ipcMain.handle('shell:revealPath', (_event, path: string) => {
-    // Windows' File Explorer takes only its own separators.
     if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(normalize(path))
   })
   let editors: ReturnType<typeof installedEditors> | null = null
@@ -161,8 +144,6 @@ function start(): void {
     registerTimeline()
     setUpMenu()
     createMainWindow()
-    // The Dock icon clicked with no window open, or with it put away
-    // (closed, on macOS): it again. One still loading shows itself.
     app.on('activate', () => {
       const window = mainWindow()
       if (!window) createMainWindow()

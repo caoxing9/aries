@@ -1,5 +1,3 @@
-// Supervised worker detail route (`/worker?parentId=...&workerId=...`).
-
 import { useLocalSearchParams } from 'expo-router'
 import { WorkerScreen } from '@/features/orchestration/WorkerScreen'
 

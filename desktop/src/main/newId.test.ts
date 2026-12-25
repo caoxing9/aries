@@ -4,7 +4,6 @@ vi.mock('electron', () => ({ app: { getPath: () => '/Applications/Aries.app/Cont
 
 const { parseFeed, zipFor } = await import('./newId')
 
-// electron-builder's feed, as a release carries it (0.2.184's, shortened).
 const FEED = `version: 0.2.186
 files:
   - url: Aries-0.2.186-mac-x64.zip

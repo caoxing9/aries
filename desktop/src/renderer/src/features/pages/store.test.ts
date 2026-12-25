@@ -124,12 +124,10 @@ describe('pages store CLI update checks and updates', () => {
     await updateAgent(path, ['antigravity'])
     await flush()
 
-    // Both providers sharing the binary had their diagnostics refreshed, and the post-update check started despite staleCheck still pending.
     expect(usePages.getState().diagnostics.antigravity).toMatchObject({ path, version: '1.5.27' })
     expect(usePages.getState().diagnostics.parker).toMatchObject({ path, version: '1.5.27' })
     expect(agentCliMock).toHaveBeenCalledTimes(2)
 
-    // Stale pre-update check resolves AFTER post-update check started: must be ignored.
     freshCheck.resolve({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.27' })
     await flush()
     staleCheck.resolve({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.26' })
@@ -158,7 +156,6 @@ describe('pages store CLI update checks and updates', () => {
       error: 'IPC channel closed',
     })
 
-    // User can retry and forced checks are not stuck behind `updating: true`.
     agentCliMock.mockResolvedValueOnce({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.28' })
     await loadAgentUpdate(path, true)
     expect(usePages.getState().agentUpdates[path]).toMatchObject({
@@ -193,7 +190,6 @@ describe('pages store CLI update checks and updates', () => {
     refreshProviders(['antigravity', 'parker', 'codex'])
     await flush()
 
-    // Shared `agy` binary checked once immediately, even while `codex` diagnostic is still pending.
     expect(agentCliMock).toHaveBeenCalledTimes(1)
     expect(agentCliMock).toHaveBeenCalledWith(agyPath)
     expect(usePages.getState().agentUpdates[agyPath]?.latest).toBe('1.5.27')

@@ -1,9 +1,3 @@
-// The photo or screenshot just taken, offered over the message box to send
-// (as WeChat's 你可能要发送的照片): on coming back to the app, on a
-// composer showing, and as the library changes while the app is open, the
-// newest photo of the last minute, each once. Only with access to the
-// library (asked the first time Photo Library is picked); none, no offer.
-
 import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
@@ -16,11 +10,8 @@ import { t } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { addImage, useChat } from './store'
 
-/** How new a photo is to be offered. */
 const FRESH_MS = 60_000
-/** How long an offer stays. */
 const SHOWN_MS = 30_000
-/** The thumbnail: small, as it floats over what is above the message box. */
 const PHOTO_W = 56
 const PHOTO_H = 76
 
@@ -31,7 +22,6 @@ interface Offer {
 }
 
 const useOffer = create<{ offer: Offer | null }>(() => ({ offer: null }))
-/** The photos offered once: not again, sent or not. */
 const offered = new Set<string>()
 let hide: ReturnType<typeof setTimeout> | undefined
 
@@ -58,23 +48,17 @@ async function look(): Promise<void> {
       offer: { id: asset.id, uri: asset.uri, screenshot: !!asset.mediaSubtypes?.includes('screenshot') },
     })
     hide = setTimeout(dismiss, SHOWN_MS)
-  } catch {
-    // The library unreadable now: no offer.
-  }
+  } catch {}
 }
 
-/** Access to the library, asked once (the first time Photo Library is picked), for the offer above. */
 export async function askForRecentPhotos(): Promise<void> {
   try {
     const permission = await MediaLibrary.getPermissionsAsync(false, ['photo'])
     if (permission.status === 'undetermined' && permission.canAskAgain)
       await MediaLibrary.requestPermissionsAsync(false, ['photo'])
-  } catch {
-    // Not asked: Photo Library works without it.
-  }
+  } catch {}
 }
 
-/** The photo as an attachment of draft `key`: a screenshot as PNG (sharp text), else JPEG. */
 async function attach(key: string, offer: Offer): Promise<void> {
   const info = await MediaLibrary.getAssetInfoAsync(offer.id)
   const source = info.localUri ?? info.uri
@@ -90,10 +74,6 @@ async function attach(key: string, offer: Offer): Promise<void> {
   })
 }
 
-/**
- * Around a composer bar: the photo just taken floats over its right end, a tap
- * adding it to the draft. Out of the layout, so nothing above it moves.
- */
 export function RecentPhoto({ chatKey, children }: { chatKey: string; children: ReactNode }) {
   const offer = useOffer((s) => s.offer)
   const [busy, setBusy] = useState(false)
@@ -107,16 +87,13 @@ export function RecentPhoto({ chatKey, children }: { chatKey: string; children: 
     let library: { remove: () => void } | undefined
     try {
       library = MediaLibrary.addListener(() => void look())
-    } catch {
-      // No listener without access: coming back to the app still looks.
-    }
+    } catch {}
     return () => {
       app.remove()
       library?.remove()
     }
   }, [])
 
-  // Writing the message is the answer: the offer goes.
   useEffect(() => {
     if (draft) dismiss()
   }, [draft])
@@ -152,7 +129,6 @@ export function RecentPhoto({ chatKey, children }: { chatKey: string; children: 
               contentFit="cover"
             />
           </Pressable>
-          {/* The bubble's tail, down to the message box (as WeChat's): a square turned, half of it under the card. */}
           <View
             pointerEvents="none"
             className="absolute size-2.5 border-b border-r border-border bg-card"

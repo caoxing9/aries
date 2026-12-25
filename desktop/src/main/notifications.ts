@@ -1,19 +1,9 @@
-// System notifications and the Dock's badge. The renderer decides when an
-// agent is worth a notification (it knows the agents, the settings and
-// which one is open); this shows it, and a click brings the window forward
-// and opens the agent.
-
 import { app, ipcMain, Notification } from 'electron'
 import type { SystemNotification } from '../shared/bridge'
 import { sendToRenderer, showMainWindow } from './window'
 
-/**
- * Shown ones, by tag: a notification that is collected loses its click
- * handler, and one with the same tag takes the place of the last.
- */
 const shown = new Map<string, Notification>()
 
-/** Under the e2e harness: kept here for the test to read, not shown on the desktop. */
 export const recorded: SystemNotification[] = []
 
 function show({ title, body, agentId, tag, silent }: SystemNotification): void {
@@ -37,7 +27,6 @@ function show({ title, body, agentId, tag, silent }: SystemNotification): void {
   notification.show()
 }
 
-/** What a click on a notification does: the window forward, the agent open. */
 export function openFromNotification(agentId?: string): void {
   showMainWindow()
   if (agentId) sendToRenderer('notify:click', agentId)

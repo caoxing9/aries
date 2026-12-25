@@ -1,6 +1,3 @@
-// One changed file's diff, unified, to read: its name over its folder in
-// the header, kept live with the workspace's changes.
-
 import { Stack } from 'expo-router'
 import { useMemo } from 'react'
 import { View } from 'react-native'

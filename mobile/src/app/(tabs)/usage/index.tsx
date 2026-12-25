@@ -1,8 +1,3 @@
-// Usage: what the agents on the computer used, from their own session logs
-// (tokens, cache, an API-price estimate, by day and by model), and each
-// provider's plan limits with when they reset, its banked resets to spend.
-// Asked again when shown and on a pull.
-
 import { Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshControl, ScrollView, View } from 'react-native'
@@ -16,18 +11,15 @@ export default function Usage() {
   useZh()
   const open = useApp((s) => s.conn.status === 'open')
   const busy = useUsage((s) => s.reading || s.loadingLimits)
-  // The pull's spinner, until what it asked for came (not for the asks made on their own).
   const [pulled, setPulled] = useState(false)
   useEffect(() => {
     if (!busy) setPulled(false)
   }, [busy])
-  // Shown again: asked again when it has been a while.
   useFocusEffect(
     useCallback(() => {
       if (open) refreshIfStale()
     }, [open]),
   )
-  // Connected again: asked again (unless just asked, as on the tab's first showing).
   useEffect(() => {
     if (open) refreshIfStale(5_000)
   }, [open])

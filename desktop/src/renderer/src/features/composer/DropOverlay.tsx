@@ -1,7 +1,3 @@
-// While files are dragged over the window: the whole main area marked as
-// where they go (the window takes them anywhere, `attach.ts`). It lets the
-// pointer through, so the drop still lands on the window.
-
 import { Upload } from 'lucide-react'
 import { t } from '@/i18n'
 import { useComposerUi } from './attach'

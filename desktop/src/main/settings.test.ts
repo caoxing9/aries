@@ -269,11 +269,9 @@ describe('settings CLI install detection', () => {
       writeSettingsFile({ turnDuration: 'top-right' })
       expect(readSettingsFile()).toEqual({ turnDuration: 'top-right' })
 
-      // Editing an unrelated key preserves turnDuration.
       writeSettingsFile({ compact: true })
       expect(readSettingsFile()).toEqual({ turnDuration: 'top-right', compact: true })
 
-      // Resetting clears turnDuration without disturbing other keys.
       writeSettingsFile({ turnDuration: null })
       expect(readSettingsFile()).toEqual({ compact: true })
     } finally {

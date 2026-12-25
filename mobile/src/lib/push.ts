@@ -1,18 +1,3 @@
-// Push notifications (docs/push.md): Apple's token goes to the computer in
-// use (`aries_push_register`), which says where its gateway is
-// (`aries_push_info`). An approval is answered from the notification and
-// any of them replied to, or its conversation muted; with the app connected to that computer the
-// answer goes straight to it, else sealed to its bridge key through the
-// gateway. A press opens the conversation; the one on screen is not shown
-// a banner about itself. A computer forgotten here is told so (`forget`),
-// again at each launch until it hears it.
-//
-// The Live Activity (iOS 17.2+, `modules/aries-live-activity`): the token
-// that starts one goes with the registration, so the computer can start it
-// when its agents begin; the one it started is told back as its token comes
-// (over the session, or sealed through the gateway when the app was woken
-// in the background for it), so the computer can update and end it.
-
 import * as Application from 'expo-application'
 import * as Notifications from 'expo-notifications'
 import { router } from 'expo-router'
@@ -43,7 +28,6 @@ import {
 
 type Json = Record<string, unknown>
 
-/** What the person chose in Settings › Notifications. */
 export interface PushPrefs {
   on: boolean
   hide: boolean
@@ -57,12 +41,10 @@ let prefs: () => PushPrefs = () => ({
   live: true,
   events: { finished: true, permission: true, attention: true, usage: true, workers: false },
 })
-/** Where the preferences come from (the settings store); registration is sent again when they change. */
 export function setPushPrefs(get: () => PushPrefs): void {
   prefs = get
 }
 
-/** Each paired computer's gateway, as its `aries_push_info` said: by host id. */
 interface Gateway {
   gateway: string
   tls: boolean
@@ -75,7 +57,6 @@ const FORGOTTEN = 'aries.pushForgotten'
 
 let gateways: Record<string, Gateway> = {}
 let device = ''
-/** Computers forgotten here that have not heard it yet: their gateway, bridge key and pairing token. */
 let forgotten: { gateway: Gateway; key: string; token: string; device: string }[] = []
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
@@ -89,7 +70,6 @@ async function readJson<T>(key: string, fallback: T): Promise<T> {
 }
 const writeJson = (key: string, value: unknown) => SecureStore.setItemAsync(key, JSON.stringify(value)).catch(() => {})
 
-/** The categories a notification's actions come from (the service names them). */
 async function categories(): Promise<void> {
   await Notifications.setNotificationCategoryAsync('PERMISSION', [
     {
@@ -115,7 +95,6 @@ async function categories(): Promise<void> {
   await Notifications.setNotificationCategoryAsync('USAGE', [])
 }
 
-/** The `aries` fields a notification carries: the computer's id at the gateway, the agent, the permission. */
 function fieldsOf(request: Notifications.NotificationRequest): { host?: string; agent?: string; permission?: string } {
   const trigger = request.trigger as { payload?: Json } | null
   const raw = (trigger?.payload?.aries ?? (request.content.data as Json | undefined)?.aries ?? request.content.data) as
@@ -131,13 +110,11 @@ const hostOfGateway = (id: string | undefined): Host | undefined => {
   return useHosts.getState().hosts.find((h) => h.id === hostId)
 }
 
-/** The computer a Live Activity is of (its id at the gateway), read from the Keychain on a cold start by its link. */
 export async function hostForGateway(id: string): Promise<Host | undefined> {
   if (!Object.keys(gateways).length) gateways = await readJson(GATEWAYS, {})
   return hostOfGateway(id)
 }
 
-/** Sends a sealed action to computer `g` through its gateway; whether it said ok. */
 function act(g: Gateway, key: Uint8Array, action: Json): Promise<boolean> {
   return new Promise((resolve) => {
     const ws = new WebSocket(`${g.tls ? 'wss' : 'ws'}://${g.gateway}/push?to=${encodeURIComponent(g.id)}`)
@@ -164,13 +141,11 @@ function act(g: Gateway, key: Uint8Array, action: Json): Promise<boolean> {
   })
 }
 
-/** The bridge key and pairing token a host's link holds, for sealing an action to it. */
 function credentialsOf(host: Host): { key: Uint8Array; token: string } | null {
   const lan = parsePairingLink(host.url)?.lan
   return lan ? { key: lan.key, token: lan.token } : null
 }
 
-/** An action from a notification: through the session when the app is connected to that computer, else the gateway. */
 async function answer(
   host: Host,
   fields: { agent?: string; permission?: string },
@@ -213,7 +188,6 @@ async function onResponse(response: Notifications.NotificationResponse): Promise
     if (host) await answer(host, fields, id, response.userText)
     return
   }
-  // The notification pressed: its worker screen (when supervised) or conversation, on its computer.
   if (host && useHosts.getState().current !== host.id) useHosts.setState({ current: host.id })
   if (fields.agent) {
     const known = session()?.store.getState().agents[fields.agent]
@@ -225,10 +199,8 @@ async function onResponse(response: Notifications.NotificationResponse): Promise
   }
 }
 
-/** Last APNs device token observed on this phone, carried in background Live Activity reports. */
 let lastApnsToken = ''
 
-/** Tells the computer in use what this phone wants to hear (or that it wants nothing). */
 export async function register(): Promise<void> {
   if (Platform.OS !== 'ios') return
   const s = session()
@@ -249,7 +221,6 @@ export async function register(): Promise<void> {
     (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development'
       ? 'development'
       : 'production'
-  // The Live Activity: what starts one, and the one of this computer showing now.
   const live = token !== '' && p.live && liveActivitySupported()
   if (!p.live) void endActivities()
   const gatewayId = gateways[host.id]?.id
@@ -263,10 +234,8 @@ export async function register(): Promise<void> {
         device,
         token,
         env,
-        // The bundle id, the topic its pushes go to: the app moved from dev.sophon.app to dev.aries.app.
         app: Application.applicationId ?? '',
         lang: isZh() ? 'zh' : 'en',
-        // The Home Screen icon: the Live Activity's mark is drawn in its colours.
         icon: useAppIcon.getState().id,
         hide: p.hide,
         events: p.events,
@@ -286,11 +255,6 @@ export async function register(): Promise<void> {
   }
 }
 
-/**
- * A Live Activity's token (or its end) for its computer: told by registering
- * again when the app is connected to it, else sealed through its gateway
- * (the app woken in the background by a start the computer pushed).
- */
 async function tellActivity(a: Showing): Promise<void> {
   const host = hostOfGateway(a.host)
   if (!host) return
@@ -313,7 +277,6 @@ async function tellActivity(a: Showing): Promise<void> {
   })
 }
 
-/** Approvals answered on the Live Activity: each sent as a notification's Allow or Deny, then off the list; one older than ten minutes (the computer refuses it) dropped. */
 let sendingLive = false
 async function sendLiveAnswers(): Promise<void> {
   if (sendingLive) return
@@ -330,7 +293,6 @@ async function sendLiveAnswers(): Promise<void> {
   }
 }
 
-/** A computer forgotten here: it is told to stop pushing to this phone, now and at each launch until it hears. */
 export function forgetPushes(host: Host): void {
   const g = gateways[host.id]
   const cred = credentialsOf(host)
@@ -355,7 +317,6 @@ async function retryForgotten(): Promise<void> {
   void writeJson(FORGOTTEN, forgotten)
 }
 
-/** Sets push up at launch: its categories, the press and action handling, the agent on screen kept quiet; and at each (re)connect, this phone's wish told to the computer. */
 export async function startPush(): Promise<void> {
   if (Platform.OS !== 'ios') return
   let off: (() => void) | undefined
@@ -364,14 +325,12 @@ export async function startPush(): Promise<void> {
     off = useActive.getState().session?.store.subscribe((state, before) => {
       if (state.conn.status === 'open' && before.conn.status !== 'open') void register()
     })
-    // Another computer in use, connected to already (its conversations were listed beside this one's).
     if (session()?.store.getState().conn.status === 'open') void register()
   }
   watch()
   useActive.subscribe((a, before) => {
     if (a.session !== before.session) watch()
   })
-  // Another icon picked: the computer draws the Live Activity in its colours.
   useAppIcon.subscribe((s, before) => {
     if (s.id !== before.id) void register()
   })
@@ -390,7 +349,6 @@ export async function startPush(): Promise<void> {
     },
   })
   await categories()
-  // The Live Activity's tokens, as Apple gives them.
   onStartToken(() => void register())
   onActivity((a) => void tellActivity(a))
   onLiveAnswer(() => void sendLiveAnswers())
@@ -398,6 +356,5 @@ export async function startPush(): Promise<void> {
   const last = await Notifications.getLastNotificationResponseAsync()
   if (last) void onResponse(last)
   void retryForgotten()
-  // Answered on the Live Activity before this started (the app woken for it).
   void sendLiveAnswers()
 }

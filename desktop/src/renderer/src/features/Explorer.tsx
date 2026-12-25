@@ -1,11 +1,3 @@
-// The explorer beside a workspace, the right sidebar: the panels opened in
-// it as tabs, "+" for
-// another, its own toggle; none opened, a launcher listing what it can show
-// with their shortcuts. The panels are the registry's `placement: 'right'`
-// ones (Changes, Files, and the conversation's Artifacts and Browser); the
-// frame only chooses which shows. Those opened stay mounted, hidden while
-// another shows, so each keeps its state and scroll.
-
 import { Check, PanelRight, Plus, SquareTerminal, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
@@ -29,7 +21,6 @@ import {
   useLayout,
 } from '@/store/layout'
 
-/** The order: Subtask, Artifacts, Changes, Browser, Pull request, Files; others after them by their own order. */
 const ORDER = ['workers', 'artifacts', 'changes', 'browser', 'pull-request', 'files']
 const rank = (p: PanelDef) => {
   const i = ORDER.indexOf(p.id)
@@ -41,7 +32,6 @@ export function useRightPanels(): PanelDef[] {
   return panels.filter((p) => p.placement === 'right').sort((a, b) => rank(a) - rank(b))
 }
 
-/** Opens panel `p`: shown where it is opened, or a new tab of its own when it opens several times. */
 const openPanelTab = (p: PanelDef) => showExplorerTab(p.multiple ? newPanelTab(p.id) : p.id)
 
 function useTerminalPanel(): PanelDef | undefined {
@@ -149,7 +139,6 @@ function LauncherRow({
   )
 }
 
-/** Nothing opened: what the explorer can show, each a row with its shortcut. */
 function Launcher({ panels, workspace }: { panels: PanelDef[]; workspace: Workspace }) {
   const terminal = useTerminalPanel()
   const visible = panels.filter((p) => !p.ephemeral)
@@ -193,7 +182,6 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
   const shown = opened.find((o) => o.tab === tab)
   return (
     <div className="relative flex h-full flex-col bg-background" data-testid="explorer">
-      {/* In the title bar's height, dragging the window: the panels opened, "+" for another, its own toggle. */}
       <div className="drag flex h-10 shrink-0 items-center gap-0.5 px-2">
         <div className="flex min-w-0 shrink items-center gap-0.5">
           {opened.map((o) => (

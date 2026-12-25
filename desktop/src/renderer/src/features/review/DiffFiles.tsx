@@ -1,14 +1,8 @@
-// Changed files' diffs one under the other, each under its header (pressed,
-// it folds): a patch read in one scroll
-// rather than a file at a time. The explorer's Changes page and a diff tab
-// both show them.
-
 import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import type { DiffFile, LineComment } from './diff'
 import { DiffView, type LineRange } from './DiffView'
 
-/** A file with more diff lines than this starts folded. */
 const FOLD_LINES = 800
 
 function Header({ file, open, onToggle }: { file: DiffFile; open: boolean; onToggle: () => void }) {
@@ -50,7 +44,6 @@ export function DiffFiles({
   layout: 'unified' | 'split'
   wrap?: boolean
   className?: string
-  /** All the comments; each file shows its own. */
   comments?: LineComment[]
   onComment?: (path: string, range: LineRange, text: string) => void
   onRemoveComment?: (id: string) => void
@@ -64,7 +57,6 @@ export function DiffFiles({
     return map
   }, [comments])
   return (
-    // In Menlo, the code font.
     <div className={cn('font-[Menlo,ui-monospace,monospace]', className)}>
       {files.map((f) => {
         const open = !isFolded(f)

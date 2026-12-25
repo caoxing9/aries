@@ -1,14 +1,8 @@
-// What dictation is doing, shown beside its button: the voice as it is
-// heard (the last second of it, moving left: a dot where it was quiet, a
-// bar as tall as it was loud), dots that beat where macOS listens and the
-// app hears nothing, or the last words being written.
-
 import { Spinner } from '@/components/blocks'
 import { t } from '@/i18n'
 import { useComposerUi } from './attach'
 import { useMic } from './speech'
 
-/** Under this it is a dot: the room, not the voice. */
 const QUIET = 0.18
 
 const shell = 'flex h-7 shrink-0 items-center px-1.5 text-foreground/70'
@@ -35,7 +29,6 @@ export function DictationStatus() {
       role="status"
       aria-label={t('Listening')}
       data-testid="dictation-status"
-      // What is oldest fades out at the left.
       className={`${shell} gap-[3px] [mask-image:linear-gradient(to_right,transparent,black_45%)]`}
     >
       {heard.length

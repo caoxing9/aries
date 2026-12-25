@@ -1,6 +1,3 @@
-// The documentation's pages: search (⌘K), light and dark, the menu on a
-// phone, where the reader is on the page, and copying a command.
-
 const $ = (id) => document.getElementById(id)
 const root = document.documentElement
 const keep = (key, value) => {
@@ -9,13 +6,11 @@ const keep = (key, value) => {
   } catch {}
 }
 
-// Light unless dark is chosen, here or on the home page.
 $('theme').addEventListener('click', () => {
   root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
   keep('aries.site.theme', root.dataset.theme)
 })
 
-// The home page opens in the language chosen here.
 $('lang').addEventListener('click', () => keep('aries.site.lang', $('lang').dataset.lang))
 
 const side = $('side')
@@ -24,7 +19,6 @@ $('menu').addEventListener('click', () => {
 })
 side.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 
-// Copy a command.
 for (const pre of document.querySelectorAll('pre')) {
   const button = document.createElement('button')
   button.className = 'copy'
@@ -37,7 +31,6 @@ for (const pre of document.querySelectorAll('pre')) {
   pre.append(button)
 }
 
-// On this page: the last heading passed.
 const heads = [...document.querySelectorAll('article :is(h2, h3)[id]')]
 const marks = new Map([...document.querySelectorAll('.toc a')].map((a) => [decodeURIComponent(a.hash.slice(1)), a]))
 const follow = () => {
@@ -48,7 +41,6 @@ const follow = () => {
 addEventListener('scroll', follow, { passive: true })
 follow()
 
-// Search: every word of the query in a section, titles first.
 const dialog = $('search')
 const input = dialog.querySelector('input')
 const list = dialog.querySelector('ul')

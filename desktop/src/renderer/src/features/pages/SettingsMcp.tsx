@@ -1,8 +1,3 @@
-// Settings › MCP: the MCP servers every agent has, from each one's own file (`mcp_servers.rs`):
-// one list, the agents that have each marked, one given to every agent, added, changed and
-// removed for the agents picked. A secret is best `${NAME}`, its value in Environment; what
-// magpie wrote is magpie's, shown and left alone.
-
 import { Cable, MoreHorizontal, Pencil, Plus, Share2, Trash2, X } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Badge, Confirm, Empty, ErrorLine, Input, Modal, SearchField, Segmented, Spinner } from '@/components/blocks'
@@ -35,14 +30,10 @@ export interface McpServerDef {
 
 export interface McpAgentState {
   has: boolean
-  /** It has it as most do. */
   same?: boolean
   enabled?: boolean
-  /** Its own, when not as most have it. */
   server?: McpServerDef
-  /** Magpie wrote it there. */
   magpie: boolean
-  /** Why it cannot have it as most do. */
   why?: string
 }
 
@@ -68,10 +59,8 @@ const AGENTS: [string, string][] = [
 ]
 const label = (id: string): string => AGENTS.find(([a]) => a === id)?.[1] ?? id
 
-/** What a value said to be secret comes as, and is kept as when it goes back so. */
 export const MASK = '••••••'
 
-/** A command line as words, quotes keeping spaces in one. */
 export function splitCommand(line: string): string[] {
   const words: string[] = []
   let word = ''
@@ -102,14 +91,12 @@ export function splitCommand(line: string): string[] {
   return words
 }
 
-/** Words as a command line, those with spaces or quotes quoted. */
 export function joinCommand(words: string[]): string {
   return words.map((w) => (w === '' || /[\s"'\\$`]/.test(w) ? `'${w.replace(/'/g, `'\\''`)}'` : w)).join(' ')
 }
 
 const wholeRef = (v: string): string | null => /^\$\{?([A-Za-z0-9_]+)\}?$/.exec(v)?.[1] ?? null
 
-/** Why `agent` cannot have `server`, as the service says it (`entry`). */
 export function whyNot(agent: string, server: McpServerDef): string | null {
   const values = [...Object.values(server.env), ...Object.values(server.headers)]
   if ((agent === 'codex' || agent === 'grok') && server.transport === 'sse')
@@ -132,7 +119,6 @@ export function whyNot(agent: string, server: McpServerDef): string | null {
   return null
 }
 
-/** Agents here that could have it and do not, magpie's left out. */
 export function missing(entry: McpEntry, agents: McpAgent[]): string[] {
   return agents
     .filter((a) => a.present && !entry.agents[a.id]?.has && !entry.agents[a.id]?.why && !entry.agents[a.id]?.magpie)
@@ -147,7 +133,6 @@ export function filterServers(servers: McpEntry[], query: string): McpEntry[] {
 
 const target = (s: McpServerDef): string => (s.transport === 'stdio' ? joinCommand([s.command, ...s.args]) : s.url)
 
-/** Which agents have it: their marks, faint for those that do not. */
 function Marks({ entry, agents }: { entry: McpEntry; agents: McpAgent[] }) {
   return (
     <span className="flex items-center gap-1">
@@ -196,7 +181,6 @@ function ServerRow({
 }) {
   const lacking = missing(entry, agents)
   const differs = agents.some((a) => entry.agents[a.id]?.same === false)
-  // Only magpie's: nothing here to change.
   const magpies = agents.every((a) => !entry.agents[a.id]?.has || entry.agents[a.id]?.magpie)
   return (
     <div
@@ -269,7 +253,6 @@ function ServerRow({
   )
 }
 
-/** Names and values, a row each, one more to fill in. */
 function Pairs({
   label,
   pairs,
@@ -350,7 +333,6 @@ const pairsOf = (r: Record<string, string>): [string, string][] => Object.entrie
 const recordOf = (p: [string, string][]): Record<string, string> =>
   Object.fromEntries(p.filter(([k]) => k.trim()).map(([k, v]) => [k.trim(), v]))
 
-/** A server added or changed, for the agents picked. */
 function ServerForm({
   entry,
   agents,
@@ -358,7 +340,6 @@ function ServerForm({
   onClose,
   onSaved,
 }: {
-  /** The one changed; none when one is added. */
   entry: McpEntry | null
   agents: McpAgent[]
   vars: string[]
@@ -401,7 +382,6 @@ function ServerForm({
   const save = (): void => {
     setBusy(true)
     const to = [...picked].filter((id) => !whyNot(id, server) && !magpieIn(id))
-    // Those unticked lose it; those it cannot be written for keep theirs.
     const drop = here
       .filter((a) => entry?.agents[a.id]?.has && !picked.has(a.id) && !whyNot(a.id, server) && !magpieIn(a.id))
       .map((a) => a.id)

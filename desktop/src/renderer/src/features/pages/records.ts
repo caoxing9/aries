@@ -1,7 +1,3 @@
-// The service's records these pages show (schedules, plugins, usage,
-// sessions to import, provider diagnostics), read leniently from the JSON
-// as `lib/model.ts` reads the rest.
-
 import { folderName, type Project, type Workspace } from '@aries/core/model'
 import { describe as cadenceWords, intervalWords } from './cadence'
 
@@ -22,9 +18,6 @@ const list = (v: unknown, key: string): unknown[] => {
 }
 const filled = (x: string | undefined): string | undefined => (x && x.trim() ? x : undefined)
 const present = <T>(x: T | null | undefined): x is T => x !== null && x !== undefined
-
-// ---------------------------------------------------------------------------
-// Schedules
 
 export interface ScheduleOrchestrationPolicy {
   allowOrchestration?: boolean
@@ -53,53 +46,37 @@ export function scheduleOrchestrationOf(v: unknown): ScheduleOrchestrationPolicy
 
 export interface Schedule {
   id: string
-  /** Its name, or "Untitled automation". */
   name: string
-  /** The name as given; empty when it has none. */
   givenName: string
   prompt: string
-  /** `active` | `paused` | `completed` */
   status: string
   nextRun?: string
   lastRun?: string
-  /** A cron expression, or `every:<ms>`, as the form takes it. */
   expression: string
-  /** When it runs, in words. */
   when: string
-  /** Whether it runs at times of its own (else only when told or triggered). */
   timed: boolean
-  /** Where a new agent of it starts, and whether in a worktree of its own. */
   cwd: string
   worktree: boolean
   provider: string
   model: string
   mode: string
-  /** What it runs as, in words. */
   target: string
   dailyLimit?: number
   runsToday: number
   command: string
-  /** The integration whose trigger starts it; empty without. */
   integration: string
-  /** Which of that integration's triggers, and what it says for what the trigger asks. */
   trigger: string
   triggerOptions: [string, string][]
-  /** The plugin it was made from, and which of its automations; empty for one of the user's own. */
   plugin: string
   template: string
-  /** What it says for what that automation asks. */
   options: [string, string][]
-  /** Its probe and reply scripts; empty without. */
   probe: string
   reply: string
-  /** What its trigger found when it began, left aside: a run asked for by hand takes them. */
   skipped: number
   probeError?: string
-  /** Optional cross-provider orchestration guardrails (`schedule["orchestration"]`). */
   orchestration?: ScheduleOrchestrationPolicy
 }
 
-/** A JSON object of strings as pairs (`triggerOptions`, `options`). */
 const said = (v: unknown, key: string): [string, string][] =>
   Object.entries(o(o(v)[key])).filter((e): e is [string, string] => typeof e[1] === 'string')
 
@@ -163,16 +140,12 @@ export interface ScheduleRun {
   id: string
   started: string
   ended?: string
-  /** `running` | `succeeded` | `failed` | `canceled` */
   status: string
   agentId?: string
   workspaceId?: string
-  /** What the agent answered last, when the run ended with an answer. */
   output?: string
   error?: string
-  /** The event that caused it: the address it is about, else its id. */
   event?: string
-  /** What its agent said to whoever caused it: `reply`/`react`, and the words. */
   replies: [string, string][]
 }
 
@@ -199,7 +172,6 @@ export function runOf(v: unknown): ScheduleRun | null {
   }
 }
 
-/** How long a run took: `42s`, `3m 5s`, `1h 2m`. */
 export function took(run: ScheduleRun): string | undefined {
   if (!run.ended) return undefined
   const ms = Date.parse(run.ended) - Date.parse(run.started)
@@ -209,9 +181,6 @@ export function took(run: ScheduleRun): string | undefined {
   if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`
   return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`
 }
-
-// ---------------------------------------------------------------------------
-// Plugins and integrations
 
 export interface PluginChoice {
   value: string
@@ -230,32 +199,22 @@ export interface PluginParamGuide {
 export interface PluginParam {
   name: string
   label: string
-  /** Never sent here: only whether it has a value (`filled`). */
   secret: boolean
   optional: boolean
   value: string
   filled: boolean
-  /** `text`, `switch` (`yes`/`no`) or `multi` (some of its choices, commas between). */
   kind: string
   hint: string
   options: PluginChoice[]
-  /** Set on this computer, over what its manifest gives. */
   changed: boolean
-  /** More choices come from the host when asked (`plugin/options`). */
   dynamic: boolean
-  /** Readiness/install state can be checked on the host (`plugin/param-check`). */
   checkable: boolean
-  /** Dependency can be installed explicitly on the host (`plugin/param-action`). */
   installable: boolean
-  /** Dependency can be removed explicitly on the host (`plugin/param-action`). */
   removable: boolean
-  /** Optional copyable install/setup commands and documentation link. */
   guide?: PluginParamGuide
-  /** Whose it is to say: the plugin's own, or each automation's, for a trigger or a plugin's automation (by its id). */
   of: { kind: 'own' } | { kind: 'trigger' | 'automation'; id: string }
 }
 
-/** What a parameter is kept under while the automation editor has it: a trigger's and an automation's may be called the same. */
 export const paramKey = (p: PluginParam): string => (p.of.kind === 'own' ? p.name : `${p.of.kind}/${p.name}`)
 
 export interface Plugin {
@@ -264,18 +223,13 @@ export interface Plugin {
   name: string
   description: string
   version: string
-  /** Installed from a git address, so it can be updated from there. */
   git: boolean
-  /** It comes with Aries: there without being installed. */
   builtin: boolean
-  /** An integration a plugin brought: that plugin's id. */
   from: string
   enabled: boolean
   error?: string
-  /** It has a setup to run once (a sign-in), and what it calls that. */
   setup: boolean
   setupLabel: string
-  /** Whose it is set up as; none while it is not. */
   account?: string
   uses: number
   active: number
@@ -285,36 +239,27 @@ export interface Plugin {
   triggers: PluginTrigger[]
   skills: { name: string; description: string }[]
   mcp: string[]
-  /** `#rrggbb`, empty without. */
   color: string
-  /** A `data:` address, empty without. */
   icon: string
 }
 
-/** Something an integration watches for, which an automation can start on. */
 export interface PluginTrigger {
   id: string
   label: string
   description: string
-  /** How often it suggests looking (0: it does not say). */
   everyMs: number
-  /** What each automation on it says for itself. */
   params: PluginParam[]
 }
 
-/** An automation a plugin brings: what an automation made from it begins as. */
 export interface PluginAutomation {
   id: string
   name: string
   description: string
-  /** `review`, or anything else for upkeep. */
   category: string
-  /** The trigger that starts it: an integration's, and which; empty for one on its times alone. */
   integration: string
   trigger: string
   prompt: string
   params: PluginParam[]
-  /** Optional default cross-provider orchestration policy from the plugin manifest. */
   orchestration?: ScheduleOrchestrationPolicy
 }
 
@@ -419,7 +364,6 @@ export function pluginOf(v: unknown): Plugin | null {
   }
 }
 
-/** The ones that come with Aries and were put away: they can come back. */
 export function awayOf(payload: unknown): { id: string; name: string; kind: Plugin['kind'] }[] {
   return list(payload, 'away')
     .map((a) => {
@@ -435,9 +379,7 @@ export function awayOf(payload: unknown): { id: string; name: string; kind: Plug
     .filter(present)
 }
 
-/** What a file someone handed on holds (a `.aries`), as the service read it (`plugin/unpack`). */
 export interface HandedFile {
-  /** What it is installed by, once that is asked. */
   token: string
   name: string
   packages: {
@@ -445,15 +387,11 @@ export interface HandedFile {
     kind: Plugin['kind']
     name: string
     description: string
-    /** Its folder is in the file: installing puts it here. */
     included: boolean
-    /** One of its id is here already; and whether that one comes with Aries. */
     here: boolean
     builtin: boolean
   }[]
-  /** The settings it fills in: whose, which, and whether a secret. */
   settings: { whose: string; label: string; secret: boolean }[]
-  /** The automation that comes with it, by name. */
   automation?: string
 }
 
@@ -482,10 +420,8 @@ export function handedFileOf(payload: unknown): HandedFile | null {
   }
 }
 
-/** Its parameters nobody has filled in, by their labels. */
 export const pluginNeeds = (p: Plugin): string[] => p.params.filter((x) => !x.filled && !x.optional).map((x) => x.label)
 
-/** How it stands, as its card says first, and in which tone. */
 export function pluginStanding(p: Plugin): { label: string; tone: 'muted' | 'danger' | 'warning' | 'success' } {
   if (!p.enabled) return { label: 'Turned off', tone: 'muted' }
   if (p.error) return { label: 'Cannot be read', tone: 'danger' }
@@ -498,9 +434,6 @@ export function pluginStanding(p: Plugin): { label: string; tone: 'muted' | 'dan
   }
   return { label: 'Connected', tone: 'success' }
 }
-
-// ---------------------------------------------------------------------------
-// Usage
 
 export {
   type AccountQuotaSummary,
@@ -523,7 +456,6 @@ export {
   windowRemainingPct,
 } from '@aries/core/usage'
 
-/** "Resets in 3h 20m", "Resets Mon 9:00", or nothing when unknown or past. */
 export function resetsIn(at: string | undefined, now = Date.now()): string | undefined {
   if (!at) return undefined
   const when = Date.parse(at)
@@ -535,9 +467,6 @@ export function resetsIn(at: string | undefined, now = Date.now()): string | und
   const date = new Date(when)
   return `Resets ${date.toLocaleDateString(undefined, { weekday: 'short' })} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
 }
-
-// ---------------------------------------------------------------------------
-// Sessions to import
 
 export interface RecentSession {
   provider: string
@@ -596,11 +525,6 @@ export function importProjectsOf(payload: unknown): ImportProject[] {
     .filter(present)
 }
 
-/**
- * What the Import projects dialog picks to begin with (the Import page picks
- * none): the folders not yet in Aries used in the last two weeks; else all
- * those not in Aries; else all.
- */
 export function importDefaults(projects: ImportProject[], known: string[], now = Date.now()): Set<string> {
   const fresh = projects.filter((p) => !known.includes(p.path))
   const recent = fresh.filter((p) => {
@@ -610,17 +534,10 @@ export function importDefaults(projects: ImportProject[], known: string[], now =
   return new Set((recent.length ? recent : fresh.length ? fresh : projects).map((p) => p.path))
 }
 
-// ---------------------------------------------------------------------------
-// Provider diagnostics (shared with mobile via @aries/core/diagnostic)
-
 export { type Diagnostic, type Login, methodLabel, parseDiagnostic } from '@aries/core/diagnostic'
-
-// ---------------------------------------------------------------------------
-// The sidebar's order, for ⌘1–9 and the palette
 
 const newestFirst = (a: Workspace, b: Workspace) => b.activityAt.localeCompare(a.activityAt)
 
-/** The workspaces as the sidebar lists them: pinned, then each project's (the busiest project first), newest first. */
 export function sidebarWorkspaces(
   projects: Record<string, Project>,
   workspaces: Record<string, Workspace>,
@@ -633,11 +550,6 @@ export function sidebarWorkspaces(
   return [...pinned, ...groups.flat()]
 }
 
-/**
- * The name someone gave a workspace, or ''. Not the `aries/<id>` branch a
- * worktree is made on and named after, nor its branch's or project's name:
- * those say nothing next to its project.
- */
 export function workspaceOwnName(w: Workspace): string {
   const name = w.name.trim()
   const project = w.projectName || folderName(w.projectRoot)
@@ -645,7 +557,6 @@ export function workspaceOwnName(w: Workspace): string {
   return name && !made && name !== w.branch && name !== project ? name : ''
 }
 
-/** Which stretch of time a date falls in, as a list groups by: Today, Yesterday, …, a month. */
 export function dateGroup(iso: string, now = new Date()): string {
   const at = new Date(iso)
   if (!Number.isFinite(at.getTime())) return 'Older'

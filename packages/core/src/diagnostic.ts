@@ -1,6 +1,3 @@
-// What `provider_diagnostic_request` says about a provider (its version,
-// where its CLI is, the account it is signed in with), shared by Desktop and Mobile.
-
 type Json = Record<string, unknown>
 
 const o = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {})
@@ -10,36 +7,26 @@ const s = (v: unknown, key: string): string | undefined => {
 }
 const filled = (x: string | undefined): string | undefined => (x && x.trim() ? x : undefined)
 
-/** The account a provider is signed in with. */
 export interface Login {
   signedIn: boolean
-  /** `authenticated`, `unauthenticated` or `unknown`, when reported. */
   status?: string
   method?: string
   email?: string
-  /** Readable already: `Max 20x`. */
   plan?: string
-  /** The day it expires: `2026-11-29`. */
   expires?: string
-  /** Where the CLI keeps its sign-in (`/Users/me/.claude`). */
   configDir?: string
 }
 
-/** What `provider_diagnostic_request` tells about a provider. */
 export interface Diagnostic {
   version?: string
-  /** The program the service runs. */
   path?: string
-  /** The folder the CLI keeps its files in. */
   files?: string
   endpoint?: string
   login?: Login
   error?: string
-  /** The whole text, for the details. */
   text?: string
 }
 
-/** Reads a diagnostic: a title line, then `  Label: value` rows whose value may run over more lines. */
 export function parseDiagnostic(text: string): Diagnostic & { text: string } {
   const rows: [string, string][] = []
   const lines = text.split('\n')
@@ -52,7 +39,6 @@ export function parseDiagnostic(text: string): Diagnostic & { text: string } {
   const firstLine = (v: string | undefined) => v?.split('\n')[0].trim() ?? ''
   const pathLike = (p: string) => (p.startsWith('/') || p.includes(':\\') ? p : undefined)
   const version = firstLine(get('Version'))
-  // A row-less text says why on its second line: "Not installed on this host".
   const plain = rows.length === 0 ? lines.slice(1).join(' ').trim() : ''
   return {
     version: version && version !== 'unknown' && version !== 'did not answer' ? cleanVersion(version) : undefined,
@@ -65,7 +51,6 @@ export function parseDiagnostic(text: string): Diagnostic & { text: string } {
   }
 }
 
-/** The number out of `2.1.321 (Claude Code)`, `codex-cli 0.163.0`, `opencode v2.0.25`. */
 function cleanVersion(v: string): string {
   return (
     v
@@ -99,7 +84,6 @@ function parseLogin(value: string | undefined): Login | undefined {
   }
 }
 
-/** How an account signs in, in English (translated where shown). */
 export function methodLabel(method: string | undefined): string | undefined {
   switch (method) {
     case 'claude.ai':
@@ -117,7 +101,6 @@ export function methodLabel(method: string | undefined): string | undefined {
       return 'Gemini Enterprise'
     case 'agent-platform':
       return 'Agent Platform'
-    // Grok Build's, as `grok models` says it.
     case 'grok.com':
       return 'Grok account'
     case 'xai-api-key':

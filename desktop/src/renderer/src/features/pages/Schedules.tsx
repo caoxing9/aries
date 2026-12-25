@@ -1,15 +1,3 @@
-// Automations: what Aries does on its own.
-// Each is what starts it (a time, or something an integration watches
-// for) and what it does then (a conversation with its instructions, or a
-// command). One made from a plugin keeps the trigger the plugin names, and
-// does what the plugin's automation does: how it answers, and the choices
-// it offers.
-//
-// The page is a list beside what is open: an automation to read and
-// change, with its runs under it; or, to make one, a few to begin from
-// (the ones the installed plugins bring among them) and then the same
-// editor, empty or filled in.
-
 import {
   CalendarClock,
   Check,
@@ -80,40 +68,27 @@ import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
 
 type Json = Record<string, unknown>
 
-// ---------------------------------------------------------------------------
-// State
-
-/** What starts an automation's runs: the time alone, or something an integration watches for. */
 type Starts = { kind: 'time' } | { kind: 'event'; integration: string; trigger: string }
 
 const sameStarts = (a: Starts, b: Starts): boolean =>
   a.kind === b.kind &&
   (a.kind === 'time' || (b.kind === 'event' && a.integration === b.integration && a.trigger === b.trigger))
 
-/** An automation to begin from: filled in, and all of it to change. */
 interface Template {
   title: string
   about: string
   prompt: string
   starts: Starts
-  /** A cron expression or `every:<ms>`; empty leaves the editor's own. */
   cadence: string
-  /** What starts it, in words, under its card. */
   when: string
   review: boolean
-  /** The plugin's automation it is, for one a plugin brings: the plugin and which of its automations. */
   madeOf?: [string, string]
-  /** What it says already for what its trigger and its plugin's automation ask (`trigger/<name>`, `automation/<name>`). */
   said: [string, string][]
-  /** How many runs a day it was held to, if it was. */
   limit?: number
-  /** A command it runs, for one that came set up so. */
   command?: string
-  /** Optional inherited orchestration policy from a plugin automation or shared file. */
   orchestration?: ScheduleOrchestrationPolicy
 }
 
-/** Formats persisted run-timeout seconds into an exact minute string without rounding away sub-minute values. */
 function formatTimeoutMinutes(secs?: number): string {
   if (!secs || secs <= 0) return ''
   const mins = secs / 60
@@ -131,7 +106,6 @@ const SCRATCH: Template = {
   said: [],
 }
 
-/** A command tried from the editor: on its way, or how it went. */
 type Trial = null | 'running' | { ok: boolean; output: string; tookMs: number }
 
 type Pane = { kind: 'gallery' } | { kind: 'new'; template: Template; key: number } | { kind: 'edit'; id: string }
@@ -139,9 +113,7 @@ type Pane = { kind: 'gallery' } | { kind: 'new'; template: Template; key: number
 interface SchedulesState {
   list: Schedule[] | null
   error?: string
-  /** The runs of the automations opened, by id. */
   runs: Record<string, ScheduleRun[] | 'loading'>
-  /** The integrations and plugins on the host: they name the triggers and bring automations. */
   plugins: Plugin[]
   pane: Pane
   trial: Trial
@@ -168,10 +140,8 @@ export async function loadSchedules(): Promise<void> {
   }
 }
 
-/** The automations as last loaded (null until then), for the palette to find them by name. */
 export const useScheduleList = (): Schedule[] | null => useSchedules((s) => s.list)
 
-/** The Automations page, with automation `id` open in its editor. */
 export function openAutomation(id: string): void {
   set({ pane: { kind: 'edit', id } })
   showPage('schedules')
@@ -183,9 +153,7 @@ async function loadPlugins(): Promise<void> {
     set({
       plugins: (Array.isArray(payload.plugins) ? payload.plugins : []).map(pluginOf).filter((p): p is Plugin => !!p),
     })
-  } catch {
-    // Without them the triggers are named by their ids.
-  }
+  } catch {}
 }
 
 async function loadRuns(id: string): Promise<void> {
@@ -204,7 +172,6 @@ async function loadRuns(id: string): Promise<void> {
 }
 
 async function scheduleOp(id: string, op: 'pause' | 'resume' | 'run-once' | 'delete'): Promise<void> {
-  // Shown at once; the list says again what it is.
   if (op === 'pause' || op === 'resume')
     set((s) => ({
       list: s.list?.map((x) => (x.id === id ? { ...x, status: op === 'pause' ? 'paused' : 'active' } : x)) ?? null,
@@ -218,7 +185,6 @@ async function scheduleOp(id: string, op: 'pause' | 'resume' | 'run-once' | 'del
   void loadSchedules()
 }
 
-/** Runs `command` once on the host, in `cwd`, as an automation would; nothing is kept of it. */
 async function tryCommand(command: string, cwd: string): Promise<void> {
   if (!command.trim() || useSchedules.getState().trial === 'running') return
   set({ trial: 'running' })
@@ -243,7 +209,6 @@ onConnected(() => {
   }
 })
 
-/** Opens the automations page on a new automation, filled in as it came with a file someone handed on (`plugin/install`'s `automation`). */
 export function openHandedAutomation(v: unknown): void {
   const o = (x: unknown): Json => (x && typeof x === 'object' ? (x as Json) : {})
   const s = (k: string): string => (typeof o(v)[k] === 'string' ? (o(v)[k] as string) : '')
@@ -284,10 +249,6 @@ export function openHandedAutomation(v: unknown): void {
   showPage('schedules')
 }
 
-// ---------------------------------------------------------------------------
-// The ones to begin from
-
-/** The ones that come with Aries, and each automation an installed plugin brings. */
 function templates(plugins: Plugin[]): Template[] {
   const zh = isZh()
   const pick = (words: [string, string]) => (zh ? words[1] : words[0])
@@ -309,10 +270,8 @@ function templates(plugins: Plugin[]): Template[] {
   })
   const list: Template[] = []
   for (const plugin of plugins.filter((p) => p.kind === 'plugin' && !p.error && p.enabled)) {
-    // What it counts on, said under each of its cards.
     const needs = plugin.requires.map((need) => need.name)
     for (const automation of plugin.automations) {
-      // The trigger that starts it is an integration's: its name and how often it looks are read from there.
       const trigger = plugins
         .find((p) => p.kind === 'integration' && p.id === automation.integration)
         ?.triggers.find((x) => x.id === automation.trigger)
@@ -333,9 +292,6 @@ function templates(plugins: Plugin[]): Template[] {
       })
     }
   }
-  // New issues answered and fixed, on the GitHub integration's trigger while it is there and on.
-  // Not a plugin: it needs nothing beyond the integration (this computer's `gh`). Without one, a
-  // later comment on an issue is told the same prompt, so the prompt covers both (`{{kind}}`).
   const issues = plugins
     .find((p) => p.kind === 'integration' && p.id === 'github' && !p.error && p.enabled)
     ?.triggers.find((x) => x.id === 'issue-opened')
@@ -352,7 +308,6 @@ function templates(plugins: Plugin[]): Template[] {
       when: pick(['When a new issue is opened', '仓库里有新 issue 时']),
       review: false,
       said: [],
-      // Anyone may file an issue: a day's runs are held to a few, unless changed here.
       limit: 20,
     })
   list.push(
@@ -416,7 +371,6 @@ function templates(plugins: Plugin[]): Template[] {
   return list
 }
 
-/** The mark of a trigger or a template: its glyph on a soft square. */
 function GlyphTile({ children }: { children: ReactNode }) {
   return (
     <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-foreground/6 text-muted-foreground [&_svg]:size-4">
@@ -425,7 +379,6 @@ function GlyphTile({ children }: { children: ReactNode }) {
   )
 }
 
-/** The segmented control on this page: a little larger than the settings' own. */
 function Seg<T extends string | number | boolean | null>(props: Parameters<typeof Segmented<T>>[0]) {
   return (
     <Segmented<T>
@@ -444,7 +397,6 @@ function Gallery() {
   useZh()
   const [kind, setKind] = useState<Kind>('all')
   const plugins = useSchedules((s) => s.plugins)
-  // What the installed plugins bring, as they are now.
   useEffect(() => {
     void loadPlugins()
   }, [])
@@ -489,7 +441,6 @@ function Gallery() {
                 />
               )}
               {fitting.map((tp) => {
-                // Started by what an integration watches for, not at a time.
                 const event = !!tp.madeOf || tp.starts.kind === 'event'
                 return (
                   <TemplateCard
@@ -563,10 +514,6 @@ function TemplateCard({
   )
 }
 
-// ---------------------------------------------------------------------------
-// Words
-
-/** What starts `s`, in a few words. */
 function startsWords(s: Schedule, plugins: Plugin[]): string {
   if (s.integration) {
     const label = plugins
@@ -579,12 +526,10 @@ function startsWords(s: Schedule, plugins: Plugin[]): string {
   return t('When told')
 }
 
-/** The project a folder is, by its name; else the folder's own. */
 function projectName(path: string): string {
   return Object.values(useApp.getState().projects).find((p) => p.rootPath === path)?.name ?? folderName(path)
 }
 
-/** What a conversation of `s` runs on: its model, else its provider by name; in full, the provider, the model and the access mode. */
 function runsOnWords(s: Schedule, full: boolean): string {
   const provider = s.provider ? s.provider.charAt(0).toUpperCase() + s.provider.slice(1) : ''
   const model = s.model
@@ -599,7 +544,6 @@ function runsOnWords(s: Schedule, full: boolean): string {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** A time the service gave on this computer's clock: `11-11 09:00`, with the seconds for a run. */
 function localTime(at: string, seconds: boolean): string {
   const d = new Date(at)
   if (!Number.isFinite(d.getTime())) return at.slice(0, 16).replace('T', ' ')
@@ -609,7 +553,6 @@ function localTime(at: string, seconds: boolean): string {
 
 const whenLabel = (at?: string): string => (at ? localTime(at, false) : '—')
 
-/** How long a run took: `42s`, `3m 05s`. */
 function took(run: ScheduleRun): string | undefined {
   if (!run.ended) return undefined
   const secs = Math.max(0, Math.round((Date.parse(run.ended) - Date.parse(run.started)) / 1000))
@@ -617,12 +560,8 @@ function took(run: ScheduleRun): string | undefined {
   return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${pad(secs % 60)}s`
 }
 
-// ---------------------------------------------------------------------------
-// The editor
-
 type Repeat = 'every' | 'daily' | 'weekly' | 'custom'
 
-/** An automation to read and change, or a new one to fill in: what starts it, what it does, where, and (of one there is) its runs. */
 function Editor({ existing, template }: { existing?: Schedule; template: Template }) {
   useZh()
   const projects = useApp((s) => s.projects)
@@ -640,13 +579,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   )
 
   const isEdit = !!existing
-  // The plugin's automation it was made from: that stays what it is for as long as the automation is.
   const madeOf: [string, string] | undefined = existing
     ? existing.plugin
       ? [existing.plugin, existing.template]
       : undefined
     : template.madeOf
-  // One that messages an agent it already has: no folder to pick.
   const noFolder = !!existing && !existing.cwd
   const expressionWas = existing
     ? existing.timed && existing.expression
@@ -666,13 +603,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
         : { kind: 'time' }
       : template.starts,
   )
-  // Scripts of its own are not the editor's to write; one made elsewhere keeps what it has through an edit here.
   const probe = existing?.probe ?? ''
   const reply = existing?.reply ?? ''
   const probing = starts.kind !== 'time' || !!probe
   const [commanding, setCommanding] = useState(existing ? !!existing.command : !!template.command)
   const [command, setCommand] = useState(existing?.command ?? template.command ?? '')
-  // What one there is runs on, picked again: until then it stays as it was made.
   const [repicking, setRepicking] = useState(false)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const baseOrch = existing?.orchestration ?? template.orchestration
@@ -686,14 +621,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const [repeat, setRepeat] = useState<Repeat>(
     was?.kind === 'every' ? 'every' : was?.kind === 'weekly' ? 'weekly' : was?.kind === 'custom' ? 'custom' : 'daily',
   )
-  // Every `count` of a unit: 1 a minute, 60 an hour, 1440 a day.
   const [count, setCount] = useState(was?.kind === 'every' ? String(was.count) : '1')
   const [unit, setUnit] = useState<1 | 60 | 1440>(was?.kind === 'every' ? was.unit : 60)
   const [time, setTime] = useState(was?.kind === 'daily' || was?.kind === 'weekly' ? formatTime(was.time) : '9:00')
-  // Monday to Friday; 0 is Sunday.
   const [days, setDays] = useState<number[]>(was?.kind === 'weekly' ? was.days : [1, 2, 3, 4, 5])
   const [custom, setCustom] = useState(was?.kind === 'custom' ? was.expression : '0 9 * * 1-5')
-  // What this one says for what its trigger and its plugin's automation ask.
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       existing
@@ -708,7 +640,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const [pacing, setPacing] = useState(false)
   const [history, setHistory] = useState(false)
 
-  // The editor opened on another automation: what the last try said is not about this one. The triggers, as they are now.
   useEffect(() => {
     if (useSchedules.getState().trial !== 'running') set({ trial: null })
     void loadPlugins()
@@ -728,7 +659,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     const n = Number(count.trim())
     return Number.isInteger(n) && n >= 1 && n <= 999 ? n * unit : null
   })()
-  // The cron expression of what is picked, when it is whole.
   const expression: string | null = (() => {
     if (repeat === 'every') return minutes ? every(minutes) : null
     const at = parseTime(time)
@@ -736,17 +666,14 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     if (repeat === 'weekly') return at ? weekly(days, at) : null
     return custom.trim().split(/\s+/).length === 5 ? custom.trim() : null
   })()
-  // Whether there is enough to keep.
   const does = commanding ? !!command.trim() : !!prompt.trim()
   const whole = does && (noFolder || !!path) && !!expression
 
   const save = async () => {
     if (!whole || !expression) return
-    // The one or the other: a command leaves no instructions behind it.
     const integration = starts.kind === 'event' ? starts.integration : ''
     const trigger = starts.kind === 'event' ? starts.trigger : ''
     const [plugin, tpl] = madeOf ?? ['', '']
-    // What it says for what each asks: as it stands in the editor, said or left as the manifest gives it.
     const stands = (params: PluginParam[]) =>
       Object.fromEntries(params.map((p) => [p.name, drafts[paramKey(p)] ?? p.value]))
     const triggerParams =
@@ -792,7 +719,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
         }
       : undefined
     const provider = choice.provider || 'claude'
-    // The mode the editor shows: auto where none was chosen, since nobody is there to answer a run. Left to a plugin to say, for one made from it.
     const mode = choice.modeId ?? (plugin ? undefined : 'auto')
     const cadence = cadenceJson(expression, localZone())
     try {
@@ -814,10 +740,8 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           dailyLimit,
           ...(orchestrationPayload ? { orchestration: orchestrationPayload } : {}),
         }
-        // Only a schedule that starts an agent has a folder to change.
         if (!noFolder && path)
           msg.newAgentConfig = { cwd: path, isolation: !commanding && worktree ? 'worktree' : 'local' }
-        // What it runs on, when that was picked again: the rest of how it was made stays.
         if (repicking)
           msg.newAgentConfig = {
             ...(msg.newAgentConfig as Json | undefined),
@@ -868,7 +792,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     }
   }
 
-  // ------------------------------------------------------------------ the head
   const active = live?.status === 'active'
   const rule = <span className="h-4 w-px bg-border" />
   const head = (
@@ -904,7 +827,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             </>
           )}
         </div>
-        {/* Under the name, on one line: whether it is on, where it works, and the rest of what is done with it. */}
         <div className="flex min-h-7 items-center gap-3">
           {existing && (
             <>
@@ -970,7 +892,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="flex-1" />
-              {/* When it runs next and ran last: read as the list is, so a pause shows without opening it again. */}
               <span className="truncate text-[13px] text-muted-foreground/70">
                 {active
                   ? `${t('next')} ${whenLabel(live?.nextRun)} · ${t('last')} ${whenLabel(live?.lastRun)}`
@@ -1009,7 +930,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     </div>
   )
 
-  // ------------------------------------------------------------ what starts it
   type Option = { starts: Starts; glyph: ReactNode; title: string; about: string; picked: () => void }
   const options: Option[] = [
     {
@@ -1020,17 +940,14 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
       picked: () => {},
     },
   ]
-  // Of those turned on: one turned off starts nothing.
   for (const plugin of plugins.filter((p) => p.kind === 'integration' && !p.error && p.enabled)) {
     for (const trigger of plugin.triggers) {
       options.push({
         starts: { kind: 'event', integration: plugin.id, trigger: trigger.id },
         glyph: <Zap />,
-        // Named by its plugin when its own words do not say whose it is.
         title: trigger.label === plugin.name ? trigger.label : `${plugin.name} · ${trigger.label}`,
         about: trigger.description || plugin.description,
         picked: () => {
-          // How often it suggests looking.
           if (trigger.everyMs >= 60_000) {
             setRepeat('every')
             setUnit(1)
@@ -1075,7 +992,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           {optionWords(current.title, current.about)}
         </>
       ) : starts.kind === 'event' ? (
-        // One on an integration no longer installed still says so.
         <>
           <GlyphTile>
             <TriangleAlert />
@@ -1090,7 +1006,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
       )}
     </div>
   )
-  // What it counts on, when that is not ready yet: the integration behind the trigger picked, then those its plugin names.
   const unready = (() => {
     const behindTrigger =
       starts.kind === 'event' ? plugins.find((p) => p.kind === 'integration' && p.id === starts.integration) : undefined
@@ -1110,7 +1025,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     }
     return null
   })()
-  // What each automation says for itself: what its trigger asks, then what the plugin's automation it was made from asks.
   const paramBlocks: { plugin: string; params: PluginParam[] }[] = []
   if (starts.kind === 'event') {
     const behind = plugins.find((p) => p.kind === 'integration' && p.id === starts.integration)
@@ -1122,7 +1036,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     const found = behind?.automations.find((x) => !madeOf[1] || x.id === madeOf[1])
     if (behind && found?.params.length) paramBlocks.push({ plugin: behind.id, params: found.params })
   }
-  // What was picked, said back: the check that it was understood.
   const summary = expression
     ? repeat === 'custom' && describe(expression).startsWith('cron ')
       ? t('Runs on this cron expression')
@@ -1187,7 +1100,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
       {repeat === 'weekly' && (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2">
-            {/* Monday first. */}
             {[1, 2, 3, 4, 5, 6, 0].map((d) => {
               const on = days.includes(d)
               return (
@@ -1236,7 +1148,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     </div>
   )
 
-  // ------------------------------------------------------------ what it does
   const runsOn = existing ? (existing.provider ? runsOnWords(existing, true) : existing.target) : undefined
   const foot = 'flex min-h-11 items-center gap-2 border-t px-4 py-2'
   const said = 'text-[13px] text-muted-foreground'
@@ -1259,7 +1170,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               value={command}
               onChange={(e) => {
                 setCommand(e.target.value)
-                // What the last try said was of other words.
                 if (useSchedules.getState().trial !== 'running') set({ trial: null })
               }}
               spellCheck={false}
@@ -1268,7 +1178,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               aria-label={t('Run a command')}
               className="block h-[132px] w-full resize-none bg-transparent px-4 py-3 font-mono text-[13px] outline-none placeholder:text-muted-foreground/70"
             />
-            {/* What it can count on, said where it is written. */}
             <p className={cn(said, 'px-4 pb-3')}>
               {t(
                 "Run by sh in the project's folder, ten minutes at most. $ARIES_PROJECT_DIR is that folder; when a trigger starts it, what the event carries is in $ARIES_VAR_<NAME> and its id in $ARIES_EVENT_ID",
@@ -1289,7 +1198,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                 {t('Try it')}
               </Button>
             </div>
-            {/* How the last try of it went, under the command. */}
             {trial === 'running' && (
               <div className={foot}>
                 <LoaderCircle className="size-3.5 animate-spin text-muted-foreground/70" />
@@ -1316,7 +1224,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           </>
         ) : (
           <>
-            {/* Written as it reads: Markdown edited in place, with no other view of it to switch to. */}
             <MarkdownEditor
               value={prompt}
               onChange={setPrompt}
@@ -1327,7 +1234,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               resetKey={existing?.id ?? 'new'}
             />
             {runsOn && !repicking ? (
-              // Made already: what it runs on stays as it was made, until it is asked to be picked again.
               <div className={foot}>
                 <Cpu className="size-3.5 text-muted-foreground/70" />
                 <span className={said}>{runsOn}</span>
@@ -1359,7 +1265,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     </div>
   )
 
-  // --------------------------------------------------------------- where
   const session = (
     <div className="overflow-hidden rounded-xl border bg-card">
       <SettingRow
@@ -1374,7 +1279,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           aria-label={t('Runs a day')}
         />
       </SettingRow>
-      {/* A command runs in the folder itself: a worktree is a conversation's. */}
       {!commanding && !noFolder && (
         <SettingRow
           title={t('Working copy')}
@@ -1462,7 +1366,6 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {head}
-      {/* Both are there and one has the room: what was typed in the settings is still there on coming back from the runs. */}
       <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', history && 'hidden')}>
         {settings}
       </div>
@@ -1510,10 +1413,6 @@ function SettingRow({
   )
 }
 
-// ---------------------------------------------------------------------------
-// Its runs
-
-/** An automation's runs, newest first. One that started a conversation is all of it to press: the conversation opens. */
 function Runs({ id, skipped }: { id: string; skipped: number }) {
   const runs = useSchedules((s) => s.runs[id])
   if (!runs || runs === 'loading')
@@ -1525,7 +1424,6 @@ function Runs({ id, skipped }: { id: string; skipped: number }) {
   return (
     <div className="flex flex-col gap-3">
       {skipped > 0 && (
-        // What its trigger found when it began and left aside, and how to have them handled.
         <div className="flex items-center gap-2 rounded-lg bg-primary/8 px-3 py-2">
           <Info className="size-3.5 shrink-0 text-primary" />
           <span className="flex-1 text-[13px]">
@@ -1541,7 +1439,6 @@ function Runs({ id, skipped }: { id: string; skipped: number }) {
           {t('This automation has not run yet')}
         </div>
       ) : (
-        // The last fifty: more is the conversations' own history.
         runs.slice(0, 50).map((run) => <RunEntry key={run.id} run={run} />)
       )}
     </div>
@@ -1549,7 +1446,6 @@ function Runs({ id, skipped }: { id: string; skipped: number }) {
 }
 
 function RunEntry({ run }: { run: ScheduleRun }) {
-  // The service says `completed`; the one before it said `succeeded`.
   const [label, tone] =
     run.status === 'succeeded' || run.status === 'completed'
       ? [t('Succeeded'), 'success' as const]
@@ -1575,19 +1471,16 @@ function RunEntry({ run }: { run: ScheduleRun }) {
         <span className="font-mono text-[13px]">{localTime(run.started, true)}</span>
         <Badge tone={tone}>{label}</Badge>
         {took(run) && <span className="text-[13px] text-muted-foreground">{took(run)}</span>}
-        {/* What caused it, in the room that is left: a long one is cut short. */}
         <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-muted-foreground">{run.event ?? ''}</span>
         {run.agentId && <ChevronRight className="size-3.5 text-muted-foreground/70" />}
       </div>
       {run.error && <p className="line-clamp-3 text-[13px] leading-[18px] text-destructive">{t(run.error)}</p>}
-      {/* What it said to whoever caused it. */}
       {run.replies.map(([action, words], i) => (
         <p
           key={i}
           className="line-clamp-2 text-[13px] leading-[18px]"
         >{`${action === 'react' ? '☺' : '↩'} ${words}`}</p>
       ))}
-      {/* What the agent answered: usually all there is to read of a run. */}
       {run.output && (
         <p className="line-clamp-4 text-[13px] leading-[18px] whitespace-pre-wrap text-muted-foreground">
           {run.output}
@@ -1605,15 +1498,10 @@ function RunEntry({ run }: { run: ScheduleRun }) {
       {body}
     </button>
   ) : (
-    // One that ran a command, or never got as far as an agent: nothing to open.
     <div className="rounded-xl border bg-card px-4 py-3">{body}</div>
   )
 }
 
-// ---------------------------------------------------------------------------
-// The page
-
-/** One of the list: what starts it, its name, and where it works and on what. Its switch is its own, beside the row and not a part of it. */
 function ListRow({ s, plugins, selected }: { s: Schedule; plugins: Plugin[]; selected: boolean }) {
   const event = !!s.integration || !!s.probe || !s.timed
   const place = s.cwd ? projectName(s.cwd) : ''
@@ -1626,7 +1514,6 @@ function ListRow({ s, plugins, selected }: { s: Schedule; plugins: Plugin[]; sel
         onClick={() => set({ pane: { kind: 'edit', id: s.id } })}
         className="flex w-full flex-col gap-[5px] rounded-lg p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
-        {/* Clear of the switch, which lies over the row's corner. */}
         <span className="flex items-center gap-1.5 pr-11">
           {s.probeError ? (
             <TriangleAlert className="size-[13px] shrink-0 text-destructive" />
@@ -1663,7 +1550,6 @@ function SchedulesPage() {
     void loadSchedules()
     void loadPlugins()
   }, [])
-  // An automation that came with a file someone handed on, installed on the Plugins page: opened here, filled in.
   const handed = useHandedAutomation((s) => s.automation)
   useEffect(() => {
     if (handed) openHandedAutomation(takeHandedAutomation())

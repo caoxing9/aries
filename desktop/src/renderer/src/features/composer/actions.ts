@@ -1,10 +1,3 @@
-// What the composer does besides typing:
-// Claude Code's interactive commands done Aries's way, another
-// conversation's words for a message that mentions it, Escape (stop, hold
-// the queue, take it back, take the last message back), a queued message
-// edited or sent now, dictation, and the keyboard to the composer on
-// screen.
-
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import { conversationContext as contextOf } from '@aries/core/text'
@@ -30,10 +23,6 @@ import {
 } from '../orchestration'
 import { openMcp } from './Mcp'
 
-// ---------------------------------------------------------------------------
-// Commands Aries does itself
-
-/** `/status`: the computer, its service, and the agent's model and mode. */
 function statusWords(agent: Agent | undefined, draft?: { provider: string; model?: string; modeId?: string }): string {
   const conn = useApp.getState().conn
   const host = conn.status === 'open' ? `${conn.hostname} · ${tf('service {}', conn.version)}` : t('Not connected')
@@ -48,7 +37,6 @@ function runCommand(id: string): void {
     ?.run()
 }
 
-/** Runs one of Claude Code's interactive commands Aries's way. */
 export async function runNative(
   n: Native,
   agent: Agent | undefined,
@@ -82,7 +70,6 @@ export async function runNative(
         notify(t('Open a workspace to run it in a terminal'))
         return
       }
-      // AGENTS.md, which every agent reads; else GEMINI.md or CLAUDE.md when the project uses one.
       let name = 'AGENTS.md'
       try {
         const p = await client.request('file_explorer_request', { cwd, path: '.', mode: 'list' })
@@ -94,9 +81,7 @@ export async function runNative(
           else if (names.includes('CLAUDE.md')) name = 'CLAUDE.md'
           else if (names.includes('GEMINI.md')) name = 'GEMINI.md'
         }
-      } catch {
-        // Unknown: the one every agent reads.
-      }
+      } catch {}
       openFile(cwd, name)
       return
     }
@@ -135,7 +120,6 @@ export async function runNative(
       return
     case 'terminal': {
       const workspace = agent?.workspaceId ? useApp.getState().workspaces[agent.workspaceId] : undefined
-      // This Mac's: a Terminal window in the project. Another computer's: a terminal of its service.
       if (onThisMac() && window.aries.composer) {
         if (!cwd) notify(t('Open a workspace to run it in a terminal'))
         else void window.aries.composer.runInTerminal(cwd, n.command)
@@ -154,25 +138,16 @@ export async function runNative(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Other conversations, mentioned
-
-/** Another conversation's words, for a message that mentions it, as far as they are at hand here. */
 export function conversationContext(agentId: string): string | null {
   const { agents, timelines } = useApp.getState()
   const a = agents[agentId]
   return a ? contextOf(a, timelines[agentId]?.items ?? []) : null
 }
 
-/** The mention path of another conversation. */
 export const conversationPath = (agentId: string): string => `${CONVERSATION}${agentId}`
-
-// ---------------------------------------------------------------------------
-// Escape, and taking messages back
 
 const TWICE = 800
 const escaped = new Map<string, number>()
-/** Asked back while it worked: given back once it has stopped. */
 const takingBack = new Set<string>()
 
 function lastSent(agentId: string): Extract<Item, { kind: 'user' }> | undefined {
@@ -184,7 +159,6 @@ function lastSent(agentId: string): Extract<Item, { kind: 'user' }> | undefined 
   return earlier?.user?.messageId ? earlier.user : undefined
 }
 
-/** A sent message written again: the conversation goes back to before it, its words (after what is typed) stand in the composer. */
 async function giveBack(agent: Agent, item: Extract<Item, { kind: 'user' }>): Promise<void> {
   if (!item.messageId) return
   if (attachmentsOf(agent.id).some((a) => a.kind === 'file')) {
@@ -201,7 +175,6 @@ async function giveBack(agent: Agent, item: Extract<Item, { kind: 'user' }>): Pr
     : item.text
   const draft = useApp.getState().drafts[agent.id] ?? ''
   setDraft(agent.id, draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text)
-  // Its pictures come back as chips of their own.
   if (pictures.length) {
     setTimeout(
       () =>
@@ -228,7 +201,6 @@ async function giveBack(agent: Agent, item: Extract<Item, { kind: 'user' }>): Pr
   }
 }
 
-/** Watches for a conversation asked back while it worked to stop. */
 useApp.subscribe((s, prev) => {
   if (s.agents === prev.agents || !takingBack.size) return
   for (const id of [...takingBack]) {
@@ -240,12 +212,6 @@ useApp.subscribe((s, prev) => {
   }
 })
 
-/**
- * Escape in a conversation's composer, as Claude Code's: while the agent
- * runs it stops it, and what is queued waits instead of being sent; once
- * more, the queued messages come back into the composer. With nothing
- * queued, twice in a row takes the last message sent back.
- */
 export function escapeComposer(agent: Agent): boolean {
   const queued = useConversation.getState().queues[agent.id] ?? []
   const now = Date.now()
@@ -265,7 +231,6 @@ export function escapeComposer(agent: Agent): boolean {
     } else if (lastSent(agent.id)) notify(t('Esc again to take your last message back'))
     return true
   }
-  // Attachments stand as chips in the text, which this would replace: they are sent or removed first.
   if (attachmentsOf(agent.id).length || queued.some((m) => m.images.length || m.attachments.length)) return true
   useConversation.setState((s) => {
     const { [agent.id]: _q, ...queues } = s.queues
@@ -278,10 +243,6 @@ export function escapeComposer(agent: Agent): boolean {
   return true
 }
 
-/**
- * Queued message `id` back in the composer to be changed, ahead of what is
- * written there: its attachments wait again as chips where they stood.
- */
 export function editQueued(agentId: string, id: string): void {
   const list = useConversation.getState().queues[agentId] ?? []
   const m = list.find((q) => q.id === id)
@@ -292,12 +253,6 @@ export function editQueued(agentId: string, id: string): void {
   putMessageBack(agentId, m)
 }
 
-/**
- * A message back in composer `agentId`, to change and send again (a queued
- * one taken back, a sent one edited): its words, each picture and file a
- * chip where its `[name]` stood (any not named, after), before what is
- * typed there already.
- */
 export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images' | 'attachments'>): void {
   const chips: Extract<Part, { chip: unknown }>['chip'][] = []
   const made = [
@@ -327,7 +282,6 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
       return a
     }),
   ]
-  // Its words, each chip where its `[name]` stood; any not named, after.
   const parts: Part[] = []
   for (const s of segments(m.text)) {
     if ('text' in s) parts.push({ text: s.text })
@@ -338,7 +292,6 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
     }
   }
   chips.forEach((chip) => parts.push({ chip }))
-  // The chips first in the document, then their attachments: the store's sync finds them there.
   edit(agentId, (st) => prependPartsSpec(st, parts), useApp.getState().drafts[agentId] ?? '')
   if (made.length)
     useConversation.setState((s) => ({
@@ -347,7 +300,6 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
   viewOf(agentId)?.focus()
 }
 
-/** Queued message `id` into the running turn now. */
 export function steerQueued(agentId: string, id: string): void {
   const m = (useConversation.getState().queues[agentId] ?? []).find((q) => q.id === id)
   if (!m) return
@@ -358,7 +310,6 @@ export function steerQueued(agentId: string, id: string): void {
   void deliver(agentId, m.text, m.images, m.attachments, agent && isRunning(agent) ? 'steer' : undefined)
 }
 
-/** ⌃Return: the first queued message into the running turn now, the draft left as it is; false with none queued. */
 export function steerFirstQueued(agentId: string): boolean {
   const first = useConversation.getState().queues[agentId]?.[0]
   if (!first) return false
@@ -372,15 +323,10 @@ export function unqueue(agentId: string, id: string): void {
   }))
 }
 
-/** ⇧⌘Return: the other way from the setting (queued where Return steers or interrupts; into the turn where it queues). */
 export function invertedBehavior(): SendBehavior {
   return useSettings.getState().sendBehavior === 'queue' ? 'steer' : 'queue'
 }
 
-// ---------------------------------------------------------------------------
-// The composer on screen
-
-/** The keyboard to the composer on screen (⌘L), once it is there. */
 export function focusShown(): void {
   setTimeout(() => {
     const key = useComposerUi.getState().shown

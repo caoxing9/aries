@@ -4,7 +4,6 @@ import { createSession, MAX_CACHED_TIMELINES, type Timeline } from './session'
 
 type Message = { type: string; requestId: string; agentIds?: unknown }
 
-/** A link the test drives: the hello answered, each request answered `ok`, the timeline's when the test says. */
 function fakeLink() {
   let listener: (frame: string | Uint8Array) => void = () => {}
   let end: () => void = () => {}
@@ -33,7 +32,6 @@ function fakeLink() {
     link,
     timelineAsks,
     subscriptionUpdates,
-    /** The service's answer to every timeline request so far. */
     answerTimelines() {
       for (const ask of timelineAsks.splice(0))
         say({ type: 'fetch_agent_timeline_response', payload: { requestId: ask.requestId, entries: [] } })
@@ -47,7 +45,6 @@ function fakeLink() {
         payload: { requestId: ask.requestId, entries: [], ...payload },
       })
     },
-    /** The service's refusal of one timeline request. */
     failTimeline(index: number, error: string) {
       const ask = timelineAsks[index]
       if (!ask) throw new Error(`No timeline request at index ${index}`)
@@ -82,7 +79,6 @@ describe('a conversation opened', () => {
     session.openAgent('a')
     await settle()
     expect(fake.timelineAsks).toHaveLength(1)
-    // The kept rows stay as they are (no full-screen loading), marked as being brought up to date.
     expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: true })
 
     fake.answerTimelines()
@@ -128,14 +124,12 @@ describe('a conversation opened', () => {
     await settle()
     fake.failTimeline(0, 'fetch_agent_timeline_request timed out')
     await settle()
-    // Nothing to show and the reason kept: what a screen needs to say so and offer another try.
     expect(session.store.getState().timelines.a).toMatchObject({
       items: [],
       loading: false,
       error: 'fetch_agent_timeline_request timed out',
     })
 
-    // The conversation opened again with that (empty) timeline kept: a quiet refresh.
     session.openAgent('a')
     await settle()
     fake.answerTimelines()
@@ -156,9 +150,6 @@ describe('a conversation opened', () => {
     session.start()
     await settle()
 
-    // Two opens for the same long conversation overlap. Answer the second
-    // request first with the page that should remain visible, then answer the
-    // older request with an empty/stale result.
     const first = session.loadTimeline('a')
     await settle()
     const second = session.loadTimeline('a', { quiet: true })
@@ -241,7 +232,6 @@ describe('a conversation opened', () => {
 
     const load = session.loadTimeline('a', { quiet: true })
     await settle()
-    // What changed since is asked for first; a service that answers with its latest rows instead is asked for as many as are shown.
     expect(fake.timelineAsks[0]).toMatchObject({ direction: 'after', cursor: { epoch: 'a', seq: 3 } })
     fake.answerTimeline(0, { epoch: 'a', reset: true, entries: [] })
     await settle()
@@ -275,33 +265,27 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     await settle()
     fake.subscriptionUpdates.length = 0
 
-    // Parent chat screen mounts and watches `parent`.
     const unwatchParent1 = session.watchTimeline('parent')
     await settle()
     expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent'])
 
-    // A second watch on `parent` increments the ref-count without redundant RPC.
     const unwatchParent2 = session.watchTimeline('parent')
     await settle()
     expect(fake.subscriptionUpdates).toHaveLength(1)
 
-    // Worker screen mounts over parent chat.
     const unwatchWorker = session.watchTimeline('worker')
     await settle()
     expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent', 'worker'])
 
-    // Worker unmounts: parent stays subscribed, worker is unsubscribed.
     unwatchWorker()
     await settle()
     expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent'])
 
-    // Calling the same release callback twice is idempotent and does not underflow.
     unwatchParent1()
     unwatchParent1()
     await settle()
     expect(fake.subscriptionUpdates.at(-1)).toEqual(['parent'])
 
-    // Final watcher releases: subscription clears cleanly.
     unwatchParent2()
     await settle()
     expect(fake.subscriptionUpdates.at(-1)).toEqual([])
@@ -329,7 +313,6 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     const unwatch = session.watchTimeline('w1')
     unpeek()
     await settle()
-    // Still watched, so never unsubscribed yet.
     expect(fake.subscriptionUpdates.at(-1)).toEqual(['w1'])
 
     unwatch()
@@ -349,7 +332,6 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     session.start()
     await settle()
 
-    // Watch `a0` so it must never be evicted while mounted.
     const unwatch0 = session.watchTimeline('a0')
     for (let i = 0; i < MAX_CACHED_TIMELINES + 5; i++) {
       const p = session.loadTimeline(`a${i}`)
@@ -361,11 +343,9 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     const keys = Object.keys(session.store.getState().timelines)
     expect(keys).toHaveLength(MAX_CACHED_TIMELINES)
     expect(keys).toContain('a0')
-    // Oldest unwatched entries (a1..a5) were evicted, newest entries kept.
     for (let i = 1; i <= 5; i++) expect(keys).not.toContain(`a${i}`)
     expect(keys).toContain(`a${MAX_CACHED_TIMELINES + 4}`)
 
-    // Touch `a6` so it becomes most recently used, then load one more unwatched timeline: `a7` should evict instead.
     const refresh6 = session.loadTimeline('a6', { quiet: true })
     await settle()
     fake.answerTimelines()
@@ -406,10 +386,8 @@ describe('timeline watch ref-counting and LRU eviction', () => {
       fake.answerTimelines()
       await p
     }
-    // All are actively watched so none evicted yet.
     expect(Object.keys(session.store.getState().timelines)).toHaveLength(MAX_CACHED_TIMELINES + 3)
 
-    // Releasing watchers immediately evicts back down to MAX_CACHED_TIMELINES.
     for (const release of releases) release()
     expect(Object.keys(session.store.getState().timelines)).toHaveLength(MAX_CACHED_TIMELINES)
     expect(session.store.getState().timelines.w0).toBeUndefined()

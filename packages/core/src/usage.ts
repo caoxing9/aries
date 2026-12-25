@@ -1,11 +1,7 @@
-// Token/cost usage report models, wire deserialization, plan-limit history
-// & forecasting, and formatting helpers shared by Desktop and Mobile.
-
 type Json = Record<string, unknown>
 
 export type Source = 'claude' | 'codex'
 
-/** `input` is the uncached part of the prompt only; cache reads and writes are counted apart. */
 export interface Tokens {
   input: number
   output: number
@@ -15,9 +11,7 @@ export interface Tokens {
 
 export interface Totals {
   tokens: Tokens
-  /** USD at API list prices, of the priced models' tokens. */
   cost: number
-  /** Tokens of models without a known price. */
   unpriced: number
   responses: number
 }
@@ -31,9 +25,7 @@ export interface ModelRow {
 
 export interface Stats {
   totals: Totals
-  /** The costliest first. */
   models: ModelRow[]
-  /** Oldest first, every day of the range. */
   days: Totals[]
 }
 
@@ -43,7 +35,6 @@ export interface Report {
   today: Stats
   week: Stats
   month: Stats
-  /** The computer's local day (days since the epoch) the last column is. */
   lastDay: number
   files: number
 }
@@ -88,7 +79,6 @@ export function reportFromJson(v: unknown): Report | null {
 
 export const tokensTotal = (t: Tokens): number => t.input + t.output + t.cacheRead + t.cacheWrite
 
-/** The share of the prompt served from the cache; `null` with no prompt. */
 export function cacheHitRate(t: Tokens): number | null {
   const prompt = t.input + t.cacheRead + t.cacheWrite
   return prompt > 0 ? t.cacheRead / prompt : null
@@ -99,29 +89,21 @@ export const hitRate = (t: Tokens): string => {
   return r === null ? '—' : `${Math.round(r * 100)}%`
 }
 
-// ---------------------------------------------------------------------------
-// Plan limits (`provider.usage.list.request`) & reset credits
-
 export interface UsageWindow {
   id: string
   label: string
-  /** Window cadence kind (`session` | `weekly` | `monthly` | `other`), when reported. */
   kind?: string
-  /** Optional model-group name (e.g. `Gemini Models`, `Claude and GPT models`). */
   group?: string
-  /** Used, in percent; none when not reported. */
   used?: number
   resetsAt?: string
 }
 
 export interface ProviderUsage {
   id: string
-  /** Underlying provider family (`antigravity` | `claude` | `codex` | `grok` | ...). */
   family?: string
   name: string
   plan?: string
   error?: string
-  /** The CLI to update before its limits can be read (an Antigravity too old to say them). */
   updateProgram?: string
   windows: UsageWindow[]
 }
@@ -166,7 +148,6 @@ function antigravityGroupMeta(w: Pick<UsageWindow, 'id' | 'label' | 'group'>): {
   return { rank: 2, key }
 }
 
-/** Deterministic window ordering: Antigravity groups by model family then cadence; others by cadence. */
 export function sortUsageWindows<T extends Pick<UsageWindow, 'id' | 'label' | 'kind' | 'group'>>(
   family: string | undefined,
   windows: readonly T[],
@@ -187,7 +168,6 @@ export function sortUsageWindows<T extends Pick<UsageWindow, 'id' | 'label' | 'k
   return [...windows].sort((a, b) => (KIND_ORDER[inferWindowKind(a)] ?? 3) - (KIND_ORDER[inferWindowKind(b)] ?? 3))
 }
 
-/** Folds legacy split `<providerId>/2` Antigravity entries from older services back into the base provider. */
 function mergeLegacySplitUsage(entries: ProviderUsage[]): ProviderUsage[] {
   const byId = new Map<string, ProviderUsage>()
   const out: ProviderUsage[] = []
@@ -211,7 +191,6 @@ function mergeLegacySplitUsage(entries: ProviderUsage[]): ProviderUsage[] {
       return { ...w, id, group: w.group ?? group, label }
     })
   }
-  // Track bases that originated as untyped legacy split entries so 3+ groups (`/2`, `/3`, …) all fold cleanly.
   const legacyBases = new Map<string, string>()
   for (const entry of entries) {
     const m = /^(.+)\/(\d+)$/.exec(entry.id)
@@ -287,7 +266,6 @@ export function usageOf(payload: unknown): ProviderUsage[] {
   return mergeLegacySplitUsage(parsed)
 }
 
-/** Effective used percentage for a window at `now` (past reset resets to 0%). */
 export function windowEffectiveUsed(w: UsageWindow, now = Date.now()): { used: number; resets?: number } | null {
   if (w.used === undefined) return null
   const resets = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN
@@ -295,14 +273,12 @@ export function windowEffectiveUsed(w: UsageWindow, now = Date.now()): { used: n
   return { used: Math.min(100, Math.max(0, w.used)), resets: Number.isFinite(resets) ? resets : undefined }
 }
 
-/** Effective remaining percentage (0..100) for a window at `now`. */
 export function windowRemainingPct(w: UsageWindow, now = Date.now()): { left: number; resets?: number } | null {
   const eff = windowEffectiveUsed(w, now)
   if (!eff) return null
   return { left: Math.min(100, Math.max(0, 100 - eff.used)), resets: eff.resets }
 }
 
-/** Cadence length of a window in seconds (`5h`, `7d`, `30d`), or `null` when unknown. */
 export function windowCadenceSeconds(w: Pick<UsageWindow, 'id' | 'label' | 'kind'>): number | null {
   const k = inferWindowKind(w)
   if (k === 'session') return 5 * 3600
@@ -311,7 +287,6 @@ export function windowCadenceSeconds(w: Pick<UsageWindow, 'id' | 'label' | 'kind
   return null
 }
 
-/** Whether a quota window applies to `model` (distinguishes Antigravity Gemini vs Claude/GPT pools). */
 export function windowMatchesModel(
   family: string | undefined,
   w: Pick<UsageWindow, 'id' | 'label' | 'group'>,
@@ -335,15 +310,12 @@ export function windowMatchesModel(
     const slug = w.id.slice('weekly_model_'.length).replace(/_/g, '')
     return slug.length > 0 && m.replace(/[^a-z0-9]/g, '').includes(slug)
   }
-  // Surface-specific limits (e.g. `weekly_surface_web` / `weekly_surface_cowork`) belong to
-  // non-CLI surfaces and should not trigger false exhaustion on CLI model conversations.
   if (w.id.startsWith('weekly_surface_')) {
     return false
   }
   return true
 }
 
-/** The provider's window of `seconds` (`5h`, `week`), its used percentage and when it resets. */
 export function limitWindow(
   p: ProviderUsage,
   seconds: number,
@@ -356,9 +328,6 @@ export function limitWindow(
   const family = inferUsageFamily(p)
   const pool = hasModel ? matching.filter((x) => windowMatchesModel(family, x, model)) : matching
   if (!pool.length) return null
-  // When a model is selected, both general and matching model-scoped limits apply (e.g. Claude
-  // `weekly` + `weekly_model_opus`): pick the tightest (most used) effective reading.
-  // Without a model, prefer unscoped general windows over narrow model sub-windows.
   const general = pool.filter((x) => !x.group && !/^weekly_(model|surface)_/.test(x.id) && !/^(gemini|3p)-/i.test(x.id))
   const candidates = !hasModel && general.length ? general : pool
   const chosen = candidates
@@ -373,7 +342,6 @@ export function limitWindow(
 
 const KNOWN_FAMILIES = new Set(['antigravity', 'claude', 'codex', 'grok', 'gemini'])
 
-/** Resolves a `ProviderUsage`'s underlying CLI family (`antigravity`, `codex`, `claude`, `grok`, …). */
 export function inferUsageFamily(
   p: Pick<ProviderUsage, 'id' | 'family'>,
   providers?: readonly { id: string; family?: string }[],
@@ -402,7 +370,6 @@ export function familyDisplayName(family: string, fallback?: string): string {
   }
 }
 
-/** Compact, scannable label for a window column (`Gemini 5h`, `Claude/GPT 7d`, `Opus 7d`, `5h`, `7d`). */
 export function compactWindowParts(w: Pick<UsageWindow, 'id' | 'label' | 'kind' | 'group'>): {
   group?: string
   cadence: string
@@ -441,17 +408,12 @@ export function compactWindowParts(w: Pick<UsageWindow, 'id' | 'label' | 'kind' 
 }
 
 export interface AccountQuotaSummary {
-  /** Tightest remaining % across matching 5-hour session windows, or `null`. */
   h5: number | null
-  /** Tightest remaining % across matching general 7-day weekly windows, or `null`. */
   d7: number | null
-  /** Tightest remaining % across matching 30-day monthly windows (when present), or `null`. */
   d30: number | null
-  /** Effective usability remaining % (`min(h5, d7)` so a 0% 5h limit surfaces even when 7d has quota). */
   effective: number | null
 }
 
-/** Computes `5h`, `7d`, `30d`, and effective bottleneck remaining % for one account (optionally scoped to `model`). */
 export function accountQuotaSummary(acct: ProviderUsage, now = Date.now(), model?: string): AccountQuotaSummary {
   const items = acct.windows.flatMap((w) => {
     const rem = windowRemainingPct(w, now)
@@ -471,8 +433,6 @@ export function accountQuotaSummary(acct: ProviderUsage, now = Date.now(), model
   const monthly = pool.filter(({ w }) => windowCadenceSeconds(w) === 30 * 86_400)
 
   const h5 = minOf(session)
-  // When scoped to a specific model (e.g. Claude Opus), both general weekly and matching model-scoped
-  // weekly limits apply simultaneously; without a model, prefer general weekly when available.
   const d7 = minOf(hasModel ? weeklyAll : weeklyGeneral.length ? weeklyGeneral : weeklyAll)
   const d30 = minOf(monthly)
 
@@ -481,10 +441,6 @@ export function accountQuotaSummary(acct: ProviderUsage, now = Date.now(), model
   return { h5, d7, d30, effective }
 }
 
-/**
- * Conservative remaining % for one account: reflects the tighter of `5h` and `7d`
- * so an exhausted 5-hour session window is never masked by leftover weekly quota.
- */
 export function accountSummaryLeft(acct: ProviderUsage, now = Date.now(), model?: string): number | null {
   return accountQuotaSummary(acct, now, model).effective
 }
@@ -494,7 +450,6 @@ export interface UsageColumn {
   label: string
   kind?: string
   group?: string
-  /** Average remaining % across accounts reporting this column, or `null`. */
   avgLeft: number | null
 }
 
@@ -503,14 +458,12 @@ export interface UsageFamilyGroup {
   name: string
   accounts: ProviderUsage[]
   columns: UsageColumn[]
-  /** Conservative summary remaining % for pill/island (min across weekly columns' avg, else session). */
   summaryLeft: number | null
   healthyCount: number
   lowCount: number
   exhaustedCount: number
 }
 
-/** Groups provider quota entries by family, aligning columns and computing pool averages. */
 export function groupUsageByFamily(
   list: readonly ProviderUsage[],
   providers?: readonly { id: string; family?: string; label?: string }[],
@@ -543,7 +496,6 @@ export function groupUsageByFamily(
       return { id: col.id, label: col.label, kind: col.kind, group: col.group, avgLeft }
     })
 
-    // Summary remaining %: weekly columns first (excluding narrow model-scoped Claude sub-windows when general weekly exists), else session, else all.
     const weeklyCols = columns.filter((c) => windowCadenceSeconds(c) === 7 * 86_400 && c.avgLeft !== null)
     const generalWeekly = weeklyCols.filter((c) => !/^weekly_(model|surface)_/.test(c.id))
     const sessionCols = columns.filter((c) => windowCadenceSeconds(c) === 5 * 3600 && c.avgLeft !== null)
@@ -628,17 +580,12 @@ export function creditsOf(payload: unknown): ResetCredits[] {
   })
 }
 
-// ---------------------------------------------------------------------------
-// Limits over time: a reading of each window kept, for the trend and when it runs out at this pace
-
 export interface Point {
-  /** Unix seconds. */
   at: number
   pct: number
   resets: number | null
 }
 
-/** By window: `provider/window id`. */
 export type LimitHistory = Record<string, Point[]>
 
 const KEEP_SECS = 30 * 86_400
@@ -649,7 +596,6 @@ const RESET_SLACK = 10 * 60
 
 export const nowSecs = (): number => Math.floor(Date.now() / 1000)
 
-/** Unix seconds of an RFC 3339 time; `null` when it is not one. */
 export function rfc3339(at: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?/.exec(at)
   if (!m) return null
@@ -668,7 +614,6 @@ function sameWindow(a: number | null, b: number | null): boolean {
   return a === null && b === null
 }
 
-/** Adds a reading of window `key`; false when it added nothing (the same reading again soon after). */
 export function recordLimit(h: LimitHistory, key: string, at: number, pct: number, resets: number | null): boolean {
   const points = (h[key] ??= [])
   const last = points[points.length - 1]
@@ -689,7 +634,6 @@ export function recordLimit(h: LimitHistory, key: string, at: number, pct: numbe
   return true
 }
 
-/** The trailing points of the window that resets at `resets`: since the reset time last changed or the use last fell. */
 export function currentWindow(points: Point[], resets: number | null): Point[] {
   let start = points.length
   while (start > 0) {
@@ -701,7 +645,6 @@ export function currentWindow(points: Point[], resets: number | null): Point[] {
   return points.slice(start)
 }
 
-/** How long a window lasts, when its id or label says. */
 export function windowLength(id: string, label: string): number | null {
   const w = `${id} ${label}`.toLowerCase()
   if (['five_hour', '5h', '5-hour', 'session'].some((x) => w.includes(x))) return 5 * 3600
@@ -710,7 +653,6 @@ export function windowLength(id: string, label: string): number | null {
   return null
 }
 
-/** When the window runs out at the pace so far, if that is before it resets. */
 export function forecast(
   points: Point[],
   now: number,
@@ -738,22 +680,16 @@ export function forecast(
   return out < resets ? out : null
 }
 
-// ---------------------------------------------------------------------------
-// Words
-
-/** (year, month, day) of days since the epoch. */
 export function civil(days: number): [number, number, number] {
   const d = new Date(days * 86_400_000)
   return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]
 }
 
-/** A day (days since the epoch) as `11-12`. */
 export function dayLabel(day: number): string {
   const [, m, d] = civil(day)
   return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
-/** A short count: 950, 12.3K, 4.56M, 1.2B. */
 export function compact(v: number): string {
   if (v < 1_000) return String(Math.round(v))
   if (v < 1_000_000) return `${(v / 1e3).toFixed(1)}K`
@@ -761,7 +697,6 @@ export function compact(v: number): string {
   return `${(v / 1e9).toFixed(2)}B`
 }
 
-/** Dollars: cents under $100, whole dollars above. */
 export function dollars(v: number): string {
   if (v >= 100) return `$${Math.round(v).toLocaleString('en-US')}`
   return `$${v.toFixed(2)}`

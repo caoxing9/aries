@@ -1,8 +1,3 @@
-// The dialogs of phones and hosts:
-// a phone nearby asking to pair (shown wherever the app is), adding a host
-// (computers on this network, or a pairing link or an address), and
-// pairing with one nearby as it goes.
-
 import { Check, Copy, Monitor, RotateCw, Server } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -15,7 +10,6 @@ import { notify } from '@/store/app'
 import type { NearbyComputer, PairUse } from '../../../../shared/hosts'
 import { answerPairing, NO_SPACES, useHosts } from './store'
 
-/** A dialog: its title, then what it holds. */
 function Sheet({
   open,
   onOpenChange,
@@ -45,7 +39,6 @@ function Sheet({
   )
 }
 
-/** The six digits of a pairing session, large, to compare. */
 export function PairingCode({ code }: { code: string }) {
   return (
     <div className="mx-auto w-fit rounded-xl bg-secondary px-6 py-3 font-mono text-[30px] font-medium tracking-[0.08em] tabular-nums select-text">
@@ -54,7 +47,6 @@ export function PairingCode({ code }: { code: string }) {
   )
 }
 
-/** This Mac: a phone nearby asks to pair, into one of its spaces. */
 export function PairingRequestDialog() {
   const request = useHosts((s) => s.request)
   const spaces = useHosts((s) => s.state?.spaces ?? NO_SPACES)
@@ -108,7 +100,6 @@ export function PairingRequestDialog() {
   )
 }
 
-/** The computers running Aries on this network: paired ones connected to, others asked to pair. */
 function NearbyList({ use, onConnected }: { use: PairUse; onConnected: () => void }) {
   const [nearby, setNearby] = useState<NearbyComputer[] | null>(null)
   const [searching, setSearching] = useState(false)
@@ -170,7 +161,6 @@ function NearbyList({ use, onConnected }: { use: PairUse; onConnected: () => voi
   )
 }
 
-/** Another computer: one nearby, or a pairing link, a LAN / Tailscale address or a tunnel URL. */
 export function AddHostDialog({
   open,
   onOpenChange,
@@ -178,7 +168,6 @@ export function AddHostDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** What the pairing is for, to begin with. */
   initial?: PairUse
 }) {
   const [use, setUse] = useState<PairUse>(initial)
@@ -226,7 +215,6 @@ export function AddHostDialog({
 
   const connect = () => {
     if (!url.trim()) return
-    // The link says what it opens: one for everything does not do for the agents alone.
     const agents = /[?&]use=agents(?:[&#]|$)/.test(url)
     if (use === 'agents' && !agents) {
       notify(t('This link is not for using the agents only: copy that one on the other computer'), 'error')

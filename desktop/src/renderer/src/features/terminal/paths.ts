@@ -1,6 +1,3 @@
-// Paths as the service's file requests take them: relative to the
-// workspace, `.` for the workspace itself, `dir/name` below it.
-
 export interface Entry {
   name: string
   path: string
@@ -19,32 +16,24 @@ export function nameOf(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
-/** The service's `parentPath`: `""` for the workspace itself. */
 export function dirOf(parentPath: unknown, fallback: string): string {
   if (typeof parentPath !== 'string') return fallback
   return parentPath === '' || parentPath === ROOT ? ROOT : parentPath.replace(/^\.\//, '')
 }
 
-/** `path` itself and every path under it. */
 export const isWithin = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`)
 
-/** The folders that hold `path`, outermost first (not the workspace). */
 export function ancestorsOf(path: string): string[] {
   const parts = path.split('/')
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-/**
- * A path an agent wrote (absolute, `~`, or relative to its folder) as the
- * workspace's own; `null` when it is outside the workspace.
- */
 export function relativeTo(path: string, directory: string, home?: string): string | null {
   let p = path.trim()
   if (!p) return null
   if (home && (p === '~' || p.startsWith('~/'))) p = home + p.slice(1)
   const root = directory.replace(/\/+$/, '')
   if (p.startsWith('/')) {
-    // macOS's `/var`, `/tmp` and `/etc` are `/private/…` once resolved: either names the folder.
     const roots = [root]
     if (/^\/(var|tmp|etc)\//.test(root)) roots.push(`/private${root}`)
     if (root.startsWith('/private/')) roots.push(root.slice('/private'.length))
@@ -69,7 +58,6 @@ export interface Row {
   expanded: boolean
 }
 
-/** The tree as the rows it shows: each open folder's entries under it. */
 export function flatten(
   listings: Record<string, Entry[] | undefined>,
   expanded: ReadonlySet<string>,
@@ -97,7 +85,6 @@ const IMAGES: Record<string, string> = {
   svg: 'image/svg+xml',
 }
 
-/** The image type a file is shown as, by its extension. */
 export function imageType(path: string): string | undefined {
   const name = nameOf(path)
   const dot = name.lastIndexOf('.')
@@ -110,7 +97,6 @@ export function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** A name the service will take for a new entry (one segment). */
 export function nameProblem(name: string): string | null {
   if (!name.trim()) return 'Enter a name'
   if (name.includes('/')) return 'A name cannot contain “/”'

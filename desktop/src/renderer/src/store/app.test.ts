@@ -34,7 +34,6 @@ describe('evictTimelines', () => {
 
     const result = evictTimelines(timelines, agents, order, new Set(['a0']), 30)
     expect(Object.keys(result)).toHaveLength(30)
-    // Protected a0 and running a1 survive; oldest idle a2..a6 are evicted.
     expect('a0' in result).toBe(true)
     expect('a1' in result).toBe(true)
     expect('a2' in result).toBe(false)

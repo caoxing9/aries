@@ -1,5 +1,3 @@
-// One changed file's diff (`features/changes`): params `workspaceId`, `path`.
-
 import { useLocalSearchParams } from 'expo-router'
 import DiffScreen from '@/features/changes/DiffScreen'
 

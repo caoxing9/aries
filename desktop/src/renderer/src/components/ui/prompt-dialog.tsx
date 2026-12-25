@@ -11,7 +11,6 @@ import {
 import { Input } from '@/components/ui/input'
 import { t } from '@/i18n'
 
-/** Asks for one line of text (a new name). */
 export function PromptDialog({
   open,
   title,

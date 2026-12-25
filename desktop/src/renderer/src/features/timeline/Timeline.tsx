@@ -98,7 +98,6 @@ import { Mark } from '../composer/marks'
 import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openWorkerView } from '../orchestration/store'
 
-/** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood. */
 export function segments(text: string): ({ text: string } | { chip: string })[] {
   const out: ({ text: string } | { chip: string })[] = []
   const re = /\[([^[\]\n]{1,160})\]/g
@@ -116,16 +115,11 @@ export function segments(text: string): ({ text: string } | { chip: string })[] 
 
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
 
-/** A chip's name, its middle cut when long. */
 const chipName = (name: string): string => {
   const chars = Array.from(name)
   return chars.length <= 24 ? name : `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
 }
 
-/**
- * An attachment's chip in a sent message, as the composer's: its thumbnail (a file's glyph) and its name; a picture's
- * opens large. The preview over it shows `big`, the picture whole: the small copy is blurred at that size.
- */
 function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; big?: string; onOpen: () => void }) {
   return (
     <PictureHover url={big ?? thumb} name={chipName(name)}>
@@ -153,10 +147,6 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
   )
 }
 
-/**
- * Another conversation a sent message refers to, as the composer's chip was: a robot and its name, in the bubble's
- * colours as a pull request's chip is; pressed, that conversation (the latest by that name, while it is here).
- */
 function SentConversationChip({ name }: { name: string }) {
   const agentId = useApp((s) => {
     let best: Agent | undefined
@@ -182,7 +172,6 @@ function SentConversationChip({ name }: { name: string }) {
   )
 }
 
-/** Over a message another conversation's agent sent here: where it came from; pressed, that conversation. */
 function SentFrom({ from }: { from: { agentId: string; title: string } }) {
   const here = useApp((s) => !!s.agents[from.agentId])
   return (
@@ -199,7 +188,6 @@ function SentFrom({ from }: { from: { agentId: string; title: string } }) {
   )
 }
 
-/** A subtle inline brand pill for a sent `@Provider:model` mention inside a user bubble. */
 function SentModelChip({ mention }: { mention: DirectModelTarget }) {
   const providers = useApp((s) => s.providers)
   const parts = modelDisplayParts(mention.provider, mention.model, providers)
@@ -221,7 +209,6 @@ function SentModelChip({ mention }: { mention: DirectModelTarget }) {
   )
 }
 
-/** A message's time, shown always when Customize › Show times is on (else among its actions, under the pointer). */
 function MessageTime({ at }: { at?: string }) {
   const time = sentAt(at)
   return time ? (
@@ -269,10 +256,6 @@ function deliveryStatusMeta(status: string): {
   }
 }
 
-/**
- * Quiet, Grok-minimal single-line row for delivered sub-agent results, visually
- * identical to `NativeSubAgentCardRow` — borderless ghost row, zero pill spam.
- */
 function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Extract<Item, { kind: 'user' }> }) {
   const agents = useApp((s) => s.agents)
   const providers = useApp((s) => s.providers)
@@ -285,8 +268,6 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
       {workers.map((w, idx) => {
         const targetId = resolveDeliveredWorkerId(agentId, w, agents)
         const liveAgent = targetId ? agents[targetId] : undefined
-        // The delivery row is a historical settlement. A later live turn on
-        // the same worker must not rewrite the status of that old delivery.
         const effectiveStatus = w.status || w.workerState?.phase || 'completed'
         const meta = deliveryStatusMeta(effectiveStatus)
         const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
@@ -380,10 +361,6 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
   )
 }
 
-/**
- * Quiet collapsible disclosure row for a multi-agent run within a human turn,
- * matching `RunRow` (no heavy banner box, no stacked avatar rings, no badge noise).
- */
 function OrchestrationRunRow({
   agentId,
   items,
@@ -422,7 +399,6 @@ function OrchestrationRunRow({
 }
 
 function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>; cwd: string; agentId: string }) {
-  // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
   const providers = useApp((s) => s.providers)
@@ -435,15 +411,12 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   const parts = segments(body)
   const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
-  // The pictures whole: kept in this run, else (after a restart, or sent elsewhere) read from disk.
   const whole = sent?.images.length ? sent.images : found?.length ? found : pictures
   useEffect(() => {
     if (!sent?.images.length && (named > 0 || item.images?.length || sent?.thumbs.length)) {
       findPictures(cwd, agentId, item.messageId, item.text)
     }
   }, [sent, named, cwd, agentId, item.messageId, item.text, item.images])
-  // The pictures the text names show as chips where it names them; the rest (sent from a phone) as chips after it,
-  // by the names they were sent with.
   const unnamed = pictures.slice(named)
   const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
   let picture = 0
@@ -513,7 +486,6 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
                   onOpen={() => setShown(whole[named + i] ?? url)}
                 />
               ))}
-              {/* Files sent from here the text does not name: their chips after it. */}
               {sent?.files
                 .filter((name) => !parts.some((p) => 'chip' in p && p.chip === name))
                 .map((name, i) => (
@@ -530,7 +502,6 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   )
 }
 
-/** A quote of a reply, a copy button at its corner under the pointer that copies its words alone. */
 function QuoteWithCopy({ markdown, words }: { markdown: string; words: string }) {
   return (
     <div className="group/quote relative">
@@ -568,17 +539,12 @@ function AssistantRow({
   items: Item[]
   streaming: boolean
   turnEnd: boolean
-  /** Its turn still goes on: settled duration is not shown yet. */
   turnLive: boolean
-  /** Orthogonal turn-level timing & step metadata (present on bottom/off placements). */
   turnMeta?: TurnMeta
-  /** Active placement preference (`bottom-left` default). */
   turnDuration: TurnDurationPlacement
-  /** The agent, while its turn runs and these are its last words: the live line in the footer slot. */
   live?: Agent
 }) {
   const me = useRef<HTMLDivElement>(null)
-  // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
   const pieces = useMemo(() => (streaming ? [] : quotePieces(item.text)), [streaming, item.text])
   const quoted = pieces.some((p) => p.quoted !== undefined)
   const bottomClock = isBottomTurnDuration(turnDuration)
@@ -605,8 +571,6 @@ function AssistantRow({
         <Markdown text={item.text} />
       )}
       {turnEnd ? (
-        // Unified single-row TurnFooter (28px): while live, LiveRow occupies this exact slot so
-        // settling hands off in place with zero layout jump.
         <div className="mt-0.5 flex min-h-7 items-center gap-1.5 select-none" data-find-skip="">
           {live ? (
             <LiveRow agent={live} items={items} inline placement={turnDuration} />
@@ -651,7 +615,6 @@ function AssistantRow({
   )
 }
 
-/** The agent's thinking, one line as a call is: its glyph, "Thinking · its first words", a chevron; pressed, all of it under. */
 function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' }>; live: boolean }) {
   const key = Array.from(item.text).slice(0, 80).join('')
   const open = useTimelineUi((s) => !!s.openThoughts[key])
@@ -735,7 +698,6 @@ function CompactionRow({ item }: { item: Compaction }) {
   )
 }
 
-/** Centered provider-segment divider emitted when handing off in place or into a clean conversation. */
 function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   const [open, setOpen] = useState(false)
   const providers = useApp((s) => s.providers)
@@ -772,7 +734,6 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   )
 }
 
-/** Whether the turn containing the latest error already executed tools or produced partial text. */
 function turnHasProgress(items: Item[]): boolean {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
@@ -782,7 +743,6 @@ function turnHasProgress(items: Item[]): boolean {
   return false
 }
 
-/** Sends the conversation's last message again, or continues seamlessly if the turn already made progress. */
 function retryOrContinue(agentId: string, items: Item[]): void {
   const agent = useApp.getState().agents[agentId]
   const behavior = agent && isRunning(agent) ? 'interrupt' : undefined
@@ -814,7 +774,6 @@ function RetryButton({ tone, label = t('Retry'), onClick }: { tone: string; labe
   )
 }
 
-/** Under a turn the usage limit stopped: when it goes on by itself, and a way not to. */
 function ContinuesAt({ agentId }: { agentId: string }) {
   const at = useApp((s) => s.agents[agentId]?.continueAt)
   if (!at) return null
@@ -872,7 +831,6 @@ function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: n
   return true
 }
 
-/** Custom comparator for `memo(RowView)`: historical rows stay untouched while the active tail streams. */
 export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
   if (
     prev.row.kind !== next.row.kind ||
@@ -1043,7 +1001,6 @@ const RowView = memo(function RowView({
         />
       )
     case 'work':
-      // While the agent works, the desktop says what it does at the conversation's end instead.
       return row.group.live ? null : <WorkLine agentId={agentId} items={items} group={row.group} />
     case 'orch':
       return <OrchestrationRunRow agentId={agentId} items={items} row={row} />
@@ -1092,7 +1049,6 @@ const RowView = memo(function RowView({
       return <TodoCard lines={item.lines} running={turnLive} />
     }
     case 'error':
-      // A line where the reply would be: the mark says it failed, the words say why, quietly.
       return (
         <>
           <div className="flex min-h-[26px] items-center gap-2">
@@ -1153,9 +1109,7 @@ const RowView = memo(function RowView({
   }
 }, areRowPropsEqual)
 
-/** How close to the end counts as being at it. */
 const STICK_PX = 40
-/** How long a turn seen to end stays as it ran (its steps, before its cards), so the eye sees it fold. */
 const SETTLE_MS = 700
 
 const NO_FOLDS: Record<string, boolean> = {}
@@ -1175,13 +1129,9 @@ export function Timeline({
   timeline: TimelineState | undefined
   running: boolean
   footer?: React.ReactNode
-  /** The scrolling element, for find and the rail. */
   scrollRef?: React.RefObject<HTMLDivElement | null>
-  /** Told when the end goes more than a screen away, and when it comes back. */
   onFarFromEnd?: (far: boolean) => void
-  /** A sub-agent's: older rows are not paged in, nothing is said live. */
   readOnly?: boolean
-  /** True when the active (incomplete) task list is pinned above the composer. */
   dockedTodos?: boolean
 }) {
   const own = useRef<HTMLDivElement>(null)
@@ -1192,7 +1142,6 @@ export function Timeline({
   const onFarFromEndRef = useRef(onFarFromEnd)
   onFarFromEndRef.current = onFarFromEnd
   const atEnd = useRef(true)
-  // Kept while older rows are put above, so what is on screen stays put.
   const anchor = useRef<{ height: number; top: number } | null>(null)
   const items = timeline?.items ?? NO_ITEMS
   const agent = useApp((s) => s.agents[agentId])
@@ -1203,8 +1152,6 @@ export function Timeline({
   const folds = useTimelineUi((s) => s.folds[agentId] ?? NO_FOLDS)
   const goTo = useTimelineUi((s) => (s.goTo?.agentId === agentId ? s.goTo : null))
 
-  // A turn just ended stays a moment as it ran, then folds. Derived synchronously during render
-  // when `running` flips true -> false so the first completed paint never collapses then reopens.
   const [prevRunning, setPrevRunning] = useState(running)
   const [settling, setSettling] = useState(false)
   if (prevRunning !== running) {
@@ -1231,9 +1178,6 @@ export function Timeline({
 
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, { dockedTodos, turnDuration, settling })
-    // The live line under the turn's last words stands in their footer row (see AssistantRow), not a row of its
-    // own: when the turn ends the footer takes its place, and nothing under the reply goes away. Compute the
-    // owning reply index once from the folded rows so docked/hidden trailing items can never drop the live clock.
     const tail = list[list.length - 1]
     const inlineIdx =
       running && !readOnly && tail?.kind === 'item' && tail.turnEnd && items[tail.index]?.kind === 'assistant'
@@ -1243,7 +1187,6 @@ export function Timeline({
     return { rows: list, inlineLiveIndex: inlineIdx }
   }, [items, running, settling, folds, display, turnDuration, readOnly, dockedTodos])
 
-  // Another conversation opens at its end (reset before scroll adjustment runs).
   useLayoutEffect(() => {
     atEnd.current = true
     anchor.current = null
@@ -1271,19 +1214,15 @@ export function Timeline({
     void loadOlder(agentId)
   }
 
-  // A conversation opens with its last few rows, and older ones come as it is scrolled up. Where that cannot
-  // be: the rows do not fill the view (there is nothing to scroll), or it stands at the top and those that
-  // came folded into what was there already.
   const hasOlder = !!timeline?.hasOlder
   useEffect(() => {
     const el = scroller.current
     if (!el || !el.clientHeight || !hasOlder) return
     const short = el.scrollHeight <= el.clientHeight
     if (short || (!atEnd.current && el.scrollTop < STICK_PX)) older()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when what is shown changes: one that failed is not asked again and again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, hasOlder, agentId])
 
-  // The rail asked for a message.
   useEffect(() => {
     if (!goTo) return
     const el = scroller.current?.querySelector<HTMLElement>(`[data-row="${goTo.index}"]`)
@@ -1358,7 +1297,6 @@ export function Timeline({
                 orchNarration && 'opacity-80',
               )}
             >
-              {/* Under an opened line, a turn's steps hang off a thread down its left. */}
               {(grouped || orchNested) && (
                 <span
                   className={cn(
@@ -1384,7 +1322,6 @@ export function Timeline({
           )
         })}
         {footer}
-        {/* Words chosen in the replies, across the steps between them too: a note on them. */}
         {ctx && !ctx.readOnly && <NoteLayer agentId={ctx.agentId} root={body} />}
       </div>
     </div>

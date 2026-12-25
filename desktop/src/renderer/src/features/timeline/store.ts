@@ -1,9 +1,3 @@
-// The conversation's own state, kept apart from the service's records:
-// which folded lines, calls and thoughts are open, the notes waiting for
-// the next message, what is known of the files replies name, the browser
-// beside the conversation and the artifacts page, and a message's pictures
-// found on this Mac.
-
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { client, notify, openAgentId, useApp } from '@/store/app'
@@ -38,9 +32,7 @@ export interface FileStat {
 }
 
 export interface Browser {
-  /** The URL to load: a link pressed, the address typed. */
   source: string
-  /** The page's own URL, once it navigated. */
   url: string
   title: string
   loading: boolean
@@ -53,47 +45,31 @@ export interface Artifact {
   name: string
   folder: string
   extension: string
-  /** `image` | `page` | `video` | `document` */
   kind: string
   size: number
-  /** Unix ms. */
   modified: number
   width?: number
   height?: number
-  /** The conversation that made it (`agentId`), when the service says. */
   agentId?: string
 }
 
 interface TimelineUi {
-  /** What the user opened (true) or closed (false) of the folded lines, by agent and the line's id. */
   folds: Record<string, Record<string, boolean>>
-  /** Calls opened under their rows, by call id. */
   openTools: Record<string, boolean>
-  /** Thoughts shown whole, by how they begin. */
   openThoughts: Record<string, boolean>
-  /** Notes on replies, by agent, for its next message. */
   notes: Record<string, Note[]>
-  /** Editable quoted excerpts (from workers / reviews / board items), keyed by quote ID for conflict-free multi-window sync. */
   quotes: Record<string, ComposerQuote>
-  /** What is known of paths replies name, on this Mac. */
   stats: Record<string, FileStat>
-  /** A web link waiting for where links open to be chosen. */
   askLink: string | null
-  /** The browser's pages, by their explorer tab (`browser`, `browser:…`). */
   browsers: Record<string, Browser>
-  /** The browser tab shown last: where a reply's link opens. */
   lastBrowser: string | null
-  /** Artifacts by `agent|scope`; the scope and kind shown; the one picked; the one shown large. */
   artifacts: Record<string, Artifact[]>
   artifactsProject: boolean
   artifactsKind: string | null
   pickedArtifact: string | null
   viewing: { list: Artifact[]; at: number } | null
-  /** The file a reply named, shown in the right panel's Preview tab: each conversation its own, by agent. */
   previews: Record<string, Artifact>
-  /** A message's pictures found on this Mac, by `messageId|text`. */
   pictures: Record<string, string[]>
-  /** The row asked to be gone to (the rail, the outline). */
   goTo: { agentId: string; index: number; at: number } | null
 }
 
@@ -101,7 +77,6 @@ export const NO_PAGE: Browser = { source: '', url: '', title: '', loading: false
 
 const BROWSERS_KEY = 'aries.browsers'
 
-/** The browser tabs' pages kept from the last run (the main window's), loaded again where they were. */
 function loadBrowsers(): Record<string, Browser> {
   if (!isMainWindow || typeof localStorage === 'undefined') return {}
   try {
@@ -159,9 +134,6 @@ export function goToRow(agentId: string, index: number): void {
   set({ goTo: { agentId, index, at: Date.now() } })
 }
 
-// ---------------------------------------------------------------------------
-// Notes
-
 const NO_NOTES: Note[] = []
 export const notesOf = (agentId: string): Note[] => get().notes[agentId] ?? NO_NOTES
 
@@ -177,16 +149,12 @@ export function removeNote(agentId: string, index: number): void {
   set((s) => ({ notes: { ...s.notes, [agentId]: (s.notes[agentId] ?? []).filter((_, i) => i !== index) } }))
 }
 
-/** The notes going with the next message: taken out of the composer (drafts stay). */
 export function takeNotes(agentId: string): Note[] {
   const list = notesOf(agentId)
   const sent = list.filter((n) => !n.draft)
   if (sent.length) set((s) => ({ notes: { ...s.notes, [agentId]: list.filter((n) => n.draft) } }))
   return sent
 }
-
-// ---------------------------------------------------------------------------
-// Editable quoted excerpts in the composer (keyed by quote ID for conflict-free window sync)
 
 export function quotesFromRecord(record: Record<string, ComposerQuote>, agentId: string): ComposerQuote[] {
   const out: ComposerQuote[] = []
@@ -231,7 +199,6 @@ export function removeQuote(_agentId: string, id: string): void {
   })
 }
 
-/** Removes only the exact quote snapshots that were submitted (preserving any quote added or edited concurrently). */
 export function consumeQuotes(agentId: string, submitted: readonly { id: string; text: string }[]): void {
   if (!submitted.length) return
   const expected = new Map(submitted.map((q) => [q.id, q.text]))
@@ -249,7 +216,6 @@ export function consumeQuotes(agentId: string, submitted: readonly { id: string;
   })
 }
 
-/** Takes all non-empty pending composer quotes for `agentId` to serialize into the outgoing plain-text message. */
 export function takeQuotes(agentId: string): ComposerQuote[] {
   const list = quotesOf(agentId)
   const sent = list.filter((q) => q.text.trim())
@@ -263,9 +229,6 @@ export function takeQuotes(agentId: string): ComposerQuote[] {
   return sent
 }
 
-// ---------------------------------------------------------------------------
-// Files on this Mac
-
 const asking = new Set<string>()
 const MAX_STATS_CACHE = 500
 const MAX_PICTURES_CACHE = 80
@@ -278,7 +241,6 @@ function trimCache<T>(record: Record<string, T>, max: number): Record<string, T>
   return next
 }
 
-/** Finds out whether these paths are here (once each). */
 export function statPaths(paths: string[]): void {
   const wanted = paths.filter((p) => !(p in get().stats) && !asking.has(p))
   if (!wanted.length || !window.aries?.files) return
@@ -304,7 +266,6 @@ const expandHome = (path: string): string => {
   return home ? `${home}${path.slice(1)}` : path
 }
 
-/** A file's kind, for the large preview: as the artifacts page has it. */
 function previewKind(ext: string): string {
   if (isPicture(ext)) return 'image'
   if (ext === 'html' || ext === 'htm') return 'page'
@@ -312,7 +273,6 @@ function previewKind(ext: string): string {
   return 'document'
 }
 
-/** A file a reply names, as an artifact to show. */
 function artifactOfPath(path: string): Artifact {
   const file = expandHome(fileOf(path))
   const name = nameOf(file)
@@ -331,35 +291,19 @@ function artifactOfPath(path: string): Artifact {
 
 const isFolder = (path: string): boolean => !!get().stats[fileOf(path)]?.dir || fileOf(path).endsWith('/')
 
-/** Whether `path` is a web page file (HTML). */
 export const isPagePath = (path: string): boolean => ['html', 'htm'].includes(extOf(nameOf(fileOf(path))))
 
-/**
- * A file pressed in the conversation (a card, a list): a page goes where the
- * "Open HTML / page files" setting says (the right panel by default); any
- * other file shows large over the window.
- */
 export function pressFile(path: string): void {
   if (isPagePath(path)) showPathBeside(path)
   else previewPath(path)
 }
 
-/**
- * A file the agent read or wrote, pressed: a page (an absolute path) opens as
- * the setting says and `true` is returned; any other is left to the caller (the editor).
- */
 export function openPageFromConversation(path: string): boolean {
   if (!isPagePath(path) || !(path.startsWith('/') || path.startsWith('~/'))) return false
   showPathBeside(path)
   return true
 }
 
-/**
- * Shows `path` (a file a reply names) here, large, over the window (as the
- * artifacts are): a picture, a page, a PDF, a video, Markdown and text.
- * What it cannot show opens in its app straight away, as a folder opens in
- * the Finder.
- */
 export function previewPath(path: string): void {
   const artifact = artifactOfPath(path)
   if (isFolder(path) || !shownHere(artifact)) {
@@ -369,11 +313,6 @@ export function previewPath(path: string): void {
   set({ viewing: { list: [artifact], at: 0 } })
 }
 
-/**
- * A file a reply names, pressed: shown in the right panel's Preview tab (a
- * page runs as it would in a browser). A folder opens in the Finder; with
- * no room for the right panel, the file shows large over the window.
- */
 export function showPathBeside(path: string): void {
   if (isPagePath(path) && useSettings.getState().htmlOpen === 'system') {
     openPath(path)
@@ -393,8 +332,6 @@ export function showPathBeside(path: string): void {
   openPanel(PREVIEW_PANEL, 'right')
 }
 
-// The Preview tab is the open conversation's: another conversation shown, it
-// goes (or comes back with that one's file); closed by hand, the file goes.
 useApp.subscribe((s, prev) => {
   const id = s.view.kind === 'workspace' ? s.view.agentId : undefined
   const was = prev.view.kind === 'workspace' ? prev.view.agentId : undefined
@@ -416,7 +353,6 @@ useLayout.subscribe((l, prev) => {
   })
 })
 
-/** Opens `path` (a file a reply names) in its own app; `reveal`: shows it in the Finder. */
 export function openPath(path: string, reveal = false): void {
   const file = fileOf(path)
   if (reveal) {
@@ -428,14 +364,10 @@ export function openPath(path: string, reveal = false): void {
   })
 }
 
-// ---------------------------------------------------------------------------
-// Links and the browser beside the conversation
-
 export const BROWSER_PANEL = 'browser'
 export const ARTIFACTS_PANEL = 'artifacts'
 export const PREVIEW_PANEL = 'preview'
 
-/** A web link pressed in a reply (`system`: ⌘-pressed, the default browser whatever was chosen). */
 export function openWebLink(url: string, system = false): void {
   const choice = useSettings.getState().linkOpen
   if (system || choice === 'system') {
@@ -446,7 +378,6 @@ export function openWebLink(url: string, system = false): void {
   else set({ askLink: url })
 }
 
-/** The choice of where links open, made in the dialog: the link then opens there. */
 export function chooseLinkOpen(to: 'aries' | 'system'): void {
   const url = get().askLink
   set({ askLink: null })
@@ -460,7 +391,6 @@ export function closeLinkDialog(): void {
 
 const isBrowserTab = (tab: string | null): tab is string => !!tab && panelOfTab(tab) === BROWSER_PANEL
 
-/** The browser tab a link opens in: the one shown, else the one shown last, else any; none, null. */
 function browserTab(): string | null {
   const l = useLayout.getState()
   if (l.explorerOpen && isBrowserTab(l.explorerTab)) return l.explorerTab
@@ -469,10 +399,6 @@ function browserTab(): string | null {
   return l.explorerTabs.findLast(isBrowserTab) ?? null
 }
 
-/**
- * Opens `url` in the browser at the right: in `tab`, else in the browser tab
- * a link opens in; `newTab`: in a tab of its own, shown unless `background`.
- */
 export function openInBrowser(
   url: string,
   options: { tab?: string; newTab?: boolean; background?: boolean } = {},
@@ -483,12 +409,10 @@ export function openInBrowser(
   else useLayout.setState((l) => ({ explorerTabs: [...l.explorerTabs, tab] }))
 }
 
-/** A new browser tab with no page yet (its address waiting to be typed). */
 export function newBrowserTab(): void {
   showExplorerTab(newPanelTab(BROWSER_PANEL))
 }
 
-/** ⇧⌘B: the browser tab shown is closed; else the last one shown, or a new one, is shown. */
 export function toggleBrowser(): void {
   const l = useLayout.getState()
   if (l.explorerOpen && isBrowserTab(l.explorerTab)) closeExplorerTab(l.explorerTab)
@@ -499,7 +423,6 @@ export function browserNavigated(tab: string, patch: Partial<Browser>): void {
   set((s) => ({ browsers: { ...s.browsers, [tab]: { ...(s.browsers[tab] ?? NO_PAGE), ...patch } } }))
 }
 
-// The browser tab shown is the one links open in next; a tab closed lets its page go.
 useLayout.subscribe((l, prev) => {
   if (l.explorerTab !== prev.explorerTab && isBrowserTab(l.explorerTab) && get().lastBrowser !== l.explorerTab)
     set({ lastBrowser: l.explorerTab })
@@ -513,7 +436,6 @@ useLayout.subscribe((l, prev) => {
   })
 })
 
-// Each browser tab's address, kept for the next run (the main window's).
 if (isMainWindow && typeof localStorage !== 'undefined') {
   useTimelineUi.subscribe((s, prev) => {
     if (s.browsers === prev.browsers) return
@@ -526,7 +448,6 @@ if (isMainWindow && typeof localStorage !== 'undefined') {
   })
 }
 
-/** What an address typed means: a URL as it is, a host made one, words a search. */
 export function addressUrl(typed: string): string | null {
   const s = typed.trim()
   if (!s) return null
@@ -536,9 +457,6 @@ export function addressUrl(typed: string): string | null {
   if (!s.includes(' ') && (local || host.includes('.'))) return `${local ? 'http' : 'https'}://${s}`
   return `https://www.google.com/search?q=${encodeURIComponent(s).replace(/%20/g, '+')}`
 }
-
-// ---------------------------------------------------------------------------
-// Artifacts: what conversations made (`agent.artifacts.request`)
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
 
@@ -621,9 +539,6 @@ export function closeArtifacts(): void {
   set({ viewing: null })
 }
 
-// ---------------------------------------------------------------------------
-// A message's pictures, found on this Mac
-
 const looking = new Set<string>()
 
 export const picturesKey = (messageId: string | undefined, text: string): string => `${messageId ?? ''}|${text.trim()}`
@@ -634,15 +549,11 @@ export function findPictures(cwd: string, agentId: string, messageId: string | u
   looking.add(key)
   void window.aries.pictures
     .find(cwd, messageId ?? '', text)
-    // Not on this Mac (sent from a phone, or the computer is another): the service's.
     .then(async (list) => (list.length || !messageId ? list : await messagePictures(client, agentId, messageId)))
     .then((list) => set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: list }, MAX_PICTURES_CACHE) })))
     .catch(() => set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: [] }, MAX_PICTURES_CACHE) })))
     .finally(() => looking.delete(key))
 }
-
-// ---------------------------------------------------------------------------
-// Following conversations that go on outside Aries
 
 const EVERY = 2000
 const LATER = 5000
@@ -657,7 +568,6 @@ interface Seen {
 
 const seen = new Map<string, Seen>()
 
-/** Whether a record that last changed `changed` ms ago, last read again `asked` ms ago, is read again now. */
 export const due = (changed: number, asked: number | undefined): boolean =>
   changed >= QUIET && (asked === undefined || asked >= BETWEEN)
 
@@ -684,7 +594,6 @@ async function follow(): Promise<void> {
       const before = seen.get(a.id)
       const updated = Date.parse(a.updatedAt)
       if (!before) {
-        // Written well after the service last heard of it: nobody watched then.
         seen.set(a.id, {
           stamp,
           waitingSince: Number.isFinite(updated) && s.modified > updated + LATER ? now - QUIET : undefined,
@@ -710,11 +619,9 @@ let following: ReturnType<typeof setInterval> | null = null
 
 export function startFollowing(): void {
   if (!isMainWindow) return
-  // The test harness's records are its own: nothing goes on outside it.
   following ??= setInterval(() => void follow(), EVERY)
 }
 
-// What a turn made shows on the artifacts page once the open conversation transitions back to idle.
 useApp.subscribe((s, prev) => {
   if (s.agents === prev.agents) return
   if (Object.keys(get().artifacts).length === 0) return

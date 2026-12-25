@@ -1,8 +1,3 @@
-// Under a conversation's composer, at the left, as Claude's: the project it
-// runs in (and the worktree's branch). Only when the sidebar does not say
-// so already: grouped by agent or in one list, a conversation's row has
-// no project over it.
-
 import { Folder, FolderPlus, GitBranch, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -48,7 +43,6 @@ export function WhereChip({ workspaceId, cwd }: { workspaceId?: string; cwd?: st
   )
 }
 
-/** Extra directories Antigravity may access (`--add-dir` / ACP `additionalDirectories`). */
 export function AdditionalDirsChip({
   provider,
   cwd,

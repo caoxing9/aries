@@ -10,7 +10,6 @@ const lan = { addrs: '192.168.1.9:61034', key, token: 'tok' }
 const offer = formatRelayOffer('srv_aries_1', key, 'relay.example:8443', false)
 const id = 'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c'
 
-/** A WebSocket that fails at once: no path answers. */
 function failing(): WebSocketLike {
   const ws: WebSocketLike = {
     binaryType: '',
@@ -26,7 +25,6 @@ function failing(): WebSocketLike {
   return ws
 }
 
-/** The paths connectHost tries, in order, away from the LAN with nothing answering. */
 async function tried(resting: boolean, link: string, prefer?: 'p2p' | 'relay'): Promise<string[]> {
   const order: string[] = []
   const env: HostEnv = {
@@ -76,7 +74,6 @@ describe('the bridge on the LAN', () => {
   const held = x25519.getPublicKey(secret)
   const other = new Uint8Array(32).fill(9)
 
-  /** A network where every address takes a connection (a proxy's TUN mode), and only `bridges` answer, each with its key. */
   function network(bridges: Record<string, Uint8Array>) {
     const opened: string[] = []
     const closed: string[] = []

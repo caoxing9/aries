@@ -1,10 +1,3 @@
-// The slash-command and `@` list over the composer (single full-width popover):
-// - `/command` lists the agent's commands & orchestration shortcuts.
-// - `@query` lists all ready providers first, followed by conversations and files.
-//   Press Enter/Tab on a provider to immediately pick its first/default model,
-//   or press → (or click the `▸` button) to drill down in place into that
-//   provider's full-width model list (`↑/↓` to pick, `←` to go back).
-
 import type { EditorState } from '@codemirror/state'
 import { ArrowLeft, Bot, Check, ChevronRight, FileText, Folder } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -29,9 +22,7 @@ import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
 
 export interface SuggestContext {
   key: string
-  /** The folder `@` files are found in. */
   cwd?: string
-  /** A live agent's commands, else a new one's by provider and folder. */
   agentId?: string
   provider?: string
 }
@@ -39,20 +30,15 @@ export interface SuggestContext {
 interface Row {
   id: string
   group?: 'model' | 'context'
-  /** The heading of the part of the `/` list it is in: commands, skills, a plugin's. */
   section?: string
-  /** A plugin's `name:` before its label, shown faint. */
   prefix?: string
-  /** A plugin folded into one row: picking it lists its commands. */
   folder?: boolean
   icon?: 'bot' | 'folder' | 'file'
   providerMark?: string
-  /** Provider's ordered models (default/matched model first) for in-place drill-down. */
   subModels?: Model[]
   label: string
   argHint?: string
   detail: string
-  /** The label in code type (a command, a path). */
   code: boolean
   pick: { kind: 'slash'; insert: string } | { kind: 'mention'; path: string; dir: boolean }
 }
@@ -60,10 +46,8 @@ interface Row {
 const ROWS = 8
 const ROW_H = 32
 
-/** A plugin with more commands than this is folded into one row in the `/` list. */
 const FOLD = 3
 
-/** A plugin's name from its namespace, or from the `(Name) ` its commands' descriptions start with. */
 function pluginName(space: string, commands: SlashCommand[]): string {
   for (const c of commands) {
     const m = /^\(([^)]+)\)\s/.exec(c.description)
@@ -72,13 +56,6 @@ function pluginName(space: string, commands: SlashCommand[]): string {
   return space.charAt(0).toUpperCase() + space.slice(1)
 }
 
-/**
- * The rows `/query` lists: the agent's commands filtered by what is typed
- * (those that start with it, then those that contain it) before the list
- * is cut, so every command and skill can be found however many there are.
- * In parts: Aries's own, the agent's commands, skills, then each plugin's
- * (`name:` ones), which with nothing typed are one row each to open.
- */
 export function slashRows(
   commands: SlashCommand[],
   query: string,
@@ -121,7 +98,6 @@ export function slashRows(
   }
   const rank = (c: SlashCommand): number => (builtinNames.has(c.name) ? 0 : space(c) ? 3 : c.skill ? 2 : 1)
   if (!query) {
-    // A plugin of a few is listed as they are; one of many is a row to open.
     const folded = (c: SlashCommand): boolean => (plugins.get(space(c) ?? '')?.length ?? 0) > FOLD
     const loose = all.filter((c) => !folded(c)).sort((a, b) => rank(a) - rank(b))
     const folders = [...plugins.entries()]
@@ -137,7 +113,6 @@ export function slashRows(
       }))
     return [...loose.slice(0, 50).map((c) => row(c, sectionOf(c))), ...folders]
   }
-  // Grouped by part, each in the order the match puts its first one.
   const found = filterCommands(all, query, 500)
   const order = new Map<string, number>()
   for (const c of found) {
@@ -150,13 +125,11 @@ export function slashRows(
     .map(({ c }) => row(c, sectionOf(c)))
 }
 
-/** The suggestions for the composer's state; `menu` answers the editor's keys, `apply` an edit. */
 export function useSuggestions(
   state: EditorState | null,
   ctx: SuggestContext,
   apply: (spec: (s: EditorState) => object) => void,
 ) {
-  // A message brought back with ↑ asks for nothing: ↑ again goes further back, not up a list.
   const caret = state && !recalling(state) ? beforeCaret(state) : null
   const trigger = caret ? triggerOf(caret.before) : null
   const triggerStart = trigger?.kind === 'slash' && !!trigger.start
@@ -186,7 +159,6 @@ export function useSuggestions(
     setClosedFor(null)
   }, [triggerId])
 
-  // Close an inline chip model-switcher whenever the editor text/selection changes or composer switches.
   useEffect(() => {
     setChipSwitch(null)
   }, [state, ctx.key])
@@ -223,7 +195,6 @@ export function useSuggestions(
     if (triggerKind === 'slash') {
       const live = !!ctx.agentId
       if (!Array.isArray(commands) && !live) return []
-      // Further in than the start, only what works there: a skill, not a command.
       const list = Array.isArray(commands) ? commands : []
       return slashRows(
         triggerStart ? list : list.filter((c) => c.skill),
@@ -278,7 +249,6 @@ export function useSuggestions(
         })
       }
     }
-    // One row per thing: a path listed twice is shown once.
     return uniqueBy(out, (r) => r.id)
   }, [
     triggerKind,
@@ -530,7 +500,6 @@ function Panel({
       className="absolute right-0 bottom-full left-0 z-40 mb-2 rounded-2xl border bg-popover p-1 shadow-md"
       role="listbox"
       data-testid={drilled ? 'suggest-models' : 'suggest'}
-      // A press here must not take the caret from the message.
       onMouseDown={(e) => e.preventDefault()}
     >
       {drilled ? (

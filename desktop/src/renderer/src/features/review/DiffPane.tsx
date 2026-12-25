@@ -1,9 +1,3 @@
-// A diff tab: one file's
-// changes, or all of them, in a card with their name, totals and Unified /
-// Split, then line comments as VS Code's and GitHub's reviews (the + beside
-// a line, or a selection of lines, opens a draft under it); the bar under
-// the card sends them all, with a note, to the agent.
-
 import { ArrowUp, FileDiff, Pencil } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { t, tf } from '@/i18n'
@@ -80,7 +74,6 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
   const files = useMemo(() => (changes?.files ?? []).filter((f) => !path || f.path === path), [changes, path])
   const comments = useMemo(() => (path ? all.filter((c) => c.path === path) : all), [all, path])
   const sum = totals(files)
-  // Split only means something with both sides: a new or deleted file shows one column.
   const single = files.length > 0 && files.every(oneSided)
   const { name, dir } = path ? splitPath(path) : { name: t('All changes'), dir: '' }
 

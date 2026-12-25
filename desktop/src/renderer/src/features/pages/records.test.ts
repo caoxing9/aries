@@ -262,7 +262,6 @@ describe('a plan window as the composer, the usage pill and the menu bar read it
   it('has nothing used once its reset has passed, as a reading kept from before says', () => {
     expect(limitWindow(plan, 5 * 3600, at)).toEqual({ pct: 0 })
     expect(limitWindow(plan, 5 * 3600, at + 3_600_000)).toEqual({ pct: 0 })
-    // The week, not reset yet, is as it was.
     expect(limitWindow(plan, 7 * 86_400, at + 3_600_000)?.pct).toBe(40)
   })
 

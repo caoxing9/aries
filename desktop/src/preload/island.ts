@@ -1,7 +1,3 @@
-// The island's page (`src/renderer/island.html`): its own preload, so it
-// takes none of the app's (the app's hands `aries://` links to the first
-// page that asks).
-
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { IslandBridge, IslandPlace, IslandState, TrayDraw } from '../shared/island'
 

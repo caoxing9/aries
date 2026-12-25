@@ -33,7 +33,6 @@ function ProviderChoiceList({
   const config = usePages((s) => s.config)
   const providers = allProviders.filter(providerAvailable)
   const configured = configuredOrchestrationTarget('reviewDefault', config, allProviders)
-  // Put configured default reviewer first, then signed-in other providers for independent second opinions.
   const ordered = [
     ...providers.filter((p) => p.id === configured?.provider),
     ...providers.filter((p) => p.id !== configured?.provider && p.id !== currentProvider && p.signedIn),
@@ -195,7 +194,6 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
   )
 }
 
-/** Dialog triggered by `/review-with` slash command. */
 export function ReviewPromptDialog() {
   useZh()
   const state = useOrchestration((s) => s.reviewDialog)
@@ -281,7 +279,6 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
   )
 }
 
-/** Dialog triggered by `/btw` (when called without inline text) or TitleMenu "Side chat". */
 export function SideChatDialog() {
   useZh()
   const state = useOrchestration((s) => s.sideChatDialog)

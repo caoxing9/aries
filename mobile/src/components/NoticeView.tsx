@@ -1,5 +1,3 @@
-// The notice of the moment, over the top of the app.
-
 import * as Haptics from '@/lib/haptics'
 import { Pressable, Text, View } from 'react-native'
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated'
@@ -10,7 +8,6 @@ export function NoticeView() {
   const notice = useNotice((s) => s.notice)
   const insets = useSafeAreaInsets()
   return (
-    // Keep outer container mounted so Animated.View's `exiting` FadeOutUp actually plays.
     <View
       pointerEvents={notice?.action ? 'box-none' : 'none'}
       className="absolute inset-x-0 items-center"

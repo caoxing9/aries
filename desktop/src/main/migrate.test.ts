@@ -31,7 +31,6 @@ describe('moveEarlierData', () => {
     const service = join(old, 'service')
     put(join(appData, 'dev.sophon.desktop', 'Local Storage', 'leveldb', 'CURRENT'), 'x')
     put(join(appData, 'dev.sophon.desktop', 'sophon-mcp.mjs'), '')
-    // A conversation's worktree, as the service makes them.
     const repo = join(home, 'repo')
     mkdirSync(repo)
     git('-C', repo, 'init', '-q', '-b', 'main')
@@ -65,10 +64,8 @@ describe('moveEarlierData', () => {
     put(join(old, 'hosts.json'), JSON.stringify({ hosts: [{ url: `space:${join(old, 'spaces', 'lin')}` }] }))
     put(join(old, 'sophon.log'), 'line')
     put(join(old, 'sophon-mcp.mjs'), '')
-    // Claude Code's records of the worktree, in its folder and a provider's.
     put(join(home, '.claude', 'projects', encode(join(service, 'worktrees', 'w1')), 's.jsonl'), '{}')
     put(join(home, '.claude-work', 'projects', encode(join(service, 'worktrees', 'w1')), 't.jsonl'), '{}')
-    // A side-by-side beta's: not this one's.
     put(
       join(home, '.claude', 'projects', encode(join(home, '.sophon-beta', 'service', 'worktrees', 'b')), 'b.jsonl'),
       '{}',
@@ -105,7 +102,6 @@ describe('moveEarlierData', () => {
     expect(readFileSync(join(now, 'hosts.json'), 'utf8')).toContain(`space:${join(now, 'spaces', 'lin')}`)
     expect(readFileSync(join(newService, 'config.json'), 'utf8')).toContain('"Added by Aries"')
 
-    // The worktree is one again, where it is now.
     expect(git('-C', join(newService, 'worktrees', 'w1'), 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('w1')
     expect(git('-C', repo, 'worktree', 'list')).toContain(join(newService, 'worktrees', 'w1'))
 
@@ -130,7 +126,6 @@ describe('moveEarlierData', () => {
     expect(existsSync(join(home, '.sophon-antigravity'))).toBe(false)
     expect(existsSync(join(home, '.sophon-antigravity-work', 'antigravity-acp', 'aries-models.json'))).toBe(true)
 
-    // Once: a second start finds nothing to do.
     expect(
       moveEarlierData({ home, appData, data: true, packaged: true, stop: (h) => stopped.push(h), git: gitRunner }),
     ).toEqual([])

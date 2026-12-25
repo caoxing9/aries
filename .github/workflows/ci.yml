@@ -91,8 +91,8 @@ jobs:
           match() {
             echo "$FILES" | grep -Eq "$1" && echo "true" || echo "false"
           }
-          echo "desktop=$(match '^(desktop/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.oxlintrc\.json|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
-          echo "mobile=$(match '^(mobile/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.oxlintrc\.json|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "desktop=$(match '^(desktop/|packages/|docs/.*\.m?js$|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.oxlintrc\.json|scripts/oxlint/|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "mobile=$(match '^(mobile/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.oxlintrc\.json|scripts/oxlint/|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "rust=$(match '^(crates/|desktop/e2e/interop/|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "relay=$(match '^(relay/|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "desktop_e2e=$(match '^(desktop/|packages/|crates/|relay/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
@@ -160,7 +160,7 @@ jobs:
           cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
-      - run: pnpm exec oxlint mobile/src
+      - run: pnpm exec oxlint mobile packages
         working-directory: .
       - run: pnpm exec oxfmt --check mobile/src
         working-directory: .

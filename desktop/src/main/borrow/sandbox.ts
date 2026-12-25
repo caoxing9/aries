@@ -1,15 +1,3 @@
-// A command an agent on another computer runs in a folder of this one: in
-// macOS's sandbox, where it changes only the folder, reads nothing of the
-// user's beside it, reaches no other app, and has the network, or the
-// folder's files with secrets, only when the user allowed it. It gets a home
-// folder of its own, thrown away after, and none of the user's variables.
-// What needs neither is run without asking, so these rules alone hold it.
-//
-// Elsewhere there is no such sandbox, and no command is run.
-//
-// One of a computer the user trusts fully may run as they would run it
-// themselves (`runFree`), out of all this.
-
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
@@ -23,7 +11,6 @@ const LARGEST_OUTPUT = 60_000
 
 export const canRun = (): boolean => process.platform === 'darwin' && existsSync(SANDBOX)
 
-/** Where the tools a project is built with are kept under the home folder: read, never written. */
 const TOOLCHAINS = [
   '.nvm/versions',
   '.nvm/alias',
@@ -45,7 +32,6 @@ const TOOLCHAINS = [
   'go/bin',
 ]
 
-/** Where what is the user's may be, beside the system. */
 const PRIVATE = [
   '/Users',
   '/Volumes',
@@ -54,12 +40,10 @@ const PRIVATE = [
   '/private/var/tmp',
   '/private/var/log',
   '/Library/Logs',
-  // Where Homebrew's databases and servers keep theirs.
   '/opt/homebrew/var',
   '/usr/local/var',
 ]
 
-/** The system's own services a command line tool needs: names, certificates, the user's name, file events. */
 const SERVICES = [
   'com.apple.system.opendirectoryd.libinfo',
   'com.apple.system.opendirectoryd.membership',
@@ -77,22 +61,17 @@ const SERVICES = [
 
 const quoted = (s: string) => `"${s.replace(/[\\"]/g, '\\$&')}"`
 
-/** `s` in a sandbox's regular expression, whatever the case of its letters. */
 const anyCase = (s: string) =>
   [...s].map((c) => (/[a-z]/i.test(c) ? `[${c.toLowerCase()}${c.toUpperCase()}]` : `\\${c}`)).join('')
 
-/** The expression `s` with its letters in either case. */
 const eitherCase = (s: string) =>
   s.replace(/\\.|\[[^\]]*\]|[a-z]/gi, (c) => (c.length === 1 ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c))
 
-/** `s` as it is in a sandbox's regular expression. */
 const exactly = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 interface Rules {
   root: string
-  /** The command's own home folder. */
   home: string
-  /** The user's. */
   user: string
   network: boolean
   secrets: boolean
@@ -101,21 +80,12 @@ interface Rules {
 
 const DEVICES = '(literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/fd/")'
 
-/** What git runs, or is led elsewhere by, in its folder. */
 const GIT_KEPT = ['(.*/)?(hooks|config|config\\.worktree|commondir|gitdir)(/|$)', 'modules$', 'worktrees(/[^/]+)?$']
 
-/** The folders `path` is in, up to the top. */
 const above = (path: string): string[] => (dirname(path) === path ? [] : [dirname(path), ...above(dirname(path))])
 
-/** What `body` matches under the folder `at`. */
 const under = (at: string, body: string) => `(regex #"^${exactly(at).replace(/"/g, '.')}/${body}")`
 
-/**
- * For git with the user's sign-in: it reads what the user does, and writes
- * only the repository's data, `git`. A link the agent left there leads it
- * nowhere else, nor into what git runs; its settings it replaces, as
- * `push -u` does, but does not write through a link.
- */
 function remoteProfile(git: string): string {
   return [
     '(version 1)',
@@ -127,7 +97,6 @@ function remoteProfile(git: string): string {
   ].join('\n')
 }
 
-/** The rules, the last that matches deciding. */
 export function profile({ root, home, user, network, secrets, worktree }: Rules): string {
   const regex = (body: string) => under(root, `(.*/)?${body}`)
   const git = anyCase('.git')
@@ -139,15 +108,12 @@ export function profile({ root, home, user, network, secrets, worktree }: Rules)
     '(allow default)',
     '(deny file-write*)',
     `(allow file-write* ${own} ${DEVICES})`,
-    // What runs by itself later; the folders themselves are not replaced by others made beside them.
     `(deny file-write* ${PROTECTED.map((name) => regex(`${anyCase(name)}(/|$)`)).join(' ')})`,
     `(allow file-write* ${OPEN.map((path) => regex(`${anyCase(path)}(/|$)`)).join(' ')} ${regex(installed)})`,
-    // Git works as ever, but for what makes it run something.
     `(allow file-write* ${regex(`${git}/`)})`,
     `(deny file-write* ${regex(`${git}$`)} ${GIT_KEPT.map((body) => regex(`${git}/${body}`)).join(' ')})`,
     ...(worktree
       ? [
-          // Its repository's, beside the folder; the other worktrees' are theirs.
           `(allow file-write* ${shared})`,
           `(deny file-write* (subpath ${quoted(join(worktree.common, 'worktrees'))}))`,
           `(allow file-write* (subpath ${quoted(worktree.dir)}))`,
@@ -157,20 +123,16 @@ export function profile({ root, home, user, network, secrets, worktree }: Rules)
     `(deny file-read* ${PRIVATE.map((path) => `(subpath ${quoted(path)})`).join(' ')})`,
     '(allow file-read-metadata)',
     `(allow file-read* ${own} ${shared} ${TOOLCHAINS.map((dir) => `(subpath ${quoted(join(user, dir))})`).join(' ')})`,
-    // Bun opens each folder above the one it starts in: what they hold is named by that, not read.
     `(allow file-read-data ${above(root)
       .map((path) => `(literal ${quoted(path)})`)
       .join(' ')})`,
     ...(secrets
       ? []
       : [
-          // Nor are they moved or linked to where they would be read.
           `(deny file-read-data file-write-unlink file-link file-clone ${regex(`${eitherCase(SECRET)}$`)})`,
           `(allow file-read-data file-write-unlink file-link file-clone ${regex(`${eitherCase(NOT_SECRET)}$`)} ${regex(installed)})`,
-          // Which git's own rules still hold for.
           `(deny file-write-unlink ${regex(`${git}$`)} ${GIT_KEPT.map((body) => regex(`${git}/${body}`)).join(' ')})`,
         ]),
-    // Other apps, the keychain, the clipboard and launchd are reached through these.
     '(deny mach-lookup)',
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${quoted(name)})`).join(' ')})`,
     '(deny appleevent-send)',
@@ -182,7 +144,6 @@ export function profile({ root, home, user, network, secrets, worktree }: Rules)
     '(allow process-info* (target same-sandbox))',
     ...(network
       ? [
-          // The network, not the sockets of the programs here (an SSH agent's, Docker's).
           '(deny network-outbound (remote unix-socket))',
           '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
         ]
@@ -192,20 +153,15 @@ export function profile({ root, home, user, network, secrets, worktree }: Rules)
 
 export interface Run {
   command: string
-  /** The project's folder, and the one in it the command runs in, their links resolved. */
   root: string
   cwd: string
   network: boolean
-  /** Whether it may read the folder's files that hold secrets. */
   secrets: boolean
-  /** Seconds. */
   timeout: number
-  /** The user's variables: where programs are looked for, and git's settings. */
   env: NodeJS.ProcessEnv
   signal?: AbortSignal
 }
 
-/** Runs it, and says how it ended with what it wrote. */
 export async function run(r: Run): Promise<string> {
   if (!canRun()) throw new Refused('Commands can be run only on a Mac: work with the files alone')
   const user = await realpath(homedir())
@@ -230,7 +186,6 @@ export async function run(r: Run): Promise<string> {
   }
 }
 
-/** `git push` or `git fetch` (`args`, from `remoteCommand`) with the user's sign-in; it runs no hook. */
 export async function runRemote(args: string[], r: Omit<Run, 'command' | 'network' | 'secrets'>): Promise<string> {
   if (!canRun()) throw new Refused('Commands can be run only on a Mac: work with the files alone')
   const worktree = await worktreeOf(r.root)
@@ -246,18 +201,15 @@ export async function runRemote(args: string[], r: Omit<Run, 'command' | 'networ
   const env = { ...r.env, GIT_TERMINAL_PROMPT: '0', LANG: 'en_US.UTF-8' }
   const rules = remoteProfile(worktree?.common ?? join(r.root, '.git'))
   const said = await sandboxed(rules, ['/usr/bin/env', 'git', ...set, ...args], env, r)
-  // A sign-in kept in the remote's address.
   return said.replace(/:\/\/[^/\s@]+@/g, '://')
 }
 
-/** A command as the user would run it: with all that is theirs, kept to nothing. */
 export async function runFree(command: string, r: Omit<Run, 'command' | 'network' | 'secrets'>): Promise<string> {
   if (process.platform === 'win32') throw new Refused('Commands cannot be run on Windows: work with the files alone')
   const env = { ...r.env, GIT_TERMINAL_PROMPT: '0', TERM: 'dumb' }
   return sandboxed(null, ['/bin/bash', '--noprofile', '--norc', '-c', command], env, r)
 }
 
-/** `rules`: the sandbox's; `null`, in none. */
 function sandboxed(
   rules: string | null,
   argv: string[],
@@ -270,7 +222,6 @@ function sandboxed(
       cwd: r.cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
-      // A group of its own, so all it started ends with it.
       detached: true,
     })
     let head = ''
@@ -299,7 +250,6 @@ function sandboxed(
     r.signal?.addEventListener('abort', stop)
     if (r.signal?.aborted) stop()
     child.on('error', reject)
-    // Its own end is the command's: what it left running goes with it.
     child.on('exit', (code, signal) => {
       ended ??= code === null ? `Ended by ${signal}` : `Exit code ${code}`
       end(ended)

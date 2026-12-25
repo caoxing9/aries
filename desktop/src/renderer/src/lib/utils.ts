@@ -5,7 +5,6 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
 }
 
-/** "now", "5m", "3h", "2d", or the date. */
 export function ago(iso: string, now = Date.now()): string {
   const at = Date.parse(iso)
   if (!Number.isFinite(at)) return ''
@@ -17,7 +16,6 @@ export function ago(iso: string, now = Date.now()): string {
   return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-/** A path with the home folder as `~`. */
 export function tildify(path: string): string {
   const home = /^\/Users\/[^/]+/.exec(path)?.[0]
   return home ? `~${path.slice(home.length)}` : path

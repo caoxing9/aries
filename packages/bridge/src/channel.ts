@@ -1,23 +1,3 @@
-// The end-to-end channel of the relay and the LAN bridge, as phones speak
-// it (the earlier phone app's Rust is kept in `desktop/e2e/interop/src/relay.rs`):
-//
-// - The handshake is Noise NK with the prologue `paseo-relay-e2ee/1`;
-//   message 1 rides in an `e2ee_hello`, message 2 in the `e2ee_ready`. The
-//   payload is `[0x01 version, flags]`, bit 0 of the flags "binary
-//   ciphertext", bit 1 "deflated records" (Aries's own: offered in the
-//   hello, taken in the ready only when offered, so an end that does not
-//   know it never sees it).
-// - Each frame is one record of chunks, each
-//   `u16 BE length || Noise(kind, flags, u32 BE total, data)`; a text record
-//   travels as base64 text, a binary one as binary (when both ends said so).
-// - With deflated records agreed, a text record of a kilobyte or more is
-//   deflated before it is sealed when that makes it smaller (bit 2 of each
-//   chunk's flags, `total` the deflated length), and every record travels
-//   as binary: what is sealed cannot be made smaller afterwards, and base64
-//   adds a third.
-// - The legacy channel (daemons before the protected one): NaCl box with
-//   a separate ephemeral key, which only the client side speaks.
-
 import nacl from 'tweetnacl'
 import { b64 as toB64, concat, fromUtf8, randomBytes, unb64 as fromB64, utf8 as toUtf8 } from './bytes'
 import { deflate, inflate } from './deflate'
@@ -32,22 +12,17 @@ const KIND_BINARY = 0x01
 const FIRST = 0x01
 const FINAL = 0x02
 const DEFLATED = 0x04
-/** The handshake's flags. */
 const BINARY = 0x01
 const DEFLATE = 0x02
-/** A text record shorter than this is sealed as it is: there is little in it to save. */
 const DEFLATE_FROM = 1024
-/** The most a record may inflate to; a longer one is sealed as it is. */
 const DEFLATE_UP_TO = 64 * 1024 * 1024
 
-/** A WebSocket frame: text, or binary. */
 export type Frame = string | Uint8Array
 
 export const b64 = toB64
 export const unb64 = (text: string): Uint8Array => fromB64(text.trim())
 const utf8 = { encode: toUtf8 }
 
-/** Strict base64 (as Rust's decoder): the alphabet, padded right. */
 function strictB64(text: string): Uint8Array | null {
   const t = text.trim()
   if (t.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(t)) return null
@@ -56,17 +31,10 @@ function strictB64(text: string): Uint8Array | null {
 
 type Mode = { kind: 'protected'; send: Cipher; receive: Cipher } | { kind: 'legacy'; shared: Uint8Array }
 
-/** What an end of the channel may be asked for, past what every end does. */
 export interface ChannelOptions {
-  /**
-   * Deflated records, when the other end takes them too. For the relay,
-   * where bytes are what is short; on the LAN they are not, and the time
-   * to deflate would be the only difference.
-   */
   deflate?: boolean
 }
 
-/** Seals frames for the other end. */
 export class Sender {
   private nonce = 0n
 
@@ -77,15 +45,10 @@ export class Sender {
     private readonly deflate = false,
   ) {}
 
-  /** Whether the channel is the protected (Noise) one. */
   get protected(): boolean {
     return this.mode.kind === 'protected'
   }
 
-  /**
-   * Six digits both ends of this session show, `123 456`: equal only when
-   * no one sits in between.
-   */
   pairingCode(): string | null {
     if (!this.hash) return null
     const n = new DataView(this.hash.buffer, this.hash.byteOffset, 4).getUint32(0, false) % 1_000_000
@@ -97,7 +60,6 @@ export class Sender {
     const kind = typeof frame === 'string' ? KIND_TEXT : KIND_BINARY
     let data = typeof frame === 'string' ? utf8.encode(frame) : frame
     let deflated = 0
-    // Text alone: what is binary here (pictures, files) is mostly packed already.
     if (this.deflate && kind === KIND_TEXT && data.length >= DEFLATE_FROM && data.length <= DEFLATE_UP_TO) {
       const smaller = deflate(data)
       if (smaller.length < data.length) {
@@ -134,7 +96,6 @@ export class Sender {
   }
 }
 
-/** Opens the other end's records. */
 export class Receiver {
   private nonce = 0n
 
@@ -144,10 +105,6 @@ export class Receiver {
     private readonly deflate = false,
   ) {}
 
-  /**
-   * `null`: not a record (a repeated hello or ready). Any failure throws,
-   * which ends the channel; nothing partial is returned.
-   */
   open(frame: Frame): Frame | null {
     let wire: Uint8Array
     const wasBinary = typeof frame !== 'string'
@@ -163,8 +120,6 @@ export class Receiver {
       if (wire.length < 24) throw new Error('Relay ciphertext too short')
       const plain = nacl.box.open.after(wire.subarray(24), wire.subarray(0, 24), this.mode.shared)
       if (!plain) throw new Error('Relay message failed authentication')
-      // With binary ciphertext a binary frame carries binary; else the
-      // plaintext is text unless it is not UTF-8.
       if (this.binary && wasBinary) return plain
       try {
         return fromUtf8(plain, true)
@@ -201,7 +156,6 @@ export class Receiver {
         kind = k
         total = lenTotal
         deflated = flags & DEFLATED
-        // Only when it was agreed.
         if (deflated && !this.deflate) throw new Error('Unexpected deflated relay record')
       } else if (k !== kind || lenTotal !== total || (flags & DEFLATED) !== deflated) {
         throw new Error('Inconsistent relay record')
@@ -233,20 +187,13 @@ export interface Channel {
   receiver: Receiver
 }
 
-/**
- * The initiator's half of the handshake (a client of a daemon, a phone of
- * a bridge): the hello to send until the other end is ready, and what reads
- * its ready.
- */
 export class Handshake {
   readonly hello: string
   private readonly noise: Initiator
   private readonly legacyShared: Uint8Array
-  /** What this end offered past binary ciphertext. */
   private readonly offered: number
 
   constructor(daemonKey: Uint8Array, options: ChannelOptions = {}) {
-    // A separate ephemeral for the legacy field, which only old daemons read.
     const legacy = generateKeyPair()
     this.legacyShared = nacl.box.before(daemonKey, legacy.privateKey)
     this.noise = new Initiator(PROLOGUE, daemonKey)
@@ -260,10 +207,6 @@ export class Handshake {
     })
   }
 
-  /**
-   * Reads the daemon's `e2ee_ready`: `null` for unrelated traffic (keep
-   * waiting); throws when the handshake failed.
-   */
   finish(text: string): Channel | null {
     let v: Record<string, unknown>
     try {
@@ -274,7 +217,6 @@ export class Handshake {
     if (v?.type !== 'e2ee_ready') return null
     const message = (v.protected as { message?: unknown } | undefined)?.message
     if (typeof message !== 'string') {
-      // An older daemon: the legacy box channel (no replay protection).
       const binary = (v.capabilities as { binaryCiphertext?: unknown } | undefined)?.binaryCiphertext === true
       const mode: Mode = { kind: 'legacy', shared: this.legacyShared }
       return { sender: new Sender(mode, binary, null), receiver: new Receiver(mode, binary) }
@@ -290,7 +232,6 @@ export class Handshake {
       throw new Error('Relay handshake: unsupported parameters')
     }
     const binary = (payload[1] & BINARY) !== 0
-    // Deflated records travel as binary, so only with it.
     const deflating = binary && (payload[1] & DEFLATE) !== 0
     const mode: Mode = { kind: 'protected', send: transport.send, receive: transport.receive }
     return {
@@ -300,10 +241,6 @@ export class Handshake {
   }
 }
 
-/**
- * The responder's half: Aries's LAN bridge answers devices itself, with
- * its own static key. Throws when `helloText` is not a protected hello.
- */
 export function respond(
   privateKey: Uint8Array,
   helloText: string,
@@ -322,7 +259,6 @@ export function respond(
   const payload = noise.readHello(unb64(message))
   if (payload.length !== 2 || payload[0] !== 0x01) throw new Error('unsupported parameters')
   const binary = (payload[1] & BINARY) !== 0
-  // Taken only when the device offered it: one that did not refuses a flag it does not know.
   const deflating = options.deflate === true && binary && (payload[1] & DEFLATE) !== 0
   const flags = (binary ? BINARY : 0) | (deflating ? DEFLATE : 0)
   const { message: reply, transport } = noise.writeReady(Uint8Array.of(0x01, flags))
@@ -335,7 +271,6 @@ export function respond(
   }
 }
 
-/** A fresh X25519 key pair, as the bridge keeps it: [private, public]. */
 export function generateKey(): [Uint8Array, Uint8Array] {
   const { privateKey, publicKey } = generateKeyPair()
   return [privateKey, publicKey]

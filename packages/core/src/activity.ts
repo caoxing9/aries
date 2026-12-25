@@ -1,11 +1,7 @@
-// Crisp 1-line human-readable activity summary for supervised orchestration workers,
-// shared by Desktop and Mobile.
-
 import { t, tf } from './i18n'
 import { type Agent, isRunning, workerExecutionReason, workerOutcome } from './model'
 import type { Item } from './timeline'
 
-/** Extracts the last non-empty line of `text` in O(tail) without splitting the entire string. */
 function lastNonEmptyLine(text: string): string {
   let end = text.length
   while (end > 0) {
@@ -45,17 +41,12 @@ function friendlyPermissionTarget(raw: string): string {
 }
 
 export interface ActivitySummaryOptions {
-  /** Max characters for running tool/assistant line (default 72). */
   maxLine?: number
-  /** Max characters for error/interrupted message (default 80). */
   maxError?: number
-  /** Stop scanning running activity at the latest user turn boundary. */
   stopAtUser?: boolean
-  /** Include isolated-dir artifact file count on completion. */
   includeArtifacts?: boolean
 }
 
-/** Extracts a crisp 1-line human-readable description of what a worker is doing right now. */
 export function workerActivitySummary(
   worker: Agent,
   items?: readonly Item[],

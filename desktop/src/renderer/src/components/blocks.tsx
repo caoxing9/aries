@@ -1,8 +1,3 @@
-// The pieces the app's pages and panels are built of, on shadcn/ui: a page
-// with its title, cards of rows, switches, fields, segmented choices,
-// dialogs and the empty, loading and error states. Calm and compact, as
-// Claude's settings are.
-
 import { ChevronLeft, CircleAlert, Search, X } from 'lucide-react'
 import {
   type ComponentProps,
@@ -37,7 +32,6 @@ import { Textarea as UITextarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 
-/** A page: the window's draggable top, a serif title, and what scrolls under it. */
 export function Page({
   title,
   about,
@@ -53,7 +47,6 @@ export function Page({
   children: ReactNode
   width?: number
   className?: string
-  /** A Back button at the top left, beside the traffic lights when the sidebar is hidden. */
   onBack?: () => void
 }) {
   return (
@@ -92,7 +85,6 @@ export function PageTitle({ title, about, actions }: { title: ReactNode; about?:
   )
 }
 
-/** A card of rows: shadcn's card, without its own padding. */
 export function Card({ className, ...props }: ComponentProps<'div'>) {
   return <UICard className={cn('gap-0 overflow-hidden rounded-xl py-0 shadow-none', className)} {...props} />
 }
@@ -101,7 +93,6 @@ export function Switch(props: ComponentProps<typeof UISwitch>) {
   return <UISwitch {...props} />
 }
 
-/** One of a few choices, side by side: a single-choice toggle group. */
 export function Segmented<T extends string | number | boolean | null>({
   value,
   options,
@@ -119,7 +110,6 @@ export function Segmented<T extends string | number | boolean | null>({
       variant="outline"
       size="sm"
       value={String(value)}
-      // A press on the chosen one says nothing: one is always chosen.
       onValueChange={(id) => {
         const option = options.find((o) => String(o.id) === id)
         if (option) onChange(option.id)
@@ -152,7 +142,6 @@ export function Textarea({ className, ...props }: ComponentProps<typeof UITextar
   return <UITextarea className={cn('min-h-20 resize-y text-[13px] leading-relaxed', className)} {...props} />
 }
 
-/** A search box: the glass, what is typed, and a cross to clear it. */
 export const SearchField = forwardRef<
   HTMLInputElement,
   {
@@ -204,12 +193,10 @@ export const SearchField = forwardRef<
   )
 })
 
-/** Loading: Aries's mark, cast small, in the accent (a colour in `className` overrides it). */
 export function Spinner({ className }: { className?: string }) {
   return <UISpinner className={cn('size-5', className)} />
 }
 
-/** Rows standing in for what is loading. */
 export function Loading({ rows = 3, className }: { rows?: number; className?: string }) {
   return (
     <div className={cn('flex flex-col gap-2', className)} aria-busy="true">
@@ -296,7 +283,6 @@ export function Badge({
   )
 }
 
-/** A dialog with a title, what it says, and its own buttons at the foot. */
 export function Modal({
   open,
   onOpenChange,
@@ -340,7 +326,6 @@ export function Modal({
   )
 }
 
-/** Asks before something that cannot be taken back. */
 export function Confirm({
   open,
   onOpenChange,
@@ -371,15 +356,10 @@ export function Confirm({
   )
 }
 
-/** A keyboard shortcut as macOS writes it, in small caps keys. */
 export function Keys({ keys, className }: { keys: string; className?: string }) {
   return <Kbd className={cn('font-sans text-[11.5px] tracking-wider', className)}>{keys}</Kbd>
 }
 
-/**
- * Arrow keys over a list: which row is active, moved by ↑ ↓ (and Home /
- * End), Enter takes it. The active row scrolls into view.
- */
 export function useListNav<T>(items: T[], onPick: (item: T) => void) {
   const [active, setActive] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)

@@ -1,6 +1,3 @@
-// Git's dialogs: the commit message, and the branch to switch to. One
-// at a time, opened through `openDialog` (the palette's commands).
-
 import { GitBranch, GitCommitHorizontal } from 'lucide-react'
 import { type FormEvent, type KeyboardEvent, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -28,7 +25,6 @@ function CommitDialog({ cwd }: { cwd: string }) {
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     openDialog(null)
-    // Left empty, the service writes one.
     void runGit(cwd, { kind: 'commit', message })
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -129,7 +125,6 @@ function BranchDialog({ cwd }: { cwd: string }) {
   )
 }
 
-/** Whichever of git's dialogs is open. */
 export function ReviewDialogs() {
   const dialog = useReview((s) => s.dialog)
   return (

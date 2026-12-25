@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// ---------------------------------------------------------------------------
-// Mock expo-file-system with an in-memory directory tree to test async writes,
-// LRU cache pruning, and Settings › Storage recursive usage + clear.
-
 interface FsNode {
   kind: 'dir' | 'file'
   name: string
@@ -133,7 +129,6 @@ vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }))
 vi.mock('@/lib/i18n', () => ({ t: (s: string) => s, tf: (s: string) => s }))
 vi.mock('@/lib/notice', () => ({ notify: () => {} }))
 
-// Fake ServiceClient for testing `fetchBytes` binary frames & AbortSignal cancellation.
 let binaryListener: ((b: Uint8Array) => void) | null = null
 const sentRequests: { type: string; payload: Record<string, unknown> }[] = []
 const fakeClient = {
@@ -198,7 +193,6 @@ describe('fetchBytes cancellation and assembly', () => {
     controller.abort()
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
 
-    // Subsequent chunks arriving for the aborted transfer must be ignored.
     binaryListener?.(makeFrame(0x11, id, new Uint8Array([4, 5, 6])))
     expect(onProgress).toHaveBeenCalledTimes(1)
   })
@@ -236,7 +230,6 @@ describe('file preview cache async write, LRU pruning, and storage integration',
     }
     pruneFileCache(created.at(-1))
 
-    // Oldest 4 files evicted; newest MAX_FILE_CACHE_COUNT retained.
     for (let i = 0; i < 4; i++) expect(fsRoot.has(created[i])).toBe(false)
     for (let i = 4; i < created.length; i++) expect(fsRoot.has(created[i])).toBe(true)
   })

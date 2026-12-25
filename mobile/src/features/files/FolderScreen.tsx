@@ -1,7 +1,3 @@
-// A folder of a workspace: its folders first, then its files with their
-// sizes; a folder pushes this page again, deeper, a file pushes its page.
-// Editing files is the computer's.
-
 import * as Clipboard from 'expo-clipboard'
 import { router, Stack } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
@@ -16,7 +12,6 @@ import { Note, TwoLineTitle, useRefreshColors } from '@/features/changes/parts'
 import { type Entry, kindOf, listDir, nameOf, ROOT } from './api'
 import { WorkingMark } from '@/components/WorkingMark'
 
-/** The icon of an entry, by what it is. */
 export function iconOf(entry: { isDir: boolean; path: string }): { sf: string; md: string } {
   if (entry.isDir) return { sf: 'folder.fill', md: 'folder' }
   const kind = kindOf(entry.path)

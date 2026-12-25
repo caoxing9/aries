@@ -1,15 +1,5 @@
-// A paired device kept to one folder of this Mac.
-// The bridge stands between the device and the service and reads every
-// frame, so for a device with a folder it refuses the requests that name a
-// path outside it (`refuse`: an `rpc_error` the device shows), and leaves
-// out of the service's frames what lies outside it (`scope`).
-//
-// It keeps the device's view and requests to the folder; it is no sandbox
-// for the agents.
-
 type Json = unknown
 
-/** The keys that hold a path, in requests and in the service's frames. */
 const PATH_KEYS = [
   'cwd',
   'path',
@@ -26,13 +16,11 @@ const PATH_KEYS = [
 
 const isObject = (v: Json): v is Record<string, Json> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** `folder` without its trailing slash (`/` stays itself). */
 function normal(folder: string): string {
   const f = folder.trim()
   return f.length > 1 ? f.replace(/\/+$/, '') : f
 }
 
-/** Whether `path` (absolute) is `folder` or in it, with no `..` to climb out. */
 export function inside(path: string, folder: string): boolean {
   let p = path.trim()
   const f = normal(folder)
@@ -41,7 +29,6 @@ export function inside(path: string, folder: string): boolean {
   return p === f || f === '/' || (p.startsWith(f) && p.slice(f.length).startsWith('/'))
 }
 
-/** The path values of `v` (the keys of `PATH_KEYS`, at any depth). */
 function paths(v: Json, out: string[], depth: number): void {
   if (depth > 12) return
   if (Array.isArray(v)) {
@@ -57,7 +44,6 @@ function paths(v: Json, out: string[], depth: number): void {
   }
 }
 
-/** A path named in a request: an absolute one inside, or a relative one that does not climb out. */
 function allowed(path: string, folder: string): boolean {
   const p = path.trim()
   if (!p) return true
@@ -65,7 +51,6 @@ function allowed(path: string, folder: string): boolean {
   return !p.startsWith('~') && !p.split('/').some((c) => c === '..')
 }
 
-/** The answer to a device's request that names a path outside `folder`; `null`: it passes. */
 export function refuse(text: string, folder: string): string | null {
   let v: Json
   try {
@@ -83,13 +68,9 @@ export function refuse(text: string, folder: string): string | null {
     const id = isObject(message) && message.requestId !== undefined ? message.requestId : null
     return JSON.stringify({ type: 'session', message: { type: 'rpc_error', payload: { requestId: id, error } } })
   }
-  // One of Aries's own requests (`aries_…`): no answer to wait on.
   return JSON.stringify({ type: 'session', message: { type: 'rpc_error', payload: { error } } })
 }
 
-/** The lists of the service's answers and what keeps an item in them. */
-// A project's folder is `projectRootPath` in today's service (`rootPath`
-// in older ones): looking for `rootPath` alone would keep no project at all.
 const LISTS: [string, string, string[]][] = [
   ['project.list.response', 'projects', ['rootPath', 'projectRootPath']],
   ['fetch_workspaces_response', 'entries', ['workspaceDirectory', 'projectRootPath']],
@@ -106,11 +87,6 @@ function itemPath(item: Json, keys: string[]): string | null {
   return null
 }
 
-/**
- * A service frame for a device kept to `folder`: the lists without what
- * lies outside it, any other frame about something outside it dropped
- * (`null`). A frame naming no path passes as it is.
- */
 export function scope(text: string, folder: string): string | null {
   let v: Json
   try {
@@ -134,7 +110,6 @@ export function scope(text: string, folder: string): string | null {
   }
   const named: string[] = []
   paths(message !== undefined ? message : v, named, 0)
-  // Absolute paths only: a relative one is to a place already checked.
   if (named.some((p) => p.startsWith('/') && !inside(p, folder))) return null
   return text
 }

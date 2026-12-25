@@ -1,8 +1,3 @@
-// Settings › Computer use › Web pages through OpenSkydive, in a throwaway
-// HOME with stand-ins for OpenSkydive.app and the driver: it waits for
-// OpenSkydive to be on, is kept by the service, and a session started then
-// has OpenSkydive's MCP server, by the service's own link. macOS only.
-//   pnpm run build && node e2e/computer.mjs
 import { chmodSync, existsSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'

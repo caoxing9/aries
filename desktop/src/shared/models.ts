@@ -1,30 +1,12 @@
-// The models each agent offers, read from what the agent itself keeps on
-// the computer, not from the service's built-in list (which an older
-// service lacks new models in):
-//
-// - Claude Code: its catalog cache, `<config>/cache/model-catalog/*-cc.json`,
-//   the list `/model` shows, its `main` section first.
-// - Codex: the catalog its `config.toml` names (`model_catalog_json`), else
-//   its own cache, `<home>/models_cache.json`: the models shown
-//   (`visibility: list`) in their order.
-//
-// A provider switcher (cc-switch) or a hand-written config names models
-// where the agent reads them (Claude Code's `settings.json` `env`, Codex's
-// `config.toml` `model`): those come first, they are what it runs on now.
-
 type Json = Record<string, unknown>
 
 export interface LocalModel {
   id: string
   name: string
-  /** In the picker's first section (Claude Code's `main`; every Codex one). */
   main: boolean
-  /** [id, label] of its reasoning levels. */
   thinking: [string, string][]
-  /** The catalog's line on a level, by id, where it has one. */
   thinkingNotes?: Record<string, string>
   defaultThinking?: string
-  /** The speeds it takes beyond the standard one (Codex's Fast, Ultrafast): [id, label, the catalog's line]. */
   speeds?: [string, string, string][]
 }
 
@@ -40,7 +22,6 @@ const parse = (text: string): unknown => {
   }
 }
 
-/** Claude Code's catalog cache: its models in order. */
 export function parseClaude(text: string): LocalModel[] | null {
   const models = (((parse(text) as Json | null)?.catalog as Json | undefined)?.config as Json | undefined)?.models
   if (!Array.isArray(models)) return null
@@ -55,14 +36,12 @@ export function parseClaude(text: string): LocalModel[] | null {
       const label = str(o, 'name')
       return oid && label ? [[oid, label]] : []
     })
-    // The option Claude Code recommends is its default.
     const recommended = opts.find((o) => str((o as Json).badge, 'message') === 'Recommended')
     return [{ id, name, main: str(m, 'section') === 'main', thinking, defaultThinking: str(recommended, 'id') }]
   })
   return list.length ? list : null
 }
 
-/** Codex's own names for the reasoning levels it knows: `xhigh` is a level of its own, below `max`. */
 const LEVELS: Record<string, string> = {
   none: 'None',
   minimal: 'Minimal',
@@ -74,10 +53,8 @@ const LEVELS: Record<string, string> = {
   ultra: 'Ultra',
 }
 
-/** A reasoning level's label where the catalog gives none: its known name, else the id capitalized. */
 const title = (id: string): string => LEVELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
 
-/** A Codex catalog: the models it shows, by priority. */
 export function parseCodex(text: string): LocalModel[] | null {
   const models = (parse(text) as Json | null)?.models
   if (!Array.isArray(models)) return null
@@ -125,12 +102,10 @@ export function parseCodex(text: string): LocalModel[] | null {
   return list.length ? list : null
 }
 
-/** The Codex version that fetched a catalog (its cache's `client_version`). */
 export function codexCatalogClient(text: string): string | null {
   return str(parse(text), 'client_version')?.trim() || null
 }
 
-/** The catalog file Codex reads: `model_catalog_json` of its `config.toml`, else its own cache. */
 export function codexCatalogPath(configToml: string, home: string, userHome: string): string {
   let named: string | undefined
   for (const raw of configToml.split('\n')) {
@@ -146,7 +121,6 @@ export function codexCatalogPath(configToml: string, home: string, userHome: str
   return `${home}/${named}`
 }
 
-/** The models Claude Code's `settings.json` names in its `env`, and whether it names another endpoint. */
 export function claudeConfigured(settingsJson: string): [LocalModel[], boolean] {
   const env = ((parse(settingsJson) as Json | null)?.env ?? {}) as Json
   const at = (key: string) => (typeof env[key] === 'string' ? (env[key] as string).trim() : '') || undefined
@@ -164,7 +138,6 @@ export function claudeConfigured(settingsJson: string): [LocalModel[], boolean] 
   return [list, !!at('ANTHROPIC_BASE_URL')]
 }
 
-/** The model Codex's `config.toml` starts on (its top-level `model`). */
 export function codexConfigured(configToml: string): LocalModel | null {
   const top = (key: string): string | undefined => {
     for (const raw of configToml.split('\n')) {
@@ -191,7 +164,6 @@ export function codexConfigured(configToml: string): LocalModel | null {
   }
 }
 
-/** `configured` first, then the catalog's others (not first-section ones when on another endpoint). */
 export function withConfigured(
   configured: LocalModel[],
   catalog: LocalModel[] | null,

@@ -31,10 +31,8 @@ import { WorkingMark } from '@/features/shell/Mark'
 
 const EMPTY: string[] = []
 
-/** What a name dialog is open for. */
 type Asking = { op: 'create-file' | 'create-dir'; dir: string } | { op: 'rename'; entry: Entry } | null
 
-/** A row of the tree's menu. */
 function MenuItem({
   icon,
   children,
@@ -73,15 +71,12 @@ function TreeRow({
 }: {
   row: Row
   selected: boolean
-  /** The row Tab lands on: the selected one, else the first. */
   focusable: boolean
   onPick: () => void
   onKeyDown: (e: KeyboardEvent) => void
   onContextMenu: () => void
 }) {
   const { entry, depth, expanded } = row
-  // As an editor's tree: a folder's chevron and its folder, a file's room
-  // for a chevron and its page, the names in one column whichever it is.
   const Icon = entry.isDir ? (expanded ? FolderOpen : Folder) : FileText
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (
@@ -112,7 +107,6 @@ function TreeRow({
   )
 }
 
-/** The workspace's files as a tree, the explorer's Files page: folders open in place, a file opens as a tab. */
 export function FileTree({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
   const listings = useFiles((s) => s.listings[cwd])
@@ -137,7 +131,6 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
   const focusRow = (path: string) => {
     select(cwd, path)
     const row = () => list.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)
-    // At once when the row is there, so the next key lands on it; else once it is drawn.
     const now = row()
     if (now) now.focus()
     else requestAnimationFrame(() => row()?.focus())
@@ -149,7 +142,6 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
     else openFile(cwd, entry.path)
   }
 
-  /** A folder to create in: the folder itself, or the one holding the file. */
   const dirFor = (entry: Entry | null) => (!entry ? ROOT : entry.isDir ? entry.path : parentOf(entry.path))
 
   const onKeyDown = (e: KeyboardEvent, index: number) => {
@@ -272,13 +264,11 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
                 <MenuItem icon={<Copy />} onSelect={() => void fileOp(cwd, { op: 'duplicate', path: target.path })}>
                   {t('Duplicate')}
                 </MenuItem>
-                {/* A copy here, of a file only: the host's, which may be another computer. */}
                 {!target.isDir && (
                   <MenuItem icon={<Download />} onSelect={() => void downloadFile(cwd, target.path)}>
                     {t('Download…')}
                   </MenuItem>
                 )}
-                {/* Another computer's files are not on this one's disk. */}
                 {!remote && (
                   <MenuItem icon={<FolderOpen />} onSelect={() => revealFile(cwd, target.path)}>
                     {revealLabel()}

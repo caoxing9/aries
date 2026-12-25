@@ -12,7 +12,6 @@ import { useApp } from '@/store/app'
 const clean = (svg: string) =>
   svg
     .replace(/<!--[\s\S]*?-->/g, '')
-    // The root's own size only: a clip path's rect keeps its own.
     .replace(/<svg[^>]*>/, (open) =>
       open.replace(/\s(width|height|style)="[^"]*"/g, '').replace('<svg', '<svg width="100%" height="100%"'),
     )
@@ -25,12 +24,10 @@ const SVGS: Record<string, string> = {
   dsh: clean(deepseek),
 }
 
-/** An agent's family from snapshot metadata (`extends`) else its id prefix (`claude-work` is Claude Code's). */
 export function family(provider: string, providers?: readonly Provider[]): string {
   return providerFamily(provider, providers)
 }
 
-/** Raw cleaned SVG markup, family key, and optional multi-account alias badge for non-React widgets (e.g. CodeMirror chips). */
 export function markSvg(
   provider: string,
   providers?: readonly Provider[],
@@ -39,12 +36,6 @@ export function markSvg(
   return { family: f, svg: SVGS[f], badge: providerAliasBadge(provider, providers) }
 }
 
-/**
- * The agent's brand mark: Claude's, Codex's (OpenAI's), Antigravity's, Gemini's,
- * Grok's (xAI's) or DeepSeek's, else a glyph. Whenever multiple accounts/instances share the
- * same CLI family, automatically renders a unified bottom-right alias pill (`AN`,
- * `BO`, `WO`, …) everywhere in the app so accounts are always distinguishable.
- */
 export function Mark({
   provider,
   size = 16,
@@ -53,7 +44,6 @@ export function Mark({
 }: {
   provider: string
   size?: number
-  /** Show the multi-account corner alias pill when sibling accounts exist in the same family (default true). */
   badge?: boolean
   className?: string
 }) {
@@ -72,7 +62,6 @@ export function Mark({
         (f === 'codex' || f === 'grok') && 'text-foreground',
         f === 'gemini' && 'text-primary',
       )}
-      // Our own marks, from the repository.
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   ) : (

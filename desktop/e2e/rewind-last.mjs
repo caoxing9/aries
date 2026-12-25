@@ -1,9 +1,3 @@
-// A rewind of the last message, one with no answer yet (its turn stopped
-// before the agent said anything): the message is gone from the screen and stays gone
-// once the record is fetched again, rather than kept as one still on its way
-// (it was, and a second rewind of it then failed: "That message is not in
-// this conversation").
-//   pnpm run build && node e2e/rewind-last.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch()
@@ -49,7 +43,6 @@ try {
   await page.getByText('What is here').first().waitFor({ timeout: 120_000 })
   await idle()
 
-  // A message whose turn is stopped before anything is said: the last row on the screen is the message itself.
   await composer().fill('Take your time.')
   await composer().press('Enter')
   await stopButton().waitFor({ timeout: 30_000 })
@@ -63,7 +56,6 @@ try {
   await last.getByRole('button', { name: 'Message actions' }).click()
   await page.getByRole('menuitem', { name: /Conversation only/ }).click()
   await page.getByText('Rewound').first().waitFor({ timeout: 60_000 })
-  // Gone, and still gone after the record is fetched again (the service asks for that after a rewind).
   await last.waitFor({ state: 'detached', timeout: 10_000 })
   await page.waitForTimeout(3000)
   const back = await page.locator('[data-prompt]').filter({ hasText: 'Take your time' }).count()

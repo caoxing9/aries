@@ -5,10 +5,8 @@ import { turns } from '@aries/core/fold'
 import { goToRow } from '../timeline/store'
 import { splitNotes, splitQuotes } from '@aries/core/text'
 
-/** The latest turns: a rail longer than the window helps no one. */
 const MOST = 60
 
-/** A message's first line; a message of notes alone, its first comment. */
 function firstLine(text: string): string {
   const [notes, afterNotes] = splitNotes(text)
   const [quotes, body] = splitQuotes(afterNotes)
@@ -20,15 +18,9 @@ function firstLine(text: string): string {
   return (n ? n.comment || n.quote : '').split('\n')[0] ?? ''
 }
 
-/**
- * The conversation's turns down its left edge, as T3 Code's: a tick per
- * message of the user's (longer for a longer one); under the pointer, a
- * card with the message and how the reply begins; a press goes to it.
- */
 export function TurnRail({ agentId, items }: { agentId: string; items: Item[] }) {
   const list = useMemo(() => turns(items, firstLine), [items])
   const [over, setOver] = useState<number | null>(null)
-  // One message needs no map.
   if (list.length < 2) return null
   return (
     <div

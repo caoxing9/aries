@@ -130,7 +130,6 @@ describe('github PR navigation and store', () => {
     })
     expect(useLayout.getState().explorerTabs).not.toContain(PR_PANEL)
 
-    // Clicking another PR link while viewing a PR tab navigates the tab in place.
     openPullRequestInApp({
       repo: 'caoxing9/aries',
       number: 201,

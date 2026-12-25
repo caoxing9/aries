@@ -1,6 +1,3 @@
-// The agent's controls under the composer: the model
-// picker (with its reasoning and features) and the access mode beside it.
-
 import { useMemo } from 'react'
 import { type Agent, type Provider, providerAvailable } from '@aries/core/model'
 import { type NewAgentChoice, useApp } from '@/store/app'
@@ -20,7 +17,6 @@ import { useProviders } from '../composer/providers'
 
 export { choiceFor }
 
-/** The live agent's model, reasoning, features and mode, changed in place. */
 export function AgentPickers({ agent }: { agent: Agent }) {
   const provider = useApp((s) => s.providers.find((p) => p.id === agent.provider))
   const target = useMemo(() => liveTarget(agent, provider, (p, m) => continueIn(agent, p, m)), [agent, provider])
@@ -32,7 +28,6 @@ export function AgentPickers({ agent }: { agent: Agent }) {
   )
 }
 
-/** The choices for an agent not started yet: its agent and model (one picker), reasoning, features and mode. */
 export function DraftPickers({
   value,
   onChange,
@@ -53,15 +48,9 @@ export function DraftPickers({
   )
 }
 
-/**
- * What a new agent starts with: the last choice while its provider is
- * still there, else Claude Code, else the first that can run. `ownMode`:
- * in its provider's default mode, not the last choice's.
- */
 export function initialChoice(providers: Provider[], last: NewAgentChoice | null, ownMode = false): NewAgentChoice {
   const usable = providers.filter(providerAvailable)
   const { defaultModel: d, defaultPermission } = useSettings.getState()
-  // Settings › Agents & models › Default model, when its agent offers it now; else the one used last.
   const dp = d && usable.find((p) => p.id === d.provider)
   const configured = dp && settingsChoice(dp)
   if (configured) return configured
@@ -76,14 +65,9 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
 }
 
-/**
- * The agents of a computer the user trusts fully: one starts in the mode that
- * asks nothing, unless Settings names another as the default permission.
- */
 export const trustedAgents = (providers: Provider[]): Provider[] =>
   providers.map((p) => ({ ...p, defaultMode: resolveDefaultMode(p, 'full') }))
 
-/** Settings › Agents & models › Default model with its reasoning and the default permission, when it is `provider`'s and offered now. */
 function settingsChoice(provider: Provider): NewAgentChoice | null {
   const { defaultModel: d, defaultPermission } = useSettings.getState()
   if (d?.provider !== provider.id) return null
@@ -99,20 +83,10 @@ function settingsChoice(provider: Provider): NewAgentChoice | null {
   }
 }
 
-/**
- * What a session brought in from `provider`'s CLI is asked to start with: Settings' default model when it is
- * that agent's, else the agent's own default; the default permission. The service keeps the model and effort
- * the session ran on last over these, where its record says them.
- */
 export function importChoice(provider: Provider | undefined): NewAgentChoice {
   return (provider && settingsChoice(provider)) || choiceFor(provider)
 }
 
-/**
- * `choice` with its model's own agent: a model only another agent offers
- * (GPT under Claude Code, saved by a picker that lost the agent's switch)
- * goes back to that agent, with its defaults.
- */
 export function ownAgent(usable: Provider[], choice: NewAgentChoice): NewAgentChoice {
   const offers = (p: Provider) =>
     !!choice.model && offeredModels(p, localModels(p.id)).some((m) => m.id === choice.model)

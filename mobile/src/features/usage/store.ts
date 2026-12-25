@@ -1,8 +1,3 @@
-// The Usage tab's state: the computer's session-log report, the plan limits
-// and reset credits, and a reading of each limit window kept on the phone
-// (a file in its documents) for the trend and the forecast. Asked again
-// with `refreshUsage`; forgotten when the computer in use changes.
-
 import { File, Paths } from 'expo-file-system'
 import { create } from 'zustand'
 import { uuid } from '@aries/core/session'
@@ -25,19 +20,14 @@ import { saveForWidgets } from './widget'
 import { widgetsSupported } from '../../../modules/aries-widgets'
 
 interface UsageState {
-  /** The computer these are of. */
   host: string | null
-  /** The session logs' report; `null` until it came (or when there is none). */
   report: Report | null
-  /** Whether the computer's Aries can be asked for it at all. */
   reportUnavailable: boolean
   reading: boolean
-  /** The plan limits; `null` until the service said. */
   limits: ProviderUsage[] | null
   limitsError?: string
   loadingLimits: boolean
   credits: ResetCredits[] | null
-  /** The provider whose reset is being spent. */
   using: string | null
   history: LimitHistory
 }
@@ -82,11 +72,9 @@ let historyRead = false
 const set = useUsage.setState
 const get = useUsage.getState
 
-/** A window's key in the history: its computer's, its provider's. */
 export const limitKey = (host: string | null, p: ProviderUsage, w: UsageWindow): string =>
   `${host ?? ''}/${p.id}/${w.id}`
 
-/** Starts over when the computer in use is another. */
 function forHost(): string | null {
   if (!historyRead) {
     historyRead = true
@@ -111,7 +99,6 @@ function recordLimits(host: string | null, list: ProviderUsage[]): void {
   saveHistory(history)
 }
 
-/** What the Usage tab has now, kept for the Home Screen widgets. */
 function keepForWidgets(host: string | null): void {
   if (!host) return
   const { limits, report } = get()
@@ -158,14 +145,12 @@ async function loadCredits(host: string | null): Promise<void> {
     const credits = await resetCredits()
     if (get().host === host) set({ credits })
   } catch {
-    // No plugin on the service to say: no resets shown.
     if (get().host === host) set({ credits: [] })
   }
 }
 
 let lastAt = 0
 
-/** Asks for the report, the limits and the resets again. */
 export function refreshUsage(): void {
   const host = forHost()
   lastAt = Date.now()
@@ -174,20 +159,13 @@ export function refreshUsage(): void {
   void loadCredits(host)
 }
 
-/** Asks again when the last time was a while ago, or of another computer (the tab shown again). */
 export function refreshIfStale(maxAgeMs = 60_000): void {
   if (Date.now() - lastAt > maxAgeMs || get().host !== useHosts.getState().current) refreshUsage()
 }
 
-/** How old the widgets' usage may get while the app is open and connected before it is asked again. */
 const WIDGET_MAX_AGE_MS = 15 * 60_000
 let widgetSyncStarted = false
 
-/**
- * Keeps the Home Screen widgets' usage fresh while the app is open: asked
- * again when the app comes to the front connected, or connects, and has not
- * asked for a while (the Usage tab asks on its own when shown).
- */
 export function startWidgetSync(): void {
   if (widgetSyncStarted || !widgetsSupported()) return
   widgetSyncStarted = true
@@ -213,7 +191,6 @@ export function startWidgetSync(): void {
   watch()
 }
 
-/** The attempts' names by provider and credit: a retry after no answer is the same attempt, not a second credit. */
 const attempts = new Map<string, string>()
 
 export const providerName = (provider: string): string =>
@@ -223,7 +200,6 @@ export const providerName = (provider: string): string =>
     .providers.find((p) => p.id === provider)?.label ??
   (provider === 'codex' ? 'Codex' : provider === 'claude' ? 'Claude' : provider)
 
-/** Spends one of `provider`'s reset credits (asked first by the screen); says how it went. */
 export async function spendReset(provider: string, creditId?: string): Promise<void> {
   const name = providerName(provider)
   const key = `${provider}\u0000${creditId ?? ''}`
@@ -233,7 +209,6 @@ export async function spendReset(provider: string, creditId?: string): Promise<v
   try {
     const outcome = await spendResetCredit(provider, requestId, creditId)
     for (const k of [...attempts.keys()]) if (k.startsWith(`${provider}\u0000`)) attempts.delete(k)
-    // English, as `notify` takes it: it translates.
     notify(
       outcome === 'reset'
         ? `${name} limits reset`
@@ -245,7 +220,6 @@ export async function spendReset(provider: string, creditId?: string): Promise<v
               ? `${name} has no reset credits left`
               : `${name} answered: ${outcome}`,
     )
-    // The service may still report the reading from before for a moment: once more a little later.
     refreshUsage()
     setTimeout(refreshUsage, 3000)
   } catch (error) {

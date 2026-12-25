@@ -71,7 +71,6 @@ describe('the island', () => {
     ])
     expect(state.rows[2].detail).toMatch(/^Continues by itself at .*\d\d:\d\d$/)
     expect([state.failed, state.limited, state.done]).toEqual([1, 2, 1])
-    // Stopped by the limit: no failure heard; nor when it goes on.
     const running = islandStateOf({ limited: { ...limited, status: 'running', continueAt: undefined } }, [], false)
     expect(islandSound(running.rows, islandStateOf({ limited }, [], false).rows)).toBeNull()
   })
@@ -87,9 +86,7 @@ describe('the island', () => {
       stage: 'failed',
       detail: "You've hit your session limit · resets 3pm",
     })
-    // An older service does not say: no line, not `error`.
     expect(failed({}).detail).toBe('')
-    // Paused by its subtasks' failures: in the app's words.
     expect(failed({ status: 'idle', consecutiveWorkerFailures: 3 }).detail).toBe(
       'Worker circuit breaker paused automatic wakeups after repeated failures',
     )
@@ -166,8 +163,6 @@ describe('the island', () => {
   it('respects non-notifying worker boundaries while keeping uninterrupted notifying chains running', () => {
     const state = islandStateOf(
       {
-        // Root finished unread, with a non-notifying child A whose own grandchild B is notifying & running:
-        // B reports to A, not root -> root MUST stay `done`, NOT `running`.
         doneRoot: agent('doneRoot', { status: 'idle', requiresAttention: true }),
         nonNotifyingA: agent('nonNotifyingA', {
           parentId: 'doneRoot',
@@ -179,7 +174,6 @@ describe('the island', () => {
           status: 'running',
           lineage: { parentAgentId: 'nonNotifyingA', role: 'worker', visibility: 'supervised', notifyParent: true },
         }),
-        // Root idle with an uninterrupted notifying chain -> root MUST stay `running`.
         waitingRoot: agent('waitingRoot', { status: 'idle' }),
         notifyingA: agent('notifyingA', {
           parentId: 'waitingRoot',
@@ -243,7 +237,6 @@ describe('what the island sounds', () => {
   it('is silent when nothing changed, or one is only read', () => {
     expect(islandSound([row('a', 'running')], [row('a', 'running')])).toBeNull()
     expect(islandSound([row('a', 'done')], [])).toBeNull()
-    // Done without having been seen running (a reconnect, one that was not shown): not heard.
     expect(islandSound([], [row('a', 'done')])).toBeNull()
   })
 })

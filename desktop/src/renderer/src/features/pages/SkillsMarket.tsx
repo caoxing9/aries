@@ -1,10 +1,3 @@
-// Settings › Skills › Add from the market: the skills the vendors publish
-// themselves (Anthropic's, OpenAI's, Google's … each a GitHub repository the
-// service fetches, `skills_market.rs`), by vendor and found by what is typed,
-// with skills.sh's directory searched as well. One is looked at (its
-// SKILL.md and files) before it is added, or added from its row: copied to
-// `~/.agents/skills` for every agent, where it came from kept.
-
 import { ArrowLeft, Check, ExternalLink, FileText, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, ErrorLine, SearchField, Spinner } from '@/components/blocks'
@@ -20,11 +13,8 @@ export interface MarketSkill {
   name: string
   description: string
   repo: string
-  /** Its folder in the repository, when known (not for a skills.sh find). */
   dir?: string
-  /** The Codex plugin it comes in, in a repository of plugins. */
   plugin?: string
-  /** It works through a Codex app connector, which other agents lack. */
   connector?: boolean
   installs?: number
   official?: boolean
@@ -49,17 +39,14 @@ interface Preview {
   there: boolean
 }
 
-/** Rows shown at once: more are found by typing. */
 const SHOWN = 150
 
 const keyOf = (s: MarketSkill): string => `${s.repo}#${s.name}`
 
-/** The skills of the collections picked that what is typed finds. */
 export function marketFilter(collections: Collection[], source: string, query: string): MarketSkill[] {
   const needle = query.trim().toLowerCase()
   const picked = collections.filter((c) => source === 'all' || c.id === source).flatMap((c) => c.skills)
   if (!needle) return picked
-  // Its name first: the same, starting with it, holding it; then what it is for.
   const score = (s: MarketSkill): number => {
     const name = s.name.toLowerCase()
     if (name === needle) return 0
@@ -75,7 +62,6 @@ export function marketFilter(collections: Collection[], source: string, query: s
     .map((x) => x.s)
 }
 
-/** An install count, short: 24.6万 / 24.6k. */
 export function installs(n: number): string {
   if (isZh() && n >= 10_000) return `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)}万`
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -83,7 +69,6 @@ export function installs(n: number): string {
   return String(n)
 }
 
-/** A SKILL.md without its front matter, which the page says already. */
 const bodyOf = (text: string): string => text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim()
 
 function MarketRow({
@@ -94,7 +79,6 @@ function MarketRow({
   onAdd,
 }: {
   skill: MarketSkill
-  /** The collection's name, when several are listed. */
   vendor?: string
   adding: boolean
   onOpen: () => void
@@ -285,7 +269,6 @@ export function SkillsMarket({
     setSource('all')
     load()
   }, [open])
-  // skills.sh searched once typing pauses.
   const asked = useRef(0)
   useEffect(() => {
     const q = query.trim()
@@ -306,7 +289,6 @@ export function SkillsMarket({
 
   const isThere = (s: MarketSkill): MarketSkill => (added.has(s.name) ? { ...s, there: true } : s)
   const listed = useMemo(() => marketFilter(collections ?? [], source, query), [collections, source, query])
-  // Those of skills.sh not listed above already.
   const elsewhere = useMemo(() => {
     const ours = new Set((collections ?? []).flatMap((c) => c.skills.map(keyOf)))
     return (found ?? []).filter((s) => !ours.has(keyOf(s)))

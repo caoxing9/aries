@@ -1,10 +1,3 @@
-// Settings › Memory: what every agent remembers of the user and their
-// projects (the service's `memory.rs`), one store whatever the provider.
-// Agents save to it through their `aries_memory` tools; here the user
-// reads, changes, pins, retires and deletes it, keeps what a worker
-// suggested, and sees what Claude Code keeps in its own memory of each
-// project, which the other agents are given too.
-
 import {
   Brain,
   Check,
@@ -43,7 +36,6 @@ export interface MemoryItem {
   id: string
   text: string
   kind: string
-  /** The project's key; null for the user's own, in every project. */
   project: string | null
   projectLabel: string | null
   status: 'active' | 'candidate' | 'archived'
@@ -83,13 +75,11 @@ const KINDS: [string, string][] = [
 
 const kindLabel = (kind: string): string => t(KINDS.find(([id]) => id === kind)?.[1] ?? 'Fact')
 
-/** The user's own: everywhere. */
 const USER = ''
 
 const day = (ms: number): string =>
   ms ? new Date(ms).toLocaleDateString(isZh() ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' }) : ''
 
-/** Those a search, a scope and a status leave. */
 export function filterMemories(all: MemoryItem[], query: string, scope: string | 'all', status: string): MemoryItem[] {
   const needle = query.trim().toLowerCase()
   return all.filter(
@@ -196,7 +186,6 @@ function MemoryEditor({
   onClose,
   onSaved,
 }: {
-  /** The memory changed, a new one's defaults, or null when closed. */
   editing: Partial<MemoryItem> | null
   projects: { key: string; label: string }[]
   onClose: () => void
@@ -295,7 +284,6 @@ function MemoryEditor({
   )
 }
 
-/** What Claude Code keeps in its own memory of each project: read here, changed in Claude Code. */
 function ClaudeMemory({ projects }: { projects: ClaudeNotes[] }) {
   const [open, setOpen] = useState<string | null>(null)
   if (projects.length === 0) return null
@@ -367,7 +355,6 @@ export function MemorySection() {
   }
   useEffect(() => {
     load()
-    // What agents saved meanwhile shows when the window is back in front.
     const again = (): void => {
       if (document.visibilityState === 'visible') load()
     }
@@ -404,7 +391,6 @@ export function MemorySection() {
       })
       .catch(failed(t('Could not delete the memory')))
   }
-  // Scopes with memories in them, the user's own first.
   const scopes = useMemo(() => {
     const seen = new Map<string, string>()
     for (const m of memories) if (m.project) seen.set(m.project, m.projectLabel ?? m.project)

@@ -1,16 +1,3 @@
-// The composer's editor: CodeMirror made a rich editor with inline chips.
-// Return sends,
-// Shift+Return (and ⌘/⌥/⌃+Return, ⌃J) breaks the line, ⌃K takes the rest
-// of the line, Tab takes a suggestion, ⇧⌘Return sends it the other way
-// while the agent works, ⌃Return with messages queued sends the first of
-// them now, ↑ and ↓ go through what was sent, Escape closes
-// the suggestions or (in a conversation) stops the agent. Chips are atoms:
-// an arrow stops on one, selecting it, Backspace takes it whole.
-//
-// Each composer (by key) keeps its state for as long as the app runs, so
-// a draft keeps its chips, caret and undo history while another
-// conversation is open.
-
 import {
   defaultKeymap,
   deleteToLineEnd,
@@ -55,22 +42,14 @@ import {
 import { markSvg } from './marks'
 import { recallField, recallSpec, sentFrom } from './recall'
 
-/** What the composer on screen with a key answers to; the editor's keys call these. */
 export interface Handlers {
   submit(): void
-  /** ⇧⌘Return: the other way from the setting while the agent works. */
   submitOther?(): void
-  /** ⌃Return: the first queued message sent now; false with none queued (a new line then). */
   sendQueued?(): boolean
-  /** Escape with no suggestions open: true when taken. */
   escape?(): boolean
-  /** The suggestions' keys while they show: true when taken. */
   menu?(key: 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'): boolean
-  /** Tab in an empty composer: the agent's guess at the next message; true when taken. */
   takeSuggestion?(): boolean
-  /** Files pasted into the editor. */
   paste?(files: File[]): void
-  /** A chip pressed (with its document range when known). */
   openChip?(data: ChipData, range?: { from: number; to: number }): void
   changed?(state: EditorState): void
 }
@@ -85,9 +64,6 @@ export function setHandlers(key: string, h: Handlers): () => void {
 }
 
 const of = (state: EditorState): Handlers | undefined => handlers.get(state.facet(composerKey))
-
-// ---------------------------------------------------------------------------
-// Chips, drawn
 
 const SVG: Record<string, string> = {
   file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
@@ -106,13 +82,11 @@ function glyph(name: string, size: number): SVGElement {
   return wrap.firstChild as SVGElement
 }
 
-/** The name a conversation's chip shows: as the sidebar names it. */
 export function conversationLabel(agentId: string): string {
   const a = useApp.getState().agents[agentId]
   return a?.title || t('Conversation')
 }
 
-/** Formats an `@model:` chip into crisp non-redundant primary/secondary text for the inline pill. */
 function modelChipParts(path: string): {
   providerId: string
   primary: string
@@ -179,7 +153,6 @@ class ChipWidget extends WidgetType {
       const name = document.createElement('span')
       name.textContent = chipName(d.name)
       el.append(name)
-      // A file dims while it uploads.
       const mark = () => {
         const a = useConversation.getState().attachments[this.key]?.find((x) => x.id === d.id)
         el.classList.toggle('cm-chip-uploading', a?.kind === 'file' && a.status === 'uploading')
@@ -274,11 +247,6 @@ const chipDecorations = EditorView.decorations.compute([chipField, 'selection'],
   )
 })
 
-/**
- * What dictation makes of the words being said, as far as they go: shown at
- * the caret, grey and slanted, and no part of the text (it is replaced as
- * more is said, and by the words themselves when the speaker pauses).
- */
 export const setUnsettled = StateEffect.define<string>()
 
 const unsettledField = StateField.define<string>({
@@ -311,7 +279,6 @@ const unsettledDecorations = EditorView.decorations.compute([unsettledField, 'se
 
 const atomic = EditorView.atomicRanges.of((view) => view.state.field(chipField))
 
-/** An arrow beside a chip stops on it first, selecting it; the next press goes past. */
 function stepOverChip(forward: boolean) {
   return (view: EditorView): boolean => {
     const sel = view.state.selection.main
@@ -329,10 +296,6 @@ function stepOverChip(forward: boolean) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Keys
-
-/** ↑ and ↓: the suggestions' while they show, else what was sent (`recall.ts`), else the caret's. */
 function upOrDown(key: 'up' | 'down') {
   return (view: EditorView): boolean => {
     if (of(view.state)?.menu?.(key)) return true
@@ -377,11 +340,8 @@ const keys = Prec.highest(
         return true
       },
     },
-    // With nothing queued, a new line (below).
     { key: 'Ctrl-Enter', run: (v) => of(v.state)?.sendQueued?.() ?? false },
-    // A new line: Claude Code's own keys for it too (⌥Return, ⌃J).
     ...['Shift-Enter', 'Mod-Enter', 'Alt-Enter', 'Ctrl-Enter', 'Ctrl-j'].map((key) => ({ key, run: insertNewline })),
-    // macOS's ⌃K: the rest of the line, at its end the break after it.
     { key: 'Ctrl-k', run: deleteToLineEnd },
     {
       key: 'Escape',
@@ -402,7 +362,6 @@ const events = EditorView.domEventHandlers({
     of(view.state)?.paste?.(files)
     return true
   },
-  // Files dropped are attached by the window (`attach.ts`), not read into the text.
   drop(e) {
     return Array.from(e.dataTransfer?.types ?? []).includes('Files')
   },
@@ -427,17 +386,14 @@ const theme = EditorView.theme({
   },
   '.cm-placeholder': { color: 'color-mix(in oklab, var(--muted-foreground) 78%, transparent)' },
   '.cm-unsettled': { color: 'var(--muted-foreground)', fontStyle: 'italic' },
-  // Words are coming: nothing asks for them any more.
   '.cm-content:has(.cm-unsettled) .cm-placeholder': { display: 'none' },
 })
 
-/** What every composer state is made with (portable between views: no view's closures in it). */
 export const placeholderSlot = new Compartment()
 export const attributesSlot = new Compartment()
 
 const base: Extension = [
   history(),
-  // Undo brings a deleted chip back with its character.
   invertedEffects.of(deletedChips),
   keys,
   keymap.of([...historyKeymap, ...defaultKeymap]),
@@ -462,7 +418,6 @@ const base: Extension = [
 
 const sessions = new Map<string, EditorState>()
 
-/** Composer `key`'s state, made with `text` the first time. */
 export function session(key: string, text: () => string): EditorState {
   let s = sessions.get(key)
   if (!s) {
@@ -474,7 +429,6 @@ export function session(key: string, text: () => string): EditorState {
 
 export const existingSession = (key: string): EditorState | undefined => sessions.get(key)
 
-/** The views on screen, by key: an edit to a key's state goes through its view when it has one. */
 const views = new Map<string, EditorView>()
 
 export function bindView(key: string, view: EditorView): () => void {
@@ -489,10 +443,8 @@ export function bindView(key: string, view: EditorView): () => void {
 
 export const viewOf = (key: string): EditorView | undefined => views.get(key)
 
-/** Composer `key`'s state now: its view's when on screen. */
 export const stateOf = (key: string): EditorState | undefined => views.get(key)?.state ?? sessions.get(key)
 
-/** An edit to composer `key`, on screen or not (`spec` from its state now). */
 export function edit(
   key: string,
   spec: (state: EditorState) => Parameters<EditorView['dispatch']>[0] | null,
@@ -512,7 +464,6 @@ export function edit(
   of(next)?.changed?.(next)
 }
 
-/** Placeholder and accessible name for a view (they change with the agent's state). */
 export function configure(view: EditorView, placeholder: string, label: string): void {
   view.dispatch({
     effects: [

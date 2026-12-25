@@ -61,7 +61,6 @@ describe('filterMentionableProviders', () => {
   it('lists all ready providers with other signed-in providers first and puts each default model first', () => {
     const all = filterMentionableProviders(providers, 'claude', '')
     expect(all.map((m) => m.provider.id)).toEqual(['codex', 'gemini', 'claude'])
-    // Default model is always placed first so pressing Enter picks the 1st model.
     expect(all[0].models.map((m) => m.id)).toEqual(['gpt-5.4', 'gpt-5.3-codex', 'o4-mini'])
     expect(all[2].models.map((m) => m.id)).toEqual(['claude-sonnet-4-6', 'claude-opus-4-6'])
   })

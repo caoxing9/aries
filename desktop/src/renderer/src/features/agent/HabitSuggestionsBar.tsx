@@ -1,8 +1,3 @@
-// Context-aware next-step suggestions generated from the user's AI-learned
-// habits: words over the composer, brought in by a wave when they are new
-// (`@/lib/wave`) and still from then on. Hover shows the full prompt to be
-// inserted. Click fills the draft; ⌘+click sends.
-
 import { X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
@@ -19,13 +14,10 @@ import { sendFromComposer, useConversation } from '../conversation/store'
 import { hasQuotesFor, useTimelineUi } from '../timeline/store'
 
 const NO_ATTACHMENTS: never[] = []
-/** The suggestions a wave has brought in already, by conversation: coming back to one, they are just there. */
 const seen = new Map<string, string>()
-/** The bar's height with the words alone, and what the sea adds while it is there. */
 const REST = 30
 const SEA = SEA_HEIGHT + 2 - REST
 
-/** Text that settles out of noise. Hidden from a screen reader, which would read the noise: what holds it is labelled. */
 function Decoded({ text, delay, each, play }: { text: string; delay: number; each: number; play: boolean }) {
   const el = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
@@ -35,14 +27,7 @@ function Decoded({ text, delay, each, play }: { text: string; delay: number; eac
   return <span ref={el} aria-hidden />
 }
 
-export function HabitSuggestionsBar({
-  agent,
-  hidden,
-}: {
-  agent: Agent
-  /** True while the agent runs, awaits approval, or dispatches. */
-  hidden: boolean
-}) {
+export function HabitSuggestionsBar({ agent, hidden }: { agent: Agent; hidden: boolean }) {
   useZh()
   const draft = useApp((s) => s.drafts[agent.id] ?? '')
   const dictating = useComposerUi((s) => s.dictating)
@@ -100,7 +85,6 @@ function Band({
   const host = useRef<HTMLDivElement>(null)
   const row = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  // New ones come in on the wave; the rest of a set one was dismissed from is not new.
   const known = seen.get(agentId)?.split('\n') ?? []
   const isNew = items.some((item) => !known.includes(item.id))
   const [rolling, setRolling] = useState(false)
@@ -113,11 +97,9 @@ function Band({
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     setRolling(true)
     setWave((n) => n + 1)
-    // `isNew` is over as soon as it is known: `ids` says when there are others.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId, ids])
 
-  // Apart from the above, so that one dismissed on the way does not end the wave.
   useLayoutEffect(() => {
     if (!wave || !host.current || !row.current || !canvas.current) return
     return rollIn({ host: host.current, row: row.current, canvas: canvas.current }, 25, () => setRolling(false))
@@ -134,7 +116,6 @@ function Band({
       role="group"
       aria-label={t('Habit Suggestions')}
     >
-      {/* Its lowest dots are 2px over the composer. */}
       <canvas
         ref={canvas}
         aria-hidden
@@ -173,7 +154,6 @@ function Band({
               aria-label={tf('Use suggestion “{}”', item.label)}
               aria-description={item.prompt}
               onClick={(e) => onApply(item, e.metaKey || e.ctrlKey)}
-              // Lifted by the wave, it is still pressed where it stood.
               className={cn(
                 "min-w-0 text-[14px] leading-6 font-medium text-foreground decoration-1 underline-offset-[5px] outline-none after:absolute after:-inset-x-1.5 after:-top-1 after:bottom-0 after:content-[''] group-hover:underline focus-visible:underline",
                 rolling && 'after:-bottom-[26px]',

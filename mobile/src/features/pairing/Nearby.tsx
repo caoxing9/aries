@@ -1,9 +1,3 @@
-// "On this network": the computers Bonjour finds here. One paired already
-// is used; another asked to pair, its code shown to compare with the one
-// the computer shows, the pairing link it answers with kept. The code is
-// our own dialog, not the system's alert: that one cannot be closed from
-// code, so it stayed up after the computer allowed the pairing.
-
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native'
 import { PairError, requestPair } from '@aries/bridge/host'
@@ -17,7 +11,6 @@ import { type Found, startScan, useNearby } from '@/lib/nearby'
 import { notify } from '@/lib/notice'
 import { WorkingMark } from '@/components/WorkingMark'
 
-/** The paired host whose bridge key is `key`, if any. */
 function pairedWith(key: string): string | undefined {
   return useHosts.getState().hosts.find((h) => {
     const lan = parsePairingLink(h.url)?.lan
@@ -25,7 +18,6 @@ function pairedWith(key: string): string | undefined {
   })?.id
 }
 
-/** A pairing waiting on the computer: the code to compare, and how to give up on it. */
 type Asking = { name: string; code: string; cancel: () => void }
 
 async function pair(
@@ -69,7 +61,6 @@ async function pair(
   }
 }
 
-/** The code to compare with the one the computer shows, up until it answers. */
 function CodeDialog({ asking }: { asking: Asking | null }) {
   return (
     <Modal visible={!!asking} transparent animationType="fade" statusBarTranslucent onRequestClose={asking?.cancel}>
@@ -96,8 +87,6 @@ function CodeDialog({ asking }: { asking: Asking | null }) {
 
 export function Nearby() {
   useZh()
-  // The map, not a new array of it each time the store is read: that re-rendered without end (React's
-  // "Maximum update depth exceeded") and took the welcome screen down with it.
   const byKey = useNearby((s) => s.found)
   const found = useMemo(() => Object.values(byKey), [byKey])
   const scanning = useNearby((s) => s.scanning)

@@ -1,10 +1,3 @@
-// The conversation: a finished turn of every kind
-// of step folded into one line and opened, a call's detail, a thought, the
-// changes and made-file cards, the actions under a message and a reply, a
-// note on a reply, the question and permission cards, the browser beside
-// the conversation and the Artifacts page; in English, then in Chinese.
-// Screenshots go to e2e/shots/parity-timeline-<lang>-*.png.
-//   pnpm run build && node e2e/parity-timeline.mjs
 import { launch } from './harness.mjs'
 import { seed } from './timeline-seed.mjs'
 
@@ -20,7 +13,6 @@ for (const lang of ['en', 'zh']) {
     await fn()
     console.log(`ok (${((Date.now() - started) / 1000).toFixed(1)}s)`)
   }
-  // A conversation, by its row in the sidebar.
   const open = async (title) => {
     await page.getByTestId('sidebar').getByText(title, { exact: true }).first().click()
     await page.getByTestId('timeline').waitFor()
@@ -37,7 +29,6 @@ for (const lang of ['en', 'zh']) {
         .getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/)
         .first()
         .waitFor({ timeout: 20_000 })
-      // Folded until pressed: then its files.
       await page.getByText(zh ? '改动了 1 个文件' : 'Changed 1 file').click()
       await page.getByText('report.html').first().waitFor()
       await shot('turn')
@@ -80,7 +71,6 @@ for (const lang of ['en', 'zh']) {
     })
 
     await step('a note on words of the reply', async () => {
-      // The words chosen as a drag would: then the pointer let go over them.
       await page
         .getByText('It reads well.')
         .first()
@@ -113,7 +103,6 @@ for (const lang of ['en', 'zh']) {
     })
 
     await step('the artifacts page', async () => {
-      // From the explorer's "+" (the browser is open in it already).
       await page
         .getByRole('button', { name: zh ? '打开面板' : 'Open a panel' })
         .first()
@@ -122,8 +111,6 @@ for (const lang of ['en', 'zh']) {
       await page.getByTestId('artifacts-panel').waitFor()
       await page.waitForTimeout(1500)
       await shot('artifacts')
-      // A file pressed in the list opens large, over the window; Escape closes it, and its card stays in the
-      // narrow panel: each button's label on one line.
       await page.getByTestId('artifacts-panel').getByText('README.md').first().click()
       const viewer = page.getByTestId('artifacts-viewer')
       await viewer.waitFor()
@@ -143,7 +130,6 @@ for (const lang of ['en', 'zh']) {
       await page.getByText('Which file should the report go in?').waitFor({ timeout: 30_000 })
       await page.getByRole('button', { name: 'report.html' }).click()
       await shot('question')
-      // Folded down to its title row, the pick kept; unfolded, still there.
       const toggle = page.getByTestId('permission-card-toggle')
       await toggle.click()
       await page.getByText('Which file should the report go in?').waitFor({ state: 'hidden' })

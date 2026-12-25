@@ -1,7 +1,3 @@
-// A workspace's uncommitted changes: how many files and lines, then each
-// file (its letter, name, folder and lines added and removed), pushing its
-// diff. Reviewing, committing and pushing are the computer's.
-
 import * as Clipboard from 'expo-clipboard'
 import { router, Stack } from 'expo-router'
 import { useState } from 'react'

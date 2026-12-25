@@ -1,10 +1,3 @@
-// Usage: what the agents used on this computer, from their own session logs
-// (tokens, cache, an API-price estimate, by model and by day; read by the
-// main process, `src/main/usageScan.ts`), and the plan limits the service
-// reports, each with its trend over the window, when it resets, and when it
-// runs out at the pace so far; a provider's banked limit resets, each used
-// after asking.
-
 import { Activity, AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -75,14 +68,11 @@ interface ResetCredits {
 }
 
 interface UsageState {
-  /** The plan limits, as the service reports them; `null` until it said. */
   limits: ProviderUsage[] | null
   limitsError?: string
-  /** This computer's session logs. */
   report: Report | null
   reading: boolean
   credits: ResetCredits[] | null
-  /** The provider whose reset is being spent. */
   using: string | null
   history: LimitHistory
 }
@@ -109,7 +99,6 @@ const useUsage = create<UsageState>(() => ({
 
 const limitKey = (p: ProviderUsage, w: UsageWindow) => `${p.id}/${w.id}`
 
-/** Keeps a reading of each window the service reported, for the trend and the forecast. */
 function recordLimits(list: ProviderUsage[]): void {
   const history = structuredClone(useUsage.getState().history)
   const now = nowSecs()
@@ -125,7 +114,6 @@ function recordLimits(list: ProviderUsage[]): void {
 
 async function loadLimits(): Promise<void> {
   try {
-    // Each provider is asked on its own, some over the network.
     const list = usageOf(await client.request('provider.usage.list.request', {}, 90_000))
     recordLimits(list)
     useUsage.setState({ limits: list, limitsError: undefined })
@@ -166,7 +154,6 @@ async function loadCredits(): Promise<void> {
       }),
     })
   } catch {
-    // No plugin on the service to say: no resets shown.
     useUsage.setState({ credits: [] })
   }
 }
@@ -183,7 +170,6 @@ async function readLogs(): Promise<void> {
   }
 }
 
-/** Asks the service for the plan limits and the resets, and reads this computer's session logs again. */
 export function refreshUsage(): void {
   void loadLimits()
   void loadCredits()
@@ -195,7 +181,6 @@ onConnected(() => {
   if (view.kind === 'page' && view.page === 'usage') refreshUsage()
 })
 
-/** The attempts' names by provider and credit: a retry after no answer is the same attempt, not a second credit. */
 const attempts = new Map<string, string>()
 
 function providerDisplayName(providerId: string): string {
@@ -231,7 +216,6 @@ async function spendReset(provider: string, creditId?: string): Promise<void> {
               ? tf('{} has no reset credits left', name)
               : tf('{} answered: {}', name, outcome),
     )
-    // The service may still report the reading from before for a moment: once more a little later.
     refreshUsage()
     setTimeout(refreshUsage, 3000)
   } catch (error) {
@@ -243,8 +227,6 @@ async function spendReset(provider: string, creditId?: string): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------
-
 function ProviderGlyph({ source, className }: { source: 'claude' | 'codex'; className?: string }) {
   return (
     <span
@@ -253,7 +235,6 @@ function ProviderGlyph({ source, className }: { source: 'claude' | 'codex'; clas
         'inline-flex shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-full',
         className,
       )}
-      // The providers' own marks.
       dangerouslySetInnerHTML={{ __html: source === 'claude' ? claudeSvg : codexSvg }}
     />
   )
@@ -292,7 +273,6 @@ function TotalsRow({ totals }: { totals: Totals }) {
   )
 }
 
-/** A bar per day: the estimated cost, or the tokens when nothing is priced. */
 function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
   const byCost = stats.days.some((d) => d.cost > 0)
   const value = (d: Totals) => (byCost ? d.cost : tokensTotal(d.tokens))
@@ -369,12 +349,10 @@ function ModelsTable({ stats }: { stats: Stats }) {
   )
 }
 
-/** The session-log half: the range switch, totals, the days and the models. */
 function HistorySection() {
   const [range, setRange] = useState<Range>('week')
   const report = useUsage((s) => s.report)
   const reading = useUsage((s) => s.reading)
-  // Connected to another computer: the numbers are this one's.
   const remote = useHosts((s) => onAnotherComputer(s.state))
   const stats = report?.[range]
   return (
@@ -422,7 +400,6 @@ function HistorySection() {
   )
 }
 
-/** The window's readings over its span: from its start (when its length is known) or the first reading, to its reset. */
 function Trend({
   points,
   resets,
@@ -571,7 +548,6 @@ function WindowCell({
   )
 }
 
-/** Claude Code's `/limit-reset`: a Terminal window on this Mac; elsewhere, said. */
 function openLimitReset(remote: boolean): void {
   if (remote || window.aries.platform !== 'darwin') {
     notify(tf('Run “claude /{}” in a terminal on the computer', 'limit-reset'))
@@ -607,7 +583,6 @@ function ResetLine({
   )
 }
 
-/** Updates a CLI too old to say its limits, the way it was installed, then reads the limits again. */
 function UpdateCli({ program, provider }: { program: string; provider: string }) {
   const update = usePages((s) => s.agentUpdates[program])
   useEffect(() => {
@@ -916,7 +891,6 @@ function FamilyMatrix({
   )
 }
 
-/** Spending a reset credit cannot be undone: said, and asked first. */
 function UseResetDialog({ provider, option, onClose }: { provider: string; option: ResetOption; onClose: () => void }) {
   const name = providerDisplayName(provider)
   return (
@@ -952,7 +926,6 @@ function UseResetDialog({ provider, option, onClose }: { provider: string; optio
   )
 }
 
-/** The plan limits, grouped by provider family in a unified account matrix. */
 function LimitsSection() {
   useZh()
   const limits = useUsage((s) => s.limits)
@@ -960,7 +933,6 @@ function LimitsSection() {
   const agents = useApp((s) => s.providers)
   const remote = useHosts((s) => onAnotherComputer(s.state))
   const [using, setUsing] = useState<{ provider: string; option: ResetOption } | null>(null)
-  // Exclude explicitly disabled agents while preserving plugin-contributed quota entries.
   const list =
     limits && agents.length
       ? limits.filter((u) => {

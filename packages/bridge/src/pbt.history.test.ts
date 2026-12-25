@@ -1,6 +1,3 @@
-// Property-based test suite for @aries/bridge bug-fix history (P24–P26).
-// Deterministic Mulberry32 PRNG, zero external dependencies.
-
 import { describe, expect, it } from 'vitest'
 import { utf8 } from './bytes'
 import { b64, generateKey, Handshake, respond } from './channel'
@@ -42,7 +39,6 @@ describe('PBT history: @aries/bridge (P24–P26)', () => {
     const rng = makeRng(2024)
     for (let i = 0; i < 120; i++) {
       const len = rng.int(0, 8192)
-      // Mix compressible repeated payloads with random incompressible payloads
       const data = rng.bool() ? utf8('hello-aries-stream-'.repeat(Math.ceil(len / 19)).slice(0, len)) : rng.bytes(len)
       const compressed = deflate(data)
       const restored = inflate(compressed, Math.max(data.length, 0))
@@ -52,7 +48,6 @@ describe('PBT history: @aries/bridge (P24–P26)', () => {
         expect(() => inflate(compressed, cap)).toThrow()
       }
     }
-    // Zip-bomb test: 512 KiB of zeroes compresses tiny but MUST throw under 64 KiB cap
     const bomb = deflate(new Uint8Array(512 * 1024))
     expect(bomb.length).toBeLessThan(4096)
     expect(() => inflate(bomb, 64 * 1024)).toThrow()
@@ -71,7 +66,6 @@ describe('PBT history: @aries/bridge (P24–P26)', () => {
         expect(client.sender.pairingCode()).toBe(server.sender.pairingCode())
 
         const negotiatedDeflate = initDeflate && respDeflate
-        // Test empty, small text, large compressible text, large random text, and binary frames
         const cases: (string | Uint8Array)[] = [
           '',
           'short hello 中文 🚀',
@@ -80,11 +74,10 @@ describe('PBT history: @aries/bridge (P24–P26)', () => {
           rng.str('abcdefghijklmnopqrstuvwxyz0123456789', 1500, 3000),
           new Uint8Array(0),
           rng.bytes(rng.int(1, 2048)),
-          rng.bytes(70_000), // spans multiple Noise chunks
+          rng.bytes(70_000),
         ]
         for (const msg of cases) {
           const sealed = client.sender.seal(msg)
-          // Without negotiated deflate, text stays base64 string; with deflate, text goes binary
           if (typeof msg === 'string') {
             expect(typeof sealed === 'string').toBe(!negotiatedDeflate)
           } else {
@@ -93,7 +86,6 @@ describe('PBT history: @aries/bridge (P24–P26)', () => {
           const opened = server.receiver.open(sealed)
           expect(opened).toEqual(msg)
 
-          // Reverse direction
           const back = server.sender.seal(msg)
           expect(client.receiver.open(back)).toEqual(msg)
         }

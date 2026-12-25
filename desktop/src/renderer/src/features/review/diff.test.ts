@@ -13,7 +13,6 @@ import {
   unifiedRows,
 } from './diff'
 
-// As the service's `git.rs` sends a file: hunks of typed lines.
 const wire = {
   path: 'src/app.ts',
   isNew: false,

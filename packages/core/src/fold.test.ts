@@ -70,7 +70,6 @@ describe('fold', () => {
       tool('c', 'shell', 'completed', 'pwd'),
       said('done'),
     ]
-    // While the turn goes on (done, the turn is one line).
     const rows = foldAs(three, true, {}, 'stream')
     expect(rows.map(rowKey)).toEqual(['g:a', '3'])
     expect(rows[0]).toMatchObject({ kind: 'group', group: { start: 0, end: 3, open: false } })
@@ -97,7 +96,6 @@ describe('fold', () => {
       edit('b', 'src/a.rs', '@@\n-old\n+new\n+more'),
       said('Fixed.'),
     ]
-    // Quiet: its words in full, the steps between them one line (the thinking in it).
     expect(keys(items, false, {}, 'quiet')).toEqual(['0', '1', 'g:a', '5', 'c:w:a'])
     expect(keys(items, false, { a: true }, 'quiet')).toEqual(['0', '1', 'g:a', '2', '3', '4', '5', 'c:w:a'])
     const rows = foldAs(items, false, {}, 'stream')
@@ -113,7 +111,6 @@ describe('fold', () => {
     expect(keys(items, true, {}, 'quiet')).toEqual(['0', '1', 'g:a'])
     items.push(said('Now the tests'), tool('b', 'shell', 'running', 'cargo test'))
     expect(keys(items, true, {}, 'quiet')).toEqual(['0', '1', 'g:a', '3', 'g:b'])
-    // Opened while it works.
     expect(keys(items, true, { a: true }, 'quiet')).toEqual(['0', '1', 'g:a', '2', '3', 'g:b'])
     items.push(said('All green'))
     expect(keys(items, true, {}, 'quiet')).toEqual(['0', '1', 'g:a', '3', 'g:b', '5'])
@@ -261,13 +258,10 @@ describe('fold', () => {
     const items: Item[] = [
       { kind: 'user', text: 'first', messageId: 'm1', at: at(2026, 12, 1, 16, 30, 0) },
       { kind: 'assistant', text: 'r1', at: at(2026, 12, 1, 16, 31, 0) },
-      // 3 minutes after r1 -> close interval, no divider
       { kind: 'user', text: 'second', messageId: 'm2', at: at(2026, 12, 1, 16, 34, 0) },
       { kind: 'assistant', text: 'r2', at: at(2026, 12, 1, 16, 34, 15) },
-      // 6 minutes after r2 -> show divider
       { kind: 'user', text: 'third', messageId: 'm3', at: at(2026, 12, 1, 16, 40, 15) },
       { kind: 'assistant', text: 'r3', at: at(2026, 12, 1, 23, 59, 0) },
-      // Only 2 minutes after r3, but next calendar day -> show divider
       { kind: 'user', text: 'fourth', messageId: 'm4', at: at(2026, 12, 2, 0, 1, 0) },
       { kind: 'assistant', text: 'r4', at: at(2026, 12, 2, 0, 1, 10) },
     ]
@@ -279,10 +273,8 @@ describe('fold', () => {
 
   it('decouples process rows from turnMeta across all five turnDuration placements', () => {
     const t0 = '2026-12-01T08:30:00.000Z'
-    const tShort = '2026-12-01T08:30:02.000Z' // 2s (trivial plain reply)
-    const t1 = '2026-12-01T09:16:11.000Z' // 46m 11s = 2771s
-
-    // 1. Quiet pure reply with thinking -> pure thought disclosure row above reply (no clock/took), turnMeta on reply
+    const tShort = '2026-12-01T08:30:02.000Z'
+    const t1 = '2026-12-01T09:16:11.000Z'
     const thoughtTurn: Item[] = [
       { kind: 'user', text: 'design it', messageId: 'm1', at: t0 },
       { kind: 'reasoning', text: 'thinking deeply' },
@@ -303,14 +295,12 @@ describe('fold', () => {
     expect(opened.map((r) => r.kind)).toEqual(['time', 'item', 'thought', 'item', 'item'])
     expect(opened[3]).toMatchObject({ kind: 'item', index: 1, grouped: true })
 
-    // While live -> thought row has live: true (shows "Thinking…" without a clock; LiveRow owns the clock on bottom)
     const liveThought = foldAs(thoughtTurn, true, {}, 'quiet')
     expect(liveThought.map((r) => r.kind)).toEqual(['time', 'item', 'thought', 'item'])
     expect(liveThought[2]).toMatchObject({ kind: 'thought', id: 'th:m1', live: true })
     const thinking = foldAs(thoughtTurn.slice(0, 2), true, {}, 'quiet')
     expect(thinking.map((r) => r.kind)).toEqual(['time', 'item', 'thought'])
 
-    // Words before the thinking stay above its disclosure line
     const laterThought: Item[] = [
       { kind: 'user', text: 'look', messageId: 'm5', at: t0 },
       { kind: 'assistant', text: 'First,' },
@@ -325,7 +315,6 @@ describe('fold', () => {
       'item',
     ])
 
-    // 2. Pure plain-text short reply -> marked trivial (<5s, no work), no thought row
     const shortPlain: Item[] = [
       { kind: 'user', text: 'hi', messageId: 'm6', at: t0 },
       { kind: 'assistant', text: 'Hello.', at: tShort },
@@ -338,7 +327,6 @@ describe('fold', () => {
       expect(foldAs(shortPlain, true, {}, display).some((r) => r.kind === 'thought')).toBe(false)
     }
 
-    // 3. Single tool group in quiet & stream modes -> GroupLine / WorkLine never carry took; turnMeta is unified on reply
     const singleGroup: Item[] = [
       { kind: 'user', text: 'check', messageId: 'm2', at: t0 },
       tool('c1', 'read', 'completed', 'a.ts'),
@@ -364,7 +352,6 @@ describe('fold', () => {
       turnMeta: { took: 2771, steps: 1, hasWork: true },
     })
 
-    // 4. Top placements (top-left / top-right) -> single top turn-meta row owns clock; reply has no duplicate turnMeta
     for (const turnDuration of ['top-left', 'top-right'] as const) {
       const topLive = foldAs(thoughtTurn.slice(0, 2), true, {}, 'quiet', { turnDuration })
       expect(topLive.map((r) => r.kind)).toEqual(['time', 'item', 'turn-meta', 'thought'])
@@ -380,12 +367,10 @@ describe('fold', () => {
       expect(topDone[4]).not.toHaveProperty('turnMeta')
     }
 
-    // 5. Off placement -> no top row, turnMeta still attaches to final reply for hover-only trace access
     const offDone = foldAs(singleGroup, false, {}, 'quiet', { turnDuration: 'off' })
     expect(offDone.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'item'])
     expect(offDone[3]).toMatchObject({ kind: 'item', turnMeta: { steps: 1, hasWork: true } })
 
-    // 6. Settled tool-only turn with no final assistant reply -> standalone bottom turn-meta fallback
     const toolOnly: Item[] = [
       { kind: 'user', text: 'run', messageId: 'm7', at: t0 },
       { ...(tool('c2', 'shell', 'completed', 'ls') as Extract<Item, { kind: 'tool' }>), at: t1 },
@@ -394,13 +379,11 @@ describe('fold', () => {
     expect(toolOnlyBottom.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'turn-meta'])
     expect(toolOnlyBottom[3]).toMatchObject({ kind: 'turn-meta', position: 'bottom', meta: { took: 2771, steps: 1 } })
 
-    // 7. Formatting helpers
     expect(formatTurnMeta({ took: 2771, steps: 1 }, true)).toBe('用时 46m 11s · 1 步')
     expect(turnStats(singleGroup, 2, true, true)).toBe('用时 46m 11s · 1 步')
     expect(turnStats(singleGroup, 2, true, false)).toBe('1 步')
     expect(turnStats(singleGroup, 2, false, true)).toBe('Took 46m 11s · 1 step')
 
-    // 8. Top placements still emit a live header when pagination starts mid-turn (no human lead on page)
     const partialLive: Item[] = [
       { kind: 'reasoning', text: 'Deep analysis…' },
       { ...(tool('c-mid', 'read', 'running', 'a.ts') as Extract<Item, { kind: 'tool' }>), at: t1 },
@@ -410,7 +393,6 @@ describe('fold', () => {
     expect(topPartial[1]).toMatchObject({ kind: 'turn-meta', position: 'top', meta: { live: true, steps: 1 } })
     expect(turnStartedAt(partialLive, 0, partialLive.length)).toBe(Date.parse(t1))
 
-    // 9. Settling grace period defers stream folding & cards without reverting TurnMeta back to live
     const settlingTop = foldAs(singleGroup, false, {}, 'stream', { turnDuration: 'top-left', settling: true })
     expect(settlingTop.find((r) => r.kind === 'turn-meta')).toMatchObject({
       kind: 'turn-meta',
@@ -422,7 +404,6 @@ describe('fold', () => {
       turnMeta: { live: false, took: 2771, steps: 1 },
     })
 
-    // 10. Reply-less turns never attach TurnMeta to an interim narration above a tool, and untimed completed tool-only turns still emit bottom fallback
     const narrationBeforeTool: Item[] = [
       { kind: 'user', text: 'check', messageId: 'm8', at: t0 },
       { kind: 'assistant', text: 'Checking now.', at: t0 },
@@ -446,7 +427,6 @@ describe('fold', () => {
       meta: { steps: 1 },
     })
 
-    // 11. Untimed failed/canceled turns with recorded tool steps still expose bottom trace fallback (matching top)
     const untimedFailed: Item[] = [
       asked('run'),
       tool('c5', 'shell', 'completed', 'ls'),
@@ -466,8 +446,6 @@ describe('fold', () => {
       })
     }
 
-    // 12. Live start anchor stays monotonic across streaming assistant.at deltas and placement switches,
-    // and upgrades once the real human prompt timestamp loads.
     const startMs = Date.parse('2026-12-08T02:00:00Z')
     const deltaItems1: Item[] = [
       { kind: 'user', text: 'stream', messageId: 'm-stream' },
@@ -484,7 +462,6 @@ describe('fold', () => {
       ),
     ).toBe(startMs)
 
-    // 12s later, applyLive advances assistant.at -> start anchor MUST NOT jump forward!
     const deltaItems2: Item[] = [
       { kind: 'user', text: 'stream', messageId: 'm-stream' },
       { kind: 'assistant', text: 'Hello world', at: '2026-12-08T02:00:12Z' },
@@ -499,24 +476,19 @@ describe('fold', () => {
       ),
     ).toBe(startMs)
 
-    // Once the human prompt timestamp becomes available, it takes precedence.
     const humanAt = Date.parse('2026-12-08T01:59:55Z')
     expect(resolveLiveTurnStart('agent-mono', key1, humanAt, startMs + 12_000, startMs + 12_000)).toBe(humanAt)
 
-    // 13. Two consecutive mid-turn paginated runs of one agent (08:00 and 12:00, both opening prompts off-page)
-    // must NEVER inherit the earlier run's timestamp: cleared on completion AND isolated by runHint / callId.
     const run1At = Date.parse('2026-12-08T08:00:00Z')
     const run2At = Date.parse('2026-12-08T12:00:00Z')
     const offPageRun1: Item[] = [{ kind: 'reasoning', text: 'Morning work…' }]
     const offPageRun2: Item[] = [{ kind: 'reasoning', text: 'Noon work…' }]
 
-    // Case A: same agent completes run 1 -> clearLiveTurnStart resets fallback even with no runHint.
     expect(resolveLiveTurnStart('agent-repeat', liveTurnKey(offPageRun1, 0), undefined, undefined, run1At)).toBe(run1At)
     clearLiveTurnStart('agent-repeat')
     expect(resolveLiveTurnStart('agent-repeat', liveTurnKey(offPageRun2, 0), undefined, undefined, run2At)).toBe(run2At)
     clearLiveTurnStart('agent-repeat')
 
-    // Case B: user navigated away before run 1 finished (no clearLiveTurnStart) -> distinct runHint isolates run 2.
     expect(
       resolveLiveTurnStart(
         'agent-repeat-hint',
@@ -539,8 +511,6 @@ describe('fold', () => {
     ).toBe(Date.parse('2026-12-08T11:59:50Z'))
     clearLiveTurnStart('agent-repeat-hint')
 
-    // 14. Sliding-window tail poll (both when the opening prompt itself rolls off the 300-item window
-    // and on subsequent tool-to-tool shifts) stays monotonic without jumping backward (16s -> 18s -> 20s).
     const promptAt = Date.parse('2026-12-08T09:00:00Z')
     const pageWithPrompt: Item[] = [
       { kind: 'user', text: 'audit all modules', messageId: 'm-sub', at: '2026-12-08T09:00:00Z' },
@@ -594,7 +564,6 @@ describe('fold', () => {
     )
     expect(Math.floor((now16 - s0) / 1000)).toBe(16)
 
-    // Opening prompt pushed off the 300-item window: elapsed advances 16s -> 18s (never drops to 6s/8s).
     const s1 = resolveLiveTurnStart(
       'parent-1:sub-1',
       liveTurnKey(pagePromptEvicted, lastTurnStart(pagePromptEvicted)),
@@ -605,7 +574,6 @@ describe('fold', () => {
     expect(s1).toBe(promptAt)
     expect(Math.floor((now18 - s1) / 1000)).toBe(18)
 
-    // Next poll drops call-1 as well: elapsed advances 18s -> 20s.
     const s2 = resolveLiveTurnStart(
       'parent-1:sub-1',
       liveTurnKey(pageToolShifted, lastTurnStart(pageToolShifted)),
@@ -705,14 +673,11 @@ describe('fold', () => {
       { kind: 'assistant', text: 'done' },
     ]
     const quietDocked = foldAs(items, false, {}, 'quiet', { dockedTodos: true })
-    // Turn 1's tools c1..c3 stay merged in ONE group because the docked incomplete todo between them is omitted.
     const turn1Groups = quietDocked.filter((r) => r.kind === 'group')
     expect(turn1Groups).toHaveLength(1)
-    // Only Turn 2's completed milestone todo (index 7) appears inline.
     const todoRows = quietDocked.filter((r) => r.kind === 'item' && items[r.index]?.kind === 'todo')
     expect(todoRows.map((r) => (r.kind === 'item' ? r.index : -1))).toEqual([7])
 
-    // Stream mode with dockedTodos also merges c1..c3 into a single group when live.
     const streamLive = foldAs(items.slice(0, 5), true, {}, 'stream', { dockedTodos: true })
     expect(streamLive.filter((r) => r.kind === 'group')).toHaveLength(1)
     expect(streamLive.some((r) => r.kind === 'item' && items[r.index]?.kind === 'todo')).toBe(false)
@@ -782,11 +747,9 @@ describe('fold', () => {
     const expanded = foldAs(items, false, { [orch.kind === 'orch' ? orch.id : '']: true }, 'quiet')
     expect(expanded.some((r) => r.kind === 'item' && r.index === 3 && r.orchNested === true)).toBe(true)
     expect(expanded.some((r) => r.kind === 'item' && r.index === 5 && r.orchNested === true)).toBe(true)
-    // Final reply outside the orchestration trace is never nested.
     expect(expanded[expanded.length - 1]).toMatchObject({ kind: 'item', index: 6, turnEnd: true })
     expect((expanded[expanded.length - 1] as { orchNested?: boolean }).orchNested).toBeUndefined()
 
-    // Jump-rail turns() skips orchestration callbacks and previews the final reply.
     const rail = turns(items, (s) => s.split('\n')[0])
     expect(rail).toHaveLength(1)
     expect(rail[0]?.reply).toContain('All two stages merged into main cleanly.')
@@ -802,7 +765,6 @@ describe('fold', () => {
     expect(summary.recoveredInterruptedCount).toBe(0)
     expect(summary.phases[0]?.label).toBe('Stage2')
 
-    // Once a subsequent reviewer in the same phase/role completes, interruption is marked recovered.
     const withRetry: Item[] = [
       ...items.slice(0, 6),
       {
@@ -830,7 +792,6 @@ describe('fold', () => {
     expect(recoveredSummary.unrecoveredInterruptedCount).toBe(0)
     expect(recoveredSummary.problemCount).toBe(0)
 
-    // An unrelated reviewer in the same phase/role must NOT mask an interrupted reviewer.
     const unrelatedCompletion: Item[] = [
       ...items.slice(0, 6),
       {
@@ -923,7 +884,6 @@ describe('fold', () => {
       { kind: 'assistant', text: 'All done.' },
     ]
     const folded = foldAs(items, false, {}, 'quiet')
-    // user, thought (preserving reasoning before sub_agent), sub_agent, workflow, shell group, assistant
     expect(folded.map((r) => r.kind)).toEqual(['item', 'thought', 'item', 'item', 'group', 'item'])
     expect(folded[2]).toMatchObject({ kind: 'item', index: 2, grouped: false })
     expect(folded[3]).toMatchObject({ kind: 'item', index: 3, grouped: false })
@@ -934,7 +894,6 @@ describe('fold', () => {
     const out = turns([asked('launch'), said(emojiReply)], (s) => s)
     expect(out).toHaveLength(1)
     expect(Array.from(out[0].reply).length).toBeLessThanOrEqual(220)
-    // Verify no lone surrogate code units were introduced.
     expect(out[0].reply).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
     expect(out[0].reply.startsWith('🚀🚀🚀')).toBe(true)
   })

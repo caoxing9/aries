@@ -1,21 +1,3 @@
-// The README's and the site's screenshots: the built app (`npm run build`
-// first) against a service of its own, in a throwaway HOME seeded with
-// believable projects, conversations and a real git repository with work in
-// progress. Nothing of the real `~/.aries` is touched and no tokens are spent.
-//
-//   node e2e/readme-shots.mjs [--out <dir>] [--live] [--phone <simulator udid>]
-//
-// Each scene in light and dark, at twice the pixels: the page captured alone
-// (`window-<scene>-<mode>.png`), then drawn as a window on its mode's
-// wallpaper (`readme-stage.mjs`). The window itself stays unseen and never
-// takes the keyboard, as in every e2e run. With `--phone`, the
-// phone app in that Simulator (booted, a Release build installed, see
-// mobile/README.md) pairs with the same computer and each scene is taken on
-// it too (`phone-<scene>-<mode>.png`). Then `readme-island.mjs` and
-// `readme-compose.mjs`, which puts the phone in front of the Mac and writes
-// the WebPs into docs/screenshots.
-// `--live` leaves the window open (visible) instead of capturing.
-
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -48,9 +30,6 @@ const worktrees = join(serviceHome, 'worktrees')
 mkdirSync(timelines, { recursive: true })
 mkdirSync(worktrees, { recursive: true })
 
-// ---------------------------------------------------------------------------
-// Repositories on disk
-// ---------------------------------------------------------------------------
 const git = (cwd, ...args) =>
   execFileSync('git', ['-c', 'user.email=dev@lumen.dev', '-c', 'user.name=Lumen', ...args], {
     cwd,
@@ -212,9 +191,6 @@ writeFileSync(join(notes, 'changelog.md'), '# Changelog\n')
 git(api, 'remote', 'add', 'origin', 'git@github.com:lumen-dev/lumen-api.git')
 git(web, 'remote', 'add', 'origin', 'git@github.com:lumen-dev/lumen-web.git')
 
-// ---------------------------------------------------------------------------
-// What every agent shares: memory, skills, MCP servers, 1Password secrets
-// ---------------------------------------------------------------------------
 const MEMORY = [
   { kind: 'preference', text: 'Keep replies short: what changed and why, no recap of the diff', pinned: true },
   { kind: 'rule', text: 'Never push to main: open a pull request and wait for review' },
@@ -317,8 +293,6 @@ writeFileSync(
     2,
   ),
 )
-// A stand-in `op` (the 1Password CLI) ahead of any real one on the service's
-// PATH: the service's own folder leads it. Nothing real is ever asked.
 const bin = join(root, 'bin')
 mkdirSync(bin, { recursive: true })
 writeFileSync(join(bin, 'aries-service'), `#!/bin/sh\nexec '${service}' "$@"\n`, { mode: 0o755 })
@@ -335,7 +309,6 @@ esac
   { mode: 0o755 },
 )
 
-// The rate-limit worktree, with the agent's work not yet committed.
 const rateDir = join(worktrees, 'rate-limit')
 git(api, 'worktree', 'add', '-q', '-b', 'feat/rate-limit', rateDir)
 files(rateDir, {
@@ -374,9 +347,6 @@ git(web, 'commit', '-qm', 'Search v2 (#88)')
 const onboardDir = join(worktrees, 'onboarding')
 git(web, 'worktree', 'add', '-q', '-b', 'feat/onboarding', onboardDir)
 
-// ---------------------------------------------------------------------------
-// The service's state and timelines
-// ---------------------------------------------------------------------------
 const now = Date.now()
 const ago = (min) => new Date(now - min * 60_000).toISOString()
 
@@ -434,7 +404,6 @@ const timeline = (id, items) =>
     `${items.map((i, n) => JSON.stringify({ s: n + 1, e: n + 1, i })).join('\n')}\n`,
   )
 
-// The hero: rate limiting, done, with its diff waiting in the worktree.
 agent('a-rate', 'w-rate', 'Add rate limiting to the public API', 'claude', 'claude-opus-5-6', 1)
 const r = (p) => join(rateDir, p)
 timeline('a-rate', [
@@ -600,7 +569,6 @@ timeline('a-notes', [
   { type: 'assistant_message', text: 'Added to `changelog.md`: 12 pull requests, grouped by area.', at: ago(180) },
 ])
 
-// Archived conversations that used the skills: Settings says how much each is used.
 for (const [provider, model, uses] of [
   [
     'claude',
@@ -626,7 +594,6 @@ for (const [provider, model, uses] of [
   )
 }
 
-// A conversation that split its work among agents of other providers.
 agent('a-search', 'w-web', 'Ship search v2', 'claude', 'claude-opus-5-6', 12, {
   segments: [],
 })
@@ -819,9 +786,6 @@ writeFileSync(
   }),
 )
 
-// ---------------------------------------------------------------------------
-// The app
-// ---------------------------------------------------------------------------
 const env = {
   ...process.env,
   ARIES_LANG: 'en',
@@ -833,13 +797,11 @@ const env = {
 }
 delete env.ELECTRON_RUN_AS_NODE
 
-// The window's size, in points.
 const W = 1520
 const H = 930
 
 const app = await _electron.launch({
   executablePath: electronPath,
-  // Muted: a fresh profile's alert sound is the 8-bit one, heard on the machine running the tests.
   args: [desktop, `--user-data-dir=${join(root, 'user-data')}`, '--mute-audio'],
   cwd: desktop,
   env,
@@ -853,10 +815,8 @@ await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 const resize = (width, height) =>
   app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setBounds(size), { width, height })
 await resize(W, H)
-// Draws the windows on their wallpapers.
 const studio = await chromium.launch({ channel: 'chrome' })
 
-/** Another computer (an Aries with a home of its own), paired only for its Claude: `borrow`'s. */
 let studioMac = null
 async function pairLender() {
   studioMac = await launch()
@@ -888,25 +848,18 @@ async function appearance(mode) {
     const layout = JSON.parse(localStorage.getItem('aries.layout') ?? '{}')
     localStorage.setItem('aries.layout', JSON.stringify({ ...layout, rightWidth: 560 }))
   }, mode)
-  // The app's own appearance too, not the page's only.
   await app.evaluate(({ nativeTheme }, mode) => {
     nativeTheme.themeSource = mode
   }, mode)
-  // Playwright emulates a light page unless told: the page's colours follow the mode too.
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: mode })
   await page.reload()
   await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
-  // Again once loaded: the page sends its own appearance as it starts.
   await app.evaluate(({ nativeTheme }, mode) => {
     nativeTheme.themeSource = mode
   }, mode)
   await page.waitForTimeout(500)
 }
 
-/**
- * The window's page alone, transparent where the sidebar's material would show
- * (`window-<name>.png`), and drawn as a window on its wallpaper (`<name>.png`).
- */
 const shot = async (scene, mode, size = { width: W, height: H }) => {
   const name = `${scene}-${mode}`
   await page.waitForTimeout(900)
@@ -922,14 +875,10 @@ const open = async (title) => {
   await page.waitForTimeout(600)
 }
 
-// ---------------------------------------------------------------------------
-// The phone (the Simulator `--phone` names)
-// ---------------------------------------------------------------------------
 const BUNDLE = 'dev.aries.app'
 const simctl = (...args) =>
   execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
-/** The app started afresh, in English whatever the Simulator's language. */
 async function launchPhone() {
   try {
     simctl('terminate', phone, BUNDLE)
@@ -938,15 +887,7 @@ async function launchPhone() {
   await pause(3500)
 }
 
-/**
- * The phone paired with this computer: the clock at 9:41, `aries://` links
- * opened without asking (the Simulator asks once per scheme, and has no
- * screen here to answer on), the library and the camera allowed. The
- * notifications prompt cannot be answered from here: allow it once by hand
- * on a new Simulator (it is kept while the app stays installed).
- */
 async function pairPhone() {
-  // Its keychain emptied: no computer paired from an earlier run (the app keeps them there).
   try {
     simctl('terminate', phone, BUNDLE)
   } catch {}
@@ -990,7 +931,6 @@ async function pairPhone() {
   await pause(5000)
 }
 
-/** The phone in `mode`, on `url` (a link the app opens: `aries://chat/<agent>`, a route), captured. */
 async function phoneShot(name, mode, url) {
   simctl('ui', phone, 'appearance', mode)
   await launchPhone()
@@ -1008,7 +948,6 @@ function capturePhone(name) {
   console.log('captured', path)
 }
 
-/** The Home Screen with an approval coming in, as the computer sends it. */
 async function phoneApproval(name, mode) {
   simctl('ui', phone, 'appearance', mode)
   await launchPhone()
@@ -1050,7 +989,6 @@ if (live) {
 }
 
 try {
-  // The computers nearby are made up: the real network's are colleagues'.
   await app.evaluate(({ ipcMain }, list) => {
     ipcMain.removeHandler('hosts:nearby')
     ipcMain.handle('hosts:nearby', async () => {
@@ -1098,7 +1036,6 @@ try {
     await page.getByTestId('workers-panel').waitFor({ timeout: 10_000 })
     await shot('orchestration', mode)
 
-    // What every agent shares, in Settings.
     await page.keyboard.press('Meta+Comma')
     const nav = page.getByRole('navigation', { name: 'Settings' })
     await nav.waitFor()
@@ -1120,8 +1057,6 @@ try {
     await shot('voice', mode)
     await page.keyboard.press('Escape')
 
-    // Another computer's Claude on a project here: whose agent the new conversation gets.
-    // A smaller window, so that the choice is read at the site's size.
     const small = { width: 1000, height: 640 }
     await resize(small.width, small.height)
     await open('Dark mode flickers on first load')
@@ -1141,7 +1076,6 @@ try {
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
 
-    // Same Wi-Fi: the Add host sheet listing the computers nearby, with room on its right for the phone.
     await open('Add rate limiting to the public API')
     await page.locator('aside, nav').getByText('Aries', { exact: true }).first().click()
     await page.waitForTimeout(300)

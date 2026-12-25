@@ -1,11 +1,3 @@
-// The app's connection to its service, with the conversations on this
-// computer's folders that agents of other computers have (`hosts/borrow`).
-// Those conversations are kept by the other computer's service; here they
-// are in this one's project, beside its own: their records are read as this
-// computer's (its project, its folder), what is asked of one of them goes to
-// the service it is on, and what is asked of the folder (its files, changes,
-// terminals) to this one's.
-
 import { type ConnState, type EventListener, ServiceClient, ServiceError } from '@aries/core/client'
 import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
@@ -13,7 +5,6 @@ import type { BorrowAnswer, BorrowAsk, LentFolder } from '../../../shared/borrow
 
 type Json = Record<string, unknown>
 
-/** A connection to another computer's service (the sidebar's). */
 export interface GuestLink {
   readonly state: ConnState
   request(type: string, body?: Json, timeoutMs?: number): Promise<Json>
@@ -22,32 +13,23 @@ export interface GuestLink {
   onState(listener: (state: ConnState) => void): () => void
 }
 
-/** What there is of other computers' agents here. */
 export interface Guests {
-  /** This computer's service is the one in use: nothing of the rest is shown on another's. */
   here: boolean
-  /** The folders they work on. */
   places: LentFolder[]
-  /** The computers connected to, by host id. */
   links: Record<string, GuestLink>
-  /** This computer's projects: a folder is shown in its own. */
   projects: Project[]
-  /** What waits for the user's answer. */
   asks: BorrowAsk[]
 }
 
 interface Held {
   host: string
   place: string
-  /** As the other computer's service has it. */
   raw: Json
 }
 
-/** The id of a permission that is this computer's question, not the other's. */
 const ASK = 'borrow:'
 export const isLentAsk = (permissionId: string): boolean => permissionId.startsWith(ASK)
 
-/** The mode in which nothing is asked (Claude Code's, the only agent lent). */
 const BYPASS = 'bypassPermissions'
 
 const AGENT_EVENTS = new Set([
@@ -66,15 +48,12 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const objectOf = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null)
 const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 
-/** The place a folder of another computer's service was made for (`<home>/borrowed/<id>/<name>`). */
 export const placeIn = (directory: string): string | null =>
   /[\\/]borrowed[\\/]([0-9a-f]{32})(?:[\\/]|$)/.exec(directory)?.[1] ?? null
 
-/** What a command or a path holds that would not show, or would show it otherwise than it is, shown as what it is. */
 export const visible = (text: string): string =>
   text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
 
-/** What the user should know before they allow it. */
 export function askWarning(ask: BorrowAsk): string {
   if (ask.kind === 'read') return t('Its contents go to that computer and to the model')
   if (ask.outside) return t('It runs as you, with all your files and sign-ins, not only in this folder')
@@ -85,7 +64,6 @@ export function askWarning(ask: BorrowAsk): string {
   return t('It can read files with secrets, such as .env: what it prints goes to that computer and to the model')
 }
 
-/** What such an agent wants, as the conversation's card asks it. */
 function permission(ask: BorrowAsk): Json {
   const command = ask.kind === 'command'
   const at = ask.cwd === '.' ? ask.folder : `${ask.folder}/${ask.cwd}`
@@ -116,21 +94,15 @@ export class AppClient extends ServiceClient {
   private readonly links = new Map<string, { link: GuestLink; off: () => void }>()
   private readonly workspaces = new Map<string, Held>()
   private readonly agents = new Map<string, Held>()
-  /** The ids this computer's service uses: another's record is never taken for one of them. */
   private readonly own = new Set<string>()
-  /** The conversations whose rows come live, by the computer they are on. */
   private readonly watched = new Map<string, string[]>()
   private readonly changes = new Set<() => void>()
-  /** The places whose conversations known from before were looked up. */
   private readonly recalled = new Set<string>()
-  /** Answers one of this computer's questions. */
   answer: (id: number, answer: BorrowAnswer) => void = () => {}
-  /** Has this computer ask nothing for conversation `agentId` on folder `place`, or ask again. */
   setUnasked: (place: string, agentId: string, unasked: boolean) => void = () => {}
 
   constructor(...args: ConstructorParameters<typeof ServiceClient>) {
     super(...args)
-    // Another service, maybe: its ids are learnt anew, and what was not taken for them looked at again.
     this.onState((state) => {
       if (state.status !== 'open') return
       this.own.clear()
@@ -140,23 +112,19 @@ export class AppClient extends ServiceClient {
     })
   }
 
-  /** Called when the conversations of other computers' agents here changed. */
   onGuests(listener: () => void): () => void {
     this.changes.add(listener)
     return () => this.changes.delete(listener)
   }
 
-  /** The computer whose agent conversation or workspace `id` has; none, this one's. */
   hostOf(id: string | undefined): string | null {
     return id ? ((this.agents.get(id) ?? this.workspaces.get(id))?.host ?? null) : null
   }
 
-  /** Every conversation and workspace here that is on another computer: its host, by their id. */
   guestIds(): Record<string, string> {
     return Object.fromEntries([...this.agents, ...this.workspaces].map(([id, held]) => [id, held.host]))
   }
 
-  /** The conversation `ask` is asked in; none here, when it is to be asked otherwise. */
   agentAsking(ask: BorrowAsk): string | null {
     if (this.agents.get(ask.agentId)?.place === ask.place) return ask.agentId
     for (const [id, held] of this.agents) if (held.place === ask.place && !held.raw.parentAgentId) return id
@@ -166,7 +134,6 @@ export class AppClient extends ServiceClient {
   setGuests(next: Guests): void {
     const before = this.guests
     this.guests = next
-    // Gone: the folder taken back, its project removed, the computer in use another.
     for (const [id, held] of this.agents) if (!this.projectOf(held)) this.dropAgent(id)
     for (const [id, held] of this.workspaces) if (!this.projectOf(held)) this.dropWorkspace(id)
     this.recall()
@@ -180,7 +147,6 @@ export class AppClient extends ServiceClient {
       const link = next.links[host]
       if (!link) continue
       if (!this.links.has(host)) this.attach(host, link)
-      // A place, or the project it is in, that was not known when its records came.
       else if (next.places !== before.places || next.projects !== before.projects) void this.load(host)
     }
     if (next.asks !== before.asks)
@@ -188,7 +154,6 @@ export class AppClient extends ServiceClient {
     this.changed()
   }
 
-  /** The answer to a request to computer `host`, its records shown here; `modeId`: chosen here for the conversation it made. */
   admit(host: string, payload: Json, modeId?: string): Json {
     const workspace = objectOf(payload.workspace)
     const agent = objectOf(payload.agent)
@@ -199,9 +164,6 @@ export class AppClient extends ServiceClient {
     if (workspace || agent) this.changed()
     return shown
   }
-
-  // -------------------------------------------------------------------------
-  // What the app asks and is told
 
   override async request<T extends Json = Json>(type: string, body: Json = {}, timeoutMs?: number): Promise<T> {
     if (type === 'agent.timeline.set_subscription.request') {
@@ -254,14 +216,12 @@ export class AppClient extends ServiceClient {
     this.workspaces.delete(id)
   }
 
-  /** The record of another computer a message is about; what names a folder is about this one's. */
   private heldBy(body: Json): Held | undefined {
     const agent = this.agents.get(str(body.agentId))
     if (agent) return agent
     return typeof body.cwd === 'string' ? undefined : this.workspaces.get(str(body.workspaceId))
   }
 
-  /** The user chose, here, the mode of a conversation: what this computer asks of it goes by that. */
   private chose(agentId: string, modeId: string): void {
     const held = this.agents.get(agentId)
     if (held) this.setUnasked(held.place, agentId, modeId === BYPASS)
@@ -273,7 +233,6 @@ export class AppClient extends ServiceClient {
       const name = this.guests.places.find((p) => p.id === held.place)?.computer ?? ''
       throw new ServiceError(tf('“{}” is not connected', name))
     }
-    // Files are uploaded to this computer's service: the other has none of them.
     if (listOf(body.attachments).length)
       throw new ServiceError(
         t("Another computer's agent takes pictures, but no other files yet: name the file in the project instead"),
@@ -288,18 +247,13 @@ export class AppClient extends ServiceClient {
     try {
       return this.admit(held.host, await link.request(type, sent, timeoutMs))
     } catch (error) {
-      // Its mode is not that one: asked as before.
       this.setUnasked(held.place, agentId, false)
       throw error
     }
   }
 
-  // -------------------------------------------------------------------------
-  // The other computers
-
   private attach(host: string, link: GuestLink): void {
     const offs: (() => void)[] = []
-    // Known first: one that is open says so at once, and is asked for its records.
     this.links.set(host, { link, off: () => offs.forEach((off) => off()) })
     offs.push(link.onEvent((type, payload) => this.heard(host, type, payload)))
     offs.push(
@@ -309,7 +263,6 @@ export class AppClient extends ServiceClient {
     )
   }
 
-  /** Its records as they are now, and the open conversation's rows again. */
   private async load(host: string): Promise<void> {
     const link = this.links.get(host)?.link
     if (link?.state.status !== 'open') return
@@ -336,9 +289,7 @@ export class AppClient extends ServiceClient {
       if (!watched.length) return
       await link.request('agent.timeline.set_subscription.request', { agentIds: watched })
       for (const agentId of watched) super.deliver('agent.timeline.replacement', { agentId })
-    } catch {
-      // Gone meanwhile: again when it is back.
-    }
+    } catch {}
   }
 
   private heard(host: string, type: string, payload: Json): void {
@@ -369,9 +320,6 @@ export class AppClient extends ServiceClient {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Their records, as this computer's
-
   private placeOf(held: Held): LentFolder | undefined {
     return this.guests.places.find((p) => p.id === held.place && p.host === held.host)
   }
@@ -400,14 +348,12 @@ export class AppClient extends ServiceClient {
     if (!id || !place || this.own.has(id)) return null
     const held = { host, place, raw }
     if (!this.projectOf(held)) return null
-    // It left that mode over there (a plan was approved, say): asked again. Never the other way round.
     if (this.agents.get(id)?.raw.currentModeId === BYPASS && raw.currentModeId !== BYPASS)
       this.setUnasked(place, id, false)
     this.agents.set(id, held)
     return this.tell(id)
   }
 
-  /** Conversation `id` as it is now, told to the app. */
   private tell(id: string): Json | null {
     const held = this.agents.get(id)
     if (!held) return null
@@ -431,7 +377,6 @@ export class AppClient extends ServiceClient {
 
   private agentHere(held: Held): Json {
     const id = str(held.raw.id)
-    // The other computer cannot put a question of its own under this one's name.
     const theirs = listOf(held.raw.pendingPermissions).filter((p) => !str(objectOf(p)?.id).startsWith(ASK))
     const mine = this.guests.asks.filter((a) => this.agentAsking(a) === id).map(permission)
     return { ...held.raw, cwd: this.projectOf(held)?.rootPath, pendingPermissions: [...mine, ...theirs] }
@@ -446,9 +391,6 @@ export class AppClient extends ServiceClient {
     this.workspaces.delete(id)
     super.deliver('workspace_update', { kind: 'remove', id })
   }
-
-  // -------------------------------------------------------------------------
-  // Kept, so that they are listed while the computer they are on is away
 
   private saving: ReturnType<typeof setTimeout> | null = null
 
@@ -471,12 +413,9 @@ export class AppClient extends ServiceClient {
     try {
       if (ids.size) localStorage.setItem(CACHE, JSON.stringify(kept))
       else localStorage.removeItem(CACHE)
-    } catch {
-      // No room, or no storage: they are listed once the computer is reached.
-    }
+    } catch {}
   }
 
-  /** The conversations known from before of the places that have none now. */
   private recall(): void {
     if (!this.guests.projects.length) return
     const missing = this.guests.places.filter((p) => !this.recalled.has(p.id))

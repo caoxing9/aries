@@ -12,7 +12,6 @@ describe('rendered', () => {
     const peak = (samples: Int16Array) => samples.reduce((most, s) => Math.max(most, Math.abs(s)), 0) / 32767
     expect(peak(rendered('listening', 44_100))).toBeCloseTo(TUNES.listening.volume, 2)
     expect(peak(rendered('listening', 44_100, 3))).toBeCloseTo(TUNES.listening.volume * 3, 2)
-    // Never past full scale.
     expect(peak(rendered('failed', 44_100, 100))).toBe(1)
   })
 
@@ -23,7 +22,6 @@ describe('rendered', () => {
   })
 
   it('plays each note at its pitch', () => {
-    // Upward crossings of zero in the first note, 0.05 s of 783.99 Hz.
     const rate = 44_100
     const samples = rendered('sent', rate, 4).subarray(0, Math.round(0.05 * rate))
     let crossings = 0

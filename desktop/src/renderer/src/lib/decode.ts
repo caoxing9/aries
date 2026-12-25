@@ -1,8 +1,5 @@
-// Text that settles out of ASCII noise, a character after another.
-
 const GLYPHS = '.:-=+*#%@/\\<>|~^'
 
-/** Puts `text` in `el`, each character spinning through ASCII in a box of its own width until it settles. Returns its stop. */
 export function decodeInto(el: HTMLElement, text: string, delay: number, each: number): () => void {
   el.textContent = text
   const node = el.firstChild

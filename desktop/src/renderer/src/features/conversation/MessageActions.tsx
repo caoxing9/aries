@@ -19,11 +19,9 @@ import { type RewindMode, rewindModes } from '@aries/core/conversation'
 import { putMessageBack } from '../composer/actions'
 import { editFrom, fork, rewind } from './store'
 
-/** What the rows of a conversation may do: none in a sub-agent's, read-only one. */
 export interface TimelineActions {
   agentId: string
   readOnly: boolean
-  /** Puts the composer's caret back (after Quote, Edit). */
   focusComposer?: () => void
 }
 
@@ -41,11 +39,9 @@ function addToDraft(agentId: string, text: string, first = false): void {
   else setDraft(agentId, first ? `${text}\n\n${draft.trimStart()}` : `${draft.trimEnd()}\n\n${text}`)
 }
 
-/** Words as a quote at the composer's start ("Attach as context"); `source`, a line over it (where they are from). */
 export function quoteInComposer(agentId: string, words: string, source?: string): void {
   const body = words.replace(/^\n+|\s+$/g, '')
   if (!body.trim()) return
-  // A fenced block (a diff) goes as it is.
   const quote = body.startsWith('```')
     ? body
     : body
@@ -60,7 +56,6 @@ const copy = (text: string) => {
   notify(t('Copied'))
 }
 
-/** One of a message's actions: a glyph, named under the pointer; lit (the accent) when it acts on words chosen. */
 function Action({
   label,
   onClick,
@@ -78,7 +73,6 @@ function Action({
         <button
           type="button"
           aria-label={label}
-          // Words chosen stay chosen: Quote takes them.
           onMouseDown={(e) => e.preventDefault()}
           onClick={onClick}
           className={cn(
@@ -96,11 +90,6 @@ function Action({
   )
 }
 
-/**
- * Under a user message, while the pointer is on it (as T3 Code's): when it
- * was sent, edit it (the conversation goes back to before it, its words in
- * the composer), copy it, and the rewinds in its menu.
- */
 export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
@@ -174,11 +163,6 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
   )
 }
 
-/**
- * Under a written reply, while the pointer is on it (as T3 Code's): copy
- * it, fork the conversation, quote it (or the words chosen in it) in the
- * next message, and when it was written.
- */
 export function ReplyActions({
   text,
   at,
@@ -192,16 +176,12 @@ export function ReplyActions({
   at?: string
   shown: boolean
   root: RefObject<HTMLElement | null>
-  /** Embedded inside the single-row TurnFooter (no extra top margin). */
   inline?: boolean
-  /** Negative left margin so the first icon aligns with the reply text edge. */
   flushLeft?: boolean
-  /** Optional hover-only suffix (e.g. brief duration or trace button). */
   extra?: React.ReactNode
 }) {
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
-  // Words chosen in the reply: Quote takes those (lit while they are).
   const [chosen, setChosen] = useState<string | null>(null)
   useEffect(() => {
     const look = () => {

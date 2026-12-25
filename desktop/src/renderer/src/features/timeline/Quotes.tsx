@@ -1,7 +1,3 @@
-// Editable quoted-context strip inside the main composer and compact sent quote
-// cards above user bubbles. Visually structured and inline-editable, while the
-// wire payload remains pure LLM-friendly Markdown text (`withQuotes` / `splitQuotes`).
-
 import { ArrowDownToLine, Check, ChevronDown, ChevronRight, FileText, Pencil, Quote, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
@@ -150,7 +146,6 @@ function ComposerQuoteItem({ agentId, quote }: { agentId: string; quote: Compose
   )
 }
 
-/** Compact editable quote cards waiting inside the top of the main composer (`inside` slot). */
 export function ComposerQuotes({ agentId }: { agentId: string }) {
   const allQuotes = useTimelineUi((s) => s.quotes)
   const quotes = useMemo(() => quotesFromRecord(allQuotes, agentId), [allQuotes, agentId])
@@ -165,7 +160,6 @@ export function ComposerQuotes({ agentId }: { agentId: string }) {
   )
 }
 
-/** Compact collapsible quoted-context card(s) shown over a sent user message bubble. */
 export function SentQuotes({ quotes }: { quotes: readonly QuotedContext[] }) {
   const providers = useApp((s) => s.providers)
   const [open, setOpen] = useState(false)

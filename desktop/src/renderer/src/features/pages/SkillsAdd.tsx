@@ -1,8 +1,3 @@
-// Settings › Skills: adding skills. From a GitHub repository (or any git
-// address) or a folder of this Mac: the service looks for folders with a
-// `SKILL.md` there, those picked are copied into `~/.agents/skills`. Or a new
-// one, started there with its name and description and opened to write.
-
 import { FolderOpen, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ErrorLine, Modal, Spinner } from '@/components/blocks'
@@ -18,11 +13,9 @@ interface Found {
   name: string
   description: string
   path: string
-  /** A skill of that name is there already: installing replaces the global one. */
   there: boolean
 }
 
-/** A name for a new skill: lower case letters, digits and hyphens. */
 export const skillName = (text: string): string =>
   text
     .toLowerCase()

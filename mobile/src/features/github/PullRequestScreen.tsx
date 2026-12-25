@@ -1,9 +1,3 @@
-// One pull request: its state, number and repository, title, who and when,
-// its branches and review; its actions (merge its way, ready or draft,
-// close or reopen, copy the branch, GitHub's page, ask an agent), each
-// asked first; then Summary (its description, conversation and a comment
-// to add), Code (its diff) and Checks (with "Fix with agent").
-
 import * as Clipboard from 'expo-clipboard'
 import { Stack } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -48,7 +42,6 @@ import { WorkingMark } from '@/components/WorkingMark'
 
 type Tab = 'summary' | 'code' | 'checks'
 
-/** The project folder here of `repo`, as the inbox's answers know it. */
 function useLocalRoot(repo: string): string | undefined {
   const data = useGitHub((s) => s.data)
   return useMemo(() => {
@@ -61,7 +54,6 @@ function useLocalRoot(repo: string): string | undefined {
   }, [data, repo])
 }
 
-/** What an action asks before it is done, and its button's word. */
 function actionCopy(action: PrAction, base: string, head: string): { title: string; detail: string; word: string } {
   const source = head ? `“${head}”` : t('this branch')
   const dest = base ? `“${base}”` : t('the base branch')
@@ -294,9 +286,6 @@ function menuOf(d: Detail): MenuAction[] {
   return actions
 }
 
-// ---------------------------------------------------------------------------
-// The head
-
 function Head({ repo, d }: { repo: string; d: Detail }) {
   const mark = stateMark(d.state, d.draft)
   const review: [string, Tone] | null =
@@ -473,9 +462,6 @@ function Outline({
   )
 }
 
-// ---------------------------------------------------------------------------
-// Summary
-
 function Summary({
   repo,
   d,
@@ -584,9 +570,6 @@ function CommentBox({ repo, number }: { repo: string; number: number }) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Code
-
 function Code({ repo, number }: { repo: string; number: number }) {
   const answer = useGitHub((s) => s.data[diffKey(repo, number)])
   const files = useMemo(
@@ -627,9 +610,6 @@ function Code({ repo, number }: { repo: string; number: number }) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Checks
-
 function Checks({
   repo,
   d,
@@ -653,7 +633,6 @@ function Checks({
   }
   if (!checks.length) return <Message text={t('No checks reported')} />
   const failing = checks.filter((c) => c.state === 'failed')
-  // Somewhere to work on it: the conversation it came from, or its project here.
   const canFix = !!agentId || !!root
   return (
     <ScrollView className="flex-1" contentContainerClassName="gap-4 px-4 pt-4 pb-16">

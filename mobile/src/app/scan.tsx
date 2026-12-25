@@ -1,6 +1,3 @@
-// Scanning the pairing QR code the computer shows (Settings › Pair a
-// device): the back camera behind a frame; a Aries code pairs at once.
-
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { router } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
@@ -16,8 +13,6 @@ export default function Scan() {
   useZh()
   const insets = useSafeAreaInsets()
   const [permission, ask, check] = useCameraPermissions()
-  // Back from the system's settings with the camera allowed: asked again, so the camera shows. iOS restarts the
-  // app when a permission changes there; Android keeps it running, and the screen said no until it was reopened.
   useEffect(() => {
     if (Platform.OS !== 'android') return
     const sub = AppState.addEventListener('change', (state) => {
@@ -29,7 +24,6 @@ export default function Scan() {
   const done = useRef(false)
   const onScan = (value: string) => {
     if (done.current) return
-    // One that opens only a computer's agents is for another computer's folders.
     if (parsePairingLink(value.trim())?.use !== 'all') {
       setWrong(true)
       return

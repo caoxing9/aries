@@ -1,6 +1,3 @@
-// Orchestration feature entry: registers Decisions page & commands, and exports
-// overlays + reusable UI components.
-
 import './DecisionsPage'
 import './WorkersPanel'
 import { DelegateDialog } from './DelegateDialog'

@@ -1,21 +1,10 @@
-// A thin wave of dots that runs once from right to left, bringing words along
-// ahead of it, passing under them once they are in place and out at the left;
-// then the water ebbs away and nothing is drawn any more (`rollIn`).
-// Lengths along and up the wave (`u`) are in units of its height, from its
-// crest: ahead of it negative, behind it positive.
-
-/** The wave's height, and how far under its surface it is hollow. */
 const HEIGHT = 36
 const HOLLOW = 0.36
-/** Where its front starts and its back ends. */
 const FRONT = -2.6
 const BACK = 5
-/** How far ahead of its crest it carries what it pushes. */
 const FACE = 1.08
-/** Pixels a second. */
 const SPEED = 135
 const FRAME_MS = 48
-/** The sea's own size: its box is as wide as its words need, at least this. */
 const WIDTH = 440
 export const SEA_HEIGHT = 76
 
@@ -27,7 +16,6 @@ const BAYER = [
 
 const clamp = (v: number, min: number, max: number): number => Math.max(min, Math.min(max, v))
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t
-/** 0 at `from`, 1 at `to`, eased between; `from` may be the greater. */
 const smooth = (from: number, to: number, v: number): number => {
   const t = clamp((v - from) / (to - from), 0, 1)
   return t * t * (3 - 2 * t)
@@ -37,10 +25,8 @@ const chance = (x: number): number => {
   return s - Math.floor(s)
 }
 
-/** How high the wave stands at `u`: steeper ahead than behind. */
 export const surface = (u: number): number => (u < FRONT || u > BACK ? 0 : Math.exp(-((u / (u < 0 ? 1.15 : 2.3)) ** 2)))
 
-/** How high what lies from `from` to `to` rides on it: felt a little before the wave is there, and rounded off. */
 export function ride(from: number, to: number): number {
   const at = clamp(-0.24, from, to)
   let sum = 0
@@ -48,7 +34,6 @@ export function ride(from: number, to: number): number {
   return sum / 9
 }
 
-/** How dark the wave is along it: dots crowd down its face and scatter along its back. */
 const SHADE: [number, number][] = [
   [FRONT, 0.75],
   [mix(FRONT, -FACE, 0.9), 0.84],
@@ -57,7 +42,6 @@ const SHADE: [number, number][] = [
   [BACK, 0],
 ]
 
-/** The ink (0–1) of a wave `height` px high at `u`, `up` px over the water. */
 export function ink(u: number, up: number, height: number): number {
   const top = surface(u) * height
   if (up < 0 || up > top) return 0
@@ -66,23 +50,18 @@ export function ink(u: number, up: number, height: number): number {
   const [b, dark] = SHADE[next]
   const [a, before] = SHADE[Math.max(0, next - 1)]
   let v = b > a ? mix(before, dark, (u - a) / (b - a)) : dark
-  // The crest caught again at the top; then what is under the skin of water let go.
   v += (1 - v) * 0.42 * clamp((up / height - 0.66) / 0.36, 0, 1)
   return v * (1 - smooth(4.5, -4.5, up - (top - HOLLOW * height)))
 }
 
 export interface Sea {
-  /** Where the wave's crest is, and how high it stands. */
   x: number
   height: number
-  /** Seconds, for the ripples. */
   time: number
-  /** How far the water has come up (0–1), and how much of it is there still. */
   level: number
   shown: number
 }
 
-/** The dots of `sea` in a box of `width` × `SEA_HEIGHT`, on a grid of `pitch`; `dot`, their size. */
 export function seaDots(sea: Sea, width: number, pitch: number, dot: number): [number, number][] {
   const dots: [number, number][] = []
   const lowest = Math.floor((SEA_HEIGHT - dot) / pitch)
@@ -99,18 +78,12 @@ export function seaDots(sea: Sea, width: number, pitch: number, dot: number): [n
         const v = ink(u, SEA_HEIGHT - 3 - row * pitch, sea.height) ** 0.8 * side
         if (v > (BAYER[(row & 7) * 8 + (col & 7)] + 0.5) / 64) dots.push([x, row * pitch])
       }
-    // The still water is a row of glints, which leaves off where the wave lifts it.
     if (top <= 3.5 && chance(col) < side * (0.5 + 0.24 * Math.sin(x * 0.045 + sea.time * 1.3)))
       dots.push([x, water * pitch])
   }
   return dots
 }
 
-/**
- * Runs the wave once on `canvas`, moving each of `words` (children of `row`, laid out where they end up) with it,
- * then calls `done`. `--sea` on `host` says how much of the sea is there (0–1), for what makes room for it.
- * `lift`: how far over their place the words are while there is water under them. Returns its stop.
- */
 export function rollIn(
   { host, row, canvas }: { host: HTMLElement; row: HTMLElement; canvas: HTMLCanvasElement },
   lift: number,
@@ -145,7 +118,6 @@ export function rollIn(
     }
     const x = width + 40 - SPEED * age
     const height = rolling ? HEIGHT * smooth(width + 40, width - 50, x) : 0
-    // The words ahead of it, until they are in place.
     const ahead = rolling ? Math.max(0, x - (right + 26 + FACE * HEIGHT)) : 0
     const push = ahead < 14 ? (ahead * ahead) / 28 + ahead * 0.5 : ahead
     host.style.setProperty('--sea', (rolling ? smooth(0, 0.35, age) : shown).toFixed(3))
@@ -158,7 +130,6 @@ export function rollIn(
     }
 
     if (!pen) return
-    // Whole pixels of the screen, so that each dot is sharp.
     const scale = devicePixelRatio || 1
     const pitch = Math.max(2, Math.round(2.5 * scale))
     const dot = Math.max(1, Math.round(1.55 * scale))

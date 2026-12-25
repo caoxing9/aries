@@ -40,7 +40,6 @@ describe('a folder used from another computer', () => {
     expect(await folder.write({ path: 'new/deep/b.ts', content: 'b' })).toBe('Made new/deep/b.ts')
     expect(await folder.write({ path: 'src/a.ts', content: 'x x' })).toBe('Wrote src/a.ts')
     await expect(folder.edit({ path: 'src/a.ts', old: 'x', new: 'y' })).rejects.toThrow('2 times')
-    // `$&` is text like any other.
     await folder.edit({ path: 'src/a.ts', old: 'x', new: '$&', all: true })
     expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('$& $&')
     expect(await folder.list({})).toBe('new/\n  deep/\nsrc/\n  a.ts')
@@ -185,7 +184,6 @@ describe.runIf(canRun())('a command from another computer', () => {
       expect(await go(`echo x > ${join(at, path)}`, tree), path).toMatch(/not permitted/)
     expect(await go(`mv ${at}/worktrees/tree ${at}/moved`, tree)).toMatch(/not permitted/)
     expect(await go(`echo x > ${main}/x`, tree)).toMatch(/not permitted/)
-    // One that only says it is a worktree of it gets nothing of it.
     writeFileSync(join(root, '.git'), `gitdir: ${at}/worktrees/other\n`)
     expect(await go(`cat ${at}/config`)).toMatch(/not permitted/)
   })
@@ -217,7 +215,6 @@ describe.runIf(canRun())('a command from another computer', () => {
       expect(git(root, 'config', 'branch.main.remote')).toBe('origin\n')
       expect(existsSync(join(base, 'hooked'))).toBe(false)
       expect(await remote('git fetch')).toMatch(/^Exit code 0/)
-      // A link left where git writes.
       for (const to of [join(base, 'secret.txt'), 'config', '../src/a.ts']) {
         const settings = readFileSync(join(root, '.git/config'), 'utf8')
         await go(`ln -sf ${to} .git/FETCH_HEAD`)
@@ -226,7 +223,6 @@ describe.runIf(canRun())('a command from another computer', () => {
         expect(readFileSync(join(root, '.git/config'), 'utf8')).toBe(settings)
         expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('one\ntwo\nthree\n')
       }
-      // A remote by a file the agent can write is none.
       await go('mkdir -p .git/remotes; echo "URL: /tmp/x" > .git/remotes/evil')
       for (const command of [
         'git push evil main',

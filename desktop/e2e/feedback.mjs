@@ -1,8 +1,3 @@
-// Reporting an issue with files: a screenshot pasted, a log picked, a
-// program refused; submitted through the real relay (`relay/`, built here)
-// to a stand-in for GitHub's API. The issue links the files, and the relay
-// serves them back as they were.
-//   pnpm run build && node e2e/feedback.mjs
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -17,7 +12,6 @@ const check = (ok, what) => {
   console.log(`  ok  ${what}`)
 }
 
-/** A free port on this machine. */
 const freePort = () =>
   new Promise((resolve) => {
     const s = createServer().listen(0, '127.0.0.1', () => {
@@ -26,7 +20,6 @@ const freePort = () =>
     })
   })
 
-// GitHub's API, standing in: every issue asked for is kept and numbered.
 const issues = []
 const github = createServer((req, res) => {
   let body = ''
@@ -64,7 +57,6 @@ try {
   await page.getByPlaceholder('标题，一句话').fill('附件测试')
   await page.getByPlaceholder('发生了什么').fill('截图里的按钮错位了')
 
-  // A screenshot pasted (as ⌘V of a copied screenshot gives it), into the field being typed in.
   const png = await page.screenshot()
   await page.getByPlaceholder('发生了什么').evaluate((el, b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
@@ -78,7 +70,6 @@ try {
     'pasting a picture leaves the text as it was',
   )
 
-  // A log and a program picked: the log attached, the program refused.
   const dir = mkdtempSync(join(tmpdir(), 'aries-feedback-files-'))
   writeFileSync(join(dir, 'aries.log'), 'INFO started\nERROR it broke\n')
   writeFileSync(join(dir, 'tool.zip'), Buffer.from([0x50, 0x4b, 3, 4]))

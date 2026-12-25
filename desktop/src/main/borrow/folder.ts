@@ -1,28 +1,16 @@
-// A folder of this computer, as an agent on another one may use it: its
-// files listed, read, searched, written and edited, and nothing outside it.
-//
-// Every path is resolved through its links before it is used, and looked at
-// again once open: a link in the folder that leads out of it is refused,
-// also one put there meanwhile. What would run on this computer by itself
-// later (git's hooks and settings, the settings of agents and editors) is
-// not written.
-
 import { constants } from 'node:fs'
 import { type FileHandle, lstat, mkdir, open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-/** What an agent is told when it may not, or cannot. */
 export class Refused extends Error {}
 
 const LARGEST_READ = 5_000_000
 const LARGEST_WRITE = 2_000_000
 const LARGEST_ANSWER = 200_000
 
-/** Folders named in a list but not gone into, nor searched. */
 const SKIPPED = new Set(['.git', 'node_modules', 'target', 'dist', 'build', 'out', '.next', '.venv', '__pycache__'])
 
-/** Written by no agent of another computer: each can run something here later, but for `OPEN`. */
 export const PROTECTED = [
   '.git',
   '.husky',
@@ -37,7 +25,6 @@ export const PROTECTED = [
   '.envrc',
 ]
 
-/** What the project keeps for agents to read, in those folders. */
 export const OPEN = [
   '.claude/skills',
   '.claude/commands',
@@ -49,10 +36,8 @@ export const OPEN = [
   '.cursor/rules',
 ]
 
-/** Folders of what is installed or built: what they hold is no one's settings, nor secrets. */
 export const INSTALLED = ['node_modules', '.venv', 'venv']
 
-/** Whether the file `parts` lead to is one of `PROTECTED`. */
 function isProtected(parts: string[]): boolean {
   const names = parts.map((part) => part.toLowerCase())
   if (names.includes('.git')) return true
@@ -60,7 +45,6 @@ function isProtected(parts: string[]): boolean {
   return names.some((name, i) => PROTECTED.includes(name) && !OPEN.includes(`${name}/${names[i + 1]}`))
 }
 
-/** Whether `root` may be handed out: not the home folder, nor one that holds it. */
 export function lendable(root: string, home = homedir()): boolean {
   const inHome = relative(root, home)
   return dirname(root) !== root && (inHome.startsWith('..') || isAbsolute(inHome))
@@ -69,13 +53,11 @@ export function lendable(root: string, home = homedir()): boolean {
 const SECRET_ENDINGS = ['pem', 'key', 'p12', 'pfx', 'p8', 'keystore', 'jks', 'mobileprovision']
 const SECRET_NAMES = ['.npmrc', '.netrc', '.pypirc', 'credentials.json', 'secrets.json']
 
-/** The names of files that hold secrets, and of those that only look it, as expressions a sandbox reads too. */
 export const SECRET = `(\\.env(\\.[^/]+)?|[^/]+\\.(${SECRET_ENDINGS.join('|')})|id_(rsa|dsa|ecdsa|ed25519)[^/]*|${SECRET_NAMES.map(
   (name) => name.replace('.', '\\.'),
 ).join('|')})`
 export const NOT_SECRET = '\\.env(\\.[^/]+)?\\.(example|sample|template)'
 
-/** Whether `path` holds secrets by its name: the user is asked before it leaves this computer. */
 export function isSecret(path: string): boolean {
   const name = basename(path)
   return new RegExp(`^${SECRET}$`, 'i').test(name) && !new RegExp(`^${NOT_SECRET}$`, 'i').test(name)
@@ -84,7 +66,6 @@ export function isSecret(path: string): boolean {
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
 export class Folder {
-  /** `root`: with its links resolved. */
   private constructor(readonly root: string) {}
 
   static async at(path: string): Promise<Folder> {
@@ -99,12 +80,10 @@ export class Folder {
     return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest))
   }
 
-  /** How a path is shown to the agent. */
   show(path: string): string {
     return relative(this.root, path).split(sep).join('/') || '.'
   }
 
-  /** Where `path` (relative to the folder, or in it) is, its links resolved; what is not there yet is under a folder that is. */
   async resolve(path: unknown): Promise<string> {
     const said = typeof path === 'string' && path.trim() ? path : '.'
     const refuse = () => new Refused(`Only the project's own files can be used: ${said}`)
@@ -121,7 +100,6 @@ export class Folder {
         if (missing(error)) return join(at, ...parts.slice(i))
         throw refuse()
       }
-      // A link that leads nowhere is refused too: writing would make what it names.
       const real = await realpath(next).catch(() => null)
       if (!real || !this.holds(real)) throw refuse()
       at = real
@@ -129,7 +107,6 @@ export class Folder {
     return at
   }
 
-  /** A folder of it, for a command to run in. */
   async directory(path: unknown): Promise<string> {
     const at = await this.resolve(path)
     const is = await stat(at).catch(() => null)
@@ -137,7 +114,6 @@ export class Folder {
     return at
   }
 
-  /** The file open at `path` is the one there, in the folder: no link was put in its way. */
   private async check(file: FileHandle, path: string): Promise<void> {
     const [real, held] = [await realpath(path).catch(() => null), await file.stat()]
     const there = real ? await stat(real).catch(() => null) : null
@@ -201,7 +177,6 @@ export class Folder {
     return `Edited ${this.show(path)}${found > 1 ? ` in ${found} places` : ''}`
   }
 
-  /** Writes a file; whether it was made. */
   private async put(path: string, content: string): Promise<boolean> {
     if (Buffer.byteLength(content) > LARGEST_WRITE) throw new Refused('Too large to write')
     const parts = relative(this.root, path).split(sep)
@@ -286,7 +261,6 @@ export class Folder {
 const whole = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : undefined
 
-/** What a folder holds, folders first; links are neither. */
 async function entries(folder: string) {
   const all = await readdir(folder, { withFileTypes: true }).catch(() => [])
   return all.sort(

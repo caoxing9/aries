@@ -1,9 +1,3 @@
-// The search a pull on Chats or Projects opens, in that tab's own stack: the
-// field at the top with the keyboard up, ✕ beside it back to the list; under
-// it the conversations (`scope` chats) or the projects and their
-// conversations (projects) that match. A result pressed closes the search and
-// opens over the list, so Back from it is the list.
-
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
@@ -20,7 +14,6 @@ import { chatsOf, moveTo, useComputerNames, useShownLists } from '@/features/cha
 import { t, useZh } from '@/lib/i18n'
 import type { SearchScope } from '@/lib/pullToSearch'
 
-/** Out of the search, back to the list, then `go` from there. */
 const leave = (go?: () => void) => {
   void KeyboardController.dismiss()
   router.back()
@@ -75,7 +68,6 @@ export default function Search() {
   )
 }
 
-/** The conversations whose title, workspace, project or computer has `query` in it, the latest first. */
 function Chats({ query, bottom }: { query: string; bottom: number }) {
   const listed = useShownLists()
   const names = useComputerNames()

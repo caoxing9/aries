@@ -1,8 +1,3 @@
-// Pure orchestration helpers shared across mobile screens and unit tests:
-// squad summarization, worker priority ordering, single primary-CTA resolution,
-// structured delivery parsing & worker matching, selective diff/artifact apply
-// paths, direct @model spawn planning, and compact stats formatting.
-
 import { globalAttentionCount, isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import {
   type Agent,
@@ -123,7 +118,6 @@ export type WorkerPrimaryAction =
   | { kind: 'artifacts'; count: number; emphasized: boolean }
   | { kind: 'send-to-main'; emphasized: false }
 
-/** Picks a ready provider different from `currentProvider` when available (preferring signed-in entries). */
 export function defaultOtherProvider(
   providers: readonly Provider[],
   currentProvider: string,
@@ -139,7 +133,6 @@ export function defaultOtherProvider(
   return { provider: picked.id, model: def?.id }
 }
 
-/** True when a worktree worker still has unapplied, unsettled file changes worth surfacing to the user. */
 export function workerHasUnappliedDiff(w: Agent): boolean {
   const lineage = w.lineage
   if (lineage?.isolation !== 'worktree' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
@@ -150,7 +143,6 @@ export function workerHasUnappliedDiff(w: Agent): boolean {
   return !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
 }
 
-/** True when an isolated-dir worker still has uncopied, unsettled artifacts worth surfacing to the user. */
 export function workerHasUnappliedArtifacts(w: Agent): boolean {
   const lineage = w.lineage
   if (lineage?.isolation !== 'isolated-dir' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
@@ -169,7 +161,6 @@ function workerUrgencyRank(w: Agent): number {
   return 0
 }
 
-/** Orders supervised workers by urgency (waiting approval → running → failed → ready to apply → recent). */
 export function sortWorkersForDisplay(workers: readonly Agent[]): Agent[] {
   return [...workers].sort((a, b) => {
     const rank = workerUrgencyRank(b) - workerUrgencyRank(a)
@@ -182,12 +173,6 @@ export interface WorkerSubtreeIndex {
   get(parentId: string): Agent[] | undefined
 }
 
-/**
- * Builds a single O(N) direct-children adjacency map and resolves each
- * requested parent's supervised worker subtree (plus directly attached
- * promoted non-handoff children, matching `supervisedWorkersOf`) lazily on
- * demand so offscreen/intermediate workers never allocate eager subtrees.
- */
 export function indexSupervisedWorkers(agents: Record<string, Agent>): WorkerSubtreeIndex {
   const direct = new Map<string, Agent[]>()
   for (const agent of Object.values(agents)) {
@@ -229,7 +214,6 @@ export function indexSupervisedWorkers(agents: Record<string, Agent>): WorkerSub
         if (!children) continue
         for (const a of children) {
           if (visited.has(a.id)) continue
-          // Only include promoted children directly attached to `parentId`; never descend into them.
           if (cur !== parentId && !isSupervisedWorker(a)) continue
           visited.add(a.id)
           out.push(a)
@@ -243,7 +227,6 @@ export function indexSupervisedWorkers(agents: Record<string, Agent>): WorkerSub
   }
 }
 
-/** Computes a parent conversation's bubbled RowStatus across its supervised worker subtree in O(W). */
 export function rowStatusFromWorkers(agent: Agent, workers: readonly Agent[]): RowStatus {
   const own = rowStatus(agent)
   if (workers.length === 0) return own
@@ -275,10 +258,6 @@ const lastBubbledPending = new Map<string, BubbledPendingEntry>()
 const workspaceAgentsCache = new WeakMap<Record<string, Agent>, Map<string, Agent[]>>()
 const lastWorkspaceAgents = new Map<string, Agent[]>()
 
-/**
- * Memoizes `globalAttentionCount(agents)` by the `agents` map identity so
- * timeline-only stream commits pay O(1) across every mounted bell selector.
- */
 export function cachedAttentionCount(agents: Record<string, Agent>): number {
   const hit = attentionCountCache.get(agents)
   if (hit !== undefined) return hit
@@ -287,11 +266,6 @@ export function cachedAttentionCount(agents: Record<string, Agent>): number {
   return count
 }
 
-/**
- * Memoizes the active bubbled pending permission by `(agents, agentId)` identity
- * and preserves reference stability across unrelated `agents` updates while
- * returning fresh permission & worker details immediately when they change.
- */
 export function cachedBubbledPending(agents: Record<string, Agent>, agentId: string): BubbledPendingEntry | undefined {
   let byAgent = bubbledPendingCache.get(agents)
   if (!byAgent) {
@@ -315,11 +289,6 @@ export function cachedBubbledPending(agents: Record<string, Agent>, agentId: str
   return stable
 }
 
-/**
- * Memoizes one sorted conversation array per `(agents, workspaceId)` identity
- * (bounded per snapshot) and preserves array reference stability across
- * unrelated `agents` updates. Callers exclude the active `agentId` locally.
- */
 export function cachedWorkspaceAgents(agents: Record<string, Agent>, workspaceId: string | undefined): Agent[] {
   if (!workspaceId) return EMPTY_AGENTS
   let byWorkspace = workspaceAgentsCache.get(agents)
@@ -355,7 +324,6 @@ const deliveryChildrenCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>(
 const lastDeliveryChildren = new Map<string, Agent[]>()
 const latestAgentByTitleCache = new WeakMap<AgentsSnapshot, Map<string, string>>()
 
-/** Releases strong cross-snapshot reference caches when switching hosts so prior-host agents are never retained. */
 export function clearOrchestrationSelectorCaches(): void {
   lastBubbledPending.clear()
   lastWorkspaceAgents.clear()
@@ -365,11 +333,6 @@ export function clearOrchestrationSelectorCaches(): void {
 
 const sameAgents = (a: readonly Agent[], b: readonly Agent[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
-/**
- * Memoizes `compute()` per `(agents, key)` identity and keeps the previous
- * array reference when the new snapshot yields the same agents, so selectors
- * pay O(1) on timeline-only commits and subscribers skip unrelated agent updates.
- */
 function stableAgentsByKey(
   snapshots: WeakMap<AgentsSnapshot, Map<string, Agent[]>>,
   last: Map<string, Agent[]>,
@@ -393,7 +356,6 @@ function stableAgentsByKey(
   return stable
 }
 
-/** One shared lazy `indexSupervisedWorkers(agents)` per `agents` snapshot. */
 export function cachedSupervisedIndex(agents: AgentsSnapshot): WorkerSubtreeIndex {
   let index = supervisedIndexCache.get(agents)
   if (!index) {
@@ -403,11 +365,6 @@ export function cachedSupervisedIndex(agents: AgentsSnapshot): WorkerSubtreeInde
   return index
 }
 
-/**
- * `supervisedWorkersOf(agents, parentId)` through the shared cached index:
- * O(1) on repeat reads of the same snapshot, and the same array reference
- * across snapshots that changed none of this parent's workers.
- */
 export function cachedSupervisedWorkers(agents: AgentsSnapshot, parentId: string): Agent[] {
   return stableAgentsByKey(
     supervisedWorkersCache,
@@ -438,13 +395,6 @@ function deliveryChildrenIndex(agents: AgentsSnapshot): Map<string, Agent[]> {
   return index
 }
 
-/**
- * The candidates `matchDeliveredWorker` needs for a parent's delivery cards:
- * every direct supervised child, archived ones INCLUDED (so an archived
- * predecessor with the same label keeps the match ambiguous instead of a
- * historical card cross-linking to a newer worker). Built from one O(N)
- * index per `agents` snapshot and reference-stable across unrelated updates.
- */
 export function cachedDeliveryCandidates(agents: AgentsSnapshot, parentId: string): Agent[] {
   return stableAgentsByKey(
     deliveryChildrenCache,
@@ -455,11 +405,6 @@ export function cachedDeliveryCandidates(agents: AgentsSnapshot, parentId: strin
   )
 }
 
-/**
- * WeakMap-cached `title -> latestAgentId` lookup per `agents` snapshot so
- * `SentConversationChip` selectors pay O(1) with zero allocations on every 32 ms
- * timeline stream commit.
- */
 export function cachedLatestAgentIdByTitle(agents: AgentsSnapshot, title: string): string | undefined {
   let index = latestAgentByTitleCache.get(agents)
   if (!index) {
@@ -475,7 +420,6 @@ export function cachedLatestAgentIdByTitle(agents: AgentsSnapshot, title: string
   return index.get(title)
 }
 
-/** Rolls up a parent conversation's pre-grouped workers into a glanceable squad summary in O(W). */
 export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Agent[]): ConversationSquadSummary {
   const workers = sortWorkersForDisplay(rawWorkers)
   let runningCount = 0
@@ -521,15 +465,10 @@ export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Age
   }
 }
 
-/** Rolls up a parent conversation's supervised workers and collaboration health for glanceable mobile display. */
 export function summarizeConversationSquad(agent: Agent, agents: Record<string, Agent>): ConversationSquadSummary {
   return summarizeSquadFromWorkers(agent, cachedSupervisedWorkers(agents, agent.id))
 }
 
-/**
- * Resolves the single most relevant primary CTA for `WorkerScreen` based on the worker's
- * current lifecycle state, avoiding horizontal chip clutter on phones.
- */
 export function resolveWorkerPrimaryAction(
   worker: Agent,
   opts: { hasParent: boolean; hasReply: boolean },
@@ -561,11 +500,6 @@ export function resolveWorkerPrimaryAction(
   return null
 }
 
-/**
- * Plans 1 or N `agent.worker.spawn.request` payloads:
- * - Meta-Router auto-route (`route` set, no explicit `to`)
- * - Explicit single target or multi-target fan-out (with shared `wakeGroupId`)
- */
 export function planWorkerSpawns(opts: {
   parent: Agent
   prompt: string
@@ -633,12 +567,6 @@ export function planWorkerSpawns(opts: {
   }))
 }
 
-/**
- * Resolves explicit relative paths to pass to `agent.worker.apply.request` for
- * selective git worktree apply OR selective `isolated-dir` artifact copy.
- * Always returns explicit paths in displayed order so truncated lists never
- * apply unseen files by accident.
- */
 export function resolveSelectiveApplyPaths(allPaths: readonly string[], selected: ReadonlySet<string>): string[] {
   const out: string[] = []
   const seen = new Set<string>()
@@ -660,7 +588,6 @@ function splitWho(who: string): { provider: string; model?: string } {
   return model ? { provider, model } : { provider }
 }
 
-/** Parses host-generated orchestration delivery headlines into a clean label, provider & status badge. */
 export function parseDeliveryHeadline(firstLine: string): {
   kind: 'single' | 'multi' | 'generic'
   label?: string
@@ -689,7 +616,6 @@ export function parseDeliveryHeadline(firstLine: string): {
   return { kind: 'generic', label: firstLine.trim() }
 }
 
-/** Parses an orchestration delivery message (single or coalesced multi-worker) into structured cards. */
 export function parseDeliveryMessage(text: string): ParsedDelivery {
   const lines = text.split('\n')
   const firstLine = lines[0] ?? ''
@@ -744,13 +670,6 @@ export function parseDeliveryMessage(text: string): ParsedDelivery {
   }
 }
 
-/**
- * Matches a parsed delivery entry back to a live supervised worker only when the
- * match is unambiguous across label, provider, and (when present) model.
- * Pass all child workers (including archived) and optional `deliveredAt` ISO
- * timestamp so archived predecessors and later same-label workers cannot be
- * cross-linked.
- */
 export function matchDeliveredWorker(
   entry: DeliveryEntry,
   workers: readonly Agent[],
@@ -777,7 +696,6 @@ export function matchDeliveredWorker(
   return candidates[0].archived ? undefined : candidates[0]
 }
 
-/** Extracts a concise plain-text preview snippet (up to `maxChars`) from a Markdown assistant reply. */
 export function conciseReplyExcerpt(text: string, maxChars = 160): string {
   const cleaned = text
     .replace(/```[\s\S]*?```/g, ' ')
@@ -790,7 +708,6 @@ export function conciseReplyExcerpt(text: string, maxChars = 160): string {
   return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars - 1)}…` : cleaned
 }
 
-/** Formats rolled-up tree stats (`orchStats`) into a compact label (e.g. `1m 12s · $0.08`). */
 export function formatOrchStats(stats: AgentOrchStats | undefined): string {
   if (!stats) return ''
   const parts: string[] = []
@@ -804,7 +721,6 @@ export function formatOrchStats(stats: AgentOrchStats | undefined): string {
   return parts.join(' · ')
 }
 
-/** Compact human-readable file size (`512 B`, `4.2 KB`, `1.1 MB`). */
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`

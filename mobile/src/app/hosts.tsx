@@ -1,7 +1,3 @@
-// The computers paired: the one in use checked, another to switch to, and,
-// from the conversations, all of them in one list;
-// pairing another, renaming this one, forgetting it.
-
 import { router, useLocalSearchParams } from 'expo-router'
 import { Alert, View } from 'react-native'
 import { Icon } from '@/components/Icon'
@@ -26,7 +22,6 @@ export default function Hosts() {
   const all = useHosts(allShown) && !!chats
   const link = useLink()
   const host = currentHost()
-  // How the one in use is reached, under its name (not a caption over the list that repeats it).
   const how = link.label
   const rename = () => {
     if (!host) return
@@ -48,7 +43,6 @@ export default function Hosts() {
     ])
   }
   return (
-    // A menu: no title, only room for the grabber over the first card.
     <View className="bg-grouped pt-6 pb-2">
       <Section>
         {!!chats && hosts.length > 1 && (
@@ -74,7 +68,6 @@ export default function Hosts() {
               hint={inUse ? how : undefined}
               icon={COMPUTER}
               onPress={() => {
-                // Chosen over the conversations: its own alone.
                 if (chats && hosts.length > 1) showAllHosts(false)
                 if (!inUse) switchHost(h.id)
                 router.back()
@@ -100,14 +93,12 @@ export default function Hosts() {
           <Row danger title={t('Forget this computer')} icon={{ sf: 'trash', md: 'delete' }} onPress={forget} />
         )}
       </Section>
-      {/* Outside the cards: a section draws a hairline before each element it is given. */}
     </View>
   )
 }
 
 const Check = () => <Icon sf="checkmark" md="check" size={16} color="primary" weight="semibold" />
 
-/** How a computer beside the one in use is reached, while its conversations are listed too. */
 function Reached({ id }: { id: string }) {
   const session = useSessions((s) => s.sessions[id])
   return session ? <ReachedDot session={session} /> : null

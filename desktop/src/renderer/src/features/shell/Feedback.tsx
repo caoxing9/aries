@@ -1,10 +1,3 @@
-// Reporting an issue to Aries's repository on GitHub: what kind, a title, what
-// happened (and for a bug how, and what was expected), the versions it ran
-// on, and files: screenshots, recordings, logs (picked, pasted or dropped).
-// Submit files it through Aries's relay, no GitHub account needed, the files
-// kept by the relay and linked; "Open in GitHub" opens GitHub's new-issue
-// page filled with it, where files have to be dropped again.
-
 import { ExternalLink, FileText, Film, Paperclip, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
@@ -38,7 +31,6 @@ const useReport = create<{ open: boolean }>(() => ({ open: false }))
 
 export const openReportIssue = (): void => useReport.setState({ open: true })
 
-/** A file attached to the report: its bytes, and a picture of it when it is an image. */
 interface Attached {
   id: number
   name: string
@@ -50,7 +42,6 @@ interface Attached {
 
 let lastId = 0
 
-/** The file types the picker offers (the relay checks the bytes). */
 const ACCEPT =
   'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,text/*,.log,.txt,.json,.md,.yaml,.yml,.toml'
 
@@ -86,7 +77,6 @@ export function ReportIssueDialog() {
   const [refused, setRefused] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
-  // The latest, for adding files read one after another.
   const kept = useRef<Attached[]>([])
   kept.current = files
 

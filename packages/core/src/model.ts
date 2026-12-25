@@ -1,7 +1,3 @@
-// The service's records as this client reads them. The wire contract is
-// append-only (new fields and values come without notice), so everything is
-// read leniently from the JSON and what is not known is left alone.
-
 type Json = Record<string, unknown>
 
 const str = (v: unknown, key: string): string | undefined => {
@@ -38,7 +34,6 @@ export interface Project {
   id: string
   name: string
   rootPath: string
-  /** `git` | `non_git` | `directory` */
   kind: string
 }
 
@@ -56,9 +51,7 @@ export interface Workspace {
   projectRoot: string
   name: string
   directory: string
-  /** `local_checkout` | `worktree` | `directory` | `checkout` */
   kind: string
-  /** `needs_input` | `failed` | `running` | `waiting` (for the usage limit to lift) | `attention` | `done` */
   status: string
   branch?: string
   additions: number
@@ -66,9 +59,7 @@ export interface Workspace {
   activityAt: string
   pinned: boolean
   archiving: boolean
-  /** Its labels' names (`workspace.label.*`): dots on its row. */
   labels?: string[]
-  /** Its scripts and services (`paseo.json`), as sent: read by `features/review`. */
   scripts: unknown[]
 }
 
@@ -98,7 +89,6 @@ export function workspaceOf(v: unknown): Workspace | null {
   }
 }
 
-/** A choice: a mode, a thinking level. */
 export interface Opt {
   id: string
   label: string
@@ -115,12 +105,10 @@ const opts = (v: unknown, key: string): Opt[] =>
     .map(optOf)
     .filter((o): o is Opt => !!o)
 
-/** An agent's switch (Claude's fast mode) or choice, as the service lists it. */
 export interface Feature {
   id: string
   label: string
   description: string
-  /** `toggle`: on or off; `select`: one of `options`. */
   type: 'toggle' | 'select'
   value: boolean | string | null
   options: Opt[]
@@ -152,7 +140,6 @@ export interface Model {
   isDefault: boolean
   thinking: Opt[]
   defaultThinking?: string
-  /** The speeds it takes beyond the standard one (Codex's Fast, Ultrafast). */
   speeds?: Opt[]
   contextWindow?: number
 }
@@ -160,7 +147,6 @@ export interface Model {
 export interface ProviderCapabilities {
   readOnlyMode?: string
   enforcesReadOnly?: boolean
-  /** `sandbox` | `tool_strip` | `host_intercept` */
   readOnlyEnforcement?: string
   supportsDenialMessage?: boolean
   modeRanks?: Record<string, number>
@@ -176,36 +162,26 @@ export interface ProviderCapabilities {
 
 export interface Provider {
   id: string
-  /** Underlying CLI family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), when known. */
   family?: string
   label: string
-  /** `ready` | `loading` | `error` | `unavailable` */
   status: string
   enabled: boolean
-  /** Fast local credential check from service snapshot (true when installed and signed in). */
   signedIn?: boolean
   error?: string
   models: Model[]
   modes: Opt[]
   defaultMode?: string
-  /** User-chosen default model id for this provider (`config.providers[id].defaultModel`). */
   defaultModel?: string
-  /** User-chosen default thinking level id (`config.providers[id].defaultThinking`). */
   defaultThinking?: string
-  /** Whether lead agents / Meta-Router may pick this provider automatically (`false` = manual only). */
   allowAutoRoute?: boolean
-  /** Optional short specialty/role note surfaced to orchestration target discovery. */
   orchestrationNote?: string
   capabilities?: ProviderCapabilities
-  /** The plan its account is on, when its CLI tells it (Antigravity's): its models are the plan's. */
   plan?: ProviderPlan
 }
 
 export interface ProviderPlan {
   name: string
-  /** Its id (`free-tier`), when told. */
   id?: string
-  /** Where to raise it, when it can be raised (an https link). */
   upgradeUri?: string
 }
 
@@ -294,7 +270,6 @@ export function providerOf(v: unknown): Provider | null {
   }
 }
 
-/** Resolves `provider`'s preferred default model (user-configured defaultModel, else CLI default, else first). */
 export function providerDefaultModel(provider: Provider | undefined): Model | undefined {
   if (!provider?.models.length) return undefined
   if (provider.defaultModel) {
@@ -304,7 +279,6 @@ export function providerDefaultModel(provider: Provider | undefined): Model | un
   return provider.models.find((m) => m.isDefault) ?? provider.models[0]
 }
 
-/** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini` | `grok` | `dsh`), preferring snapshot metadata over id prefix. */
 export function providerFamily(provider: string, providers?: readonly Provider[]): string {
   const known = providers?.find((p) => p.id === provider)?.family
   if (known) return known
@@ -347,23 +321,14 @@ function familySiblingsFor(providerId: string, providers?: readonly Provider[]):
   if (enabledSiblings.some((p) => p.id === providerId)) {
     return enabledSiblings.length >= 2 ? enabledSiblings : []
   }
-  // Historical timeline / disabled account fallback: disambiguate against all configured providers in this family.
   const allSiblings = providers.filter((p) => providerFamily(p.id, providers) === fam)
   return allSiblings.length >= 2 ? allSiblings : []
 }
 
-/** True when 2+ providers share the same underlying CLI family (e.g. multiple Antigravity or Claude accounts). */
 export function providerHasFamilySiblings(providerId: string, providers?: readonly Provider[]): boolean {
   return familySiblingsFor(providerId, providers).length >= 2
 }
 
-/**
- * Compact 1–2 char corner badge (`AN`, `BO`, `CL`, `WO`, `公`) shown on a
- * provider's mark across the entire UI ONLY when 2+ providers share the same
- * CLI family/logo. Uses the first 2 uppercase characters of the provider's name
- * (or 1 CJK char), with deterministic collision fallback if siblings share the
- * same prefix (e.g. `"Claude Code"` + `"Claude Work"` -> `CC` / `CW`).
- */
 export function providerAliasBadge(providerId: string, providers?: readonly Provider[]): string | undefined {
   const siblings = familySiblingsFor(providerId, providers)
   if (siblings.length < 2) return undefined
@@ -381,7 +346,6 @@ export function providerAliasBadge(providerId: string, providers?: readonly Prov
   if (!mine) return firstTwoBadgeOf(providerId) || undefined
   if ((counts.get(mine) ?? 0) <= 1) return mine
 
-  // Deterministic collision resolution only when 2+ siblings share the exact same first 2 letters.
   const used = new Set<string>()
   for (const s of siblings) {
     const raw = rawById.get(s.id) ?? ''
@@ -409,7 +373,6 @@ export function providerAliasBadge(providerId: string, providers?: readonly Prov
     const idTailBadge = idTail ? firstTwoBadgeOf(idTail) : ''
 
     const candidates = [
-      // Prefer keeping the base/default account's plain first-2-letters (`CL`), then word initials (`CW`, `C2`).
       s.id.toLowerCase() === fam.toLowerCase() ? raw : '',
       initialsCandidate,
       suffixTwo,
@@ -440,7 +403,6 @@ export interface PermissionAction {
 
 export interface Permission {
   id: string
-  /** `tool` | `plan` | `question` | `mode` | `other` */
   kind: string
   input?: Json
   detail?: Json
@@ -449,21 +411,11 @@ export interface Permission {
   title: string
   description: string
   actions: PermissionAction[]
-  /**
-   * A question that need not hold the agent up: when (Unix ms) the service
-   * lets it go unanswered and the agent goes on with its own recommendation,
-   * unless someone starts on an answer first (`snoozePermission`).
-   */
   autoResolveAt?: number
 }
 
-/** How long a question with `autoResolveAt` goes unremarked before its countdown shows (as Codex's own client). */
 export const AUTO_RESOLVE_SHOWN_MS = 60_000
 
-/**
- * The countdown to show on a question that goes on without an answer:
- * seconds left, once in the last minute; `undefined` before that or if it waits.
- */
 export function autoResolveSecondsLeft(p: Permission, now: number): number | undefined {
   if (p.autoResolveAt === undefined) return undefined
   const left = p.autoResolveAt - now
@@ -520,18 +472,13 @@ export function permissionOf(v: unknown): Permission | null {
 }
 
 export interface Question {
-  /** Optional stable field key (e.g. ACP elicitation property name). */
   id?: string
-  /** What the answer is keyed by. */
   header: string
   question: string
   options: { label: string; description: string }[]
   multi: boolean
-  /** False when the field may be left empty (optional elicitation field). Defaults to true. */
   required?: boolean
-  /** Pre-selected or pre-filled value from schema default. */
   defaultValue?: string | string[]
-  /** Whether a free-text "Other" input is offered alongside options. Defaults to true. */
   allowOther?: boolean
 }
 
@@ -580,7 +527,6 @@ export interface WorkerArtifact {
 
 export interface BoardItem {
   id: string
-  /** `note` | `file` | `diff` | `verdict` */
   kind: string
   title: string
   summary: string
@@ -638,13 +584,9 @@ export function boardOf(v: unknown): CollabBoard | null {
 export interface AgentLineage {
   parentAgentId?: string
   rootAgentId?: string
-  /** `worker` | `reviewer` | `side` | `compare` | `handoff` */
   role?: string
-  /** `supervised` | `promoted` */
   visibility?: string
-  /** `shared-readonly` | `worktree` | `isolated-dir` | `shared-rw` */
   isolation?: string
-  /** Who owns consuming this worker's deliverables: `'agent'` (orchestrated scaffolding) | `'user'` (explicit UI launch). */
   managedBy?: string
   userMention?: boolean
   depth?: number
@@ -659,18 +601,14 @@ export interface AgentLineage {
   workspaceDir?: string
   appliedAt?: string
   appliedPaths?: string[]
-  /** Set when worktree/artifacts were objectively settled (`applied` | `merged` | `empty` | `cleaned` | `removed`). */
   settledAt?: string
   settledReason?: string
-  /** Honest terminal outcome: `'completed'` | `'interrupted'` | `'failed'` | `'canceled'`. */
   outcome?: string
   interruptedReason?: string
   worktreeRemoved?: boolean
   diffStat?: WorkerDiffStat
   artifacts?: WorkerArtifact[]
-  /** How parent context was inherited for side chats: `'fork'` (native) | `'brief'` (portable). */
   contextMode?: string
-  /** Concise human-readable Meta-Router explanation when auto-routed or resolved via fallback. */
   routeReason?: string
 }
 
@@ -689,14 +627,10 @@ export interface AgentOrchStats {
   totalDurationMs?: number
 }
 
-/** Provider-neutral lifecycle contract emitted by the service for supervised work. */
 export interface AgentExecution {
   version?: number
-  /** `conversation` | `review` | `consult` | `research` | `implement` | `handoff` */
   intent?: string
-  /** `interactive` | `read_only` | `isolated_write` | `shared_write` */
   profile?: string
-  /** `idle` | `planned` | `starting` | `running` | `waiting` | `recovering` | terminal */
   phase?: string
   attempt?: number
   recoveryAttempts?: number
@@ -705,7 +639,6 @@ export interface AgentExecution {
   detail?: string
 }
 
-/** Backend-owned worker projection. Clients consume it before legacy lineage fallbacks. */
 export interface AgentWorkerState {
   phase?: string
   interruption?: { code?: string; message?: string }
@@ -740,51 +673,32 @@ export interface Agent {
   contextUsed?: number
   contextMax?: number
   costUsd?: number
-  /** `initializing` | `idle` | `running` | `error` | `closed` */
   status: string
   requiresAttention: boolean
   attentionReason?: string
-  /** What its last turn failed of, in a line (its timeline has the whole); gone once a turn ends otherwise. */
   lastError?: string
   archived: boolean
   pinned: boolean
-  /** Its notifications are off but for a question, an approval or a failure (the label `aries.muted`). */
   muted?: boolean
-  /** Its title was given by someone (Rename; the label `aries.named`), not taken from its first message. */
   named?: boolean
-  /** The sidebar group of the user's it is in (the label `aries.group`). */
   group?: string
-  /** Started by a schedule's run (the label `paseo.schedule-id`). */
   scheduled?: boolean
   pending: Permission[]
   lastUserMessageAt: string
   promptSuggestion?: string
   habitSuggestions?: HabitSuggestion[]
-  /** The provider's own session (Claude Code's), when it has one. */
   sessionId?: string
-  /** Its switches and choices (fast mode, …). */
   features?: Feature[]
-  /** Extra directories the agent may access beyond `cwd` (Antigravity `--add-dir` / ACP `additionalDirectories`). */
   additionalDirectories?: string[]
-  /** Orchestration provenance & worker metadata, when part of a multi-agent tree. */
   lineage?: AgentLineage
-  /** Previous provider segments from seamless in-place handoffs. */
   segments?: AgentSegment[]
-  /** Set when the user stops a parent agent, halting automatic delegation/wakeups until resumed. */
   collaborationStopped?: boolean
-  /** Consecutive failed delegated workers since last success or human message. */
   consecutiveWorkerFailures?: number
-  /** Number of settled worker deliveries currently queued in this parent's inbox. */
   pendingInboxCount?: number
-  /** Number of active (running/settling) notifying child workers this parent is waiting on. */
   waitingOnWorkers?: number
-  /** Stopped by its plan's usage limit: when it goes on by itself (ISO), the limit lifted. */
   continueAt?: string
-  /** Rolled-up orchestration tree stats when this conversation has supervised workers. */
   orchStats?: AgentOrchStats
-  /** Canonical execution state. Legacy lineage outcome fields remain as a compatibility projection. */
   execution?: AgentExecution
-  /** Canonical supervised-worker view. Absent on older service snapshots. */
   workerState?: AgentWorkerState
 }
 
@@ -1006,7 +920,6 @@ export const isRunning = (a: Agent): boolean => a.status === 'running' || a.stat
 
 export type WorkerOutcome = 'running' | 'waiting' | 'interrupted' | 'failed' | 'canceled' | 'completed'
 
-/** Honest lifecycle outcome for a supervised worker, separating policy/empty-reply interruptions from clean completions. */
 export function workerOutcome(a: Agent): WorkerOutcome {
   if (a.pending.length > 0) return 'waiting'
   if (isRunning(a)) return 'running'
@@ -1052,7 +965,6 @@ export function workerOutcome(a: Agent): WorkerOutcome {
   return 'completed'
 }
 
-/** Canonical human-readable reason for an interrupted execution, with legacy fallback. */
 export function workerExecutionReason(a: Agent): string | undefined {
   return (
     a.workerState?.interruption?.message?.trim() ||
@@ -1062,25 +974,16 @@ export function workerExecutionReason(a: Agent): string | undefined {
   )
 }
 
-/** True when a worker's isolated output has already been applied, merged, emptied, or removed. */
 export function isWorkerSettled(a: Agent): boolean {
   const l = a.lineage
   return !!(l?.appliedAt || l?.settledAt || l?.worktreeRemoved)
 }
 
-/** True when a worktree worker has a non-empty recorded diffStat. */
 export function hasWorkerWorktreeDiff(a: Agent): boolean {
   const d = a.lineage?.diffStat
   return (d?.files.length ?? 0) > 0 || (d?.additions ?? 0) > 0 || (d?.deletions ?? 0) > 0
 }
 
-/**
- * Single source of truth for whether a worker should surface a human-facing "Apply / Copy"
- * affordance or "Ready to apply" attention indicator:
- * - Never while running, archived, or already settled (`appliedAt` / `settledAt` / `worktreeRemoved`).
- * - Agent-managed worktrees (`managedBy === 'agent'`) belong to the orchestrating lead agent and
- *   escalate if the parent stops/errors or finishes a user mention with unconsumed changes.
- */
 export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
   if (a.archived || isRunning(a) || isWorkerSettled(a)) return false
   if (a.workerState?.deliverable) return a.workerState.deliverable.actionable === true
@@ -1091,7 +994,6 @@ export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
     (l.isolation === 'isolated-dir' && (l.artifacts?.length ?? 0) > 0)
   if (!hasOutput) return false
   if (l.managedBy === 'agent') {
-    // One the usage limit stopped is not stranded: it goes on by itself (`continueAt`).
     const parentStranded = !!parent?.collaborationStopped || (parent?.status === 'error' && !parent.continueAt)
     if (!l.userMention || parentStranded) return parentStranded
     return (
@@ -1105,7 +1007,6 @@ export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
   return true
 }
 
-/** True when an idle settled worker still has an on-disk worktree or runDir that can be reclaimed. */
 export function hasCleanableWorkerWorktree(a: Agent): boolean {
   const l = a.lineage
   if (a.archived || isRunning(a) || !l || l.worktreeRemoved) return false
@@ -1117,9 +1018,7 @@ export const MAX_CONSECUTIVE_WORKER_FAILURES = 3
 
 export interface WorkerPhaseGroup {
   id: string
-  /** Display label for this wave/phase (humanized from `wakeGroupId` when present). */
   label: string
-  /** Raw `wakeGroupId` when workers belong to an explicit wake group. */
   wakeGroupId?: string
   workers: Agent[]
   activeCount: number
@@ -1149,7 +1048,6 @@ function humanizeGroupId(raw: string): string {
     .join(' ')
 }
 
-/** Lower number = higher attention urgency inside a phase list (anomalies & active work always surface first). */
 export function workerUrgencyRank(w: Agent, parent?: Agent): number {
   const out = workerOutcome(w)
   if (out === 'waiting') return 0
@@ -1160,14 +1058,6 @@ export function workerUrgencyRank(w: Agent, parent?: Agent): number {
   return 5
 }
 
-/**
- * Groups supervised workers into chronological waves/phases:
- * - Workers sharing a `wakeGroupId` stay together as one phase.
- * - Adjacent ungrouped workers created within 90s share a wave; standalone older workers
- *   keep their own compact phase so multi-PR sessions stay structured instead of flat.
- * - Within each phase, urgent/active/interrupted/actionable workers sort ahead of calm
- *   settled history so problems are never truncated out of view.
- */
 export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): WorkerPhaseGroup[] {
   const sorted = [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   const groups: WorkerPhaseGroup[] = []
@@ -1251,10 +1141,8 @@ export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): 
   return groups
 }
 
-/** True when `a` is a supervised child worker rolled up under its parent instead of cluttering the sidebar. */
 export const isSupervisedWorker = (a: Agent): boolean => !!a.parentId && a.lineage?.visibility !== 'promoted'
 
-/** Whether `a` is muted, or the conversation it is a supervised worker of (as the service's `push::muted`). */
 export function isMuted(a: Agent, agents: Record<string, Agent>): boolean {
   const seen = new Set<string>()
   for (let at: Agent | undefined = a; at && !seen.has(at.id);) {
@@ -1302,11 +1190,6 @@ function parentChildIndex(agents: Record<string, Agent>) {
   return cached
 }
 
-/**
- * Active (non-archived) supervised worker subtree under `parentId`, oldest first.
- * Traverses recursively through nested supervised workers (`root -> worker -> grandchild`)
- * with cycle protection while stopping recursion at promoted standalone conversations.
- */
 export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: string): Agent[] {
   const index = parentChildIndex(agents)
   const hit = index.results.get(parentId)
@@ -1321,8 +1204,6 @@ export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: str
     if (!kids) continue
     for (const a of kids) {
       if (visited.has(a.id)) continue
-      // Only include promoted children directly attached to the queried `parentId`;
-      // never descend into promoted standalone threads' subtrees.
       if (cur !== parentId && !isSupervisedWorker(a)) continue
       visited.add(a.id)
       out.push(a)
@@ -1334,12 +1215,6 @@ export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: str
   return out
 }
 
-/**
- * Pending permissions for `agentId` plus any bubbled up recursively from its supervised
- * worker subtree (`root -> worker -> grandchild`).
- * Pass `excludeWorkerId` when that worker is already visibly docked beside the main thread
- * so the same permission card is never rendered twice side-by-side.
- */
 export function bubbledPendingOf(
   agents: Record<string, Agent>,
   agentId: string,
@@ -1358,11 +1233,6 @@ export function bubbledPendingOf(
   return out
 }
 
-/**
- * Chronological provider trail for an agent (historical in-place handoff segments
- * followed by its active provider), collapsing consecutive duplicate providers so
- * stacked badges stay crisp and readable.
- */
 export function providerTrailOf(agent: Agent): { provider: string; model?: string }[] {
   const raw: { provider: string; model?: string }[] = []
   for (const seg of agent.segments ?? []) {
@@ -1381,7 +1251,6 @@ export function providerTrailOf(agent: Agent): { provider: string; model?: strin
   return out
 }
 
-/** The agents list's entries: `{agent: {...}}` or the agent itself. */
 export function agentsOf(payload: unknown): Agent[] {
   return arr(payload, 'entries')
     .map((e) => agentOf(obj(e, 'agent') ?? e))

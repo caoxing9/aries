@@ -143,7 +143,6 @@ describe('an @ chip opened', () => {
     expect(mentionPath('/w/aries', 'mobile/src/')).toBe('mobile/src')
     expect(mentionPath(undefined, 'docs/')).toBe('docs')
     expect(mentionPath('/w/aries', '/w/aries/')).toBe('.')
-    // another workspace's path, by its start, is left as it is
     expect(mentionPath('/w/aries', '/w/aries-2/x.ts')).toBe('/w/aries-2/x.ts')
   })
 })
@@ -155,17 +154,14 @@ describe('attachment undo cache bounds and session reset', () => {
       addImage(K, image(`img-${i}.png`))
       const chip = useChat.getState().chips[K].at(-1)!
       chips.push(chip)
-      // Deleting the chip moves the attachment out of the draft into `kept`.
       draftTyped(K, '', [])
     }
 
-    // Oldest 5 attachments were evicted from `kept`, so undo does not restore them.
     for (let i = 0; i < 5; i++) {
       draftTyped(K, OBJECT, [chips[i]])
       expect(attachmentsOf(K)).toHaveLength(0)
     }
 
-    // Newest MAX_KEPT_ATTACHMENTS remain restorable on undo.
     draftTyped(K, OBJECT, [chips[5]])
     expect(attachmentsOf(K).map((a) => a.name)).toEqual(['img-5.png'])
     draftTyped(K, OBJECT, [chips[MAX_KEPT_ATTACHMENTS + 4]])
@@ -204,7 +200,6 @@ describe('attachment undo cache bounds and session reset', () => {
     expect(sendMessage).toHaveBeenCalledTimes(1)
     expect(attachmentsOf(K)).toHaveLength(0)
 
-    // Undoing the chip after sending must NOT resurrect the sent image payload from `kept`.
     draftTyped(K, OBJECT, [chip])
     expect(attachmentsOf(K)).toHaveLength(0)
     bindSession(null)
@@ -237,7 +232,6 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     await loadSubTimeline('parent-1', 'sub-1')
     request.mockClear()
 
-    // While watched, an upsert event refreshes the sub-agent timeline.
     handlers.get('agent.provider_subagents.update')?.({
       kind: 'upsert',
       subagent: { id: 'sub-1', parentAgentId: 'parent-1', status: 'running', title: 'S1' },
@@ -245,7 +239,6 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     await Promise.resolve()
     expect(request).toHaveBeenCalledTimes(1)
 
-    // Once closed, update events do NOT keep polling the closed sub-agent.
     unwatch1()
     request.mockClear()
     handlers.get('agent.provider_subagents.update')?.({
@@ -255,7 +248,6 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     await Promise.resolve()
     expect(request).not.toHaveBeenCalled()
 
-    // Loading more than MAX_SUB_TIMELINES evicts oldest closed timelines while protecting watched ones.
     const unwatchProtected = watchSubTimeline('sub-protected')
     await loadSubTimeline('parent-1', 'sub-protected')
     for (let i = 0; i < MAX_SUB_TIMELINES + 4; i++) {
@@ -277,7 +269,6 @@ describe('another conversation mentioned', () => {
   const agent = (id: string, title: string, status = 'idle') =>
     ({ id, title, status, provider: 'claude', cwd: '/w', pending: [], updatedAt: '1' }) as unknown as Agent
 
-  /** A session with the conversations `K` and `other`; `other`'s words come when `arrive` is called. */
   function bind(status = 'idle') {
     const state = {
       agents: { [K]: agent(K, 'Here', status), other: agent('other', 'Fix login') } as Record<string, Agent>,

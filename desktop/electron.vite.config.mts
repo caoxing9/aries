@@ -4,9 +4,6 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  // The main process's packages go into its bundle: the packaged app then
-  // carries no node_modules at all (`electron-builder.yml`). A package the
-  // main process imports and this list lacks is missing in a packaged app.
   main: {
     build: {
       externalizeDeps: {
@@ -20,14 +17,12 @@ export default defineConfig({
           'fflate',
           'qrcode',
           'tweetnacl',
-          // The workspace's own packages, TypeScript sources.
           '@aries/core',
           '@aries/bridge',
         ],
       },
     },
   },
-  // The app's preload, and the island's at the notch (`src/main/island.ts`).
   preload: {
     build: {
       rollupOptions: {

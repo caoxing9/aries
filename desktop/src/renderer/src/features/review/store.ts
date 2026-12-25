@@ -1,7 +1,3 @@
-// Code review's state: each checkout's changes (live while the Changes
-// page or a diff tab shows them), its git status and pull request, the git
-// action running, and the review being written.
-
 import { create } from 'zustand'
 import { parsePullRequestUrl } from '@aries/core/github'
 import type { Workspace } from '@aries/core/model'
@@ -27,16 +23,11 @@ export type Dialog = { kind: 'commit'; cwd: string } | { kind: 'branch'; cwd: st
 interface ReviewState {
   changes: Record<string, Changes>
   status: Record<string, GitStatus>
-  /** `null`: the branch has no pull request; absent: not known yet. */
   prs: Record<string, PullRequest | null>
-  /** The git action running in a checkout, by its label. */
   busy: Record<string, string>
-  /** The review being written, by checkout: its line comments. */
   comments: Record<string, LineComment[]>
-  /** The note with it, by `noteKey` (a diff tab's own). */
   notes: Record<string, string>
   dialog: Dialog | null
-  /** The checkout whose changes are live now (the Changes panel shows them). */
   watching: string | null
 }
 
@@ -57,7 +48,6 @@ const get = useReview.getState
 const patch = <T>(key: keyof ReviewState, id: string, value: T) =>
   set((s) => ({ [key]: { ...(s[key] as Record<string, T>), [id]: value } }) as Partial<ReviewState>)
 
-/** A request whose answer may carry `error: {message}` rather than fail. */
 async function ask(type: string, body: Json, timeoutMs?: number): Promise<Json> {
   const payload = await client.request(type, body, timeoutMs)
   const error = errorOf(payload)
@@ -65,12 +55,7 @@ async function ask(type: string, body: Json, timeoutMs?: number): Promise<Json> 
   return payload
 }
 
-// ---------------------------------------------------------------------------
-// Changes, live
-
-/** The checkout whose changes are watched: one at a time, as the service has it. */
 let watched: string | null = null
-/** How many views watch it (the Changes page and a diff tab may both). */
 let watchers = 0
 
 function setChanges(cwd: string, payload: Json): void {
@@ -94,7 +79,6 @@ function subscribe(cwd: string): void {
     })
 }
 
-/** Watches `cwd`'s changes until the returned function is called. */
 export function watchChanges(cwd: string): () => void {
   if (watched === cwd) watchers++
   else {
@@ -120,7 +104,6 @@ onServiceEvent('checkout_diff_update', (p) => {
   const cwd = typeof p.cwd === 'string' ? p.cwd : ''
   if (!cwd) return
   setChanges(cwd, p)
-  // The tree changed: so may have whether it is dirty.
   refreshStatus(cwd)
 })
 
@@ -128,17 +111,10 @@ onConnected(() => {
   if (watched) subscribe(watched)
 })
 
-// ---------------------------------------------------------------------------
-// Status and pull request
-
 const statusAt: Record<string, number> = {}
 const statusLater: Record<string, ReturnType<typeof setTimeout>> = {}
 const prAt: Record<string, number> = {}
 
-/**
- * Reads `cwd`'s git status again: at most every 2 s unless `force`; one
- * asked for sooner is read when the 2 s are up.
- */
 export function refreshStatus(cwd: string, force = false): void {
   const now = Date.now()
   const wait = 2000 - (now - (statusAt[cwd] ?? 0))
@@ -157,14 +133,12 @@ export function refreshStatus(cwd: string, force = false): void {
     .catch(() => {})
 }
 
-/** Asks GitHub about the branch's pull request (at most every 30 s unless `force`). */
 export function refreshPr(cwd: string, force = false): void {
   const now = Date.now()
   if (!force && now - (prAt[cwd] ?? 0) < 30_000) return
   prAt[cwd] = now
   ask('checkout_pr_status_request', { cwd }, 60_000)
     .then((p) => patch('prs', cwd, pullRequestOf(p)))
-    // No `gh`, no remote, not signed in: no pull request to show.
     .catch(() => patch('prs', cwd, null))
 }
 
@@ -172,9 +146,6 @@ export function refreshGit(cwd: string, force = false): void {
   refreshStatus(cwd, force)
   refreshPr(cwd, force)
 }
-
-// ---------------------------------------------------------------------------
-// Git actions
 
 export type GitAction =
   | { kind: 'commit'; message: string }
@@ -186,7 +157,6 @@ export type GitAction =
   | { kind: 'create-pr' }
   | { kind: 'merge-pr'; method: 'squash' | 'merge' | 'rebase' }
 
-/** The action's name (English: `t` it to show it). */
 export function actionLabel(a: GitAction): string {
   switch (a.kind) {
     case 'commit':
@@ -211,7 +181,6 @@ export function actionLabel(a: GitAction): string {
 function requestOf(cwd: string, a: GitAction): [string, Json] {
   switch (a.kind) {
     case 'commit':
-      // Without a message, the service writes one.
       return [
         'checkout_commit_request',
         a.message.trim() ? { cwd, addAll: true, message: a.message } : { cwd, addAll: true },
@@ -262,7 +231,6 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
       return { busy }
     })
     refreshGit(cwd, true)
-    // The changes as they are now, not at the next look the service takes.
     if (watched === cwd) subscribe(cwd)
   }
 }
@@ -275,9 +243,6 @@ export async function searchBranches(cwd: string, query: string): Promise<string
 export function openDialog(dialog: Dialog | null): void {
   set({ dialog })
 }
-
-// ---------------------------------------------------------------------------
-// The review
 
 export function addComment(cwd: string, comment: Omit<LineComment, 'id'>): void {
   const list = get().comments[cwd] ?? []
@@ -292,20 +257,17 @@ export function removeComment(cwd: string, id: string): void {
   )
 }
 
-/** Where a note is kept: a diff tab's own, of one file or of all (`null`). */
 export const noteKey = (cwd: string, path: string | null): string => `${cwd}\0${path ?? ''}`
 
 export function setNote(cwd: string, path: string | null, note: string): void {
   patch('notes', noteKey(cwd, path), note)
 }
 
-/** The comments a diff tab sends: on its file, or all of them. */
 export function commentsFor(cwd: string, path: string | null): LineComment[] {
   const all = get().comments[cwd] ?? []
   return path ? all.filter((c) => c.path === path) : all
 }
 
-/** The conversation a review goes to: the one open, else the last spoken to. */
 export function reviewTarget(workspace: Workspace): string | undefined {
   const { view, agents } = useApp.getState()
   if (view.kind === 'workspace' && view.workspaceId === workspace.id && view.agentId && agents[view.agentId])
@@ -316,10 +278,6 @@ export function reviewTarget(workspace: Workspace): string | undefined {
   )[0]?.id
 }
 
-/**
- * Words selected in a diff, quoted at the start of the conversation's
- * composer under where they are from: `` `src/a.ts:12-14` ``.
- */
 export function quoteDiff(
   workspace: Workspace,
   path: string,
@@ -338,7 +296,6 @@ export function quoteDiff(
   else notify(tf('Quoted in “{}”', agents[agentId]?.title ?? ''))
 }
 
-/** Sends a diff tab's comments and note as one message (steering a turn underway); `true` once sent. */
 export async function sendReview(workspace: Workspace, path: string | null): Promise<boolean> {
   const cwd = workspace.directory
   const comments = commentsFor(cwd, path)

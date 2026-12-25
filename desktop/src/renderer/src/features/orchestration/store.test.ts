@@ -425,12 +425,10 @@ describe('M3 Meta-Router, multi-target fan-out & compare helpers', () => {
     setTreeExpanded('parent-2', true)
     expect(tree()).toEqual({ 'parent-1': false, 'parent-2': true })
 
-    // Unchanged: the same object, so nothing subscribed to it renders again.
     const before = tree()
     setTreeExpanded('parent-1', false)
     expect(tree()).toBe(before)
 
-    // Left to the default again (open while a subtask needs attention).
     setTreeExpanded('parent-1', null)
     expect(tree()).toEqual({ 'parent-2': true })
     setTreeExpanded('parent-2', null)
@@ -461,7 +459,6 @@ describe('dismissProblem & dismissAllProblems', () => {
       },
     }))
 
-    // Duplicate IDs are deduplicated and a single success toast is emitted.
     const cleared = await dismissAllProblems(['a1', 'a1', 'a2'])
     expect(cleared).toBe(2)
     expect(req).toHaveBeenCalledTimes(2)
@@ -469,7 +466,6 @@ describe('dismissProblem & dismissAllProblems', () => {
     expect(useApp.getState().agents.a1?.requiresAttention).toBe(false)
     expect(useNotice.getState().notice?.tone).toBe('info')
 
-    // Partial failure emits a single error toast (never an N-toast storm or conflicting success toast).
     req.mockReset()
     let calls = 0
     req.mockImplementation(async (_type, body) => {
@@ -497,7 +493,6 @@ describe('dismissProblem & dismissAllProblems', () => {
     expect(notifySpy).toHaveBeenCalledTimes(1)
     expect(useNotice.getState().notice?.tone).toBe('error')
 
-    // Concurrent dismiss + resume on the same agentId cannot send competing RPCs.
     req.mockReset()
     let release!: () => void
     const gate = new Promise<void>((r) => {

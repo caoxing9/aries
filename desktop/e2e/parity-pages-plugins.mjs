@@ -1,10 +1,3 @@
-// The Integrations, Plugins, Usage and History pages and their dialogs, in
-// English and in Chinese, screenshotted
-// (`e2e/shots/parity-plugins-<lang>-*.png`).
-// Session logs of Claude Code and Codex are written into the throwaway
-// home first, so Usage has days and models to show; a space is made for
-// its monthly limit.
-//   pnpm run build && node e2e/parity-pages-plugins.mjs
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -13,7 +6,6 @@ import { launch } from './harness.mjs'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
-/** A few days of Claude Code's and Codex's session lines. */
 function sessionLogs() {
   const now = Date.now()
   const claude = []
@@ -75,13 +67,11 @@ async function run(lang) {
   const shot = (name) => t.shot(`parity-plugins-${lang}-${name}`)
   const zh = lang === 'zh'
   const tr = (en, cn) => (zh ? cn : en)
-  /** Runs one of the app's commands, as the menu bar does. */
   const command = (id) =>
     app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('menu', id), id)
   const step = (name) => console.log(`parity-plugins ${lang}: ${name}`)
   let space = null
   try {
-    // An integration of the test's own, with every kind of setting.
     const acme = join(t.home, 'acme')
     mkdirSync(join(acme, '.aries-plugin'), { recursive: true })
     writeFileSync(
@@ -227,7 +217,6 @@ async function run(lang) {
     if (!made.ok) throw new Error(`space: ${made.error}`)
     const state = await page.evaluate(() => window.aries.hosts.state())
     space = state.spaces.find((s) => s.kind === 'space')?.home ?? null
-    // Settings › Connections (Pair a device opens it, with its pairing dialog, put away), the space's row.
     await command('hosts.pair')
     await page.getByRole('dialog').waitFor()
     await page.keyboard.press('Escape')
@@ -255,7 +244,6 @@ async function run(lang) {
     step('ok')
   } finally {
     await t.close()
-    // The space's own service, which the harness does not know of.
     if (space) {
       try {
         execFileSync(join(repo, 'target', 'debug', 'aries-service'), ['daemon', 'stop', '--home', space], {

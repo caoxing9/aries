@@ -1,6 +1,3 @@
-// Ticking rows of a list (Import, History): one at a time, every one, or
-// with ⇧ every one since the last ticked.
-
 import { Check, Minus } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
@@ -39,7 +36,6 @@ export function Tick({
   )
 }
 
-/** Which rows are ticked, by id; `order` is the rows as they are shown, which a ⇧ press runs along. */
 export function usePicked(order: string[]) {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const last = useRef<string | null>(null)
@@ -60,7 +56,6 @@ export function usePicked(order: string[]) {
     else tick([id], on)
     last.current = id
   }
-  /** Whether all of `ids` are ticked, none, or some. */
   const state = (ids: string[]): boolean | 'mixed' => {
     const on = ids.filter((id) => picked.has(id)).length
     return on === 0 ? false : on === ids.length ? true : 'mixed'

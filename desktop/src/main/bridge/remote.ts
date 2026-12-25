@@ -1,16 +1,3 @@
-// Reaching another computer's service (`@aries/bridge/host`, as the phone
-// app does): a pairing link's LAN bridge when it answers here (found by
-// Bonjour or at an address pairing gave), else peer to peer (`aries-p2p
-// dial`) and its place at the relay, in the order preferred, all
-// end to end encrypted with the pairing token as the first frame; or an
-// address reached directly (LAN, Tailscale, a tunnel) with the service's
-// password.
-//
-// The renderer talks to the service the same way whichever host it is: a
-// WebSocket on loopback and a hello with a credential. For another host
-// that socket is this proxy's, which holds the keys and the password, so
-// they never reach the page.
-
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import WebSocket, { WebSocketServer } from 'ws'
@@ -28,15 +15,11 @@ type Upstream = host.Upstream
 type Via = host.Via
 
 export interface ConnectOptions {
-  /** Look for a bridge with Bonjour (off in tests). */
   bonjour?: boolean
-  /** Reaches computers peer to peer; none: not tried. */
   dialer?: P2pDialer | null
-  /** Which way is tried first away from the LAN, as set now. */
   prefer?: () => host.PathPreference
 }
 
-/** This Mac as a client of another computer: `ws`'s sockets, its name, its probes, Bonjour and peer to peer. */
 function env(options: ConnectOptions = {}): host.HostEnv {
   const dialer = options.dialer
   return {
@@ -55,11 +38,9 @@ function env(options: ConnectOptions = {}): host.HostEnv {
   }
 }
 
-/** Opens a session with the host at `url` (a pairing link, or an address). */
 export const connectHost = (url: string, options: ConnectOptions = {}): Promise<Upstream> =>
   host.connectHost(env(options), url, { prefer: options.prefer?.() })
 
-/** Asks the bridge at `addr` to pair this computer, as a phone does. */
 export const requestPair = (
   addr: string,
   key: Uint8Array,
@@ -74,11 +55,6 @@ export interface ProxyStatus {
   error: string | null
 }
 
-/**
- * A loopback WebSocket the renderer connects to as to its own service; each
- * connection opens a session with the remote host and passes frames both
- * ways. Its token is the credential the renderer says hello with.
- */
 export class RemoteProxy {
   readonly token = randomBytes(24).toString('hex')
   private server: Server | null = null
@@ -144,8 +120,6 @@ export class RemoteProxy {
         return
       }
       this.setStatus({ via: upstream.via, error: null })
-      // The page's credential is this proxy's own: the host gets its
-      // password, or nothing (a bridge adds its machine's credential).
       delete hello.auth
       if (this.password) hello.auth = { kind: 'password', password: this.password }
       let heard = Date.now()
@@ -153,17 +127,12 @@ export class RemoteProxy {
         heard = Date.now()
         page.send(frame)
       })
-      // The hello first: what the page sent meanwhile comes after it.
       upstream.send(JSON.stringify(hello))
       page.onFrame((frame) => upstream.send(frame))
-      // A ping every 10 s, which the service answers: a connection silent
-      // for longer than 25 s is dead (a relay that dropped it, sleep).
       const ping = setInterval(() => {
         if (Date.now() - heard > 25_000) upstream.close()
         else upstream.send(JSON.stringify({ type: 'ping' }))
       }, 10_000)
-      // Through the relay with a LAN bridge to find: looked for now and
-      // then; when it answers, the page reconnects, and comes over the LAN.
       const link = upstream.via === 'relay' ? parsePairingLink(this.url) : null
       const lanCheck = link?.lan
         ? setInterval(() => {

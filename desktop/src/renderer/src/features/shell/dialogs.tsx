@@ -1,8 +1,3 @@
-// The dialogs the frame opens (those the sidebar's rows and the host menu
-// ask for): renaming a conversation,
-// a workspace, a project or a host; archiving a workspace; its labels; a new
-// space; adding a host. One at a time, mounted once (`FrameDialogs`).
-
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { create } from 'zustand'
@@ -23,11 +18,8 @@ export type FrameDialog =
   | { kind: 'rename-workspace'; id: string; name: string }
   | { kind: 'rename-project'; id: string; name: string }
   | { kind: 'rename-host'; id: string; name: string }
-  /** A group of the user's (a customer, a matter). */
   | { kind: 'rename-group'; id: string; name: string }
-  /** A new group; with `agentId`, that conversation put in it. */
   | { kind: 'new-group'; agentId?: string }
-  /** A space on this Mac; `id` null: the first one, this Mac's own service. */
   | { kind: 'rename-space'; id: string | null; name: string }
   | { kind: 'archive-workspace'; id: string; name: string }
   | { kind: 'labels'; workspaceId: string }
@@ -39,7 +31,6 @@ const useDialog = create<{ dialog: FrameDialog | null }>(() => ({ dialog: null }
 export const openFrameDialog = (dialog: FrameDialog): void => useDialog.setState({ dialog })
 const close = () => useDialog.setState({ dialog: null })
 
-/** A label's colour. */
 export function labelTone(name: string): string {
   switch (name) {
     case 'sky':
@@ -156,7 +147,6 @@ export function FrameDialogs() {
   }
 }
 
-/** A workspace's labels: the ones made so far, each pressed on or off, and a new one with its colour. */
 function LabelsDialog({ workspaceId }: { workspaceId: string }) {
   const assigned = useApp((s) => s.workspaces[workspaceId]?.labels) ?? []
   const catalog = useApp((s) => s.labelColors)
@@ -235,7 +225,6 @@ function LabelsDialog({ workspaceId }: { workspaceId: string }) {
   )
 }
 
-/** Names a new space: its own projects and conversations on this Mac. */
 function NewSpaceDialog() {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)

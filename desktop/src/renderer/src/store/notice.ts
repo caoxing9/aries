@@ -1,6 +1,3 @@
-// The notice over the main surface: one at a time, gone after 8 seconds, with an
-// action (Undo, after archiving) when it has one.
-
 import { create } from 'zustand'
 
 export interface NoticeAction {
@@ -26,7 +23,6 @@ export function showNotice(message: string, tone: Notice['tone'] = 'info', actio
   setTimeout(() => dismissNotice(id), LASTS)
 }
 
-/** Puts the notice away (`id`: only if it is still the one shown). */
 export function dismissNotice(id?: number): void {
   const shown = useNotice.getState().notice
   if (shown && (id === undefined || shown.id === id)) useNotice.setState({ notice: null })

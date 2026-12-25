@@ -3,7 +3,6 @@ import { type ReactNode, useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 
-/** A picture, large, over everything; Esc or a click puts it away. */
 export function ImageViewer({ url, onClose }: { url: string | null; onClose: () => void }) {
   return (
     <D.Root open={!!url} onOpenChange={(open) => !open && onClose()}>
@@ -22,12 +21,6 @@ export function ImageViewer({ url, onClose }: { url: string | null; onClose: () 
   )
 }
 
-/**
- * A picture's chip with the picture under the pointer, as Claude's: held
- * over it a moment, the picture shows above it (below, nearer the top of
- * the window) at its own size, smaller only where the window has not the room (pressing the chip shows it over
- * everything, as the chip says).
- */
 export function PictureHover({ url, name, children }: { url?: string; name: string; children: ReactNode }) {
   const [side, setSide] = useState<'top' | 'bottom'>('top')
   if (!url) return <>{children}</>
@@ -42,13 +35,11 @@ export function PictureHover({ url, name, children }: { url?: string; name: stri
       >
         {children}
       </TooltipTrigger>
-      {/* The arrow (the tooltip's dark one, in a span of its own) hidden: a card, not a tip. */}
       <TooltipContent
         side={side}
         collisionPadding={8}
         className="flex max-w-none flex-col items-center gap-1.5 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg [&>span]:hidden"
       >
-        {/* Its own size, as much of it as the room on that side leaves (less the name under it). */}
         <img
           src={url}
           alt={name}

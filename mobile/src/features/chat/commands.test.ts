@@ -1,4 +1,3 @@
-// The slash list is asked for each time it opens, so a skill put in since shows.
 import { describe, expect, it, vi } from 'vitest'
 import type { Session } from '@aries/core/session'
 
@@ -10,7 +9,6 @@ const { bindSession, loadCommands, useChat } = await import('./store')
 
 type Answer = { resolve: (value: unknown) => void; reject: (error: unknown) => void }
 
-/** A session whose questions wait until the test answers them. */
 function held() {
   const answers: Answer[] = []
   const request = vi.fn(() => new Promise((resolve, reject) => answers.push({ resolve, reject })))

@@ -1,7 +1,3 @@
-// A reply's Markdown, drawn natively (headings, lists, code with its
-// colours, tables, links), in the theme's colours; selectable, and
-// streamed in as it is written.
-
 import { router } from 'expo-router'
 import * as WebBrowser from 'expo-web-browser'
 import { memo, useCallback, useMemo } from 'react'
@@ -12,27 +8,19 @@ import { parsePullRequestUrl, shortPullRequestLabel, splitPullRequestLinks } fro
 import { useTextScale } from '@/features/settings/store'
 import { t } from '@/lib/i18n'
 
-// Code's face: iOS's Menlo; Android has no font of that name (it would fall back to the body's sans), its
-// system monospace instead.
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
-// A bare URL right after Chinese punctuation (`PR：https://…`, `（https://…`): Markdown links one only after a
-// space or `([{`, so the text's own are found too. ASCII only (it ends where Chinese starts), and not ending in
-// the sentence's punctuation.
 const BARE_URL = /https?:\/\/[A-Za-z0-9_.~:/?#@!$&*+,;=%-]+[A-Za-z0-9_~/#=&%-]/
 const LINK_RECOGNITION = { text: BARE_URL }
 const COLOR_NAMES = ['foreground', 'muted-foreground', 'faint', 'primary', 'secondary', 'border', 'background'] as const
 const COLOR_VARS = COLOR_NAMES.map((n) => `--color-${n}`)
 
-// A pull request's link, as on the Mac: a chip with its repository and number (`aries#244`), its page here.
 const PULL_REQUEST = '^https?://(www\\.)?github\\.com/[^/]+/[^/]+/pull/\\d+'
 
-/** No pull request named: one shared object, so a streamed reply's `linkPillContent` is not a new prop each chunk. */
 const EMPTY_CHIPS: Record<string, { label: string }> = {}
 
 const GITHUB_HOST_RE = /github\.com\//i
 
-/** Each pull request the text names by its bare URL: the chip's words (a link with words of its own keeps them). */
 function pullRequestChips(text: string): Record<string, { label: string }> {
   if (!GITHUB_HOST_RE.test(text)) return EMPTY_CHIPS
   const chips: Record<string, { label: string }> = {}
@@ -50,8 +38,6 @@ function pullRequestChips(text: string): Record<string, { label: string }> {
   return chips
 }
 
-// Code's colours on the theme's own code background: GitHub's, light and dark (the library's are for a dark
-// block only, and fade to nothing on a light one).
 const SYNTAX_DARK = {
   keyword: '#FF7B72',
   string: '#A5D6FF',
@@ -80,7 +66,6 @@ const SYNTAX_LIGHT = {
 function useColors() {
   const values = useCSSVariable(COLOR_VARS)
   const key = values.map((v) => String(v ?? '')).join('|')
-  // A new array each render: the same colours, the same object (or every reply's style is made again).
   return useMemo(() => {
     const parts = key.split('|')
     return Object.fromEntries(COLOR_NAMES.map((n, i) => [n, parts[i] ?? ''])) as Record<
@@ -90,7 +75,6 @@ function useColors() {
   }, [key])
 }
 
-/** `menu`: items of ours in the system's selection menu, after its own (Copy, Look Up…). */
 export const Markdown = memo(function Markdown({
   text,
   streaming,
@@ -100,15 +84,11 @@ export const Markdown = memo(function Markdown({
   text: string
   streaming?: boolean
   menu?: TextContextMenuItem[]
-  /** Active conversation id so GitHub PR links carry context back to this chat. */
   agentId?: string
 }) {
   const c = useColors()
   const dark = useUniwind().theme === 'dark'
-  // The text size the person set (Settings › Text), from 16 points.
   const k = useTextScale()
-  // Every block that draws text gets the theme's colours: what is left out falls back to the library's light
-  // theme (#1F2937 text, white table rows), unreadable in the dark.
   const chips = useMemo(() => pullRequestChips(text), [text])
   const style = useMemo<MarkdownStyle>(() => {
     const body = { fontSize: 16 * k, lineHeight: 24 * k, color: c.foreground }

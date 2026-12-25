@@ -8,43 +8,23 @@ import { useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
 import { fontSizeOf } from './frame'
 
-/** Where the traffic lights end on macOS (`TRAFFIC_LIGHTS` in `src/main/window.ts`): the toggle goes after them. */
 const AFTER_TRAFFIC_LIGHTS = 78
 const AT_EDGE = 12
-/** The toggle's own width. */
 const TOGGLE = 28
-/** The two buttons (focus, the sidebar's toggle) and the gap between them. */
 const CONTROLS = TOGGLE * 2 + 2
 
-/**
- * Where the toggle starts with the sidebar hidden: beside the traffic lights,
- * or at the edge in full screen. The page is scaled by the text size and the
- * traffic lights are not: in the page's pixels they end sooner as it grows.
- */
 export function useControlsLeft(): number {
   const fullScreen = useShell((s) => s.window.fullScreen)
   const zoom = fontSizeOf(useSettings((s) => s.fontSize)) / 14
   return window.aries?.platform === 'darwin' && !fullScreen ? Math.ceil(AFTER_TRAFFIC_LIGHTS / zoom) : AT_EDGE
 }
 
-/**
- * What a header at the window's top-left must leave free (`--titlebar-inset`):
- * nothing while the sidebar is there, else room for the traffic lights and
- * the toggle beside them (their left edge + 40).
- */
 export function useTitlebarInset(): number {
   const left = useControlsLeft()
   const hidden = useLayout((l) => l.sidebarHidden)
   return hidden ? left + CONTROLS + 8 : 0
 }
 
-/**
- * Focus mode (⌥⌘F, `@/store/focus`) and the sidebar toggle (⌘B), over
- * everything in the title bar: at the sidebar's right edge while it shows,
- * as Claude's and ChatGPT's are; with the sidebar away, beside the window's
- * buttons, where it brings it back. Focus is entered and left by the same
- * button, lit while on.
- */
 export function TitlebarControls() {
   const beside = useControlsLeft()
   const hidden = useLayout((l) => l.sidebarHidden)

@@ -1,11 +1,3 @@
-// Pure-TypeScript line-level diffing, hunk-aware unified-diff parsing, and
-// canonical edit/write line counts shared by Desktop and Mobile.
-//
-// New service events already carry pre-clip `addedLines`/`removedLines` and a
-// real `unifiedDiff`, while this module also ensures already-persisted
-// timelines (e.g. historical ACP edits storing full-file `oldString`/`newString`)
-// and third-party/older services display accurate counts and contextual diffs.
-
 type Json = Record<string, unknown>
 
 export type DiffKind = 'add' | 'del' | 'hunk' | 'meta' | 'context'
@@ -22,21 +14,18 @@ const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 const entriesCache = new WeakMap<Json, DiffLine[]>()
 const countsCache = new WeakMap<Json, { detailType: string; counts: [number, number] }>()
 
-/** Splits text into logical lines: `""` -> [], `"a\n"` -> ["a"], CRLF normalized. */
 export function splitLines(text: string): string[] {
   if (!text) return []
   const trimmed = text.endsWith('\n') ? text.slice(0, -1) : text
   return trimmed.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
 }
 
-/** Exact line count (POSIX-aware: a trailing newline does not add an extra line). */
 export function lineCount(text: string | undefined): number {
   return text ? splitLines(text).length : 0
 }
 
 type Op = { kind: 'eq'; a: number; b: number } | { kind: 'del'; a: number } | { kind: 'ins'; b: number }
 
-/** Myers O(ND) shortest edit script with packed Int32Array trace and distance cap. */
 function myers(a: string[], b: string[]): Op[] {
   const n = a.length
   const m = b.length
@@ -116,7 +105,6 @@ function myers(a: string[], b: string[]): Op[] {
   return ops
 }
 
-/** Computes standard unified diff lines (3 lines of context) and exact added/removed counts. */
 export function unifiedDiffLines(
   oldText: string,
   newText: string,
@@ -239,11 +227,6 @@ function isDiffFileHeader(line: string): boolean {
   )
 }
 
-/**
- * Classifies every line of a unified diff with hunk-aware state tracking so
- * added/removed lines like `+++i;` or `----` inside `@@ -a,b +c,d @@` hunks
- * are distinguished from file headers (`--- a/...`, `+++ b/...`) outside hunks.
- */
 export function classifyUnifiedDiff(lines: string[]): DiffLine[] {
   const out: DiffLine[] = []
   let oldRem = 0
@@ -308,7 +291,6 @@ export function classifyUnifiedDiff(lines: string[]): DiffLine[] {
   return out
 }
 
-/** Counts actual added and removed lines in a unified diff string. */
 export function countUnifiedDiff(diff: string): [number, number] {
   let added = 0
   let removed = 0
@@ -319,7 +301,6 @@ export function countUnifiedDiff(diff: string): [number, number] {
   return [added, removed]
 }
 
-/** Classified unified-diff lines to render for an `edit` (or overwrite `write`) detail. */
 export function diffEntriesOf(detail: Json): DiffLine[] {
   const cached = entriesCache.get(detail)
   if (cached) return cached
@@ -342,13 +323,6 @@ const nonNegNumber = (d: Json, key: string): number | undefined => {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 }
 
-/**
- * Exact `[added, removed]` lines for an `edit` or `write` tool detail:
- * 1. Authoritative pre-clip `addedLines`/`removedLines` from the service when present.
- * 2. Hunk-aware count over `unifiedDiff`.
- * 3. Line count of `content` for `write`.
- * 4. Real line-level diff of `oldString` vs `newString` (cached by detail object).
- */
 export function editCountsOf(detail: Json, detailType: string): [number, number] {
   if (detailType !== 'edit' && detailType !== 'write') return [0, 0]
 

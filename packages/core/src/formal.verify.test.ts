@@ -1,5 +1,3 @@
-// Executable formal verification & bounded model checking for @aries/core invariants (C1–C7 + Myers optimality).
-
 import { describe, expect, it } from 'vitest'
 import { alertsBetween } from './attention'
 import { uploadName } from './conversation'
@@ -45,14 +43,12 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     const providers: Provider[] = [
       { id: 'codex', label: 'Codex', status: 'ready', enabled: true, signedIn: true, models: [], modes: [] },
     ]
-    // Preceded by word, dot, slash, hyphen, or plus => MUST NOT match
     for (const prefix of ['a', '0', '.', '_', '%', '+', '-', '/']) {
       const text = `user${prefix}@codex please check`
       const segments = splitModelMentions(text, providers)
       const mentions = segments.filter((s) => 'mention' in s)
       expect(mentions, `prefix=${JSON.stringify(prefix)} must not trigger mention`).toEqual([])
     }
-    // Preceded by start, whitespace, or CJK punctuation => MUST match
     for (const prefix of ['', ' ', '\n', '(', '（', '：']) {
       const text = `${prefix}@codex review this`
       const segments = splitModelMentions(text, providers)
@@ -68,12 +64,9 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     const supAsked = { w1: mkAgent({ id: 'w1', parentId: 'r1', status: 'running', pending: [perm] }) }
     const supDone = { w1: mkAgent({ id: 'w1', parentId: 'r1', status: 'idle' }) }
 
-    // Supervised worker asking permission MUST alert
     expect(alertsBetween(supBefore, supAsked)).toMatchObject([{ kind: 'needs-you', agent: { id: 'w1' } }])
-    // Supervised worker merely finishing MUST NOT alert (parent speaks for it)
     expect(alertsBetween(supBefore, supDone)).toEqual([])
 
-    // Promoted worker (has parentId but visibility === 'promoted') gets full alerts
     const promBefore = {
       p1: mkAgent({ id: 'p1', parentId: 'r1', status: 'running', lineage: { visibility: 'promoted' } }),
     }
@@ -85,7 +78,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
 
   it('C4: rowStatus rolls up recursively to arbitrary depth and terminates on cyclic parent graphs', () => {
     const perm = { id: 'p1', kind: 'permission' as const, title: 'Approve', description: '', actions: [] }
-    // 5-level chain: a0 -> a1 -> a2 -> a3 -> a4 (needs-you at depth 4)
     const chain: Record<string, Agent> = {
       a0: mkAgent({ id: 'a0', status: 'idle' }),
       a1: mkAgent({ id: 'a1', parentId: 'a0', status: 'idle' }),
@@ -95,14 +87,12 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     }
     expect(rowStatus(chain.a0, chain)).toBe('needs-you')
 
-    // Cyclic supervised graph MUST terminate cleanly without infinite recursion
     const cyclic: Record<string, Agent> = {
       c1: mkAgent({ id: 'c1', parentId: 'c2', status: 'idle' }),
       c2: mkAgent({ id: 'c2', parentId: 'c1', status: 'running' }),
     }
     expect(rowStatus(cyclic.c1, cyclic)).toBe('running')
 
-    // workspaceConversations forwards `open` so currently opened scheduled workspace is visible
     const schedAgents: Record<string, Agent> = {
       s1: mkAgent({ id: 's1', workspaceId: 'ws-sched', scheduled: true }),
     }
@@ -111,12 +101,10 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
   })
 
   it('C5: fileOfLink decodes %2e%2e before normalize and quotePieces obeys CommonMark fence lengths', () => {
-    // Percent-encoded traversal is normalized (no raw `..` segments left in path)
     const resolved = fileOfLink('%2e%2e/secret.txt', '/Users/me/project')
     expect(resolved).toBe('/Users/me/secret.txt')
     expect(resolved).not.toContain('..')
 
-    // 4-backtick outer fence MUST NOT be prematurely closed by inner 3-backtick fence
     const md = ['````markdown', '```', '> not a quote inside fence', '```', '````', '> real quote'].join('\n')
     const pieces = quotePieces(md)
     const quoted = pieces.filter((p) => p.quoted !== undefined)
@@ -142,7 +130,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     for (const raw of adversarialNames) {
       const out = uploadName(raw)
       expect(utf8Bytes(out), `UTF-8 byte length exceeded 200 for ${raw.slice(0, 20)}`).toBeLessThanOrEqual(200)
-      // Verify zero lone UTF-16 surrogates (well-formed Unicode string)
       for (let i = 0; i < out.length; i++) {
         const code = out.charCodeAt(i)
         if (code >= 0xd800 && code <= 0xdbff) {
@@ -155,7 +142,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
       }
     }
 
-    // applyLive: distinct messageIds with identical text MUST NOT be deduplicated
     const m1: Item = { kind: 'user', text: 'yes', messageId: 'id-1' }
     const m2: Item = { kind: 'user', text: 'yes', messageId: 'id-2' }
     const m1Echo: Item = { kind: 'user', text: 'yes', messageId: 'id-1' }
@@ -165,12 +151,10 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
   })
 
   it('C7 & Exhaustive Myers Optimality Proof: countsCache keys detailType, diff --git resets hunks, Myers == LCS DP', () => {
-    // countsCache keyed by detailType: querying same detail object as 'write' then 'edit' returns distinct exact counts
     const detail: Record<string, unknown> = { content: 'a\nb\nc\n', oldString: 'x\n', newString: 'y\nz\n' }
     expect(editCountsOf(detail, 'write')).toEqual([3, 0])
     expect(editCountsOf(detail, 'edit')).toEqual([2, 1])
 
-    // Multi-file diff with truncated first hunk followed by `diff --git ` resets hunk state
     const multi = [
       'diff --git a/a.ts b/a.ts',
       '--- a/a.ts',
@@ -190,8 +174,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     expect(classified[8].kind).toBe('hunk')
     expect(classified[9].kind).toBe('add')
 
-    // Exhaustive optimality proof: for ALL pairs of binary strings (a, b) of length <= 4
-    // (total (2^5 - 1)^2 = 961 pairs), Myers `added + removed` equals exact shortest edit distance (n + m - 2*LCS)!
     const allStrings: string[][] = [[]]
     for (let len = 1; len <= 4; len++) {
       for (let mask = 0; mask < 1 << len; mask++) {
@@ -221,7 +203,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
   })
 
   it('Review regressions (P1-9, P1-10, P1-11, P2-1): parsePatch, made Office exts, Unicode & long mentions', () => {
-    // P1-9: parsePatch preserves hunk body lines starting with --- and +++
     const patch = [
       'diff --git a/doc.md b/doc.md',
       '--- a/doc.md',
@@ -239,7 +220,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
       { kind: 'add', content: '++new' },
     ])
 
-    // P1-10: made() detects .docx, .xlsx, .pptx produced via shell output (longest-first ext matching)
     for (const file of ['report.docx', 'budget.xlsx', 'deck.pptx']) {
       const items: Item[] = [
         {
@@ -256,7 +236,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
       expect(made(items), `made() must detect ${file}`).toEqual([file])
     }
 
-    // P1-11: Unicode expanding lowercase (İ -> i\u0307) must not shift offsets; >128-char custom model IDs must not truncate
     const providers: Provider[] = [
       {
         id: 'codex',
@@ -292,7 +271,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
       prompt: 'review this',
     })
 
-    // R2 P1-6: Comma-separated filenames stay strictly linear O(N) (no quadratic walk-back)
     const csvNames = Array.from({ length: 4000 }, (_, i) => `file_${i}.pdf`).join(',')
     const t0 = Date.now()
     const found = made([
@@ -311,7 +289,6 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     expect(found).toEqual(['file_0.pdf', 'file_3999.pdf'])
     expect(elapsedMs).toBeLessThan(100)
 
-    // R3 P1-5 & R4 P1-3: Preserve exact filenames containing `,` or `;` (even right after another ext) alongside fast list scanning
     for (const tricky of ['sales,final.pdf', 'q1;summary.pdf', 'draft.pdf,final.pdf', 'draft.pdf;final.pdf']) {
       const items: Item[] = [
         {

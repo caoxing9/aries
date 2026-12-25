@@ -1,10 +1,3 @@
-// The drag-to-allow card: while System Settings shows a privacy list Aries
-// is waiting to be in (Accessibility, Screen Recording), a small card floats
-// under that list with Aries as a tile to drag up into it, as the Mac apps
-// of the day do it. It follows the window, has a dot per grant when more
-// than one is missing and goes on to the next by itself, and leaves once
-// they are there or when it is closed.
-
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { app, BrowserWindow, ipcMain, type NativeImage, nativeImage, screen } from 'electron'
@@ -13,17 +6,13 @@ import { tf, t } from './i18n'
 
 const CARD_WIDTH = 320
 const CARD_HEIGHT = 100
-/** How far the tile stands out over the card's top edge. */
 const OVERHANG = 24
-/** Clear room in the window around the two, for their shadows; it is also their distance from System Settings. */
 const TOP = 16
 const MARGIN = 20
 const WIDTH = CARD_WIDTH + MARGIN * 2
 const HEIGHT = TOP + OVERHANG + CARD_HEIGHT + MARGIN
-/** System Settings' sidebar: the card is centred under the list, not under the window. */
 const SIDEBAR = 232
 
-/** System Settings' front window, in screen points from the top left (as Electron's), or null. */
 const FRAME_SCRIPT = `
 ObjC.import('AppKit'); ObjC.import('CoreGraphics')
 function run() {
@@ -61,11 +50,6 @@ function settingsFrame(): Promise<Frame | null> {
 
 type Side = 'below' | 'right' | 'left' | 'inside'
 
-/**
- * Where the card's window goes: under System Settings' list, where it hides
- * none of it; beside the window where there is no room below; over the
- * list's bottom only when the window fills the screen.
- */
 export function placeDock(frame: Frame, area: Frame): { side: Side; bounds: Frame } {
   const size = { width: WIDTH, height: HEIGHT }
   const bottom = frame.y + frame.height
@@ -79,7 +63,6 @@ export function placeDock(frame: Frame, area: Frame): { side: Side; bounds: Fram
   return { side: 'inside', bounds: { x, y, ...size } }
 }
 
-/** Aries.app, which the privacy lists take; in development, the Electron app running it. */
 function bundlePath(): string {
   return join(dirname(app.getPath('exe')), '..', '..')
 }
@@ -98,18 +81,13 @@ ipcMain.on('grant-dock:close', (event) => {
   if (dock && !dock.isDestroyed() && event.sender === dock.webContents) stopGrantDock()
 })
 
-/** One grant to wait for. */
 export interface GrantStep {
-  /** The list's name, as in "Aries can now use Accessibility". */
   what: string
-  /** What it is for, under the card's line. */
   hint: string
   granted: () => boolean
-  /** Brings System Settings to its list. */
   open: () => Promise<void>
 }
 
-/** What the card shows, sent whole on each change. */
 interface CardState {
   line: string
   hint: string
@@ -187,17 +165,10 @@ export function stopGrantDock(): void {
   if (current && !current.isDestroyed()) current.destroy()
 }
 
-/**
- * Shows the card at System Settings, already at the first step's list, and
- * waits for each step's grant in turn, which it checks itself: `onGranted`
- * is called for each, and the next one's list opened. Another call replaces
- * the one before.
- */
 export async function showGrantDock(steps: GrantStep[], onGranted: () => void): Promise<void> {
   if (process.platform !== 'darwin' || steps.length === 0) return
   stopGrantDock()
   const gen = generation
-  // Not app.getFileIcon: on an app bundle it takes Electron down (45.5, macOS 27).
   const loadedIcon = await nativeImage
     .createThumbnailFromPath(bundlePath(), { width: 96, height: 96 })
     .catch(() => null)
@@ -209,8 +180,6 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
     height: HEIGHT,
     show: false,
     frame: false,
-    // The tile stands out over the card, so the page draws both and their
-    // shadows: a vibrancy or a window shadow would be of the whole rectangle.
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,
@@ -220,11 +189,9 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    // Doesn't take System Settings' place in front; the first click drags.
     type: 'panel',
     acceptFirstMouse: true,
     alwaysOnTop: true,
-    // Our own page, no remote content: a short script asks the main process to start the drag.
     webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false },
   })
   dock = window
@@ -255,7 +222,6 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
     }
     window.webContents.send('grant-dock:state', state)
   }
-  // The page hears its state once it has loaded.
   window.webContents.on('did-finish-load', update)
   void window.loadURL(
     `data:text/html;charset=utf-8,${encodeURIComponent(page(name, steps.length, icon?.toDataURL() ?? ''))}`,
@@ -265,7 +231,6 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
   let missing = 0
   let inFlight = false
   let started = Date.now()
-  /** The check shows a moment; then the next grant still missing, or the card leaves. */
   const advance = async (): Promise<void> => {
     if (gone()) return
     const next = steps.findIndex((s, i) => i > step && !s.granted())
@@ -293,7 +258,6 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
         setTimeout(() => void advance(), 1100)
         return
       }
-      // Ten minutes at most; and gone with System Settings.
       if (Date.now() - started > 10 * 60_000) return stopGrantDock()
       const frame = await settingsFrame()
       if (done || gone()) return

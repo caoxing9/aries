@@ -69,7 +69,6 @@ describe('rows', () => {
     expect(rowStatus(agent({ requiresAttention: true }))).toBe('done')
     expect(rowStatus(agent({ requiresAttention: true, status: 'error' }))).toBe('failed')
     expect(rowStatus(agent({ requiresAttention: true, attentionReason: 'needs_input' }))).toBe('needs-you')
-    // Stopped by the usage limit: waiting, not failed, and still so once seen.
     const limited = { status: 'error', continueAt: '2026-12-17T07:00:15Z' } as const
     expect(rowStatus(agent({ ...limited, requiresAttention: true }))).toBe('waiting')
     expect(rowStatus(agent(limited))).toBe('waiting')
@@ -77,7 +76,6 @@ describe('rows', () => {
     expect(mostUrgent(['waiting', 'running', 'failed'])).toBe('failed')
     expect(mostUrgent(['done', 'running', 'idle'])).toBe('running')
     expect(mostUrgent([])).toBe('idle')
-    // Supervised worker pending input rolls up to parent rowStatus without listing child in sidebar.
     const p = agent({ id: 'p1', status: 'idle' })
     const child = agent({
       id: 'c1',
@@ -111,7 +109,6 @@ describe('rows', () => {
     const two = by(agent(), agent({ id: 'a2', createdAt: '2026-02-01T00:00:00Z' }))
     const entry = workspaceEntry(w, two)
     expect(entry.kind === 'conversations' && entry.agents.map((a) => a.id)).toEqual(['a2', 'a1'])
-    // All pinned on their own: they are under Pinned, and the workspace has no row.
     expect(workspaceEntry(w, by(agent({ pinned: true })))).toEqual({ kind: 'none' })
     expect(workspaceTitle(w, two)).toBe('Fix the tests')
   })
@@ -119,7 +116,6 @@ describe('rows', () => {
   it("names an automation run's worktree by its conversation, not its aries/<id> branch", () => {
     const w = ws({ name: 'aries/6e149a02-95c', branch: 'aries/6e149a02-95c', kind: 'worktree', directory: '/wt' })
     const run = agent({ title: 'Review PR 5139', scheduled: true })
-    // Its run is kept off the lists, so its row shows none of them.
     expect(workspaceShownAgent(w, by(run))).toBeUndefined()
     expect(workspaceNamedBy(w, by(run))?.id).toBe('a1')
     expect(workspaceTitle(w, by(run))).toBe('Review PR 5139')
@@ -176,7 +172,6 @@ describe('rows', () => {
   })
 
   it('by creation, activity moves neither a workspace nor its project', () => {
-    // p1's workspaces began last but p2's has the latest activity.
     const lists = {
       projects: by(project(), project({ id: 'p2', name: 'other', rootPath: '/o' })),
       workspaces: by(
@@ -262,7 +257,6 @@ describe('pinning a row', () => {
   })
 
   it('a later conversation in the project folder is not pinned by an earlier one', () => {
-    // The pinned one written to last: the project's row still names the other.
     const first = agent({ id: 'a1', pinned: true, updatedAt: '2026-01-03T00:00:00Z' })
     const later = agent({ id: 'a2', title: 'Later', createdAt: '2026-01-02T00:00:00Z' })
     const g = groups({ projects: by(project()), workspaces: by(ws()), agents: by(first, later), order: [] })
@@ -305,7 +299,6 @@ describe('shownConversations and projectLists index reuse', () => {
         .sort(),
     ).toEqual(['a1', 'a2'])
     expect(shownConversations(lists, { ...DEFAULT_ORGANIZE, agent: 'codex' }).map((a) => a.id)).toEqual(['a2'])
-    // Opening the scheduled workspace reveals its scheduled run.
     expect(
       shownConversations({ ...lists, open: 'w3' }, DEFAULT_ORGANIZE)
         .map((a) => a.id)

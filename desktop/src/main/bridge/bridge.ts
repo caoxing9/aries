@@ -1,22 +1,3 @@
-// Aries's LAN bridge:
-// phones on the same network reach this Mac's service directly, and phones
-// away from it peer to peer (`./p2p`) or through the relay, without
-// exposing the service.
-//
-// The service keeps listening on loopback only. The bridge listens on the
-// LAN, runs the end-to-end handshake (Noise NK, with the bridge's own
-// static key from the pairing QR), then requires a pairing token as the
-// first sealed frame. Only then does it open a socket to the space's
-// service, adding this machine's local credential to the phone's hello,
-// and forwards frames both ways.
-//
-// Two ways to a token: the pairing QR's (whoever sees this Mac's screen),
-// or one of a device's own, which a phone that found the bridge on the LAN
-// asks for and gets only once someone at this Mac allows it, both showing
-// the session's code. Its keys, tokens and devices are kept in
-// `bridge.json`, the file earlier versions kept, so phones paired before
-// stay paired.
-
 import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
@@ -37,48 +18,35 @@ import type { GithubOp } from '../../shared/github'
 import { runGithub } from '../github'
 import { localUsage, spaceOver, spaceSpend } from '../usageScan'
 
-/** A device paired through the LAN, with a token of its own. */
 export interface Device {
   id: string
   name: string
   token: string
-  /** The space on this Mac it reaches (its service's home); `null`: the first. */
   space: string | null
-  /** The one folder of this Mac it may use; `null`: all. */
   folder: string | null
-  /** `agents`: only the agents here, for folders of its own (`./agentsOnly`). */
   use: LinkUse
 }
 
-/** A device connected now. */
 export interface Connection {
   conn: number
   device: string
-  /** Its paired device's id; `null` for a QR's token. */
   deviceId: string | null
   space: string | null
-  /** It came through the relay (else over the LAN, or peer to peer). */
   relayed: boolean
-  /** It came peer to peer. */
   p2p: boolean
 }
 
-/** How a device's socket came: over the LAN, through the relay, or peer to peer. */
 export type Via = 'lan' | 'relay' | 'p2p'
 
-/** What a pairing QR carries about the bridge. */
 export interface BridgeInfo {
-  /** `ip:port` on the LAN, then on Tailscale: comma separated, tried in order. */
   addr: string
   key: Uint8Array
   token: string
 }
 
-/** Someone at this Mac allowed a pairing: the relay link to hand the phone, the space it joins. */
 export interface PairAnswer {
   relay: string | null
   space: string | null
-  /** What the phone calls this computer (a space's name with it). */
   name: string | null
 }
 
@@ -87,31 +55,21 @@ export type BridgeEvent =
   | { type: 'pairEnded'; id: number }
   | { type: 'connected'; conn: number; device: string }
   | { type: 'disconnected'; conn: number }
-  /** A device forgot this computer (on the phone): its own pairing went. */
   | { type: 'forgotten'; device: string }
   | { type: 'changed' }
 
 export interface BridgeOptions {
-  /** Where it listens; `0.0.0.0` (the LAN) unless told otherwise. */
   host?: string
-  /** Advertised with Bonjour on the LAN. */
   bonjour?: boolean
-  /** How often each space's service is told who wants notifications (ms). */
   pushEvery?: number
-  /** How long a connected device may stay silent (it pings every 10 s). */
   silenceMs?: number
-  /** How long a refused device is kept waiting before it is let go. */
   refusedMs?: number
-  /** The `aries-p2p` program; without it, no peer to peer. */
   p2pProgram?: string | null
 }
 
-/** What a refused device is told. */
 const NOT_PAIRED = 'This device is not paired with this computer. Pair it again.'
-/** The refused devices kept waiting at once; one more is let go at once. */
 const REFUSED_AT_ONCE = 32
 
-/** The bridge's own file (`bridge.json`). */
 interface State {
   privateKey: Uint8Array
   publicKey: Uint8Array
@@ -120,11 +78,8 @@ interface State {
   relayId: string
   port: number
   devices: Device[]
-  /** The peer to peer endpoint's key (Sophon's, kept). */
   p2p: Uint8Array
-  /** The relay for peer to peer it was last at home on. */
   p2pRelay: string | null
-  /** What else the file holds, kept as it is. */
   rest: Record<string, unknown>
 }
 
@@ -205,7 +160,6 @@ function saveState(s: State): void {
     token: s.token,
     port: s.port,
     devices: kept('all'),
-    // Apart: an Aries from before, which would let them do everything, does not know them.
     agentsDevices: kept('agents'),
     spaceTokens: Object.fromEntries(s.spaceTokens),
     relayId: s.relayId,
@@ -214,7 +168,6 @@ function saveState(s: State): void {
   })
 }
 
-/** The answer to a request a device may not make: as the service's own errors come. */
 function deniedText(type: string, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ type, ...extra })
 }
@@ -223,7 +176,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private state: State
   private server: Server | null = null
   private wss: WebSocketServer | null = null
-  /** Where `aries-p2p` hands the bridge each peer to peer session: loopback only. */
   private p2pServer: Server | null = null
   private p2pWss: WebSocketServer | null = null
   private p2pHost: P2pHost | null = null
@@ -239,9 +191,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private readonly pushWritten = new Set<string>()
   private readonly silenceMs: number
   private readonly refusedMs: number
-  /** The refused devices kept waiting now. */
   private refused = 0
-  /** When each refused device was last named in the log. */
   private readonly refusedSaid = new Map<string, number>()
 
   constructor(private readonly options: BridgeOptions = {}) {
@@ -251,7 +201,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.refusedMs = options.refusedMs ?? 60_000
   }
 
-  /** Starts listening (the saved port, else any), advertised on the LAN. */
   async start(): Promise<void> {
     const host = this.options.host ?? '0.0.0.0'
     const listen = (port: number) =>
@@ -293,10 +242,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     await Promise.all([closing(this.server), closing(this.p2pServer)])
   }
 
-  /**
-   * Peer to peer: a loopback listener of its own (whatever comes to it came
-   * through `aries-p2p`), and the endpoint run beside the bridge.
-   */
   private async startP2p(program: string): Promise<void> {
     const server = createServer((_req, res) => {
       res.writeHead(426).end()
@@ -330,10 +275,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.p2pHost.start(this.state.p2pRelay ?? DEFAULT_P2P_RELAY)
   }
 
-  /**
-   * The relay for peer to peer: the relay server's own when it hosts one,
-   * else Aries's; `undefined` when the relay server set does not answer now.
-   */
   private async ownP2pRelay(): Promise<string | undefined> {
     const target = relayTarget()
     if (!target) return DEFAULT_P2P_RELAY
@@ -341,7 +282,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return hosted === undefined ? undefined : (hosted ?? DEFAULT_P2P_RELAY)
   }
 
-  /** How a device reaches the bridge peer to peer (its id and relay); `null` with no endpoint. */
   p2pInfo(): { id: string; relay: string } | null {
     if (!this.p2pHost) return null
     return { id: idOf(this.state.p2p), relay: this.p2pHost.relay ?? this.state.p2pRelay ?? DEFAULT_P2P_RELAY }
@@ -365,11 +305,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emit('event', e)
   }
 
-  // ----------------------------------------------------------- what it is
-
-  /** The bridge's addresses now: the LAN's, then Tailscale's. */
   async addrs(): Promise<string | null> {
-    // Kept to this machine (tests): its loopback address is the one it has.
     const host = this.options.host ?? '0.0.0.0'
     if (host.startsWith('127.')) return `${host}:${this.state.port}`
     const lan = await lanIp()
@@ -380,10 +316,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return list.join(',')
   }
 
-  /**
-   * What the pairing QR of `space` (a service home; `null`: the first)
-   * carries now: a token of that space's, made the first time.
-   */
   async info(space: string | null = null): Promise<BridgeInfo | null> {
     let token = this.state.token
     if (space !== null) {
@@ -399,17 +331,11 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return addr ? { addr, key: this.state.publicKey, token } : null
   }
 
-  /**
-   * The relay half of a pairing link: the bridge (its relay id and key) at
-   * the relay it registers with. A device reaching it there authenticates
-   * to the bridge as on the LAN. `null` without a relay set.
-   */
   relayOffer(): string | null {
     const target = relayTarget()
     return target ? formatRelayOffer(this.state.relayId, this.state.publicKey, target.endpoint, target.tls) : null
   }
 
-  /** The link a phone pairs with: the LAN bridge and its place at the relay. */
   async pairingLink(space: string | null = null, name: string | null = null): Promise<string | null> {
     const info = await this.info(space)
     const relay = this.relayOffer()
@@ -422,11 +348,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     )
   }
 
-  /**
-   * A link that opens only the agents here, for one computer: a device of
-   * its own, made now and named once it has come. One made and not used yet
-   * is given again.
-   */
   async agentsLink(space: string | null = null, name: string | null = null): Promise<string | null> {
     const addr = await this.addrs()
     if (!addr) return null
@@ -449,14 +370,10 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return [...this.conns.values()].map((c) => ({ ...c.info })).sort((a, b) => a.conn - b.conn)
   }
 
-  // ------------------------------------------------------- what it is told
-
-  /** Cuts a connection off; the device may connect again. */
   disconnect(conn: number): void {
     this.conns.get(conn)?.cut()
   }
 
-  /** Forgets a device: its token stops working, its connections end. */
   revoke(deviceId: string): void {
     this.state.devices = this.state.devices.filter((d) => d.id !== deviceId)
     saveState(this.state)
@@ -465,7 +382,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emitEvent({ type: 'changed' })
   }
 
-  /** Names device `deviceId` here, whatever it calls itself; it stays connected. */
   renameDevice(deviceId: string, name: string): void {
     const d = this.state.devices.find((x) => x.id === deviceId)
     const to = name.trim()
@@ -476,7 +392,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emitEvent({ type: 'changed' })
   }
 
-  /** Keeps device `deviceId` to `folder` (`null`: all of this Mac). It is cut off, and connects again under it. */
   setFolder(deviceId: string, folder: string | null): void {
     const d = this.state.devices.find((x) => x.id === deviceId)
     if (d?.use === 'all') {
@@ -488,7 +403,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emitEvent({ type: 'changed' })
   }
 
-  /** Forgets every device and changes the QR's token: everything paired before must pair again. */
   revokeAll(): void {
     this.state.devices = []
     this.state.token = simpleUuid()
@@ -499,20 +413,15 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emitEvent({ type: 'changed' })
   }
 
-  /** Answers pairing request `id`: `null` refuses it. */
   answerPairing(id: number, answer: PairAnswer | null): void {
     this.answers.get(id)?.(answer)
   }
 
-  /** The relay set changed: its place there is taken anew. */
   relayChanged(): void {
     this.relayControl?.close()
     this.relayWake?.()
   }
 
-  // ------------------------------------------------------ who may come in
-
-  /** Who a token belongs to: a QR's (named as the phone says) or a paired device's. */
   private authorize(
     token: string,
     said: string,
@@ -522,7 +431,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const space = s.spaceTokens.find(([, t]) => t === token)
     if (space) return { name: said, deviceId: null, space: space[0] }
     const d = s.devices.find((x) => x.token === token)
-    // The first to come by an invitation (`agentsLink`) gives it its name.
     if (d && !d.name) {
       d.name = said
       saveState(s)
@@ -531,12 +439,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return d ? { name: d.name, deviceId: d.id, space: d.space } : null
   }
 
-  /** Every pairing token good now: the QR's, the spaces' and the devices'. */
   private goodTokens(): string[] {
     return [this.state.token, ...this.state.spaceTokens.map(([, t]) => t), ...this.state.devices.map((d) => d.token)]
   }
-
-  // ------------------------------------------------------------ push
 
   private homeOf = (space: string | null): string => space ?? firstSpaceHome()
 
@@ -545,11 +450,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return target && gatewayUrl(target.endpoint, target.tls, '') ? target : null
   }
 
-  /**
-   * Tells each space's service who wants notifications and what checks an
-   * action now; a device a service saw forget this computer loses its own
-   * pairing.
-   */
   syncPushes(): void {
     const gone = syncServices(this.state.privateKey, this.goodTokens(), this.gateway(), this.homeOf, this.pushWritten)
     for (const [device, token] of gone) {
@@ -566,7 +466,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.syncPushes()
   }
 
-  /** A device's `aries_push_register`: on, or off, the list; the answer names the gateway. */
   private pushRegister(v: Record<string, unknown>, pairing: string, space: string | null): string {
     const s = (k: string) => str(v[k]) ?? ''
     const device = s('device')
@@ -586,7 +485,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     if (device) {
       const changed = updateRecord((r) => {
         const registered = r.register(device, wants)
-        // Devices forgotten since go, too.
         return r.keepOnly(good) || registered
       })
       if (changed) this.syncPushes()
@@ -600,13 +498,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     })
   }
 
-  // ------------------------------------------------------------- relay
-
-  /**
-   * Holds the bridge's place at the relay: a control socket the relay tells
-   * of each device that comes for the bridge, and a data socket per device,
-   * served as a LAN device is. Reconnects, waiting longer each time.
-   */
   private async relayLoop(): Promise<void> {
     let wait = 1000
     const sleep = (ms: number) =>
@@ -641,7 +532,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
   }
 
-  /** The relay's control socket, until it closes or goes silent. */
   private async relayControlLoop(control: Socket, base: string): Promise<void> {
     const open = new Set<string>()
     let heard = Date.now()
@@ -686,12 +576,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
   }
 
-  // --------------------------------------------------------- a device
-
-  /**
-   * A device's socket, from the LAN, the relay or peer to peer: the
-   * handshake, its token or a request to pair, then its space's service.
-   */
   async serve(phone: Socket, via: Via): Promise<void> {
     try {
       await this.serveInner(phone, via)
@@ -701,23 +585,18 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   }
 
   private async serveInner(phone: Socket, via: Via): Promise<void> {
-    // 1. The handshake: the phone's hello, our ready (the phone resends its
-    //    hello until it sees the ready; repeats are answered alike).
     let channel: ReturnType<typeof respond> | null = null
     while (!channel) {
       const frame = await phone.recv(10_000)
       if (frame === null) return
       if (typeof frame !== 'string') continue
       try {
-        // Away from the LAN, where bytes are what is short, records are deflated.
         channel = respond(this.state.privateKey, frame, { deflate: via !== 'lan' })
       } catch {}
     }
     const { ready, sender, receiver } = channel
     phone.send(ready)
 
-    // 2. The pairing token, sealed, before anything reaches the service; or
-    //    a request to pair.
     let first: Record<string, unknown> | null = null
     while (!first) {
       const frame = await phone.recv(10_000)
@@ -744,17 +623,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const who =
       first.type === 'aries_bridge_auth' || first.type === 'victor_bridge_auth' ? this.authorize(pairing, said) : null
     if (!who) return this.refuse(phone, sender, `"${said}" (${str(first.type) ?? 'no type'})`, via)
-    // A device asking how it reaches the bridge peer to peer is told (one
-    // paired before the bridge had an endpoint, or whose link names another
-    // relay now), and where the bridge is at the relay now (its link may
-    // name a relay this Mac has left): before anything of the service's.
     const p2p = first.p2p === true ? this.p2pInfo() : null
     if (p2p) {
       const word = { type: 'aries_bridge_p2p', id: p2p.id, relay: p2p.relay, offer: this.relayOffer() }
       phone.send(sender.seal(JSON.stringify(word)))
     }
 
-    // A device kept to a folder: as it is now (a change cuts it off).
     const device = this.state.devices.find((d) => d.id === who.deviceId)
     const folder = device?.folder ?? null
     const agentsOnly = device?.use === 'agents' ? device.id : null
@@ -781,17 +655,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
   }
 
-  /**
-   * A device whose token opens nothing here (revoked), or which says
-   * something else than a token (an app from before Aries, whose frames had
-   * other names): told so, as the service tells a client it refuses, and
-   * then kept waiting before it is let go. Dropped at once, such an app is
-   * back within half a second, for as long as it runs: twice a second
-   * through the relay, each time a socket there and a handshake here.
-   */
   private async refuse(phone: Socket, sender: Sender, who: string, via: Via): Promise<void> {
     phone.send(sender.seal(JSON.stringify({ type: 'hello.rejected', reason: NOT_PAIRED })))
-    // In the log once an hour for each: which device it is, for whoever looks for it.
     const name = who.replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').slice(0, 120)
     if (Date.now() - (this.refusedSaid.get(name) ?? 0) > 3_600_000) {
       if (this.refusedSaid.size >= 64) this.refusedSaid.clear()
@@ -802,7 +667,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
     if (this.refused >= REFUSED_AT_ONCE) return
     this.refused += 1
-    // What it sends meanwhile is read and dropped; its leaving ends the wait.
     phone.onFrame(() => {})
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, this.refusedMs)
@@ -814,7 +678,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.refused -= 1
   }
 
-  /** Asks the app whether `device` may pair, and answers the phone: a link with a token of its own, or a refusal. */
   private async pair(device: string, use: LinkUse, sender: Sender, phone: Socket): Promise<string> {
     const refused = deniedText('aries_pair_denied')
     const code = sender.pairingCode()
@@ -824,14 +687,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const id = this.next++
     let answer: PairAnswer | null = null
     try {
-      // The answer, unless the phone leaves or no one answers in time.
       answer = await new Promise<PairAnswer | null>((resolve) => {
         const timer = setTimeout(() => resolve(null), 180_000)
         this.answers.set(id, (a) => {
           clearTimeout(timer)
           resolve(a)
         })
-        // Anything the phone sends meanwhile is read and dropped; its end ends the wait.
         phone.onFrame(() => {})
         void phone.closed.then(() => {
           clearTimeout(timer)
@@ -863,7 +724,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return JSON.stringify({ type: 'aries_pair_ok', link })
   }
 
-  /** Frames both ways between the phone and its space's service, until either side closes or it is cut off. */
   private async forward(
     phone: Socket,
     sender: Sender,
@@ -874,7 +734,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     folder: string | null,
     agentsOnly: string | null,
   ): Promise<void> {
-    // 3. The space's service, and frames both ways.
     const endpoint = discoverIn(this.homeOf(space))
     const service = this.track(await Socket.connect(endpoint.url, 10_000))
     const toPhone = (frame: Frame) => phone.send(sender.seal(frame))
@@ -882,7 +741,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     let heard = Date.now()
     let end: () => void = () => {}
     const ended = new Promise<void>((resolve) => (end = resolve))
-    // A device pings every 10 s while connected: one silent far longer is gone.
     const check = setInterval(
       () => {
         if (Date.now() - heard > this.silenceMs) end()
@@ -902,7 +760,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         if (passed.end) end()
         return
       }
-      // … and is told of nothing outside its folder.
       if (folder && typeof frame === 'string') {
         const kept = folderScope.scope(frame, folder)
         if (kept === null) return
@@ -933,7 +790,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (typeof plain === 'string') {
         const own = this.ownAnswer(plain, toPhone, pairing, space, folder)
         if (own === 'answered') return
-        // The phone's hello gets this machine's credential, which a service with a password requires.
         if (endpoint.credential && plain.includes('"hello"')) {
           try {
             const v = JSON.parse(plain) as unknown
@@ -956,11 +812,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
   }
 
-  /**
-   * What the bridge answers itself rather than the service: a folder's
-   * refusal, push registration, pictures, and what this app does not do yet.
-   * `answered`: not for the service.
-   */
   private ownAnswer(
     text: string,
     toPhone: (f: Frame) => void,
@@ -968,14 +819,11 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     space: string | null,
     folder: string | null,
   ): 'answered' | 'pass' {
-    // A shared space past its monthly cap takes no message and starts no
-    // conversation from a device (`usageScan.ts`); reading stays.
     const capped = cappedRefusal(text, space)
     if (capped) {
       toPhone(capped)
       return 'answered'
     }
-    // A device kept to a folder asks for nothing outside it.
     if (folder) {
       const refusal = folderScope.refuse(text, folder)
       if (refusal) {
@@ -1001,14 +849,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const field = (k: string) => str(v[k]) ?? ''
     switch (v.type) {
       case 'aries_usage_request':
-        // This computer's session-log statistics, for a phone (which has no logs).
         void localUsage().then(
           (report) => toPhone(JSON.stringify({ type: 'aries_usage', report })),
           () => toPhone(JSON.stringify({ type: 'aries_usage' })),
         )
         return 'answered'
       case 'aries_github_request': {
-        // GitHub with this computer's `gh`, for a device away from it.
         const key = field('key')
         void runGithub(v.request as GithubOp).then(
           (data) => toPhone(JSON.stringify({ type: 'aries_github', key, ok: true, data })),
@@ -1039,12 +885,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   }
 }
 
-/**
- * The answer to a device's request a capped space does not take: sending a
- * message or starting a conversation in shared space `home` past its monthly
- * cap, as the service's own errors come (an `rpc_error` with the request's
- * id). `null`: it passes.
- */
 export function cappedRefusal(text: string, home: string | null): string | null {
   if (!(text.includes('send_agent_message_request') || text.includes('create_agent_request')) || !spaceOver(home))
     return null

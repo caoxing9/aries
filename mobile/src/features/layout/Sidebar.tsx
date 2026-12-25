@@ -1,9 +1,3 @@
-// The sidebar on a wide window: the conversations, the one open beside it
-// picked; over them its title, the way to put it away and a new
-// conversation, a search field always there (no pull to open it, as on a
-// phone); under them the computer in use and the other tabs, which a
-// conversation open beside the sidebar covers.
-
 import { router, usePathname } from 'expo-router'
 import { useCallback, useRef, useState } from 'react'
 import { Platform, Pressable, Text, TextInput, View } from 'react-native'
@@ -68,11 +62,9 @@ export function Sidebar() {
           clearButtonMode="while-editing"
           returnKeyType="search"
           autoCorrect={false}
-          // Android pads a field top and bottom of its own, which cut the words off in the 36pt here.
           className={`flex-1 text-[16px] text-foreground ${Platform.OS === 'android' ? 'py-0' : ''}`}
           accessibilityLabel={t('Search')}
         />
-        {/* Android has no clear button of the field's own (clearButtonMode is iOS's): one drawn here. */}
         {Platform.OS === 'android' && !!query && (
           <Pressable
             onPress={() => setQuery('')}
@@ -134,7 +126,6 @@ function BarButton({
   )
 }
 
-/** A tab the content shows, in clay while it does. */
 function TabButton({
   href,
   sf,

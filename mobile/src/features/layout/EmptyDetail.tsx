@@ -1,7 +1,3 @@
-// Beside the sidebar with no conversation open (the Chats tab on a wide
-// window): what to do, and a new conversation; with the sidebar put away or
-// floating, the way to bring it back.
-
 import { Stack } from 'expo-router'
 import { Pressable, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'

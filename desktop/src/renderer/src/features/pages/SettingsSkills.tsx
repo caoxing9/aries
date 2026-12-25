@@ -1,16 +1,3 @@
-// Settings › Skills: the skills every agent has, whatever its provider (the
-// service's `skills.rs`), as a catalog after Orca's: a search and an agent
-// filter over one dense list, a note when some are not shared yet; each row its name, what it
-// is for, which agents have it and when it changed, its actions on hover and
-// the rest in its details. Global ones are kept in `~/.agents/skills`,
-// which Codex, the Gemini CLI, Grok and Antigravity read, and linked
-// for Claude. One kept by a single agent is shared from here: moved
-// there, linked back where needed, other versions moved aside, never deleted.
-// In its details each agent's mark turns it on or off for that agent: its
-// link taken out, and remembered, so it is not linked again. Which copy
-// each agent takes, when a name has versions that differ, and how much each
-// skill is used are said too; Clean up gathers what is worth a look.
-
 import {
   Brush,
   ClipboardCopy,
@@ -67,15 +54,11 @@ import { SkillsMarket } from './SkillsMarket'
 export interface SkillCopy {
   place: string
   path: string
-  /** The path, `~/` for the home folder. */
   shown: string
-  /** What this copy's `SKILL.md` says it is for. */
   description: string
   updated?: number | null
   link: boolean
-  /** Which version it is: copies with one number hold the same files. */
   version: number
-  /** What an agent would not read right in it (`no-description` …). */
   problems?: string[]
 }
 
@@ -87,13 +70,9 @@ export interface Skill {
   agents: Record<string, boolean>
   copies: SkillCopy[]
   versions: number
-  /** Kept by magpie (usemagpie.ai), which puts it back as it was: left to it here. */
   magpie?: boolean
-  /** The agents it is turned off for, on purpose: not "not shared". */
   off?: string[]
-  /** The copies (indices in `copies`) each agent that has it takes. */
   uses?: Record<string, number[]>
-  /** Where it was added from, from the market. */
   source?: { repo: string; dir?: string; commit?: string; added?: number }
 }
 
@@ -115,11 +94,9 @@ const PLACES: Record<string, string> = {
   grok: 'Grok',
 }
 
-/** The copy shown in Finder: the global one, else one that is not a link. */
 export const mainCopy = (s: Skill): SkillCopy | undefined =>
   s.copies.find((c) => c.place === 'agents') ?? s.copies.find((c) => !c.link) ?? s.copies[0]
 
-/** One copy of each version, the one that is not a link first. */
 export function versionsOf(s: Skill): SkillCopy[] {
   const picked = new Map<number, SkillCopy>()
   for (const c of s.copies) {
@@ -129,7 +106,6 @@ export function versionsOf(s: Skill): SkillCopy[] {
   return [...picked.values()].sort((a, b) => a.version - b.version)
 }
 
-/** The copy shared when several are at once: the version changed last. */
 export function newestCopy(s: Skill): SkillCopy | undefined {
   return versionsOf(s).reduce<SkillCopy | undefined>(
     (best, c) => (!best || (c.updated ?? 0) > (best.updated ?? 0) ? c : best),
@@ -137,10 +113,8 @@ export function newestCopy(s: Skill): SkillCopy | undefined {
   )
 }
 
-/** One Aries can share: not every agent's yet, nor kept from some on purpose, and not magpie's. */
 export const unshared = (s: Skill): boolean => !s.global && !s.magpie && !s.off?.length
 
-/** The skills a search and an agent filter leave, only those not shared yet if asked. */
 export function filterSkills(skills: Skill[], onlyUnshared: boolean, query: string, agent: string): Skill[] {
   const needle = query.trim().toLowerCase()
   return skills.filter(
@@ -151,7 +125,6 @@ export function filterSkills(skills: Skill[], onlyUnshared: boolean, query: stri
   )
 }
 
-/** How much a skill is used, from the agents' conversations. */
 export interface SkillUsage {
   uses: number
   last?: number | null
@@ -166,7 +139,6 @@ const day = (ms: number | null | undefined): string =>
       })
     : ''
 
-/** Which agents have it: their marks, faint for those that do not. */
 function AgentMarks({ skill, size = 14 }: { skill: Skill; size?: number }) {
   return (
     <span className="flex items-center gap-1">
@@ -190,7 +162,6 @@ function copyPath(path: string): void {
   void navigator.clipboard.writeText(path).then(() => notify(t('Path copied')))
 }
 
-/** Said of what magpie keeps: it is changed there, not here. */
 export function MagpieBadge() {
   return (
     <Tooltip>
@@ -217,9 +188,7 @@ function SkillRow({
 }: {
   skill: Skill
   usage?: SkillUsage
-  /** Uses were counted: its last one is shown, else when it changed. */
   counted: boolean
-  /** Some are picked: a click ticks it rather than opening it. */
   selecting: boolean
   selected: boolean
   onToggle: () => void
@@ -247,7 +216,6 @@ function SkillRow({
         selected && 'bg-accent/70',
       )}
     >
-      {/* Always in its place, seen on hover or once some are picked: nothing moves. */}
       <span
         className={cn(
           'flex shrink-0 transition-opacity',
@@ -280,7 +248,6 @@ function SkillRow({
           {counted ? lastUsed(usage) : day(skill.updated)}
         </span>
       </div>
-      {/* Its actions, on hover or focus. */}
       <div
         hidden={selecting}
         className="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-1 rounded-lg border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
@@ -363,13 +330,10 @@ function SkillDetail({
 }: {
   skill: Skill | null
   busy: boolean
-  /** Its uses; undefined when none, null while counted. */
   usage: SkillUsage | undefined | null
   onClose: () => void
   onShare: () => void
-  /** Keeps the copy at a path, the other versions moved aside. */
   onKeep: (path: string) => void
-  /** Turns it on or off for an agent. */
   onAgent: (agent: string, on: boolean) => void
 }) {
   const main = skill ? mainCopy(skill) : undefined
@@ -548,7 +512,6 @@ export function SkillsSection() {
   const [usage, setUsage] = useState<Record<string, SkillUsage> | null>(null)
   const [since, setSince] = useState<number | null>(null)
   const [cleaning, setCleaning] = useState(false)
-  /** A list the service sent back: the skills and the links that are broken. */
   const takeList = (p: Record<string, unknown>): Skill[] => {
     const next = (p.skills as unknown as Skill[]) ?? []
     setSkills(next)
@@ -561,7 +524,6 @@ export function SkillsSection() {
       .request('skills/list', {}, 30_000)
       .then(takeList)
       .catch((e: Error) => setError(e.message))
-    // Read from the agents' conversations: slow the first time.
     client
       .request('skills/usage', {}, 180_000)
       .then((p) => {
@@ -572,7 +534,6 @@ export function SkillsSection() {
   }
   useEffect(load, [])
   const notShared = useMemo(() => (skills ?? []).filter(unshared), [skills])
-  // Only those not shared, while there are any.
   const narrowed = onlyUnshared && notShared.length > 0
   const shown = useMemo(() => filterSkills(skills ?? [], narrowed, query, agent), [skills, narrowed, query, agent])
   const share = (skill: Skill, copy: SkillCopy): void => {
@@ -620,7 +581,6 @@ export function SkillsSection() {
   const selecting = selected.size > 0
   const stopSelecting = (): void => setSelected(new Set())
   const listRef = useRef<HTMLDivElement>(null)
-  // The picked ones' actions float over the list, centred on it.
   const [barAt, setBarAt] = useState<number | null>(null)
   useLayoutEffect(() => {
     if (!selecting) return

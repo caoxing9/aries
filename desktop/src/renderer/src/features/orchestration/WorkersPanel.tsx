@@ -1,8 +1,3 @@
-// Unified right-hand Explorer panel displaying every child agent of the active
-// conversation side-by-side — both Aries-orchestrated workers (cross-model tasks,
-// reviews, `/btw` side chats) and provider-native sub-agents / Antigravity Swarm
-// workers — with a single compact inline sibling switcher (`‹ 1/5 ›`).
-
 import { ChevronLeft, ChevronRight, Columns2, LoaderCircle, Users } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -65,7 +60,6 @@ function WorkersTabLabel() {
   )
 }
 
-/** Compact inline `‹ 1/5 ›` stepper + dropdown placed directly inside the child view header. */
 function CompactSiblingSwitcher({
   parentId,
   parentProvider,
@@ -202,7 +196,6 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
 
   const panelActive = useLayout((s) => s.explorerOpen && s.right === WORKERS_PANEL_ID)
 
-  // Keyboard quick-switch across sibling sub-agents (`Alt+[` / `Alt+]`), using physical `e.code` so macOS Option works reliably.
   useEffect(() => {
     if (!panelActive || !selected || siblings.length <= 1) return
     const onKey = (e: KeyboardEvent) => {

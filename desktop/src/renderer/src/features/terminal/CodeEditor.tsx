@@ -1,8 +1,3 @@
-// A file's text in CodeMirror: line numbers, folding, search (⌘F), the
-// language its name says (loaded when first needed), in the app's colours.
-// Each file's editor state (undo, selection, scroll) is kept while its tab is,
-// so switching tabs loses nothing.
-
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
@@ -76,7 +71,6 @@ const theme = EditorView.theme({
   '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--foreground)' },
 })
 
-// GitHub's colours, as the conversation's code blocks have them (Shiki's github themes).
 const highlight = HighlightStyle.define([
   {
     tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword, t.moduleKeyword],
@@ -105,15 +99,12 @@ interface Kept {
   handlers: { current: { onChange: (text: string) => void; onSave: () => void } }
 }
 
-/** Each open file's editor, kept while its tab is: undo history and selection outlive the view. */
 const kept = new Map<string, Kept>()
 
-// A file's tab closed: its editor goes with it.
 useFiles.subscribe((s) => {
   for (const key of kept.keys()) if (!s.files[key]) kept.delete(key)
 })
 
-/** The language for a file's name; `null` for plain text. */
 async function languageOf(name: string): Promise<Extension | null> {
   const found = LanguageDescription.matchFilename(languages, name)
   if (!found) return null
@@ -169,9 +160,7 @@ export function CodeEditor({
   onChange,
   onSave,
 }: {
-  /** What the editor is kept under (the file). */
   stateKey: string
-  /** Changes when `doc` is read from disk again: the editor then takes it. */
   version: number
   fileName: string
   doc: string
@@ -190,7 +179,6 @@ export function CodeEditor({
       k.state = EditorState.create({ doc, extensions: extensionsOf(k) })
       kept.set(stateKey, k)
     }
-    // This view's handlers, whichever view made the state.
     k.handlers = handlers
     const mine = k
     const view = new EditorView({ state: mine.state, parent: host.current })
@@ -204,7 +192,6 @@ export function CodeEditor({
       mine.state = view.state
       view.destroy()
     }
-    // `doc` is read when the editor is made, and on a new version: typing is the editor's own.
   }, [stateKey, version, fileName])
 
   return <div ref={host} className="selectable h-full min-h-0 overflow-hidden" />

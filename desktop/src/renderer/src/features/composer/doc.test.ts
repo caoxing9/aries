@@ -139,10 +139,8 @@ describe('a draft changed from elsewhere', () => {
     let s = state('look ')
     s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'a', type: 'image', name: 'a.png', mime: 'image/png' }]))
     s = apply(s, { changes: { from: s.doc.length, insert: ' here' } })
-    // A quote put at the top.
     s = apply(s, draftChangeSpec(s, '> said\nlook  here') ?? {})
     expect(outgoing(s).message).toBe('> said\nlook [a.png] here')
-    // Text given back after it.
     s = apply(s, draftChangeSpec(s, '> said\nlook  here\n\nagain') ?? {})
     expect(outgoing(s).message).toBe('> said\nlook [a.png] here\n\nagain')
     expect(chipsOf(s)).toHaveLength(1)
@@ -151,7 +149,6 @@ describe('a draft changed from elsewhere', () => {
   it('keeps the conversations a draft from another window mentions', () => {
     const named = (s: EditorState) => outgoing(s, () => 'Fix the tests').message
     const text = 'As in @conversation:3f2a-9 '
-    // A composer first shown with it, and one that has part of it already.
     expect(named(createState('a', text, []))).toBe('As in 《Fix the tests》 ')
     let s = state('As in @')
     s = apply(s, draftChangeSpec(s, text) ?? {})
@@ -172,7 +169,6 @@ describe('undo', () => {
       extensions: [chipField, history(), invertedEffects.of(deletedChips)],
     })
     s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' }]))
-    // Its own step of the history (not joined to the insertion before it).
     s = apply(s, { changes: { from: 2, to: 3 }, userEvent: 'delete', annotations: isolateHistory.of('before') })
     expect(chipsOf(s)).toHaveLength(0)
     let next: EditorState | null = null
@@ -202,7 +198,6 @@ describe('undo', () => {
     })
     undo({ state: s, dispatch: (tr) => (s = tr.state) })
     expect(outgoing(s).attachments).toEqual(['a'])
-    // Another picture after it: the chips stay one each, in order.
     s = apply(s, { selection: { anchor: s.doc.length } })
     s = apply(s, insertChipsSpec(s, [chip('b')]))
     expect(chipsOf(s).map((c) => c.from)).toEqual([0, 1])

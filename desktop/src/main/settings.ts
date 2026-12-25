@@ -1,9 +1,3 @@
-// What Settings asks of the main process: Aries's folder and the
-// service's log, the settings file (`settings.json`: the look's keys, see
-// `SETTINGS_KEYS`; watched, so an edit there shows at once), the pictures of sent messages kept for phones,
-// the agents' CLIs (how each was installed, its newest version, updating it),
-// and the CLIs the service does not find.
-
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
@@ -12,11 +6,6 @@ import { BrowserWindow, ipcMain, net, shell } from 'electron'
 import { type EndpointModels, modelIdsOf, modelListUrls } from '../shared/endpointModels'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
-
-// ---------------------------------------------------------------------------
-// The settings file: `~/.aries/settings.json`, whose other keys stay as they are.
-// It is the look's source: Settings writes what it changes there, and an
-// edit made there by hand is sent to the page as soon as it is saved.
 
 export const SETTINGS_KEYS = [
   'appearance',
@@ -52,7 +41,6 @@ export const SETTINGS_KEYS = [
 ] as const
 const settingsFile = (): string => dataPath('settings.json')
 
-/** The file as Aries last wrote it: its own writes are not news to the page. */
 let lastWritten: string | null = null
 
 const readText = (path: string): string | null => {
@@ -86,10 +74,6 @@ export function writeSettingsFile(patch: unknown): void {
   writePrivate(settingsFile(), text)
 }
 
-/**
- * Watches the file's folder (editors save by replacing the file) and sends
- * the page the file's keys when it changes, a moment after the last write.
- */
 function watchSettingsFile(): void {
   let timer: ReturnType<typeof setTimeout> | null = null
   const changed = () => {
@@ -107,9 +91,7 @@ function watchSettingsFile(): void {
       if (timer) clearTimeout(timer)
       timer = setTimeout(changed, 150)
     }).on('error', () => {})
-  } catch {
-    // No folder yet: Settings still writes it, and reads it at each start.
-  }
+  } catch {}
 }
 
 function openSettingsFile(): void {
@@ -125,9 +107,6 @@ function openServiceConfigFile(): void {
   else void shell.openPath(file)
 }
 
-// ---------------------------------------------------------------------------
-// Storage: the pictures of sent messages (`bridge/pictures.ts`)
-
 function sizeOf(path: string): { count: number; bytes: number } {
   let count = 0
   let bytes = 0
@@ -139,18 +118,11 @@ function sizeOf(path: string): { count: number; bytes: number } {
           count++
           bytes += s.size
         }
-      } catch {
-        // gone meanwhile
-      }
+      } catch {}
     }
-  } catch {
-    // none yet
-  }
+  } catch {}
   return { count, bytes }
 }
-
-// ---------------------------------------------------------------------------
-// The agents' CLIs: how each was installed, by where its binary really is
 
 export type Install =
   | { kind: 'claude-native' }
@@ -176,10 +148,8 @@ function caskFromWrapper(script: string): string | null {
 }
 
 export function installOf(path: string): Install | null {
-  // Windows' `\` as `/`, so one set of markers reads both.
   const real = path.replace(/\\/g, '/')
   if (real.includes('/.local/share/claude/versions/')) return { kind: 'claude-native' }
-  // Windows: Claude Code's native installer copies itself to `~\.local\bin`.
   if (real.endsWith('/.local/bin/claude.exe')) return { kind: 'claude-native' }
   const after = (marker: string): string | null => {
     const i = real.indexOf(marker)
@@ -202,7 +172,6 @@ export function installOf(path: string): Install | null {
     real.endsWith('/.local/bin/agy') ||
     real.includes('/antigravity/bin/agy') ||
     real.includes('/.local/share/antigravity/') ||
-    // Windows: `%LOCALAPPDATA%\agy\bin\agy.exe`.
     real.endsWith('/agy/bin/agy.exe')
   ) {
     return { kind: 'agy-native' }
@@ -210,18 +179,13 @@ export function installOf(path: string): Install | null {
   return null
 }
 
-/** Resolves `path` to how it was installed, following symlinks and small Homebrew cask wrapper scripts. */
 export function resolveInstall(path: string): Install | null {
   let real = path
   try {
     real = realpathSync(path)
-  } catch {
-    // as given
-  }
+  } catch {}
   const direct = installOf(real)
   if (direct) return direct
-  // Homebrew casks using `command_wrapper` (e.g. antigravity-cli) place a small shell shim in `bin/` instead of symlinking into `Caskroom/`;
-  // npm on Windows a small `.cmd` shim, not a link, that names its package's folder.
   try {
     const st = statSync(real)
     if (!st.isFile() || st.size > 4096) return null
@@ -232,13 +196,10 @@ export function resolveInstall(path: string): Install | null {
       const pkg = /[\\/]node_modules[\\/]((?:@[^\\/"\s]+[\\/])?[^\\/"\s]+)/.exec(text)?.[1]
       if (pkg) return installOf(`/node_modules/${pkg.replace(/\\/g, '/')}`)
     }
-  } catch {
-    // unreadable or gone
-  }
+  } catch {}
   return null
 }
 
-/** What one runs by hand to update it. */
 export function commandLine(i: Install): string {
   switch (i.kind) {
     case 'claude-native':
@@ -255,11 +216,6 @@ export function commandLine(i: Install): string {
 }
 
 const brew = (): string => ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find((p) => existsSync(p)) ?? 'brew'
-/**
- * The npm to update the package the CLI at `path` (in truth `real`) came in, and the folder that copy is under.
- * An app opened from the Dock has no shell's `PATH`, so a version manager's npm (nvm, fnm, volta) is not on it:
- * the one beside the package comes first, then the CLI's own folder, `PATH`, and where such tools are installed.
- */
 export function npmFor(path: string, real: string, home = homedir()): { npm: string | null; prefix: string | null } {
   const at = real.replace(/\\/g, '/').indexOf('/lib/node_modules/')
   const prefix = at > 0 ? real.slice(0, at) : null
@@ -272,7 +228,6 @@ export function npmFor(path: string, real: string, home = homedir()): { npm: str
   return { npm: dirs.map((d) => join(d, 'npm')).find(isFile) ?? null, prefix }
 }
 
-/** An npm package's name, as `npm install` takes it and nothing more. */
 const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
 
 function run(
@@ -300,7 +255,6 @@ function run(
   })
 }
 
-/** `2.1.321 (Claude Code)`, `codex-cli 0.171.0-alpha.13.2`, `1.5.25,4542227695927296`, `v1.2.3`: the version alone. */
 export function versionOf(text: string): string | null {
   return (
     text.split(/[\s()v,-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
@@ -353,7 +307,6 @@ export async function latest(i: Install): Promise<string> {
 
 export interface AgentCli {
   install: Install | null
-  /** Its command line, to run by hand. */
   command: string | null
   latest: string | null
 }
@@ -361,7 +314,6 @@ export interface AgentCli {
 async function agentCli(path: unknown): Promise<AgentCli> {
   if (typeof path !== 'string' || !isAbsolute(path)) return { install: null, command: null, latest: null }
   const install = resolveInstall(path)
-  // No network under the e2e harness: what it says it is, nothing newer.
   const newest = install && !process.env.ARIES_E2E ? await latest(install).catch(() => null) : null
   return { install, command: install ? commandLine(install) : null, latest: newest }
 }
@@ -374,14 +326,10 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
   let real = path
   try {
     real = realpathSync(path)
-  } catch {
-    // as given
-  }
-  // Windows keeps npm on the `PATH` every app has; elsewhere it is looked for.
+  } catch {}
   const found = install.kind === 'npm' && process.platform !== 'win32' ? npmFor(path, real) : null
   if (found && !found.npm) return { ok: false, error: 'npm was not found' }
   const [program, args]: [string, string[]] =
-    // npm is `npm.cmd` on Windows, which Node runs only through `cmd`.
     install.kind === 'npm' && process.platform === 'win32'
       ? ['cmd.exe', ['/d', '/c', 'npm', 'install', '-g', `${install.name}@latest`]]
       : install.kind === 'claude-native' || install.kind === 'agy-native'
@@ -392,12 +340,10 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
             ? [brew(), ['upgrade', install.name]]
             : [
                 found?.npm ?? 'npm',
-                // The copy Aries runs, not whichever one this npm installs to by default.
                 ['install', '-g', ...(found?.prefix ? ['--prefix', found.prefix] : []), `${install.name}@latest`],
               ]
   try {
     const env: NodeJS.ProcessEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' }
-    // npm is a script that asks `env` for `node`, which lives beside it.
     if (found?.npm) env.PATH = [dirname(found.npm), process.env.PATH].filter(Boolean).join(delimiter)
     if (install.kind === 'agy-native') {
       for (const key of Object.keys(env)) {
@@ -410,9 +356,6 @@ export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: f
     return { ok: false, error: (error as Error).message }
   }
 }
-
-// ---------------------------------------------------------------------------
-// The CLIs the service does not find
 
 const versionKey = (name: string): number[] => name.split('.').map((p) => Number.parseInt(p, 10) || 0)
 const byVersion = (a: number[], b: number[]): number => {
@@ -428,7 +371,6 @@ const isFile = (p: string): boolean => {
   }
 }
 
-/** Where the desktop apps keep the CLIs they run. */
 function places(provider: string, home: string): string[] {
   if (provider === 'claude') return [join(home, 'Library/Application Support/Claude/claude-code')]
   if (provider === 'codex')
@@ -438,7 +380,6 @@ function places(provider: string, home: string): string[] {
   return []
 }
 
-/** The folders a CLI installed on its own goes to that a login shell's `PATH` may lack. */
 function installDirs(home: string): string[] {
   const dirs = [
     '.local/bin',
@@ -498,15 +439,9 @@ export function findCli(provider: string, home = homedir()): string | null {
   return at.flatMap((r) => [join(r, 'codex-cli/bin/codex'), join(r, 'codex')]).find(isFile) ?? null
 }
 
-/** Whether `bin` is the CLI a desktop app carries, not one installed on its own. */
 const inAnApp = (provider: string, bin: string, home = homedir()): boolean =>
   places(provider, home).some((p) => bin.startsWith(`${p}/`))
 
-/**
- * The patch that points the service at a CLI it does not find, or follows
- * the app's CLI to its new version; `null` when nothing is to change.
- * `command`: the provider's `command` in the config now.
- */
 export function cliPatch(
   provider: string,
   unavailable: boolean,
@@ -536,9 +471,6 @@ export function cliPatch(
   return bin ? use(bin) : null
 }
 
-// ---------------------------------------------------------------------------
-// The fonts installed (AppKit's families)
-
 const FONTS_SCRIPT =
   'ObjC.import("AppKit");' +
   'const fams = $.NSFontManager.sharedFontManager.availableFontFamilies.js.map((x) => x.js).filter((f) => !f.startsWith("."));' +
@@ -557,10 +489,6 @@ function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
   return fonts
 }
 
-/**
- * The models an API endpoint lists, asked from this computer with the key
- * about to be saved: both ways of sending it, since a gateway reads either.
- */
 async function endpointModels(base: unknown, endpoint: unknown, key: unknown): Promise<EndpointModels> {
   if ((base !== 'claude' && base !== 'codex') || typeof endpoint !== 'string' || typeof key !== 'string')
     return { ok: false, error: 'bad request' }
@@ -581,7 +509,6 @@ async function endpointModels(base: unknown, endpoint: unknown, key: unknown): P
       const res = await net.fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(15_000) })
       if (!res.ok) {
         error ||= `HTTP ${res.status}`
-        // The key was refused: the other addresses would refuse it too.
         if (res.status === 401 || res.status === 403) break
         continue
       }
@@ -594,8 +521,6 @@ async function endpointModels(base: unknown, endpoint: unknown, key: unknown): P
   }
   return { ok: false, error: error || 'no model list' }
 }
-
-// ---------------------------------------------------------------------------
 
 export function registerSettings(): void {
   lastWritten = readText(settingsFile())

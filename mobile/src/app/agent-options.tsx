@@ -1,9 +1,3 @@
-// A conversation's run settings, a row each: its agent, the model (a model
-// the list lacks, by its ID), thinking level, mode. Another agent picked
-// carries the conversation on in it, in place (the service's handoff, as the
-// Mac's model menu does): this timeline kept, a brief of it handed over, that
-// agent's default model, the permission level carried over.
-
 import { router, useLocalSearchParams } from 'expo-router'
 import { useEffect } from 'react'
 import { Alert, ScrollView } from 'react-native'
@@ -49,7 +43,6 @@ export default function AgentOptions() {
       },
     ])
   }
-  // The agents ready to take it, and its own (signed out or not).
   const agents = providers.filter((p) => p.id === agent.provider || providerAvailable(p))
   const levels = thinkingOptions(provider, agent.model)
   const modes = modesOf(agent, provider)

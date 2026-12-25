@@ -1,15 +1,8 @@
-// Sessions brought in from Claude Code (Import › Sessions) go on with what
-// they ran on: one whose record names its model and effort keeps them; one
-// that never answered starts on Settings › New conversations (its default
-// model and reasoning); both on the default permission. Screenshots to
-// e2e/shots/import-choice-*.png.
-//   npm run build && node e2e/import-choice.mjs
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
 
-// Claude Code's model list, as its catalog cache keeps it (`models.rs`).
 const catalog = {
   fetchedAt: Date.now(),
   catalog: {
@@ -49,7 +42,6 @@ const { page, app } = t
 const shot = (name) => t.shot(`import-choice-${name}`)
 
 try {
-  // Settings › New conversations: Sonnet 5.5 thinking high, edits allowed.
   await page.evaluate(() => {
     const saved = JSON.parse(localStorage.getItem('aries.settings') ?? '{}')
     saved.defaultModel = { provider: 'claude', model: 'claude-sonnet-5-5', thinking: 'high' }
@@ -59,7 +51,6 @@ try {
   await page.reload()
   await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 
-  // Two sessions Claude Code ran in the project: one on Opus 5.5 at xhigh (after Sonnet), one never answered.
   const ran = 'a1a1a1a1-0000-4000-8000-000000000001'
   const unanswered = 'a1a1a1a1-0000-4000-8000-000000000002'
   const at = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -99,7 +90,6 @@ try {
   await shot('chosen')
   await bar.getByRole('button', { name: 'Import 2 sessions' }).click()
 
-  /** The conversation brought in for `handle`, once it is. */
   const imported = async (handle) => {
     for (let i = 0; i < 120; i++) {
       const { entries = [] } = await t.request('fetch_agents_request', { page: { limit: 50 } })
@@ -126,7 +116,6 @@ try {
   console.log('  ok  a session that never answered starts on the New conversations default (Sonnet 5.5, high)')
   console.log('  ok  both on the default permission (Accept File Edits)')
 
-  // Its composer shows the model and level it goes on with.
   await page.getByText('Tidy the README.').first().click()
   await page.getByText('Opus 5.5').first().waitFor({ timeout: 30_000 })
   await shot('kept')

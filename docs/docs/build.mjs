@@ -1,20 +1,3 @@
-// The documentation site: Markdown in src/{en,zh} made into plain HTML pages,
-// committed, since GitHub Pages serves docs/ as it is.
-//
-//   node docs/docs/build.mjs           writes the pages, the search data and ../sitemap.xml
-//   node docs/docs/build.mjs --check   fails when what is committed is out of date
-//
-// A page is its first heading (the title), the paragraph under it (the lead,
-// also its description) and the rest. Besides GitHub's Markdown:
-//   ![alt](shot:memory)     a screenshot in both modes (../screenshots/app, else ../screenshots)
-//   ![alt](shot:review+phone-review)  the same with the iPhone's picture in front
-//   phones' pictures alone in a paragraph stand in a row
-//   > [!NOTE] / [!WARNING]  a callout
-//   `⌘K`                    keys, drawn as keys
-// Links between pages name the .md file, so they work on GitHub too; a link
-// to a page or a heading that does not exist fails the build.
-// The Markdown packages are the workspace's (`pnpm install`).
-
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +12,6 @@ const here = dirname(fileURLToPath(import.meta.url))
 const check = process.argv.includes('--check')
 const SITE = 'https://caoxing9.github.io/aries/'
 
-// The sidebar: groups of pages, in reading order.
 const NAV = [
   [{ en: 'Get started', zh: '开始使用' }, ['index', 'install', 'quick-start', 'phone', 'another-computer']],
   [
@@ -108,7 +90,6 @@ const KEYS = /^([⌘⇧⌥⌃]+(\S|Space|Return|Tab|1–9)?|Return|Esc|Tab|Fn|Sp
 
 const errors = []
 
-/** Every page of a language, read: title, lead, headings, HTML, and its text for search. */
 function read(lang) {
   const pages = new Map()
   for (const slug of ORDER) {
@@ -152,7 +133,6 @@ function read(lang) {
   return pages
 }
 
-/** A page's nodes as HTML, `up` the way from the page to docs/docs/. */
 function render(nodes, lang, pages, page, up) {
   const t = LANGS[lang]
   const hast = toHast({ type: 'root', children: nodes })
@@ -239,7 +219,6 @@ function render(nodes, lang, pages, page, up) {
   return toHtml(hast)
 }
 
-/** A lossy or extended WebP's width and height. */
 function webpSize(path) {
   const b = readFileSync(path)
   const kind = b.toString('latin1', 12, 16)
@@ -379,7 +358,6 @@ ${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}
 `,
 )
 
-// Pages whose source is gone.
 const old = ['', 'zh'].flatMap((dir) =>
   readdirSync(join(here, dir))
     .filter((f) => f.endsWith('.html'))

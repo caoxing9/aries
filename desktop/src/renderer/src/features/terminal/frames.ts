@@ -1,25 +1,13 @@
-// The service's binary frames, decoded. A terminal's are
-// `[opcode][slot][bytes]`: its output (0x01), a full replay in one frame
-// (0x05), or a replay in chunks (0x06 begins, 0x07 carries, 0x08 ends). The
-// slot is what `subscribe_terminal_response` said it is for. A download's are
-// `[opcode][id length][id][body]`: begin (0x10, its metadata), a chunk
-// (0x11), end (0x12).
-
 export const isTerminalFrame = (bytes: Uint8Array): boolean => bytes.length >= 2 && bytes[0] >= 0x01 && bytes[0] <= 0x08
 
 export const isFileFrame = (bytes: Uint8Array): boolean => bytes.length >= 2 && bytes[0] >= 0x10 && bytes[0] <= 0x12
 
-/** Text for a terminal; `reset` when it is a replay that starts the screen again. */
 export interface TerminalChunk {
   terminalId: string
   data: string
   reset: boolean
 }
 
-/**
- * Which terminal each slot is, and the UTF-8 decoder of each: a character
- * whose bytes are split over two frames is kept until the rest comes.
- */
 export class TerminalFrames {
   private slots = new Map<number, string>()
   private decoders = new Map<string, TextDecoder>()
@@ -35,7 +23,6 @@ export class TerminalFrames {
     this.decoders.delete(terminalId)
   }
 
-  /** A new connection: the service's slots are gone with the old one. */
   clear(): void {
     this.slots.clear()
     this.decoders.clear()
@@ -70,7 +57,6 @@ export function fileFrameOf(bytes: Uint8Array): FileFrame | null {
   const body = bytes.subarray(2 + length)
   switch (bytes[0]) {
     case 0x10: {
-      // A big-endian u16 length, then that much JSON.
       const metaLength = body.length >= 2 ? (body[0] << 8) | body[1] : 0
       let meta: Record<string, unknown> = {}
       try {
@@ -90,7 +76,6 @@ export function fileFrameOf(bytes: Uint8Array): FileFrame | null {
   }
 }
 
-/** The downloads asked for, each collecting its chunks until its end. */
 export class Downloads {
   private open = new Map<
     string,
@@ -116,7 +101,6 @@ export class Downloads {
     for (const id of [...this.open.keys()]) this.fail(id, error)
   }
 
-  /** Takes a frame; true when it was one of ours. */
   take(bytes: Uint8Array): boolean {
     const frame = fileFrameOf(bytes)
     const d = frame && this.open.get(frame.id)

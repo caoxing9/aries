@@ -1,13 +1,3 @@
-// The island at the notch (`src/main/island.ts`): a black shape grown out of
-// the notch, as if the notch itself said it. At rest, the most pressing
-// agent's mark at its left and how many wait (or how long the one at work
-// has run) at its right; nothing at all while nothing runs or waits. With
-// the pointer on it, it opens down into the conversations, each to open in
-// Aries, an approval to answer where it is, and a button to bring Aries's
-// window back. Without a notch, a pill under the menu bar; or, under Aries's
-// mark in the menu bar, the island as it opens, in a popover of its own
-// (`MenuBarPanel`).
-
 import { AppWindow, Check, Clock, Hand, Plus, TriangleAlert } from 'lucide-react'
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -27,11 +17,6 @@ import './island.css'
 
 const bridge = window.island!
 
-/**
- * Each side of the notch the island takes at rest. Wide enough that a
- * semicircular end (half the band) still holds the mark, centred, clear of
- * the curve. Open, the island is `OPEN_WIDTH`.
- */
 const WING = 36
 const OPEN_WIDTH = 440
 
@@ -63,14 +48,12 @@ const TONE: Record<IslandStage, string> = {
 
 function StageIcon({ stage, className }: { stage: IslandStage; className?: string }) {
   if (stage === 'running') return <WorkingMark className={cn('size-4', className)} ground="dark" />
-  // Waiting on you (an approval or a question): a little hand, waving.
   if (stage === 'waiting' || stage === 'question')
     return <Hand className={cn('hand-wave size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
   const Glyph = stage === 'failed' ? TriangleAlert : stage === 'limited' ? Clock : Check
   return <Glyph className={cn('size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
 }
 
-/** `4:05`, `1:02:09` while it runs or waits; `3m`, `2h` since it ended; nothing while it waits for the usage limit (its line says when). */
 function since(row: IslandRow, now: number): string {
   if (row.stage === 'limited') return ''
   const secs = Math.max(0, Math.floor((now - row.at) / 1000))
@@ -131,7 +114,6 @@ function Row({ row, zh, now }: { row: IslandRow; zh: boolean; now: number }) {
   )
 }
 
-/** Opened with nothing at work: says so, and offers a new conversation. */
 function Quiet({ zh }: { zh: boolean }) {
   return (
     <div className="flex items-center gap-3 px-2.5 pt-1 pb-2">
@@ -154,7 +136,6 @@ function Quiet({ zh }: { zh: boolean }) {
 const usageTone = (left: number) => (left < 10 ? 'bg-red-400' : left < 25 ? 'bg-amber-400' : 'bg-emerald-400')
 const usageText = (left: number) => (left < 10 ? 'text-red-400' : left < 25 ? 'text-amber-400' : 'text-emerald-400')
 
-/** At its foot: what is left of each plan this week, as the usage pill says it. */
 function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
   if (!usage.length) return null
   return (
@@ -190,11 +171,6 @@ function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
   )
 }
 
-/**
- * Beside the notch: how many wait, else how many run, else how many failed, else how many wait for the usage limit,
- * else how many ended (a number, so the
- * side stays narrow): of the kind its mark at the other side is, the most pressing.
- */
 function RestRight({ state }: { state: IslandState }) {
   const [count, tone] =
     state.waiting > 0
@@ -209,7 +185,6 @@ function RestRight({ state }: { state: IslandState }) {
   return <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{count}</span>
 }
 
-/** At its top right, open: Aries's window in front, as it was left. There whether the window is open or not. */
 function OpenAries({ zh }: { zh: boolean }) {
   return (
     <button
@@ -223,10 +198,6 @@ function OpenAries({ zh }: { zh: boolean }) {
   )
 }
 
-/**
- * Under Aries's mark in the menu bar: the island as it opens, in its black (the conversations, Aries's window, what
- * is left this week), in a popover as tall as what it holds.
- */
 function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }) {
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -294,7 +265,6 @@ function Island() {
     document.addEventListener('visibilitychange', syncVisibility)
     const offState = bridge.onState(setState)
     const offPlace = bridge.onPlace(setPlace)
-    // In the menu bar's popover: Aries's mark with the counts beside it, drawn here for main.
     const offTray = bridge.onTrayDraw((ask) => {
       drawTrayImage(ask).then(
         (url) => bridge.trayImage(ask.key, url),
@@ -311,7 +281,6 @@ function Island() {
     }
   }, [])
 
-  // Only tick elapsed durations while rows are actually visible on screen.
   const shouldTick = (isMenuBar || open) && hasRows && !hidden
   useEffect(() => {
     if (!shouldTick) return
@@ -320,7 +289,6 @@ function Island() {
     return () => clearInterval(timer)
   }, [shouldTick])
 
-  // Something heard: a little bounce (not on the first state).
   const seen = useRef(bump)
   useEffect(() => {
     if (bump === seen.current) return
@@ -330,7 +298,6 @@ function Island() {
     return () => clearTimeout(timer)
   }, [bump])
 
-  // Open, as tall as what it holds (ResizeObserver tracks subsequent state height changes without recreating).
   useLayoutEffect(() => {
     if (!bodyMounted) return
     const el = body.current
@@ -347,7 +314,6 @@ function Island() {
   const zh = state?.zh ?? false
   const rows = state?.rows ?? []
   const active = rows.length > 0
-  // No notch and nothing to say: nothing at all.
   if (!place.notch && !active) return null
 
   const enter = () => {
@@ -365,8 +331,6 @@ function Island() {
   const width = open ? OPEN_WIDTH : restWidth
   const height = open ? band + bodyHeight : band
   const top = rows[0]
-  // At rest beside the notch: ends are semicircles, and the mark and the count
-  // each sit in the middle of their wing, inboard of the curve.
   const compact = !open && place.notch
 
   return (
@@ -385,7 +349,6 @@ function Island() {
           borderRadius: place.notch ? `0 0 ${open ? 22 : band / 2}px ${open ? 22 : band / 2}px` : open ? 20 : 15,
         }}
       >
-        {/* The band: the notch's height, its sides beside it. */}
         <div className={cn('flex items-center justify-between', !compact && 'px-3')} style={{ height: band }}>
           {active && top ? (
             <>
@@ -408,7 +371,6 @@ function Island() {
               )}
             </>
           ) : open ? (
-            // Opened with nothing at work: Aries's mark, still.
             <>
               <span className="flex items-center gap-2">
                 <WorkingMark className="size-4" ground="dark" still />

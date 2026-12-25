@@ -1,14 +1,3 @@
-// A stand-in for the Anthropic Messages API, enough for Claude Code to run
-// one turn: first a Bash tool call, then (given its result) a Markdown reply.
-// A first message with "Create" asks for a command that needs permission;
-// one with "Read the readme" reads README.md (in the working directory the
-// system prompt names) instead of running a command.
-// The latest message's words choose other turns: "Delegate a survey" starts
-// a sub-agent (a Task call; its own conversation answers "SUBTASK"
-// prompts), "Run the watcher" runs a command in the background, "List the
-// files slowly" one that takes a few seconds, "long story" is answered
-// with a long reply, and "Take your time" half a minute later, nothing
-// said before (a turn stopped meanwhile has only its message).
 import { createServer } from 'node:http'
 
 const log = (...a) => {
@@ -73,7 +62,6 @@ $ cat README.md
 | README.md | 4 B |
 `
 
-/** A message's words (its text blocks; a tool's result is not words). */
 const textOf = (m) =>
   !m
     ? ''
@@ -81,7 +69,6 @@ const textOf = (m) =>
       ? m.content
       : (m.content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join(' ')
 
-/** Starts the mock on a free port; resolves to its server and port. */
 export function startMock() {
   return new Promise((resolve) => {
     const server = createServer(handle)
@@ -130,24 +117,19 @@ function handle(req, res) {
       ['message_delta', { delta: { stop_reason: reason, stop_sequence: null }, usage: { output_tokens: 42 } }],
       ['message_stop', {}],
     ]
-    // A sub-agent's own conversation: it reports and is done.
     if (/SUBTASK/.test(textOf(messages.find((m) => m.role === 'user')))) {
       return sse(res, [['message_start', message(id)], ...textBlock(0, SUB_REPLY), ...end('end_turn')])
     }
-    // The timeline's tour (`e2e/parity-timeline.mjs`): a turn of every kind
-    // of step, one step per request, then a reply naming what it made.
     const tourOf = textOf([...messages].reverse().find(written))
     if (
       tools.includes('Bash') &&
       (/Tour the timeline/.test(tourOf) || /Ask me a question/.test(tourOf) || /Plan the change/.test(tourOf))
     ) {
       const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim() ?? '/tmp'
-      // Where Claude Code keeps a plan made in plan mode, when it names one.
       const planFile = /(\/[^\s"'\\`]*\/plans\/[\w.-]+?\.md)/.exec(body)?.[1]
       const events = tour(tourOf, tourStep(messages), cwd, tools, planFile)
       return sse(res, [['message_start', message(id)], ...events.blocks(id), ...end(events.stop)])
     }
-    // An agent on another computer's folder (`e2e/borrow.mjs`): each step a call of the folder's tools, then what came of the last.
     const folderTool = (name) => tools.find((t) => t.includes('aries_folder') && t.endsWith(name))
     if (/Work on my folder/.test(tourOf)) {
       const steps = [
@@ -165,7 +147,6 @@ function handle(req, res) {
           ? m.content.filter((b) => b.type === 'tool_result').map((b) => JSON.stringify(b.content))
           : [],
       )
-      // Its own tools that would work on the computer it runs on, and what it was told of that one.
       const own =
         /^(WebSearch|Todo\w+|Task(Create|Update|List|Get)|AskUserQuestion|EnterPlanMode|ExitPlanMode|DeferredToolPlaceholder)$/
       const local = tools.filter((t) => !own.test(t) && !t.includes('aries_folder'))
@@ -180,10 +161,8 @@ function handle(req, res) {
       const text = tools.includes('Bash') ? REPLY : 'Listing files'
       return sse(res, [['message_start', message(id)], ...textBlock(0, text), ...end('end_turn')])
     }
-    // The first user message's text: "Create …" asks for a command that needs permission.
     const first = messages.find((m) => m.role === 'user')
     const said = textOf(first)
-    // The latest message written (not a tool's result): what this turn is about.
     const latest = textOf([...messages].reverse().find((m) => m.role === 'user' && textOf(m).trim())) || said
     let tool = 'Bash'
     let input = /Create/.test(said)
@@ -229,13 +208,11 @@ function handle(req, res) {
   })
 }
 
-/** A message the user wrote: words, no tool's result. */
 const written = (m) =>
   m.role === 'user' &&
   !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result')) &&
   !!textOf(m).trim()
 
-/** How many of the agent's requests this turn has made: its replies since the latest message written. */
 function tourStep(messages) {
   let at = -1
   messages.forEach((m, i) => {
@@ -262,7 +239,6 @@ const toolBlock = (index, id, name, input) => [
 const REPORT =
   '<!doctype html><html><body style="font-family:-apple-system;padding:24px;background:#f5f2ea"><h1>Report</h1><p>The folder holds one file.</p></body></html>'
 
-/** The tour's step `step` (`null`: the usual turn). */
 function tour(latest, step, cwd, tools, planFile) {
   const one = (stop, blocks) => ({ stop, blocks })
   if (/Ask me a question/.test(latest)) {
@@ -285,8 +261,6 @@ function tour(latest, step, cwd, tools, planFile) {
   }
   if (/Plan the change/.test(latest)) {
     const plan = '## Plan\n\n1. Read `README.md`\n2. Add a line under its heading\n3. Write `report.html`'
-    // Claude Code shows the user its plan file, not a plan in the call: when
-    // it names one, the plan is written there first, then the call made.
     if (planFile && step === 0)
       return one('tool_use', (id) => toolBlock(0, id, 'Write', { file_path: planFile, content: plan }))
     if (step === (planFile ? 1 : 0))

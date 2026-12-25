@@ -1,9 +1,3 @@
-// The composer, screen by screen: the new workspace's composer and
-// its model picker and access mode, a chip and `@`, slash commands, a
-// conversation while it works (stop, send as, the queue, Escape holding it
-// and taking it back), idle, and `/mcp`. In English, then in Chinese.
-// Screenshots go to e2e/shots/parity-composer-<lang>-*.png.
-//   pnpm run build && node e2e/parity-composer.mjs [en|zh]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -21,7 +15,6 @@ const ZH = Object.assign(
   }),
 )
 
-// Claude Code's model catalog cache, as it keeps one (`~/.claude/cache/model-catalog/*-cc.json`).
 const catalog = JSON.stringify({
   fetchedAt: 1,
   catalog: {
@@ -61,7 +54,6 @@ const catalog = JSON.stringify({
 
 for (const lang of langs) {
   const L = (s) => (lang === 'zh' ? (ZH[s] ?? s) : s)
-  // Claude Code's model catalog, as it keeps it: the picker lists its models.
   const t = await launch({ env: { ARIES_LANG: lang }, files: { '.claude/cache/model-catalog/test-cc.json': catalog } })
   const { page } = t
   let n = 0
@@ -93,9 +85,7 @@ for (const lang of langs) {
       await page.getByTestId('start-projects').waitFor()
       await page.waitForTimeout(400)
       await shot('new-workspace')
-      // The placeholder.
       expect((await box().getAttribute('aria-placeholder')) === L('What should the agent do?'), 'placeholder')
-      // No send button: Return sends.
       expect((await page.getByRole('button', { name: /^Send$/ }).count()) === 0, 'no send button')
     })
 
@@ -145,11 +135,9 @@ for (const lang of langs) {
       const draft = await text()
       expect(draft.includes(`${L('Image')} 1.png`) && draft.includes('notes.md'), `chips inline: ${draft}`)
       await shot('chips-inline')
-      // Backspace takes a chip whole.
       await page.keyboard.press('Backspace')
       await page.keyboard.press('Backspace')
       expect((await page.locator('.cm-chip-mention').count()) === 0, 'mention deleted whole')
-      // A chip pressed: its preview.
       await page.locator('.cm-chip-attachment').click()
       await page.getByRole('dialog').waitFor()
       await shot('chip-preview')
@@ -197,13 +185,11 @@ for (const lang of langs) {
       await page.getByText(L('Queued · {}, sent one by one as each turn ends').replace('{}', '2')).click()
       await page.waitForTimeout(200)
       await shot('queued-open')
-      // Escape: the agent stops, the queue waits.
       await box().click()
       await page.keyboard.press('Escape')
       await page.getByText(L('Queued · paused — Esc to edit, send to continue')).waitFor({ timeout: 30_000 })
       await page.waitForTimeout(500)
       await shot('queue-held')
-      // Once more: the queued messages back in the composer.
       await page.keyboard.press('Escape')
       await page.locator('[data-testid=queue]').waitFor({ state: 'detached' })
       const back = await text()
@@ -220,7 +206,6 @@ for (const lang of langs) {
       const menu = page.getByTestId('where-menu')
       await menu.getByText(L('Rename')).waitFor()
       await shot('title-menu')
-      // Where it works, in its submenu.
       await menu.getByRole('menuitem', { name: L('Where it works') }).focus()
       await page.keyboard.press('ArrowRight')
       await page.getByRole('menuitem', { name: L('Copy path') }).waitFor()
@@ -228,7 +213,6 @@ for (const lang of langs) {
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
       await menu.waitFor({ state: 'detached' })
-      // The title pressed: a field to rename it in place; Return keeps the name.
       const before = (await page.getByTestId('title-text').innerText()).trim()
       await page.getByTestId('title-text').click()
       const field = page.getByTestId('title-field')
@@ -237,19 +221,16 @@ for (const lang of langs) {
       await shot('title-field')
       await field.press('Enter')
       await page.getByTestId('title-text').getByText('Renamed in place').waitFor()
-      // R in the menu: the same field.
       await page.getByTestId('title-menu').click()
       await menu.waitFor()
       await page.keyboard.press('r')
       await field.waitFor()
       await field.press('Escape')
       await page.getByTestId('title-text').getByText('Renamed in place').waitFor()
-      // Its name back, for the steps that look for it.
       await page.getByTestId('title-text').click()
       await field.fill(before)
       await field.press('Enter')
       await page.getByTestId('title-text').getByText(before, { exact: true }).waitFor()
-      // The menu gives the focus back to the title: the composer's again.
       await box().click()
     })
 
@@ -287,7 +268,6 @@ for (const lang of langs) {
     })
 
     await step('another conversation mentioned, and commands Aries does', async () => {
-      // A new conversation in the project (⌘T).
       await page.keyboard.press('Meta+t')
       await page.getByTestId('new-workspace').waitFor()
       await box().click()
@@ -295,14 +275,12 @@ for (const lang of langs) {
       const suggest = page.locator('[data-testid=suggest]')
       await suggest.getByText('List the files slowly.').waitFor({ timeout: 15_000 })
       await shot('mention-conversation')
-      // With two agents or more ready, they come first in the list: a few letters of its title pick the conversation.
       await page.keyboard.type('List')
       await suggest.locator('[role=option][aria-selected=true]').filter({ hasText: 'List the files slowly.' }).waitFor()
       await page.keyboard.press('Enter')
       await page.locator('.cm-chip-mention').filter({ hasText: 'List the files slowly.' }).waitFor()
       await shot('conversation-chip')
       await clear()
-      // /model opens the picker; /status says where it runs.
       await page.keyboard.type('/model')
       await page.keyboard.press('Escape')
       await page.keyboard.press('Enter')
@@ -320,13 +298,11 @@ for (const lang of langs) {
       expect(!(await text()), 'a command Aries does leaves the box empty')
     })
 
-    // macOS's own dictation starts listening on this Mac: only when asked (PARITY_DICTATE=1).
     if (process.env.PARITY_DICTATE)
       await step('the dictation button asks macOS to dictate', async () => {
         await page.getByRole('button', { name: L('Dictate') }).click()
         await page.waitForTimeout(300)
         await shot('dictating')
-        // Its state ends with the keys leaving the text.
         await page.getByRole('button', { name: L('Dictate') }).click()
       })
 

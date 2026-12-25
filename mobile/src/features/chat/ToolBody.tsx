@@ -1,7 +1,3 @@
-// A tool call's detail, laid out by what the call was (the Mac app's
-// ToolBody): a command and its output, a file's content, an edit's diff,
-// a search's results, a page fetched, a sub-agent's task.
-
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { useEffect, useState } from 'react'
@@ -17,7 +13,6 @@ import { notify } from '@/lib/notice'
 type Tool = Extract<Item, { kind: 'tool' }>
 type Json = Record<string, unknown>
 
-/** Long outputs are cut here: the agent has the whole of it. */
 const MAX_CHARS = 20_000
 const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
 const str = (d: Json, k: string): string | undefined =>
@@ -31,7 +26,6 @@ function Panel({ title, copy, children }: { title: string; copy?: string; childr
         {copy !== undefined && (
           <Pressable
             hitSlop={6}
-            // Android's ripple, the button having no pressed look of its own (iOS ignores it).
             android_ripple={{ borderless: true, radius: 14 }}
             onPress={() => void Clipboard.setStringAsync(copy).then(() => notify('Copied'))}
             className="size-7 items-center justify-center"
@@ -147,7 +141,6 @@ interface BodyProps {
   subagents?: { id: string; title: string }[]
 }
 
-/** A call's detail: its long output, cut when the conversation was loaded, asked for whole now that it is open. */
 export function ToolBody({ tool, ...rest }: BodyProps) {
   const [whole, setWhole] = useState<{ of: Tool['detail']; tool: Tool } | null>(null)
   const [failed, setFailed] = useState(false)
@@ -166,7 +159,7 @@ export function ToolBody({ tool, ...rest }: BodyProps) {
       gone = true
     }
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `tool.detail` is what is asked for
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, [tool.detail, cut, agentId])
   if (!cut) return <ToolDetail tool={tool} {...rest} />
   if (whole?.of === tool.detail) return <ToolDetail tool={whole.tool} {...rest} />
@@ -185,7 +178,6 @@ export function ToolBody({ tool, ...rest }: BodyProps) {
   )
 }
 
-/** Laid out by what the call was. */
 function ToolDetail({ tool, agentId, subagents = [] }: BodyProps) {
   const d = tool.detail
   const parts: React.ReactNode[] = []

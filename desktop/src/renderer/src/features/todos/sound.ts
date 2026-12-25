@@ -1,7 +1,3 @@
-// Subtle Web Audio tactile foley for Follow-ups ("待办"): warm stamp thud,
-// airy snooze whoosh, paper flip, crisp tear, and cheerful auto-resolved chime.
-// Strictly opt-out persisted in localStorage; safe no-op without AudioContext.
-
 const STORAGE_KEY = 'aries.todo.sound'
 const IDLE_SUSPEND_MS = 2000
 
@@ -65,9 +61,7 @@ export function setTodoSoundEnabled(on: boolean): void {
   cachedEnabled = on
   try {
     localStorage.setItem(STORAGE_KEY, on ? 'on' : 'off')
-  } catch {
-    // ignore storage errors
-  }
+  } catch {}
   if (!on && audioCtx && audioCtx.state === 'running') {
     clearSuspendTimer()
     void audioCtx.suspend().catch(() => {})
@@ -87,7 +81,6 @@ function getCtx(): AudioContext | null {
   return audioCtx
 }
 
-/** Test-only reset for cached AudioContext & preference state. */
 export function _resetTodoSoundForTest(): void {
   clearSuspendTimer()
   audioCtx = null
@@ -103,7 +96,6 @@ export function playTodoSound(kind: TodoSoundKind): void {
 
   try {
     if (kind === 'stamp') {
-      // Soft wooden postmark thud + warm harmonic tail.
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'triangle'
@@ -125,7 +117,6 @@ export function playTodoSound(kind: TodoSoundKind): void {
       chime.start(now + 0.04)
       chime.stop(now + 0.3)
     } else if (kind === 'auto') {
-      // Cheerful ascending major-third sparkle for auto-resolved good news.
       ;[523.25, 659.25, 783.99].forEach((freq, i) => {
         const osc = ctx.createOscillator()
         const gain = ctx.createGain()
@@ -202,7 +193,5 @@ export function playTodoSound(kind: TodoSoundKind): void {
       osc.start(now)
       osc.stop(now + 0.15)
     }
-  } catch {
-    // ignore audio synthesis failures
-  }
+  } catch {}
 }

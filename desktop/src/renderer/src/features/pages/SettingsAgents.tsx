@@ -1,12 +1,3 @@
-// Settings › Agents & models (after T3 Code's providers settings): one row
-// per provider with its status and sign-in at a glance and the switch that
-// turns it on; a row opens to its details (how it signs in, its name and
-// colour, where its CLI and files are, its models: favourites, order, shown
-// in the picker or not; updating, installing or removing it); adding a
-// provider (another account, signed in on its own, or an API endpoint) in
-// steps. Then the model new conversations start on, and the one that names
-// chats and branches.
-
 import {
   ArrowDown,
   ArrowUp,
@@ -124,9 +115,6 @@ import { ProviderMark } from '../ProviderMark'
 
 type Json = Record<string, unknown>
 
-// ---------------------------------------------------------------------------
-// Where a provider stands
-
 type Standing =
   | 'off'
   | 'checking'
@@ -181,11 +169,9 @@ const methodName = (m: string | undefined): string | undefined => {
   return label ? t(label) : undefined
 }
 
-/** `ChatGPT account · me@x.com · ChatGPT Plus`. */
 const loginSummary = (l: NonNullable<Diagnostic['login']>): string =>
   [methodName(l.method) ?? t('Signed in'), l.email, l.plan].filter(Boolean).join(' · ')
 
-/** The host's home folder: from Claude Code's config folder, else this Mac's. */
 function useAgentHome(): string | null {
   const diagnostics = usePages((s) => s.diagnostics)
   const [mine, setMine] = useState<string | null>(null)
@@ -199,9 +185,6 @@ function useAgentHome(): string | null {
   }
   return mine
 }
-
-// ---------------------------------------------------------------------------
-// The card of agents
 
 export function AgentsSection() {
   const providers = useApp((s) => s.providers)
@@ -273,7 +256,6 @@ function AgentRow({
   const gateway = throughGateway(p, family)
   const native = nativeClaude(p.id, config)
   const standing = standingOf(p, d, on)
-  // Its CLI is being installed: not there yet, and nothing wrong.
   const installing = usePages((s) => standing === 'missing' && !!s.agentInstalls[p.id]?.running)
   const installed = d?.version ? versionOf(d.version) : null
   const update = usePages((s) => (d?.path ? s.agentUpdates[d.path] : undefined))
@@ -300,7 +282,6 @@ function AgentRow({
 
   return (
     <div className={cn('[&+&]:border-t', open ? 'bg-muted/40' : 'bg-card')}>
-      {/* The whole row is the target, edge to edge: the button's ::before covers it, the switch and the update arrow sit above. */}
       <div className="relative flex items-center gap-3 p-4 transition-colors hover:bg-accent/40 has-[>button:focus-visible]:bg-accent/40">
         <button
           type="button"
@@ -384,7 +365,6 @@ function AgentRow({
         />
       </div>
       {open && (
-        // Below the row's own padding, not inside it: its first line clears the row's hover.
         <div className="px-4 pt-2 pb-4">
           <Details
             provider={p}
@@ -401,7 +381,6 @@ function AgentRow({
   )
 }
 
-/** A label and its value; `center` for a value that is a control (a button), not text. */
 function Field({ label, children, center }: { label: string; children: ReactNode; center?: boolean }) {
   return (
     <div className={cn('flex gap-3', center ? 'items-center' : 'items-start')}>
@@ -452,7 +431,6 @@ function Details({
   const [runtimeOpen, setRuntimeOpen] = useState(false)
   const settings = useSettings()
   const way = signInWay(p, d, config, family)
-  // Signed in with an account (not a key) by the CLI's own sign-in: its own sign-out.
   const canLogout =
     !!d?.login?.signedIn &&
     ((family === 'antigravity' && !!d.login.method?.startsWith('oauth')) ||
@@ -471,7 +449,6 @@ function Details({
         </WarningLine>
       )}
       {(() => {
-        // This Codex CLI older than the Codex that fetched its model list.
         const installed = p.id === 'codex' && isThisMac() && d?.version ? versionOf(d.version) : null
         const catalog = codexCatalog ? versionOf(codexCatalog) : null
         return installed && catalog && newer(installed, catalog) ? (
@@ -493,7 +470,6 @@ function Details({
         {way ? (
           <SignInBlock id={p.id} way={way} />
         ) : (
-          // As tall as the sign-out button, so the line sits level with its label with or without it.
           <div className="flex min-h-[22px] flex-wrap items-center gap-2">
             <LoginLine diagnostic={d} />
             {canLogout && (
@@ -569,7 +545,6 @@ function Details({
         removable) && (
         <div className="flex flex-wrap items-center gap-2">
           {installableHere && <InstallButtons id={p.id} />}
-          {/* It stays where it was pressed while the update runs: minutes, for some installers. */}
           {latest && d?.path && (
             <Button
               size="sm"
@@ -606,8 +581,6 @@ function Details({
   )
 }
 
-/** `Claude account · me@x.com · Max 20x · until 2026-11-29`, or that it is signed out. */
-/** Installing a provider's CLI: the button, and while it runs the way to stop it. */
 function InstallButtons({ id }: { id: string }) {
   const install = usePages((s) => s.agentInstalls[id])
   return (
@@ -625,7 +598,6 @@ function InstallButtons({ id }: { id: string }) {
   )
 }
 
-/** How an install goes: how long it has run and what the installer last wrote; when it failed, why, and its last lines to open. */
 function InstallNews({ id }: { id: string }) {
   const install = usePages((s) => s.agentInstalls[id])
   const [, tick] = useState(0)
@@ -695,7 +667,6 @@ function LoginLine({ diagnostic: d }: { diagnostic?: Diagnostic }) {
   return <Muted>{parts.join(' · ')}</Muted>
 }
 
-/** An instance's name, saved when it is submitted. */
 function NameField({ id, label }: { id: string; label: string }) {
   const [typed, setTyped] = useState(label)
   const changed = typed.trim() && typed.trim() !== label
@@ -719,7 +690,6 @@ function NameField({ id, label }: { id: string; label: string }) {
   )
 }
 
-/** Per-provider default model and optional reasoning level. */
 function ProviderDefaultModelField({ provider: p, config }: { provider: Provider; config: Json | null }) {
   const local = useLocal((st) => st.models)
   const s = useSettings()
@@ -791,7 +761,6 @@ function ProviderDefaultModelField({ provider: p, config }: { provider: Provider
   )
 }
 
-/** Whether lead agents may auto-route tasks to this provider, plus an optional 1-line specialty note. */
 function ProviderRoutingField({ id, config }: { id: string; config: Json | null }) {
   const allowed = allowAutoRouteOf(config, id)
   const savedNote = orchestrationNoteOf(config, id)
@@ -834,7 +803,6 @@ function ProviderRoutingField({ id, config }: { id: string; config: Json | null 
   )
 }
 
-/** The colours an agent can be marked with, and none: its mark in the model picker wears it. */
 function AccentSwatches({ id, current }: { id: string; current: string | null }) {
   const swatch = (color: string | null, name: string) => {
     const on = (color?.toLowerCase() ?? null) === (current?.toLowerCase() ?? null)
@@ -868,9 +836,6 @@ function AccentSwatches({ id, current }: { id: string; current: string | null })
   )
 }
 
-// ---------------------------------------------------------------------------
-// Models: favourites, order, shown in the picker or not
-
 const FILTER_THRESHOLD = 8
 
 interface Listed {
@@ -879,11 +844,6 @@ interface Listed {
   reported: boolean
 }
 
-/**
- * The plan the provider's account is on, as its CLI tells it (Antigravity's):
- * its models are the plan's, so a plan that can be raised says more come
- * with a higher one, and where to raise it.
- */
 function PlanNote({ plan }: { plan: ProviderPlan }) {
   const link = plan.upgradeUri
   return (
@@ -915,7 +875,6 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
   const local = useLocal((st) => st.models)
   const [filter, setFilter] = useState('')
   const [refreshing, setRefreshing] = useState(false)
-  // A row toggled on its own keeps its place until a bulk toggle or the row opens again.
   const [held, setHeld] = useState<Record<string, boolean>>({})
   const raw = offeredModels(p, localModels(p.id, local))
   const prefix = `${p.id}:`
@@ -1153,28 +1112,20 @@ function Tip({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Signing in
-
 type Brand = 'chatgpt' | 'google' | 'agyConnect' | 'grok'
-/** Signing in from here (`command`: the same in a terminal, should it not finish here), or in a terminal. */
 type Way = { kind: 'app'; brand: Brand; command?: string } | { kind: 'command'; command: string }
 
-/** How `p` signs in, when it says it is not signed in; `null` when it is, or runs on an endpoint's key. */
 function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, family: string): Way | null {
   const entry = (config?.providers as Json | undefined)?.[p.id] as Json | undefined
   const env = (entry?.env as Json | undefined) ?? {}
   if (env.ANTHROPIC_BASE_URL !== undefined || env.OPENAI_BASE_URL !== undefined) return null
   const mine = createdByAries(config, p.id)
-  // Grok Build says itself whether it is signed in (its CLI on the host,
-  // asked by the service): its own sign-in once it says it is not, into its own folder.
   if (family === 'grok') {
     if (!d?.path || !d.login || d.login.signedIn) return null
     const home = typeof env.GROK_HOME === 'string' ? env.GROK_HOME : d.files
     const command = `${home ? `GROK_HOME=${shellQuote(home)} ` : ''}${shellQuote(d.path)} login`
     return { kind: 'app', brand: 'grok', command }
   }
-  // DeepSeek Harness runs on a key and an endpoint, set in its own form.
   if (family === 'dsh') return null
   const signedOut = d?.login ? !d.login.signedIn : mine && !providerAvailable(p)
   if (!signedOut) return null
@@ -1203,11 +1154,6 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
   return null
 }
 
-/**
- * DeepSeek Harness's endpoint and key, kept as its `DEEPSEEK_BASE_URL` and
- * `DEEPSEEK_API_KEY` in the service's config: the key is typed to set or
- * replace it and never shown again.
- */
 function DshKeyForm({ id, config, signedIn }: { id: string; config: Json | null; signedIn: boolean }) {
   const saved = dshEndpointOf(config, id)
   const [url, setUrl] = useState(saved.baseUrl)
@@ -1284,14 +1230,9 @@ function CommandBox({ command }: { command: string }) {
   )
 }
 
-/**
- * The CLI's own sign-in, started here: Codex's to ChatGPT, Antigravity's to Google,
- * Grok Build's with a code confirmed on xAI's page; where it stands, as it goes.
- */
 function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?: string }) {
   const state = usePages((s) => s.signIns[id])
   const [reply, setReply] = useState('')
-  // From another computer than the host, ChatGPT's sign-in takes a code on any device.
   const device = brand === 'chatgpt' && !isThisMac()
   const [label, family] =
     brand === 'chatgpt'
@@ -1427,9 +1368,6 @@ function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?:
   )
 }
 
-// ---------------------------------------------------------------------------
-// Adding a provider, in steps
-
 type Kind = { kind: 'account'; base: Base } | { kind: 'endpoint'; preset: number | null }
 const sameKind = (a: Kind, b: Kind) =>
   a.kind === 'account' && b.kind === 'account'
@@ -1450,10 +1388,6 @@ function Labelled({ label, about, children }: { label: string; about: string; ch
   )
 }
 
-/**
- * The models of an API endpoint: typed, or picked from the list the endpoint
- * itself gives once its address and key are in.
- */
 function ModelsField({
   base,
   endpoint,
@@ -1475,7 +1409,6 @@ function ModelsField({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
-  // Another endpoint lists other models.
   useEffect(() => {
     setOffered(null)
     setError(null)
@@ -1591,7 +1524,6 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       {
         label,
         base: b,
-        // A preset's address can be replaced, for a proxy that serves the same API.
         baseUrl: url.trim() || p?.baseUrl || '',
         key,
         ...(p ? presetWithModels(p, parseModels(models)) : { models: parseModels(models), extraEnv: [] }),
@@ -1640,7 +1572,6 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
   }
 
   const steps = kind.kind === 'account' ? ['Provider', 'Details', 'Sign in'] : ['Provider', 'Details']
-  // A word on more accounts when one of this CLI is signed in already.
   const secondAccount =
     kind.kind === 'account' &&
     providers.some((p) => {
@@ -1962,7 +1893,6 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** The last step of adding an account: installing its CLI when that computer has none (when asked to), then signing it in. */
 function SignInStep({
   added,
   agyAuth,
@@ -1971,7 +1901,6 @@ function SignInStep({
   agyAuth: AgyAuth
 }) {
   const providers = useApp((s) => s.providers)
-  // The new account as the service lists it, else the CLI it extends (the same program).
   const listed = providers.find((p) => p.id === added.id) ?? providers.find((p) => p.id === added.base)
   if (listed?.status === 'unavailable' && installable(added.base))
     return (
@@ -2009,7 +1938,6 @@ function SignInStep({
   )
 }
 
-/** Removing an instance Aries added: its entry leaves the config; its folder and login stay. */
 function RemoveAgentDialog({ id, label, onClose }: { id: string; label: string; onClose: () => void }) {
   return (
     <Sheet title={t('Remove agent')} onOpenChange={(o) => !o && onClose()}>
@@ -2029,9 +1957,6 @@ function RemoveAgentDialog({ id, label, onClose }: { id: string; label: string; 
     </Sheet>
   )
 }
-
-// ---------------------------------------------------------------------------
-// New conversations, and text generation
 
 const PERMISSION_CHOICES: {
   id: DefaultPermission
@@ -2077,7 +2002,6 @@ const PERMISSION_CHOICES: {
   },
 ]
 
-/** What a new conversation starts with: a model of one of the agents, how hard it thinks, and its default permission. */
 export function DefaultModelCard() {
   const providers = useApp((s) => s.providers)
   const s = useSettings()
@@ -2203,7 +2127,6 @@ export function DefaultModelCard() {
 
 const TEXT_GENERATION = '/metadataGeneration/providers'
 
-/** The model the service names chats and branches with; Default leaves the choice to the service. */
 export function TextGenerationCard() {
   const providers = useApp((s) => s.providers)
   const config = usePages((s) => s.config)

@@ -73,7 +73,6 @@ describe('placeDock', () => {
     const { side, bounds } = placeDock({ x: 300, y: 100, width: 700, height: 500 }, area)
     expect(side).toBe('below')
     expect(bounds.y).toBeGreaterThanOrEqual(600)
-    // Centred under the list, right of the sidebar.
     expect(bounds.x + bounds.width / 2).toBe(300 + (700 + 232) / 2)
   })
 
@@ -116,7 +115,6 @@ describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & inFl
     const first = showGrantDock([step('Accessibility')], () => {})
     const second = showGrantDock([step('Screen Recording')], () => {})
     expect(pendingThumbs).toHaveLength(2)
-    // First thumbnail resolves AFTER the second call started -> must bail out.
     pendingThumbs[0](null)
     await first
     expect(createdWindows).toHaveLength(0)
@@ -133,11 +131,9 @@ describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & inFl
     await run
     expect(execFileCalls).toHaveLength(1)
 
-    // Advance across multiple 400ms intervals while the first osascript call hasn't returned.
     vi.advanceTimersByTime(1600)
     expect(execFileCalls).toHaveLength(1)
 
-    // Complete the in-flight call; the next interval tick may now run.
     execFileCalls[0]()
     await Promise.resolve()
     await Promise.resolve()

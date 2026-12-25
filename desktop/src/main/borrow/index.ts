@@ -1,7 +1,3 @@
-// Agents of other computers on folders of this one, for the app: the
-// folders served (`./lender`), and what the user is asked, shown in every
-// window until one answers.
-
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { BorrowAnswer, BorrowAsk } from '../../shared/borrow'
 import type { EndpointResult } from '../../shared/bridge'
@@ -68,12 +64,10 @@ export function startBorrow(host: Host): void {
   ipcMain.handle('borrow:setUnasked', (_e, id: string, agentId: string, unasked: unknown) => {
     own.setUnasked(String(id), String(agentId), unasked === true)
     if (unasked !== true) return
-    // What it waits for now is allowed with it.
     for (const { ask, answer } of [...asks.values()]) if (ask.place === id && ask.agentId === agentId) answer('once')
   })
   app.on('before-quit', () => own.stop())
   own.start()
 }
 
-/** A computer was removed: its agents have nothing here any more. */
 export const forgetComputer = (host: string): void => lender?.forget(host)

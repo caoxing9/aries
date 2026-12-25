@@ -1,6 +1,3 @@
-// Property-based test suite for Aries Mobile bug-fix history (P65–P67).
-// Deterministic Mulberry32 PRNG, zero external dependencies.
-
 import { UPLOAD_LIMIT } from '@aries/core/conversation'
 import type { Workspace } from '@aries/core/model'
 import { describe, expect, it } from 'vitest'
@@ -108,7 +105,6 @@ describe('PBT history: mobile (P65–P66)', () => {
           archiving: false,
         })
       }
-      // Unrelated project checkout must never be chosen
       workspaces['foreign'] = mkWs({
         id: 'foreign',
         projectId: 'other-proj',
@@ -139,7 +135,6 @@ describe('PBT history: mobile (P65–P66)', () => {
         expect(hasAltCheckout).toBe(false)
       }
 
-      // Non-worktree stays in its own workspace
       if (hasHome) {
         expect(newConversationPlace(workspaces['home'], workspaces)).toEqual({ workspaceId: 'home' })
       }

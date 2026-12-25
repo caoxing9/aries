@@ -1,10 +1,3 @@
-// Settings › Connections: this host (its name and address, the service's
-// version, pairing a device, the relay, updating a service that is not this
-// Mac's own), whether this Mac runs agents of its own, the spaces on this Mac
-// (switch, rename, a monthly limit, remove; a new one), and the devices that
-// reach it (connected and paired, each renamed, kept to a folder or not;
-// unpairing all).
-
 import { Activity, Copy, FolderPlus, Link2, Pencil, Trash2, ArrowDown } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -35,15 +28,12 @@ type Dialog =
   | { kind: 'revoke' }
   | { kind: 'addLender' }
 
-/** `~/…` for a folder under the home folder. */
 function short(path: string, home: string): string {
   return home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
 }
 
-/** The main process's `port 6767`, in the page's language. */
 const portWords = (detail: string): string => detail.replace(/\bport (\d+)/, (_m, n: string) => tf('port {}', n))
 
-/** `pair`: opened to pair a device (the host menu's "Pair a device…"), a new value each time. */
 export function ConnectionsSections({ pair }: { pair?: string }) {
   const state = useHosts((s) => s.state)
   const [local, setLocal] = useState<boolean | null>(null)
@@ -228,7 +218,6 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
   )
 }
 
-/** The host connected to: its name and address, its service's version, pairing, the relay and an update. */
 function HostCard({ onPair }: { onPair: () => void }) {
   const conn = useApp((s) => s.conn)
   const state = useHosts((s) => s.state)
@@ -276,7 +265,6 @@ function HostCard({ onPair }: { onPair: () => void }) {
         </Button>
       </SRow>
       {onThisMac && <RelayRow />}
-      {/* This Mac's service comes with Aries and updates with it; another computer's updates itself. */}
       {!onThisMac && (
         <SRow title={t('Update service')} hint={t('Installs the latest service release; Aries reconnects on its own')}>
           <Button
@@ -294,7 +282,6 @@ function HostCard({ onPair }: { onPair: () => void }) {
   )
 }
 
-/** The relay this Mac registers with for phones away from home: the default one, or the user's own. */
 function RelayRow() {
   const [value, setValue] = useState('')
   const [saved, setSaved] = useState('')
@@ -342,7 +329,6 @@ function RelayRow() {
   )
 }
 
-/** The spaces on this Mac: each one's name, folder, port and whether its service runs; switch to, rename, cap, remove; a new one. */
 function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
   const spaces = useHosts((s) => s.state?.spaces ?? NO_SPACES)
   const limits = useSpaceLimitsLive()
@@ -433,7 +419,6 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
   )
 }
 
-/** The devices that reach this Mac through its bridge: connected now (each can be cut off), and paired (each can be forgotten). */
 function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
   const devices = useHosts((s) => s.devices)
   const connected = devices?.connections ?? []
@@ -522,7 +507,6 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
 
 const NO_LENDERS: HostView[] = []
 
-/** The computers whose Claude Code works on folders here, and those folders, each to take back. */
 function Lenders({ onDialog }: { onDialog: (d: Dialog) => void }) {
   const lenders = useHosts((s) => s.state?.lenders ?? NO_LENDERS)
   const folders = useBorrow((s) => s.folders)
@@ -596,14 +580,12 @@ function Lenders({ onDialog }: { onDialog: (d: Dialog) => void }) {
   )
 }
 
-/** The QR code a phone scans, the ways it reaches this Mac, and the link to copy. */
 export function PairDialog({ onClose }: { onClose: () => void }) {
   const spaces = useHosts((s) => s.state?.spaces ?? NO_SPACES)
   const current = useHosts((s) => s.state?.current ?? null)
   const linkTick = useHosts((s) => s.linkTick)
   const space = spaces.some((s) => s.id === current) ? current : null
   const [use, setUse] = useState<PairUse>('all')
-  // Making a link for the agents changes the devices, which is no reason to make it again.
   const again = use === 'all' ? linkTick : 0
   const [pairing, setPairing] = useState<PairingView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -690,7 +672,6 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** Names a new space on this Mac. */
 function CreateSpaceDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('')
   const create = () => {

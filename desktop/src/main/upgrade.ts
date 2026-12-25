@@ -1,10 +1,3 @@
-// The service this app carries, and putting it in place of an older one
-// still running. The service outlives the app: after an update that carries
-// a newer one, the old one goes on answering until it is replaced. The
-// page decides when (nothing running,
-// nothing changed for a while); this does the stop, and the page's
-// reconnect starts the carried one.
-
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ipcMain } from 'electron'
@@ -15,7 +8,6 @@ const run = promisify(execFile)
 
 let carried: Promise<string | null> | null = null
 
-/** `aries-service --version` of the program this app starts. */
 function carriedVersion(): Promise<string | null> {
   carried ??= (async () => {
     const program = serviceProgram()
@@ -31,10 +23,7 @@ function carriedVersion(): Promise<string | null> {
 }
 
 export function registerUpgrade(): void {
-  // Only against this Mac's service: another computer's is not this app's to replace.
   ipcMain.handle('service:carriedVersion', () => (currentLocalHome() ? carriedVersion() : null))
-  // Stops this Mac's service the page is connected to; another computer's
-  // is never touched. The page connects again, which starts the carried one.
   ipcMain.handle('service:stopForUpgrade', async () => {
     const home = currentLocalHome()
     if (!home) return { ok: false, error: 'Connected to another computer' }

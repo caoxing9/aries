@@ -1,8 +1,3 @@
-// What the island at the notch shows (`src/main/island.ts`), worked out from
-// the agents as the phone's Live Activity is: the conversations that wait
-// for you, run, failed or ended unread, most pressing first; and what is
-// pressed on it (open one, answer an approval) done here.
-
 import { isSupervisedWorker } from '@aries/core/model'
 import { onLang } from '@aries/core/i18n'
 import { isZh } from '@/i18n'
@@ -17,7 +12,6 @@ import type { IslandRow, IslandState } from '../../../shared/island'
 import { heardRows, islandRowsOf, islandSound, islandStateOf } from './islandState'
 import { focusedProject, inFocus, useFocus } from '@/store/focus'
 
-/** What is left of each provider family's plan: its week, else its 5 hours (without families hidden from the pill). */
 function usageLeft(): IslandState['usage'] {
   const hidden = useSettings.getState().hiddenUsage
   const agents = useApp.getState().providers
@@ -50,15 +44,12 @@ function usageLeft(): IslandState['usage'] {
 
 const bridge = typeof window !== 'undefined' ? window.aries?.island : undefined
 
-/** Whether this Mac shows a notch (`src/main/island.ts`): where it does, the island is on unless turned off. */
 export const useHasNotch = create<{ notch: boolean }>(() => ({ notch: false }))
 
-/** The island shown, as Settings › Notch and this Mac's screens have it. */
 function islandOn(): boolean {
   return notchIslandOn(useSettings.getState().notchIsland, useHasNotch.getState().notch)
 }
 
-/** …and the mark in the menu bar. */
 function menuBarOn(): boolean {
   return menuBarIconOn(useSettings.getState().menuBarIcon, useHasNotch.getState().notch)
 }
@@ -70,14 +61,10 @@ if (bridge) {
   let scope: string | null = focusedProject()
   const push = () => {
     const { agents, providers, loaded } = useApp.getState()
-    // Focus mode: only the project in focus (`@/store/focus`).
     const all = islandRowsOf(agents, providers).filter((r) => inFocus(agents[r.id]))
-    // Entering or leaving focus changes the rows, not what happened: nothing to hear.
     const focusChanged = focusedProject() !== scope
     scope = focusedProject()
     if (focusChanged) before = all
-    // What changed bounces the island and, as Settings › Notifications › Sound chooses, is heard in 8 bits; not the
-    // lists' first coming.
     const sound = loaded ? islandSound(before, heardRows(all, agents)) : null
     if (loaded) before = all
     if (sound && (islandOn() || menuBarOn())) bump += 1
@@ -96,10 +83,6 @@ if (bridge) {
   useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && push())
   push()
 
-  // The island shown where there is a notch, the mark in the menu bar where there is none, each unless turned off
-  // (or once turned on elsewhere; Settings › Notch).
-  // Neither made until the main process says whether there is a notch: the mark would otherwise show for a moment
-  // on a Mac with one.
   let on: boolean | null = null
   let mark: boolean | null = null
   const follow = () => {
@@ -126,7 +109,6 @@ if (bridge) {
       const agents = useApp.getState().agents
       const target = agents[ask.agentId]
       if (target && isSupervisedWorker(target)) {
-        // Walk up to the top-level non-supervised ancestor (cycle-safe) so nested grandchildren open under their main thread.
         let cur = target
         const seen = new Set<string>([cur.id])
         let topParentId: string | undefined

@@ -1,4 +1,3 @@
-// The `/` list finds every command and skill by what is typed, however many there are.
 import { describe, expect, it } from 'vitest'
 import type { SlashCommand } from '@aries/core/conversation'
 import { slashRows } from './Suggestions'
@@ -38,7 +37,6 @@ describe('slashRows', () => {
     expect(rows.map((r) => r.label)).toEqual(['/compact', '/mine', 'fill', '/posthog:'])
     expect(rows.map((r) => r.section)).toEqual(['Commands', 'Skills', 'PDF', 'Plugins'])
     expect(rows[3]).toMatchObject({ folder: true, detail: 'PostHog · 4', pick: { kind: 'slash', insert: '/posthog:' } })
-    // Opened: its own, under its name, without the name before each.
     const open = slashRows([posthog('heatmaps'), command('mine', true), posthog('flags')], 'posthog:')
     expect(open.map((r) => [r.prefix, r.label, r.detail, r.section])).toEqual([
       ['/posthog:', 'heatmaps', 'About heatmaps', 'PostHog'],

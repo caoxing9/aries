@@ -1,9 +1,3 @@
-// The conversation area end to end, in the real app on a service of its
-// own: a picture pasted and a file uploaded, a sub-agent and its read-only
-// view, slash commands and @ mentions, a message queued while the agent
-// works, ⌃Return sending what is queued, find and the outline, background work and its stop, rewind and
-// fork. Screenshots go to e2e/shots/conversation-*.png.
-//   pnpm run build && node e2e/conversation.mjs
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -19,7 +13,6 @@ const step = async (name, fn) => {
   console.log(`ok (${((Date.now() - started) / 1000).toFixed(1)}s)`)
 }
 
-/** Waits for `locator`, allowing any tool the agent asks for meanwhile. */
 async function until(locator, timeout = 90_000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
@@ -37,7 +30,6 @@ async function until(locator, timeout = 90_000) {
   throw new Error(`Timed out waiting for ${locator}`)
 }
 
-/** Waits for the open agent to be idle: the send button back, no stop. */
 async function idle(timeout = 90_000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
@@ -64,7 +56,6 @@ async function idle(timeout = 90_000) {
   throw new Error('The agent did not finish')
 }
 
-/** A picture made in the page, pasted into the focused message box. */
 const pasteImage = (box, label) =>
   box.evaluate(async (el, label) => {
     const c = document.createElement('canvas')
@@ -93,22 +84,18 @@ try {
   await page.getByText('proj-a').first().waitFor()
 
   await step('a picture pasted into a new workspace, then a sub-agent', async () => {
-    // Every tool allowed: auto mode asks a classifier the mock cannot answer.
     await page.locator('main').getByRole('button', { name: 'Mode', exact: true }).first().click()
     await page.getByRole('menuitem', { name: /Bypass/ }).click()
     const box = page.getByPlaceholder('What should the agent do?')
     await box.fill('What is in this folder? ')
     await pasteImage(box, 'Screenshot A')
-    // The picture, a chip in the text where the caret was.
     await page.locator('.cm-chip-attachment img').waitFor()
     await shot('new-workspace-with-picture')
     await box.press('Enter')
-    // The picture over the user's bubble.
     await until(page.locator('[data-prompt] img'))
     await until(page.getByText('What is here'), 120_000)
     await idle()
     await shot('reply-with-picture')
-    // A new conversation in the project (⌘T), its draft row in the sidebar.
     await page.keyboard.press('Meta+t')
     await page.getByTestId('new-workspace').waitFor()
     const draft = page.getByPlaceholder('What should the agent do?')
@@ -118,7 +105,6 @@ try {
     await page.waitForTimeout(300)
     await shot('sub-agent-running')
     await idle()
-    // Native sub-agent surfaces directly in quiet mode and opens side-by-side in the right Explorer panel.
     await page.locator('[data-testid=native-subagent-card] button').first().click()
     await page
       .locator('[data-testid=subagent-view]')
@@ -160,7 +146,6 @@ try {
     await page.locator('[data-testid=suggest]').getByText('notes.md').waitFor({ timeout: 15_000 })
     await shot('mention')
     await box.press('Enter')
-    // The path, a chip in place of its query.
     await page.locator('.cm-chip-mention').filter({ hasText: 'notes.md' }).waitFor()
     const value = await box.textContent()
     if (!value.startsWith('Read notes.md')) throw new Error(`Mention pick left ${JSON.stringify(value)}`)
@@ -176,10 +161,8 @@ try {
         mimeType: 'text/plain',
         buffer: Buffer.from('react\nzustand\n'.repeat(200)),
       })
-    // Its chip in the text, dimmed until the upload is done.
     await page.locator('.cm-chip-attachment').filter({ hasText: 'requirements.txt' }).waitFor()
     await page.locator('.cm-chip-uploading').waitFor({ state: 'detached', timeout: 15_000 })
-    // A picture dropped on the conversation.
     await page.locator('[data-testid=timeline]').evaluate(async (el) => {
       const c = document.createElement('canvas')
       c.width = 200
@@ -218,7 +201,6 @@ try {
     const queued = page.locator('[data-testid=queue]')
     await queued.waitFor()
     await shot('queued')
-    // Its picture: shown under the pointer, full size when pressed.
     const chip = queued.locator('img').first()
     await chip.hover()
     await page.getByRole('tooltip').locator('img').waitFor({ timeout: 5000 })
@@ -228,7 +210,6 @@ try {
     await shot('queued-picture-open')
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    // Sent by itself once the turn ends.
     await until(page.getByText('The lighthouse keeper').first(), 120_000)
     await page.locator('[data-testid=queue]').waitFor({ state: 'detached' })
     await idle()
@@ -245,7 +226,6 @@ try {
     await page.waitForTimeout(500)
     await shot('find')
     await find.press('Escape')
-    // The turns' rail down the left: a tick per message, its card under the pointer.
     await page
       .getByTestId('turn-rail')
       .getByRole('button', { name: /Delegate a survey/ })
@@ -285,7 +265,6 @@ try {
     await queued.getByText('Queued after').waitFor()
     await sent('Queued before').waitFor()
     if (await sent('Queued after').count()) throw new Error('⌃Return sent more than the first')
-    // With words typed, the send-as menu is what shows that it works.
     if (!(await page.getByRole('button', { name: 'Send as' }).isVisible()))
       throw new Error('the turn ended before ⌃Return was tried')
     await kept('half a thought')
@@ -293,7 +272,6 @@ try {
     await queued.waitFor({ state: 'detached' })
     await sent('Queued after').waitFor()
     await kept('half a thought')
-    // Nothing queued: a new line, as before.
     await composer().press('Control+Enter')
     await kept('half a thought\n')
     await composer().fill('')
@@ -303,13 +281,11 @@ try {
   await step('background work and its stop', async () => {
     await composer().fill('Run the watcher in the background.')
     await composer().press('Enter')
-    // One line at the conversation's end, as T3 Code's: what runs, how long, Details and Stop.
     const line = page.getByTestId('background-work')
     await until(line, 90_000)
     await idle()
     await line.getByText('Running · Watch the build').waitFor()
     await shot('background-work')
-    // Details: each piece, its command, its own Stop.
     await line.getByRole('button', { name: 'Details' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByText('sleep 120').waitFor()
@@ -333,7 +309,6 @@ try {
       .locator('[data-prompt]')
       .filter({ hasText: 'Run the watcher' })
       .waitFor({ state: 'detached', timeout: 30_000 })
-    // Edit: the message back in the composer, the conversation before it.
     const story = page.locator('[data-prompt]').filter({ hasText: 'long story' }).last()
     await story.locator('.selectable').first().hover()
     await story.getByRole('button', { name: 'Edit message' }).click()
@@ -342,7 +317,6 @@ try {
       null,
       { timeout: 60_000 },
     )
-    // Its picture back too, a chip beside its words (the words were lost to it before).
     await page.waitForFunction(
       () => document.querySelector('[role=textbox][aria-label="Message"]')?.querySelector('img') !== null,
       null,
@@ -350,7 +324,6 @@ try {
     )
     await shot('edit-from-here')
     await composer().fill('')
-    // Fork: a new conversation that has this one to read.
     const reply = page.locator('[data-testid=assistant-message]').filter({ hasText: 'What is here' }).last()
     await reply.hover()
     await reply.getByRole('button', { name: 'Fork conversation' }).click()

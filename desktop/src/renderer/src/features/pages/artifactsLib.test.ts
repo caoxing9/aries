@@ -1,4 +1,3 @@
-// The Artifacts page's rules: when a file was made, and what a search finds.
 import { beforeEach, describe, expect, it } from 'vitest'
 import { setLang } from '@/i18n'
 import { inTab, matches, MEDIA, tabShown, whenLabel } from './artifactsLib'

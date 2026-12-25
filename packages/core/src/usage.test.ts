@@ -64,12 +64,9 @@ describe('multi-provider usage model and family grouping', () => {
       group: 'Opus',
       cadence: '7d',
     })
-    // Unscoped: 3p-5h is 0% (usedPct 100), so effective bottleneck is 0% even though 7d still has 36%.
     expect(accountQuotaSummary(agy, now)).toEqual({ h5: 0, d7: 36, d30: null, effective: 0 })
     expect(accountSummaryLeft(agy, now)).toBe(0)
-    // Gemini model: 5h is 100%, 7d is 88% -> effective 88%.
     expect(accountQuotaSummary(agy, now, 'gemini-4-neon')).toEqual({ h5: 100, d7: 88, d30: null, effective: 88 })
-    // Claude model: 5h is 0%, 7d is 36% -> effective 0%.
     expect(accountQuotaSummary(agy, now, 'claude-opus-4-6')).toEqual({ h5: 0, d7: 36, d30: null, effective: 0 })
   })
 
@@ -146,13 +143,11 @@ describe('multi-provider usage model and family grouping', () => {
     expect(windowMatchesModel('antigravity', agy.windows[1], 'gemini-4-neon')).toBe(false)
     expect(windowMatchesModel('antigravity', agy.windows[1], 'claude-opus-5-5')).toBe(true)
     expect(windowMatchesModel('antigravity', agy.windows[1], 'o3-mini')).toBe(true)
-    // Substrings like `pro1` / `auto1` must not false-match `o1`/`o3`/`o4` 3P patterns.
     expect(windowMatchesModel('antigravity', agy.windows[0], 'custom-pro1')).toBe(true)
     expect(windowMatchesModel('antigravity', agy.windows[1], 'custom-pro1')).toBe(true)
 
     expect(limitWindow(agy, 5 * 3600, now, 'gemini-4-neon')?.pct).toBe(92)
     expect(limitWindow(agy, 5 * 3600, now, 'claude-opus-5-5')?.pct).toBe(10)
-    // Without a model specified, picks the tightest (most used) group window.
     expect(limitWindow(agy, 5 * 3600, now)?.pct).toBe(92)
   })
 
@@ -254,10 +249,9 @@ describe('multi-provider usage model and family grouping', () => {
       ['3p-5h', 45],
       ['3p-weekly', 59],
     ])
-    // Conservative weekly summary = min(56, 59) = 56
     expect(agy.summaryLeft).toBe(56)
-    expect(agy.lowCount).toBe(1) // antigravity worst left = 8%
-    expect(agy.exhaustedCount).toBe(1) // parker worst left = 0%
+    expect(agy.lowCount).toBe(1)
+    expect(agy.exhaustedCount).toBe(1)
     expect(groups[1].summaryLeft).toBe(58)
     expect(sortUsageWindows('codex', groups[1].columns).map((c) => c.id)).toEqual(['primary', 'secondary'])
   })
@@ -329,13 +323,10 @@ describe('multi-provider usage model and family grouping', () => {
         },
       ],
     })
-    // Opus sees the exhausted Opus weekly cap (100% used / 0% left).
     expect(limitWindow(claude, 7 * 86_400, now, 'claude-opus-4-6')?.pct).toBe(100)
     expect(accountQuotaSummary(claude, now, 'claude-opus-4-6')).toEqual({ h5: 80, d7: 0, d30: null, effective: 0 })
-    // Sonnet is unaffected by Opus's cap AND unaffected by `weekly_surface_web` (10% used / 90% left).
     expect(limitWindow(claude, 7 * 86_400, now, 'claude-sonnet-4-6')?.pct).toBe(10)
     expect(accountQuotaSummary(claude, now, 'claude-sonnet-4-6')).toEqual({ h5: 80, d7: 90, d30: null, effective: 80 })
-    // Unscoped summary still uses general weekly so Opus sub-cap does not skew general overview.
     expect(accountQuotaSummary(claude, now)).toEqual({ h5: 80, d7: 90, d30: null, effective: 80 })
   })
 

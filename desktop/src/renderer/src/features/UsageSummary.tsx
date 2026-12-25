@@ -1,21 +1,3 @@
-// What is left of each active account's 5h and 7d limits, at the top right:
-// each concrete account uses Aries's native `<Mark />` (which automatically adds
-// a 2-letter corner alias badge when sibling accounts exist in the same family)
-// beside its `5h` / `7d` remaining percentages. No cryptic count badges (`×2`,
-// `+1`, `2/6`).
-//
-// Context-aware for single-account and cross-provider workflows:
-// - When the open conversation (plus its supervised workers / handoff trail) uses
-//   accounts that report usage, the pill shows those concrete accounts (up to 3,
-//   with `···` when this conversation itself uses more) and the HoverCard expands
-//   those active families while folding unused providers into compact 1-line rows.
-// - Inside an expanded multi-account family, 2+ in-use accounts appear as direct
-//   named tabs (`Parker`, `Work-01`, `Other ▾`) so switching takes one click with
-//   zero guesswork; a single in-use (or default) account uses a plain `Name ▾`
-//   dropdown.
-// - When no active conversation matches any usage entry, falls back to showing
-//   each enabled family's default account.
-
 import { type Agent, providerTrailOf, supervisedWorkersOf } from '@aries/core/model'
 import { Activity, Check, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, RotateCw } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
@@ -44,7 +26,6 @@ const fill = (left: number) => (left < 10 ? 'bg-destructive' : left < 25 ? 'bg-w
 const BRANDED_FAMILIES = new Set(['claude', 'codex', 'antigravity', 'gemini', 'grok'])
 const MAX_PILL_ITEMS = 3
 
-/** `3d 4h`, `2h 5m`, `7m`. */
 function timeLeft(secs: number): string {
   const d = Math.floor(secs / 86_400)
   const h = Math.floor((secs % 86_400) / 3600)
@@ -59,7 +40,6 @@ function windowLabel(w: Pick<UsageWindow, 'id' | 'label' | 'kind' | 'group'>): s
   return group ? `${group} ${cadence}` : cadence
 }
 
-/** Avoids repeating the family name inside its own account switcher chip (`Antigravity` + `默认`, `Codex` + `Work`). */
 function shortAccountName(acct: ProviderUsage, family: string, familyName: string): string {
   const trimmed = acct.name.trim()
   if (
@@ -77,7 +57,6 @@ function shortAccountName(acct: ProviderUsage, family: string, familyName: strin
   return trimmed
 }
 
-/** Compact inline `5h XX% / 7d XX%` readout (omits whichever window does not exist on the provider). */
 function QuotaReadout({ summary, compact }: { summary: AccountQuotaSummary; compact?: boolean }) {
   const parts: { tag: string; pct: number }[] = []
   if (summary.h5 !== null) parts.push({ tag: '5h', pct: summary.h5 })
@@ -113,7 +92,6 @@ interface ActiveProviderInfo {
 
 const NO_WORKERS: Agent[] = []
 
-/** Providers currently used by the open conversation, its supervised workers, and its handoff trail. */
 function activeProvidersFor(agent: Agent | undefined, supervisedWorkers: Agent[]): Map<string, ActiveProviderInfo> {
   const map = new Map<string, ActiveProviderInfo>()
   if (!agent) return map
@@ -147,7 +125,6 @@ function useFamilyReadings(): { groups: UsageFamilyGroup[]; now: number } {
   const agents = useApp((s) => s.providers)
   useEffect(() => {
     const off = useLimits.subscribe(() => tick((n) => n + 1))
-    // Each minute, for the time left.
     const timer = setInterval(() => tick((n) => n + 1), 60_000)
     return () => {
       off()
@@ -166,7 +143,6 @@ function useFamilyReadings(): { groups: UsageFamilyGroup[]; now: number } {
   return { groups, now }
 }
 
-/** Takes a family out of the pill, or brings it back. */
 function toggleShown(id: string) {
   const hidden = useSettings.getState().hiddenUsage
   updateSettings({ hiddenUsage: hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id] })
@@ -335,7 +311,6 @@ function FamilySection({
           {hidden ? <EyeOff /> : <Eye />}
         </button>
       </div>
-      {/* When this conversation actively uses 2+ accounts in the same family, show direct named tabs (no cryptic "2/6"). */}
       {multiActive && !hidden && (
         <div className="flex flex-wrap items-center gap-1">
           {activeAccounts.map((acct) => {
@@ -463,8 +438,6 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
   const primaryFamilies = hasActiveMatch ? activeFamilies : resolved
   const otherFamilies = hasActiveMatch ? resolved.filter((r) => r.activeIds.length === 0) : []
 
-  // Top-bar pill shows concrete accounts directly using `<Mark />` (with native corner alias badges
-  // when sibling accounts share a family): zero `×2` or `+1` mystery numbers.
   const allPillEntries: PillEntry[] = hasActiveMatch
     ? activeOrder.flatMap((providerId) => {
         const fam = resolved.find((r) => r.group.accounts.some((a) => a.id === providerId))
@@ -511,7 +484,6 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
             className="flex h-full min-w-0 cursor-default items-center gap-2 overflow-hidden rounded-full px-2.5 outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
             {!visiblePillEntries.length && (
-              // Every plan taken out: the pill stays, as a way back to them.
               <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground [&_svg]:size-3.5">
                 <Activity />
                 {t('Usage')}
@@ -633,7 +605,6 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
   )
 }
 
-/** A row at the card's foot, as a menu's item. */
 function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
   return (
     <button
