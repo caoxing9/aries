@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -77,7 +77,26 @@ type Part = 'todo' | 'children'
 export function WorkTracks({ agent }: { agent: Agent }) {
   useZh()
   const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
-  const todos = useApp((s) => activeTodos(s.timelines[agent.id]?.items, s.timelines[agent.id]?.earlier))
+  const todoCache = useRef<{
+    items: unknown
+    earlier: unknown
+    result: TodoLine[] | null
+  }>({ items: undefined, earlier: undefined, result: null })
+  const selectTodos = useCallback(
+    (s: ReturnType<typeof useApp.getState>) => {
+      const tl = s.timelines[agent.id]
+      const items = tl?.items
+      const earlier = tl?.earlier
+      if (items === todoCache.current.items && earlier === todoCache.current.earlier) {
+        return todoCache.current.result
+      }
+      const result = activeTodos(items, earlier)
+      todoCache.current = { items, earlier, result }
+      return result
+    },
+    [agent.id],
+  )
+  const todos = useApp(selectTodos)
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const sortOrder = useSettings((s) => s.subtaskSortOrder)
   const summary = useMemo(
@@ -413,6 +432,18 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
 }
 
 const firstSeen = new Map<string, number>()
+const MAX_FIRST_SEEN = 200
+
+function recordFirstSeen(key: string, now: number): number {
+  const existing = firstSeen.get(key)
+  if (existing !== undefined) return existing
+  firstSeen.set(key, now)
+  if (firstSeen.size > MAX_FIRST_SEEN) {
+    const oldest = firstSeen.keys().next().value
+    if (oldest !== undefined) firstSeen.delete(oldest)
+  }
+  return now
+}
 
 function useSecondTick(on: boolean): void {
   const [, tick] = useState(0)
@@ -438,7 +469,7 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
   const badge = childDistinctBadge(child, parentProvider, nameFormat)
 
   const now = Date.now()
-  if (sub && running && !firstSeen.has(`sub:${sub.id}`)) firstSeen.set(`sub:${sub.id}`, now)
+  if (sub && running) recordFirstSeen(`sub:${sub.id}`, now)
   const workerElapsed = useElapsed(
     activeRun && !!worker,
     worker ? worker.lastUserMessageAt || worker.createdAt : undefined,
@@ -450,7 +481,25 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
       : ''
   const elapsed = worker ? workerElapsed : subElapsed
 
-  const workerActivity = useApp((s) => (worker ? workerActivitySummary(worker, s.timelines[worker.id]?.items) : ''))
+  const activityCache = useRef<{ worker: Agent | undefined; items: unknown; result: string }>({
+    worker: undefined,
+    items: undefined,
+    result: '',
+  })
+  const selectWorkerActivity = useCallback(
+    (s: ReturnType<typeof useApp.getState>) => {
+      if (!worker) return ''
+      const items = s.timelines[worker.id]?.items
+      if (worker === activityCache.current.worker && items === activityCache.current.items) {
+        return activityCache.current.result
+      }
+      const result = workerActivitySummary(worker, items)
+      activityCache.current = { worker, items, result }
+      return result
+    },
+    [worker],
+  )
+  const workerActivity = useApp(selectWorkerActivity)
   const activity = worker ? workerActivity : sub ? nativeSubagentSubtitle(sub) : ''
 
   return (
@@ -540,7 +589,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const showPendingInbox = pendingInbox > 0 && activeNotifyingWorkers === 0 && !isRunning(agent) && !paused
   const [details, setDetails] = useState(false)
   const now = Date.now()
-  for (const p of work?.pieces ?? []) if (!firstSeen.has(p.id)) firstSeen.set(p.id, now)
+  for (const p of work?.pieces ?? []) recordFirstSeen(p.id, now)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
   useSecondTick(!!only)
   if (!work && inlineLiveChildren.length === 0 && !showPendingInbox) return null

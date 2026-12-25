@@ -5,7 +5,7 @@ import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { type Queued, sentSegments } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
@@ -46,6 +46,7 @@ import {
   withConversations,
 } from './store'
 import { planPicked } from './picked'
+import { prepareImageAttachment } from './imageResize'
 import { cancelDictation, useDictation } from './dictation'
 import { DictationBar, DictationWords, MicButton, useDictating } from './DictationBar'
 import { SentChip, SentConversationChip } from './Rows'
@@ -60,8 +61,7 @@ const ICON_RIPPLE = { borderless: true, radius: 16 } as const
 async function pickMedia(key: string, camera: boolean): Promise<void> {
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: camera ? ['images'] : ['images', 'videos'],
-    base64: true,
-    quality: 0.8,
+    quality: 1,
     allowsMultipleSelection: !camera,
     selectionLimit: 10,
   }
@@ -84,8 +84,19 @@ async function pickMedia(key: string, camera: boolean): Promise<void> {
       } catch (error) {
         notify(tf('Could not upload “{}”: {}', plan.name, (error as Error).message), 'error')
       }
-    } else if (asset.base64) {
-      addImage(key, { name: plan.name, mime: plan.mime, data: asset.base64, uri: asset.uri })
+    } else {
+      try {
+        const prepared = await prepareImageAttachment({
+          uri: asset.uri,
+          width: asset.width,
+          height: asset.height,
+          name: plan.name,
+          mime: plan.mime,
+        })
+        addImage(key, prepared)
+      } catch (error) {
+        notify(tf('Could not attach “{}”: {}', plan.name, (error as Error).message), 'error')
+      }
     }
   }
 }
@@ -164,7 +175,7 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
   )
 }
 
-function Queue({ agent }: { agent: Agent }) {
+const Queue = memo(function Queue({ agent }: { agent: Agent }) {
   const queue = useChat((s) => s.queues[agent.id] ?? NO_LIST)
   const [shown, setShown] = useState<string | null>(null)
   if (!queue.length) return null
@@ -210,7 +221,7 @@ function Queue({ agent }: { agent: Agent }) {
       <PictureViewer uri={shown} onClose={() => setShown(null)} />
     </View>
   )
-}
+})
 
 function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => void }) {
   const pictures = useMemo(
@@ -247,20 +258,27 @@ function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => v
   )
 }
 
-export function AttachButton({ chatKey }: { chatKey: string }) {
-  const run: Record<string, () => void> = {
-    library: () => void pickMedia(chatKey, false),
-    camera: () => void pickMedia(chatKey, true),
-    files: () => void pickFiles(chatKey),
-  }
+export const AttachButton = memo(function AttachButton({ chatKey }: { chatKey: string }) {
+  const run = useMemo<Record<string, () => void>>(
+    () => ({
+      library: () => void pickMedia(chatKey, false),
+      camera: () => void pickMedia(chatKey, true),
+      files: () => void pickFiles(chatKey),
+    }),
+    [chatKey],
+  )
+  const actions = useMemo(
+    () => [
+      { id: 'library', title: t('Photo Library'), image: 'photo.on.rectangle' },
+      { id: 'camera', title: t('Take Photo'), image: 'camera' },
+      { id: 'files', title: t('Choose Files'), image: 'folder' },
+    ],
+    [],
+  )
   return (
     <MenuView
       preferredMenuElementOrder="fixed"
-      actions={[
-        { id: 'library', title: t('Photo Library'), image: 'photo.on.rectangle' },
-        { id: 'camera', title: t('Take Photo'), image: 'camera' },
-        { id: 'files', title: t('Choose Files'), image: 'folder' },
-      ]}
+      actions={actions}
       onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
       onOpenMenu={() => void Haptics.selectionAsync()}
     >
@@ -273,9 +291,9 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
       </View>
     </MenuView>
   )
-}
+})
 
-export function ModelChip({
+export const ModelChip = memo(function ModelChip({
   family,
   provider,
   label,
@@ -301,7 +319,7 @@ export function ModelChip({
       <Icon sf="chevron.down" md="expand-more" size={12} color="muted-foreground" weight="semibold" />
     </Pressable>
   )
-}
+})
 
 async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, providers: readonly Provider[]): Promise<void> {
   switch (cmd.kind) {
@@ -363,7 +381,7 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
 
 export const FIELD = 52
 
-export function ComposerBar({
+export const ComposerBar = memo(function ComposerBar({
   chatKey,
   attach,
   field,
@@ -406,9 +424,9 @@ export function ComposerBar({
       </Glass>
     </View>
   )
-}
+})
 
-export function SendButton({
+export const SendButton = memo(function SendButton({
   onPress,
   enabled,
   busy = false,
@@ -432,14 +450,14 @@ export function SendButton({
       )}
     </Pressable>
   )
-}
+})
 
 export const restingBottom = (inset: number): number => Math.max(inset - 6, 8)
 
 export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   useZh()
   const key = agent.id
-  const text = useChat((s) => s.drafts[key] ?? '')
+  const hasDraft = useChat((s) => Boolean(s.drafts[key]))
   const providers = useApp((s) => s.providers)
   const provider = providers.find((p) => p.id === agent.provider)
   const fam = providerFamily(agent.provider, providers)
@@ -448,92 +466,147 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const [dispatching, setDispatching] = useState(false)
   const running = isRunning(agent)
 
-  const send = () => {
-    if (dispatching) return
+  const submitCtxRef = useRef({ agent, cwd, fam, providers, dispatching })
+  submitCtxRef.current = { agent, cwd, fam, providers, dispatching }
+
+  const submit = useCallback(
+    (target: Agent) => {
+      const { cwd: currentCwd, fam: currentFam, providers: currentProviders } = submitCtxRef.current
+      const isLive = isRunning(target)
+      const currentText = useChat.getState().drafts[key] ?? ''
+      const attached = useChat.getState().attachments[key] ?? NO_LIST
+      const rawMsg = messageOf(key)
+      const cmd = attached.length ? null : native(rawMsg, currentFam)
+      if (cmd) {
+        setSendNextAs(null)
+        setDraft(key, '', 0)
+        sent()
+        void runNativeOnPhone(cmd, target, currentCwd, currentProviders)
+        return
+      }
+      const direct = parseLeadingModelMentions(rawMsg, currentProviders)
+      const issue = mentionIssue(direct, currentText.replaceAll(OBJECT, ''), currentProviders, attached, {
+        queued: isLive && nextSendBehavior() === 'queue',
+      })
+      if (issue) {
+        setSendNextAs(null)
+        notify(issue, 'error')
+        return
+      }
+      if (direct) {
+        setSendNextAs(null)
+        if (!direct.prompt.trim()) {
+          notify(t('Add a prompt after @model'))
+          return
+        }
+        const submittedDraft = useChat.getState().drafts[key] ?? ''
+        const submittedChips = useChat.getState().chips[key]
+        const { images, attachments } = payloadOf(attached)
+        setDispatching(true)
+        void dispatchMentionedModels(target, direct.targets, withConversations(key, direct.prompt), {
+          task: direct.prompt,
+          images: imagesJson(images),
+          attachments,
+        })
+          .then(({ created, failedTargets }) => {
+            if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
+            if (useChat.getState().chips[key] !== submittedChips) return
+            if (failedTargets.length === 0 && created.length > 0) {
+              setDraft(key, '', 0)
+              if (attached.length) clearAttachments(key)
+              sent()
+            } else if (created.length > 0 && failedTargets.length > 0) {
+              const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
+              const suffix = parseLeadingModelMentions(submittedDraft, currentProviders)?.prompt ?? direct.prompt
+              const next = `${retryTokens} ${suffix}`.trim()
+              setDraft(key, next, next.length)
+            }
+          })
+          .finally(() => setDispatching(false))
+        return
+      }
+      if (sendFromComposer(target)) sent()
+    },
+    [key],
+  )
+
+  const send = useCallback(() => {
+    if (submitCtxRef.current.dispatching) return
     const coming = conversationsComing(key)
     if (coming) {
       setDispatching(true)
       void coming.finally(() => {
         setDispatching(false)
-        submit(session()?.store.getState().agents[key] ?? agent)
+        submit(session()?.store.getState().agents[key] ?? submitCtxRef.current.agent)
       })
       return
     }
-    submit(agent)
-  }
-  const submit = (agent: Agent) => {
-    const running = isRunning(agent)
-    const text = useChat.getState().drafts[key] ?? ''
-    const attached = useChat.getState().attachments[key] ?? NO_LIST
-    const rawMsg = messageOf(key)
-    const cmd = attached.length ? null : native(rawMsg, fam)
-    if (cmd) {
-      setSendNextAs(null)
-      setDraft(key, '', 0)
-      sent()
-      void runNativeOnPhone(cmd, agent, cwd, providers)
-      return
-    }
-    const direct = parseLeadingModelMentions(rawMsg, providers)
-    const issue = mentionIssue(direct, text.replaceAll(OBJECT, ''), providers, attached, {
-      queued: running && nextSendBehavior() === 'queue',
-    })
-    if (issue) {
-      setSendNextAs(null)
-      notify(issue, 'error')
-      return
-    }
-    if (direct) {
-      setSendNextAs(null)
-      if (!direct.prompt.trim()) {
-        notify(t('Add a prompt after @model'))
-        return
-      }
-      const submittedDraft = useChat.getState().drafts[key] ?? ''
-      const submittedChips = useChat.getState().chips[key]
-      const { images, attachments } = payloadOf(attached)
-      setDispatching(true)
-      void dispatchMentionedModels(agent, direct.targets, withConversations(key, direct.prompt), {
-        task: direct.prompt,
-        images: imagesJson(images),
-        attachments,
-      })
-        .then(({ created, failedTargets }) => {
-          if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
-          if (useChat.getState().chips[key] !== submittedChips) return
-          if (failedTargets.length === 0 && created.length > 0) {
-            setDraft(key, '', 0)
-            if (attached.length) clearAttachments(key)
-            sent()
-          } else if (created.length > 0 && failedTargets.length > 0) {
-            const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
-            const suffix = parseLeadingModelMentions(submittedDraft, providers)?.prompt ?? direct.prompt
-            const next = `${retryTokens} ${suffix}`.trim()
-            setDraft(key, next, next.length)
-          }
-        })
-        .finally(() => setDispatching(false))
-      return
-    }
-    if (sendFromComposer(agent)) sent()
-  }
+    submit(submitCtxRef.current.agent)
+  }, [key, submit])
+
+  const openOptions = useCallback(() => router.push({ pathname: '/agent-options', params: { agentId: key } }), [key])
+  const stopAgent = useCallback(() => session()?.stopAgent(key), [key])
+
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
   const canSend = useCanSend(key)
   const dictating = useDictating(key)
-  const idleEmpty = !running && !text && !canSend && !dispatching && !dictating
+  const idleEmpty = !running && !hasDraft && !canSend && !dispatching && !dictating
   const suggestion = idleEmpty ? agent.promptSuggestion : undefined
   const habitItems = useMemo(
     () => (idleEmpty ? visibleHabitSuggestions(agent.habitSuggestions, agent.promptSuggestion) : []),
     [idleEmpty, agent.habitSuggestions, agent.promptSuggestion],
   )
-  const fillDraft = (value: string) => {
-    const state = useChat.getState()
-    if (state.drafts[key] || state.attachments[key]?.length || state.chips[key]?.length) return
-    setDraft(key, value)
-    setCaret(value.length)
-  }
+  const fillDraft = useCallback(
+    (value: string) => {
+      const state = useChat.getState()
+      if (state.drafts[key] || state.attachments[key]?.length || state.chips[key]?.length) return
+      setDraft(key, value)
+      setCaret(value.length)
+    },
+    [key],
+  )
+
+  const attachSlot = useMemo(() => <AttachButton chatKey={key} />, [key])
+  const placeholder = running ? t('Working · a message waits for this turn') : t('Message')
+  const fieldSlot = useMemo(
+    () => (
+      <ChipInput
+        chatKey={key}
+        placeholder={placeholder}
+        minHeight={FIELD}
+        maxHeight={160}
+        insetX={8}
+        insetY={(FIELD - 22) / 2}
+        onCaret={setCaret}
+        workspaceId={agent.workspaceId}
+        cwd={cwd}
+      />
+    ),
+    [key, placeholder, agent.workspaceId, cwd],
+  )
+  const trailingSlot = useMemo(
+    () => (
+      <>
+        <ModelChip family={fam} provider={agent.provider} label={chip} onPress={openOptions} />
+        <MicButton chatKey={key} />
+        {running && !canSend ? (
+          <Pressable
+            onPress={stopAgent}
+            accessibilityRole="button"
+            accessibilityLabel={t('Stop')}
+            className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
+          >
+            <View className="size-3 rounded-sm bg-background" />
+          </Pressable>
+        ) : (
+          <SendButton onPress={send} enabled={canSend && !dispatching} />
+        )}
+      </>
+    ),
+    [fam, agent.provider, chip, openOptions, key, running, canSend, stopAgent, send, dispatching],
+  )
 
   return (
     <View style={{ paddingBottom: bottom }}>
@@ -602,46 +675,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
         cwd={cwd}
       />
       <RecentPhoto chatKey={key}>
-        <ComposerBar
-          chatKey={key}
-          attach={<AttachButton chatKey={key} />}
-          field={
-            <ChipInput
-              chatKey={key}
-              placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
-              minHeight={FIELD}
-              maxHeight={160}
-              insetX={8}
-              insetY={(FIELD - 22) / 2}
-              onCaret={setCaret}
-              workspaceId={agent.workspaceId}
-              cwd={cwd}
-            />
-          }
-          trailing={
-            <>
-              <ModelChip
-                family={fam}
-                provider={agent.provider}
-                label={chip}
-                onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
-              />
-              <MicButton chatKey={key} />
-              {running && !canSend ? (
-                <Pressable
-                  onPress={() => session()?.stopAgent(agent.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Stop')}
-                  className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
-                >
-                  <View className="size-3 rounded-sm bg-background" />
-                </Pressable>
-              ) : (
-                <SendButton onPress={send} enabled={canSend && !dispatching} />
-              )}
-            </>
-          }
-        />
+        <ComposerBar chatKey={key} attach={attachSlot} field={fieldSlot} trailing={trailingSlot} />
       </RecentPhoto>
     </View>
   )

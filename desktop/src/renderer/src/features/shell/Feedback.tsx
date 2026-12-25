@@ -77,8 +77,20 @@ export function ReportIssueDialog() {
   const kept = useRef<Attached[]>([])
   kept.current = files
 
+  const clearAttachments = () => {
+    for (const f of kept.current) if (f.preview) URL.revokeObjectURL(f.preview)
+    kept.current = []
+    setFiles([])
+  }
+
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      clearAttachments()
+      setRefused(null)
+      setDragging(false)
+      setFiled(null)
+      return
+    }
     setKind('bug')
     setTitle('')
     setWhat('')
@@ -89,11 +101,16 @@ export function ReportIssueDialog() {
     setFiled(null)
     setRefused(null)
     setDragging(false)
-    setFiles((old) => {
-      for (const f of old) if (f.preview) URL.revokeObjectURL(f.preview)
-      return []
-    })
+    clearAttachments()
   }, [open])
+
+  useEffect(
+    () => () => {
+      for (const f of kept.current) if (f.preview) URL.revokeObjectURL(f.preview)
+      kept.current = []
+    },
+    [],
+  )
 
   const attach = async (list: FileList | File[]) => {
     let refusal: string | null = null
@@ -112,6 +129,7 @@ export function ReportIssueDialog() {
         continue
       }
       const bytes = new Uint8Array(await file.arrayBuffer())
+      if (!useReport.getState().open) return
       const name = file.name || (kind === 'image' ? 'image.png' : 'file')
       const next: Attached = {
         id: ++lastId,
@@ -124,7 +142,7 @@ export function ReportIssueDialog() {
       kept.current = [...kept.current, next]
       setFiles(kept.current)
     }
-    setRefused(refusal)
+    if (useReport.getState().open) setRefused(refusal)
   }
   const detach = (id: number) => {
     const gone = files.find((f) => f.id === id)

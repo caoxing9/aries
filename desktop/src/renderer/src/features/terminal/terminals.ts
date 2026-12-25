@@ -121,8 +121,165 @@ export interface Screen {
   write(data: string, reset: boolean): void
 }
 
+interface PendingWrite {
+  screen: Screen
+  chunks: string[]
+  chars: number
+  reset: boolean
+  active: boolean
+  overflowed: boolean
+  resyncing: boolean
+}
+
+const MAX_PAUSED_CHARS = 512_000
+
+export class TerminalWriteBatcher {
+  private buffers = new Map<string, PendingWrite>()
+  private frameId: number | null = null
+
+  constructor(
+    private readonly scheduleFrame: (cb: () => void) => number = (cb) =>
+      typeof requestAnimationFrame === 'function' ? requestAnimationFrame(cb) : Number(setTimeout(cb, 16)),
+    private readonly cancelFrame: (id: number) => void = (id) =>
+      typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id),
+    private readonly isDocumentHidden: () => boolean = () => typeof document !== 'undefined' && document.hidden,
+    private readonly maxPausedChars = MAX_PAUSED_CHARS,
+    private readonly onOverflowResync: (id: string) => void = () => {},
+  ) {}
+
+  attach(id: string, screen: Screen, active = true): void {
+    this.buffers.set(id, {
+      screen,
+      chunks: [],
+      chars: 0,
+      reset: false,
+      active,
+      overflowed: false,
+      resyncing: false,
+    })
+  }
+
+  detach(id: string, screen?: Screen): boolean {
+    const existing = this.buffers.get(id)
+    if (!existing || (screen && existing.screen !== screen)) return false
+    this.buffers.delete(id)
+    if (this.buffers.size === 0 && this.frameId !== null) {
+      this.cancelFrame(this.frameId)
+      this.frameId = null
+    }
+    return true
+  }
+
+  has(id: string): boolean {
+    return this.buffers.has(id)
+  }
+
+  isOverflowed(id: string): boolean {
+    return this.buffers.get(id)?.overflowed ?? false
+  }
+
+  keys(): IterableIterator<string> {
+    return this.buffers.keys()
+  }
+
+  size(): number {
+    return this.buffers.size
+  }
+
+  resyncFailed(id: string): void {
+    const buf = this.buffers.get(id)
+    if (buf) buf.resyncing = false
+  }
+
+  setActive(id: string, active: boolean): void {
+    const buf = this.buffers.get(id)
+    if (!buf || buf.active === active) return
+    buf.active = active
+    if (!active || this.isDocumentHidden()) return
+    if (buf.overflowed) {
+      this.triggerResync(id, buf)
+      return
+    }
+    if (buf.reset || buf.chunks.length > 0) this.schedule()
+  }
+
+  enqueue(id: string, data: string, reset: boolean): void {
+    const buf = this.buffers.get(id)
+    if (!buf) return
+    const paused = !buf.active || this.isDocumentHidden()
+    if (reset) {
+      buf.chunks = []
+      buf.chars = 0
+      buf.reset = true
+      buf.overflowed = false
+      buf.resyncing = false
+    } else if (buf.overflowed) {
+      return
+    }
+    if (data) {
+      if (paused && buf.chars + data.length > this.maxPausedChars) {
+        buf.chunks = []
+        buf.chars = 0
+        buf.reset = false
+        buf.overflowed = true
+        buf.resyncing = false
+        return
+      }
+      buf.chunks.push(data)
+      buf.chars += data.length
+    }
+    if (!paused) this.schedule()
+  }
+
+  onVisible(): void {
+    if (this.isDocumentHidden()) return
+    let needsFlush = false
+    for (const [id, buf] of this.buffers) {
+      if (!buf.active) continue
+      if (buf.overflowed) {
+        this.triggerResync(id, buf)
+      } else if (buf.reset || buf.chunks.length > 0) {
+        needsFlush = true
+      }
+    }
+    if (needsFlush) this.schedule()
+  }
+
+  flush(): void {
+    this.frameId = null
+    if (this.isDocumentHidden()) return
+    for (const buf of this.buffers.values()) {
+      if (!buf.active || buf.overflowed || (!buf.reset && buf.chunks.length === 0)) continue
+      const data = buf.chunks.length === 1 ? buf.chunks[0] : buf.chunks.join('')
+      const reset = buf.reset
+      buf.chunks = []
+      buf.chars = 0
+      buf.reset = false
+      buf.screen.write(data, reset)
+    }
+  }
+
+  private triggerResync(id: string, buf: PendingWrite): void {
+    if (buf.resyncing) return
+    buf.resyncing = true
+    this.onOverflowResync(id)
+  }
+
+  private schedule(): void {
+    if (this.frameId !== null) return
+    this.frameId = this.scheduleFrame(() => this.flush())
+  }
+}
+
 const frames = new TerminalFrames()
-const screens = new Map<string, Screen>()
+const batcher = new TerminalWriteBatcher(undefined, undefined, undefined, MAX_PAUSED_CHARS, (id) => {
+  void subscribe(id)
+})
+let visibilityBound = false
+
+function onTerminalVisibility(): void {
+  batcher.onVisible()
+}
 
 async function subscribe(id: string): Promise<void> {
   try {
@@ -130,19 +287,36 @@ async function subscribe(id: string): Promise<void> {
       terminalId: id,
       restore: { mode: 'full-snapshot', scrollbackLines: 2000 },
     })
-    if (typeof p.slot === 'number' && screens.has(id)) frames.attach(p.slot, id)
-  } catch {}
+    if (typeof p.slot === 'number' && batcher.has(id)) {
+      frames.attach(p.slot, id)
+    } else {
+      batcher.resyncFailed(id)
+    }
+  } catch {
+    batcher.resyncFailed(id)
+  }
 }
 
-export function attachScreen(id: string, screen: Screen): () => void {
-  screens.set(id, screen)
+export function attachScreen(id: string, screen: Screen, active = true): () => void {
+  batcher.attach(id, screen, active)
+  if (!visibilityBound && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onTerminalVisibility)
+    visibilityBound = true
+  }
   void subscribe(id)
   return () => {
-    if (screens.get(id) !== screen) return
-    screens.delete(id)
+    if (!batcher.detach(id, screen)) return
     frames.detach(id)
     client.send('unsubscribe_terminal_request', { terminalId: id })
+    if (batcher.size() === 0 && visibilityBound && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onTerminalVisibility)
+      visibilityBound = false
+    }
   }
+}
+
+export function setScreenActive(id: string, active: boolean): void {
+  batcher.setActive(id, active)
 }
 
 export function sendInput(id: string, data: string): void {
@@ -156,7 +330,7 @@ export function sendResize(id: string, cols: number, rows: number): void {
 client.onBinary((bytes) => {
   if (!isTerminalFrame(bytes)) return
   const chunk = frames.decode(bytes)
-  if (chunk) screens.get(chunk.terminalId)?.write(chunk.data, chunk.reset)
+  if (chunk) batcher.enqueue(chunk.terminalId, chunk.data, chunk.reset)
 })
 
 onServiceEvent('terminals_changed', (p) => {
@@ -166,5 +340,5 @@ onServiceEvent('terminals_changed', (p) => {
 onConnected(() => {
   frames.clear()
   for (const [cwd, workspaceId] of watched) void loadList(cwd, workspaceId)
-  for (const id of screens.keys()) void subscribe(id)
+  for (const id of batcher.keys()) void subscribe(id)
 })

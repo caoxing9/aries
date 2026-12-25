@@ -30,7 +30,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { isZh, t, tf, useZh } from '@/i18n'
 import { agentOf, folderName } from '@aries/core/model'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, type NewAgentChoice, notify, onConnected, showPage, useApp } from '@/store/app'
 import { DraftPickers, initialChoice } from '../agent/pickers'
@@ -47,9 +46,17 @@ import {
   picked,
   weekly,
 } from './cadence'
-import { openFromHistory } from './History'
+import { openFromHistory } from './historyStore'
 import { MarkdownEditor } from './MarkdownEditor'
-import { takeHandedAutomation, useHandedAutomation } from './Plugins'
+import {
+  loadSchedules,
+  openAutomation,
+  takeHandedAutomation,
+  takePendingSchedulePane,
+  useHandedAutomation,
+  useScheduleList,
+  useScheduleListStore,
+} from './scheduleStore'
 import issuesEn from './prompts/issues.en.md?raw'
 import issuesZh from './prompts/issues.zh.md?raw'
 import {
@@ -66,6 +73,8 @@ import {
   took,
 } from './records'
 import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
+
+export { loadSchedules, openAutomation, useScheduleList }
 
 type Json = Record<string, unknown>
 
@@ -112,8 +121,6 @@ type Trial = null | 'running' | { ok: boolean; output: string; tookMs: number }
 type Pane = { kind: 'gallery' } | { kind: 'new'; template: Template; key: number } | { kind: 'edit'; id: string }
 
 interface SchedulesState {
-  list: Schedule[] | null
-  error?: string
   runs: Record<string, ScheduleRun[] | 'loading'>
   plugins: Plugin[]
   pane: Pane
@@ -121,32 +128,12 @@ interface SchedulesState {
 }
 
 const useSchedules = create<SchedulesState>(() => ({
-  list: null,
   runs: {},
   plugins: [],
   pane: { kind: 'gallery' },
   trial: null,
 }))
 const set = useSchedules.setState
-
-export async function loadSchedules(): Promise<void> {
-  try {
-    const payload = await client.request('schedule/list')
-    const list = (Array.isArray(payload.schedules) ? payload.schedules : [])
-      .map(scheduleOf)
-      .filter((s): s is Schedule => !!s)
-    set({ list, error: undefined })
-  } catch (error) {
-    set({ error: (error as Error).message })
-  }
-}
-
-export const useScheduleList = (): Schedule[] | null => useSchedules((s) => s.list)
-
-export function openAutomation(id: string): void {
-  set({ pane: { kind: 'edit', id } })
-  showPage('schedules')
-}
 
 async function loadPlugins(): Promise<void> {
   try {
@@ -174,7 +161,7 @@ async function loadRuns(id: string): Promise<void> {
 
 async function scheduleOp(id: string, op: 'pause' | 'resume' | 'run-once' | 'delete'): Promise<void> {
   if (op === 'pause' || op === 'resume')
-    set((s) => ({
+    useScheduleListStore.setState((s) => ({
       list: s.list?.map((x) => (x.id === id ? { ...x, status: op === 'pause' ? 'paused' : 'active' } : x)) ?? null,
     }))
   try {
@@ -204,7 +191,7 @@ async function tryCommand(command: string, cwd: string): Promise<void> {
 }
 
 onConnected(() => {
-  if (useSchedules.getState().list) {
+  if (useScheduleListStore.getState().list) {
     void loadSchedules()
     void loadPlugins()
   }
@@ -563,7 +550,8 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const lastChoice = useApp((s) => s.lastChoice)
   const plugins = useSchedules((s) => s.plugins)
   const trial = useSchedules((s) => s.trial)
-  const live = useSchedules((s) => (existing ? s.list?.find((x) => x.id === existing.id) : undefined)) ?? existing
+  const live =
+    useScheduleListStore((s) => (existing ? s.list?.find((x) => x.id === existing.id) : undefined)) ?? existing
   const projectList = useMemo(
     () =>
       Object.values(projects)
@@ -774,11 +762,12 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           if (value.trim()) msg[key] = value.trim()
         const payload = await client.request('schedule/create', msg)
         const made = scheduleOf(payload.schedule)
-        if (made)
-          set((s) => ({
+        if (made) {
+          useScheduleListStore.setState((s) => ({
             list: [...(s.list ?? []).filter((x) => x.id !== made.id), made],
-            pane: { kind: 'edit', id: made.id },
           }))
+          set({ pane: { kind: 'edit', id: made.id } })
+        }
       }
       void loadSchedules()
     } catch (error) {
@@ -1536,14 +1525,22 @@ function ListRow({ s, plugins, selected }: { s: Schedule; plugins: Plugin[]; sel
   )
 }
 
-function SchedulesPage() {
+export function SchedulesPage() {
   useZh()
-  const { list, error, pane, plugins } = useSchedules()
+  const list = useScheduleListStore((s) => s.list)
+  const error = useScheduleListStore((s) => s.error)
+  const pendingPane = useScheduleListStore((s) => s.pendingPane)
+  const { pane, plugins } = useSchedules()
   const [filter, setFilter] = useState('')
   useEffect(() => {
     void loadSchedules()
     void loadPlugins()
   }, [])
+  useEffect(() => {
+    if (!pendingPane) return
+    const next = takePendingSchedulePane()
+    if (next) set({ pane: next })
+  }, [pendingPane])
   const handed = useHandedAutomation((s) => s.automation)
   useEffect(() => {
     if (handed) openHandedAutomation(takeHandedAutomation())
@@ -1611,30 +1608,3 @@ function SchedulesPage() {
     </div>
   )
 }
-
-registerPage({
-  id: 'schedules',
-  label: 'Automations',
-  icon: <CalendarClock />,
-  component: SchedulesPage,
-  sidebarOrder: 30,
-})
-registerCommands([
-  {
-    id: 'page.schedules',
-    label: 'Automations',
-    group: 'Go to',
-    keywords: ['schedules', 'cron', 'recurring'],
-    run: () => showPage('schedules'),
-  },
-  {
-    id: 'schedule.new',
-    label: 'New automation',
-    group: 'Automations',
-    keywords: ['schedule', 'cron'],
-    run: () => {
-      set({ pane: { kind: 'gallery' } })
-      showPage('schedules')
-    },
-  },
-])

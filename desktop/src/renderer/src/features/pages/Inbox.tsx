@@ -1,10 +1,9 @@
-import { ArrowLeft, Check, CheckCheck, GitPullRequest, ListFilter, RotateCw, Search } from 'lucide-react'
+import { ArrowLeft, Check, CheckCheck, ListFilter, RotateCw, Search } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo } from 'react'
 import { Spinner } from '@/components/blocks'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { t } from '@/i18n'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
 import { Chip, GithubMark, LabelChip, PullRequest, statusMark } from '../github/PullRequestView'
@@ -169,7 +168,7 @@ function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) 
   )
 }
 
-function InboxPage() {
+export function InboxPage() {
   const data = useInbox((st) => st.data)
   const loadingMap = useInbox((st) => st.loading)
   const filters = useInbox((st) => st.filters)
@@ -279,7 +278,7 @@ function InboxPage() {
   )
 }
 
-function PullRequestPage({ params }: { params?: Record<string, string> }) {
+export function PullRequestPage({ params }: { params?: Record<string, string> }) {
   const repo = params?.repo ?? ''
   const number = Number(params?.number ?? 0)
   const initialTab = params?.tab === 'code' || params?.tab === 'checks' ? params.tab : undefined
@@ -312,15 +311,3 @@ function PullRequestPage({ params }: { params?: Record<string, string> }) {
     </div>
   )
 }
-
-registerPage({ id: 'inbox', label: 'Pull requests', icon: <GitPullRequest />, component: InboxPage })
-registerPage({ id: 'pull-request', label: 'Pull request', icon: <GitPullRequest />, component: PullRequestPage })
-registerCommands([
-  {
-    id: 'page.inbox',
-    label: 'Pull requests',
-    group: 'Go to',
-    keywords: ['github', 'pr', 'inbox', 'review'],
-    run: () => showPage('inbox'),
-  },
-])

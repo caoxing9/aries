@@ -20,6 +20,7 @@ import {
   type Item,
   itemOf,
   joinLive,
+  joinLiveInPlace,
   type Earlier,
   olderAsk,
   refreshTail,
@@ -96,7 +97,7 @@ export { uuid }
 export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
   return Object.values(agents)
     .filter((a) => a.workspaceId === workspaceId && !a.archived && !a.parentId)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
 }
 
 export function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
@@ -164,7 +165,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       return { boards }
     })
   const STREAM_COALESCE_MS = 32
-  const pendingStream = new Map<string, Timeline>()
+  const pendingStream = new Map<string, { timeline: Timeline; shared: boolean }>()
   let streamTimer: ReturnType<typeof setTimeout> | null = null
   let lastStreamFlushAt = 0
 
@@ -244,21 +245,55 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
     if (pendingStream.size === 0) return
     lastStreamFlushAt = Date.now()
-    for (const id of pendingStream.keys()) touchTimeline(id)
-    const batch = Object.fromEntries(pendingStream)
+    const batch: Record<string, Timeline> = {}
+    for (const [id, entry] of pendingStream) {
+      touchTimeline(id)
+      entry.shared = true
+      batch[id] = entry.timeline
+    }
     pendingStream.clear()
     set((s) => ({ timelines: pruneTimelines({ ...s.timelines, ...batch }) }))
   }
 
-  function queueStreamTimeline(agentId: string, next: Timeline): void {
-    touchTimeline(agentId)
-    const now = Date.now()
-    if (pendingStream.size === 0 && now - lastStreamFlushAt >= STREAM_COALESCE_MS) {
-      lastStreamFlushAt = now
-      set((s) => ({ timelines: pruneTimelines({ ...s.timelines, [agentId]: next }) }))
+  function applyStreamDelta(agentId: string, item: Item, payload: Json): void {
+    const existing = pendingStream.get(agentId)
+    if (existing) {
+      if (existing.shared) {
+        existing.timeline = { ...existing.timeline, items: existing.timeline.items.slice() }
+        existing.shared = false
+      }
+      const res = joinLiveInPlace(existing.timeline.items, existing.timeline.endCursor, item, payload)
+      if (!res) return
+      existing.timeline.endCursor = res.endCursor
+      if (res.gap) existing.timeline.gap = true
+      touchTimeline(agentId)
       return
     }
-    pendingStream.set(agentId, next)
+    const base = get().timelines[agentId]
+    if (!base) return
+    const now = Date.now()
+    if (pendingStream.size === 0 && now - lastStreamFlushAt >= STREAM_COALESCE_MS) {
+      const next = joinLive(base, item, payload)
+      if (!next) return
+      touchTimeline(agentId)
+      lastStreamFlushAt = now
+      set((s) => ({ timelines: pruneTimelines({ ...s.timelines, [agentId]: { ...base, ...next } }) }))
+      return
+    }
+    const epoch = typeof payload.epoch === 'string' ? payload.epoch : undefined
+    const seq = typeof payload.seq === 'number' ? payload.seq : undefined
+    if (epoch && seq !== undefined && base.endCursor?.epoch === epoch && seq <= base.endCursor.seq) return
+    const draftItems = base.items.slice()
+    const res = joinLiveInPlace(draftItems, base.endCursor, item, payload)
+    if (!res) return
+    const draft: Timeline = {
+      ...base,
+      items: res.changed ? draftItems : base.items,
+      endCursor: res.endCursor,
+      ...(res.gap ? { gap: true } : {}),
+    }
+    touchTimeline(agentId)
+    pendingStream.set(agentId, { timeline: draft, shared: !res.changed })
     if (!streamTimer) {
       const wait = Math.max(4, STREAM_COALESCE_MS - (now - lastStreamFlushAt))
       streamTimer = setTimeout(flushStream, wait)
@@ -268,8 +303,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   const patchTimeline = (agentId: string, patch: (t: Timeline) => Partial<Timeline>) =>
     set((s) => {
       const buffered = pendingStream.get(agentId)
-      if (buffered) pendingStream.delete(agentId)
-      const current = buffered ??
+      if (buffered) {
+        buffered.shared = true
+        pendingStream.delete(agentId)
+      }
+      const current = buffered?.timeline ??
         s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
       touchTimeline(agentId)
       return { timelines: pruneTimelines({ ...s.timelines, [agentId]: { ...current, ...patch(current) } }) }
@@ -524,9 +562,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
               const seq = typeof payload.seq === 'number' ? payload.seq : undefined
               if (epoch && seq !== undefined) tail.events.push({ epoch, seq, item })
             }
-            const t = pendingStream.get(agentId) ?? get().timelines[agentId]
-            const next = item && t ? joinLive(t, item, payload) : null
-            if (next) queueStreamTimeline(agentId, { ...t, ...next })
+            if (item) applyStreamDelta(agentId, item, payload)
             return
           }
           case 'turn_completed':
@@ -577,7 +613,14 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       const [fresh] = await Promise.all([
         refreshTail({
           ask: (body) => askTimeline(agentId, body),
-          current: () => pendingStream.get(agentId) ?? get().timelines[agentId],
+          current: () => {
+            const pending = pendingStream.get(agentId)
+            if (pending) {
+              pending.shared = true
+              return pending.timeline
+            }
+            return get().timelines[agentId]
+          },
           events: () => timelineTailEvents.get(agentId)?.events ?? [],
           stale: () => timelineTailRequests.get(agentId) !== request,
           keepUnconfirmed,

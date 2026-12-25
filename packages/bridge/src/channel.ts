@@ -1,5 +1,5 @@
 import nacl from 'tweetnacl'
-import { b64 as toB64, concat, fromUtf8, randomBytes, unb64 as fromB64, utf8 as toUtf8 } from './bytes'
+import { b64 as toB64, concat, fromUtf8, randomBytes, strictUnb64, unb64 as fromB64, utf8 as toUtf8 } from './bytes'
 import { deflate, inflate } from './deflate'
 import { type Cipher, generateKeyPair, Initiator, NOISE_MAX, Responder } from './noise'
 
@@ -20,13 +20,22 @@ const DEFLATE_UP_TO = 64 * 1024 * 1024
 export type Frame = string | Uint8Array
 
 export const b64 = toB64
-export const unb64 = (text: string): Uint8Array => fromB64(text.trim())
+export const unb64 = (text: string): Uint8Array => fromB64(text)
 const utf8 = { encode: toUtf8 }
 
-function strictB64(text: string): Uint8Array | null {
-  const t = text.trim()
-  if (t.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(t)) return null
-  return unb64(t)
+function startsWithJsonObject(text: string): boolean {
+  let i = 0
+  const len = text.length
+  while (i < len) {
+    const code = text.charCodeAt(i)
+    if (code === 32 || (code >= 9 && code <= 13)) {
+      i++
+      continue
+    }
+    if (code > 127) return text.trimStart().startsWith('{')
+    return code === 123
+  }
+  return false
 }
 
 type Mode = { kind: 'protected'; send: Cipher; receive: Cipher } | { kind: 'legacy'; shared: Uint8Array }
@@ -37,6 +46,7 @@ export interface ChannelOptions {
 
 export class Sender {
   private nonce = 0n
+  private scratch: Uint8Array | null = null
 
   constructor(
     private readonly mode: Mode,
@@ -75,22 +85,39 @@ export class Sender {
       wire.set(nonce)
       wire.set(box, 24)
     } else {
-      const chunks = Math.max(1, Math.ceil(data.length / CHUNK_DATA))
-      const parts: Uint8Array[] = []
+      const totalLen = data.length
+      const chunks = Math.max(1, Math.ceil(totalLen / CHUNK_DATA))
+      const maxPlainLen = HEADER + Math.min(totalLen, CHUNK_DATA)
+      let scratch = this.scratch
+      if (!scratch || scratch.length < maxPlainLen) {
+        scratch = new Uint8Array(maxPlainLen)
+        this.scratch = scratch
+      }
+      wire = new Uint8Array(totalLen + chunks * (2 + HEADER + TAG))
+      const lenB0 = (totalLen >>> 24) & 0xff
+      const lenB1 = (totalLen >>> 16) & 0xff
+      const lenB2 = (totalLen >>> 8) & 0xff
+      const lenB3 = totalLen & 0xff
+      let wireAt = 0
       for (let i = 0; i < chunks; i++) {
-        const part = data.subarray(Math.min(i * CHUNK_DATA, data.length), Math.min((i + 1) * CHUNK_DATA, data.length))
-        const plain = new Uint8Array(HEADER + part.length)
+        const start = i * CHUNK_DATA
+        const end = Math.min(start + CHUNK_DATA, totalLen)
+        const partLen = end - start
+        const plain = scratch.subarray(0, HEADER + partLen)
         plain[0] = kind
         plain[1] = (i === 0 ? FIRST : 0) | (i === chunks - 1 ? FINAL : 0) | deflated
-        new DataView(plain.buffer).setUint32(2, data.length, false)
-        plain.set(part, HEADER)
+        plain[2] = lenB0
+        plain[3] = lenB1
+        plain[4] = lenB2
+        plain[5] = lenB3
+        if (partLen > 0) plain.set(data.subarray(start, end), HEADER)
         const sealed = this.mode.send.encrypt(this.nonce, plain)
         this.nonce += 1n
-        const len = new Uint8Array(2)
-        new DataView(len.buffer).setUint16(0, sealed.length, false)
-        parts.push(len, sealed)
+        wire[wireAt++] = (sealed.length >>> 8) & 0xff
+        wire[wireAt++] = sealed.length & 0xff
+        wire.set(sealed, wireAt)
+        wireAt += sealed.length
       }
-      wire = concat(parts)
     }
     return this.binary && (kind === KIND_BINARY || this.deflate) ? wire : b64(wire)
   }
@@ -109,8 +136,8 @@ export class Receiver {
     let wire: Uint8Array
     const wasBinary = typeof frame !== 'string'
     if (typeof frame === 'string') {
-      if (frame.trimStart().startsWith('{')) return null
-      const decoded = strictB64(frame)
+      if (startsWithJsonObject(frame)) return null
+      const decoded = strictUnb64(frame)
       if (!decoded) throw new Error('Relay record is not base64')
       wire = decoded
     } else {
@@ -150,7 +177,7 @@ export class Receiver {
       if (plain.length < HEADER) throw new Error('Malformed relay chunk')
       const k = plain[0]
       const flags = plain[1]
-      const lenTotal = new DataView(plain.buffer, plain.byteOffset + 2, 4).getUint32(0, false)
+      const lenTotal = ((plain[2] << 24) | (plain[3] << 16) | (plain[4] << 8) | plain[5]) >>> 0
       if (kind === null) {
         if ((flags & FIRST) === 0) throw new Error('Relay record without a first chunk')
         kind = k
@@ -165,7 +192,7 @@ export class Receiver {
       done = (flags & FINAL) !== 0
     }
     if (!done || size !== total) throw new Error('Incomplete relay record')
-    let all = concat(data)
+    let all = data.length === 1 ? data[0] : concat(data)
     if (deflated) {
       try {
         all = inflate(all, DEFLATE_UP_TO)

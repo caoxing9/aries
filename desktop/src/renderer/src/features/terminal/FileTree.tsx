@@ -14,7 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { ContextMenu as CM } from 'radix-ui'
-import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
@@ -61,8 +61,9 @@ function MenuItem({
 
 const MenuSeparator = () => <CM.Separator className="mx-1 my-1 h-px bg-border" />
 
-function TreeRow({
+const TreeRow = memo(function TreeRow({
   row,
+  index,
   selected,
   focusable,
   onPick,
@@ -70,11 +71,12 @@ function TreeRow({
   onContextMenu,
 }: {
   row: Row
+  index: number
   selected: boolean
   focusable: boolean
-  onPick: () => void
-  onKeyDown: (e: KeyboardEvent) => void
-  onContextMenu: () => void
+  onPick: (entry: Entry) => void
+  onKeyDown: (e: KeyboardEvent, index: number) => void
+  onContextMenu: (entry: Entry) => void
 }) {
   const { entry, depth, expanded } = row
   const Icon = entry.isDir ? (expanded ? FolderOpen : Folder) : FileText
@@ -87,9 +89,9 @@ function TreeRow({
       aria-expanded={entry.isDir ? expanded : undefined}
       tabIndex={focusable ? 0 : -1}
       data-path={entry.path}
-      onClick={onPick}
-      onKeyDown={onKeyDown}
-      onContextMenu={onContextMenu}
+      onClick={() => onPick(entry)}
+      onKeyDown={(e) => onKeyDown(e, index)}
+      onContextMenu={() => onContextMenu(entry)}
       title={entry.path}
       className={cn(
         'mx-2 flex h-7 items-center gap-1.5 rounded-lg pr-2 outline-none transition-colors',
@@ -105,7 +107,7 @@ function TreeRow({
       <span className="min-w-0 flex-1 truncate text-[14px]">{entry.name}</span>
     </div>
   )
-}
+})
 
 export function FileTree({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
@@ -126,68 +128,90 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
     const entries = Object.fromEntries(Object.entries(listings ?? {}).map(([dir, l]) => [dir, l.entries]))
     return flatten(entries, new Set(expanded))
   }, [listings, expanded])
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
   const root = listings?.[ROOT]
+  const hasPicked = useMemo(() => (picked ? rows.some((r) => r.entry.path === picked) : false), [rows, picked])
 
-  const focusRow = (path: string) => {
-    select(cwd, path)
-    const row = () => list.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)
-    const now = row()
-    if (now) now.focus()
-    else requestAnimationFrame(() => row()?.focus())
-  }
+  const focusRow = useCallback(
+    (path: string) => {
+      select(cwd, path)
+      const row = () => list.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)
+      const now = row()
+      if (now) now.focus()
+      else requestAnimationFrame(() => row()?.focus())
+    },
+    [cwd],
+  )
 
-  const pick = (entry: Entry) => {
-    select(cwd, entry.path)
-    if (entry.isDir) toggleDir(cwd, entry.path)
-    else openFile(cwd, entry.path)
-  }
+  const pick = useCallback(
+    (entry: Entry) => {
+      select(cwd, entry.path)
+      if (entry.isDir) toggleDir(cwd, entry.path)
+      else openFile(cwd, entry.path)
+    },
+    [cwd],
+  )
+
+  const onRowContextMenu = useCallback(
+    (entry: Entry) => {
+      setTarget(entry)
+      select(cwd, entry.path)
+    },
+    [cwd],
+  )
 
   const dirFor = (entry: Entry | null) => (!entry ? ROOT : entry.isDir ? entry.path : parentOf(entry.path))
 
-  const onKeyDown = (e: KeyboardEvent, index: number) => {
-    const row = rows[index]
-    const go = (i: number) => {
-      const next = rows[Math.max(0, Math.min(rows.length - 1, i))]
-      if (next) focusRow(next.entry.path)
-    }
-    switch (e.key) {
-      case 'ArrowDown':
-        go(index + 1)
-        break
-      case 'ArrowUp':
-        go(index - 1)
-        break
-      case 'Home':
-        go(0)
-        break
-      case 'End':
-        go(rows.length - 1)
-        break
-      case 'ArrowRight':
-        if (row.entry.isDir && !row.expanded) toggleDir(cwd, row.entry.path, true)
-        else if (row.entry.isDir) go(index + 1)
-        break
-      case 'ArrowLeft':
-        if (row.entry.isDir && row.expanded) toggleDir(cwd, row.entry.path, false)
-        else if (row.depth > 0) focusRow(parentOf(row.entry.path))
-        break
-      case 'Enter':
-      case ' ':
-        pick(row.entry)
-        break
-      case 'F2':
-        setAsking({ op: 'rename', entry: row.entry })
-        break
-      case 'Delete':
-      case 'Backspace':
-        if (e.key === 'Delete' || e.metaKey) setDeleting(row.entry)
-        else return
-        break
-      default:
-        return
-    }
-    e.preventDefault()
-  }
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent, index: number) => {
+      const currentRows = rowsRef.current
+      const row = currentRows[index]
+      if (!row) return
+      const go = (i: number) => {
+        const next = currentRows[Math.max(0, Math.min(currentRows.length - 1, i))]
+        if (next) focusRow(next.entry.path)
+      }
+      switch (e.key) {
+        case 'ArrowDown':
+          go(index + 1)
+          break
+        case 'ArrowUp':
+          go(index - 1)
+          break
+        case 'Home':
+          go(0)
+          break
+        case 'End':
+          go(currentRows.length - 1)
+          break
+        case 'ArrowRight':
+          if (row.entry.isDir && !row.expanded) toggleDir(cwd, row.entry.path, true)
+          else if (row.entry.isDir) go(index + 1)
+          break
+        case 'ArrowLeft':
+          if (row.entry.isDir && row.expanded) toggleDir(cwd, row.entry.path, false)
+          else if (row.depth > 0) focusRow(parentOf(row.entry.path))
+          break
+        case 'Enter':
+        case ' ':
+          pick(row.entry)
+          break
+        case 'F2':
+          setAsking({ op: 'rename', entry: row.entry })
+          break
+        case 'Delete':
+        case 'Backspace':
+          if (e.key === 'Delete' || e.metaKey) setDeleting(row.entry)
+          else return
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    },
+    [cwd, focusRow, pick],
+  )
 
   const submitName = (name: string) => {
     if (!asking) return
@@ -234,14 +258,12 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
                 <TreeRow
                   key={row.entry.path}
                   row={row}
+                  index={i}
                   selected={row.entry.path === shown}
-                  focusable={row.entry.path === picked || (i === 0 && !rows.some((r) => r.entry.path === picked))}
-                  onPick={() => pick(row.entry)}
-                  onKeyDown={(e) => onKeyDown(e, i)}
-                  onContextMenu={() => {
-                    setTarget(row.entry)
-                    select(cwd, row.entry.path)
-                  }}
+                  focusable={row.entry.path === picked || (i === 0 && !hasPicked)}
+                  onPick={pick}
+                  onKeyDown={onKeyDown}
+                  onContextMenu={onRowContextMenu}
                 />
               ))
             )}

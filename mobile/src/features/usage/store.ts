@@ -4,6 +4,7 @@ import { createResetSpender } from '@aries/core/usage'
 import { session, useActive } from '@/lib/app'
 import { useHosts } from '@/lib/hosts'
 import { isZh } from '@/lib/i18n'
+import { scheduleIdle } from '@/lib/idle'
 import { notify } from '@/lib/notice'
 import { hostUsage, planLimits, resetCredits, spendResetCredit, UsageUnavailable } from './api'
 import {
@@ -34,24 +35,49 @@ interface UsageState {
 
 const historyFile = () => new File(Paths.document, 'usage-history.json')
 
-function loadHistory(): LimitHistory {
+async function loadHistory(): Promise<LimitHistory> {
   try {
     const file = historyFile()
     if (!file.exists) return {}
-    const v = JSON.parse(file.textSync()) as unknown
+    const v = JSON.parse(await file.text()) as unknown
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as LimitHistory) : {}
   } catch {
     return {}
   }
 }
 
-function saveHistory(history: LimitHistory): void {
-  const said = (error: unknown) => console.warn('Could not keep the limits history', (error as Error).message)
-  try {
-    historyFile().write(JSON.stringify(history)).catch(said)
-  } catch (error) {
-    said(error)
+function mergeHistory(loaded: LimitHistory, current: LimitHistory): LimitHistory {
+  const merged: LimitHistory = { ...loaded }
+  for (const [k, points] of Object.entries(current)) {
+    const prev = merged[k]
+    if (!prev?.length) {
+      merged[k] = points
+    } else if (points.length) {
+      const seen = new Set(prev.map((p) => p.at))
+      const combined = [...prev]
+      for (const p of points) {
+        if (!seen.has(p.at)) combined.push(p)
+      }
+      combined.sort((a, b) => a.at - b.at)
+      merged[k] = combined
+    }
   }
+  return merged
+}
+
+let cancelPendingHistorySave: (() => void) | null = null
+
+function saveHistory(): void {
+  const said = (error: unknown) => console.warn('Could not keep the limits history', (error as Error).message)
+  cancelPendingHistorySave?.()
+  cancelPendingHistorySave = scheduleIdle(() => {
+    cancelPendingHistorySave = null
+    try {
+      historyFile().write(JSON.stringify(get().history)).catch(said)
+    } catch (error) {
+      said(error)
+    }
+  })
 }
 
 const fresh = (host: string | null): Omit<UsageState, 'history'> => ({
@@ -67,7 +93,7 @@ const fresh = (host: string | null): Omit<UsageState, 'history'> => ({
 })
 
 export const useUsage = create<UsageState>(() => ({ ...fresh(null), history: {} }))
-let historyRead = false
+let historyReady: Promise<void> | null = null
 
 const set = useUsage.setState
 const get = useUsage.getState
@@ -75,17 +101,25 @@ const get = useUsage.getState
 export const limitKey = (host: string | null, p: ProviderUsage, w: UsageWindow): string =>
   `${host ?? ''}/${p.id}/${w.id}`
 
-function forHost(): string | null {
-  if (!historyRead) {
-    historyRead = true
-    set({ history: loadHistory() })
+function ensureHistoryLoaded(): Promise<void> {
+  if (!historyReady) {
+    historyReady = loadHistory().then((loaded) => {
+      if (Object.keys(loaded).length === 0) return
+      set((s) => ({ history: mergeHistory(loaded, s.history) }))
+    })
   }
+  return historyReady
+}
+
+function forHost(): string | null {
+  void ensureHistoryLoaded()
   const host = useHosts.getState().current
   if (get().host !== host) set(fresh(host))
   return host
 }
 
-function recordLimits(host: string | null, list: ProviderUsage[]): void {
+async function recordLimits(host: string | null, list: ProviderUsage[]): Promise<void> {
+  await ensureHistoryLoaded()
   const history: LimitHistory = Object.fromEntries(Object.entries(get().history).map(([k, points]) => [k, [...points]]))
   const now = nowSecs()
   let changed = false
@@ -96,7 +130,7 @@ function recordLimits(host: string | null, list: ProviderUsage[]): void {
           recordLimit(history, limitKey(host, p, w), now, w.used, w.resetsAt ? rfc3339(w.resetsAt) : null) || changed
   if (!changed) return
   set({ history })
-  saveHistory(history)
+  saveHistory()
 }
 
 function keepForWidgets(host: string | null): void {
@@ -130,7 +164,8 @@ async function loadLimits(host: string | null): Promise<void> {
   try {
     const list = await planLimits()
     if (get().host !== host) return
-    recordLimits(host, list)
+    await recordLimits(host, list)
+    if (get().host !== host) return
     set({ limits: list, limitsError: undefined })
     keepForWidgets(host)
   } catch (error) {

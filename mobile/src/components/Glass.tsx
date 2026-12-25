@@ -1,8 +1,8 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
-import { useId } from 'react'
+import { memo, useId } from 'react'
 import { Platform, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
-import { useCSSVariable } from 'uniwind'
+import { useColors } from '@/lib/theme'
 import { NativeEdgeBlur } from '../../modules/aries-edge-blur'
 
 export const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable()
@@ -18,8 +18,7 @@ export function Glass({
   interactive?: boolean
   children?: React.ReactNode
 }) {
-  const card = useCSSVariable('--color-card')
-  const border = useCSSVariable('--color-border')
+  const c = useColors()
   if (GLASS)
     return (
       <GlassView isInteractive={interactive} style={style}>
@@ -30,8 +29,8 @@ export function Glass({
     <View
       style={[
         {
-          backgroundColor: typeof card === 'string' ? card : undefined,
-          borderColor: typeof border === 'string' ? border : undefined,
+          backgroundColor: c.card,
+          borderColor: c.border,
           borderWidth: StyleSheet.hairlineWidth,
         },
         style,
@@ -42,7 +41,7 @@ export function Glass({
   )
 }
 
-export function EdgeFade({
+export const EdgeFade = memo(function EdgeFade({
   edge,
   height,
   style,
@@ -52,8 +51,7 @@ export function EdgeFade({
   style?: StyleProp<ViewStyle>
 }) {
   const id = `fade${useId().replace(/[^a-zA-Z0-9]/g, '')}`
-  const background = useCSSVariable('--color-background')
-  const color = typeof background === 'string' ? background : '#000'
+  const color = useColors().background
   const solidAt = edge === 'top' ? 0 : 1
   return (
     <View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, height }, { [edge]: 0 }, style]}>
@@ -70,4 +68,4 @@ export function EdgeFade({
       </Svg>
     </View>
   )
-}
+})

@@ -163,7 +163,7 @@ import { useShell } from '@/store/shell'
 import { followComputers, useHosts } from './hosts/store'
 import { ComputerSection, OtherLists, RecentsOfAll, useComputers } from './SidebarComputers'
 import { ensureTodoSubscription, useTodos } from './todos/store'
-import { removeProject } from './pages/Projects'
+import { removeProject } from './pages/projectActions'
 import { openPalette, openProjectSettings } from './pages/store'
 import { labelTone, openFrameDialog } from './shell/dialogs'
 import { openReportIssue } from './shell/Feedback'
@@ -184,6 +184,45 @@ import { focusLists, useFocus } from '@/store/focus'
 
 const NO_SUBS: Subagent[] = []
 const NO_AGENTS: Agent[] = []
+const NO_COLORS: string[] = []
+
+const workspaceShownCache = new WeakMap<Record<string, Agent>, Map<string, Agent | undefined>>()
+const workspaceStatusCache = new WeakMap<Record<string, Agent>, Map<string, RowStatus>>()
+const attentionSummaryCache = new WeakMap<Record<string, Agent>, ReturnType<typeof globalAttentionSummary>>()
+
+function cachedWorkspaceShownAgent(w: Workspace, agents: Record<string, Agent>): Agent | undefined {
+  let map = workspaceShownCache.get(agents)
+  if (!map) {
+    map = new Map()
+    workspaceShownCache.set(agents, map)
+  }
+  if (map.has(w.id)) return map.get(w.id)
+  const shown = workspaceShownAgent(w, agents)
+  map.set(w.id, shown)
+  return shown
+}
+
+function cachedWorkspaceStatus(w: Workspace, agents: Record<string, Agent>): RowStatus {
+  let map = workspaceStatusCache.get(agents)
+  if (!map) {
+    map = new Map()
+    workspaceStatusCache.set(agents, map)
+  }
+  const hit = map.get(w.id)
+  if (hit !== undefined) return hit
+  const status = workspaceStatus(w, agents)
+  map.set(w.id, status)
+  return status
+}
+
+function cachedAttentionSummary(agents: Record<string, Agent>): ReturnType<typeof globalAttentionSummary> {
+  let summary = attentionSummaryCache.get(agents)
+  if (!summary) {
+    summary = globalAttentionSummary(agents)
+    attentionSummaryCache.set(agents, summary)
+  }
+  return summary
+}
 
 const PULL_REQUESTS = ['inbox', 'pull-requests']
 const INTEGRATIONS = ['integrations']
@@ -276,9 +315,48 @@ function useCommandHeld(enabled: boolean): boolean {
   return enabled && held
 }
 
-export function Sidebar() {
-  const view = useApp((s) => s.view)
+function SidebarNav({ focused }: { focused: string | null }) {
+  const navKey = useApp((s) =>
+    s.view.kind === 'new' && !s.view.scoped ? 'new' : s.view.kind === 'page' ? `page:${s.view.page}` : '',
+  )
   const todoEnabled = useTodos((s) => s.enabled)
+  if (focused) {
+    return (
+      <div className="px-2 pb-2">
+        <NavItem icon={<Plus />} label={t('New')} active={navKey === 'new'} onClick={() => showNewWorkspace(focused)} />
+        <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
+      </div>
+    )
+  }
+  return (
+    <div className="px-2 pb-2">
+      <NavItem icon={<Plus />} label={t('New')} active={navKey === 'new'} onClick={() => showNewWorkspace()} />
+      <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
+      <NavItem
+        icon={<CalendarClock />}
+        label={t('Automations')}
+        active={navKey === 'page:schedules'}
+        onClick={() => showPage('schedules')}
+      />
+      <NavItem
+        icon={<AppWindow />}
+        label={t('Artifacts')}
+        active={navKey === 'page:artifacts'}
+        onClick={() => showPage('artifacts')}
+      />
+      {todoEnabled && (
+        <NavItem
+          icon={<ListTodo />}
+          label={t('Todos')}
+          active={navKey === 'page:todos'}
+          onClick={() => showPage('todos')}
+        />
+      )}
+    </div>
+  )
+}
+
+export const Sidebar = memo(function Sidebar() {
   const focus = useFocus((s) => s.projectId)
   const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
   useEffect(() => {
@@ -290,15 +368,7 @@ export function Sidebar() {
       <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus={focused}>
         <div className="drag h-10 shrink-0" />
         <HostLine />
-        <div className="px-2 pb-2">
-          <NavItem
-            icon={<Plus />}
-            label={t('New')}
-            active={view.kind === 'new' && !view.scoped}
-            onClick={() => showNewWorkspace(focused)}
-          />
-          <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
-        </div>
+        <SidebarNav focused={focused} />
         <FocusList projectId={focused} />
         <Footer />
       </aside>
@@ -308,40 +378,12 @@ export function Sidebar() {
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
       <div className="drag h-10 shrink-0" />
       <HostLine />
-      <div className="px-2 pb-2">
-        <NavItem
-          icon={<Plus />}
-          label={t('New')}
-          active={view.kind === 'new' && !view.scoped}
-          onClick={() => showNewWorkspace()}
-        />
-        <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
-        <NavItem
-          icon={<CalendarClock />}
-          label={t('Automations')}
-          active={view.kind === 'page' && view.page === 'schedules'}
-          onClick={() => showPage('schedules')}
-        />
-        <NavItem
-          icon={<AppWindow />}
-          label={t('Artifacts')}
-          active={view.kind === 'page' && view.page === 'artifacts'}
-          onClick={() => showPage('artifacts')}
-        />
-        {todoEnabled && (
-          <NavItem
-            icon={<ListTodo />}
-            label={t('Todos')}
-            active={view.kind === 'page' && view.page === 'todos'}
-            onClick={() => showPage('todos')}
-          />
-        )}
-      </div>
+      <SidebarNav focused={null} />
       <ProjectList />
       <Footer />
     </aside>
   )
-}
+})
 
 const FOCUS_SECTIONS = [
   ['needs', 'Waiting for you'],
@@ -1775,10 +1817,12 @@ export const ConversationRow = memo(function ConversationRow({
 })
 
 const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: number }) {
-  const shown = useApp((s) => workspaceShownAgent(w, s.agents))
-  const status = useApp((s) => workspaceStatus(w, s.agents))
+  const shown = useApp((s) => cachedWorkspaceShownAgent(w, s.agents))
+  const status = useApp((s) => cachedWorkspaceStatus(w, s.agents))
   const workers = useApp(useShallow((s) => (shown ? supervisedWorkersOf(s.agents, shown.id) : NO_AGENTS)))
-  const colors = useApp((s) => s.labelColors)
+  const labelPalette = useApp(
+    useShallow((s) => (w.labels?.length ? w.labels.map((l) => s.labelColors[l] ?? 'violet') : NO_COLORS)),
+  )
   const display = useSettings((s) => s.orchestrationDisplay)
   const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const title = shown ? conversationTitle(shown) : w.name || w.branch || w.projectName || folderName(w.directory)
@@ -1840,12 +1884,12 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
         extra={
           w.labels?.length ? (
             <span className="flex gap-[3px]">
-              {w.labels.map((l) => (
+              {w.labels.map((l, idx) => (
                 <span
                   key={l}
                   title={l}
                   className="size-1.5 rounded-full"
-                  style={{ background: labelTone(colors[l] ?? 'violet') }}
+                  style={{ background: labelTone(labelPalette[idx] ?? 'violet') }}
                 />
               ))}
             </span>
@@ -1944,9 +1988,9 @@ function FootButton({
 function Footer() {
   const skydiveOn = useSkydiveOn()
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
-  const decisionsBadgeCount = useApp((s) => globalAttentionSummary(s.agents).total)
+  const decisionsBadgeCount = useApp((s) => cachedAttentionSummary(s.agents).total)
   const hasUrgentDecision = useApp((s) => {
-    const summary = globalAttentionSummary(s.agents)
+    const summary = cachedAttentionSummary(s.agents)
     return summary.decisions.length + summary.problems.length > 0
   })
   const pulls = usePageId(PULL_REQUESTS)

@@ -138,8 +138,12 @@ export const checksOf = (v: Json): CheckRow[] =>
 export const isOpen = (d: Detail): boolean => d.state.toLowerCase() === 'open'
 export const isMerged = (d: Detail): boolean => d.state.toLowerCase() === 'merged'
 
+const cmpIsoDesc = (a: string, b: string): number => (b > a ? 1 : b < a ? -1 : 0)
+
 export function localOf(local: Record<string, string>, repo: string): string | undefined {
-  const key = Object.keys(local).find((r) => r.toLowerCase() === repo.toLowerCase())
+  if (repo in local) return local[repo]
+  const low = repo.toLowerCase()
+  const key = Object.keys(local).find((r) => r.toLowerCase() === low)
   return key ? local[key] : undefined
 }
 
@@ -150,9 +154,10 @@ export function fixPrompt(repo: string, d: Detail, failing: CheckRow[]): string 
 
 export function byRepository(local: Record<string, string>, items: InboxItem[]): [string, InboxItem[]][] {
   const sorted = [...items].sort(
-    (a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || b.updatedAt.localeCompare(a.updatedAt),
+    (a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || cmpIsoDesc(a.updatedAt, b.updatedAt),
   )
   const byRepo = new Map<string, InboxItem[]>()
+  const latestByRepo = new Map<string, string>()
   for (const item of sorted) {
     let arr = byRepo.get(item.repo)
     if (!arr) {
@@ -160,11 +165,15 @@ export function byRepository(local: Record<string, string>, items: InboxItem[]):
       byRepo.set(item.repo, arr)
     }
     arr.push(item)
+    const prev = latestByRepo.get(item.repo)
+    if (prev === undefined || item.updatedAt > prev) latestByRepo.set(item.repo, item.updatedAt)
   }
-  const latest = (g: InboxItem[]) => g.reduce((m, i) => (i.updatedAt > m ? i.updatedAt : m), '')
+  const localSet = new Set<string>()
+  for (const r of Object.keys(local)) localSet.add(r.toLowerCase())
   return [...byRepo.entries()].sort(
-    ([ra, a], [rb, b]) =>
-      Number(!!localOf(local, rb)) - Number(!!localOf(local, ra)) || latest(b).localeCompare(latest(a)),
+    ([ra], [rb]) =>
+      Number(localSet.has(rb.toLowerCase())) - Number(localSet.has(ra.toLowerCase())) ||
+      cmpIsoDesc(latestByRepo.get(ra) ?? '', latestByRepo.get(rb) ?? ''),
   )
 }
 

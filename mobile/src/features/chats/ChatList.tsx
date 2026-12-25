@@ -1,5 +1,5 @@
 import { router } from 'expo-router'
-import { memo, useCallback, useMemo, type ComponentProps } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
 import { useStore } from 'zustand'
@@ -17,48 +17,175 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { choose } from '@/features/chat/Rows'
 import { archiveWithUndo } from '@/features/chat/store'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
-import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
+import { cachedSupervisedIndex, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
 import { sessionOf, useApp, useSessions } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useLink, useLinkStore } from '@/lib/link'
+import { createViewabilityTracker, RowMarkVisibility, type ViewabilityTracker } from '@/lib/viewability'
 import { type Chat, chatsOf, moveTo, useComputerNames, useShownLists } from './computers'
 
 const NO_WORKERS: Agent[] = []
+const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 }
 
 export function compose() {
   void KeyboardController.dismiss()
   router.push('/new')
 }
 
-type Section = { key: string; title: string; own?: boolean; data: Chat[] }
+interface ChatRowModel {
+  key: string
+  hostId: string
+  computer: string
+  grouping: boolean
+  agentId: string
+  title: string
+  timestamp: string
+  ownPinned: boolean
+  muted: boolean
+  pinned: boolean
+  workspaceName: string
+  status: RowStatus
+  hasSquad: boolean
+  squadText: string
+  squadTone: string
+  participantKey: string
+  last: boolean
+  selected: boolean
+}
 
-function sectionsOf(listed: Record<string, Listed>, names: Record<string, string>, query: string): Section[] {
+type Section = { key: string; title: string; own?: boolean; data: ChatRowModel[] }
+
+function sameRowModel(a: ChatRowModel | undefined, b: ChatRowModel): boolean {
+  return (
+    !!a &&
+    a.hostId === b.hostId &&
+    a.computer === b.computer &&
+    a.grouping === b.grouping &&
+    a.agentId === b.agentId &&
+    a.title === b.title &&
+    a.timestamp === b.timestamp &&
+    a.ownPinned === b.ownPinned &&
+    a.muted === b.muted &&
+    a.pinned === b.pinned &&
+    a.workspaceName === b.workspaceName &&
+    a.status === b.status &&
+    a.hasSquad === b.hasSquad &&
+    a.squadText === b.squadText &&
+    a.squadTone === b.squadTone &&
+    a.participantKey === b.participantKey &&
+    a.last === b.last &&
+    a.selected === b.selected
+  )
+}
+
+function buildRowModel(
+  chat: Chat,
+  listed: Record<string, Listed>,
+  names: Record<string, string>,
+  workers: Record<string, { get(id: string): Agent[] | undefined }>,
+  last: boolean,
+  selected: string | undefined,
+): ChatRowModel {
+  const { hostId, agent: item } = chat
+  const { workspaces, projects, sidebarGroups } = listed[hostId].lists
+  const childWorkers = workers[hostId]?.get(item.id) ?? NO_WORKERS
+  const status = rowStatusFromWorkers(item, childWorkers)
+  const squad = summarizeSquadFromWorkers(item, childWorkers)
+  const hasSquad = squad.workers.length > 0 || squad.paused
+
+  let squadText = ''
+  let squadTone = 'text-muted-foreground'
+  if (squad.paused) {
+    squadText = t('Paused')
+    squadTone = 'font-medium text-destructive'
+  } else if (squad.waitingCount > 0) {
+    squadText = tf('{} needs you', squad.waitingCount)
+    squadTone = 'font-medium text-warning'
+  } else if (squad.runningCount > 0) {
+    squadText = tf('{} running', squad.runningCount)
+    squadTone = 'font-medium text-primary'
+  } else if (squad.failedCount > 0) {
+    squadText = t('Failed')
+    squadTone = 'font-medium text-destructive'
+  } else if (squad.workers.length > 0) {
+    const countLabel = tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+    squadText =
+      squad.additions > 0 || squad.deletions > 0
+        ? `${countLabel} · +${squad.additions} −${squad.deletions}`
+        : countLabel
+  }
+
+  return {
+    key: chat.key,
+    hostId,
+    computer: names[hostId] ?? '',
+    grouping: sidebarGroups.length > 0,
+    agentId: item.id,
+    title: conversationTitle(item),
+    timestamp: item.updatedAt || item.createdAt,
+    ownPinned: item.pinned,
+    muted: !!item.muted,
+    pinned: !!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned)),
+    workspaceName:
+      item.workspaceId && workspaces[item.workspaceId] ? placeName(workspaces[item.workspaceId], projects) : '',
+    status,
+    hasSquad,
+    squadText,
+    squadTone,
+    participantKey: squad.participantProviders.slice(0, 3).join(','),
+    last,
+    selected: item.id === selected,
+  }
+}
+
+function sectionsOf(
+  listed: Record<string, Listed>,
+  names: Record<string, string>,
+  workers: Record<string, { get(id: string): Agent[] | undefined }>,
+  query: string,
+  selected: string | undefined,
+  prevModels: Map<string, ChatRowModel>,
+): { sections: Section[]; models: Map<string, ChatRowModel> } {
   const shown = chatsOf(listed, names, query)
   const isPinned = ({ hostId, agent }: Chat) =>
     !!(agent.pinned || (agent.workspaceId && listed[hostId].lists.workspaces[agent.workspaceId]?.pinned))
   const pinned = shown.filter(isPinned)
   const rest = shown.filter((c) => !isPinned(c))
   const groupNames = [...new Set(Object.values(listed).flatMap(({ lists }) => lists.sidebarGroups.map((g) => g.name)))]
+  const rawSections: { key: string; title: string; own?: boolean; data: Chat[] }[] = []
   if (groupNames.length) {
     const by = new Map<string, Chat[]>(groupNames.map((name) => [name, []]))
     const none: Chat[] = []
     for (const c of rest) (by.get(groupOf(listed[c.hostId].lists.sidebarGroups, c.agent)?.name ?? '') ?? none).push(c)
-    return [
-      ...(pinned.length ? [{ key: 'pinned', title: 'Pinned', data: pinned }] : []),
-      ...[...by]
-        .filter(([, data]) => data.length)
-        .map(([title, data]) => ({ key: `group:${title}`, title, own: true, data })),
-      ...(none.length ? [{ key: 'ungrouped', title: 'Ungrouped', data: none }] : []),
-    ]
+    if (pinned.length) rawSections.push({ key: 'pinned', title: 'Pinned', data: pinned })
+    for (const [title, data] of by) {
+      if (data.length) rawSections.push({ key: `group:${title}`, title, own: true, data })
+    }
+    if (none.length) rawSections.push({ key: 'ungrouped', title: 'Ungrouped', data: none })
+  } else if (!pinned.length) {
+    if (rest.length) rawSections.push({ key: 'recent', title: '', data: rest })
+  } else {
+    rawSections.push({ key: 'pinned', title: 'Pinned', data: pinned })
+    if (rest.length) rawSections.push({ key: 'recent', title: 'Recent', data: rest })
   }
-  if (!pinned.length) return rest.length ? [{ key: 'recent', title: '', data: rest }] : []
-  return [
-    { key: 'pinned', title: 'Pinned', data: pinned },
-    ...(rest.length ? [{ key: 'recent', title: 'Recent', data: rest }] : []),
-  ]
+
+  const models = new Map<string, ChatRowModel>()
+  const sections: Section[] = rawSections.map((section) => ({
+    key: section.key,
+    title: section.title,
+    own: section.own,
+    data: section.data.map((chat, index) => {
+      const next = buildRowModel(chat, listed, names, workers, index === section.data.length - 1, selected)
+      const prev = prevModels.get(next.key)
+      const stable = sameRowModel(prev, next) ? prev! : next
+      models.set(stable.key, stable)
+      return stable
+    }),
+  }))
+  return { sections, models }
 }
 
-type ListProps = Omit<ComponentProps<typeof SectionList<Chat, Section>>, 'sections' | 'renderItem'>
+type ListProps = Omit<ComponentProps<typeof SectionList<ChatRowModel, Section>>, 'sections' | 'renderItem'>
 
 export function ChatList({
   query,
@@ -66,20 +193,47 @@ export function ChatList({
   onOpen = openPushed,
   ...props
 }: ListProps & { query: string; selected?: string; onOpen?: (id: string) => void }) {
-  useZh()
+  const zh = useZh()
   const listed = useShownLists()
   const names = useComputerNames()
-  const sections = useMemo(() => sectionsOf(listed, names, query), [listed, names, query])
   const workers = useMemo(
-    () => Object.fromEntries(Object.entries(listed).map(([id, l]) => [id, indexSupervisedWorkers(l.lists.agents)])),
+    () => Object.fromEntries(Object.entries(listed).map(([id, l]) => [id, cachedSupervisedIndex(l.lists.agents)])),
     [listed],
   )
-  const open = useCallback(
-    (hostId: string, id: string) => {
-      moveTo(hostId)
-      onOpen(id)
+  const prevModelsRef = useRef<Map<string, ChatRowModel>>(new Map())
+  const sections = useMemo(() => {
+    void zh
+    const next = sectionsOf(listed, names, workers, query, selected, prevModelsRef.current)
+    prevModelsRef.current = next.models
+    return next.sections
+  }, [listed, names, workers, query, selected, zh])
+
+  const openRef = useRef(onOpen)
+  openRef.current = onOpen
+  const open = useCallback((hostId: string, id: string) => {
+    moveTo(hostId)
+    openRef.current(id)
+  }, [])
+
+  const hasItemsRef = useRef(false)
+  hasItemsRef.current = sections.some((s) => s.data.length > 0)
+  const tracker = useMemo(createViewabilityTracker, [])
+  useEffect(() => {
+    tracker.reset()
+  }, [tracker, query])
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { isViewable: boolean; index?: number | null; item: ChatRowModel }[] }) => {
+      const keys: string[] = []
+      for (const token of viewableItems) {
+        if (token.isViewable && token.index != null && token.item) keys.push(token.item.key)
+      }
+      if (keys.length === 0 && hasItemsRef.current) {
+        tracker.reset()
+        return
+      }
+      tracker.update(keys)
     },
-    [onOpen],
+    [tracker],
   )
 
   const renderSectionHeader = useCallback(
@@ -93,63 +247,36 @@ export function ChatList({
   )
 
   const renderItem = useCallback(
-    ({ item: chat, index, section }: { item: Chat; index: number; section: Section }) => {
-      const { hostId, agent: item } = chat
-      const { workspaces, projects, sidebarGroups } = listed[hostId].lists
-      const childWorkers = workers[hostId]?.get(item.id) ?? NO_WORKERS
-      const status = rowStatusFromWorkers(item, childWorkers)
-      const squad = summarizeSquadFromWorkers(item, childWorkers)
-      const hasSquad = squad.workers.length > 0 || squad.paused
-
-      let squadText = ''
-      let squadTone = 'text-muted-foreground'
-      if (squad.paused) {
-        squadText = t('Paused')
-        squadTone = 'font-medium text-destructive'
-      } else if (squad.waitingCount > 0) {
-        squadText = tf('{} needs you', squad.waitingCount)
-        squadTone = 'font-medium text-warning'
-      } else if (squad.runningCount > 0) {
-        squadText = tf('{} running', squad.runningCount)
-        squadTone = 'font-medium text-primary'
-      } else if (squad.failedCount > 0) {
-        squadText = t('Failed')
-        squadTone = 'font-medium text-destructive'
-      } else if (squad.workers.length > 0) {
-        const countLabel = tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
-        squadText =
-          squad.additions > 0 || squad.deletions > 0
-            ? `${countLabel} · +${squad.additions} −${squad.deletions}`
-            : countLabel
-      }
-
-      return (
-        <Row
-          hostId={hostId}
-          computer={names[hostId] ?? ''}
-          grouping={sidebarGroups.length > 0}
-          agentId={item.id}
-          title={conversationTitle(item)}
-          timestamp={item.updatedAt || item.createdAt}
-          ownPinned={item.pinned}
-          muted={!!item.muted}
-          pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
-          workspaceName={
-            item.workspaceId && workspaces[item.workspaceId] ? placeName(workspaces[item.workspaceId], projects) : ''
-          }
-          status={status}
-          hasSquad={hasSquad}
-          squadText={squadText}
-          squadTone={squadTone}
-          participantKey={squad.participantProviders.slice(0, 3).join(',')}
-          last={index === section.data.length - 1}
-          selected={item.id === selected}
-          onOpen={open}
-        />
-      )
-    },
-    [listed, names, workers, selected, open],
+    ({ item }: { item: ChatRowModel }) => (
+      <Row
+        rowKey={item.key}
+        tracker={tracker}
+        hostId={item.hostId}
+        computer={item.computer}
+        grouping={item.grouping}
+        agentId={item.agentId}
+        title={item.title}
+        timestamp={item.timestamp}
+        ownPinned={item.ownPinned}
+        muted={item.muted}
+        pinned={item.pinned}
+        workspaceName={item.workspaceName}
+        status={item.status}
+        hasSquad={item.hasSquad}
+        squadText={item.squadText}
+        squadTone={item.squadTone}
+        participantKey={item.participantKey}
+        last={item.last}
+        selected={item.selected}
+        onOpen={open}
+      />
+    ),
+    [open, tracker],
   )
+
+  const listHeader = useMemo(() => <Away names={names} />, [names])
+  const searching = !!query.trim()
+  const listEmpty = useMemo(() => <ChatListEmpty searching={searching} />, [searching])
 
   return (
     <SectionList
@@ -163,10 +290,12 @@ export function ChatList({
       maxToRenderPerBatch={12}
       updateCellsBatchingPeriod={40}
       initialNumToRender={16}
+      viewabilityConfig={VIEWABILITY_CONFIG}
+      onViewableItemsChanged={onViewableItemsChanged}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
-      ListHeaderComponent={<Away names={names} />}
-      ListEmptyComponent={<ChatListEmpty searching={!!query.trim()} />}
+      ListHeaderComponent={listHeader}
+      ListEmptyComponent={listEmpty}
       {...props}
     />
   )
@@ -222,10 +351,12 @@ function AwayLine({ session: s, name }: { session: Session; name: string }) {
   )
 }
 
-const keyOf = (c: Chat) => c.key
+const keyOf = (c: ChatRowModel) => c.key
 const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId: id } })
 
 const Row = memo(function Row({
+  rowKey,
+  tracker,
   hostId,
   computer,
   grouping,
@@ -245,6 +376,8 @@ const Row = memo(function Row({
   selected,
   onOpen,
 }: {
+  rowKey: string
+  tracker: ViewabilityTracker
   hostId: string
   computer: string
   grouping: boolean
@@ -336,7 +469,9 @@ const Row = memo(function Row({
               {status === 'idle' ? (
                 <AgoText at={timestamp} className="text-[13px] text-faint" />
               ) : (
-                <StatusGlyph status={status} />
+                <RowMarkVisibility tracker={tracker} rowKey={rowKey} active={status === 'running'}>
+                  <StatusGlyph status={status} />
+                </RowMarkVisibility>
               )}
             </View>
           </View>

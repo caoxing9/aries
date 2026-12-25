@@ -172,17 +172,24 @@ pub(super) fn provider_display_label(entry: &Value, prov: &str) -> String {
     }
 }
 
-/// Resolves a target spec (`provider`, `provider:model`, or model name) against `config`.
 pub(crate) fn resolve_target(
     config: &Value,
+    spec: &str,
+) -> Result<(String, &'static str, Option<String>), String> {
+    let snapshot = provider::snapshot(config);
+    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
+    resolve_target_with_entries(config, &entries, spec)
+}
+
+fn resolve_target_with_entries(
+    config: &Value,
+    entries: &[Value],
     spec: &str,
 ) -> Result<(String, &'static str, Option<String>), String> {
     let spec = spec.trim();
     if spec.is_empty() {
         return Err("Target provider or model is required".into());
     }
-    let snapshot = provider::snapshot(config);
-    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
 
     if let Some((prov_raw, model_raw)) = spec.split_once(':') {
         let prov = prov_raw.trim();
@@ -201,7 +208,6 @@ pub(crate) fn resolve_target(
         return Ok((prov.to_owned(), family, model));
     }
 
-    // 1. Direct provider id match
     let settings = &config["providers"][spec];
     if let Some(family) = provider::family(spec, settings) {
         if settings["enabled"] == false {
@@ -215,9 +221,8 @@ pub(crate) fn resolve_target(
         return Ok((spec.to_owned(), family, pick_entry_model(&entry, None)));
     }
 
-    // 2. Provider label exact match (prefer ready providers)
     let mut label_hit: Option<(u8, String, &'static str, Option<String>)> = None;
-    for entry in &entries {
+    for entry in entries {
         if entry["enabled"] == false {
             continue;
         }
@@ -246,9 +251,8 @@ pub(crate) fn resolve_target(
         return Ok((prov, family, model));
     }
 
-    // 3. Best scored model match across enabled providers (ready providers first).
     let mut best_model: Option<((u8, u8, u8, Reverse<usize>), String, &'static str, String)> = None;
-    for entry in &entries {
+    for entry in entries {
         if entry["enabled"] == false {
             continue;
         }
@@ -570,7 +574,8 @@ pub(super) fn resolve_explicit_fallbacks(
     fallbacks: &[String],
 ) -> Option<(String, &'static str, String, Option<String>, String)> {
     for fb_spec in fallbacks {
-        let Ok((prov, family, model)) = resolve_target(config, fb_spec) else {
+        let Ok((prov, family, model)) = resolve_target_with_entries(config, entries, fb_spec)
+        else {
             continue;
         };
         let Some(entry) = entries
@@ -910,7 +915,7 @@ where
     let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
 
     if fallbacks.is_empty() {
-        let (prov, family, model) = resolve_target(config, explicit_spec)?;
+        let (prov, family, model) = resolve_target_with_entries(config, &entries, explicit_spec)?;
         let entry = entries
             .iter()
             .find(|e| e["provider"].as_str() == Some(prov.as_str()))
@@ -920,8 +925,7 @@ where
         return Ok((prov, family, label, model, None, false, Vec::new()));
     }
 
-    // When explicit `fallback` is provided, verify primary resolves AND is ready/enabled.
-    let primary_ready = match resolve_target(config, explicit_spec) {
+    let primary_ready = match resolve_target_with_entries(config, &entries, explicit_spec) {
         Ok((prov, family, model)) => {
             let entry = entries
                 .iter()

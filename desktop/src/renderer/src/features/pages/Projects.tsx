@@ -1,98 +1,18 @@
-import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Settings2, Trash2 } from 'lucide-react'
+import { Folder, FolderOpen, FolderPlus } from 'lucide-react'
 import { type FormEvent, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { type Project, projectOf } from '@aries/core/model'
-import { registerCommands } from '@/lib/registry'
-import { cn } from '@/lib/utils'
+import { projectOf } from '@aries/core/model'
 import { addProject, client, failed, showNewWorkspace, useApp } from '@/store/app'
 import { Actions, HostFolders, hostHome, onThisMac, Sheet } from './dialogs'
-import { openDialog } from './dialogStore'
-import { openAddProject, openProjectSettings, usePages } from './store'
+import { createProjectFolder, ProjectMenu, rememberProject, removeProject, renameProject } from './projectActions'
+import { openProjectSettings, usePages } from './store'
 import { Input, Segmented, Spinner } from '@/components/blocks'
 import { Textarea } from '@/components/ui/textarea'
 
+export { createProjectFolder, ProjectMenu, removeProject, renameProject }
+
 type Json = Record<string, unknown>
-
-function remember(project: Project): void {
-  useApp.setState((s) => ({ projects: { ...s.projects, [project.id]: project } }))
-}
-
-export function renameProject(projectId: string, name: string): void {
-  client
-    .request('project.rename.request', { projectId, customName: name })
-    .then((p) => {
-      const project = projectOf(p.project)
-      if (project) remember(project)
-    })
-    .catch(failed(t('Could not rename the project')))
-}
-
-export function removeProject(projectId: string): void {
-  useApp.setState((s) => {
-    const { [projectId]: _gone, ...projects } = s.projects
-    return { projects }
-  })
-  client.request('project.remove.request', { projectId }).catch(failed(t('Could not remove the project')))
-}
-
-export async function createProjectFolder(parent: string, name: string): Promise<boolean> {
-  try {
-    const payload = await client.request('project.create_directory.request', { parentPath: parent, name })
-    const project = projectOf(payload.project)
-    if (project) {
-      remember(project)
-      showNewWorkspace(project.id)
-    }
-    return true
-  } catch (error) {
-    failed(t('Could not make the folder'))(error)
-    return false
-  }
-}
-
-export function ProjectMenu({ project, className }: { project: Project; className?: string }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          title={t('Project actions')}
-          aria-label={t('Project actions')}
-          className={cn(
-            'text-muted-foreground opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100',
-            className,
-          )}
-        >
-          <MoreHorizontal className="size-3.5" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => openProjectSettings(project)}>
-          <Settings2 />
-          {t('Project settings')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => openDialog({ kind: 'renameProject', id: project.id, name: project.name })}>
-          <Pencil />
-          {t('Rename')}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={() => removeProject(project.id)}>
-          <Trash2 />
-          {t('Remove from Aries')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
 
 async function localHome(): Promise<string> {
   const e = await window.aries.endpoint().catch(() => null)
@@ -130,7 +50,7 @@ function AddProjectDialog() {
       .then((payload) => {
         const project = projectOf(payload.project)
         if (project) {
-          remember(project)
+          rememberProject(project)
           showNewWorkspace(project.id)
         }
       })
@@ -330,21 +250,3 @@ export function ProjectDialogs() {
     </>
   )
 }
-
-registerCommands([
-  {
-    id: 'project.add',
-    label: 'Add project…',
-    group: 'Projects',
-    shortcut: '⇧⌘O',
-    keywords: ['folder', 'open'],
-    run: () => openAddProject('open'),
-  },
-  {
-    id: 'project.create',
-    label: 'New project folder…',
-    group: 'Projects',
-    keywords: ['folder', 'create'],
-    run: () => openAddProject('create'),
-  },
-])

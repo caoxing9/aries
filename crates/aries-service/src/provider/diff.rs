@@ -497,9 +497,96 @@ pub(crate) fn edit_from_delete(path: Value, content_or_diff: &str) -> Value {
     }
 }
 
-/// Universal normalizer invoked at the single `tool_call` construction boundary
-/// so no provider (existing or future) can emit unclipped or un-diffed
-/// `oldString`/`newString` blobs without accurate line counts.
+fn exceeds_budget(value: &Value, budget: usize) -> bool {
+    fn measure(value: &Value, remaining: &mut usize) -> bool {
+        let cost = match value {
+            Value::Null => 4,
+            Value::Bool(_) => 5,
+            Value::Number(_) => 16,
+            Value::String(s) => s.len().saturating_add(2),
+            Value::Array(items) => {
+                if *remaining < 2 {
+                    return true;
+                }
+                *remaining -= 2;
+                for item in items {
+                    if measure(item, remaining) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            Value::Object(map) => {
+                if *remaining < 2 {
+                    return true;
+                }
+                *remaining -= 2;
+                for (k, v) in map {
+                    let key_cost = k.len().saturating_add(4);
+                    if *remaining < key_cost {
+                        return true;
+                    }
+                    *remaining -= key_cost;
+                    if measure(v, remaining) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        };
+        if *remaining < cost {
+            return true;
+        }
+        *remaining -= cost;
+        false
+    }
+    let mut remaining = budget;
+    measure(value, &mut remaining)
+}
+
+fn clip_strings_in_value(value: &mut Value) {
+    match value {
+        Value::String(s) => {
+            if s.len() > KEPT {
+                *s = clip(s);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                clip_strings_in_value(item);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                clip_strings_in_value(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn clip_payload_field(obj: &mut serde_json::Map<String, Value>, key: &str) {
+    let Some(value) = obj.get_mut(key) else {
+        return;
+    };
+    if !exceeds_budget(value, KEPT) {
+        return;
+    }
+    match value {
+        Value::String(s) => {
+            *s = clip(s);
+        }
+        Value::Array(_) | Value::Object(_) => {
+            clip_strings_in_value(value);
+            if exceeds_budget(value, KEPT + 4096) {
+                let serialized = value.to_string();
+                *value = Value::String(clip(&serialized));
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn normalize_tool_detail(mut detail: Value) -> Value {
     let Some(obj) = detail.as_object_mut() else {
         return detail;
@@ -576,6 +663,13 @@ pub(crate) fn normalize_tool_detail(mut detail: Value) -> Value {
                 }
             }
         }
+        "shell" => {
+            clip_payload_field(obj, "output");
+        }
+        "unknown" => {
+            clip_payload_field(obj, "input");
+            clip_payload_field(obj, "output");
+        }
         _ => {}
     }
     detail
@@ -595,6 +689,41 @@ mod tests {
         assert_eq!(line_count("a\r\nb\r\n"), 2);
         assert_eq!(line_count("a\n\n"), 2);
         assert_eq!(line_count("\n"), 1);
+    }
+
+    #[test]
+    fn normalize_tool_detail_clips_shell_and_unknown_payloads() {
+        let huge = "x".repeat(KEPT + 20_000);
+        let shell = normalize_tool_detail(json!({
+            "type": "shell",
+            "command": "cat huge.log",
+            "output": huge,
+        }));
+        let out = shell["output"].as_str().unwrap();
+        assert!(out.ends_with('…'));
+        assert!(out.len() <= KEPT + '…'.len_utf8());
+
+        let unknown_str = normalize_tool_detail(json!({
+            "type": "unknown",
+            "input": {"skill": "audit", "payload": huge},
+            "output": huge,
+        }));
+        assert_eq!(unknown_str["input"]["skill"], "audit");
+        assert!(unknown_str["input"]["payload"].as_str().unwrap().len() <= KEPT + '…'.len_utf8());
+        assert!(unknown_str["output"].as_str().unwrap().len() <= KEPT + '…'.len_utf8());
+
+        let many: Vec<Value> = (0..10_000)
+            .map(|i| json!({"item": i, "k": "abcdef"}))
+            .collect();
+        let unknown_arr = normalize_tool_detail(json!({
+            "type": "unknown",
+            "input": {"ok": true},
+            "output": many,
+        }));
+        let clipped_arr = unknown_arr["output"].as_str().unwrap();
+        assert!(clipped_arr.ends_with('…'));
+        assert!(clipped_arr.len() <= KEPT + '…'.len_utf8());
+        assert_eq!(unknown_arr["input"], json!({"ok": true}));
     }
 
     #[test]

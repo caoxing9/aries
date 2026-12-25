@@ -10,7 +10,8 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::{Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// The kinds of file a conversation's work is kept in, by extension.
@@ -208,17 +209,32 @@ pub(crate) fn is_skipped(real: &Path, root: Option<&Path>) -> bool {
         || (!inside && SCRATCH.iter().any(|scratch| shown.starts_with(scratch)))
 }
 
-/// The files of `found` on this computer now, once each (the surer way it
-/// was found kept), newest first, each said as a list shows it. A named
-/// one only if it changed since the conversation began (`since`, Unix
-/// milliseconds, less five minutes): a file it only mentioned is not its
-/// work.
-pub fn existing(
-    found: &[(String, &'static str)],
-    cwd: &str,
-    since: Option<i64>,
-    agent: &str,
-) -> Vec<Value> {
+type DimCacheKey = (PathBuf, Option<SystemTime>, u64);
+
+fn dim_cache() -> &'static Mutex<HashMap<DimCacheKey, Option<(u32, u32)>>> {
+    static CACHE: OnceLock<Mutex<HashMap<DimCacheKey, Option<(u32, u32)>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_dimensions(path: &Path, meta: &fs::Metadata) -> Option<(u32, u32)> {
+    let key = (path.to_path_buf(), meta.modified().ok(), meta.len());
+    if let Some(&hit) = dim_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+    {
+        return hit;
+    }
+    let dims = dimensions(path);
+    let mut guard = dim_cache().lock().unwrap_or_else(|p| p.into_inner());
+    if guard.len() >= 512 {
+        guard.clear();
+    }
+    guard.insert(key, dims);
+    dims
+}
+
+fn best_candidates(found: &[(String, &'static str)], cwd: &str) -> HashMap<PathBuf, &'static str> {
     let mut best: HashMap<PathBuf, &'static str> = HashMap::new();
     for (path, source) in found {
         let Some(path) = resolve(path, cwd) else {
@@ -229,6 +245,54 @@ pub fn existing(
             *kept = source;
         }
     }
+    best
+}
+
+pub fn matches_candidate(
+    found: &[(String, &'static str)],
+    cwd: &str,
+    since: Option<i64>,
+    real: &Path,
+) -> bool {
+    let best = best_candidates(found, cwd);
+    let root = fs::canonicalize(cwd).ok();
+    if is_skipped(real, root.as_deref()) {
+        return false;
+    }
+    let shown = real.display().to_string();
+    if extension(&shown).is_none() {
+        return false;
+    }
+    let Ok(meta) = fs::metadata(real) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map(|at| at.as_millis() as i64)
+        .unwrap_or(0);
+    for (path, source) in best {
+        if source == "named" && since.is_some_and(|since| modified < since - 5 * 60 * 1000) {
+            continue;
+        }
+        if fs::canonicalize(&path).is_ok_and(|cand| cand == real) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn existing(
+    found: &[(String, &'static str)],
+    cwd: &str,
+    since: Option<i64>,
+    agent: &str,
+) -> Vec<Value> {
+    let best = best_candidates(found, cwd);
     let root = fs::canonicalize(cwd).ok();
     let mut out = Vec::new();
     for (path, source) in best {
@@ -259,7 +323,7 @@ pub fn existing(
         };
         let kind = kind(&extension);
         let size = if kind == "image" {
-            dimensions(&real)
+            cached_dimensions(&real, &meta)
         } else {
             None
         };

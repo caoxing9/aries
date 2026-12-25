@@ -1445,21 +1445,10 @@ impl ActDeduper {
         }
     }
 
-    /// Atomically persists the replay store via a mode-`0o600` sibling temporary file + rename.
-    fn persist(&self) -> Result<(), &'static str> {
-        use std::io::Write;
-        let Some(ref path) = self.store else {
-            return Ok(());
-        };
+    fn serialize_store(&self) -> Option<(std::path::PathBuf, Option<String>)> {
+        let path = self.store.clone()?;
         if self.seen.is_empty() {
-            match std::fs::remove_file(path) {
-                Ok(()) => return Ok(()),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(_) => return Err("replay store unavailable"),
-            }
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| "replay store unavailable")?;
+            return Some((path, None));
         }
         let rows: Vec<Value> = self
             .seen
@@ -1472,7 +1461,21 @@ impl ActDeduper {
                 })
             })
             .collect();
-        let data = Value::Array(rows).to_string();
+        Some((path, Some(Value::Array(rows).to_string())))
+    }
+
+    fn write_store(path: &std::path::Path, data: Option<String>) -> Result<(), &'static str> {
+        use std::io::Write;
+        let Some(data) = data else {
+            return match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(_) => Err("replay store unavailable"),
+            };
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| "replay store unavailable")?;
+        }
         let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
@@ -1500,9 +1503,22 @@ impl ActDeduper {
         Ok(())
     }
 
-    /// Checks and verifies `sealed`, rejecting any authenticated `(pairing, nonce)` already
-    /// accepted while its timestamp `at` remains valid under [`ACT_LIFE`]. Fails closed if a
-    /// configured persistent replay store is corrupt or cannot durably persist the receipt.
+    fn persist(&self) -> Result<(), &'static str> {
+        let Some((path, data)) = self.serialize_store() else {
+            return Ok(());
+        };
+        Self::write_store(&path, data)
+    }
+
+    async fn persist_async(&self) -> Result<(), &'static str> {
+        let Some((path, data)) = self.serialize_store() else {
+            return Ok(());
+        };
+        tokio::task::spawn_blocking(move || Self::write_store(&path, data))
+            .await
+            .map_err(|_| "replay store unavailable")?
+    }
+
     pub fn check_fresh(
         &mut self,
         secret: &[u8; 32],
@@ -1540,6 +1556,49 @@ impl ActDeduper {
         }
         self.seen.insert(key.clone(), at);
         if let Err(err) = self.persist() {
+            self.seen.remove(&key);
+            return Err(err);
+        }
+        Ok((token, act))
+    }
+
+    pub async fn check_fresh_async(
+        &mut self,
+        secret: &[u8; 32],
+        sealed: &str,
+        tokens: &[String],
+        now: u64,
+    ) -> Result<(String, Act), &'static str> {
+        if self.store.is_some() && !self.store_healthy {
+            return Err("replay store unavailable");
+        }
+        let before = self.seen.len();
+        self.seen.retain(|_, &mut at| now.abs_diff(at) <= ACT_LIFE);
+        let pruned = self.seen.len() != before;
+        let (token, at, nonce, act) = match check_act_inner(secret, sealed, tokens, now) {
+            Ok(v) => v,
+            Err(e) => {
+                if pruned {
+                    let _ = self.persist_async().await;
+                }
+                return Err(e);
+            }
+        };
+        let key = (token.clone(), nonce);
+        if self.seen.contains_key(&key) {
+            if pruned {
+                let _ = self.persist_async().await;
+            }
+            return Err("replayed action");
+        }
+        if self.seen.len() >= Self::MAX_ENTRIES {
+            if pruned {
+                let _ = self.persist_async().await;
+            }
+            return Err("too many actions");
+        }
+        self.seen.insert(key.clone(), at);
+        if let Err(err) = self.persist_async().await {
             self.seen.remove(&key);
             return Err(err);
         }

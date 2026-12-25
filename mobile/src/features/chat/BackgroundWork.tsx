@@ -6,19 +6,32 @@ import { runTime } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
 import { subscribeTick } from '@/features/orchestration/activity'
 import { t, useZh } from '@/lib/i18n'
-import { stopBackground, useChat } from './store'
+import { onSessionBind, stopBackground, useChat } from './store'
 
 const NO_SUBS: Subagent[] = []
 const NO_WORK: BackgroundItem[] = []
+const MAX_FIRST_SEEN = 64
 
 const firstSeen = new Map<string, number>()
+
+onSessionBind(() => firstSeen.clear())
+
+function noteFirstSeen(id: string, now: number): void {
+  if (firstSeen.has(id)) return
+  firstSeen.set(id, now)
+  while (firstSeen.size > MAX_FIRST_SEEN) {
+    const oldest = firstSeen.keys().next().value
+    if (oldest === undefined) break
+    firstSeen.delete(oldest)
+  }
+}
 
 function useWork(agentId: string) {
   useZh()
   const background = useChat((s) => s.background[agentId] ?? NO_WORK)
   const work = useMemo(() => backgroundWork(background, NO_SUBS), [background])
   const now = Date.now()
-  for (const p of work?.pieces ?? []) if (!firstSeen.has(p.id)) firstSeen.set(p.id, now)
+  for (const p of work?.pieces ?? []) noteFirstSeen(p.id, now)
   return work
 }
 

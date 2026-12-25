@@ -1,16 +1,17 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { placeName } from '@aries/core/attention'
+import type { Project, Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { ProjectList } from '@/features/projects/ProjectList'
 import { SearchField } from '@/features/projects/SearchField'
 import { newInProject, openWorkspace } from '@/features/projects/store'
-import { chatsOf, moveTo, useComputerNames, useShownLists } from '@/features/chats/computers'
+import { type Chat, chatsOf, moveTo, useComputerNames, useShownLists } from '@/features/chats/computers'
 import { t, useZh } from '@/lib/i18n'
 import type { SearchScope } from '@/lib/pullToSearch'
 
@@ -27,6 +28,8 @@ export default function Search() {
   const { scope } = useLocalSearchParams<{ scope?: SearchScope }>()
   const insets = useSafeAreaInsets()
   const [query, setQuery] = useState('')
+  const handleWorkspace = useCallback((w: Workspace) => leave(() => openWorkspace(w.id)), [])
+  const handleProject = useCallback((p: Project) => leave(() => newInProject(p.id)), [])
   return (
     <View
       className={`flex-1 ${scope === 'projects' ? 'bg-grouped' : 'bg-background'}`}
@@ -58,8 +61,8 @@ export default function Search() {
           conversations
           bottomInset={insets.bottom + 16}
           onConversation={openChat}
-          onWorkspace={(w) => leave(() => openWorkspace(w.id))}
-          onProject={(p) => leave(() => newInProject(p.id))}
+          onWorkspace={handleWorkspace}
+          onProject={handleProject}
         />
       ) : (
         <Chats query={query} bottom={insets.bottom + 16} />
@@ -72,6 +75,35 @@ function Chats({ query, bottom }: { query: string; bottom: number }) {
   const listed = useShownLists()
   const names = useComputerNames()
   const found = useMemo(() => chatsOf(listed, names, query), [listed, names, query])
+  const ctxRef = useRef({ listed, names })
+  ctxRef.current = { listed, names }
+  const renderItem = useCallback(({ item: { hostId, agent: item } }: { item: Chat }) => {
+    const { listed: curListed, names: curNames } = ctxRef.current
+    const { workspaces, projects } = curListed[hostId].lists
+    const w = item.workspaceId ? workspaces[item.workspaceId] : undefined
+    const place = [curNames[hostId], w ? placeName(w, projects) : ''].filter(Boolean).join(' · ')
+    return (
+      <Pressable
+        onPress={() => {
+          moveTo(hostId)
+          openChat(item.id)
+        }}
+        className="gap-1 px-5 py-2.5 active:bg-accent"
+      >
+        <View className="flex-row items-start gap-3">
+          <Text className="flex-1 text-base font-medium text-foreground" numberOfLines={2}>
+            {conversationTitle(item)}
+          </Text>
+          <Text className="pt-0.5 text-sm text-muted-foreground">{ago(item.updatedAt || item.createdAt)}</Text>
+        </View>
+        {!!place && (
+          <Text className="text-sm text-muted-foreground" numberOfLines={1}>
+            {place}
+          </Text>
+        )}
+      </Pressable>
+    )
+  }, [])
   return (
     <FlatList
       data={found}
@@ -79,32 +111,7 @@ function Chats({ query, bottom }: { query: string; bottom: number }) {
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerStyle={{ paddingBottom: bottom }}
-      renderItem={({ item: { hostId, agent: item } }) => {
-        const { workspaces, projects } = listed[hostId].lists
-        const w = item.workspaceId ? workspaces[item.workspaceId] : undefined
-        const place = [names[hostId], w ? placeName(w, projects) : ''].filter(Boolean).join(' · ')
-        return (
-          <Pressable
-            onPress={() => {
-              moveTo(hostId)
-              openChat(item.id)
-            }}
-            className="gap-1 px-5 py-2.5 active:bg-accent"
-          >
-            <View className="flex-row items-start gap-3">
-              <Text className="flex-1 text-base font-medium text-foreground" numberOfLines={2}>
-                {conversationTitle(item)}
-              </Text>
-              <Text className="pt-0.5 text-sm text-muted-foreground">{ago(item.updatedAt || item.createdAt)}</Text>
-            </View>
-            {!!place && (
-              <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-                {place}
-              </Text>
-            )}
-          </Pressable>
-        )
-      }}
+      renderItem={renderItem}
       ListEmptyComponent={
         <Text className="px-8 pt-16 text-center text-sm text-muted-foreground">
           {query.trim() ? t('No results') : t('No conversations yet')}

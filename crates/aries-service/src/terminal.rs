@@ -43,7 +43,7 @@ impl Drop for Terminal {
 
 pub struct Terminals {
     entries: HashMap<String, Terminal>,
-    pub output: broadcast::Sender<(String, u64, Vec<u8>)>,
+    pub output: broadcast::Sender<(String, u64, Arc<[u8]>)>,
 }
 
 impl Default for Terminals {
@@ -61,11 +61,25 @@ impl Terminals {
             .map(|(id,_)|json!({"id":id,"name":"Terminal"})).collect::<Vec<_>>()})
     }
 
-    /// Takes the terminal off the list and lets it go.
-    fn close(&mut self, id: &str, events: &broadcast::Sender<Value>) {
+    fn close(
+        &mut self,
+        id: &str,
+        state: &crate::state::State,
+        events: &broadcast::Sender<Arc<crate::host::EventFrame>>,
+    ) {
         if let Some(entry) = self.entries.remove(id) {
-            let _ = events.send(envelope("terminal_stream_exit", json!({"terminalId":id})));
-            let _ = events.send(envelope("terminals_changed", self.list(&entry.cwd)));
+            if events.receiver_count() > 0 {
+                let _ = events.send(crate::host::EventFrame::new(
+                    state,
+                    "terminal_stream_exit",
+                    json!({"terminalId":id}),
+                ));
+                let _ = events.send(crate::host::EventFrame::new(
+                    state,
+                    "terminals_changed",
+                    self.list(&entry.cwd),
+                ));
+            }
         }
     }
 
@@ -156,16 +170,11 @@ fn create(shared: &Shared, cwd: &str) -> Result<Value, String> {
             offset: 0,
         },
     );
-    let _ = host
-        .events
-        .send(envelope("terminals_changed", host.terminals.list(cwd)));
+    let list = host.terminals.list(cwd);
+    host.publish("terminals_changed", list);
     let shared = shared.clone();
     let id = terminal_id.clone();
     tokio::task::spawn_local(async move {
-        // The terminal lasts as long as its shell. Output ending is not
-        // waited for: a job the shell left in the background keeps the
-        // pty open, and would keep a terminal no one can use on the
-        // list. What the shell wrote last is read for a moment more.
         let mut last = None;
         loop {
             let bytes = match last {
@@ -192,10 +201,13 @@ fn create(shared: &Shared, cwd: &str) -> Result<Value, String> {
             entry
                 .bytes
                 .drain(..entry.bytes.len().saturating_sub(HISTORY));
-            let _ = host.terminals.output.send((id.clone(), offset, bytes));
+            if host.terminals.output.receiver_count() > 0 {
+                let chunk: Arc<[u8]> = Arc::from(bytes);
+                let _ = host.terminals.output.send((id.clone(), offset, chunk));
+            }
         }
         let host = &mut *shared.borrow_mut();
-        host.terminals.close(&id, &host.events);
+        host.terminals.close(&id, &host.state, &host.events);
     });
     Ok(json!({"terminal":{"id":terminal_id,"name":"Terminal"}}))
 }
@@ -232,7 +244,7 @@ pub fn dispatch(shared: &Shared, request: &Value) -> Result<Value, String> {
                 if !host.terminals.entries.contains_key(id) {
                     return Err("Unknown terminal".into());
                 }
-                host.terminals.close(id, &host.events);
+                host.terminals.close(id, &host.state, &host.events);
                 let mut payload = json!({});
                 payload["requestId"] = request["requestId"].clone();
                 return Ok(envelope("terminal_input_response", payload));

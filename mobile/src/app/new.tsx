@@ -1,6 +1,7 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { View } from 'react-native'
+import type { Project, Workspace } from '@aries/core/model'
 import { NEW_DRAFT, setDraft } from '@/features/chat/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
@@ -56,6 +57,16 @@ export default function NewConversation() {
   const empty = useApp((s) => s.loaded && !Object.keys(s.projects).length && !Object.keys(s.workspaces).length)
 
   const c = useColors()
+  const handleWorkspace = useCallback((w: Workspace) => setPlace({ workspaceId: w.id }), [])
+  const handleProject = useCallback((p: Project) => setPlace({ projectId: p.id }), [])
+  const searchHeader = useMemo(
+    () => (
+      <View className="pt-2">
+        <SearchField value={query} onChange={setQuery} placeholder={t('Search workspaces')} />
+      </View>
+    ),
+    [query],
+  )
   const choosing = !(workspace || project) && !(place && !loaded) && !(empty && !place)
   const title = (
     <Stack.Screen
@@ -100,13 +111,9 @@ export default function NewConversation() {
         query={query}
         bottomInset={32}
         underBar
-        onWorkspace={(w) => setPlace({ workspaceId: w.id })}
-        onProject={(p) => setPlace({ projectId: p.id })}
-        header={
-          <View className="pt-2">
-            <SearchField value={query} onChange={setQuery} placeholder={t('Search workspaces')} />
-          </View>
-        }
+        onWorkspace={handleWorkspace}
+        onProject={handleProject}
+        header={searchHeader}
       />
     </View>
   )

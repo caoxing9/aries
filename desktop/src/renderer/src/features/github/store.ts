@@ -86,6 +86,55 @@ const CACHE = 'aries.github-inbox'
 const SEEN = 'aries.github-seen'
 const MINE = 'aries.github-mine'
 const MAX_HISTORY = 20
+const MAX_DIFF_ENTRIES = 10
+const MAX_VIEW_ENTRIES = 60
+const MAX_CHECKS_ENTRIES = 60
+const MAX_REPO_ENTRIES = 20
+
+const BUCKET_LIMITS: [string, number][] = [
+  ['diff:', MAX_DIFF_ENTRIES],
+  ['view:', MAX_VIEW_ENTRIES],
+  ['checks:', MAX_CHECKS_ENTRIES],
+  ['repo:', MAX_REPO_ENTRIES],
+]
+
+export function pruneInboxData(data: Record<string, Answer>, protectedKeys?: Set<string>): Record<string, Answer> {
+  const keys = Object.keys(data)
+  let next: Record<string, Answer> | null = null
+  for (const [prefix, limit] of BUCKET_LIMITS) {
+    const matched = keys.filter((k) => k.startsWith(prefix))
+    let excess = matched.length - limit
+    if (excess <= 0) continue
+    for (const k of matched) {
+      if (excess <= 0) break
+      if (protectedKeys?.has(k)) continue
+      if (!next) next = { ...data }
+      delete next[k]
+      excess -= 1
+    }
+  }
+  return next ?? data
+}
+
+function protectedPrKeys(st: Pick<InboxState, 'selected' | 'panelPr'>): Set<string> {
+  const out = new Set<string>()
+  const add = (repo: string, number: number) => {
+    out.add(viewKey(repo, number))
+    out.add(checksKey(repo, number))
+    out.add(diffKey(repo, number))
+  }
+  if (st.selected) add(st.selected[0], st.selected[1])
+  if (st.panelPr) add(st.panelPr.repo, st.panelPr.number)
+  return out
+}
+
+function touchDataKey(key: string): void {
+  set((st) => {
+    if (!(key in st.data)) return st
+    const { [key]: value, ...rest } = st.data
+    return { data: { ...rest, [key]: value } }
+  })
+}
 
 const read = <T>(key: string, fallback: T): T => {
   if (typeof localStorage === 'undefined') return fallback
@@ -150,10 +199,12 @@ export async function fetchOp(op: GithubOp, options: FetchOptions = {}): Promise
   set((st) => {
     const hadOk = st.data[key]?.ok === true
     const keepCached = !answer.ok && hadOk && (options.keepOnError || op.op === 'act' || op.op === 'comment')
-    const data = {
-      ...st.data,
-      [key]: keepCached ? st.data[key] : answer,
+    const { [key]: existing, ...rest } = st.data
+    const merged = {
+      ...rest,
+      [key]: keepCached && existing ? existing : answer,
     }
+    const data = pruneInboxData(merged, protectedPrKeys(st))
     if (keepCached && (options.notifyOnError || op.op === 'act' || op.op === 'comment')) {
       notify(answer.error, 'error')
     }
@@ -230,7 +281,10 @@ export function refreshPullRequest(
 
 export function loadPullRequestDiff(repo: string, number: number, force = false): void {
   const key = diffKey(repo, number)
-  if (!force && get().data[key]?.ok) return
+  if (!force && get().data[key]?.ok) {
+    touchDataKey(key)
+    return
+  }
   void fetchOp({ op: 'diff', repo, number }, { keepOnError: force, notifyOnError: force })
 }
 

@@ -1,6 +1,8 @@
 import { Directory, File, Paths } from 'expo-file-system'
+import { clearFetchedPictures, fetchedPicturesDir } from '@/features/chat/pictures'
 import { clearFileCache, filesCacheDir } from '@/features/files/save'
 import { clearCache as forgetCache } from '@/lib/cache'
+import { chipThumbsDir, clearChipThumbs } from '@/lib/chipThumbs'
 import { clearPictures, picturesDir } from '@/lib/pictures'
 
 export interface Kept {
@@ -34,18 +36,20 @@ function usageOf(dir: Directory): Kept | null {
 }
 
 export async function cacheUsage(): Promise<Kept | null> {
-  const offline = usageOf(new Directory(Paths.cache, 'aries'))
-  const previews = usageOf(filesCacheDir())
-  if (!offline && !previews) return null
+  const dirs = [new Directory(Paths.cache, 'aries'), filesCacheDir(), fetchedPicturesDir(), chipThumbsDir()]
+  const results = dirs.map(usageOf)
+  if (results.every((r) => r === null)) return null
   return {
-    count: (offline?.count ?? 0) + (previews?.count ?? 0),
-    bytes: (offline?.bytes ?? 0) + (previews?.bytes ?? 0),
+    count: results.reduce((sum, r) => sum + (r?.count ?? 0), 0),
+    bytes: results.reduce((sum, r) => sum + (r?.bytes ?? 0), 0),
   }
 }
 
 export async function clearCache(): Promise<void> {
   forgetCache()
   clearFileCache()
+  clearFetchedPictures()
+  clearChipThumbs()
 }
 
 export async function sentPicturesUsage(): Promise<Kept | null> {

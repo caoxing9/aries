@@ -183,8 +183,9 @@ export function Composer({
           latest.current.editModelChip(range, d.path)
         }
       },
-      changed: (s) => {
+      changed: (s, docChanged) => {
         setState(s)
+        if (docChanged === false) return
         const text = outgoing(s).text
         if ((useApp.getState().drafts[key] ?? '') !== text) setDraft(key, text)
         syncFromDoc(key)

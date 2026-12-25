@@ -70,29 +70,93 @@ export function plural(n: number, one: string, many: string): string {
   return tf(n === 1 ? one : many, n)
 }
 
-export function tn(en: string): string {
-  if (!zh) return en
-  if (en in ZH) return ZH[en]
-  let best: { literal: number; out: string } | null = null
+interface CompiledTemplate {
+  parts: string[]
+  literal: number
+  prefix: string
+  suffix: string
+  longestLiteral: string
+  cn: string
+}
+
+const TN_MAX_LENGTH = 512
+const TN_CACHE_MAX = 256
+const tnCache = new Map<string, string>()
+let compiledTemplates: CompiledTemplate[] | null = null
+
+function getCompiledTemplates(): CompiledTemplate[] {
+  if (compiledTemplates) return compiledTemplates
+  const list: CompiledTemplate[] = []
   for (const [template, cn] of Object.entries(ZH)) {
     if (!template.includes('{}')) continue
     const parts = template.split('{}')
-    const pattern = new RegExp(`^${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)')}$`)
-    const m = pattern.exec(en)
-    if (!m) continue
     const literal = template.length - 2 * (parts.length - 1)
-    if (best && best.literal >= literal) continue
-    const args = m.slice(1)
-    let i = 0
-    best = {
-      literal,
-      out: cn.replace(/\{\}/g, () => {
-        const arg = args[i++] ?? ''
-        return ZH[arg] ?? arg
-      }),
+    let longestLiteral = ''
+    for (let i = 1; i < parts.length - 1; i++) {
+      if (parts[i].length > longestLiteral.length) longestLiteral = parts[i]
     }
+    list.push({
+      parts,
+      literal,
+      prefix: parts[0],
+      suffix: parts[parts.length - 1],
+      longestLiteral,
+      cn,
+    })
   }
-  return best?.out ?? en
+  list.sort((a, b) => b.literal - a.literal)
+  compiledTemplates = list
+  return list
+}
+
+function matchTemplate(en: string, tpl: CompiledTemplate): string[] | null {
+  if (en.length < tpl.literal) return null
+  if (tpl.prefix && !en.startsWith(tpl.prefix)) return null
+  if (tpl.suffix && !en.endsWith(tpl.suffix)) return null
+  const endLimit = en.length - tpl.suffix.length
+  if (tpl.parts.length === 2) {
+    return [en.slice(tpl.prefix.length, endLimit)]
+  }
+  if (tpl.longestLiteral && !en.includes(tpl.longestLiteral)) return null
+  const args: string[] = []
+  let pos = tpl.prefix.length
+  const lastMiddle = tpl.parts.length - 2
+  for (let i = 1; i <= lastMiddle; i++) {
+    const lit = tpl.parts[i]
+    const at = en.indexOf(lit, pos)
+    if (at < 0 || at + lit.length > endLimit) return null
+    args.push(en.slice(pos, at))
+    pos = at + lit.length
+  }
+  args.push(en.slice(pos, endLimit))
+  return args
+}
+
+export function tn(en: string): string {
+  if (!zh) return en
+  if (en in ZH) return ZH[en]
+  if (en.length > TN_MAX_LENGTH) return en
+  const cached = tnCache.get(en)
+  if (cached !== undefined) return cached
+  let out = en
+  const templates = getCompiledTemplates()
+  for (let tIdx = 0; tIdx < templates.length; tIdx++) {
+    const tpl = templates[tIdx]
+    const args = matchTemplate(en, tpl)
+    if (!args) continue
+    let i = 0
+    out = tpl.cn.replace(/\{\}/g, () => {
+      const arg = args[i++] ?? ''
+      return ZH[arg] ?? arg
+    })
+    break
+  }
+  if (tnCache.size >= TN_CACHE_MAX) {
+    const oldest = tnCache.keys().next().value
+    if (oldest !== undefined) tnCache.delete(oldest)
+  }
+  tnCache.set(en, out)
+  return out
 }
 
 export function untranslated(strings: string[]): string[] {

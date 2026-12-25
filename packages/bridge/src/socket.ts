@@ -17,6 +17,7 @@ export type WebSocketFactory = (url: string) => WebSocketLike
 
 const OPEN = 1
 const CONNECTING = 0
+export const MAX_QUEUED_FRAMES = 4096
 
 function frameOf(data: unknown): Frame | null {
   if (typeof data === 'string') return data
@@ -26,10 +27,12 @@ function frameOf(data: unknown): Frame | null {
 }
 
 export class Socket {
-  private queue: Frame[] = []
+  private queue: (Frame | undefined)[] = []
+  private queueHead = 0
   private waiting: { resolve: (f: Frame | null) => void; timer?: ReturnType<typeof setTimeout> } | null = null
   private ended = false
   private listener: ((f: Frame) => void) | null = null
+  private finish!: () => void
   readonly closed: Promise<void>
 
   constructor(readonly ws: WebSocketLike) {
@@ -42,6 +45,7 @@ export class Socket {
       const end = () => {
         if (this.ended) return
         this.ended = true
+        this.listener = null
         const w = this.waiting
         this.waiting = null
         if (w) {
@@ -50,12 +54,18 @@ export class Socket {
         }
         resolve()
       }
+      this.finish = end
       ws.onclose = end
       ws.onerror = end
     })
   }
 
-  static connect(open: WebSocketFactory, url: string, ms: number): Promise<Socket> {
+  static connect(
+    open: WebSocketFactory,
+    url: string,
+    ms: number,
+    onSocket?: (socket: Socket) => void,
+  ): Promise<Socket> {
     return new Promise((resolve, reject) => {
       let ws: WebSocketLike
       try {
@@ -65,6 +75,7 @@ export class Socket {
         return
       }
       const socket = new Socket(ws)
+      onSocket?.(socket)
       let settled = false
       const timer = setTimeout(() => {
         if (settled) return
@@ -88,6 +99,7 @@ export class Socket {
   }
 
   private push(frame: Frame): void {
+    if (this.ended) return
     if (this.listener) {
       this.listener(frame)
       return
@@ -97,9 +109,30 @@ export class Socket {
       this.waiting = null
       clearTimeout(w.timer)
       w.resolve(frame)
-    } else {
-      this.queue.push(frame)
+      return
     }
+    if (this.queue.length - this.queueHead >= MAX_QUEUED_FRAMES) {
+      this.queue = []
+      this.queueHead = 0
+      this.finish()
+      this.close(1008, 'Receive queue overflow')
+      return
+    }
+    this.queue.push(frame)
+  }
+
+  private dequeue(): Frame | undefined {
+    if (this.queueHead >= this.queue.length) return undefined
+    const next = this.queue[this.queueHead]
+    this.queue[this.queueHead++] = undefined
+    if (this.queueHead === this.queue.length) {
+      this.queue.length = 0
+      this.queueHead = 0
+    } else if (this.queueHead >= 64 && this.queueHead * 2 >= this.queue.length) {
+      this.queue = this.queue.slice(this.queueHead)
+      this.queueHead = 0
+    }
+    return next
   }
 
   get isClosed(): boolean {
@@ -107,7 +140,7 @@ export class Socket {
   }
 
   recv(ms?: number): Promise<Frame | null> {
-    const next = this.queue.shift()
+    const next = this.dequeue()
     if (next !== undefined) return Promise.resolve(next)
     if (this.ended) return Promise.resolve(null)
     return new Promise((resolve, reject) => {
@@ -123,10 +156,15 @@ export class Socket {
   }
 
   onFrame(listener: (f: Frame) => void): void {
-    this.listener = listener
+    if (!this.ended) this.listener = listener
     const queued = this.queue
+    const start = this.queueHead
     this.queue = []
-    for (const f of queued) listener(f)
+    this.queueHead = 0
+    for (let i = start; i < queued.length; i++) {
+      const f = queued[i]
+      if (f !== undefined) listener(f)
+    }
   }
 
   send(frame: Frame): void {

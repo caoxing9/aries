@@ -5,16 +5,195 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
-    time::{Duration, Instant},
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
 };
-use tokio::sync::{Notify, broadcast, mpsc::UnboundedSender};
+use tokio::sync::{Notify, Semaphore, broadcast, mpsc::UnboundedSender};
+use tokio_tungstenite::tungstenite::Utf8Bytes;
 
 pub type Shared = Rc<RefCell<Host>>;
+
+const MAX_WARM_TIMELINES: usize = 48;
+const MAX_ARTIFACT_CACHE: usize = 256;
+const CHECKOUT_WATCH_CONCURRENCY: usize = 6;
+const IO_COALESCE_DELAY: Duration = Duration::from_millis(250);
+const AUTOMATION_OUTPUT_LIMIT: usize = 4000;
+
+pub struct EventFrame {
+    pub kind: String,
+    pub agent_id: Option<String>,
+    pub is_timeline: bool,
+    pub lent_place: Option<String>,
+    pub has_non_completed_compaction: bool,
+    pub text: Utf8Bytes,
+}
+
+impl EventFrame {
+    pub fn new(state: &State, kind: &str, payload: Value) -> Arc<Self> {
+        let is_timeline = kind == "agent_stream"
+            && payload.pointer("/event/type").and_then(Value::as_str) == Some("timeline");
+        let agent_id = payload["agentId"].as_str().map(str::to_owned);
+        let lent_place = crate::lens::place(state, &payload);
+        let has_non_completed_compaction = kind == "agent_stream"
+            && payload.pointer("/event/item/type").and_then(Value::as_str) == Some("compaction")
+            && payload
+                .pointer("/event/item/status")
+                .and_then(Value::as_str)
+                != Some("completed");
+        let text = Utf8Bytes::from(envelope(kind, payload).to_string());
+        Arc::new(Self {
+            kind: kind.to_owned(),
+            agent_id,
+            is_timeline,
+            lent_place,
+            has_non_completed_compaction,
+            text,
+        })
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct FileStamp {
+    exists: bool,
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Self {
+        match std::fs::metadata(path) {
+            Ok(meta) => Self {
+                exists: true,
+                modified: meta.modified().ok(),
+                size: meta.len(),
+            },
+            Err(_) => Self::default(),
+        }
+    }
+}
+
+struct CachedAgentArtifacts {
+    cuts: u64,
+    timeline_rev: Option<(u64, usize)>,
+    timeline_stamp: FileStamp,
+    transcript_stamp: Option<FileStamp>,
+    cwd: String,
+    since: Option<i64>,
+    candidates: Vec<(String, &'static str)>,
+}
+
+#[derive(Default)]
+struct IoDiskState {
+    written_gen: u64,
+    synced_gen: u64,
+    timeline_gen: HashMap<PathBuf, u64>,
+    timeline_dir_gen: HashMap<PathBuf, u64>,
+}
+
+impl IoDiskState {
+    fn effective_timeline_gen(&self, path: &Path) -> u64 {
+        let file_gen = self.timeline_gen.get(path).copied().unwrap_or(0);
+        let dir_gen = path
+            .parent()
+            .and_then(|parent| self.timeline_dir_gen.get(parent))
+            .copied()
+            .unwrap_or(0);
+        file_gen.max(dir_gen)
+    }
+
+    fn record_timeline_gen(&mut self, path: PathBuf, io_gen: u64) {
+        let entry = self.timeline_gen.entry(path).or_insert(0);
+        if io_gen > *entry {
+            *entry = io_gen;
+        }
+    }
+
+    fn record_timeline_dir_gen(&mut self, dir: PathBuf, io_gen: u64) {
+        let entry = self.timeline_dir_gen.entry(dir).or_insert(0);
+        if io_gen > *entry {
+            *entry = io_gen;
+        }
+    }
+}
+
+enum StateFlushOutcome {
+    None,
+    WrittenAndSynced(u64),
+    Synced(u64),
+    Failed,
+}
+
+enum TimelineFlushOutcome {
+    Written,
+    Superseded,
+    Failed,
+}
+
+fn save_timeline_with(
+    io_lock: &std::sync::Mutex<IoDiskState>,
+    next_gen: &Cell<u64>,
+    timeline: &mut Timeline,
+) -> io::Result<()> {
+    let Some(batch) = timeline.snapshot_unsaved_log() else {
+        return Ok(());
+    };
+    let io_gen = next_gen.get().wrapping_add(1);
+    next_gen.set(io_gen);
+    {
+        let mut disk = io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        if io_gen > disk.effective_timeline_gen(&batch.path) {
+            Timeline::append_log(&batch.path, &batch.bytes, false)?;
+            disk.record_timeline_gen(batch.path, io_gen);
+        }
+    }
+    timeline.ack_saved(&batch.rows);
+    Ok(())
+}
+
+fn cut_timeline_with(
+    io_lock: &std::sync::Mutex<IoDiskState>,
+    next_gen: &Cell<u64>,
+    timeline: &mut Timeline,
+    message: &str,
+) -> io::Result<bool> {
+    let io_gen = next_gen.get().wrapping_add(1);
+    next_gen.set(io_gen);
+    let mut disk = io_lock.lock().unwrap_or_else(|p| p.into_inner());
+    let changed = timeline.cut(message)?;
+    if changed {
+        disk.record_timeline_gen(timeline.path().to_path_buf(), io_gen);
+    }
+    Ok(changed)
+}
+
+fn remove_timeline_with(
+    io_lock: &std::sync::Mutex<IoDiskState>,
+    next_gen: &Cell<u64>,
+    home: &Path,
+    agent: &str,
+) -> io::Result<()> {
+    let io_gen = next_gen.get().wrapping_add(1);
+    next_gen.set(io_gen);
+    let mut disk = io_lock.lock().unwrap_or_else(|p| p.into_inner());
+    let result = crate::timeline::remove(home, agent);
+    if crate::pictures::named(agent) {
+        let dir = home.join("timelines");
+        disk.record_timeline_gen(dir.join(format!("{agent}.jsonl")), io_gen);
+        disk.record_timeline_dir_gen(dir.join(format!("{agent}.subs")), io_gen);
+    }
+    result
+}
+
+pub(crate) struct DiffWatcher {
+    subscribers: usize,
+    tx: broadcast::Sender<Utf8Bytes>,
+    task: tokio::task::JoinHandle<()>,
+}
 
 /// How long after a turn ended its CLI may still be writing its record:
 /// what it writes then is of that turn.
@@ -156,67 +335,50 @@ impl Drop for LiveSession {
 pub struct Host {
     pub home: PathBuf,
     pub state: State,
-    pub events: broadcast::Sender<Value>,
+    pub events: broadcast::Sender<Arc<EventFrame>>,
     pub(crate) models: crate::models::watch::Watch,
-    /// Each agent's live provider session, once it has had something to do.
     sessions: HashMap<String, LiveSession>,
-    /// Monotonically increasing counter assigned to each newly spawned session.
     next_session_gen: u64,
-    /// Agents told to stop and not stopped yet: told again, their
-    /// process goes.
     stopping: HashSet<String>,
-    /// Requests to create a workspace whose worktree is being checked
-    /// out, by the key each was asked under.
     creating: HashSet<String>,
-    /// What each agent has running in the background, as it last said.
     background: HashMap<String, Value>,
-    /// Rewinds asked of an agent and not yet done: the request to
-    /// answer, and the message to go back to.
     rewinds: HashMap<String, (Value, String, bool)>,
-    /// Set to have the service start again once it has answered.
     pub restart: bool,
-    /// The commands a provider's CLI has in a directory, as it last
-    /// said all of them, and when: by provider and directory.
     commands: HashMap<(String, String), (Instant, Value)>,
     timelines: HashMap<String, Timeline>,
+    timeline_lru: HashMap<String, u64>,
+    timeline_tick: u64,
+    watched_agents: HashMap<String, usize>,
+    dirty_timelines: HashSet<String>,
+    in_flight_timelines: HashSet<String>,
+    timeline_io_gen: Cell<u64>,
+    artifact_cache: HashMap<String, CachedAgentArtifacts>,
+    persist_dirty_gen: Cell<u64>,
+    persist_written_gen: Cell<u64>,
+    persist_synced_gen: Cell<u64>,
+    io_notify: Rc<Notify>,
+    io_background_active: Cell<bool>,
+    io_flusher_stop: Option<tokio::sync::watch::Sender<bool>>,
+    io_flusher_task: Option<tokio::task::JoinHandle<()>>,
+    io_lock: Arc<std::sync::Mutex<IoDiskState>>,
+    checkout_watch_sem: Arc<Semaphore>,
+    diff_watchers: HashMap<String, DiffWatcher>,
     pub terminals: crate::terminal::Terminals,
-    /// The automations whose probe is running now: one look at a time.
     pub probing: HashSet<String>,
-    /// Workspaces whose branch and lines were counted since the service
-    /// started.
     counted: HashSet<String>,
-    /// Workspaces whose branch and lines are to be counted again (a turn
-    /// ended in them), and those being counted now.
     stale: HashSet<String>,
     counting: HashSet<String>,
-    /// Agents whose conversation went on outside Aries since their process
-    /// here began, which knows nothing of it.
     behind: HashSet<String>,
-    /// In-flight turn metadata and transient network recovery state per agent.
     active_turns: HashMap<String, ActiveTurn>,
-    /// Push notifications to paired phones (`push`).
     pub push: crate::push::Pusher,
-    /// Exponential backoff for retrying failed orchestration inbox deliveries:
-    /// `(attempt_count, next_retry_at)` keyed by parent agent id.
     pub(crate) inbox_retry: HashMap<String, (u32, Instant)>,
-    /// In-flight async worker spawn reservations keyed by `(root_agent_id, automation_run_id)`.
-    /// Serializes `maxWorkers` across async Step 2 `.await` boundaries and lets cancellation
-    /// detect in-flight worker spawns before the child record is inserted.
     pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
-    /// Workers whose deliverable metadata is being scanned before their parent
-    /// inbox entry is durably enqueued. This prevents the periodic reconciler
-    /// from replaying a live settlement in the same process.
     pub(crate) settling_workers: HashSet<String>,
     pub(crate) review_patches:
         std::collections::VecDeque<(String, String, crate::git::ReviewPatch)>,
-    /// Last time waiting parent sessions were sent `Command::KeepAlive`.
     last_keepalive: Instant,
-    /// Prevents overlapping background worktree GC sweeps.
     pub(crate) worktree_sweep_running: bool,
-    /// Monotonic epoch bumped whenever persisted state or agent metadata changes,
-    /// allowing streaming `Event::Usage` ticks to reuse cached lineage/feature metadata
-    /// without rebuilding `AgentIndex` or re-reading `config.json`.
-    agent_meta_epoch: std::cell::Cell<u64>,
+    agent_meta_epoch: Cell<u64>,
     usage_meta: HashMap<String, CachedUsageMeta>,
 }
 
@@ -237,7 +399,7 @@ struct CachedUsageMeta {
 /// or it is new) and when a turn in it begins or ends; nothing is polled.
 /// An edit or a checkout made outside an agent shows at its next turn.
 pub fn watch_checkouts(shared: &Shared) {
-    let due: Vec<(String, String)> = {
+    let (due, sem): (Vec<(String, String)>, Arc<Semaphore>) = {
         let mut host = shared.borrow_mut();
         let open: Vec<(String, String)> = host
             .state
@@ -261,11 +423,16 @@ pub fn watch_checkouts(shared: &Shared) {
                 due.push((id, dir));
             }
         }
-        due
+        (due, host.checkout_watch_sem.clone())
     };
     for (id, dir) in due {
         let shared = shared.clone();
+        let sem = sem.clone();
         tokio::task::spawn_local(async move {
+            let Ok(_permit) = sem.acquire_owned().await else {
+                shared.borrow_mut().counting.remove(&id);
+                return;
+            };
             let summary = crate::git::summary(&dir).await;
             let mut host = shared.borrow_mut();
             host.counting.remove(&id);
@@ -293,6 +460,606 @@ pub fn watch_checkouts(shared: &Shared) {
                 json!({"kind":"upsert","workspace":record}),
             );
         });
+    }
+}
+
+pub fn start_background_flusher(shared: &Shared) {
+    let (notify, mut stop_rx) = {
+        let mut host = shared.borrow_mut();
+        if host.io_flusher_task.is_some() {
+            return;
+        }
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        host.io_background_active.set(true);
+        host.io_flusher_stop = Some(stop_tx);
+        (host.io_notify.clone(), stop_rx)
+    };
+    let shared_task = shared.clone();
+    let handle = tokio::task::spawn_local(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop_rx.wait_for(|&stopped| stopped) => break,
+                () = notify.notified() => {}
+            }
+            tokio::select! {
+                biased;
+                _ = stop_rx.wait_for(|&stopped| stopped) => break,
+                () = tokio::time::sleep(IO_COALESCE_DELAY) => {}
+            }
+            if *stop_rx.borrow() {
+                break;
+            }
+            let had_error = flush_pending_io(&shared_task).await;
+            if had_error && !*stop_rx.borrow() {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.wait_for(|&stopped| stopped) => break,
+                    () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                }
+                if !*stop_rx.borrow() {
+                    notify.notify_one();
+                }
+            }
+        }
+    });
+    shared.borrow_mut().io_flusher_task = Some(handle);
+}
+
+fn flush_disk_batch(
+    home: &Path,
+    io_lock: &std::sync::Mutex<IoDiskState>,
+    timeline_batches: Vec<(String, u64, crate::timeline::UnsavedLog)>,
+    state_bytes: Option<Vec<u8>>,
+    state_sync_only: bool,
+    target_gen: u64,
+) -> (
+    Vec<(String, Vec<(u64, u64)>, TimelineFlushOutcome)>,
+    StateFlushOutcome,
+) {
+    let mut disk = io_lock.lock().unwrap_or_else(|p| p.into_inner());
+    let mut tl_outcomes = Vec::with_capacity(timeline_batches.len());
+    for (key, io_gen, batch) in timeline_batches {
+        let outcome = if io_gen <= disk.effective_timeline_gen(&batch.path) {
+            TimelineFlushOutcome::Superseded
+        } else {
+            match Timeline::append_log(&batch.path, &batch.bytes, true) {
+                Ok(()) => {
+                    disk.record_timeline_gen(batch.path, io_gen);
+                    TimelineFlushOutcome::Written
+                }
+                Err(error) => {
+                    eprintln!("Flushing timeline {}: {error}", batch.path.display());
+                    TimelineFlushOutcome::Failed
+                }
+            }
+        };
+        tl_outcomes.push((key, batch.rows, outcome));
+    }
+    let state_outcome = if let Some(bytes) = state_bytes {
+        if target_gen > disk.written_gen {
+            match crate::state::write(home, "state.json", &bytes) {
+                Ok(()) => {
+                    disk.written_gen = target_gen;
+                    disk.synced_gen = disk.synced_gen.max(target_gen);
+                    StateFlushOutcome::WrittenAndSynced(target_gen)
+                }
+                Err(error) => {
+                    eprintln!("Flushing state.json: {error}");
+                    StateFlushOutcome::Failed
+                }
+            }
+        } else if disk.synced_gen < disk.written_gen {
+            match crate::state::sync_file(&home.join("state.json")) {
+                Ok(()) => {
+                    let synced = disk.written_gen;
+                    disk.synced_gen = synced;
+                    StateFlushOutcome::Synced(synced)
+                }
+                Err(error) => {
+                    eprintln!("Syncing state.json: {error}");
+                    StateFlushOutcome::Failed
+                }
+            }
+        } else {
+            StateFlushOutcome::Synced(disk.synced_gen)
+        }
+    } else if state_sync_only {
+        if disk.synced_gen < disk.written_gen {
+            match crate::state::sync_file(&home.join("state.json")) {
+                Ok(()) => {
+                    let synced = disk.written_gen;
+                    disk.synced_gen = synced;
+                    StateFlushOutcome::Synced(synced)
+                }
+                Err(error) => {
+                    eprintln!("Syncing state.json: {error}");
+                    StateFlushOutcome::Failed
+                }
+            }
+        } else {
+            StateFlushOutcome::Synced(disk.synced_gen)
+        }
+    } else {
+        StateFlushOutcome::None
+    };
+    (tl_outcomes, state_outcome)
+}
+
+async fn flush_pending_io(shared: &Shared) -> bool {
+    let (
+        home,
+        io_lock,
+        timeline_batches,
+        in_flight_keys,
+        state_bytes,
+        state_sync_only,
+        target_gen,
+        serialize_failed,
+    ) = {
+        let mut host = shared.borrow_mut();
+        let dirty_keys: Vec<String> = host.dirty_timelines.drain().collect();
+        let mut timeline_batches = Vec::new();
+        let mut in_flight_keys = Vec::new();
+        for key in dirty_keys {
+            if let Some(batch) = host
+                .timelines
+                .get(&key)
+                .and_then(Timeline::snapshot_unsaved_log)
+            {
+                let io_gen = host.timeline_io_gen.get().wrapping_add(1);
+                host.timeline_io_gen.set(io_gen);
+                host.in_flight_timelines.insert(key.clone());
+                in_flight_keys.push(key.clone());
+                timeline_batches.push((key, io_gen, batch));
+            }
+        }
+        let dirty_gen = host.persist_dirty_gen.get();
+        let written_gen = host.persist_written_gen.get();
+        let synced_gen = host.persist_synced_gen.get();
+        let (state_bytes, state_sync_only, serialize_failed) = if dirty_gen > written_gen {
+            match serde_json::to_vec(&host.state) {
+                Ok(bytes) => (Some(bytes), false, false),
+                Err(error) => {
+                    eprintln!("Serializing state: {error}");
+                    (None, false, true)
+                }
+            }
+        } else if dirty_gen > synced_gen {
+            (None, true, false)
+        } else {
+            (None, false, false)
+        };
+        if timeline_batches.is_empty() && state_bytes.is_none() && !state_sync_only {
+            return serialize_failed;
+        }
+        (
+            host.home.clone(),
+            host.io_lock.clone(),
+            timeline_batches,
+            in_flight_keys,
+            state_bytes,
+            state_sync_only,
+            dirty_gen,
+            serialize_failed,
+        )
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        flush_disk_batch(
+            &home,
+            &io_lock,
+            timeline_batches,
+            state_bytes,
+            state_sync_only,
+            target_gen,
+        )
+    })
+    .await;
+    let mut host = shared.borrow_mut();
+    let mut had_error = serialize_failed;
+    let had_timelines = !in_flight_keys.is_empty();
+    match result {
+        Ok((tl_outcomes, state_outcome)) => {
+            for (key, rows, outcome) in tl_outcomes {
+                host.in_flight_timelines.remove(&key);
+                match outcome {
+                    TimelineFlushOutcome::Written => {
+                        if let Some(tl) = host.timelines.get_mut(&key) {
+                            tl.ack_saved(&rows);
+                        }
+                    }
+                    TimelineFlushOutcome::Superseded => {}
+                    TimelineFlushOutcome::Failed => {
+                        had_error = true;
+                        if host.timelines.contains_key(&key) {
+                            host.dirty_timelines.insert(key);
+                        }
+                    }
+                }
+            }
+            match state_outcome {
+                StateFlushOutcome::WrittenAndSynced(io_gen) => {
+                    if host.persist_written_gen.get() < io_gen {
+                        host.persist_written_gen.set(io_gen);
+                    }
+                    if host.persist_synced_gen.get() < io_gen {
+                        host.persist_synced_gen.set(io_gen);
+                    }
+                }
+                StateFlushOutcome::Synced(io_gen) => {
+                    if host.persist_synced_gen.get() < io_gen {
+                        host.persist_synced_gen.set(io_gen);
+                    }
+                }
+                StateFlushOutcome::Failed => {
+                    had_error = true;
+                }
+                StateFlushOutcome::None => {}
+            }
+        }
+        Err(_) => {
+            had_error = true;
+            for key in in_flight_keys {
+                host.in_flight_timelines.remove(&key);
+                if host.timelines.contains_key(&key) {
+                    host.dirty_timelines.insert(key);
+                }
+            }
+        }
+    }
+    if had_timelines {
+        host.evict_idle_timelines("");
+    }
+    had_error
+}
+
+pub async fn flush_all_on_shutdown(shared: &Shared) {
+    let flusher = {
+        let mut host = shared.borrow_mut();
+        host.io_background_active.set(false);
+        if let Some(stop_tx) = host.io_flusher_stop.take() {
+            let _ = stop_tx.send(true);
+        }
+        host.io_flusher_task.take()
+    };
+    if let Some(handle) = flusher {
+        let _ = handle.await;
+    }
+    let (home, io_lock, timeline_batches, in_flight_keys, state_bytes, sync_only, target_gen) = {
+        let mut host = shared.borrow_mut();
+        host.dirty_timelines.clear();
+        let mut timeline_batches = Vec::new();
+        let mut in_flight_keys = Vec::new();
+        let keys: Vec<String> = host.timelines.keys().cloned().collect();
+        for key in keys {
+            if let Some(batch) = host
+                .timelines
+                .get(&key)
+                .and_then(Timeline::snapshot_unsaved_log)
+            {
+                let io_gen = host.timeline_io_gen.get().wrapping_add(1);
+                host.timeline_io_gen.set(io_gen);
+                host.in_flight_timelines.insert(key.clone());
+                in_flight_keys.push(key.clone());
+                timeline_batches.push((key, io_gen, batch));
+            }
+        }
+        let dirty_gen = host.persist_dirty_gen.get();
+        let written_gen = host.persist_written_gen.get();
+        let synced_gen = host.persist_synced_gen.get();
+        let (state_bytes, sync_only) = if dirty_gen > written_gen {
+            (serde_json::to_vec(&host.state).ok(), false)
+        } else if dirty_gen > synced_gen {
+            (None, true)
+        } else {
+            (None, false)
+        };
+        if timeline_batches.is_empty() && state_bytes.is_none() && !sync_only {
+            return;
+        }
+        (
+            host.home.clone(),
+            host.io_lock.clone(),
+            timeline_batches,
+            in_flight_keys,
+            state_bytes,
+            sync_only,
+            dirty_gen,
+        )
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        flush_disk_batch(
+            &home,
+            &io_lock,
+            timeline_batches,
+            state_bytes,
+            sync_only,
+            target_gen,
+        )
+    })
+    .await;
+    let mut host = shared.borrow_mut();
+    match result {
+        Ok((tl_outcomes, state_outcome)) => {
+            for (key, rows, outcome) in tl_outcomes {
+                host.in_flight_timelines.remove(&key);
+                if matches!(outcome, TimelineFlushOutcome::Written)
+                    && let Some(tl) = host.timelines.get_mut(&key)
+                {
+                    tl.ack_saved(&rows);
+                }
+            }
+            match state_outcome {
+                StateFlushOutcome::WrittenAndSynced(io_gen) => {
+                    if host.persist_written_gen.get() < io_gen {
+                        host.persist_written_gen.set(io_gen);
+                    }
+                    if host.persist_synced_gen.get() < io_gen {
+                        host.persist_synced_gen.set(io_gen);
+                    }
+                }
+                StateFlushOutcome::Synced(io_gen) => {
+                    if host.persist_synced_gen.get() < io_gen {
+                        host.persist_synced_gen.set(io_gen);
+                    }
+                }
+                StateFlushOutcome::Failed | StateFlushOutcome::None => {}
+            }
+        }
+        Err(_) => {
+            for key in in_flight_keys {
+                host.in_flight_timelines.remove(&key);
+            }
+        }
+    }
+}
+
+pub fn watch_diff(
+    shared: &Shared,
+    cwd: &str,
+    initial_digest: Option<Vec<u8>>,
+) -> broadcast::Receiver<Utf8Bytes> {
+    let mut host = shared.borrow_mut();
+    if let Some(watcher) = host.diff_watchers.get_mut(cwd) {
+        watcher.subscribers += 1;
+        return watcher.tx.subscribe();
+    }
+    let (tx, rx) = broadcast::channel(16);
+    let cwd_owned = cwd.to_owned();
+    let tx_task = tx.clone();
+    let task = tokio::task::spawn_local(async move {
+        let mut last_digest = initial_digest;
+        let mut refresh = tokio::time::interval(Duration::from_secs(3));
+        refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        refresh.tick().await;
+        loop {
+            refresh.tick().await;
+            let Ok(digest) = crate::git::diff_digest(&cwd_owned).await else {
+                continue;
+            };
+            if last_digest.as_deref() == Some(digest.as_slice()) {
+                continue;
+            }
+            let Ok(payload) =
+                crate::git::execute("subscribe_checkout_diff_request", &cwd_owned, &Value::Null)
+                    .await
+            else {
+                continue;
+            };
+            last_digest = Some(digest);
+            let frame = Utf8Bytes::from(envelope("checkout_diff_update", payload).to_string());
+            let _ = tx_task.send(frame);
+        }
+    });
+    host.diff_watchers.insert(
+        cwd.to_owned(),
+        DiffWatcher {
+            subscribers: 1,
+            tx,
+            task,
+        },
+    );
+    rx
+}
+
+pub fn unwatch_diff(shared: &Shared, cwd: &str) {
+    let mut host = shared.borrow_mut();
+    let remove = if let Some(watcher) = host.diff_watchers.get_mut(cwd) {
+        watcher.subscribers = watcher.subscribers.saturating_sub(1);
+        watcher.subscribers == 0
+    } else {
+        false
+    };
+    if remove && let Some(watcher) = host.diff_watchers.remove(cwd) {
+        watcher.task.abort();
+    }
+}
+
+struct ArtifactJob {
+    id: String,
+    cwd: String,
+    since: Option<i64>,
+    cuts: u64,
+    timeline_rev: Option<(u64, usize)>,
+    timeline_stamp: FileStamp,
+    transcript_stamp: Option<FileStamp>,
+    candidates: Option<Vec<(String, &'static str)>>,
+    timeline_path: PathBuf,
+    transcript_path: Option<PathBuf>,
+    family: Option<&'static str>,
+    settings: Value,
+    session: Option<String>,
+}
+
+pub(crate) async fn artifacts_request_async(
+    shared: &Shared,
+    request: &Value,
+) -> Result<Value, String> {
+    let scope = request["scope"].clone();
+    let is_all = scope == "all";
+    let agent_opt = if is_all {
+        None
+    } else {
+        Some(text(request, "agentId")?.to_owned())
+    };
+    let jobs: Vec<ArtifactJob> = {
+        let host = shared.borrow();
+        let (mut agents, limit) = if is_all {
+            let list: Vec<(String, Value)> = host
+                .state
+                .agents
+                .iter()
+                .filter(|(_, a)| a["archivedAt"].is_null())
+                .map(|(id, a)| (id.clone(), a.clone()))
+                .collect();
+            (list, 150usize)
+        } else {
+            let agent = agent_opt.as_deref().unwrap_or_default();
+            (host.artifact_agents(agent, scope == "project")?, 60usize)
+        };
+        agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
+        agents.truncate(limit);
+        let mut config_cache: Option<Value> = None;
+        let mut jobs = Vec::with_capacity(agents.len());
+        for (id, record) in agents {
+            if id.is_empty()
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
+                continue;
+            }
+            let cwd = record["cwd"].as_str().unwrap_or_default().to_owned();
+            let since = record["createdAt"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.timestamp_millis());
+            let (cuts, timeline_rev, timeline_stamp, transcript_path, transcript_stamp) =
+                host.artifact_revision(&id, &record, &mut config_cache);
+            let cached_hit = host.artifact_cache.get(&id).and_then(|cached| {
+                (cached.cuts == cuts
+                    && cached.timeline_rev == timeline_rev
+                    && cached.timeline_stamp == timeline_stamp
+                    && cached.transcript_stamp == transcript_stamp
+                    && cached.cwd == cwd
+                    && cached.since == since)
+                    .then(|| cached.candidates.clone())
+            });
+            let candidates = match cached_hit {
+                Some(c) => Some(c),
+                None => host
+                    .timelines
+                    .get(&id)
+                    .map(|tl| crate::artifacts::candidates(tl.items())),
+            };
+            let (family, settings, session) = if candidates.is_none() {
+                let sess = record
+                    .pointer("/persistence/sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let prov = record["provider"].as_str();
+                if let (Some(prov), Some(sess)) = (prov, sess) {
+                    let config = config_cache
+                        .get_or_insert_with(|| crate::config::read(&host.home).unwrap_or_default());
+                    let s = config["providers"][prov].clone();
+                    let fam = provider::family(prov, &s);
+                    (fam, s, Some(sess))
+                } else {
+                    (None, Value::Null, None)
+                }
+            } else {
+                (None, Value::Null, None)
+            };
+            jobs.push(ArtifactJob {
+                timeline_path: host.home.join("timelines").join(format!("{id}.jsonl")),
+                id,
+                cwd,
+                since,
+                cuts,
+                timeline_rev,
+                timeline_stamp,
+                transcript_stamp,
+                candidates,
+                transcript_path,
+                family,
+                settings,
+                session,
+            });
+        }
+        jobs
+    };
+
+    let (artifacts, updates) = tokio::task::spawn_blocking(move || {
+        let mut artifacts: Vec<Value> = Vec::new();
+        let mut seen_paths: HashSet<String> = HashSet::new();
+        let mut updates: Vec<(String, CachedAgentArtifacts)> = Vec::new();
+        for job in jobs {
+            let need_cache = job.candidates.is_none();
+            let candidates = match job.candidates {
+                Some(c) => c,
+                None => {
+                    let mut items = Timeline::read_items(&job.timeline_path).unwrap_or_default();
+                    if items.is_empty()
+                        && let (Some(family), Some(session)) = (job.family, job.session.as_deref())
+                    {
+                        items = match job.transcript_path {
+                            Some(record_path) => crate::history::since(family, &record_path, 0)
+                                .map(|(said, _)| said)
+                                .unwrap_or_default(),
+                            None => crate::history::read(family, &job.settings, session),
+                        };
+                    }
+                    crate::artifacts::candidates(items.iter())
+                }
+            };
+            for artifact in crate::artifacts::existing(&candidates, &job.cwd, job.since, &job.id) {
+                if let Some(path) = artifact["path"].as_str()
+                    && seen_paths.insert(path.to_owned())
+                {
+                    artifacts.push(artifact);
+                }
+            }
+            if need_cache {
+                updates.push((
+                    job.id,
+                    CachedAgentArtifacts {
+                        cuts: job.cuts,
+                        timeline_rev: job.timeline_rev,
+                        timeline_stamp: job.timeline_stamp,
+                        transcript_stamp: job.transcript_stamp,
+                        cwd: job.cwd,
+                        since: job.since,
+                        candidates,
+                    },
+                ));
+            }
+        }
+        artifacts.sort_by_key(|a| std::cmp::Reverse(a["modifiedAt"].as_i64().unwrap_or(0)));
+        artifacts.truncate(300);
+        (artifacts, updates)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    if !updates.is_empty() {
+        let mut host = shared.borrow_mut();
+        for (id, entry) in updates {
+            if !host.state.agents.contains_key(&id) {
+                continue;
+            }
+            if host.artifact_cache.len() >= MAX_ARTIFACT_CACHE
+                && !host.artifact_cache.contains_key(&id)
+            {
+                host.artifact_cache.clear();
+            }
+            host.artifact_cache.insert(id, entry);
+        }
+    }
+
+    if is_all {
+        Ok(json!({"scope":"all","artifacts":artifacts}))
+    } else {
+        Ok(json!({"agentId":agent_opt.unwrap_or_default(),"scope":scope,"artifacts":artifacts}))
     }
 }
 
@@ -665,6 +1432,23 @@ impl Host {
             rewinds: HashMap::new(),
             restart: false,
             timelines: HashMap::new(),
+            timeline_lru: HashMap::new(),
+            timeline_tick: 0,
+            watched_agents: HashMap::new(),
+            dirty_timelines: HashSet::new(),
+            in_flight_timelines: HashSet::new(),
+            timeline_io_gen: Cell::new(0),
+            artifact_cache: HashMap::new(),
+            persist_dirty_gen: Cell::new(0),
+            persist_written_gen: Cell::new(0),
+            persist_synced_gen: Cell::new(0),
+            io_notify: Rc::new(Notify::new()),
+            io_background_active: Cell::new(false),
+            io_flusher_stop: None,
+            io_flusher_task: None,
+            io_lock: Arc::new(std::sync::Mutex::new(IoDiskState::default())),
+            checkout_watch_sem: Arc::new(Semaphore::new(CHECKOUT_WATCH_CONCURRENCY)),
+            diff_watchers: HashMap::new(),
             terminals: Default::default(),
             probing: HashSet::new(),
             counted: HashSet::new(),
@@ -734,12 +1518,20 @@ impl Host {
             if rows.is_empty() || !host.state.agents.contains_key(&agent) {
                 continue;
             }
-            let timeline = host.timeline(&agent).map_err(io::Error::other)?;
-            if timeline.page(&agent, &json!({"limit":1}))["entries"] == json!([]) {
-                for row in &rows {
-                    timeline.push(row);
+            let populated = {
+                let timeline = host.timeline(&agent).map_err(io::Error::other)?;
+                if timeline.page(&agent, &json!({"limit":1}))["entries"] == json!([]) {
+                    for row in &rows {
+                        timeline.push(row);
+                    }
+                    true
+                } else {
+                    false
                 }
-                timeline.save()?;
+            };
+            if populated {
+                let timeline = host.timelines.get_mut(&agent).unwrap();
+                save_timeline_with(&host.io_lock, &host.timeline_io_gen, timeline)?;
             }
         }
         host.persist()?;
@@ -749,11 +1541,147 @@ impl Host {
     pub(crate) fn persist(&self) -> io::Result<()> {
         self.agent_meta_epoch
             .set(self.agent_meta_epoch.get().wrapping_add(1));
-        self.state.save(&self.home)
+        let target_gen = self.persist_dirty_gen.get().wrapping_add(1);
+        self.persist_dirty_gen.set(target_gen);
+        let bytes = serde_json::to_vec(&self.state)?;
+        let write_res = {
+            let mut disk = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+            if target_gen > disk.written_gen {
+                let res = crate::state::write_atomic_nosync(&self.home, "state.json", &bytes);
+                if res.is_ok() {
+                    disk.written_gen = target_gen;
+                }
+                res
+            } else {
+                Ok(())
+            }
+        };
+        if write_res.is_ok() && self.persist_written_gen.get() < target_gen {
+            self.persist_written_gen.set(target_gen);
+        }
+        if self.io_background_active.get() {
+            self.io_notify.notify_one();
+        }
+        write_res
+    }
+
+    pub(crate) fn persist_coalesced(&self) -> io::Result<()> {
+        self.agent_meta_epoch
+            .set(self.agent_meta_epoch.get().wrapping_add(1));
+        let target_gen = self.persist_dirty_gen.get().wrapping_add(1);
+        self.persist_dirty_gen.set(target_gen);
+        if self.io_background_active.get() {
+            self.io_notify.notify_one();
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec(&self.state)?;
+        let write_res = {
+            let mut disk = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+            if target_gen > disk.written_gen {
+                let res = crate::state::write_atomic_nosync(&self.home, "state.json", &bytes);
+                if res.is_ok() {
+                    disk.written_gen = target_gen;
+                }
+                res
+            } else {
+                Ok(())
+            }
+        };
+        if write_res.is_ok() && self.persist_written_gen.get() < target_gen {
+            self.persist_written_gen.set(target_gen);
+        }
+        write_res
+    }
+
+    fn load_timeline_locked(&self, path: PathBuf) -> io::Result<Timeline> {
+        let _disk = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        Timeline::load(path)
+    }
+
+    pub(crate) fn watch_agents(&mut self, ids: &[String]) {
+        for id in ids {
+            *self.watched_agents.entry(id.clone()).or_insert(0) += 1;
+        }
+    }
+
+    pub(crate) fn unwatch_agents(&mut self, ids: &[String]) {
+        for id in ids {
+            if let Some(count) = self.watched_agents.get_mut(id) {
+                if *count <= 1 {
+                    self.watched_agents.remove(id);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+
+    fn touch_timeline(&mut self, key: &str) {
+        self.timeline_tick = self.timeline_tick.wrapping_add(1);
+        self.timeline_lru.insert(key.to_owned(), self.timeline_tick);
+    }
+
+    fn is_timeline_pinned(&self, key: &str) -> bool {
+        if self.in_flight_timelines.contains(key) {
+            return true;
+        }
+        let owner = key.split('/').next().unwrap_or(key);
+        self.sessions.contains_key(owner)
+            || self.active_turns.contains_key(owner)
+            || self.watched_agents.contains_key(owner)
+            || self.state.agents.get(owner).is_some_and(|agent| {
+                matches!(agent["status"].as_str(), Some("running" | "initializing"))
+            })
+    }
+
+    fn evict_idle_timelines(&mut self, keep_key: &str) {
+        let mut failed: HashSet<String> = HashSet::new();
+        while self.timelines.len() > MAX_WARM_TIMELINES {
+            let victim = self
+                .timelines
+                .keys()
+                .filter(|key| {
+                    key.as_str() != keep_key
+                        && !failed.contains(key.as_str())
+                        && !self.is_timeline_pinned(key)
+                })
+                .min_by_key(|key| self.timeline_lru.get(*key).copied().unwrap_or(0))
+                .cloned();
+            let Some(victim) = victim else {
+                break;
+            };
+            let save_err = if let Some(tl) = self.timelines.get_mut(&victim)
+                && tl.has_unsaved()
+            {
+                save_timeline_with(&self.io_lock, &self.timeline_io_gen, tl).err()
+            } else {
+                None
+            };
+            if let Some(error) = save_err {
+                eprintln!("Saving timeline {victim} before eviction: {error}");
+                self.dirty_timelines.insert(victim.clone());
+                failed.insert(victim);
+                continue;
+            }
+            self.dirty_timelines.remove(&victim);
+            self.timelines.remove(&victim);
+            self.timeline_lru.remove(&victim);
+        }
+    }
+
+    fn insert_timeline(&mut self, key: String, timeline: Timeline) {
+        self.timelines.insert(key.clone(), timeline);
+        self.touch_timeline(&key);
+        self.evict_idle_timelines(&key);
     }
 
     pub(crate) fn publish(&self, kind: &str, payload: Value) {
-        let _ = self.events.send(envelope(kind, payload));
+        if self.events.receiver_count() == 0 {
+            return;
+        }
+        let _ = self
+            .events
+            .send(EventFrame::new(&self.state, kind, payload));
     }
 
     pub(crate) fn has_live_session(&self, id: &str) -> bool {
@@ -834,13 +1762,12 @@ impl Host {
         false
     }
 
-    /// Periodically refreshes the idle timeout of warm parent sessions that are
-    /// actively waiting on delegated notifying workers.
     pub(crate) fn keepalive_waiting_parents(&mut self) {
         if self.last_keepalive.elapsed() < Duration::from_secs(60) {
             return;
         }
         self.last_keepalive = Instant::now();
+        let index = crate::orchestration::AgentIndex::build(&self.state);
         let waiting: Vec<String> = self
             .sessions
             .keys()
@@ -848,7 +1775,7 @@ impl Host {
                 self.state.agents.get(*id).is_some_and(|agent| {
                     agent["archivedAt"].is_null()
                         && agent["status"] != "running"
-                        && crate::orchestration::has_active_notifying_subtree(&self.state, id)
+                        && index.has_active_notifying_subtree(&self.state, id)
                 })
             })
             .cloned()
@@ -860,10 +1787,11 @@ impl Host {
         }
     }
 
-    /// What a conversation made (`project_scope`: every conversation of its
-    /// project): the files their records say they wrote or named, that are
-    /// on this computer now, newest first.
-    pub fn artifacts(&mut self, agent: &str, project_scope: bool) -> Result<Vec<Value>, String> {
+    fn artifact_agents(
+        &self,
+        agent: &str,
+        project_scope: bool,
+    ) -> Result<Vec<(String, Value)>, String> {
         let record = self
             .state
             .agents
@@ -876,12 +1804,12 @@ impl Host {
             .and_then(|ws| ws["projectId"].as_str())
             .map(str::to_owned);
         let agents: Vec<(String, Value)> = if project_scope && project.is_some() {
-            let workspaces: Vec<String> = self
+            let workspaces: HashSet<&str> = self
                 .state
                 .workspaces
                 .iter()
                 .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
-                .map(|(id, _)| id.clone())
+                .map(|(id, _)| id.as_str())
                 .collect();
             self.state
                 .agents
@@ -890,18 +1818,166 @@ impl Host {
                 .filter(|(_, a)| {
                     a["workspaceId"]
                         .as_str()
-                        .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
+                        .is_some_and(|ws| workspaces.contains(ws))
                 })
                 .map(|(id, a)| (id.clone(), a.clone()))
                 .collect()
         } else {
             vec![(agent.to_owned(), record)]
         };
+        Ok(agents)
+    }
+
+    fn artifact_revision(
+        &self,
+        id: &str,
+        record: &Value,
+        config_cache: &mut Option<Value>,
+    ) -> (
+        u64,
+        Option<(u64, usize)>,
+        FileStamp,
+        Option<PathBuf>,
+        Option<FileStamp>,
+    ) {
+        let cuts = record["cuts"].as_u64().unwrap_or(0);
+        if let Some(timeline) = self.timelines.get(id) {
+            return (
+                cuts,
+                Some((timeline.seq(), timeline.rows_len())),
+                FileStamp::default(),
+                None,
+                None,
+            );
+        }
+        let path = self.home.join("timelines").join(format!("{id}.jsonl"));
+        let timeline_stamp = FileStamp::read(&path);
+        let mut transcript_path = None;
+        let mut transcript_stamp = None;
+        if (!timeline_stamp.exists || timeline_stamp.size == 0)
+            && let Some(session) = record
+                .pointer("/persistence/sessionId")
+                .and_then(Value::as_str)
+            && let Some(provider) = record["provider"].as_str()
+        {
+            let config = config_cache
+                .get_or_insert_with(|| crate::config::read(&self.home).unwrap_or_default());
+            let settings = &config["providers"][provider];
+            if let Some(family) = provider::family(provider, settings)
+                && let Some(record_path) = crate::history::record(family, settings, session)
+            {
+                transcript_stamp = Some(FileStamp::read(&record_path));
+                transcript_path = Some(record_path);
+            }
+        }
+        (
+            cuts,
+            None,
+            timeline_stamp,
+            transcript_path,
+            transcript_stamp,
+        )
+    }
+
+    fn ensure_agent_artifact_cache(
+        &mut self,
+        id: &str,
+        record: &Value,
+        config_cache: &mut Option<Value>,
+    ) -> Option<&mut CachedAgentArtifacts> {
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return None;
+        }
+        let cwd = record["cwd"].as_str().unwrap_or_default().to_owned();
+        let since = record["createdAt"]
+            .as_str()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp_millis());
+        let (cuts, timeline_rev, timeline_stamp, transcript_path, transcript_stamp) =
+            self.artifact_revision(id, record, config_cache);
+        let hit = self.artifact_cache.get(id).is_some_and(|cached| {
+            cached.cuts == cuts
+                && cached.timeline_rev == timeline_rev
+                && cached.timeline_stamp == timeline_stamp
+                && cached.transcript_stamp == transcript_stamp
+                && cached.cwd == cwd
+                && cached.since == since
+        });
+        if !hit {
+            let candidates = if let Some(timeline) = self.timelines.get(id) {
+                crate::artifacts::candidates(timeline.items())
+            } else {
+                let path = self.home.join("timelines").join(format!("{id}.jsonl"));
+                let mut items = Timeline::read_items(&path).unwrap_or_default();
+                if items.is_empty()
+                    && let Some(session) = record
+                        .pointer("/persistence/sessionId")
+                        .and_then(Value::as_str)
+                    && let Some(provider) = record["provider"].as_str()
+                {
+                    let config = config_cache
+                        .get_or_insert_with(|| crate::config::read(&self.home).unwrap_or_default());
+                    let settings = &config["providers"][provider];
+                    if let Some(family) = provider::family(provider, settings) {
+                        items = match transcript_path {
+                            Some(record_path) => crate::history::since(family, &record_path, 0)
+                                .map(|(said, _)| said)
+                                .unwrap_or_default(),
+                            None => crate::history::read(family, settings, session),
+                        };
+                    }
+                }
+                crate::artifacts::candidates(items.iter())
+            };
+            if self.artifact_cache.len() >= MAX_ARTIFACT_CACHE
+                && !self.artifact_cache.contains_key(id)
+            {
+                self.artifact_cache.clear();
+            }
+            self.artifact_cache.insert(
+                id.to_owned(),
+                CachedAgentArtifacts {
+                    cuts,
+                    timeline_rev,
+                    timeline_stamp,
+                    transcript_stamp,
+                    cwd,
+                    since,
+                    candidates,
+                },
+            );
+        }
+        self.artifact_cache.get_mut(id)
+    }
+
+    fn agent_has_artifact(
+        &mut self,
+        id: &str,
+        record: &Value,
+        real: &Path,
+        config_cache: &mut Option<Value>,
+    ) -> bool {
+        let Some(cached) = self.ensure_agent_artifact_cache(id, record, config_cache) else {
+            return false;
+        };
+        !cached.candidates.is_empty()
+            && crate::artifacts::matches_candidate(
+                &cached.candidates,
+                &cached.cwd,
+                cached.since,
+                real,
+            )
+    }
+
+    pub fn artifacts(&mut self, agent: &str, project_scope: bool) -> Result<Vec<Value>, String> {
+        let agents = self.artifact_agents(agent, project_scope)?;
         Ok(self.artifacts_of(agents, 60))
     }
 
-    /// What every conversation made, on every project: the library
-    /// the sidebar opens. The latest conversations' records are read.
     pub fn artifacts_all(&mut self) -> Vec<Value> {
         let agents = self
             .state
@@ -913,61 +1989,24 @@ impl Host {
         self.artifacts_of(agents, 150)
     }
 
-    /// The files of `agents` (the `limit` latest by update), once each,
-    /// newest first. Reads cold historical timelines transiently without
-    /// populating `self.timelines` or mutating state/disk.
-    fn artifacts_of(&self, mut agents: Vec<(String, Value)>, limit: usize) -> Vec<Value> {
-        // The latest conversations of a large project: their records
-        // are read to find them.
+    fn artifacts_of(&mut self, mut agents: Vec<(String, Value)>, limit: usize) -> Vec<Value> {
         agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
         agents.truncate(limit);
         let mut artifacts: Vec<Value> = Vec::new();
         let mut seen_paths: HashSet<String> = HashSet::new();
         let mut config_cache: Option<Value> = None;
         for (id, record) in agents {
-            if id.is_empty()
-                || !id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            {
+            let Some(cached) = self.ensure_agent_artifact_cache(&id, &record, &mut config_cache)
+            else {
+                continue;
+            };
+            if cached.candidates.is_empty() {
                 continue;
             }
-            let found = if let Some(timeline) = self.timelines.get(&id) {
-                crate::artifacts::candidates(timeline.items())
-            } else {
-                let path = self.home.join("timelines").join(format!("{id}.jsonl"));
-                let Ok(mut items) = Timeline::read_items(&path) else {
-                    continue;
-                };
-                if items.is_empty()
-                    && let Some(session) = record
-                        .pointer("/persistence/sessionId")
-                        .and_then(Value::as_str)
-                    && let Some(provider) = record["provider"].as_str()
-                {
-                    let config = config_cache
-                        .get_or_insert_with(|| crate::config::read(&self.home).unwrap_or_default());
-                    let settings = &config["providers"][provider];
-                    if let Some(family) = provider::family(provider, settings) {
-                        items = match crate::history::record(family, settings, session) {
-                            Some(record_path) => crate::history::since(family, &record_path, 0)
-                                .map(|(said, _)| said)
-                                .unwrap_or_default(),
-                            None => crate::history::read(family, settings, session),
-                        };
-                    }
-                }
-                if items.is_empty() {
-                    continue;
-                }
-                crate::artifacts::candidates(items.iter())
-            };
-            let since = record["createdAt"]
-                .as_str()
-                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                .map(|at| at.timestamp_millis());
-            let cwd = record["cwd"].as_str().unwrap_or_default();
-            for artifact in crate::artifacts::existing(&found, cwd, since, &id) {
+            let found = cached.candidates.clone();
+            let cwd = cached.cwd.clone();
+            let since = cached.since;
+            for artifact in crate::artifacts::existing(&found, &cwd, since, &id) {
                 if let Some(path) = artifact["path"].as_str()
                     && seen_paths.insert(path.to_owned())
                 {
@@ -980,24 +2019,33 @@ impl Host {
         artifacts
     }
 
-    /// Whether `path` (absolute) is among what conversation `agent`, or its
-    /// project, made: such a file may be read by those who see the
-    /// conversation (the phone, whose reads are else kept to a workspace).
     pub fn is_artifact(&mut self, agent: &str, path: &std::path::Path) -> bool {
         let Ok(real) = std::fs::canonicalize(path) else {
             return false;
         };
-        [false, true].into_iter().any(|project| {
-            self.artifacts(agent, project).is_ok_and(|list| {
-                list.iter()
-                    .any(|a| a["path"].as_str().map(std::path::Path::new) == Some(real.as_path()))
-            })
-        })
+        let Some(record) = self.state.agents.get(agent).cloned() else {
+            return false;
+        };
+        let mut config_cache: Option<Value> = None;
+        if self.agent_has_artifact(agent, &record, &real, &mut config_cache) {
+            return true;
+        }
+        let Ok(mut siblings) = self.artifact_agents(agent, true) else {
+            return false;
+        };
+        siblings.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
+        siblings.truncate(60);
+        for (id, rec) in siblings {
+            if id == agent {
+                continue;
+            }
+            if self.agent_has_artifact(&id, &rec, &real, &mut config_cache) {
+                return true;
+            }
+        }
+        false
     }
 
-    /// The agent's conversation, read from its log the first time. A
-    /// call its log left running is not: nothing ran it past the
-    /// service that wrote that.
     pub(crate) fn timeline(&mut self, agent: &str) -> Result<&mut Timeline, String> {
         if !self.state.agents.contains_key(agent) {
             return Err("Unknown conversation".into());
@@ -1011,12 +2059,12 @@ impl Host {
                 return Err("Unknown conversation".into());
             }
             let path = self.home.join("timelines").join(format!("{agent}.jsonl"));
-            let mut timeline = Timeline::load(path).map_err(|error| error.to_string())?;
-            // A conversation that came with its id and nothing said in
-            // it (brought over from the old service): what was said is
-            // in its CLI's record of that session.
+            let mut timeline = self
+                .load_timeline_locked(path)
+                .map_err(|error| error.to_string())?;
             let record = &self.state.agents[agent];
             if timeline.is_empty()
+                && timeline.seq() == 0
                 && let Some(session) = record
                     .pointer("/persistence/sessionId")
                     .and_then(Value::as_str)
@@ -1032,7 +2080,8 @@ impl Host {
                     for item in &said {
                         timeline.push(item);
                     }
-                    timeline.save().map_err(|error| error.to_string())?;
+                    save_timeline_with(&self.io_lock, &self.timeline_io_gen, &mut timeline)
+                        .map_err(|error| error.to_string())?;
                     if end > 0 && !said.is_empty() {
                         self.state.agents.get_mut(agent).unwrap()["readTo"] = json!(end);
                         self.persist().map_err(|error| error.to_string())?;
@@ -1043,9 +2092,12 @@ impl Host {
                 for item in timeline.unfinished("canceled") {
                     timeline.push(&item);
                 }
-                timeline.save().map_err(|error| error.to_string())?;
+                save_timeline_with(&self.io_lock, &self.timeline_io_gen, &mut timeline)
+                    .map_err(|error| error.to_string())?;
             }
-            self.timelines.insert(agent.to_owned(), timeline);
+            self.insert_timeline(agent.to_owned(), timeline);
+        } else {
+            self.touch_timeline(agent);
         }
         Ok(self.timelines.get_mut(agent).unwrap())
     }
@@ -1101,11 +2153,16 @@ impl Host {
         if said.is_empty() {
             return Ok(());
         }
-        let timeline = self.timeline(agent)?;
-        for item in &said {
-            timeline.push(item);
+        {
+            let timeline = self.timeline(agent)?;
+            for item in &said {
+                timeline.push(item);
+            }
         }
-        timeline.save().map_err(|error| error.to_string())?;
+        let timeline = self.timelines.get_mut(agent).unwrap();
+        save_timeline_with(&self.io_lock, &self.timeline_io_gen, timeline)
+            .map_err(|error| error.to_string())?;
+        self.dirty_timelines.remove(agent);
         self.behind.insert(agent.to_owned());
         let record = self.state.agents.get_mut(agent).ok_or("Unknown agent")?;
         record["readTo"] = json!(end);
@@ -1141,7 +2198,6 @@ impl Host {
         self.went_on(agent, said, end)
     }
 
-    /// The timeline of an agent that `agent` started.
     fn subtimeline(&mut self, agent: &str, started: &str) -> Result<&mut Timeline, String> {
         let named = |id: &str| {
             !id.is_empty()
@@ -1159,17 +2215,16 @@ impl Host {
                 .join("timelines")
                 .join(format!("{agent}.subs"))
                 .join(format!("{started}.jsonl"));
-            self.timelines.insert(
-                key.clone(),
-                Timeline::load(path).map_err(|error| error.to_string())?,
-            );
+            let timeline = self
+                .load_timeline_locked(path)
+                .map_err(|error| error.to_string())?;
+            self.insert_timeline(key.clone(), timeline);
+        } else {
+            self.touch_timeline(&key);
         }
         Ok(self.timelines.get_mut(&key).unwrap())
     }
 
-    /// Lets go of `agents` and all that is kept of them here. Their CLIs'
-    /// own records of them are not Aries's, and stay: with no conversation
-    /// of it left, such a session is one to import again.
     fn forget(&mut self, agents: &[String]) -> io::Result<()> {
         for agent in agents {
             let started = format!("{agent}/");
@@ -1181,8 +2236,13 @@ impl Host {
             self.background.remove(agent);
             self.rewinds.remove(agent);
             self.behind.remove(agent);
+            self.artifact_cache.remove(agent);
             self.timelines
                 .retain(|key, _| key != agent && !key.starts_with(&started));
+            self.timeline_lru
+                .retain(|key, _| key != agent && !key.starts_with(&started));
+            self.dirty_timelines
+                .retain(|key| key != agent && !key.starts_with(&started));
         }
         self.state
             .creations
@@ -1192,7 +2252,7 @@ impl Host {
         self.persist()?;
         for agent in agents {
             for gone in [
-                crate::timeline::remove(&self.home, agent),
+                remove_timeline_with(&self.io_lock, &self.timeline_io_gen, &self.home, agent),
                 crate::pictures::remove(&self.home, agent),
             ] {
                 if let Err(error) = gone {
@@ -1606,8 +2666,9 @@ impl Host {
                 out["pendingInboxCount"] = json!(pending);
             }
             crate::orchestration::execution::project(&mut out);
-            if let Some(worker_state) =
-                crate::orchestration::execution::worker_projection(&out, &self.state)
+            if out.pointer("/lineage/visibility").and_then(Value::as_str) == Some("supervised")
+                && let Some(worker_state) =
+                    crate::orchestration::execution::worker_projection(&out, &self.state)
             {
                 out["workerState"] = worker_state;
             }
@@ -1641,12 +2702,7 @@ impl Host {
         self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
     }
 
-    /// Adds an item to the agent's conversation and its stream. What a
-    /// reply is made of is saved with what follows it; anything else
-    /// (a message sent, a call made) now.
     pub(crate) fn append(&mut self, agent: &str, mut item: Value) -> Result<u64, String> {
-        // When a reply or call finished: each chunk carries the current
-        // time so the row keeps its latest timestamp as words join it.
         if matches!(
             item["type"].as_str(),
             Some("assistant_message" | "tool_call")
@@ -1654,13 +2710,26 @@ impl Host {
         {
             item["at"] = now();
         }
-        let timeline = self.timeline(agent)?;
-        let seq = timeline.push(&item);
-        if !matches!(
-            item["type"].as_str(),
-            Some("assistant_message" | "reasoning")
-        ) {
-            timeline.save().map_err(|error| error.to_string())?;
+        let item_kind = item["type"].as_str().unwrap_or_default().to_owned();
+        let bg = self.io_background_active.get();
+        let seq = self.timeline(agent)?.push(&item);
+        if matches!(item_kind.as_str(), "assistant_message" | "reasoning") {
+        } else if bg && item_kind == "tool_call" {
+            self.dirty_timelines.insert(agent.to_owned());
+            self.io_notify.notify_one();
+        } else {
+            let save_res = {
+                let timeline = self.timelines.get_mut(agent).unwrap();
+                save_timeline_with(&self.io_lock, &self.timeline_io_gen, timeline)
+            };
+            if let Err(error) = save_res {
+                if bg {
+                    self.dirty_timelines.insert(agent.to_owned());
+                    self.io_notify.notify_one();
+                }
+                return Err(error.to_string());
+            }
+            self.dirty_timelines.remove(agent);
         }
         let epoch = self.epoch(agent);
         self.publish(
@@ -1731,8 +2800,22 @@ impl Host {
             if running && ended != "completed" {
                 self.subagent(agent, &json!({"id":id,"status":ended}));
             }
-            if let Some(timeline) = self.timelines.get_mut(&format!("{agent}/{id}")) {
-                let _ = timeline.save();
+            let sub_key = format!("{agent}/{id}");
+            if let Some(timeline) = self.timelines.get_mut(&sub_key) {
+                match save_timeline_with(&self.io_lock, &self.timeline_io_gen, timeline) {
+                    Ok(()) => {
+                        self.dirty_timelines.remove(&sub_key);
+                    }
+                    Err(error) => {
+                        eprintln!("Saving sub-agent timeline {sub_key}: {error}");
+                        self.dirty_timelines.insert(sub_key);
+                        if self.io_background_active.get() {
+                            self.io_notify.notify_one();
+                        }
+                    }
+                }
+            } else {
+                self.dirty_timelines.remove(&sub_key);
             }
         }
         for item in left {
@@ -1740,10 +2823,27 @@ impl Host {
                 eprintln!("Saving the end of a turn: {error}");
             }
         }
-        let reply = self.timeline(agent).ok().and_then(|timeline| {
-            let _ = timeline.save();
-            timeline.last_turn_reply()
-        });
+        let reply = if self.timeline(agent).is_ok() {
+            let timeline = self.timelines.get_mut(agent).unwrap();
+            let saved = save_timeline_with(&self.io_lock, &self.timeline_io_gen, timeline);
+            let reply = timeline.last_turn_reply();
+            match saved {
+                Ok(()) => {
+                    self.dirty_timelines.remove(agent);
+                }
+                Err(error) => {
+                    eprintln!("Saving timeline {agent}: {error}");
+                    self.dirty_timelines.insert(agent.to_owned());
+                    if self.io_background_active.get() {
+                        self.io_notify.notify_one();
+                    }
+                }
+            }
+            reply
+        } else {
+            self.dirty_timelines.remove(agent);
+            None
+        };
         let waiting_workers = ended == "completed"
             && crate::orchestration::has_active_notifying_subtree(&self.state, agent);
         if let Some(live) = self.sessions.get(agent) {
@@ -1866,9 +2966,14 @@ impl Host {
                 run["agentId"] = json!(agent);
             }
             if run["status"] == "running" {
+                let raw_output = reply.as_deref().unwrap_or_default();
+                let clipped_output = match raw_output.char_indices().nth(AUTOMATION_OUTPUT_LIMIT) {
+                    Some((at, _)) => format!("{}…", &raw_output[..at]),
+                    None => raw_output.to_owned(),
+                };
                 run["endedAt"] = now();
                 run["status"] = json!(ended);
-                run["output"] = json!(reply.clone().unwrap_or_default());
+                run["output"] = json!(clipped_output);
                 if let Some(message) = outcome.failure_message() {
                     run["error"] = json!(message);
                 }
@@ -2027,10 +3132,21 @@ impl Host {
                 };
                 let done = done.and_then(|()| {
                     if conversation {
-                        self.timeline(agent)?
-                            .cut(&message)
-                            .map_err(|error| error.to_string())?;
-                        // The places kept of its stream are no longer its.
+                        self.timeline(agent)?;
+                        let changed = {
+                            let timeline = self.timelines.get_mut(agent).unwrap();
+                            cut_timeline_with(
+                                &self.io_lock,
+                                &self.timeline_io_gen,
+                                timeline,
+                                &message,
+                            )
+                            .map_err(|error| error.to_string())?
+                        };
+                        if changed {
+                            self.dirty_timelines.remove(agent);
+                        }
+                        self.artifact_cache.remove(agent);
                         if let Some(record) = self.state.agents.get_mut(agent) {
                             clear_context_usage(record);
                             clear_prediction(record, self.sessions.get(agent));
@@ -2073,15 +3189,31 @@ impl Host {
                 if is_live_activity_item(&item) {
                     self.touch_timeout_base(agent);
                 }
-                let kept = self.subtimeline(agent, &id).and_then(|timeline| {
+                let bg = self.io_background_active.get();
+                let item_kind = item["type"].as_str().unwrap_or_default().to_owned();
+                let key = format!("{agent}/{id}");
+                let pushed = self.subtimeline(agent, &id).map(|timeline| {
                     timeline.push(&item);
-                    if matches!(
-                        item["type"].as_str(),
-                        Some("assistant_message" | "reasoning")
-                    ) {
+                });
+                let kept = pushed.and_then(|()| {
+                    if matches!(item_kind.as_str(), "assistant_message" | "reasoning") {
                         return Ok(());
                     }
-                    timeline.save().map_err(|error| error.to_string())
+                    if bg && item_kind == "tool_call" {
+                        self.dirty_timelines.insert(key.clone());
+                        self.io_notify.notify_one();
+                        return Ok(());
+                    }
+                    let timeline = self.timelines.get_mut(&key).unwrap();
+                    let saved = save_timeline_with(&self.io_lock, &self.timeline_io_gen, timeline)
+                        .map_err(|error| error.to_string());
+                    if saved.is_ok() {
+                        self.dirty_timelines.remove(&key);
+                    } else if bg {
+                        self.dirty_timelines.insert(key.clone());
+                        self.io_notify.notify_one();
+                    }
+                    saved
                 });
                 if let Err(error) = kept {
                     eprintln!("Saving a sub-agent's item: {error}");
@@ -2091,7 +3223,7 @@ impl Host {
             Event::Subagent(known) => {
                 self.touch_timeout_base(agent);
                 self.subagent(agent, &known);
-                if let Err(error) = self.persist() {
+                if let Err(error) = self.persist_coalesced() {
                     eprintln!("Saving a sub-agent: {error}");
                 }
                 return;
@@ -2264,7 +3396,7 @@ impl Host {
                 );
             }
         }
-        if let Err(error) = self.persist() {
+        if let Err(error) = self.persist_coalesced() {
             eprintln!("Saving an agent: {error}");
         }
         self.update_agent(agent);
@@ -2405,7 +3537,9 @@ fn enrich_agent_with_meta(
     let mut out = agent.clone();
     crate::orchestration::strip_internal_fields(&mut out);
     crate::orchestration::execution::project(&mut out);
-    if let Some(worker_state) = crate::orchestration::execution::worker_projection(&out, state) {
+    if let Some(worker_state) =
+        crate::orchestration::execution::worker_projection_with_index(&out, state, index)
+    {
         out["workerState"] = worker_state;
     }
     let mut waiting = 0usize;
@@ -2458,7 +3592,9 @@ fn enrich_agent_with(
     let mut out = agent.clone();
     crate::orchestration::strip_internal_fields(&mut out);
     crate::orchestration::execution::project(&mut out);
-    if let Some(worker_state) = crate::orchestration::execution::worker_projection(&out, state) {
+    if let Some(worker_state) =
+        crate::orchestration::execution::worker_projection_with_index(&out, state, index)
+    {
         out["workerState"] = worker_state;
     }
     if let Some(id) = out["id"].as_str().map(str::to_owned) {
@@ -3858,12 +4994,16 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 host.state.agents.insert(agent_id.clone(), agent);
                 if family == "antigravity" {
                     let path = host.home.join("timelines").join(format!("{agent_id}.jsonl"));
-                    if let Ok(mut timeline) = Timeline::load(path) {
+                    if let Ok(mut timeline) = host.load_timeline_locked(path) {
                         for item in &said {
                             timeline.push(item);
                         }
-                        let _ = timeline.save();
-                        host.timelines.insert(agent_id.clone(), timeline);
+                        let _ = save_timeline_with(
+                            &host.io_lock,
+                            &host.timeline_io_gen,
+                            &mut timeline,
+                        );
+                        host.insert_timeline(agent_id.clone(), timeline);
                     }
                 }
                 host.persist().map_err(|error| error.to_string())?;
@@ -3884,12 +5024,11 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
         // associated git worktrees, `aries/worker-*` branches, isolated run directories,
         // and collaboration boards owned by permanently deleted root agents.
         "delete_agents_request" => async {
-            let (gone, git_cleanups) = {
+            let (gone, git_cleanups, dirs_to_remove, run_dirs_to_remove, home) = {
                 let mut host = shared.borrow_mut();
                 let mut gone: Vec<String> = Vec::new();
                 for id in request["agentIds"].as_array().ok_or("Missing agentIds")? {
                     let id = id.as_str().ok_or("Invalid agentIds")?;
-                    // One deleted already, from another client, is as asked.
                     let Some(agent) = host.state.agents.get(id) else {
                         continue;
                     };
@@ -3905,8 +5044,6 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     }
                 }
 
-                // Collect associated git worktrees/branches, isolated run dirs, and root boards
-                // BEFORE `host.forget(&gone)` removes agent metadata.
                 let mut git_cleanups: Vec<(String, Option<String>, Option<String>)> = Vec::new();
                 let mut run_dirs: Vec<String> = Vec::new();
                 let mut board_roots: Vec<String> = Vec::new();
@@ -3947,9 +5084,6 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                         {
                             run_dirs.push(run_dir.to_owned());
                         }
-                        // If a deleted promoted worker was the last agent holding
-                        // onto an already-deleted root's board directory, check that
-                        // root board for GC too.
                         if let Some(root_id) = agent
                             .pointer("/lineage/rootAgentId")
                             .and_then(Value::as_str)
@@ -3971,9 +5105,6 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     }
                 }
 
-                // Collect path & root references of all surviving agents (e.g. promoted
-                // workers whose `cwd` / `lineage.runDir` live under `<boardDir>/runs/<id>`)
-                // so deleting a root never destroys a surviving worker's directory.
                 struct SurvivorRefs {
                     paths: Vec<std::path::PathBuf>,
                     root_ids: Vec<String>,
@@ -4014,9 +5145,9 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 };
 
                 let mut removed_boards: Vec<String> = Vec::new();
+                let mut dirs_to_remove: Vec<PathBuf> = Vec::new();
+                let mut run_dirs_to_remove: Vec<String> = Vec::new();
                 let home = host.home.clone();
-                // Remove individual `runs/<deleted_id>` dirs first (skipping any path
-                // still referenced by a surviving agent).
                 for run_dir in run_dirs {
                     let pb = std::path::PathBuf::from(&run_dir);
                     let canon = std::fs::canonicalize(&pb).unwrap_or(pb);
@@ -4025,7 +5156,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                         .iter()
                         .any(|sp| sp == &canon || sp.starts_with(&canon));
                     if !used_by_survivor {
-                        crate::orchestration::remove_isolated_run_dir(&home, &run_dir);
+                        run_dirs_to_remove.push(run_dir);
                     }
                 }
                 for board_id in board_roots {
@@ -4037,26 +5168,32 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                         .any(|sp| sp.starts_with(&canon_bdir) || sp.starts_with(&bdir));
                     let has_surviving_ref = survivor_refs.root_ids.iter().any(|r| r == &board_id);
                     if !has_surviving_path && !has_surviving_ref {
-                        if crate::orchestration::remove_board_for_root(
+                        let (existed, dir) = crate::orchestration::take_board_for_root(
                             &home,
                             &mut host.state,
                             &board_id,
-                        ) {
+                        );
+                        if existed {
                             removed_boards.push(board_id);
                         }
+                        if let Some(dir) = dir {
+                            dirs_to_remove.push(dir);
+                        }
                     } else if has_surviving_path && !has_surviving_ref {
-                        if crate::orchestration::remove_board_shared_only(
+                        let (existed, dir) = crate::orchestration::take_board_shared_only(
                             &home,
                             &mut host.state,
                             &board_id,
-                        ) {
+                        );
+                        if existed {
                             removed_boards.push(board_id);
+                        }
+                        if let Some(dir) = dir {
+                            dirs_to_remove.push(dir);
                         }
                     }
                 }
 
-                // Archived in Codex with its conversation, a thread would be in
-                // neither: listed by Codex no more, and not to be imported.
                 tell_codex(&host, &gone, &Told::Archived(false));
                 host.forget(&gone).map_err(|error| error.to_string())?;
                 for agent in &gone {
@@ -4065,9 +5202,13 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 for board_id in removed_boards {
                     host.publish("board_update", json!({"kind":"remove","boardId":board_id}));
                 }
-                (gone, git_cleanups)
+                (gone, git_cleanups, dirs_to_remove, run_dirs_to_remove, home)
             };
 
+            for run_dir in run_dirs_to_remove {
+                crate::orchestration::remove_isolated_run_dir_async(&home, &run_dir).await;
+            }
+            crate::orchestration::remove_dirs_blocking(dirs_to_remove).await;
             for (root, wt_dir, wt_branch) in git_cleanups {
                 if let Some(dir) = wt_dir {
                     let _ = crate::git::remove_worker_worktree(&root, &dir, true).await;
@@ -5743,7 +6884,7 @@ mod tests {
         assert_eq!(host.state.agents["a"]["labels"]["aries.group"], "g1");
         assert_eq!(host.state.agents["b"]["labels"]["aries.group"], "");
         assert_eq!(host.state.agents["c"]["labels"]["aries.group"], "");
-        let first = events.try_recv().unwrap().to_string();
+        let first = events.try_recv().unwrap().text.as_str().to_owned();
         assert!(first.contains("sidebar_groups_update"), "{first}");
         let saved = State::load(dir.path()).unwrap();
         assert_eq!(saved.sidebar_groups, kept);
@@ -6127,9 +7268,11 @@ mod tests {
         host.update_agents(&["parent_1".into(), "worker_1".into()]);
         let mut seen = Vec::new();
         while let Ok(ev) = rx.try_recv() {
-            if ev.pointer("/message/type").and_then(Value::as_str) == Some("agent_update") {
+            let parsed: Value = serde_json::from_str(ev.text.as_str()).unwrap();
+            if parsed.pointer("/message/type").and_then(Value::as_str) == Some("agent_update") {
                 seen.push(
-                    ev.pointer("/message/payload/agent/id")
+                    parsed
+                        .pointer("/message/payload/agent/id")
                         .unwrap()
                         .as_str()
                         .unwrap()
@@ -6140,10 +7283,10 @@ mod tests {
         assert_eq!(seen, vec!["parent_1", "worker_1"]);
         assert!(host.usage_meta.contains_key("parent_1"));
 
-        // Identical repeated usage ticks should not spam updates; changed usage hits cached meta
-        // and preserves `orchStats` / `waitingOnWorkers`.
         host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
-        let ev1 = rx.try_recv().expect("usage update published");
+        let ev1: Value =
+            serde_json::from_str(rx.try_recv().expect("usage update published").text.as_str())
+                .unwrap();
         assert_eq!(
             ev1.pointer("/message/payload/agent/lastUsage/inputTokens"),
             Some(&json!(120))
@@ -6160,5 +7303,474 @@ mod tests {
             rx.try_recv().is_err(),
             "unchanged usage should not broadcast"
         );
+    }
+
+    #[test]
+    fn timelines_lru_evicts_idle_flushes_unsaved_and_pins_running_or_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        let total = MAX_WARM_TIMELINES + 10;
+        for i in 0..total {
+            let id = format!("ag_{i:03}");
+            state.agents.insert(
+                id.clone(),
+                json!({
+                    "id": id,
+                    "provider": "claude",
+                    "status": "idle",
+                    "cwd": home.display().to_string(),
+                    "archivedAt": Value::Null,
+                }),
+            );
+        }
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        host.state.agents.get_mut("ag_000").unwrap()["status"] = json!("running");
+        host.watch_agents(&["ag_001".to_owned()]);
+
+        for i in 0..total {
+            let id = format!("ag_{i:03}");
+            let tl = host.timeline(&id).unwrap();
+            tl.push(&json!({"type": "assistant_message", "text": format!("reply-{i}")}));
+        }
+
+        assert!(host.timelines.len() <= MAX_WARM_TIMELINES);
+        assert!(host.timelines.contains_key("ag_000"));
+        assert!(host.timelines.contains_key("ag_001"));
+        assert!(!host.timelines.contains_key("ag_002"));
+
+        let reloaded = host.timeline("ag_002").unwrap();
+        assert_eq!(reloaded.last_reply(), Some("reply-2"));
+
+        host.unwatch_agents(&["ag_001".to_owned()]);
+        assert!(!host.watched_agents.contains_key("ag_001"));
+    }
+
+    #[test]
+    fn is_artifact_uses_cache_and_invalidates_on_timeline_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(home.join("timelines")).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let img_a = work.join("a.png");
+        let img_b = work.join("b.png");
+        std::fs::write(&img_a, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(&img_b, b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let now_str = chrono::Utc::now().to_rfc3339();
+        let mut state = State::default();
+        state.agents.insert(
+            "ag_art".into(),
+            json!({
+                "id": "ag_art",
+                "cwd": work.display().to_string(),
+                "createdAt": now_str,
+                "updatedAt": now_str,
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut tl = Timeline::load(home.join("timelines/ag_art.jsonl")).unwrap();
+        tl.push(&json!({
+            "type": "tool_call",
+            "detail": {"type": "write", "filePath": img_a.display().to_string()}
+        }));
+        tl.save().unwrap();
+
+        let mut host = Host::new(home, state).unwrap();
+        assert!(host.is_artifact("ag_art", &img_a));
+        assert!(!host.is_artifact("ag_art", &img_b));
+        assert!(host.timelines.is_empty());
+        assert!(host.artifact_cache.contains_key("ag_art"));
+
+        host.append(
+            "ag_art",
+            json!({
+                "type": "tool_call",
+                "detail": {"type": "write", "filePath": img_b.display().to_string()}
+            }),
+        )
+        .unwrap();
+        assert!(host.is_artifact("ag_art", &img_b));
+    }
+
+    #[test]
+    fn automation_run_output_is_truncated_to_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        state.agents.insert(
+            "sched_ag".into(),
+            json!({
+                "id": "sched_ag",
+                "provider": "claude",
+                "status": "idle",
+                "cwd": home.display().to_string(),
+                "labels": {"aries.schedule-id": "s1", "aries.run-id": "r1"},
+                "archivedAt": Value::Null,
+            }),
+        );
+        state.runs.insert(
+            "s1".into(),
+            vec![json!({"id": "r1", "agentId": "sched_ag", "status": "running"})],
+        );
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        host.state.agents.get_mut("sched_ag").unwrap()["status"] = json!("running");
+        host.state.runs.get_mut("s1").unwrap()[0]["status"] = json!("running");
+        let huge = "a".repeat(AUTOMATION_OUTPUT_LIMIT + 5000);
+        host.append(
+            "sched_ag",
+            json!({"type": "assistant_message", "text": huge}),
+        )
+        .unwrap();
+        host.finished("sched_ag", &Outcome::Completed);
+        let out = host.state.runs["s1"][0]["output"].as_str().unwrap();
+        assert!(out.ends_with('…'));
+        assert_eq!(out.chars().count(), AUTOMATION_OUTPUT_LIMIT + 1);
+    }
+
+    #[test]
+    fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        state.agents.insert(
+            "ag_gen".into(),
+            json!({
+                "id": "ag_gen",
+                "provider": "claude",
+                "status": "idle",
+                "cwd": home.display().to_string(),
+                "title": "v1",
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        let stale_gen = host.persist_dirty_gen.get();
+        let stale_bytes = serde_json::to_vec(&host.state).unwrap();
+
+        host.state.agents.get_mut("ag_gen").unwrap()["title"] = json!("v2");
+        host.persist().unwrap();
+
+        let (_, state_outcome) = flush_disk_batch(
+            &host.home,
+            &host.io_lock,
+            Vec::new(),
+            Some(stale_bytes),
+            false,
+            stale_gen,
+        );
+        assert!(matches!(state_outcome, StateFlushOutcome::Synced(_)));
+        let on_disk = State::load(home).unwrap();
+        assert_eq!(on_disk.agents["ag_gen"]["title"], "v2");
+
+        let stale_batch = {
+            let tl = host.timeline("ag_gen").unwrap();
+            tl.push(&json!({"type": "user_message", "text": "m1", "messageId": "m1"}));
+            tl.push(&json!({"type": "tool_call", "callId": "c1", "status": "running"}));
+            tl.snapshot_unsaved_log().unwrap()
+        };
+        let stale_tl_gen = host.timeline_io_gen.get().wrapping_add(1);
+        host.timeline_io_gen.set(stale_tl_gen);
+
+        {
+            let tl = host.timelines.get_mut("ag_gen").unwrap();
+            tl.push(&json!({"type": "tool_call", "callId": "c1", "status": "completed"}));
+            save_timeline_with(&host.io_lock, &host.timeline_io_gen, tl).unwrap();
+        }
+
+        let (outcomes, _) = flush_disk_batch(
+            &host.home,
+            &host.io_lock,
+            vec![("ag_gen".into(), stale_tl_gen, stale_batch)],
+            None,
+            false,
+            0,
+        );
+        assert!(matches!(outcomes[0].2, TimelineFlushOutcome::Superseded));
+        let reloaded = Timeline::load(home.join("timelines/ag_gen.jsonl")).unwrap();
+        assert_eq!(reloaded.call("c1").unwrap()["status"], "completed");
+
+        let pre_cut_batch = {
+            let tl2 = host.timeline("ag_gen").unwrap();
+            tl2.push(&json!({"type": "user_message", "text": "m2", "messageId": "m2"}));
+            tl2.snapshot_unsaved_log().unwrap()
+        };
+        let pre_cut_gen = host.timeline_io_gen.get().wrapping_add(1);
+        host.timeline_io_gen.set(pre_cut_gen);
+        {
+            let tl2 = host.timelines.get_mut("ag_gen").unwrap();
+            assert!(cut_timeline_with(&host.io_lock, &host.timeline_io_gen, tl2, "m2").unwrap());
+        }
+        let (cut_outcomes, _) = flush_disk_batch(
+            &host.home,
+            &host.io_lock,
+            vec![("ag_gen".into(), pre_cut_gen, pre_cut_batch)],
+            None,
+            false,
+            0,
+        );
+        assert!(matches!(
+            cut_outcomes[0].2,
+            TimelineFlushOutcome::Superseded
+        ));
+        let after_cut = Timeline::load(home.join("timelines/ag_gen.jsonl")).unwrap();
+        assert!(after_cut.sent("m2").is_none());
+
+        let tl3 = host.timeline("ag_gen").unwrap();
+        tl3.push(&json!({"type": "user_message", "text": "m3", "messageId": "m3"}));
+        let pre_del_batch = tl3.snapshot_unsaved_log().unwrap();
+        let pre_del_gen = host.timeline_io_gen.get().wrapping_add(1);
+        host.timeline_io_gen.set(pre_del_gen);
+        host.forget(&["ag_gen".into()]).unwrap();
+        let (del_outcomes, _) = flush_disk_batch(
+            &host.home,
+            &host.io_lock,
+            vec![("ag_gen".into(), pre_del_gen, pre_del_batch)],
+            None,
+            false,
+            0,
+        );
+        assert!(matches!(
+            del_outcomes[0].2,
+            TimelineFlushOutcome::Superseded
+        ));
+        assert!(!home.join("timelines/ag_gen.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn shutdown_joins_flusher_and_flushes_coalesced_state_and_timelines() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                let home = dir.path();
+                let mut state = State::default();
+                state.agents.insert(
+                    "ag_sd".into(),
+                    json!({
+                        "id": "ag_sd",
+                        "provider": "claude",
+                        "status": "idle",
+                        "cwd": home.display().to_string(),
+                        "title": "before",
+                        "archivedAt": Value::Null,
+                    }),
+                );
+                let host = Rc::new(RefCell::new(Host::new(home.to_owned(), state).unwrap()));
+                start_background_flusher(&host);
+                {
+                    let mut h = host.borrow_mut();
+                    h.state.agents.get_mut("ag_sd").unwrap()["title"] = json!("after");
+                    h.persist_coalesced().unwrap();
+                    h.append(
+                        "ag_sd",
+                        json!({"type": "tool_call", "callId": "c1", "status": "running"}),
+                    )
+                    .unwrap();
+                }
+                flush_all_on_shutdown(&host).await;
+                assert!(host.borrow().io_flusher_task.is_none());
+                assert!(!host.borrow().io_background_active.get());
+                let on_disk = State::load(home).unwrap();
+                assert_eq!(on_disk.agents["ag_sd"]["title"], "after");
+                let tl = Timeline::load(home.join("timelines/ag_sd.jsonl")).unwrap();
+                assert_eq!(tl.call("c1").unwrap()["status"], "running");
+            })
+            .await;
+    }
+
+    #[test]
+    fn timeline_cut_lru_eviction_preserves_seq_floor_and_failed_save_refuses_eviction() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        let total = MAX_WARM_TIMELINES + 6;
+        for i in 0..total {
+            let id = format!("ag_{i:03}");
+            state.agents.insert(
+                id.clone(),
+                json!({
+                    "id": id,
+                    "provider": "claude",
+                    "status": "idle",
+                    "cwd": home.display().to_string(),
+                    "archivedAt": Value::Null,
+                }),
+            );
+        }
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        host.timeline("ag_000").unwrap();
+        {
+            let tl = host.timelines.get_mut("ag_000").unwrap();
+            tl.push(&json!({"type": "user_message", "text": "u1", "messageId": "u1"}));
+            tl.push(&json!({"type": "assistant_message", "text": "a1"}));
+            tl.push(&json!({"type": "user_message", "text": "u2", "messageId": "u2"}));
+            for n in 0..5 {
+                tl.push(
+                    &json!({"type": "tool_call", "callId": format!("t{n}"), "status": "completed"}),
+                );
+            }
+            save_timeline_with(&host.io_lock, &host.timeline_io_gen, tl).unwrap();
+            assert_eq!(tl.seq(), 8);
+            assert!(cut_timeline_with(&host.io_lock, &host.timeline_io_gen, tl, "u2").unwrap());
+            assert_eq!(tl.seq(), 8);
+        }
+
+        let blocked_path = home.join("timelines/ag_001.jsonl");
+        {
+            let tl = host.timeline("ag_001").unwrap();
+            tl.push(&json!({"type": "assistant_message", "text": "unsaved"}));
+        }
+        std::fs::create_dir_all(&blocked_path).unwrap();
+
+        for i in 2..total {
+            let id = format!("ag_{i:03}");
+            let _ = host.timeline(&id).unwrap();
+        }
+        assert!(!host.timelines.contains_key("ag_000"));
+        assert!(host.timelines.contains_key("ag_001"));
+        assert!(host.timelines.get("ag_001").unwrap().has_unsaved());
+
+        let reloaded = host.timeline("ag_000").unwrap();
+        assert_eq!(reloaded.seq(), 8);
+        assert_eq!(
+            reloaded.push(&json!({"type": "user_message", "text": "u3", "messageId": "u3"})),
+            9
+        );
+    }
+
+    #[test]
+    fn is_artifact_invalidates_after_rewind_deleted_file_and_symlink_repoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(home.join("timelines")).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let img_a = work.join("a.png");
+        let img_b = work.join("b.png");
+        std::fs::write(&img_a, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(&img_b, b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let now_str = chrono::Utc::now().to_rfc3339();
+        let mut state = State::default();
+        state.agents.insert(
+            "ag_rw".into(),
+            json!({
+                "id": "ag_rw",
+                "cwd": work.display().to_string(),
+                "createdAt": now_str,
+                "updatedAt": now_str,
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut host = Host::new(home, state).unwrap();
+        host.append(
+            "ag_rw",
+            json!({"type": "user_message", "text": "turn1", "messageId": "m1"}),
+        )
+        .unwrap();
+        host.append(
+            "ag_rw",
+            json!({"type": "tool_call", "detail": {"type": "write", "filePath": img_a.display().to_string()}}),
+        )
+        .unwrap();
+        host.append(
+            "ag_rw",
+            json!({"type": "user_message", "text": "turn2", "messageId": "m2"}),
+        )
+        .unwrap();
+        host.append(
+            "ag_rw",
+            json!({"type": "tool_call", "detail": {"type": "write", "filePath": img_b.display().to_string()}}),
+        )
+        .unwrap();
+
+        assert!(host.is_artifact("ag_rw", &img_a));
+        assert!(host.is_artifact("ag_rw", &img_b));
+
+        host.rewinds
+            .insert("ag_rw".into(), (json!("req-1"), "m2".into(), true));
+        host.heard("ag_rw", Event::Rewound(Ok(())));
+        assert!(host.is_artifact("ag_rw", &img_a));
+        assert!(!host.is_artifact("ag_rw", &img_b));
+
+        std::fs::remove_file(&img_a).unwrap();
+        assert!(!host.is_artifact("ag_rw", &img_a));
+
+        #[cfg(unix)]
+        {
+            let target_1 = work.join("t1.png");
+            let target_2 = work.join("t2.png");
+            let link = work.join("link.png");
+            std::fs::write(&target_1, b"\x89PNG\r\n\x1a\n").unwrap();
+            std::fs::write(&target_2, b"\x89PNG\r\n\x1a\n").unwrap();
+            std::os::unix::fs::symlink(&target_1, &link).unwrap();
+            host.append(
+                "ag_rw",
+                json!({"type": "tool_call", "detail": {"type": "write", "filePath": link.display().to_string()}}),
+            )
+            .unwrap();
+            assert!(host.is_artifact("ag_rw", &target_1));
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&target_2, &link).unwrap();
+            assert!(!host.is_artifact("ag_rw", &target_1));
+            assert!(host.is_artifact("ag_rw", &target_2));
+        }
+    }
+
+    #[test]
+    fn append_stamps_at_on_tool_call_and_assistant_message_but_not_reasoning() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        state.agents.insert(
+            "ag_at".into(),
+            json!({
+                "id": "ag_at",
+                "provider": "claude",
+                "status": "idle",
+                "cwd": home.display().to_string(),
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        host.append(
+            "ag_at",
+            json!({"type": "tool_call", "callId": "c1", "status": "running"}),
+        )
+        .unwrap();
+        host.append("ag_at", json!({"type": "reasoning", "text": "thinking"}))
+            .unwrap();
+        host.append(
+            "ag_at",
+            json!({"type": "assistant_message", "text": "answer"}),
+        )
+        .unwrap();
+        host.append(
+            "ag_at",
+            json!({
+                "type": "tool_call",
+                "callId": "c2",
+                "status": "completed",
+                "at": "2026-01-01T00:00:00Z",
+            }),
+        )
+        .unwrap();
+
+        let items: Vec<Value> = host.timeline("ag_at").unwrap().items().cloned().collect();
+        assert_eq!(items.len(), 4);
+
+        let tool_at = items[0]["at"].as_str().expect("tool_call must carry at");
+        assert!(chrono::DateTime::parse_from_rfc3339(tool_at).is_ok());
+
+        assert!(items[1].get("at").is_none());
+
+        let assistant_at = items[2]["at"]
+            .as_str()
+            .expect("assistant_message must carry at");
+        assert!(chrono::DateTime::parse_from_rfc3339(assistant_at).is_ok());
+
+        assert_eq!(items[3]["at"], "2026-01-01T00:00:00Z");
     }
 }

@@ -16,9 +16,9 @@
 
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    fs, io,
-    io::Write,
+    collections::{BTreeSet, HashMap},
+    fs,
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
 };
 
@@ -42,6 +42,12 @@ pub enum InterruptionKind {
 pub struct TurnInterruption {
     pub message: String,
     pub kind: InterruptionKind,
+}
+
+pub struct UnsavedLog {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+    pub rows: Vec<(u64, u64)>,
 }
 
 pub struct Timeline {
@@ -112,58 +118,96 @@ pub fn remove(home: &Path, agent: &str) -> io::Result<()> {
 }
 
 impl Timeline {
-    /// Reads the deduplicated items of a timeline log on disk without mutating
-    /// or rewriting the file, and without allocating a `Timeline` for caching.
     pub fn read_items(path: &Path) -> io::Result<Vec<Value>> {
-        let mut rows = BTreeMap::new();
-        match fs::read_to_string(path) {
-            Ok(log) => {
-                for line in log.lines() {
-                    let Ok(row) = serde_json::from_str::<Value>(line) else {
+        let mut rows: Vec<(u64, Value)> = Vec::new();
+        let mut by_start: HashMap<u64, usize> = HashMap::new();
+        let mut sorted = true;
+        let mut last_start = 0u64;
+        match fs::File::open(path) {
+            Ok(file) => {
+                let mut reader = BufReader::new(file);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line)? == 0 {
+                        break;
+                    }
+                    let Ok(mut row) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
                     let (Some(start), Some(_end)) = (row["s"].as_u64(), row["e"].as_u64()) else {
                         continue;
                     };
-                    rows.insert(start, row["i"].clone());
+                    let item = row["i"].take();
+                    if let Some(&idx) = by_start.get(&start) {
+                        rows[idx].1 = item;
+                    } else {
+                        if !rows.is_empty() && start < last_start {
+                            sorted = false;
+                        }
+                        last_start = start;
+                        by_start.insert(start, rows.len());
+                        rows.push((start, item));
+                    }
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        Ok(rows.into_values().collect())
+        drop(by_start);
+        if !sorted {
+            rows.sort_by_key(|(start, _)| *start);
+        }
+        Ok(rows.into_iter().map(|(_, item)| item).collect())
     }
 
     pub fn load(path: PathBuf) -> io::Result<Self> {
-        let mut rows = BTreeMap::new();
-        let mut lines = 0;
-        match fs::read_to_string(&path) {
-            Ok(log) => {
-                for line in log.lines() {
-                    // A line cut short by a crash is the last one, and
-                    // the row it was for is in an earlier line or lost
-                    // with the reply that was being written.
-                    let Ok(row) = serde_json::from_str::<Value>(line) else {
+        let mut rows: Vec<Row> = Vec::new();
+        let mut by_start: HashMap<u64, usize> = HashMap::new();
+        let mut sorted = true;
+        let mut last_start = 0u64;
+        let mut lines = 0usize;
+        let mut seq_floor = 0u64;
+        match fs::File::open(&path) {
+            Ok(file) => {
+                let mut reader = BufReader::new(file);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line)? == 0 {
+                        break;
+                    }
+                    let Ok(mut row) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
+                    if let Some(floor) = row["seqFloor"].as_u64() {
+                        seq_floor = seq_floor.max(floor);
+                        continue;
+                    }
                     let (Some(start), Some(end)) = (row["s"].as_u64(), row["e"].as_u64()) else {
                         continue;
                     };
                     lines += 1;
-                    rows.insert(
-                        start,
-                        Row {
-                            start,
-                            end,
-                            item: row["i"].clone(),
-                        },
-                    );
+                    let item = row["i"].take();
+                    if let Some(&idx) = by_start.get(&start) {
+                        rows[idx] = Row { start, end, item };
+                    } else {
+                        if !rows.is_empty() && start < last_start {
+                            sorted = false;
+                        }
+                        last_start = start;
+                        by_start.insert(start, rows.len());
+                        rows.push(Row { start, end, item });
+                    }
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        let rows: Vec<Row> = rows.into_values().collect();
+        drop(by_start);
+        if !sorted {
+            rows.sort_by_key(|row| row.start);
+        }
         let mut call_index = HashMap::new();
         for (idx, row) in rows.iter().enumerate() {
             if row.item["type"] == "tool_call"
@@ -172,59 +216,116 @@ impl Timeline {
                 call_index.insert(call.to_owned(), idx);
             }
         }
+        let max_end = rows.iter().map(|row| row.end).max().unwrap_or(0);
         let timeline = Self {
-            seq: rows.iter().map(|row| row.end).max().unwrap_or(0),
+            seq: max_end.max(seq_floor),
             unsaved: BTreeSet::new(),
             call_index,
             rows,
             path,
         };
-        // Mostly superseded lines: written again as the rows alone.
         if lines > 64 && lines > timeline.rows.len() * 2 {
-            timeline.rewrite()?;
+            timeline.rewrite_slice(&timeline.rows)?;
         }
         Ok(timeline)
+    }
+
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    pub fn rows_len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        !self.unsaved.is_empty()
     }
 
     fn line(row: &Row) -> String {
         format!("{}\n", json!({"s":row.start,"e":row.end,"i":row.item}))
     }
 
-    fn rewrite(&self) -> io::Result<()> {
+    fn rewrite_slice(&self, rows: &[Row]) -> io::Result<()> {
         let dir = self
             .path
             .parent()
             .ok_or_else(|| io::Error::other("No timeline directory"))?;
+        fs::create_dir_all(dir)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        for row in &self.rows {
+        let max_end = rows.iter().map(|row| row.end).max().unwrap_or(0);
+        for row in rows {
             file.write_all(Self::line(row).as_bytes())?;
+        }
+        if self.seq > max_end {
+            file.write_all(format!("{}\n", json!({"seqFloor": self.seq})).as_bytes())?;
         }
         file.as_file().sync_all()?;
         file.persist(&self.path)?;
         Ok(())
     }
 
-    /// Writes the rows changed since the last call.
-    pub fn save(&mut self) -> io::Result<()> {
+    pub fn snapshot_unsaved_log(&self) -> Option<UnsavedLog> {
         if self.unsaved.is_empty() {
-            return Ok(());
+            return None;
         }
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut log = String::new();
+        let mut bytes = Vec::new();
+        let mut rows = Vec::with_capacity(self.unsaved.len());
         for &start in &self.unsaved {
             if let Ok(idx) = self.rows.binary_search_by_key(&start, |row| row.start) {
-                log.push_str(&Self::line(&self.rows[idx]));
+                let row = &self.rows[idx];
+                bytes.extend_from_slice(Self::line(row).as_bytes());
+                rows.push((row.start, row.end));
             }
+        }
+        (!bytes.is_empty()).then_some(UnsavedLog {
+            path: self.path.clone(),
+            bytes,
+            rows,
+        })
+    }
+
+    pub fn ack_saved(&mut self, rows: &[(u64, u64)]) {
+        for &(start, end) in rows {
+            let clear = match self.rows.binary_search_by_key(&start, |row| row.start) {
+                Ok(idx) => self.rows[idx].end <= end,
+                Err(_) => true,
+            };
+            if clear {
+                self.unsaved.remove(&start);
+            }
+        }
+    }
+
+    pub fn append_log(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
         }
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)?;
-        file.write_all(log.as_bytes())?;
-        file.sync_data()?;
-        self.unsaved.clear();
+            .open(path)?;
+        file.write_all(bytes)?;
+        if sync {
+            file.sync_data()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn save(&mut self) -> io::Result<()> {
+        let Some(batch) = self.snapshot_unsaved_log() else {
+            return Ok(());
+        };
+        Self::append_log(&batch.path, &batch.bytes, false)?;
+        self.ack_saved(&batch.rows);
         Ok(())
     }
 
@@ -337,19 +438,17 @@ impl Timeline {
     /// Drops the message sent as `message_id` and everything after it.
     /// Places in the stream are not given again: what follows starts
     /// after the last one there was.
-    pub fn cut(&mut self, message_id: &str) -> io::Result<()> {
+    pub fn cut(&mut self, message_id: &str) -> io::Result<bool> {
         let Some(at) = self.rows.iter().position(|row| {
             row.item["type"] == "user_message" && row.item["messageId"] == message_id
         }) else {
-            return Ok(());
+            return Ok(false);
         };
+        self.rewrite_slice(&self.rows[..at])?;
         self.rows.truncate(at);
         self.call_index.retain(|_, idx| *idx < at);
         self.unsaved.clear();
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        self.rewrite()
+        Ok(true)
     }
 
     /// Whether nothing has been said in it, as far as it knows.
@@ -802,5 +901,48 @@ mod tests {
         let page = rows.page("a", &json!({}));
         assert_eq!(starts(&page), [(1, 1), (2, 3), (4, 4)]);
         assert_eq!(page["entries"][1]["item"]["waitingForNetwork"], true);
+    }
+
+    #[test]
+    fn cut_persists_seq_floor_and_transient_save_error_preserves_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.jsonl");
+        let mut rows = Timeline::load(path.clone()).unwrap();
+        rows.push(&json!({"type":"user_message","text":"first","messageId":"m1"}));
+        rows.push(&json!({"type":"assistant_message","text":"reply 1"}));
+        rows.push(&json!({"type":"user_message","text":"second","messageId":"m2"}));
+        rows.push(&json!({"type":"assistant_message","text":"reply 2"}));
+        rows.push(&json!({"type":"tool_call","callId":"c1","status":"completed"}));
+        rows.save().unwrap();
+        assert_eq!(rows.seq(), 5);
+
+        assert!(rows.cut("m2").unwrap());
+        assert_eq!(rows.seq(), 5);
+        assert_eq!(rows.rows_len(), 2);
+
+        let mut reloaded = Timeline::load(path.clone()).unwrap();
+        assert_eq!(reloaded.seq(), 5);
+        assert_eq!(reloaded.rows_len(), 2);
+        assert_eq!(
+            reloaded.push(&json!({"type":"user_message","text":"third","messageId":"m3"})),
+            6
+        );
+
+        assert!(reloaded.cut("m1").unwrap());
+        let empty_reloaded = Timeline::load(path).unwrap();
+        assert!(empty_reloaded.is_empty());
+        assert_eq!(empty_reloaded.seq(), 6);
+
+        let blocked = dir.path().join("blocked.jsonl");
+        let mut failing = Timeline::load(blocked.clone()).unwrap();
+        failing.push(&json!({"type":"user_message","text":"keep me","messageId":"k1"}));
+        fs::create_dir(&blocked).unwrap();
+        assert!(failing.save().is_err());
+        assert!(failing.has_unsaved());
+        fs::remove_dir(&blocked).unwrap();
+        failing.save().unwrap();
+        assert!(!failing.has_unsaved());
+        let recovered = Timeline::load(blocked).unwrap();
+        assert_eq!(recovered.sent("k1"), Some(1));
     }
 }

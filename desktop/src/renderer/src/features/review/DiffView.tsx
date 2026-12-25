@@ -1,5 +1,5 @@
 import { FileWarning, Pencil, Plus, TextQuote, Trash2 } from 'lucide-react'
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -29,6 +29,16 @@ interface Anchor {
   side: Side
   line: number
 }
+
+export interface MarkedSegment {
+  text: string
+  style?: Record<string, string>
+  marked: boolean
+}
+
+const NO_COMMENTS: LineComment[] = []
+
+const anchorKey = (side: Side, line: number): string => `${side}:${line}`
 
 const inRange = (r: LineRange | null, a: Anchor | undefined) =>
   !!r && !!a && r.side === a.side && a.line >= r.start && a.line <= r.end
@@ -69,7 +79,51 @@ export function linesLabel(r: { start: number; end: number }): string {
   return r.start === r.end ? tf('Line {}', r.start) : tf('Lines {}–{}', r.start, r.end)
 }
 
-function Code({ content, tokens, marks, kind }: { content: string; tokens?: Token[]; marks?: Span[]; kind: LineKind }) {
+export function splitMarkedTokens(pieces: readonly Token[], marks: readonly Span[]): MarkedSegment[] {
+  const out: MarkedSegment[] = []
+  let at = 0
+  let mi = 0
+  for (let p = 0; p < pieces.length; p++) {
+    const tok = pieces[p]
+    let from = 0
+    while (from < tok.content.length) {
+      const pos = at + from
+      while (mi < marks.length && marks[mi][1] <= pos) mi++
+      const cur = mi < marks.length ? marks[mi] : undefined
+      const inside = !!cur && pos >= cur[0]
+      const next = inside ? cur[1] : cur ? cur[0] : Number.POSITIVE_INFINITY
+      const to = Math.min(tok.content.length, next - at)
+      out.push({ text: tok.content.slice(from, to), style: tok.style, marked: inside })
+      from = to
+    }
+    at += tok.content.length
+  }
+  return out
+}
+
+export function indexCommentsByAnchor(comments: readonly LineComment[]): Map<string, LineComment[]> {
+  const map = new Map<string, LineComment[]>()
+  for (let i = 0; i < comments.length; i++) {
+    const c = comments[i]
+    const k = anchorKey(c.side, c.end)
+    const bucket = map.get(k)
+    if (bucket) bucket.push(c)
+    else map.set(k, [c])
+  }
+  return map
+}
+
+const Code = memo(function Code({
+  content,
+  tokens,
+  marks,
+  kind,
+}: {
+  content: string
+  tokens?: Token[]
+  marks?: Span[]
+  kind: LineKind
+}) {
   if (!content) return <>{'\u200b'}</>
   const pieces: Token[] = tokens ?? [{ content }]
   if (!marks?.length) {
@@ -83,34 +137,23 @@ function Code({ content, tokens, marks, kind }: { content: string; tokens?: Toke
       </>
     )
   }
-  const out: ReactNode[] = []
-  let at = 0
-  let key = 0
-  for (const tok of pieces) {
-    let from = 0
-    while (from < tok.content.length) {
-      const pos = at + from
-      const inside = marks.find(([f, e]) => pos >= f && pos < e)
-      const next = inside ? inside[1] : Math.min(...marks.map(([f]) => (f > pos ? f : Number.POSITIVE_INFINITY)))
-      const to = Math.min(tok.content.length, next - at)
-      const text = tok.content.slice(from, to)
-      out.push(
-        inside ? (
-          <mark key={key++} style={tok.style} className={cn('rounded-[2px] text-inherit', wordTone[kind])}>
-            {text}
+  const segs = splitMarkedTokens(pieces, marks)
+  return (
+    <>
+      {segs.map((seg, i) =>
+        seg.marked ? (
+          <mark key={i} style={seg.style} className={cn('rounded-[2px] text-inherit', wordTone[kind])}>
+            {seg.text}
           </mark>
         ) : (
-          <span key={key++} style={tok.style}>
-            {text}
+          <span key={i} style={seg.style}>
+            {seg.text}
           </span>
         ),
-      )
-      from = to
-    }
-    at += tok.content.length
-  }
-  return <>{out}</>
-}
+      )}
+    </>
+  )
+})
 
 export function DiffNotice({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
@@ -224,10 +267,218 @@ function AddButton({ onStart, className }: { onStart: () => void; className?: st
   )
 }
 
+function RowComments({
+  comments,
+  draft,
+  canRemove,
+  onRemove,
+  onSaveDraft,
+  onCancelDraft,
+}: {
+  comments: readonly LineComment[]
+  draft: LineRange | null
+  canRemove: boolean
+  onRemove: (id: string) => void
+  onSaveDraft: (range: LineRange, text: string) => void
+  onCancelDraft: () => void
+}) {
+  if (!comments.length && !draft) return null
+  return (
+    <div className="py-0.5">
+      {comments.map((c) => (
+        <CommentCard key={c.id} comment={c} onRemove={canRemove ? () => onRemove(c.id) : undefined} />
+      ))}
+      {draft && <CommentDraft range={draft} onCancel={onCancelDraft} onSave={(text) => onSaveDraft(draft, text)} />}
+    </div>
+  )
+}
+
+function unifiedAnchorOf(r: UnifiedRow): Anchor | undefined {
+  return r.kind === 'remove'
+    ? r.oldLine
+      ? { side: 'old', line: r.oldLine }
+      : undefined
+    : r.newLine
+      ? { side: 'new', line: r.newLine }
+      : undefined
+}
+
+function splitCellAnchor(cell: SplitCell | undefined, pair: SplitRow, left: boolean): Anchor | undefined {
+  if (!cell) return undefined
+  if (cell.kind === 'context')
+    return left ? (pair.new ? { side: 'new', line: pair.new.line } : undefined) : { side: 'new', line: cell.line }
+  return { side: cell.kind === 'remove' ? 'old' : 'new', line: cell.line }
+}
+
+const UnifiedDiffRow = memo(function UnifiedDiffRow({
+  row,
+  tokens,
+  marks,
+  numW,
+  codeClass,
+  marked,
+  commentable,
+  comments,
+  draft,
+  canRemove,
+  onStart,
+  onEnter,
+  onRemove,
+  onSaveDraft,
+  onCancelDraft,
+}: {
+  row: UnifiedRow
+  tokens?: Token[]
+  marks?: Span[]
+  numW: string
+  codeClass: string
+  marked: boolean
+  commentable: boolean
+  comments: readonly LineComment[]
+  draft: LineRange | null
+  canRemove: boolean
+  onStart: (side: Side, line: number) => void
+  onEnter: (side: Side, line: number) => void
+  onRemove: (id: string) => void
+  onSaveDraft: (range: LineRange, text: string) => void
+  onCancelDraft: () => void
+}) {
+  const anchor = unifiedAnchorOf(row)
+  return (
+    <>
+      <div
+        data-anchor={anchor ? anchorKey(anchor.side, anchor.line) : undefined}
+        data-kind={row.kind}
+        onPointerEnter={anchor ? () => onEnter(anchor.side, anchor.line) : undefined}
+        className={cn('group/row relative grid', rowTone[row.kind], marked && 'bg-primary/15')}
+        style={{ gridTemplateColumns: `${numW} ${numW} 3px minmax(0,1fr)` }}
+      >
+        <span className="pr-1.5 text-right text-muted-foreground tabular-nums select-none">{row.oldLine ?? ''}</span>
+        <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{row.newLine ?? ''}</span>
+        <span className={barTone[row.kind]} />
+        <span className={codeClass} data-code="">
+          <Code content={row.content} tokens={tokens} marks={marks} kind={row.kind} />
+        </span>
+        {commentable && anchor && (
+          <AddButton onStart={() => onStart(anchor.side, anchor.line)} className="left-[calc(var(--w)*2-14px)]" />
+        )}
+      </div>
+      {commentable && (
+        <RowComments
+          comments={comments}
+          draft={draft}
+          canRemove={canRemove}
+          onRemove={onRemove}
+          onSaveDraft={onSaveDraft}
+          onCancelDraft={onCancelDraft}
+        />
+      )}
+    </>
+  )
+})
+
+const SplitDiffRow = memo(function SplitDiffRow({
+  row,
+  oldTokens,
+  newTokens,
+  oldMarks,
+  newMarks,
+  numW,
+  codeClass,
+  markedOld,
+  markedNew,
+  commentable,
+  commentsOld,
+  commentsNew,
+  draft,
+  canRemove,
+  onStart,
+  onEnter,
+  onRemove,
+  onSaveDraft,
+  onCancelDraft,
+}: {
+  row: SplitRow
+  oldTokens?: Token[]
+  newTokens?: Token[]
+  oldMarks?: Span[]
+  newMarks?: Span[]
+  numW: string
+  codeClass: string
+  markedOld: boolean
+  markedNew: boolean
+  commentable: boolean
+  commentsOld: readonly LineComment[]
+  commentsNew: readonly LineComment[]
+  draft: LineRange | null
+  canRemove: boolean
+  onStart: (side: Side, line: number) => void
+  onEnter: (side: Side, line: number) => void
+  onRemove: (id: string) => void
+  onSaveDraft: (range: LineRange, text: string) => void
+  onCancelDraft: () => void
+}) {
+  const a = splitCellAnchor(row.old, row, true)
+  const b = splitCellAnchor(row.new, row, false)
+  const renderCell = (
+    cell: SplitCell | undefined,
+    anchor: Anchor | undefined,
+    left: boolean,
+    on: boolean,
+    tokens: Token[] | undefined,
+    marks: Span[] | undefined,
+  ) => {
+    if (!cell) return <div className={cn('bg-muted/50', left && 'border-r border-border/70')} />
+    return (
+      <div
+        data-anchor={anchor ? anchorKey(anchor.side, anchor.line) : undefined}
+        data-kind={cell.kind}
+        onPointerEnter={anchor ? () => onEnter(anchor.side, anchor.line) : undefined}
+        className={cn(
+          'group/row relative grid min-w-0',
+          rowTone[cell.kind],
+          on && 'bg-primary/15',
+          left && 'border-r border-border/70',
+        )}
+        style={{ gridTemplateColumns: `${numW} 3px minmax(0,1fr)` }}
+      >
+        <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{cell.line}</span>
+        <span className={barTone[cell.kind]} />
+        <span className={codeClass} data-code="">
+          <Code content={cell.content} tokens={tokens} marks={marks} kind={cell.kind} />
+        </span>
+        {commentable && anchor && (
+          <AddButton onStart={() => onStart(anchor.side, anchor.line)} className="left-[calc(var(--w)-14px)]" />
+        )}
+      </div>
+    )
+  }
+  const combined =
+    commentsOld.length === 0 ? commentsNew : commentsNew.length === 0 ? commentsOld : [...commentsOld, ...commentsNew]
+  return (
+    <>
+      <div className="grid grid-cols-2">
+        {renderCell(row.old, a, true, markedOld, oldTokens, oldMarks)}
+        {renderCell(row.new, b, false, markedNew, newTokens, newMarks)}
+      </div>
+      {commentable && (
+        <RowComments
+          comments={combined}
+          draft={draft}
+          canRemove={canRemove}
+          onRemove={onRemove}
+          onSaveDraft={onSaveDraft}
+          onCancelDraft={onCancelDraft}
+        />
+      )}
+    </>
+  )
+})
+
 export function DiffView({
   file,
   layout,
-  comments = [],
+  comments = NO_COMMENTS,
   onComment,
   onRemoveComment,
   onQuote,
@@ -248,7 +499,15 @@ export function DiffView({
   const [pill, setPill] = useState<(LineRange & { x: number; y: number; words: string }) | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const commentable = !!onComment
+  const canRemove = !!onRemoveComment
   const selectable = commentable || !!onQuote
+
+  const dragRef = useRef(drag)
+  dragRef.current = drag
+  const onCommentRef = useRef(onComment)
+  onCommentRef.current = onComment
+  const onRemoveRef = useRef(onRemoveComment)
+  onRemoveRef.current = onRemoveComment
 
   useEffect(() => {
     if (!drag) return
@@ -274,13 +533,28 @@ export function DiffView({
     : null
   const marked = dragRange ?? draft
 
-  const start = (a: Anchor) => {
+  const onStart = useCallback((side: Side, line: number) => {
     setPill(null)
-    setDrag({ side: a.side, from: a.line, to: a.line })
-  }
-  const enter = (a: Anchor | undefined) => {
-    if (drag && a && a.side === drag.side) setDrag({ ...drag, to: a.line })
-  }
+    setDrag({ side, from: line, to: line })
+  }, [])
+
+  const onEnter = useCallback((side: Side, line: number) => {
+    const cur = dragRef.current
+    if (cur && cur.side === side && cur.to !== line) setDrag({ ...cur, to: line })
+  }, [])
+
+  const onRemove = useCallback((id: string) => {
+    onRemoveRef.current?.(id)
+  }, [])
+
+  const onSaveDraft = useCallback((range: LineRange, text: string) => {
+    onCommentRef.current?.(range, text)
+    setDraft(null)
+  }, [])
+
+  const onCancelDraft = useCallback(() => {
+    setDraft(null)
+  }, [])
 
   const onMouseUp = () => {
     if (!selectable || drag) return
@@ -315,31 +589,28 @@ export function DiffView({
 
   const unified = useMemo(() => (layout === 'unified' ? unifiedRows(file) : []), [file, layout])
   const split = useMemo(() => (layout === 'split' ? splitRows(file) : []), [file, layout])
+  const commentsByAnchor = useMemo(() => indexCommentsByAnchor(comments), [comments])
 
-  const placed = new Set<string>()
-  const commentsAt = (anchors: (Anchor | undefined)[]): ReactNode => {
-    const here = comments.filter((c) => anchors.some((a) => a && a.side === c.side && a.line === c.end))
-    const isDraft = draft && anchors.some((a) => a && a.side === draft.side && a.line === draft.end)
-    if (!here.length && !isDraft) return null
-    for (const c of here) placed.add(c.id)
-    return (
-      <div className="py-0.5">
-        {here.map((c) => (
-          <CommentCard key={c.id} comment={c} onRemove={onRemoveComment && (() => onRemoveComment(c.id))} />
-        ))}
-        {isDraft && draft && (
-          <CommentDraft
-            range={draft}
-            onCancel={() => setDraft(null)}
-            onSave={(text) => {
-              onComment?.(draft, text)
-              setDraft(null)
-            }}
-          />
-        )}
-      </div>
-    )
-  }
+  const strays = useMemo(() => {
+    if (!comments.length) return NO_COMMENTS
+    const valid = new Set<string>()
+    if (layout === 'unified') {
+      for (const r of unified) {
+        if (r.type !== 'line') continue
+        const a = unifiedAnchorOf(r)
+        if (a) valid.add(anchorKey(a.side, a.line))
+      }
+    } else {
+      for (const r of split) {
+        if (r.type !== 'pair') continue
+        const a = splitCellAnchor(r.old, r, true)
+        const b = splitCellAnchor(r.new, r, false)
+        if (a) valid.add(anchorKey(a.side, a.line))
+        if (b) valid.add(anchorKey(b.side, b.line))
+      }
+    }
+    return comments.filter((c) => !valid.has(anchorKey(c.side, c.end)))
+  }, [comments, layout, unified, split])
 
   if (file.status === 'binary') return <DiffNotice>{t('Binary file not shown')}</DiffNotice>
   if (file.status === 'too_large') {
@@ -361,8 +632,6 @@ export function DiffView({
 
   const maxLine = file.hunks.reduce((m, h) => Math.max(m, h.oldStart + h.oldCount, h.newStart + h.newCount), 0)
   const numW = `${Math.max(2, String(maxLine).length) + 1.2}ch`
-  const tok = (hunk: number, index: number): Token[] | undefined => tokens?.get(`${hunk}:${index}`)
-  const mark = (hunk: number, index: number): Span[] | undefined => marks.get(`${hunk}:${index}`)
   const codeClass = cn(
     'shiki selectable pr-3 pl-3',
     wrap ? 'break-words whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-hidden whitespace-pre',
@@ -370,97 +639,79 @@ export function DiffView({
 
   const hunkRow = (h: HunkHeader) => <div key={`h${h.hunk}`} className="h-5 bg-muted/70" aria-hidden />
 
-  const renderUnified = (r: UnifiedRow, i: number) => {
-    const anchor: Anchor | undefined =
-      r.kind === 'remove'
-        ? r.oldLine
-          ? { side: 'old', line: r.oldLine }
-          : undefined
-        : r.newLine
-          ? { side: 'new', line: r.newLine }
-          : undefined
-    const on = inRange(marked, anchor)
-    return (
-      <Fragment key={anchor ? `u:${anchor.side}:${anchor.line}` : i}>
-        <div
-          data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
-          data-kind={r.kind}
-          onPointerEnter={() => enter(anchor)}
-          className={cn('group/row relative grid', rowTone[r.kind], on && 'bg-primary/15')}
-          style={{ gridTemplateColumns: `${numW} ${numW} 3px minmax(0,1fr)` }}
-        >
-          <span className="pr-1.5 text-right text-muted-foreground tabular-nums select-none">{r.oldLine ?? ''}</span>
-          <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{r.newLine ?? ''}</span>
-          <span className={barTone[r.kind]} />
-          <span className={codeClass} data-code="">
-            <Code content={r.content} tokens={tok(r.hunk, r.index)} marks={mark(r.hunk, r.index)} kind={r.kind} />
-          </span>
-          {commentable && anchor && (
-            <AddButton onStart={() => start(anchor)} className="left-[calc(var(--w)*2-14px)]" />
-          )}
-        </div>
-        {commentable && commentsAt([anchor])}
-      </Fragment>
-    )
-  }
-
-  const cellAnchor = (cell: SplitCell | undefined, pair: SplitRow, left: boolean): Anchor | undefined => {
-    if (!cell) return undefined
-    if (cell.kind === 'context')
-      return left ? (pair.new ? { side: 'new', line: pair.new.line } : undefined) : { side: 'new', line: cell.line }
-    return { side: cell.kind === 'remove' ? 'old' : 'new', line: cell.line }
-  }
-
-  const renderCell = (cell: SplitCell | undefined, anchor: Anchor | undefined, left: boolean) => {
-    const on = inRange(marked, anchor)
-    if (!cell) return <div className={cn('bg-muted/50', left && 'border-r border-border/70')} />
-    return (
-      <div
-        data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
-        data-kind={cell.kind}
-        onPointerEnter={() => enter(anchor)}
-        className={cn(
-          'group/row relative grid min-w-0',
-          rowTone[cell.kind],
-          on && 'bg-primary/15',
-          left && 'border-r border-border/70',
-        )}
-        style={{ gridTemplateColumns: `${numW} 3px minmax(0,1fr)` }}
-      >
-        <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{cell.line}</span>
-        <span className={barTone[cell.kind]} />
-        <span className={codeClass} data-code="">
-          <Code
-            content={cell.content}
-            tokens={tok(cell.hunk, cell.index)}
-            marks={mark(cell.hunk, cell.index)}
-            kind={cell.kind}
-          />
-        </span>
-        {commentable && anchor && <AddButton onStart={() => start(anchor)} className="left-[calc(var(--w)-14px)]" />}
-      </div>
-    )
-  }
-
-  const renderPair = (r: SplitRow) => {
-    const a = cellAnchor(r.old, r, true)
-    const b = cellAnchor(r.new, r, false)
-    return (
-      <Fragment key={`p:${a?.side}:${a?.line}:${b?.side}:${b?.line}`}>
-        <div className="grid grid-cols-2">
-          {renderCell(r.old, a, true)}
-          {renderCell(r.new, b, false)}
-        </div>
-        {commentable && commentsAt([a, b])}
-      </Fragment>
-    )
-  }
-
   const body =
     layout === 'unified'
-      ? unified.map((r, i) => (r.type === 'hunk' ? hunkRow(r) : renderUnified(r, i)))
-      : split.map((r) => (r.type === 'hunk' ? hunkRow(r) : renderPair(r)))
-  const strays = comments.filter((c) => !placed.has(c.id))
+      ? unified.map((r, i) => {
+          if (r.type === 'hunk') return hunkRow(r)
+          const anchor = unifiedAnchorOf(r)
+          const k = anchor ? anchorKey(anchor.side, anchor.line) : ''
+          const rowComments = commentable && k ? (commentsByAnchor.get(k) ?? NO_COMMENTS) : NO_COMMENTS
+          const rowDraft =
+            commentable && draft && anchor && draft.side === anchor.side && draft.end === anchor.line ? draft : null
+          const rowKey = `${r.hunk}:${r.index}`
+          return (
+            <UnifiedDiffRow
+              key={anchor ? `u:${k}` : i}
+              row={r}
+              tokens={tokens?.get(rowKey)}
+              marks={marks.get(rowKey)}
+              numW={numW}
+              codeClass={codeClass}
+              marked={inRange(marked, anchor)}
+              commentable={commentable}
+              comments={rowComments}
+              draft={rowDraft}
+              canRemove={canRemove}
+              onStart={onStart}
+              onEnter={onEnter}
+              onRemove={onRemove}
+              onSaveDraft={onSaveDraft}
+              onCancelDraft={onCancelDraft}
+            />
+          )
+        })
+      : split.map((r) => {
+          if (r.type === 'hunk') return hunkRow(r)
+          const a = splitCellAnchor(r.old, r, true)
+          const b = splitCellAnchor(r.new, r, false)
+          const ka = a ? anchorKey(a.side, a.line) : ''
+          const kb = b ? anchorKey(b.side, b.line) : ''
+          const commentsOld = commentable && ka ? (commentsByAnchor.get(ka) ?? NO_COMMENTS) : NO_COMMENTS
+          const commentsNew = commentable && kb && kb !== ka ? (commentsByAnchor.get(kb) ?? NO_COMMENTS) : NO_COMMENTS
+          const rowDraft =
+            commentable &&
+            draft &&
+            ((a && draft.side === a.side && draft.end === a.line) ||
+              (b && draft.side === b.side && draft.end === b.line))
+              ? draft
+              : null
+          const oldKey = r.old ? `${r.old.hunk}:${r.old.index}` : ''
+          const newKey = r.new ? `${r.new.hunk}:${r.new.index}` : ''
+          return (
+            <SplitDiffRow
+              key={`p:${a?.side}:${a?.line}:${b?.side}:${b?.line}`}
+              row={r}
+              oldTokens={oldKey ? tokens?.get(oldKey) : undefined}
+              newTokens={newKey ? tokens?.get(newKey) : undefined}
+              oldMarks={oldKey ? marks.get(oldKey) : undefined}
+              newMarks={newKey ? marks.get(newKey) : undefined}
+              numW={numW}
+              codeClass={codeClass}
+              markedOld={inRange(marked, a)}
+              markedNew={inRange(marked, b)}
+              commentable={commentable}
+              commentsOld={commentsOld}
+              commentsNew={commentsNew}
+              draft={rowDraft}
+              canRemove={canRemove}
+              onStart={onStart}
+              onEnter={onEnter}
+              onRemove={onRemove}
+              onSaveDraft={onSaveDraft}
+              onCancelDraft={onCancelDraft}
+            />
+          )
+        })
 
   return (
     <div
@@ -476,7 +727,7 @@ export function DiffView({
             {t('On lines no longer in the diff')}
           </div>
           {strays.map((c) => (
-            <CommentCard key={c.id} comment={c} onRemove={onRemoveComment && (() => onRemoveComment(c.id))} />
+            <CommentCard key={c.id} comment={c} onRemove={canRemove ? () => onRemove(c.id) : undefined} />
           ))}
         </div>
       )}

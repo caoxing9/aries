@@ -26,6 +26,26 @@ const OCTAGON =
 const RUNES = small.RUNES
 const RINGS = `${circle(350)} ${circle(318)} ${circle(170)}`
 
+function inferMarkPx(size: number | undefined, className: string | undefined): number | null {
+  if (size !== undefined && size > 0) return size
+  if (!className) return 16
+  let inferred: number | null = 16
+  for (const token of className.split(/\s+/)) {
+    const plain = /^size-(\d+(?:\.\d+)?)$/.exec(token)
+    if (plain) {
+      inferred = Number(plain[1]) * 4
+      continue
+    }
+    const arbPx = /^size-\[(\d+(?:\.\d+)?)px\]$/.exec(token)
+    if (arbPx) {
+      inferred = Number(arbPx[1])
+      continue
+    }
+    if (/^(?:size|w)-/.test(token)) inferred = null
+  }
+  return inferred
+}
+
 export function Mark({ size = 72, animate = false }: { size?: number; animate?: boolean }) {
   const icon = useSettings((s) => s.appIcon)
   if (icon !== 'ember') return <IconMark icon={icon} size={size} animate={animate} />
@@ -57,6 +77,7 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
         icon={icon}
         ground={small.tileIsDark(icon) ? 'dark' : 'light'}
         still={!animate}
+        size={Math.round(size * (horns ? 0.72 : 0.76))}
         className={horns ? 'size-[72%] translate-y-[2.5%]' : 'size-[76%]'}
       />
     </div>
@@ -155,22 +176,27 @@ export function WorkingMark({
   icon: given,
   ground,
   still,
+  size,
 }: {
   className?: string
   label?: string
   icon?: AppIconId
   ground?: 'dark' | 'light'
   still?: boolean
+  size?: number
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const ref = useRef<SVGSVGElement>(null)
-  const [px, setPx] = useState(16)
+  const inferredPx = inferMarkPx(size, className)
+  const [measuredPx, setMeasuredPx] = useState(16)
   const inUse = useSettings((s) => s.appIcon)
   const prefersDark = useSyncExternalStore(subscribeDark, () => darkQuery.matches)
   useLayoutEffect(() => {
+    if (inferredPx !== null) return
     const w = ref.current?.getBoundingClientRect().width
-    if (w) setPx(w)
-  }, [className])
+    if (w && w !== measuredPx) setMeasuredPx(w)
+  }, [inferredPx, className, measuredPx])
+  const px = inferredPx ?? measuredPx
   const classes = cn('mark-working size-4 shrink-0 overflow-visible text-primary', className)
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
@@ -413,18 +439,57 @@ const typing = (() => {
   const listeners = new Set<() => void>()
   let timer: ReturnType<typeof setInterval> | undefined
   let tick = ascii.asciiTick(Date.now())
-  return {
-    subscribe(onChange: () => void) {
-      listeners.add(onChange)
-      timer ??= setInterval(() => {
+  let watchingVisibility = false
+
+  const stop = () => {
+    if (timer !== undefined) {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+
+  const sync = () => {
+    const hidden = typeof document !== 'undefined' && document.hidden
+    if (!listeners.size || hidden) {
+      stop()
+      return
+    }
+    if (timer === undefined) {
+      tick = ascii.asciiTick(Date.now())
+      timer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) {
+          stop()
+          return
+        }
         tick = ascii.asciiTick(Date.now())
         listeners.forEach((l) => l())
       }, ascii.ASCII_FRAME)
+    }
+  }
+
+  const onVisibility = () => {
+    sync()
+    if (typeof document !== 'undefined' && !document.hidden && listeners.size) {
+      listeners.forEach((l) => l())
+    }
+  }
+
+  return {
+    subscribe(onChange: () => void) {
+      listeners.add(onChange)
+      if (!watchingVisibility && typeof document !== 'undefined') {
+        watchingVisibility = true
+        document.addEventListener('visibilitychange', onVisibility)
+      }
+      sync()
       return () => {
         listeners.delete(onChange)
         if (!listeners.size) {
-          clearInterval(timer)
-          timer = undefined
+          stop()
+          if (watchingVisibility && typeof document !== 'undefined') {
+            watchingVisibility = false
+            document.removeEventListener('visibilitychange', onVisibility)
+          }
         }
       }
     },

@@ -421,9 +421,26 @@ pub(crate) fn project(agent: &mut Value) {
     }
 }
 
-/// Builds the read-only worker projection consumed by clients. It deliberately
-/// derives ownership and deliverable actionability here so every client sees
-/// the same answer while `lineage` remains a compatibility store.
+pub(crate) fn worker_projection_with_index(
+    agent: &Value,
+    state: &crate::state::State,
+    index: &super::AgentIndex<'_>,
+) -> Option<Value> {
+    let lineage = agent.get("lineage").filter(|value| value.is_object())?;
+    if lineage["visibility"].as_str() != Some("supervised") {
+        return None;
+    }
+    let parent = lineage["parentAgentId"]
+        .as_str()
+        .and_then(|parent_id| state.agents.get(parent_id));
+    let parent_stranded = parent.is_some_and(|parent| {
+        parent["collaborationStopped"] == true
+            || (parent["status"] == "error" && parent["continueAt"].is_null())
+    });
+    let user_mention_escalated = user_mention_escalated_with_index(agent, state, index);
+    worker_projection_with_context(agent, parent_stranded, user_mention_escalated)
+}
+
 pub(crate) fn worker_projection(agent: &Value, state: &crate::state::State) -> Option<Value> {
     let lineage = agent.get("lineage").filter(|value| value.is_object())?;
     if lineage["visibility"].as_str() != Some("supervised") {
@@ -440,14 +457,17 @@ pub(crate) fn worker_projection(agent: &Value, state: &crate::state::State) -> O
     worker_projection_with_context(agent, parent_stranded, user_mention_escalated)
 }
 
-pub(crate) fn user_mention_escalated(agent: &Value, state: &crate::state::State) -> bool {
-    let lineage = agent.get("lineage").filter(|value| value.is_object());
-    let Some(lineage) = lineage else {
+pub(crate) fn user_mention_escalated_with_index(
+    agent: &Value,
+    state: &crate::state::State,
+    index: &super::AgentIndex<'_>,
+) -> bool {
+    let Some(lineage) = agent.get("lineage").filter(|value| value.is_object()) else {
         return false;
     };
     let parent_id = lineage["parentAgentId"].as_str().unwrap_or_default();
     let parent = state.agents.get(parent_id);
-    let user_mention_escalated = lineage["userMention"] == true
+    lineage["userMention"] == true
         && (lineage["managedBy"] == "agent"
             || ExecutionState::from_agent(agent).owner == Ownership::Agent)
         && parent.is_none_or(|parent| {
@@ -456,16 +476,19 @@ pub(crate) fn user_mention_escalated(agent: &Value, state: &crate::state::State)
                 || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= 3
                 || (!matches!(parent["status"].as_str(), Some("running" | "initializing"))
                     && state.inbox.get(parent_id).is_none_or(Vec::is_empty)
-                    && !state.agents.iter().any(|(_, child)| {
-                        child["archivedAt"].is_null()
-                            && child
-                                .pointer("/lineage/parentAgentId")
-                                .and_then(Value::as_str)
-                                == Some(parent_id)
-                            && matches!(child["status"].as_str(), Some("running" | "initializing"))
-                    }))
-        });
-    user_mention_escalated
+                    && !index.has_running_lineage_child(parent_id))
+        })
+}
+
+pub(crate) fn user_mention_escalated(agent: &Value, state: &crate::state::State) -> bool {
+    let Some(lineage) = agent.get("lineage").filter(|value| value.is_object()) else {
+        return false;
+    };
+    if lineage["userMention"] != true {
+        return false;
+    }
+    let index = super::AgentIndex::build(state);
+    user_mention_escalated_with_index(agent, state, &index)
 }
 
 pub(crate) fn worker_projection_with_context(
@@ -880,5 +903,84 @@ mod tests {
         assert_eq!(agent["execution"]["ownershipReason"], "parent_canceled");
         assert_eq!(agent["lineage"]["managedBy"], "user");
         assert_eq!(agent["lineage"]["handoffReason"], "parent_canceled");
+    }
+
+    #[test]
+    fn agent_index_subtree_and_user_mention_escalated_match_nested_tree() {
+        let mut state = crate::state::State::default();
+        state.agents.insert(
+            "root".into(),
+            json!({"id": "root", "status": "idle", "archivedAt": Value::Null}),
+        );
+        state.agents.insert(
+            "mid".into(),
+            json!({
+                "id": "mid",
+                "status": "idle",
+                "archivedAt": Value::Null,
+                "parentAgentId": "root",
+                "lineage": {
+                    "parentAgentId": "root",
+                    "visibility": "supervised",
+                    "notifyParent": true,
+                    "userMention": true,
+                    "managedBy": "agent"
+                }
+            }),
+        );
+        state.agents.insert(
+            "leaf".into(),
+            json!({
+                "id": "leaf",
+                "status": "running",
+                "archivedAt": Value::Null,
+                "parentAgentId": "mid",
+                "lineage": {
+                    "parentAgentId": "mid",
+                    "visibility": "supervised",
+                    "notifyParent": true
+                }
+            }),
+        );
+        state.agents.insert(
+            "sibling".into(),
+            json!({
+                "id": "sibling",
+                "status": "running",
+                "archivedAt": Value::Null,
+                "parentAgentId": "root",
+                "lineage": {
+                    "parentAgentId": "root",
+                    "visibility": "supervised",
+                    "notifyParent": true
+                }
+            }),
+        );
+
+        let idx = crate::orchestration::AgentIndex::build(&state);
+        assert!(idx.has_active_notifying_subtree(&state, "root"));
+        assert!(idx.has_active_notifying_subtree(&state, "mid"));
+        assert!(idx.has_running_lineage_child("root"));
+        assert!(idx.has_running_lineage_child("mid"));
+        assert!(!user_mention_escalated_with_index(
+            &state.agents["mid"],
+            &state,
+            &idx
+        ));
+
+        state.agents.get_mut("sibling").unwrap()["status"] = json!("idle");
+        let idx2 = crate::orchestration::AgentIndex::build(&state);
+        assert!(idx2.has_active_notifying_subtree(&state, "root"));
+        assert!(!idx2.has_running_lineage_child("root"));
+        assert!(user_mention_escalated_with_index(
+            &state.agents["mid"],
+            &state,
+            &idx2
+        ));
+
+        state.agents.get_mut("leaf").unwrap()["status"] = json!("idle");
+        let idx3 = crate::orchestration::AgentIndex::build(&state);
+        assert!(!idx3.has_active_notifying_subtree(&state, "root"));
+        assert!(!idx3.has_active_notifying_subtree(&state, "mid"));
     }
 }

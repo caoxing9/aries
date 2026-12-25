@@ -1180,6 +1180,7 @@ impl Acp {
         }
         self.busy = false;
         self.spoke = false;
+        self.calls.clear();
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
         }
@@ -1711,24 +1712,33 @@ impl Acp {
                 let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
                     return;
                 };
-                let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
-                if kind == "tool_call" {
-                    *call = json!({});
-                }
-                if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
-                    for (key, value) in update {
-                        if !value.is_null() && key != "sessionUpdate" {
-                            call.insert(key.clone(), value.clone());
+                let terminal = {
+                    let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
+                    if kind == "tool_call" {
+                        *call = json!({});
+                    }
+                    if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
+                        for (key, value) in update {
+                            if !value.is_null() && key != "sessionUpdate" {
+                                call.insert(key.clone(), value.clone());
+                            }
                         }
                     }
-                }
-                let call = &self.calls[&id];
+                    matches!(
+                        call["status"].as_str(),
+                        Some("completed" | "failed" | "cancelled" | "canceled")
+                    )
+                };
+                let owned_call = if terminal {
+                    self.calls.remove(&id)
+                } else {
+                    None
+                };
+                let call = owned_call.as_ref().unwrap_or_else(|| &self.calls[&id]);
                 if self.start.family == "grok" && grok::hidden(call) {
                     return;
                 }
                 let shown = if self.start.family == "grok" && call["title"] == "CreatePlan" {
-                    // The plan it wrote, kept in the conversation as Claude
-                    // Code's is once it is approved or not.
                     let plan = grok::plan_text(&content_text(call));
                     tool(
                         &id,
@@ -1740,7 +1750,6 @@ impl Acp {
                 } else if self.start.family == "grok" {
                     row(&id, &grok::tidy(call))
                 } else if self.start.family == "dsh" {
-                    // Its todo list, shown as the plan it updates.
                     if let Some(todo) = dsh::todos(call) {
                         if kind == "tool_call" {
                             self.item(todo);

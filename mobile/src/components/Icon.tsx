@@ -1,7 +1,8 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons'
 import { type SFSymbol, SymbolView } from 'expo-symbols'
+import { memo } from 'react'
 import { Platform, View } from 'react-native'
-import { useCSSVariable } from 'uniwind'
+import { useColors } from '@/lib/theme'
 
 export interface IconProps {
   sf: SFSymbol
@@ -13,9 +14,9 @@ export interface IconProps {
 
 const MD_SCALE = 1.2
 
-export function Icon({ sf, md, size = 18, color = 'foreground', weight = 'regular' }: IconProps) {
-  const themed = useCSSVariable(`--color-${color}`)
-  const tint = typeof themed === 'string' ? themed : color
+export const Icon = memo(function Icon({ sf, md, size = 18, color = 'foreground', weight = 'regular' }: IconProps) {
+  const colors = useColors()
+  const tint = (colors as Record<string, string | undefined>)[color] ?? color
   if (Platform.OS === 'ios')
     return <SymbolView name={sf} size={size} tintColor={tint} weight={weight} resizeMode="scaleAspectFit" />
   const drawn = Math.round(size * MD_SCALE)
@@ -29,4 +30,4 @@ export function Icon({ sf, md, size = 18, color = 'foreground', weight = 'regula
       />
     </View>
   )
-}
+})

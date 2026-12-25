@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
@@ -19,9 +19,42 @@ interface HostsFile {
 
 const hostsPath = (): string => dataPath('hosts.json')
 
+let cachedHosts: { path: string; mtimeMs: number; size: number; file: HostsFile } | null = null
+
+const cloneHosts = (file: HostsFile): HostsFile => ({
+  current: file.current,
+  hosts: file.hosts.map((h) => ({ ...h })),
+})
+
+function normalizeHosts(file: HostsFile): HostsFile {
+  const current = file.current && file.hosts.some((h) => h.id === file.current && !agentsOnly(h)) ? file.current : null
+  return { current, hosts: file.hosts.map((h) => ({ ...h })) }
+}
+
 export function loadHosts(): HostsFile {
-  const v = readJson(hostsPath())
-  if (!isObject(v)) return { current: null, hosts: [] }
+  const path = hostsPath()
+  let stat: { mtimeMs: number; size: number } | null = null
+  try {
+    const s = statSync(path)
+    stat = { mtimeMs: s.mtimeMs, size: s.size }
+  } catch {
+    if (cachedHosts?.path === path) cachedHosts = null
+    return { current: null, hosts: [] }
+  }
+  if (
+    cachedHosts &&
+    cachedHosts.path === path &&
+    cachedHosts.mtimeMs === stat.mtimeMs &&
+    cachedHosts.size === stat.size
+  ) {
+    return cloneHosts(cachedHosts.file)
+  }
+  const v = readJson(path)
+  if (!isObject(v)) {
+    const empty: HostsFile = { current: null, hosts: [] }
+    cachedHosts = { path, mtimeMs: stat.mtimeMs, size: stat.size, file: empty }
+    return cloneHosts(empty)
+  }
   const hosts = (Array.isArray(v.hosts) ? v.hosts : []).flatMap((x): HostProfile[] => {
     if (!isObject(x)) return []
     const id = str(x.id)
@@ -31,13 +64,17 @@ export function loadHosts(): HostsFile {
     return [{ id, name: str(x.name) ?? '', url, password: str(x.password) ?? null, ...trusted }]
   })
   const current = str(v.current) ?? null
-  return { current: current && hosts.some((h) => h.id === current && !agentsOnly(h)) ? current : null, hosts }
+  const file = normalizeHosts({ current, hosts })
+  cachedHosts = { path, mtimeMs: stat.mtimeMs, size: stat.size, file }
+  return cloneHosts(file)
 }
 
 export function saveHosts(file: HostsFile): void {
-  writePrivate(hostsPath(), {
-    current: file.current,
-    hosts: file.hosts.map((h) => ({
+  const path = hostsPath()
+  const normalized = normalizeHosts(file)
+  writePrivate(path, {
+    current: normalized.current,
+    hosts: normalized.hosts.map((h) => ({
       id: h.id,
       name: h.name,
       url: h.url,
@@ -45,6 +82,16 @@ export function saveHosts(file: HostsFile): void {
       ...(h.trusted ? { trusted: true } : {}),
     })),
   })
+  try {
+    const s = statSync(path)
+    cachedHosts = { path, mtimeMs: s.mtimeMs, size: s.size, file: normalized }
+  } catch {
+    cachedHosts = null
+  }
+}
+
+export function resetHostsCache(): void {
+  cachedHosts = null
 }
 
 export const spaceHomeOf = (url: string): string | null =>

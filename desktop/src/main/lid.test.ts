@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { installScript, lidWanted, sudoersRule } from './lid'
+import { describe, expect, it, vi } from 'vitest'
+import { createSerialQueue, installScript, lidWanted, sudoersRule } from './lid'
 
 describe('lid', () => {
   it('holds sleep off only while agents run, and on battery only when always', () => {
@@ -25,5 +25,20 @@ describe('lid', () => {
     expect(script).toContain("'/tmp/it'\\''s here'")
     expect(script).toContain('/usr/bin/install -m 0440 -o root -g wheel')
     expect(script.indexOf('visudo')).toBeLessThan(script.indexOf('install'))
+  })
+
+  it('does not poison future transitions when a queued transition throws', async () => {
+    const onError = vi.fn()
+    const enqueue = createSerialQueue(onError)
+    const order: string[] = []
+    await enqueue(async () => {
+      order.push('first')
+      throw new Error('disk error')
+    })
+    await enqueue(async () => {
+      order.push('second')
+    })
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['first', 'second'])
   })
 })

@@ -5,7 +5,6 @@ import {
   ChevronRight,
   ExternalLink,
   LayoutGrid,
-  ListTodo,
   RefreshCw,
   RotateCcw,
   Search,
@@ -21,9 +20,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { showPage } from '@/store/app'
 import { EmberCompanion, type EmberMood } from '../todos/EmberCompanion'
 import {
   avatarChar,
@@ -93,7 +90,7 @@ const POKE_LINES = [
   '不用记在脑子里，交给我就好',
 ]
 
-function TodosPage() {
+export function TodosPage() {
   const enabled = useTodos((s) => s.enabled)
   const items = useTodos((s) => s.items)
   const loaded = useTodos((s) => s.loaded)
@@ -1822,21 +1819,3 @@ function TodosPage() {
     </div>
   )
 }
-
-registerPage({
-  id: 'todos',
-  label: 'Todos',
-  icon: <ListTodo />,
-  component: TodosPage,
-  sidebarOrder: 5,
-})
-
-registerCommands([
-  {
-    id: 'page.todos',
-    label: 'Todos',
-    group: 'Navigation',
-    when: () => useTodos.getState().enabled,
-    run: () => showPage('todos'),
-  },
-])

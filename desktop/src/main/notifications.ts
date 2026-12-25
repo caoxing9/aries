@@ -2,6 +2,8 @@ import { app, ipcMain, Notification } from 'electron'
 import type { SystemNotification } from '../shared/bridge'
 import { sendToRenderer, showMainWindow } from './window'
 
+const MAX_SHOWN = 64
+
 const shown = new Map<string, Notification>()
 
 export const recorded: SystemNotification[] = []
@@ -13,17 +15,26 @@ function show({ title, body, agentId, tag, silent }: SystemNotification): void {
     return
   }
   if (!Notification.isSupported()) return
-  const key = tag ?? agentId ?? `${Date.now()}`
-  shown.get(key)?.close()
+  const key = tag ?? agentId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const existing = shown.get(key)
+  if (existing) {
+    existing.close()
+    shown.delete(key)
+  }
   const notification = new Notification({ title, body: body ?? '', silent: silent === true })
   notification.on('click', () => {
     openFromNotification(agentId)
-    shown.delete(key)
+    if (shown.get(key) === notification) shown.delete(key)
   })
   notification.on('close', () => {
     if (shown.get(key) === notification) shown.delete(key)
   })
   shown.set(key, notification)
+  while (shown.size > MAX_SHOWN) {
+    const oldest = shown.keys().next().value
+    if (oldest === undefined) break
+    shown.delete(oldest)
+  }
   notification.show()
 }
 

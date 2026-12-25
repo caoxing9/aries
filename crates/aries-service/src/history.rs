@@ -308,47 +308,12 @@ fn codex_line_kind(line: &str) -> Option<&'static str> {
     }
 }
 
-/// Codex's record of a thread, as timeline items: what it noted as each
-/// item of a turn was done. Only what its lines from byte `from` on say.
-fn codex_items(record: &str, from: usize) -> Vec<Value> {
-    if from >= record.len() {
-        return Vec::new();
-    }
+fn codex_items_from(slice: &str, prev_kind: Option<&'static str>) -> Vec<Value> {
     let mut items = Items::default();
-    // Fast-path incremental catch-up: find the start of the first line at or
-    // after `from`, and scan backwards for only the single preceding emitted
-    // item kind needed to preserve `\n\n` text joining.
-    let slice_start = if from == 0 {
-        0
-    } else {
-        let pos = if record.is_char_boundary(from)
-            && (from == 0 || record.as_bytes()[from - 1] == b'\n')
-        {
-            from
-        } else {
-            let mut at = record.len();
-            for (s, _) in lines(record) {
-                if s >= from {
-                    at = s;
-                    break;
-                }
-            }
-            at
-        };
-        if pos > 0 {
-            for prev_line in record[..pos].rsplit('\n') {
-                if let Some(kind) = codex_line_kind(prev_line) {
-                    items.note_kind(kind);
-                    break;
-                }
-            }
-        }
-        pos
-    };
-    if slice_start >= record.len() {
-        return Vec::new();
+    if let Some(kind) = prev_kind {
+        items.note_kind(kind);
     }
-    for line in record[slice_start..].split_inclusive('\n') {
+    for line in slice.split_inclusive('\n') {
         if !line.contains("\"item_completed\"") {
             continue;
         }
@@ -421,6 +386,86 @@ fn codex_items(record: &str, from: usize) -> Vec<Value> {
         }
     }
     items.asked()
+}
+
+fn codex_prev_kind(file: &mut fs::File, before: usize) -> std::io::Result<Option<&'static str>> {
+    const CHUNK: usize = 64 * 1024;
+    let mut end = before;
+    let mut carry: Vec<u8> = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(CHUNK);
+        let read_len = end - start;
+        file.seek(SeekFrom::Start(start as u64))?;
+        let mut chunk = vec![0u8; read_len];
+        file.read_exact(&mut chunk)?;
+        chunk.extend_from_slice(&carry);
+        let first_nl = if start > 0 {
+            chunk.iter().position(|&b| b == b'\n')
+        } else {
+            None
+        };
+        let (head, complete) = match first_nl {
+            Some(pos) => (&chunk[..pos], &chunk[pos + 1..]),
+            None if start > 0 => {
+                carry = chunk;
+                end = start;
+                continue;
+            }
+            None => (&[][..], &chunk[..]),
+        };
+        for line in complete.rsplit(|&b| b == b'\n') {
+            if let Ok(text) = std::str::from_utf8(line)
+                && let Some(kind) = codex_line_kind(text)
+            {
+                return Ok(Some(kind));
+            }
+        }
+        carry = head.to_vec();
+        end = start;
+    }
+    if !carry.is_empty()
+        && let Ok(text) = std::str::from_utf8(&carry)
+        && let Some(kind) = codex_line_kind(text)
+    {
+        return Ok(Some(kind));
+    }
+    Ok(None)
+}
+
+fn codex_items(record: &str, from: usize) -> Vec<Value> {
+    if from >= record.len() {
+        return Vec::new();
+    }
+    let mut prev_kind = None;
+    let slice_start = if from == 0 {
+        0
+    } else {
+        let pos = if record.is_char_boundary(from) && record.as_bytes()[from - 1] == b'\n' {
+            from
+        } else {
+            let mut at = record.len();
+            for (s, _) in lines(record) {
+                if s >= from {
+                    at = s;
+                    break;
+                }
+            }
+            at
+        };
+        if pos > 0 {
+            for prev_line in record[..pos].rsplit('\n') {
+                if let Some(kind) = codex_line_kind(prev_line) {
+                    prev_kind = Some(kind);
+                    break;
+                }
+            }
+        }
+        pos
+    };
+    if slice_start >= record.len() {
+        return Vec::new();
+    }
+    codex_items_from(&record[slice_start..], prev_kind)
 }
 
 /// The file named `name` (or whose name ends with it) at most `depth`
@@ -1777,10 +1822,120 @@ pub fn record(family: &str, settings: &Value, session: &str) -> Option<PathBuf> 
     }
 }
 
-/// What the record at `path` says from byte `from` on, and the byte it
-/// was read to: where to go on from as the CLI writes more. A line it is
-/// in the middle of writing is left for then.
+fn claude_tail_self_contained(tail: &str) -> bool {
+    let mut defined: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut saw_first_item = false;
+    for (_, line) in lines(tail) {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry["isSidechain"] == true
+            || entry["isMeta"] == true
+            || entry["isCompactSummary"] == true
+        {
+            continue;
+        }
+        let content = &entry["message"]["content"];
+        match entry["type"].as_str() {
+            Some("user") => {
+                if content.as_str().and_then(typed).is_some() {
+                    saw_first_item = true;
+                }
+                for block in content.as_array().into_iter().flatten() {
+                    match block["type"].as_str() {
+                        Some("tool_result") => {
+                            let id = block["tool_use_id"].as_str().unwrap_or_default();
+                            if !defined.remove(id) {
+                                return false;
+                            }
+                            saw_first_item = true;
+                        }
+                        Some("text") if block["text"].as_str().and_then(typed).is_some() => {
+                            saw_first_item = true;
+                        }
+                        Some("image") => {
+                            saw_first_item = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("assistant") if entry["message"]["model"] != "<synthetic>" => {
+                for block in content.as_array().into_iter().flatten() {
+                    match block["type"].as_str() {
+                        Some("text") => {
+                            if !block["text"].as_str().unwrap_or_default().trim().is_empty() {
+                                if !saw_first_item {
+                                    return false;
+                                }
+                                saw_first_item = true;
+                            }
+                        }
+                        Some("thinking") => {
+                            if !block["thinking"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .trim()
+                                .is_empty()
+                            {
+                                if !saw_first_item {
+                                    return false;
+                                }
+                                saw_first_item = true;
+                            }
+                        }
+                        Some("tool_use") => {
+                            if let (Some(id), Some(_)) =
+                                (block["id"].as_str(), block["name"].as_str())
+                            {
+                                defined.insert(id.to_owned());
+                                saw_first_item = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("system") if entry["subtype"] == "compact_boundary" => {
+                saw_first_item = true;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Value>, usize)> {
+    if from > 0 {
+        let mut file = fs::File::open(path)?;
+        let len = file.metadata()?.len() as usize;
+        if from >= len {
+            return Ok((Vec::new(), len));
+        }
+        file.seek(SeekFrom::Start((from - 1) as u64))?;
+        let mut prev = [0u8; 1];
+        file.read_exact(&mut prev)?;
+        let mut tail = String::new();
+        let tail_ok = file.read_to_string(&mut tail).is_ok();
+        if tail_ok && (prev[0] == b'\n' || tail.starts_with('\n')) {
+            let last = tail.rfind('\n').map_or(0, |at| at + 1);
+            if !tail[last..].is_empty() && serde_json::from_str::<Value>(&tail[last..]).is_err() {
+                tail.truncate(last);
+            }
+            if tail.is_empty() {
+                return Ok((Vec::new(), from));
+            }
+            if family == "codex" {
+                let prev_kind = codex_prev_kind(&mut file, from)?;
+                let items = codex_items_from(&tail, prev_kind);
+                return Ok((items, from + tail.len()));
+            }
+            if claude_tail_self_contained(&tail) {
+                let items = claude_items(&tail, false, 0);
+                return Ok((items, from + tail.len()));
+            }
+        }
+    }
     let mut text = fs::read_to_string(path)?;
     let last = text.rfind('\n').map_or(0, |at| at + 1);
     if serde_json::from_str::<Value>(&text[last..]).is_err() {
@@ -1894,41 +2049,84 @@ pub fn remote_key(url: &str) -> Option<(String, String)> {
 /// folder first.
 pub fn projects(sessions: Vec<Value>) -> Vec<Value> {
     let mut folders: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
     for session in sessions {
         let Some(cwd) = session["cwd"].as_str().map(str::to_owned) else {
             continue;
         };
-        match folders.iter_mut().find(|(path, _)| *path == cwd) {
-            Some((_, of)) => of.push(session),
-            None => folders.push((cwd, vec![session])),
+        if let Some(&pos) = index.get(&cwd) {
+            folders[pos].1.push(session);
+        } else {
+            let pos = folders.len();
+            index.insert(cwd.clone(), pos);
+            folders.push((cwd, vec![session]));
         }
     }
-    let mut projects: Vec<Value> = folders
+    let existing: Vec<(String, Vec<Value>)> = folders
         .into_iter()
         .filter(|(path, _)| Path::new(path).is_dir())
-        .map(|(path, mut of)| {
+        .collect();
+    let git_probe = |path: &str| -> (bool, Option<String>) {
+        let is_git = std::process::Command::new("git")
+            .args(["-C", path, "rev-parse", "--is-inside-work-tree"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !is_git {
+            return (false, None);
+        }
+        let origin = std::process::Command::new("git")
+            .args(["-C", path, "config", "--get", "remote.origin.url"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        (true, origin)
+    };
+    let git_results: Vec<(bool, Option<String>)> = if existing.len() <= 1 {
+        existing.iter().map(|(path, _)| git_probe(path)).collect()
+    } else {
+        let paths: Vec<&str> = existing.iter().map(|(path, _)| path.as_str()).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<std::sync::Mutex<Option<(bool, Option<String>)>>> = (0..paths.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let workers = paths.len().min(6);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= paths.len() {
+                            break;
+                        }
+                        let probed = git_probe(paths[i]);
+                        *results[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(probed);
+                    }
+                });
+            }
+        });
+        results
+            .into_iter()
+            .map(|slot| slot.into_inner().unwrap_or(None).unwrap_or((false, None)))
+            .collect()
+    };
+    let mut projects: Vec<Value> = existing
+        .into_iter()
+        .zip(git_results)
+        .map(|((path, mut of), (git, origin))| {
             of.sort_by(|a, b| b["lastActivityAt"].as_str().cmp(&a["lastActivityAt"].as_str()));
-            let mut sources: Vec<&str> = Vec::new();
+            let mut seen_sources: std::collections::HashSet<&str> =
+                std::collections::HashSet::new();
+            let mut sources: Vec<String> = Vec::new();
             for session in &of {
                 if let Some(provider) = session["providerId"].as_str()
-                    && !sources.contains(&provider)
+                    && seen_sources.insert(provider)
                 {
-                    sources.push(provider);
+                    sources.push(provider.to_owned());
                 }
             }
-            let sources: Vec<String> = sources.into_iter().map(str::to_owned).collect();
-            let origin = std::process::Command::new("git")
-                .args(["-C", &path, "config", "--get", "remote.origin.url"])
-                .stdin(std::process::Stdio::null())
-                .output()
-                .ok()
-                .filter(|out| out.status.success())
-                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
-            let git = std::process::Command::new("git")
-                .args(["-C", &path, "rev-parse", "--is-inside-work-tree"])
-                .stdin(std::process::Stdio::null())
-                .output()
-                .is_ok_and(|out| out.status.success());
             let (remote, repository) = origin.as_deref().and_then(remote_key).unzip();
             let title = path.trim_end_matches('/').rsplit('/').next().unwrap_or(&path).to_owned();
             json!({"path":path,"title":title,"git":git,"remoteKey":remote,"repository":repository,
@@ -1991,6 +2189,68 @@ mod tests {
         assert_eq!(found[1]["sessions"][0]["providerHandleId"], "3");
         assert_eq!(found[1]["sources"], json!(["codex", "claude"]));
         assert_eq!(found[1]["git"], false);
+    }
+
+    #[test]
+    fn since_seeks_from_offset_for_codex_and_claude_with_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let codex_path = dir.path().join("codex.jsonl");
+        let c1 = format!(
+            "{}\n",
+            json!({"timestamp":"2026-12-01T00:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"id":"u1","type":"UserMessage","content":[{"text":"hi"}]}}})
+        );
+        let c2 = format!(
+            "{}\n",
+            json!({"timestamp":"2026-12-01T00:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"id":"a1","type":"AgentMessage","content":[{"text":"hello"}]}}})
+        );
+        fs::write(&codex_path, format!("{c1}{c2}{{\"partial\":")).unwrap();
+        let (items1, end1) = since("codex", &codex_path, 0).unwrap();
+        assert_eq!(items1.len(), 2);
+        assert_eq!(end1, c1.len() + c2.len());
+        let c3 = format!(
+            "{}\n",
+            json!({"timestamp":"2026-12-01T00:00:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"id":"u2","type":"UserMessage","content":[{"text":"next"}]}}})
+        );
+        fs::write(&codex_path, format!("{c1}{c2}{c3}")).unwrap();
+        let (items2, end2) = since("codex", &codex_path, end1).unwrap();
+        assert_eq!(items2.len(), 1);
+        assert_eq!(items2[0]["text"], "next");
+        assert_eq!(end2, c1.len() + c2.len() + c3.len());
+        let (items3, end3) = since("codex", &codex_path, end2).unwrap();
+        assert!(items3.is_empty());
+        assert_eq!(end3, end2);
+
+        let claude_path = dir.path().join("claude.jsonl");
+        let l1 = format!(
+            "{}\n",
+            json!({"type":"user","uuid":"m1","timestamp":"2026-12-01T00:00:00Z","message":{"content":"first"}})
+        );
+        let l2 = format!(
+            "{}\n",
+            json!({"type":"assistant","timestamp":"2026-12-01T00:00:01Z","message":{"model":"claude","content":[{"type":"tool_use","id":"call_1","name":"Bash","input":{"command":"echo ok"}}]}})
+        );
+        let l3 = format!(
+            "{}\n",
+            json!({"type":"user","uuid":"m2","timestamp":"2026-12-01T00:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"call_1","content":"ok"}]}})
+        );
+        let l4 = format!(
+            "{}\n",
+            json!({"type":"user","uuid":"m3","timestamp":"2026-12-01T00:00:03Z","message":{"content":"second"}})
+        );
+        fs::write(&claude_path, format!("{l1}{l2}{l3}{l4}")).unwrap();
+        let (cross_items, cross_end) = since("claude", &claude_path, l1.len() + l2.len()).unwrap();
+        assert_eq!(cross_items.len(), 2);
+        assert_eq!(cross_items[0]["type"], "tool_call");
+        assert_eq!(cross_items[0]["status"], "completed");
+        assert_eq!(cross_items[1]["text"], "second");
+        assert_eq!(cross_end, l1.len() + l2.len() + l3.len() + l4.len());
+
+        let (fast_items, fast_end) =
+            since("claude", &claude_path, l1.len() + l2.len() + l3.len()).unwrap();
+        assert_eq!(fast_items.len(), 1);
+        assert_eq!(fast_items[0]["text"], "second");
+        assert_eq!(fast_end, cross_end);
     }
 
     use super::*;
@@ -2681,6 +2941,47 @@ mod tests {
             );
             assert!(antigravity_subagent(&settings, link_cid).is_none());
         }
+    }
+
+    #[test]
+    fn since_preserves_codex_paragraph_join_and_claude_whitespace_guard() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let codex_path = dir.path().join("codex.jsonl");
+        let mut prefix = String::new();
+        prefix.push_str(
+            r#"{"timestamp":"2026-12-01T00:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"id":"m1","type":"AgentMessage","content":[{"text":"first paragraph"}]}}}"#,
+        );
+        prefix.push('\n');
+        let noise = format!(
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"pad\":\"{}\"}}}}\n",
+            "x".repeat(1024)
+        );
+        for _ in 0..70 {
+            prefix.push_str(&noise);
+        }
+        let from_codex = prefix.len();
+        let suffix = r#"{"timestamp":"2026-12-01T00:00:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"id":"m2","type":"AgentMessage","content":[{"text":"second paragraph"}]}}}"#;
+        fs::write(&codex_path, format!("{prefix}{suffix}\n")).unwrap();
+        let (codex_tail, end_codex) = since("codex", &codex_path, from_codex).unwrap();
+        assert_eq!(end_codex, from_codex + suffix.len() + 1);
+        assert_eq!(codex_tail.len(), 1);
+        assert_eq!(codex_tail[0]["type"], "assistant_message");
+        assert_eq!(codex_tail[0]["text"], "\n\nsecond paragraph");
+
+        let claude_path = dir.path().join("claude.jsonl");
+        let claude_first = r#"{"type":"assistant","timestamp":"2026-12-01T00:00:00Z","message":{"model":"claude","content":[{"type":"text","text":"first reply"}]}}"#;
+        let claude_second = r#"{"type":"assistant","timestamp":"2026-12-01T00:00:02Z","message":{"model":"claude","content":[{"type":"text","text":"   \n\t "},{"type":"text","text":"second reply"}]}}"#;
+        let claude_prefix = format!("{claude_first}\n");
+        let from_claude = claude_prefix.len();
+        fs::write(&claude_path, format!("{claude_prefix}{claude_second}\n")).unwrap();
+        assert!(!claude_tail_self_contained(&format!("{claude_second}\n")));
+        let (claude_tail, _) = since("claude", &claude_path, from_claude).unwrap();
+        assert_eq!(claude_tail.len(), 1);
+        assert_eq!(claude_tail[0]["text"], "\n\nsecond reply");
+
+        let thinking_tail = r#"{"type":"assistant","message":{"model":"claude","content":[{"type":"thinking","thinking":"  "},{"type":"thinking","thinking":"deep thought"}]}}"#;
+        assert!(!claude_tail_self_contained(&format!("{thinking_tail}\n")));
     }
 }
 

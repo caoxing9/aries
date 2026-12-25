@@ -102,11 +102,9 @@ async fn output(program: &str, args: &[&str], input: Option<&str>) -> Option<Str
         .then(|| String::from_utf8_lossy(&done.stdout).into_owned())
 }
 
-/// The Keychain item Claude Code keeps its sign-in in: its usual one, or
-/// for a folder of its own (`CLAUDE_CONFIG_DIR`) that name with the first
-/// eight hex digits of the folder's SHA-256.
 #[cfg(target_os = "macos")]
 async fn keychain(settings: &Value) -> Option<Login> {
+    use sha2::{Digest, Sha256};
     let folder = settings
         .pointer("/env/CLAUDE_CONFIG_DIR")
         .and_then(Value::as_str)
@@ -114,8 +112,11 @@ async fn keychain(settings: &Value) -> Option<Login> {
         .or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok());
     let service = match folder {
         Some(folder) => {
-            let digest = output("/usr/bin/shasum", &["-a", "256"], Some(&folder)).await?;
-            format!("{KEYCHAIN}-{}", digest.get(..8)?)
+            let hash = Sha256::digest(folder.as_bytes());
+            format!(
+                "{KEYCHAIN}-{:02x}{:02x}{:02x}{:02x}",
+                hash[0], hash[1], hash[2], hash[3]
+            )
         }
         None => KEYCHAIN.to_owned(),
     };
@@ -293,11 +294,11 @@ fn windows(answer: &Value) -> Vec<Value> {
     out
 }
 
-/// What Anthropic answered a sign-in, and until when it asked not to be
-/// asked again.
 #[derive(Default)]
 struct Kept {
     read: Option<(Instant, Vec<Value>)>,
+    plan: Option<String>,
+    config_dir: Option<String>,
     wait_until: Option<Instant>,
 }
 
@@ -463,6 +464,34 @@ pub async fn read(name: &str, settings: &Value) -> Option<Value> {
         .await
 }
 
+fn note_rate_limit(kept: &mut Kept, config_dir: &str, until: Instant) {
+    if kept.config_dir.as_deref() != Some(config_dir) {
+        kept.read = None;
+        kept.plan = None;
+    }
+    kept.config_dir = Some(config_dir.to_owned());
+    kept.wait_until = Some(until);
+}
+
+fn fresh_cached(
+    kept: &mut Kept,
+    config_dir: &str,
+    now: Instant,
+) -> Option<(Option<String>, Vec<Value>)> {
+    if kept.config_dir.as_deref() != Some(config_dir) {
+        kept.read = None;
+        kept.plan = None;
+        kept.wait_until = None;
+        return None;
+    }
+    let (at, windows) = kept.read.as_ref()?;
+    if now.duration_since(*at) < FRESH {
+        Some((kept.plan.clone(), windows.clone()))
+    } else {
+        None
+    }
+}
+
 async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
     let label = settings["label"]
         .as_str()
@@ -486,24 +515,47 @@ async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
             json!({"providerId":name,"family":"claude","displayName":label,"planLabel":null,"windows":windows,"error":error}),
         );
     }
+    let config_dir = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude")
+        .to_string_lossy()
+        .into_owned();
+    let now = Instant::now();
+    let cached_fresh = kept(name, |kept| fresh_cached(kept, &config_dir, now));
+    if let Some((plan_label, windows)) = cached_fresh {
+        return Some(json!({
+            "providerId": name,
+            "family": "claude",
+            "displayName": label,
+            "planLabel": plan_label,
+            "windows": windows,
+            "error": Value::Null,
+        }));
+    }
     let login = signed_in(settings).await?;
     let entry = |windows: Vec<Value>, error: Option<&str>| json!({"providerId":name,"family":"claude","displayName":label,"planLabel":login.plan,"windows":windows,"error":error});
     let now = Instant::now();
     let (recent, waiting) = kept(name, |kept| {
+        let same_dir = kept.config_dir.as_deref() == Some(config_dir.as_str());
         (
-            kept.read
-                .clone()
+            same_dir
+                .then(|| kept.read.clone())
+                .flatten()
                 .filter(|(at, _)| now.duration_since(*at) < FRESH)
                 .map(|(_, windows)| windows),
-            kept.wait_until.is_some_and(|until| until > now),
+            same_dir && kept.wait_until.is_some_and(|until| until > now),
         )
     });
     if let Some(windows) = recent {
         return Some(entry(windows, None));
     }
-    let last = || kept(name, |kept| kept.read.clone().map(|(_, windows)| windows));
+    let last = || {
+        kept(name, |kept| {
+            (kept.config_dir.as_deref() == Some(config_dir.as_str()))
+                .then(|| kept.read.clone())
+                .flatten()
+                .map(|(_, windows)| windows)
+        })
+    };
     if waiting {
-        // Asked not to ask yet: the last reading, which still holds roughly.
         return Some(match last() {
             Some(windows) => entry(windows, None),
             None => entry(
@@ -526,15 +578,18 @@ async fn read_uncached(name: &str, settings: &Value) -> Option<Value> {
             let windows = windows(&answer);
             kept(name, |kept| {
                 kept.read = Some((Instant::now(), windows.clone()));
+                kept.plan = login.plan.clone();
+                kept.config_dir = Some(config_dir.clone());
                 kept.wait_until = None;
             });
             Some(entry(windows, None))
         }
         Err((error, wait)) => {
             if let Some(wait) = wait {
-                kept(name, |kept| kept.wait_until = Some(Instant::now() + wait));
+                kept(name, |kept| {
+                    note_rate_limit(kept, &config_dir, Instant::now() + wait);
+                });
             }
-            // A reading from before is shown on, with what went wrong.
             Some(entry(last().unwrap_or_default(), Some(&error)))
         }
     }
@@ -746,5 +801,30 @@ mod tests {
             &json!({"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}})
         ));
         assert!(!on_a_plan(&json!({"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}})));
+    }
+
+    #[test]
+    fn rate_limit_on_new_config_dir_clears_previous_account_cache() {
+        let now = Instant::now();
+        let mut entry = Kept {
+            read: Some((now, vec![json!({"id": "five_hour", "usedPct": 77.0})])),
+            plan: Some("Max 20x".into()),
+            config_dir: Some("/account-a".into()),
+            wait_until: None,
+        };
+        assert_eq!(
+            fresh_cached(&mut entry, "/account-a", now).and_then(|(plan, _)| plan),
+            Some("Max 20x".into())
+        );
+
+        note_rate_limit(&mut entry, "/account-a", now + Duration::from_secs(30));
+        assert!(entry.read.is_some());
+        assert_eq!(entry.plan.as_deref(), Some("Max 20x"));
+
+        note_rate_limit(&mut entry, "/account-b", now + Duration::from_secs(30));
+        assert!(entry.read.is_none());
+        assert!(entry.plan.is_none());
+        assert_eq!(entry.config_dir.as_deref(), Some("/account-b"));
+        assert!(fresh_cached(&mut entry, "/account-b", now).is_none());
     }
 }

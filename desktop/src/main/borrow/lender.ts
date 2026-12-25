@@ -253,6 +253,7 @@ export class Lender {
 
 class Link {
   private ws: WebSocket | null = null
+  private dialingWs: WebSocket | null = null
   private opening: Promise<WebSocket> | null = null
   private stopped = false
   private failures = 0
@@ -276,6 +277,9 @@ class Link {
   stop(): void {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.dialingWs?.terminate()
+    this.dialingWs = null
     this.ws?.close()
     this.ended()
   }
@@ -313,12 +317,18 @@ class Link {
     if (this.ws) return Promise.resolve(this.ws)
     this.opening ??= this.dial()
       .then(async (ws) => {
-        await this.ask(ws, { type: 'borrow/serve', ids: this.ids() })
-        if (this.stopped || ws.readyState !== WebSocket.OPEN) throw new Error('The connection ended')
-        this.ws = ws
-        this.failures = 0
-        this.changed()
-        return ws
+        try {
+          if (this.stopped || ws.readyState !== WebSocket.OPEN) throw new Error('The connection ended')
+          await this.ask(ws, { type: 'borrow/serve', ids: this.ids() })
+          if (this.stopped || ws.readyState !== WebSocket.OPEN) throw new Error('The connection ended')
+          this.ws = ws
+          this.failures = 0
+          this.changed()
+          return ws
+        } catch (error) {
+          ws.terminate()
+          throw error
+        }
       })
       .catch((error: Error) => {
         this.again()
@@ -340,10 +350,16 @@ class Link {
   }
 
   private async dial(): Promise<WebSocket> {
+    if (this.stopped) throw new Error('The connection ended')
     const at = await this.endpoint()
+    if (this.stopped) throw new Error('The connection ended')
     if (!at.ok) throw new Error(at.error)
     const ws = new WebSocket(at.endpoint.url, { handshakeTimeout: 15_000, perMessageDeflate: false })
+    this.dialingWs = ws
     return new Promise((resolve, reject) => {
+      const clearDialing = () => {
+        if (this.dialingWs === ws) this.dialingWs = null
+      }
       const timer = setTimeout(() => ws.terminate(), 45_000)
       let heard = Date.now()
       const ping = setInterval(() => {
@@ -365,6 +381,7 @@ class Link {
         }
         if (!isObject(v)) return
         if (v.type === 'hello.rejected') {
+          clearDialing()
           reject(new Error(str(v.reason) ?? 'The other computer refused'))
           ws.close()
           return
@@ -374,13 +391,18 @@ class Link {
         if (!message || !payload) return
         if (payload.status === 'server_info') {
           clearTimeout(timer)
+          clearDialing()
           resolve(ws)
         } else this.heard(ws, String(message.type), payload)
       })
-      ws.on('error', (error) => reject(error))
+      ws.on('error', (error) => {
+        clearDialing()
+        reject(error)
+      })
       ws.on('close', () => {
         clearTimeout(timer)
         clearInterval(ping)
+        clearDialing()
         reject(new Error('The other computer could not be reached'))
         if (this.ws !== ws) return
         this.ended()

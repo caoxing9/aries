@@ -1,9 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
-/* The icons of Nerd Fonts (a prompt's branch, folder, clock…) for the
- * terminal, after its code font: prompts made for them show them, not
- * boxes, with no Nerd Font installed. MIT, github.com/ryanoasis/nerd-fonts. */
 @font-face {
   font-family: 'Symbols Nerd Font Mono';
   src: url('./assets/fonts/SymbolsNerdFontMono-Regular.ttf') format('truetype');
@@ -11,19 +8,11 @@
 }
 
 @custom-variant dark (@media (prefers-color-scheme: dark));
-/* Hover whenever the pointer is over it, as a Mac app's: Tailwind 4 keeps
-   `hover:` and `group-hover:` to `@media (hover: hover)`, which Chromium
-   answers no to when it finds no pointing device (a Mac driven through
-   Screen Sharing, a test run), and the sidebar's rows then never show their
-   actions. */
 @custom-variant hover (&:hover);
 
-/* Aries Ivory & Clay. */
 :root {
   --radius: 8px;
-  /* The conversation's column (Settings › Appearance › Content width; features/pages/look.ts). */
   --content-width: 868px;
-  /* Settings › Appearance › Customize (features/pages/look.ts sets them as chosen). */
   --link: var(--primary);
   --link-blue: #1a73e8;
   --message-size: 15px;
@@ -139,16 +128,12 @@
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
-    /* An underline runs on under g, p and y instead of breaking around them. */
     text-decoration-skip-ink: none;
   }
-  /* A control without a focus style of its own: the app's ring, not the
-     system's thick one in the Mac's accent colour. */
   :focus-visible {
     outline: 2px solid color-mix(in oklab, var(--ring) 40%, transparent);
     outline-offset: 1px;
   }
-  /* What one reads can be selected; the chrome around it cannot. */
   .selectable,
   .selectable * {
     user-select: text;
@@ -162,10 +147,6 @@
   }
 }
 
-/* macOS: the window is translucent (`vibrancy: 'sidebar'` in
-   `src/main/window.ts`). The page is transparent, so the sidebar shows the
-   system's material through a light tint of its colour; the main area
-   paints its own background (`<main className="bg-background">`). */
 html.vibrant {
   --sidebar: color-mix(in oklab, #f3f1ea 45%, transparent);
   --sidebar-accent: rgb(0 0 0 / 0.065);
@@ -182,7 +163,6 @@ html.vibrant body {
   background-color: transparent;
 }
 
-/* The window's title bar: dragged by its empty parts. */
 .drag {
   -webkit-app-region: drag;
 }
@@ -195,7 +175,6 @@ html.vibrant body {
   scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
 }
 
-/* Shiki's two themes, picked by the system's appearance. */
 .shiki,
 .shiki span {
   background-color: transparent !important;
@@ -221,9 +200,6 @@ html.vibrant body {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
 
-/* A narrow beam of light crossing the words one letter after another, then a
-   breath of dim text before the next pass (the band spends half its cycle
-   outside the text). */
 @keyframes light-sweep {
   from {
     background-position: 100% 0;
@@ -251,19 +227,19 @@ html.vibrant body {
   color: transparent;
   animation: light-sweep 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
-/* Held still, it reads as the plain muted words it stands for. */
 @media (prefers-reduced-motion: reduce) {
   .light-sweep-text {
     background: none;
     color: var(--muted-foreground);
+    animation: none;
   }
 }
 html[data-motion='reduced'] .light-sweep-text {
   background: none;
   color: var(--muted-foreground);
+  animation: none;
 }
 
-/* Flowing signal pulse along active parent -> child branches in the orchestration tree. */
 @keyframes tree-flow {
   from {
     stroke-dashoffset: 18;
@@ -287,8 +263,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
   animation: none;
 }
 
-/* "Reduce motion" in macOS: menus, dialogs and toasts appear at once, and
-   the light sweep and pulsing dots hold still. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -300,8 +274,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
   }
 }
 
-/* The frame's marks (`features/shell/StatusMark.tsx`): its dots' colours, a hand
-   raised and waving now and then, Claude Code's working mark. */
 :root {
   --dot-running: #3b82f6;
   --dot-warning: #d48a1f;
@@ -346,15 +318,9 @@ html[data-motion='reduced'] .tree-flow-stroke {
   }
 }
 
-/* The conversation's column and its composer: in a narrow window, room on
-   the left for the turns' rail (left 4–30px) so it never touches the text;
-   none when the column is centred with room to spare. The same on both,
-   so the composer lines up with the text. */
 .rail-gutter {
   padding-inline: clamp(0px, calc(20px - (100% - var(--content-width, 868px)) / 2), 20px);
 }
-/* The same, over a column's own 24px (the composer's); `--sb`, the timeline's
-   scrollbar over it, kept free on the right so both columns' edges line up. */
 .rail-gutter-6 {
   padding-left: calc(24px + clamp(0px, calc(20px - (100% - var(--sb, 0px) - var(--content-width, 868px)) / 2), 20px));
   padding-right: calc(
@@ -362,9 +328,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
   );
 }
 
-/* The mark cast while Aries loads (features/shell/Mark.tsx): the rings turn,
- * the runes turn back, the star is drawn in one stroke (8 chords of 2·300·sin 67.5°),
- * held, and let go. Still where motion is reduced. */
 .mark-cast .mark-turn,
 .mark-cast .mark-turn-back {
   transform-box: view-box;
@@ -403,9 +366,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     opacity: 0;
   }
 }
-/* The mark made small, for an agent at work (WorkingMark): the icon's circle, the rings turning, the runes
- * and the dashed ring the other way, the star cast (drawn in its one stroke, held, let go); timings as
- * @aries/core/mark's MARK_TIMING and CAST. Its glow is drawn in it (a wide faint line under each). */
 .mark-working-rings,
 .mark-working-runes,
 .mark-working-dashed {
@@ -441,7 +401,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     opacity: 0;
   }
 }
-/* On a dark ground, in the accent: the icon's own neon (@aries/core/mark's NEON). */
 @media (prefers-color-scheme: dark) {
   .mark-working.text-primary {
     --mark-0: #ffe6d3;
@@ -450,8 +409,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     --mark-runes: #ffd2b4;
   }
 }
-/* Another icon picked (Settings › App icon): the mark in its colours, set by WorkingMark (--look-*);
- * on a dark ground its neon. */
 .mark-working[data-look] {
   --mark-0: var(--look-0);
   --mark-1: var(--look-1);
@@ -466,8 +423,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     --mark-runes: var(--look-dark-runes);
   }
 }
-/* The app's own icon's mark: the horns grow from the foot in to their tips, are held, and go the same way
- * (@aries/core/mark's HORNS_TIMING and HORNS_CAST). Not animated, they are whole. */
 .mark-horns {
   animation: mark-horns 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
@@ -483,9 +438,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     stroke-dashoffset: calc(var(--horns) * -1);
   }
 }
-/* The slime icons' mark, the circle as goo: it wobbles (@aries/core/mark's wobbleAt), the star is cast,
- * each drip stretches from its top, lets its drop go and springs back (dripAt, DRIP), the drop falling
- * DROP_FALL and fading. Each drip's delay is its phase. */
 .mark-goo {
   transform-box: view-box;
   transform-origin: 512px 512px;
@@ -552,10 +504,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     opacity: 0;
   }
 }
-/* The lotus's mark, growing: each ring's petals slide out from under the ring inside it, the ring leaning
- * into place, the light behind growing with them; held; drawn back under, the outermost first. Those
- * keyframes are worked out from @aries/core/mark's times (shell/Mark.tsx's lotusCss puts them in the
- * page); here only what they turn about, and the heart's beat (LOTUS_BEAT). Still (or reduced), full grown. */
 .mark-lotus-ring,
 .mark-lotus-light,
 .mark-lotus-heart {
@@ -574,8 +522,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     transform: scale(1.1);
   }
 }
-/* Inky's mark, the pet hopping (@aries/core/mark's HOP, from its footprint at JELLY_FOOT), its shadow
- * shrinking as it rises, the sparks twinkling. */
 .mark-jelly-hop,
 .mark-jelly-shadow {
   transform-box: view-box;
@@ -637,11 +583,11 @@ html[data-motion='reduced'] .tree-flow-stroke {
     opacity: 1;
   }
 }
-/* Drawn as the icon, still (the mark on its backdrop, not loading). */
 .mark-still,
 .mark-still * {
   animation: none !important;
 }
+.mark-still .mark-horns,
 .mark-still .mark-working-star,
 .mark-still .mark-goo-star {
   stroke-dashoffset: 0;
@@ -663,8 +609,6 @@ html[data-motion='reduced'] .tree-flow-stroke {
     animation: none;
     stroke-dashoffset: 0;
   }
-}
-@media (prefers-reduced-motion: reduce) {
   .mark-cast .mark-turn,
   .mark-cast .mark-turn-back,
   .mark-cast .mark-star {
@@ -673,12 +617,13 @@ html[data-motion='reduced'] .tree-flow-stroke {
   }
 }
 
-/* There the stars are drawn, not left at the start of their cast. */
+html[data-motion='reduced'] .mark-horns,
 html[data-motion='reduced'] .mark-working-star,
-html[data-motion='reduced'] .mark-goo-star {
+html[data-motion='reduced'] .mark-goo-star,
+html[data-motion='reduced'] .mark-cast .mark-star {
+  animation: none;
   stroke-dashoffset: 0;
 }
-/* Settings › Appearance › Customize › Effects › Animation: reduced, as macOS's "Reduce motion" does. */
 html[data-motion='reduced'] *,
 html[data-motion='reduced'] ::before,
 html[data-motion='reduced'] ::after {
@@ -686,7 +631,6 @@ html[data-motion='reduced'] ::after {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
 }
-/* Hidden/minimized windows pause infinite CSS animations to avoid idle GPU/CPU burn. */
 html[data-hidden] *,
 html[data-hidden] ::before,
 html[data-hidden] ::after {

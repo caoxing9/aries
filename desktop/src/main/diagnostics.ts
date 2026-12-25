@@ -4,7 +4,7 @@ import { arch, homedir, release } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { app, clipboard, ipcMain } from 'electron'
-import { appLogPath } from './frame'
+import { appLogPath, flushAppLog } from './frame'
 import { redact, TAIL_LINES, tail } from './logtail'
 import { serviceHome, serviceProgram } from './service'
 import { updateState } from './updates'
@@ -30,6 +30,7 @@ function readText(path: string): string | null {
 }
 
 export async function collectDiagnostics(): Promise<string> {
+  await flushAppLog()
   const home = serviceHome()
   const program = serviceProgram()
   const pid = readText(join(home, 'aries.pid'))

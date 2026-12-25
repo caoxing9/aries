@@ -394,4 +394,64 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     expect(session.store.getState().timelines[`w${MAX_CACHED_TIMELINES + 2}`]).toBeDefined()
     client.stop()
   })
+
+  it('coalesces rapid streaming deltas in an unshared draft without mutating published snapshots', async () => {
+    const fake = fakeLink()
+    const client = new ServiceClient(async (): Promise<Opened> => ({
+      link: fake.link,
+      hello: { type: 'hello' },
+      url: 'x',
+    }))
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => true },
+      {
+        timelines: {
+          a: {
+            items: [{ kind: 'user', text: 'hi', messageId: 'm1' }],
+            hasOlder: false,
+            startCursor: { epoch: 'e', seq: 1 },
+            endCursor: { epoch: 'e', seq: 1 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+    session.start()
+    await settle()
+
+    fake.emitEvent('agent_stream', {
+      agentId: 'a',
+      epoch: 'e',
+      seq: 2,
+      event: { type: 'timeline', item: { type: 'assistant_message', text: 'tok0' } },
+    })
+    await settle()
+    const firstSnapshot = session.store.getState().timelines.a.items
+    expect(firstSnapshot[1]).toMatchObject({ kind: 'assistant', text: 'tok0' })
+
+    for (let i = 1; i <= 15; i++) {
+      fake.emitEvent('agent_stream', {
+        agentId: 'a',
+        epoch: 'e',
+        seq: 2 + i,
+        event: { type: 'timeline', item: { type: 'assistant_message', text: `-${i}` } },
+      })
+    }
+    await settle()
+    expect(session.store.getState().timelines.a.items).toBe(firstSnapshot)
+    expect(firstSnapshot[1]).toMatchObject({ kind: 'assistant', text: 'tok0' })
+
+    session.flushStream()
+    const flushed = session.store.getState().timelines.a
+    expect(flushed.items).not.toBe(firstSnapshot)
+    expect(firstSnapshot[1]).toMatchObject({ kind: 'assistant', text: 'tok0' })
+    expect(flushed.items[1]).toMatchObject({
+      kind: 'assistant',
+      text: 'tok0-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15',
+    })
+    expect(flushed.endCursor).toEqual({ epoch: 'e', seq: 17 })
+    client.stop()
+  })
 })

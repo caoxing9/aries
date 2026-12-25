@@ -1,13 +1,119 @@
 import { isUtf8 } from 'node:buffer'
-import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { access, readdir, readFile, stat as fsStat } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { access, open, stat as fsStat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { Readable } from 'node:stream'
-import { ipcMain, net, protocol, shell } from 'electron'
-import { dataDir } from './bridge/files'
+import { ipcMain, protocol, shell } from 'electron'
+import {
+  addBoundedSet,
+  agentRoots,
+  claudeFolder,
+  findCodexSession,
+  findInRecords,
+  keep as keepSentPictures,
+  of as sentPicturesOf,
+  setBoundedMap,
+  textKey,
+} from './bridge/pictures'
+
+export { addBoundedSet, claudeFolder, setBoundedMap, textKey }
 
 export const FILE_SCHEME = 'aries-file'
+
+const PEEK_BYTES = 32 * 1024
+const MAX_SNIFF_BYTES = 512 * 1024
+const STREAM_CHUNK = 64 * 1024
+const MAX_PATHS = 500
+const NEGATIVE_PATH_TTL_MS = 5000
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html',
+  '.htm': 'text/html',
+  '.xhtml': 'application/xhtml+xml',
+  '.vtt': 'text/vtt',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.cjs': 'text/javascript',
+  '.json': 'application/json',
+  '.map': 'application/json',
+  '.xml': 'application/xml',
+  '.wasm': 'application/wasm',
+  '.webmanifest': 'application/manifest+json',
+  '.txt': 'text/plain',
+  '.md': 'text/plain',
+  '.markdown': 'text/plain',
+  '.log': 'text/plain',
+  '.csv': 'text/plain',
+  '.tsv': 'text/plain',
+  '.yaml': 'text/plain',
+  '.yml': 'text/plain',
+  '.toml': 'text/plain',
+  '.ini': 'text/plain',
+  '.conf': 'text/plain',
+  '.sh': 'text/plain',
+  '.bash': 'text/plain',
+  '.zsh': 'text/plain',
+  '.ts': 'text/plain',
+  '.tsx': 'text/plain',
+  '.jsx': 'text/plain',
+  '.py': 'text/plain',
+  '.rs': 'text/plain',
+  '.go': 'text/plain',
+  '.java': 'text/plain',
+  '.c': 'text/plain',
+  '.h': 'text/plain',
+  '.cpp': 'text/plain',
+  '.hpp': 'text/plain',
+  '.swift': 'text/plain',
+  '.kt': 'text/plain',
+  '.rb': 'text/plain',
+  '.php': 'text/plain',
+  '.sql': 'text/plain',
+  '.graphql': 'text/plain',
+  '.png': 'image/png',
+  '.apng': 'image/apng',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.jfif': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.eot': 'application/vnd.ms-fontobject',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+  '.gz': 'application/gzip',
+  '.tar': 'application/x-tar',
+}
+
+function mimeOf(path: string): string {
+  return MIME_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream'
+}
 
 export function registerFileScheme(): void {
   protocol.registerSchemesAsPrivileged([
@@ -46,17 +152,50 @@ export async function rootRelative(
       const candidate = join(dir, path)
       if (await exists(candidate)) return candidate
       if (dir === home) break
-      dir = dirname(dir)
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
     }
   }
   return null
 }
 
+function firstNonAscii(bytes: Uint8Array): number {
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] >= 0x80) return i
+  }
+  return -1
+}
+
+function trimIncompleteUtf8(bytes: Uint8Array): Uint8Array {
+  const len = bytes.length
+  if (len === 0 || bytes[len - 1] < 0x80) return bytes
+  let i = len - 1
+  const min = Math.max(0, len - 4)
+  while (i > min && (bytes[i] & 0xc0) === 0x80) i--
+  const lead = bytes[i]
+  const need =
+    lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0
+  return need > 0 && len - i < need ? bytes.subarray(0, i) : bytes
+}
+
 function readsAsUtf8(bytes: Uint8Array): boolean {
   if (isUtf8(bytes)) return true
   const text = new TextDecoder().decode(bytes)
-  const broken = text.match(/\uFFFD/g)?.length ?? 0
-  const whole = text.match(/[^\0-\x7F\uFFFD]/g)?.length ?? 0
+  let broken = 0
+  let whole = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code === 0xfffd) {
+      broken++
+    } else if (code > 0x7f) {
+      whole++
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) i++
+      }
+    }
+  }
   return whole > broken * 4
 }
 
@@ -64,16 +203,25 @@ export function textType(type: string, bytes: Uint8Array): string {
   const kind = /^text\/(?:html|plain)(?=\s*(?:;|$))/i.exec(type)?.[0]
   if (!kind || /charset=/i.test(type)) return type
   if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return type
-  const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
+  const limit =
+    bytes.length > PEEK_BYTES && firstNonAscii(bytes.subarray(0, PEEK_BYTES)) < 0 ? MAX_SNIFF_BYTES : PEEK_BYTES
+  const sample = bytes.length > limit ? trimIncompleteUtf8(bytes.subarray(0, limit)) : bytes
+  const head = Buffer.from(sample).toString('latin1')
   if (/html$/i.test(kind) && /<meta\s[^>]*charset\s*=/i.test(head)) return type
-  return readsAsUtf8(bytes) ? `${kind}; charset=utf-8` : type
+  return readsAsUtf8(sample) ? `${kind}; charset=utf-8` : type
+}
+
+export function urlFilePath(pathname: string, platform: NodeJS.Platform = process.platform): string {
+  const decoded = decodeURIComponent(pathname)
+  if (platform === 'win32' && /^\/[A-Za-z]:/.test(decoded)) return decoded.slice(1)
+  return decoded
 }
 
 function referrerDir(referrer: string): string | null {
   try {
     const url = new URL(referrer)
     if (url.protocol !== `${FILE_SCHEME}:`) return null
-    const path = decodeURIComponent(url.pathname)
+    const path = urlFilePath(url.pathname)
     return path.length > 1 ? dirname(path) : null
   } catch {
     return null
@@ -106,202 +254,21 @@ async function stat(path: string): Promise<FileStat> {
   }
 }
 
-async function roots(kind: 'claude' | 'codex'): Promise<string[]> {
-  const home = homedir()
-  const candidates =
-    kind === 'claude'
-      ? (() => {
-          const config = process.env.CLAUDE_CONFIG_DIR?.trim()
-          return config
-            ? config.split(',').map((d) => join(d.trim(), 'projects'))
-            : [join(home, '.config/claude/projects'), join(home, '.claude/projects')]
-        })()
-      : (() => {
-          const codex = process.env.CODEX_HOME || join(home, '.codex')
-          return [join(codex, 'sessions'), join(codex, 'archived_sessions')]
-        })()
-  const checks = await Promise.all(candidates.map(pathExists))
-  return candidates.filter((_, i) => checks[i])
-}
-
-async function records(
-  dir: string,
-  depth = 0,
-  out: { path: string; at: number }[] = [],
-): Promise<{ path: string; at: number }[]> {
-  if (depth > 6) return out
-  let names: string[] = []
-  try {
-    names = await readdir(dir)
-  } catch {
-    return out
-  }
-  for (const name of names) {
-    const path = join(dir, name)
-    try {
-      const s = await fsStat(path)
-      if (s.isDirectory()) await records(path, depth + 1, out)
-      else if (name.endsWith('.jsonl')) out.push({ path, at: s.mtimeMs })
-    } catch {}
-  }
-  if (depth === 0) out.sort((a, b) => b.at - a.at)
-  return out
-}
-
-export const claudeFolder = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
-
-const MAX_MISSED = 500
-const MAX_PATHS = 500
-
-const missed = new Set<string>()
-
-export function addBoundedSet(set: Set<string>, key: string, max = MAX_MISSED): void {
-  if (set.has(key)) set.delete(key)
-  set.add(key)
-  while (set.size > max) {
-    const oldest = set.values().next().value
-    if (oldest === undefined) break
-    set.delete(oldest)
-  }
-}
-
-export function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, max = MAX_PATHS): void {
-  if (map.has(key)) map.delete(key)
-  map.set(key, value)
-  while (map.size > max) {
-    const oldest = map.keys().next().value
-    if (oldest === undefined) break
-    map.delete(oldest)
-  }
-}
-
-function claudePictures(line: string): string[] {
-  try {
-    const v = JSON.parse(line)
-    const blocks = v?.message?.content
-    if (!Array.isArray(blocks)) return []
-    return blocks
-      .filter((b) => b?.type === 'image' && String(b?.source?.media_type ?? '').startsWith('image/') && b?.source?.data)
-      .map((b) => `data:${b.source.media_type};base64,${b.source.data}`)
-  } catch {
-    return []
-  }
-}
-
-function codexPictures(line: string, id: string, text: string): string[] | null {
-  try {
-    const message = JSON.parse(line)?.payload
-    if (message?.role !== 'user' || !Array.isArray(message.content)) return null
-    const of = (kind: string, key: string): string[] =>
-      message.content
-        .filter((c: { type?: string }) => c?.type === kind)
-        .map((c: Record<string, unknown>) => c[key])
-        .filter((x: unknown) => typeof x === 'string')
-    const sameId = !!id && message.id === id
-    const words = (t: string) =>
-      t
-        .replace(/<\/?image>/g, ' ')
-        .split(/\s+/)
-        .filter(Boolean)
-        .join(' ')
-    const texts = of('input_text', 'text')
-    const sameWords = !!text && (texts.some((t) => t.trim() === text) || words(texts.join(' ')) === words(text))
-    if (!sameId && !sameWords) return null
-    const pictures = of('input_image', 'image_url').filter((u) => u.startsWith('data:image/'))
-    return pictures.length ? pictures : null
-  } catch {
-    return null
-  }
-}
-
-async function agentPictures(cwd: string, messageId: string, text: string): Promise<string[]> {
-  const key = `${cwd}\n${messageId}\n${text}`
-  if (missed.has(key)) return []
-  if (/^[0-9a-f-]{36}$/i.test(messageId)) {
-    const needle = `"uuid":"${messageId}"`
-    for (const root of await roots('claude')) {
-      for (const file of await records(cwd ? join(root, claudeFolder(cwd)) : root)) {
-        const body = await readFile(file.path, 'utf8').catch(() => '')
-        const line = body.split('\n').find((l) => l.includes(needle))
-        if (line) return claudePictures(line)
-      }
-    }
-  }
-  const t = text.trim()
-  if (messageId || t) {
-    const codexRoots = await roots('codex')
-    const allFiles = (await Promise.all(codexRoots.map((r) => records(r)))).flat()
-    allFiles.sort((a, b) => b.at - a.at)
-    const files = allFiles.slice(0, 300)
-    for (const file of files) {
-      const body = await readFile(file.path, 'utf8').catch(() => '')
-      const lines = body.split('\n')
-      if (cwd) {
-        try {
-          const first = JSON.parse(lines[0] ?? '{}')
-          if (typeof first?.payload?.cwd === 'string' && first.payload.cwd !== cwd) continue
-        } catch {}
-      }
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (!lines[i].includes('input_image')) continue
-        const found = codexPictures(lines[i], messageId, t)
-        if (found) return found
-      }
-    }
-  }
-  addBoundedSet(missed, key, MAX_MISSED)
-  return []
-}
-
-const sentDir = (): string => join(dataDir(), 'sent-pictures')
-const idKey = (id: string): string => id.replace(/[^A-Za-z0-9-]/g, '').slice(0, 80)
-
-export function textKey(text: string): string {
-  let hash = 0xcbf29ce484222325n
-  for (const b of Buffer.from(text.trim(), 'utf8')) hash = ((hash ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
-  return `t-${hash.toString(16).padStart(16, '0')}`
-}
-
-function readSent(key: string, depth = 0): string[] | null {
-  try {
-    const v = JSON.parse(readFileSync(join(sentDir(), `${key}.json`), 'utf8'))
-    if (Array.isArray(v)) return v.filter((p) => typeof p === 'string')
-    if (depth === 0 && Array.isArray(v?.see) && v.see.length) return readSent(idKey(String(v.see[v.see.length - 1])), 1)
-  } catch {}
-  return null
-}
-
-function sentPictures(messageId: string, text: string): string[] {
-  const byId = idKey(messageId) ? readSent(idKey(messageId)) : null
-  return byId ?? (text.trim() ? (readSent(textKey(text)) ?? []) : [])
-}
-
-function keepSent(messageId: string, text: string, pictures: string[]): void {
-  const key = idKey(messageId)
-  if (!key || !pictures.length) return
-  mkdirSync(sentDir(), { recursive: true })
-  if (text.trim()) {
-    const words = textKey(text)
-    let ids: string[] = []
-    try {
-      ids = JSON.parse(readFileSync(join(sentDir(), `${words}.json`), 'utf8')).see ?? []
-    } catch {}
-    if (!ids.includes(key)) writeFileSync(join(sentDir(), `${words}.json`), JSON.stringify({ see: [...ids, key] }))
-  }
-  writeFileSync(join(sentDir(), `${key}.json`), JSON.stringify(pictures))
-}
-
 const paths = new Map<string, { path: string | null; at: number }>()
 
-async function recordOf(provider: string, cwd: string, session: string): Promise<string | null> {
+export function resetTimelineCaches(): void {
+  paths.clear()
+}
+
+export async function recordOf(provider: string, cwd: string, session: string): Promise<string | null> {
   const known = paths.get(session)
-  if (known && (known.path || Date.now() - known.at < 60_000)) {
+  if (known && (known.path || Date.now() - known.at < NEGATIVE_PATH_TTL_MS)) {
     setBoundedMap(paths, session, known, MAX_PATHS)
     return known.path
   }
   let found: string | null = null
   if (provider === 'claude') {
-    for (const root of await roots('claude')) {
+    for (const root of await agentRoots('claude')) {
       const path = join(root, claudeFolder(cwd), `${session}.jsonl`)
       if (await pathExists(path)) {
         found = path
@@ -309,10 +276,7 @@ async function recordOf(provider: string, cwd: string, session: string): Promise
       }
     }
   } else if (provider === 'codex') {
-    const wanted = `${session}.jsonl`
-    const codexRoots = await roots('codex')
-    const allFiles = (await Promise.all(codexRoots.map((r) => records(r)))).flat()
-    found = allFiles.find((f) => f.path.endsWith(wanted))?.path ?? null
+    found = await findCodexSession(session)
   }
   setBoundedMap(paths, session, { path: found, at: Date.now() }, MAX_PATHS)
   return found
@@ -329,48 +293,188 @@ async function stampOf(
     const s = await fsStat(path)
     return { size: s.size, modified: s.mtimeMs }
   } catch {
+    paths.delete(session)
     return null
   }
 }
 
-export function registerTimeline(): void {
-  protocol.handle(FILE_SCHEME, async (request) => {
-    const url = new URL(request.url)
-    const requested = decodeURIComponent(url.pathname)
-    let path = requested
-    if (!(await pathExists(path))) {
-      const from = referrerDir(request.referrer)
-      const found = await rootRelative(requested, from ? [from, ...pageDirs] : pageDirs, pathExists, homedir())
-      if (found) path = found
+export async function serveFile(request: Request): Promise<Response> {
+  const url = new URL(request.url)
+  const requested = urlFilePath(url.pathname)
+  let path = requested
+  let info = await fsStat(path).catch(() => null)
+  if (!info) {
+    const from = referrerDir(request.referrer)
+    const found = await rootRelative(requested, from ? [from, ...pageDirs] : pageDirs, pathExists, homedir())
+    if (found) {
+      path = found
+      info = await fsStat(path).catch(() => null)
     }
-    if (/\.html?$/i.test(path)) rememberPageDir(dirname(path))
-    const file = await net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
-    const headers = new Headers(file.headers)
-    headers.set('Access-Control-Allow-Origin', '*')
-    headers.set('Accept-Ranges', 'bytes')
-    const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
-    if (file.ok && range) {
-      void file.body?.cancel()
-      const size = (await fsStat(path)).size
-      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
-      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
-      if (start >= size || start > end) {
+  }
+  const headers = new Headers({
+    'Access-Control-Allow-Origin': '*',
+    'Accept-Ranges': 'bytes',
+  })
+  if (!info || !info.isFile()) return new Response(null, { status: 404, headers })
+  if (/\.html?$/i.test(path)) rememberPageDir(dirname(path))
+
+  const size = info.size
+  const rawType = mimeOf(path)
+  headers.set('Content-Type', rawType)
+
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
+  if (range && (range[1] || range[2])) {
+    if (size === 0) {
+      headers.set('Content-Range', 'bytes */0')
+      return new Response(null, { status: 416, headers })
+    }
+    let start: number
+    let end: number
+    if (range[1]) {
+      start = Number(range[1])
+      end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+    } else {
+      const suffix = Number(range[2])
+      if (!suffix) {
         headers.set('Content-Range', `bytes */${size}`)
         return new Response(null, { status: 416, headers })
       }
-      headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
-      headers.set('Content-Length', String(end - start + 1))
-      const body = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
-      return new Response(body, { status: 206, headers })
+      start = Math.max(0, size - suffix)
+      end = size - 1
     }
-    const type = headers.get('Content-Type') ?? ''
-    if (file.ok && /^text\/(html|plain)\b/i.test(type)) {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      headers.set('Content-Type', textType(type, bytes))
-      return new Response(bytes, { status: file.status, statusText: file.statusText, headers })
+    if (start >= size || start > end) {
+      headers.set('Content-Range', `bytes */${size}`)
+      return new Response(null, { status: 416, headers })
     }
-    return new Response(file.body, { status: file.status, statusText: file.statusText, headers })
-  })
+    headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
+    headers.set('Content-Length', String(end - start + 1))
+    if (request.method === 'HEAD') return new Response(null, { status: 206, headers })
+    const body = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
+    return new Response(body, { status: 206, headers })
+  }
+
+  headers.set('Content-Length', String(size))
+
+  if (/^text\/(html|plain)\b/i.test(rawType)) {
+    const handle = await open(path, 'r')
+    let closed = false
+    const closeHandle = async () => {
+      if (closed) return
+      closed = true
+      await handle.close().catch(() => {})
+    }
+    try {
+      const peekLen = Math.min(size, PEEK_BYTES)
+      const peekBuf = Buffer.allocUnsafe(peekLen)
+      let readTotal = 0
+      while (readTotal < peekLen) {
+        const { bytesRead } = await handle.read(peekBuf, readTotal, peekLen - readTotal, readTotal)
+        if (bytesRead <= 0) break
+        readTotal += bytesRead
+      }
+      const peek = peekBuf.subarray(0, readTotal)
+      const sample = readTotal < size ? trimIncompleteUtf8(peek) : peek
+      const isHtml = /^text\/html\b/i.test(rawType)
+      let contentType = textType(rawType, sample)
+      if (contentType !== rawType && readTotal < size && firstNonAscii(peek) < 0) {
+        const scanLimit = Math.min(size, MAX_SNIFF_BYTES)
+        const scanBuf = Buffer.allocUnsafe(Math.min(STREAM_CHUNK, scanLimit - readTotal))
+        let scanPos = readTotal
+        let tail = isHtml ? Buffer.from(peek.subarray(Math.max(0, peek.length - 128))).toString('latin1') : ''
+        while (scanPos < scanLimit) {
+          const chunkStart = scanPos
+          const toRead = Math.min(scanBuf.length, scanLimit - scanPos)
+          const { bytesRead } = await handle.read(scanBuf, 0, toRead, scanPos)
+          if (bytesRead <= 0) break
+          scanPos += bytesRead
+          const chunk = scanBuf.subarray(0, bytesRead)
+          if (isHtml) {
+            const text = tail + chunk.toString('latin1')
+            if (/<meta\s[^>]*charset\s*=/i.test(text)) {
+              contentType = rawType
+              break
+            }
+            tail = text.slice(-128)
+          }
+          const hi = firstNonAscii(chunk)
+          if (hi >= 0) {
+            if (chunk.length - hi >= 1024 || scanPos >= size) {
+              const slice = chunk.subarray(hi)
+              const check = scanPos < size ? trimIncompleteUtf8(slice) : slice
+              if (!readsAsUtf8(check)) contentType = rawType
+            } else {
+              const highOffset = chunkStart + hi
+              const winLen = Math.min(PEEK_BYTES, size - highOffset)
+              const winBuf = Buffer.allocUnsafe(winLen)
+              let got = 0
+              while (got < winLen) {
+                const res = await handle.read(winBuf, got, winLen - got, highOffset + got)
+                if (res.bytesRead <= 0) break
+                got += res.bytesRead
+              }
+              const slice = winBuf.subarray(0, got)
+              const check = highOffset + got < size ? trimIncompleteUtf8(slice) : slice
+              if (!readsAsUtf8(check)) contentType = rawType
+            }
+            break
+          }
+        }
+      }
+      headers.set('Content-Type', contentType)
+      if (request.method === 'HEAD') {
+        await closeHandle()
+        return new Response(null, { status: 200, headers })
+      }
+      if (readTotal >= size) {
+        await closeHandle()
+        return new Response(peek, { status: 200, headers })
+      }
+      let sentPeek = false
+      let offset = readTotal
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (!sentPeek) {
+            sentPeek = true
+            controller.enqueue(peek)
+            return
+          }
+          try {
+            const chunk = Buffer.allocUnsafe(Math.min(STREAM_CHUNK, Math.max(1, size - offset)))
+            const { bytesRead } = await handle.read(chunk, 0, chunk.length, offset)
+            if (bytesRead <= 0) {
+              await closeHandle()
+              controller.close()
+              return
+            }
+            offset += bytesRead
+            controller.enqueue(chunk.subarray(0, bytesRead))
+            if (offset >= size) {
+              await closeHandle()
+              controller.close()
+            }
+          } catch (error) {
+            await closeHandle()
+            controller.error(error)
+          }
+        },
+        async cancel() {
+          await closeHandle()
+        },
+      })
+      return new Response(body, { status: 200, headers })
+    } catch (error) {
+      await closeHandle()
+      throw error
+    }
+  }
+
+  if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
+  const body = Readable.toWeb(createReadStream(path)) as ReadableStream
+  return new Response(body, { status: 200, headers })
+}
+
+export function registerTimeline(): void {
+  protocol.handle(FILE_SCHEME, (request) => serveFile(request))
   ipcMain.handle('files:stat', async (_event, list: unknown) =>
     Array.isArray(list) ? Promise.all(list.map((p) => stat(String(p)))) : [],
   )
@@ -380,19 +484,17 @@ export function registerTimeline(): void {
   })
   ipcMain.handle('pictures:find', async (_event, cwd: unknown, messageId: unknown, text: unknown) => {
     const [c, id, t] = [String(cwd ?? ''), String(messageId ?? ''), String(text ?? '')]
-    const kept = sentPictures(id, t)
+    const kept = await sentPicturesOf(id, t)
     if (kept.length) return kept
-    return agentPictures(c, id, t)
+    return findInRecords(c, id, t)
   })
-  ipcMain.handle('pictures:keep', (_event, messageId: unknown, text: unknown, pictures: unknown) => {
+  ipcMain.handle('pictures:keep', async (_event, messageId: unknown, text: unknown, pictures: unknown) => {
     if (typeof messageId !== 'string' || !Array.isArray(pictures)) return
-    try {
-      keepSent(
-        messageId,
-        String(text ?? ''),
-        pictures.filter((p): p is string => typeof p === 'string'),
-      )
-    } catch {}
+    await keepSentPictures(
+      messageId,
+      String(text ?? ''),
+      pictures.filter((p): p is string => typeof p === 'string'),
+    )
   })
   ipcMain.handle('follow:stamps', async (_event, list: unknown) => {
     if (!Array.isArray(list)) return []

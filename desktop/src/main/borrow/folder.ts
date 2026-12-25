@@ -58,9 +58,12 @@ export const SECRET = `(\\.env(\\.[^/]+)?|[^/]+\\.(${SECRET_ENDINGS.join('|')})|
 ).join('|')})`
 export const NOT_SECRET = '\\.env(\\.[^/]+)?\\.(example|sample|template)'
 
+const SECRET_RE = new RegExp(`^${SECRET}$`, 'i')
+const NOT_SECRET_RE = new RegExp(`^${NOT_SECRET}$`, 'i')
+
 export function isSecret(path: string): boolean {
   const name = basename(path)
-  return new RegExp(`^${SECRET}$`, 'i').test(name) && !new RegExp(`^${NOT_SECRET}$`, 'i').test(name)
+  return SECRET_RE.test(name) && !NOT_SECRET_RE.test(name)
 }
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'

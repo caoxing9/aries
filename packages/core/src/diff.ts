@@ -11,20 +11,205 @@ const CONTEXT = 3
 const MYERS_MAX_D = 1500
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
-const entriesCache = new WeakMap<Json, DiffLine[]>()
-const countsCache = new WeakMap<Json, { detailType: string; counts: [number, number] }>()
+interface CachedDiff {
+  entries: DiffLine[]
+  counts: [number, number]
+}
+
+const detailDiffCache = new WeakMap<Json, CachedDiff>()
+const writeCountCache = new WeakMap<Json, [number, number]>()
 
 export function splitLines(text: string): string[] {
   if (!text) return []
   const trimmed = text.endsWith('\n') ? text.slice(0, -1) : text
-  return trimmed.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
+  const lines = trimmed.split('\n')
+  if (!trimmed.includes('\r')) return lines
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.endsWith('\r')) lines[i] = line.slice(0, -1)
+  }
+  return lines
 }
 
 export function lineCount(text: string | undefined): number {
-  return text ? splitLines(text).length : 0
+  if (!text) return 0
+  const end = text.charCodeAt(text.length - 1) === 10 ? text.length - 1 : text.length
+  let count = 1
+  let at = text.indexOf('\n')
+  while (at >= 0 && at < end) {
+    count++
+    at = text.indexOf('\n', at + 1)
+  }
+  return count
 }
 
 type Op = { kind: 'eq'; a: number; b: number } | { kind: 'del'; a: number } | { kind: 'ins'; b: number }
+
+function myersRange(
+  a: string[],
+  a0: number,
+  a1: number,
+  b: string[],
+  b0: number,
+  b1: number,
+  budget: number,
+  vf: Int32Array,
+  vb: Int32Array,
+  off: number,
+  out: Op[],
+): boolean {
+  while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) {
+    out.push({ kind: 'eq', a: a0, b: b0 })
+    a0++
+    b0++
+  }
+  let suf = 0
+  while (a0 < a1 - suf && b0 < b1 - suf && a[a1 - 1 - suf] === b[b1 - 1 - suf]) suf++
+  const aEnd = a1 - suf
+  const bEnd = b1 - suf
+  const n = aEnd - a0
+  const m = bEnd - b0
+
+  if (n === 0) {
+    for (let j = b0; j < bEnd; j++) out.push({ kind: 'ins', b: j })
+    for (let i = 0; i < suf; i++) out.push({ kind: 'eq', a: aEnd + i, b: bEnd + i })
+    return true
+  }
+  if (m === 0) {
+    for (let i = a0; i < aEnd; i++) out.push({ kind: 'del', a: i })
+    for (let i = 0; i < suf; i++) out.push({ kind: 'eq', a: aEnd + i, b: bEnd + i })
+    return true
+  }
+
+  const delta = n - m
+  const odd = (delta & 1) !== 0
+  const maxHalf = Math.min(Math.ceil((n + m) / 2), Math.floor((budget + 1) / 2))
+  let found = false
+  let leftA = 0
+  let leftB = 0
+  let rightA = 0
+  let rightB = 0
+  let snakeA = 0
+  let snakeB = 0
+  let snakeLen = 0
+  let editKind: 'del' | 'ins' = 'del'
+  let editPos = 0
+  let editBeforeSnake = true
+  let leftBudget = 0
+  let rightBudget = 0
+
+  outer: for (let d = 0; d <= maxHalf; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let prevX: number
+      let sx: number
+      if (d === 0) {
+        prevX = 0
+        sx = 0
+      } else if (k === -d || (k !== d && vf[k - 1 + off] < vf[k + 1 + off])) {
+        prevX = vf[k + 1 + off]
+        sx = prevX
+      } else {
+        prevX = vf[k - 1 + off]
+        sx = prevX + 1
+      }
+      const sy = sx - k
+      let x = sx
+      let y = sy
+      while (x < n && y < m && a[a0 + x] === b[b0 + y]) {
+        x++
+        y++
+      }
+      vf[k + off] = x
+      if (odd && d > 0 && 2 * d - 1 <= budget) {
+        const bk = delta - k
+        if (bk >= -(d - 1) && bk <= d - 1 && x + vb[bk + off] >= n) {
+          found = true
+          leftA = a0 + prevX
+          leftB = b0 + (sx === prevX ? sy - 1 : sy)
+          editBeforeSnake = true
+          if (sx === prevX + 1) {
+            editKind = 'del'
+            editPos = a0 + prevX
+          } else {
+            editKind = 'ins'
+            editPos = b0 + sy - 1
+          }
+          snakeA = a0 + sx
+          snakeB = b0 + sy
+          snakeLen = x - sx
+          rightA = a0 + x
+          rightB = b0 + y
+          leftBudget = d - 1
+          rightBudget = d - 1
+          break outer
+        }
+      }
+    }
+
+    if (2 * d > budget) break
+
+    for (let bk = -d; bk <= d; bk += 2) {
+      let prevBx: number
+      let sbx: number
+      if (d === 0) {
+        prevBx = 0
+        sbx = 0
+      } else if (bk === -d || (bk !== d && vb[bk - 1 + off] < vb[bk + 1 + off])) {
+        prevBx = vb[bk + 1 + off]
+        sbx = prevBx
+      } else {
+        prevBx = vb[bk - 1 + off]
+        sbx = prevBx + 1
+      }
+      const sby = sbx - bk
+      let bx = sbx
+      let by = sby
+      while (bx < n && by < m && a[aEnd - 1 - bx] === b[bEnd - 1 - by]) {
+        bx++
+        by++
+      }
+      vb[bk + off] = bx
+      if (!odd) {
+        const fk = delta - bk
+        if (fk >= -d && fk <= d && vf[fk + off] + bx >= n) {
+          found = true
+          leftA = aEnd - bx
+          leftB = bEnd - by
+          editBeforeSnake = false
+          snakeA = aEnd - bx
+          snakeB = bEnd - by
+          snakeLen = bx - sbx
+          if (sbx === prevBx + 1) {
+            editKind = 'del'
+            editPos = aEnd - sbx
+          } else {
+            editKind = 'ins'
+            editPos = bEnd - sby
+          }
+          rightA = aEnd - prevBx
+          rightB = bEnd - (sbx === prevBx ? sby - 1 : sby)
+          leftBudget = d
+          rightBudget = d - 1
+          break outer
+        }
+      }
+    }
+  }
+
+  if (!found) return false
+
+  if (!myersRange(a, a0, leftA, b, b0, leftB, leftBudget, vf, vb, off, out)) return false
+  if (editBeforeSnake) {
+    out.push(editKind === 'del' ? { kind: 'del', a: editPos } : { kind: 'ins', b: editPos })
+    for (let i = 0; i < snakeLen; i++) out.push({ kind: 'eq', a: snakeA + i, b: snakeB + i })
+  } else {
+    for (let i = 0; i < snakeLen; i++) out.push({ kind: 'eq', a: snakeA + i, b: snakeB + i })
+    out.push(editKind === 'del' ? { kind: 'del', a: editPos } : { kind: 'ins', b: editPos })
+  }
+  if (!myersRange(a, rightA, aEnd, b, rightB, bEnd, rightBudget, vf, vb, off, out)) return false
+  for (let i = 0; i < suf; i++) out.push({ kind: 'eq', a: aEnd + i, b: bEnd + i })
+  return true
+}
 
 function myers(a: string[], b: string[]): Op[] {
   const n = a.length
@@ -32,84 +217,24 @@ function myers(a: string[], b: string[]): Op[] {
   if (n === 0) return b.map((_, idx) => ({ kind: 'ins', b: idx }))
   if (m === 0) return a.map((_, idx) => ({ kind: 'del', a: idx }))
 
-  const maxD = Math.min(n + m, MYERS_MAX_D)
-  const off = maxD
-  const v = new Int32Array(2 * maxD + 1)
-  const trace: Int32Array[] = []
-  let foundD = -1
-
-  outer: for (let d = 0; d <= maxD; d++) {
-    const snap = new Int32Array(d + 1)
-    for (let k = -d; k <= d; k += 2) {
-      let x: number
-      if (d === 0) {
-        x = 0
-      } else if (k === -d || (k !== d && v[k - 1 + off] < v[k + 1 + off])) {
-        x = v[k + 1 + off]
-      } else {
-        x = v[k - 1 + off] + 1
-      }
-      let y = x - k
-      while (x < n && y < m && a[x] === b[y]) {
-        x++
-        y++
-      }
-      v[k + off] = x
-      snap[(k + d) >> 1] = x
-      if (x === n && y === m) {
-        trace.push(snap)
-        foundD = d
-        break outer
-      }
-    }
-    trace.push(snap)
-  }
-
-  if (foundD < 0) {
-    const fallback: Op[] = []
-    for (let i = 0; i < n; i++) fallback.push({ kind: 'del', a: i })
-    for (let j = 0; j < m; j++) fallback.push({ kind: 'ins', b: j })
-    return fallback
-  }
-
+  const budget = Math.min(n + m, MYERS_MAX_D)
+  const off = Math.floor((budget + 1) / 2) + 1
+  const vf = new Int32Array(2 * off + 1)
+  const vb = new Int32Array(2 * off + 1)
   const ops: Op[] = []
-  let x = n
-  let y = m
-  for (let d = foundD; d >= 1; d--) {
-    const k = x - y
-    const prev = trace[d - 1]
-    const prevV = (kk: number) => prev[(kk + (d - 1)) >> 1]
-    const prevK = k === -d || (k !== d && prevV(k - 1) < prevV(k + 1)) ? k + 1 : k - 1
-    const prevX = prevV(prevK)
-    const midX = prevK === k + 1 ? prevX : prevX + 1
-    const midY = midX - k
-    while (x > midX && y > midY) {
-      x--
-      y--
-      ops.push({ kind: 'eq', a: x, b: y })
-    }
-    if (prevK === k + 1) {
-      y--
-      ops.push({ kind: 'ins', b: y })
-    } else {
-      x--
-      ops.push({ kind: 'del', a: x })
-    }
-  }
-  while (x > 0 && y > 0) {
-    x--
-    y--
-    ops.push({ kind: 'eq', a: x, b: y })
-  }
-  ops.reverse()
-  return ops
+  if (myersRange(a, 0, n, b, 0, m, budget, vf, vb, off, ops)) return ops
+
+  const fallback: Op[] = []
+  for (let i = 0; i < n; i++) fallback.push({ kind: 'del', a: i })
+  for (let j = 0; j < m; j++) fallback.push({ kind: 'ins', b: j })
+  return fallback
 }
 
-export function unifiedDiffLines(
+function computeDiffEntries(
   oldText: string,
   newText: string,
   context = CONTEXT,
-): { lines: string[]; added: number; removed: number } {
+): { entries: DiffLine[]; added: number; removed: number } {
   const a = splitLines(oldText)
   const b = splitLines(newText)
 
@@ -126,7 +251,7 @@ export function unifiedDiffLines(
 
   const aMid = a.slice(prefix, a.length - suffix)
   const bMid = b.slice(prefix, b.length - suffix)
-  if (aMid.length === 0 && bMid.length === 0) return { lines: [], added: 0, removed: 0 }
+  if (aMid.length === 0 && bMid.length === 0) return { entries: [], added: 0, removed: 0 }
 
   const midOps = myers(aMid, bMid)
   const leadKeep = Math.min(prefix, context)
@@ -152,7 +277,7 @@ export function unifiedDiffLines(
   const sufB = b.length - suffix
   for (let i = 0; i < tailKeep; i++) ops.push({ kind: 'eq', a: sufA + i, b: sufB + i })
 
-  const out: string[] = []
+  const out: DiffLine[] = []
   let idx = 0
   let anchorIdx = 0
   let oldAnchor = baseA
@@ -202,17 +327,26 @@ export function unifiedDiffLines(
     }
     const oldStart = oldCount === 0 ? oldAnchor : oldAnchor + 1
     const newStart = newCount === 0 ? newAnchor : newAnchor + 1
-    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`)
+    out.push({ kind: 'hunk', text: `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@` })
     for (let i = hunkStart; i < hunkEnd; i++) {
       const op = ops[i]
-      if (op.kind === 'eq') out.push(` ${a[op.a]}`)
-      else if (op.kind === 'del') out.push(`-${a[op.a]}`)
-      else out.push(`+${b[op.b]}`)
+      if (op.kind === 'eq') out.push({ kind: 'context', text: ` ${a[op.a]}` })
+      else if (op.kind === 'del') out.push({ kind: 'del', text: `-${a[op.a]}` })
+      else out.push({ kind: 'add', text: `+${b[op.b]}` })
     }
     idx = hunkEnd
   }
 
-  return { lines: out, added, removed }
+  return { entries: out, added, removed }
+}
+
+export function unifiedDiffLines(
+  oldText: string,
+  newText: string,
+  context = CONTEXT,
+): { lines: string[]; added: number; removed: number } {
+  const { entries, added, removed } = computeDiffEntries(oldText, newText, context)
+  return { lines: entries.map((e) => e.text), added, removed }
 }
 
 function isDiffFileHeader(line: string): boolean {
@@ -291,31 +425,42 @@ export function classifyUnifiedDiff(lines: string[]): DiffLine[] {
   return out
 }
 
-export function countUnifiedDiff(diff: string): [number, number] {
+function countEntries(entries: DiffLine[]): [number, number] {
   let added = 0
   let removed = 0
-  for (const entry of classifyUnifiedDiff(splitLines(diff))) {
-    if (entry.kind === 'add') added++
-    else if (entry.kind === 'del') removed++
+  for (let i = 0; i < entries.length; i++) {
+    const k = entries[i].kind
+    if (k === 'add') added++
+    else if (k === 'del') removed++
   }
   return [added, removed]
 }
 
-export function diffEntriesOf(detail: Json): DiffLine[] {
-  const cached = entriesCache.get(detail)
-  if (cached) return cached
+export function countUnifiedDiff(diff: string): [number, number] {
+  return countEntries(classifyUnifiedDiff(splitLines(diff)))
+}
 
-  let result: DiffLine[] = []
+function cachedDiffFor(detail: Json): CachedDiff {
+  const hit = detailDiffCache.get(detail)
+  if (hit) return hit
+  let result: CachedDiff
   if (typeof detail.unifiedDiff === 'string') {
-    result = detail.unifiedDiff ? classifyUnifiedDiff(splitLines(detail.unifiedDiff)) : []
+    const entries = detail.unifiedDiff ? classifyUnifiedDiff(splitLines(detail.unifiedDiff)) : []
+    result = { entries, counts: countEntries(entries) }
   } else if (typeof detail.oldString === 'string' || typeof detail.newString === 'string') {
     const oldText = typeof detail.oldString === 'string' ? detail.oldString : ''
     const newText = typeof detail.newString === 'string' ? detail.newString : ''
-    result = classifyUnifiedDiff(unifiedDiffLines(oldText, newText).lines)
+    const { entries, added, removed } = computeDiffEntries(oldText, newText)
+    result = { entries, counts: [added, removed] }
+  } else {
+    result = { entries: [], counts: [0, 0] }
   }
-
-  entriesCache.set(detail, result)
+  detailDiffCache.set(detail, result)
   return result
+}
+
+export function diffEntriesOf(detail: Json): DiffLine[] {
+  return cachedDiffFor(detail).entries
 }
 
 const nonNegNumber = (d: Json, key: string): number | undefined => {
@@ -330,23 +475,18 @@ export function editCountsOf(detail: Json, detailType: string): [number, number]
   const removed = nonNegNumber(detail, 'removedLines')
   if (added !== undefined && removed !== undefined) return [added, removed]
 
-  const cached = countsCache.get(detail)
-  if (cached && cached.detailType === detailType) return cached.counts
-
-  let result: [number, number]
   if (typeof detail.unifiedDiff === 'string') {
-    result = detail.unifiedDiff ? countUnifiedDiff(detail.unifiedDiff) : [0, 0]
-  } else if (detailType === 'write') {
-    result = [lineCount(typeof detail.content === 'string' ? detail.content : undefined), 0]
-  } else if (typeof detail.oldString === 'string' || typeof detail.newString === 'string') {
-    const oldText = typeof detail.oldString === 'string' ? detail.oldString : ''
-    const newText = typeof detail.newString === 'string' ? detail.newString : ''
-    const { added: a, removed: r } = unifiedDiffLines(oldText, newText)
-    result = [a, r]
-  } else {
-    result = [0, 0]
+    return cachedDiffFor(detail).counts
   }
-
-  countsCache.set(detail, { detailType, counts: result })
-  return result
+  if (detailType === 'write') {
+    const hit = writeCountCache.get(detail)
+    if (hit) return hit
+    const counts: [number, number] = [lineCount(typeof detail.content === 'string' ? detail.content : undefined), 0]
+    writeCountCache.set(detail, counts)
+    return counts
+  }
+  if (typeof detail.oldString === 'string' || typeof detail.newString === 'string') {
+    return cachedDiffFor(detail).counts
+  }
+  return [0, 0]
 }

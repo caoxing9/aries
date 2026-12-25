@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createPrivateKey, createPublicKey, randomBytes } from 'node:crypto'
-import { createInterface } from 'node:readline'
+import { createInterface, type Interface } from 'node:readline'
 import WebSocket from 'ws'
 import { b64 } from '@aries/bridge/channel'
 
@@ -55,7 +55,9 @@ export interface P2pOptions {
 
 export class P2pHost {
   private child: ChildProcess | null = null
+  private readers: Interface[] = []
   private stopped = false
+  private rechecking = false
   private wait = 2000
   private timer: ReturnType<typeof setTimeout> | null = null
   private check: ReturnType<typeof setInterval> | null = null
@@ -79,9 +81,14 @@ export class P2pHost {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
     if (this.check) clearInterval(this.check)
+    this.closeReaders()
     this.child?.stdin?.end()
     this.child?.kill()
     this.child = null
+  }
+
+  private closeReaders(): void {
+    for (const r of this.readers.splice(0)) r.close()
   }
 
   private async run(): Promise<void> {
@@ -95,9 +102,17 @@ export class P2pHost {
     const args = ['host', String(this.options.port), ...(this.relayNow ? [this.relayNow] : [])]
     const child = spawn(this.options.program, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child = child
-    child.stdin.write(`${b64(this.options.secret)}\n`)
+    child.stdin.on('error', () => {})
+    if (!child.stdin.destroyed && child.stdin.writable) {
+      try {
+        child.stdin.write(`${b64(this.options.secret)}\n`)
+      } catch {}
+    }
     const started = Date.now()
-    createInterface({ input: child.stdout }).on('line', (line) => {
+    const outRl = createInterface({ input: child.stdout })
+    const errRl = createInterface({ input: child.stderr })
+    this.readers = [outRl, errRl]
+    outRl.on('line', (line) => {
       try {
         const v = JSON.parse(line) as { online?: unknown }
         if (v.online === true) {
@@ -106,11 +121,14 @@ export class P2pHost {
         }
       } catch {}
     })
-    createInterface({ input: child.stderr }).on('line', (line) => console.warn(`peer to peer: ${line}`))
+    errRl.on('line', (line) => console.warn(`peer to peer: ${line}`))
     child.on('error', (error) => console.warn(`peer to peer could not start: ${error.message}`))
     child.on('exit', () => {
+      outRl.close()
+      errRl.close()
       if (this.child !== child) return
       this.child = null
+      this.readers = []
       this.online = false
       if (this.stopped) return
       if (Date.now() - started > 60_000) this.wait = 2000
@@ -120,16 +138,23 @@ export class P2pHost {
   }
 
   private async recheck(): Promise<void> {
-    const asked = await this.options.relay()
-    if (this.stopped || asked === undefined || asked === this.relayNow) return
-    console.warn('peer to peer: its relay changed')
-    this.wait = 2000
-    this.child?.kill()
+    if (this.stopped || this.rechecking) return
+    this.rechecking = true
+    try {
+      const asked = await this.options.relay()
+      if (this.stopped || asked === undefined || asked === this.relayNow) return
+      console.warn('peer to peer: its relay changed')
+      this.wait = 2000
+      this.child?.kill()
+    } finally {
+      this.rechecking = false
+    }
   }
 }
 
 export class P2pDialer {
   private child: ChildProcess | null = null
+  private readers: Interface[] = []
   private next = 1
   private waiting = new Map<number, { resolve: (port: number) => void; reject: (error: Error) => void }>()
   private failed = new Map<string, number>()
@@ -139,11 +164,21 @@ export class P2pDialer {
     private readonly restMs = 600_000,
   ) {}
 
+  private rejectAll(why: string): void {
+    const entries = [...this.waiting.values()]
+    this.waiting.clear()
+    for (const w of entries) w.reject(new Error(why))
+  }
+
   private run(): ChildProcess {
     if (this.child) return this.child
     const child = spawn(this.program, ['dial'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child = child
-    createInterface({ input: child.stdout! }).on('line', (line) => {
+    child.stdin?.on('error', () => {})
+    const outRl = createInterface({ input: child.stdout! })
+    const errRl = createInterface({ input: child.stderr! })
+    this.readers = [outRl, errRl]
+    outRl.on('line', (line) => {
       try {
         const v = JSON.parse(line) as { n?: unknown; port?: unknown; error?: unknown }
         const w = typeof v.n === 'number' ? this.waiting.get(v.n) : undefined
@@ -153,12 +188,14 @@ export class P2pDialer {
         else w.reject(new Error(typeof v.error === 'string' ? v.error : 'Peer to peer did not answer'))
       } catch {}
     })
-    createInterface({ input: child.stderr! }).on('line', (line) => console.warn(`peer to peer: ${line}`))
+    errRl.on('line', (line) => console.warn(`peer to peer: ${line}`))
     const gone = (why: string) => {
+      outRl.close()
+      errRl.close()
       if (this.child !== child) return
       this.child = null
-      for (const w of this.waiting.values()) w.reject(new Error(why))
-      this.waiting.clear()
+      this.readers = []
+      this.rejectAll(why)
     }
     child.on('error', (error) => gone(`Peer to peer could not start: ${error.message}`))
     child.on('exit', () => gone('Peer to peer stopped'))
@@ -166,7 +203,11 @@ export class P2pDialer {
   }
 
   private tell(v: Record<string, unknown>): void {
-    this.run().stdin?.write(`${JSON.stringify(v)}\n`)
+    const stdin = this.run().stdin
+    if (!stdin || stdin.destroyed || !stdin.writable) return
+    try {
+      stdin.write(`${JSON.stringify(v)}\n`)
+    } catch {}
   }
 
   forward(id: string, relay: string | null, ms: number): Promise<string> {
@@ -207,8 +248,11 @@ export class P2pDialer {
   }
 
   stop(): void {
-    this.child?.stdin?.end()
-    this.child?.kill()
+    for (const r of this.readers.splice(0)) r.close()
+    const current = this.child
     this.child = null
+    this.rejectAll('Peer to peer stopped')
+    current?.stdin?.end()
+    current?.kill()
   }
 }

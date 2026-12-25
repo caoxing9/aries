@@ -1,10 +1,11 @@
 import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { useRegistry } from '@/lib/registry'
 import { SIDEBAR_MAX, SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } from '@/store/layout'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { DelayedFallback } from '@/components/DelayedFallback'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
 import { DropOverlay } from '@/features/composer/DropOverlay'
 import { LentProviders } from '@/features/hosts/borrow'
@@ -24,7 +25,11 @@ function Page({ id, params }: { id: string; params?: Record<string, string> }) {
   const page = useRegistry((s) => s.pages.find((p) => p.id === id))
   if (!page) return null
   const Component = page.component
-  return <Component params={params} />
+  return (
+    <Suspense fallback={<DelayedFallback />}>
+      <Component params={params} />
+    </Suspense>
+  )
 }
 
 function Home() {

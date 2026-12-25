@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -26,6 +27,14 @@ export function readJson(path: string): unknown {
   }
 }
 
+export async function readJsonAsync(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
 export function writePrivate(path: string, value: unknown): boolean {
   try {
     mkdirSync(dirname(path), { recursive: true })
@@ -39,9 +48,33 @@ export function writePrivate(path: string, value: unknown): boolean {
   }
 }
 
+let tempSeq = 0
+
+export async function writePrivateAsync(path: string, value: unknown): Promise<boolean> {
+  try {
+    await mkdir(dirname(path), { recursive: true })
+    const temp = `${path}.${process.pid}.${++tempSeq}.tmp`
+    await writeFile(temp, typeof value === 'string' ? value : JSON.stringify(value), { mode: 0o600 })
+    await chmod(temp, 0o600)
+    await rename(temp, path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function removeFile(path: string): boolean {
   try {
     unlinkSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function removeFileAsync(path: string): Promise<boolean> {
+  try {
+    await unlink(path)
     return true
   } catch {
     return false

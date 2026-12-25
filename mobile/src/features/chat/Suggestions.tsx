@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo } from 'react'
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { applyPick, filterCommands, relativeTo, type Trigger, triggerAt } from '@aries/core/conversation'
 import { filterMentionableProviders, mentionableConversations } from '@aries/core/mentions'
@@ -10,6 +10,7 @@ import { t } from '@/lib/i18n'
 import { loadCommands, pickConversation, pickMention, setDraft, suggestFiles, useChat } from './store'
 
 const MOST = 8
+const SUGGEST_DEBOUNCE_MS = 70
 
 interface Props {
   chatKey: string
@@ -21,14 +22,17 @@ interface Props {
   cwd?: string
 }
 
-export function Suggestions(props: Props) {
-  const text = useChat((s) => s.drafts[props.chatKey] ?? '')
-  const trigger = triggerAt(text, props.caret)
+export const Suggestions = memo(function Suggestions(props: Props) {
+  const text = useChat((s) => {
+    const v = s.drafts[props.chatKey] ?? ''
+    return v.includes('/') || v.includes('@') ? v : ''
+  })
+  const trigger = text ? triggerAt(text, props.caret) : null
   if (trigger?.kind === 'slash' && props.agentId)
     return <Commands {...props} agentId={props.agentId} text={text} trigger={trigger} />
   if (trigger?.kind === 'mention') return <Mentions {...props} text={text} trigger={trigger} />
   return null
-}
+})
 
 function Panel({ children }: { children: React.ReactNode }) {
   const { height } = useWindowDimensions()
@@ -117,7 +121,13 @@ function Mentions({
   const found = useChat((s) => s.suggestions)
   const { query, from, to } = trigger
   useEffect(() => {
-    if (cwd) suggestFiles(cwd, query)
+    if (!cwd) return
+    if (query === '') {
+      suggestFiles(cwd, query)
+      return
+    }
+    const timer = setTimeout(() => suggestFiles(cwd, query), SUGGEST_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
   }, [query, cwd])
 
   const conversations = useMemo(() => mentionableConversations(agents, agentId, query), [agents, agentId, query])

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, type Display, ipcMain, Menu, nativeImage, screen, Tray } from 'electron'
 import {
@@ -8,14 +9,18 @@ import {
   type MenuBarSide,
   NEW_CONVERSATION,
   OPEN_ARIES,
-  type TrayDraw,
 } from '../shared/island'
 import { t, tf } from './i18n'
-import { mainWindow, sendToWindow, showMainWindow } from './window'
+import { type DecodedAlpha, decodePngAlpha, renderTrayPillPng } from './trayRender'
+import { mainWindow, sendToAll, sendToWindow, showMainWindow } from './window'
 
 const WIDTH = 520
 const HEIGHT = 420
 const NOTCH_WIDTH = Number(process.env.ARIES_NOTCH_WIDTH) || 185
+const SAFE_AREAS_DEBOUNCE_MS = 300
+const MAX_TRAY_CACHE = 32
+const POPOVER_WARM_MS = 1500
+const POPOVER_SYNC_FALLBACK_MS = 150
 
 let island: BrowserWindow | null = null
 let state: IslandState | null = null
@@ -25,6 +30,12 @@ let tray: Tray | null = null
 let popover: BrowserWindow | null = null
 let trayMenu: Menu | null = null
 let popoverHiddenAt = 0
+let popoverHeight = 120
+let popoverPendingShow = false
+let popoverSized = false
+let popoverStateDirty = false
+let popoverWarmTimer: ReturnType<typeof setTimeout> | null = null
+let popoverSyncTimer: ReturnType<typeof setTimeout> | null = null
 const POPOVER_WIDTH = 440
 const POPOVER_PLACE: IslandPlace = { notch: false, notchWidth: 0, barHeight: 0, menuBar: true }
 
@@ -38,6 +49,9 @@ interface SafeArea {
 }
 
 let safeAreas: SafeArea[] | null = null
+let safeAreasInFlight: Promise<void> | null = null
+let safeAreasQueued = false
+let safeAreasTimer: ReturnType<typeof setTimeout> | null = null
 
 const SAFE_AREAS_SCRIPT = `ObjC.import('AppKit')
 const screens = $.NSScreen.screens
@@ -49,7 +63,11 @@ for (let i = 0; i < screens.count; i++) {
 JSON.stringify(out)`
 
 function readSafeAreas(): Promise<void> {
-  return new Promise((resolve) => {
+  if (safeAreasInFlight) {
+    safeAreasQueued = true
+    return safeAreasInFlight
+  }
+  safeAreasInFlight = new Promise<void>((resolve) => {
     execFile('osascript', ['-l', 'JavaScript', '-e', SAFE_AREAS_SCRIPT], { timeout: 5000 }, (error, stdout) => {
       if (!error) {
         try {
@@ -59,7 +77,28 @@ function readSafeAreas(): Promise<void> {
       }
       resolve()
     })
+  }).finally(() => {
+    safeAreasInFlight = null
+    if (safeAreasQueued) {
+      safeAreasQueued = false
+      void readSafeAreas().then(() => {
+        position()
+        sendNotch()
+      })
+    }
   })
+  return safeAreasInFlight
+}
+
+function scheduleSafeAreasRefresh(): void {
+  if (safeAreasTimer) clearTimeout(safeAreasTimer)
+  safeAreasTimer = setTimeout(() => {
+    safeAreasTimer = null
+    void readSafeAreas().then(() => {
+      position()
+      sendNotch()
+    })
+  }, SAFE_AREAS_DEBOUNCE_MS)
 }
 
 let safeAreasRead: Promise<void> | null = null
@@ -81,19 +120,37 @@ function hasNotch(): boolean {
 }
 
 function sendNotch(): void {
-  const notch = hasNotch()
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (window !== island && window !== popover && !window.isDestroyed()) window.webContents.send('island:notch', notch)
-  }
+  sendToAll('island:notch', hasNotch())
 }
 
 function send(channel: string, value: unknown): void {
   if (island && !island.isDestroyed()) island.webContents.send(channel, value)
 }
 
-function sendBoth(channel: string, value: unknown): void {
-  send(channel, value)
-  if (popover && !popover.isDestroyed()) popover.webContents.send(channel, value)
+function clearPopoverWarmTimer(): void {
+  if (popoverWarmTimer) {
+    clearTimeout(popoverWarmTimer)
+    popoverWarmTimer = null
+  }
+}
+
+function clearPopoverSyncTimer(): void {
+  if (popoverSyncTimer) {
+    clearTimeout(popoverSyncTimer)
+    popoverSyncTimer = null
+  }
+}
+
+function showPopoverNow(): void {
+  clearPopoverSyncTimer()
+  if (!popover || popover.isDestroyed()) {
+    popoverPendingShow = false
+    return
+  }
+  popoverPendingShow = false
+  positionPopover(popover)
+  popover.show()
+  popover.invalidateShadow()
 }
 
 function loadIslandPage(window: BrowserWindow): void {
@@ -154,10 +211,22 @@ function createIsland(): void {
 }
 
 function openAries(): BrowserWindow {
+  clearPopoverSyncTimer()
+  popoverPendingShow = false
   popover?.hide()
   const window = showMainWindow()
   app.focus({ steal: true })
   return window
+}
+
+function positionPopover(window: BrowserWindow): void {
+  if (!tray || window.isDestroyed()) return
+  const at = tray.getBounds()
+  const area = screen.getDisplayMatching(at).workArea
+  const x = Math.round(
+    Math.min(Math.max(at.x + at.width / 2 - POPOVER_WIDTH / 2, area.x + 8), area.x + area.width - POPOVER_WIDTH - 8),
+  )
+  window.setBounds({ x, y: area.y + 4, width: POPOVER_WIDTH, height: popoverHeight })
 }
 
 export function setUpIsland(): void {
@@ -171,21 +240,30 @@ export function setUpIsland(): void {
   if (!here) return
 
   ipcMain.on('island:ready', (event) => {
-    const where = popover && event.sender === popover.webContents ? POPOVER_PLACE : place
+    const isPopover = popover && event.sender === popover.webContents
+    if (state) {
+      event.sender.send('island:state', state)
+      if (isPopover) popoverStateDirty = false
+    }
+    const where = isPopover ? POPOVER_PLACE : place
     if (where) event.sender.send('island:place', where)
-    if (state) event.sender.send('island:state', state)
-    if (popover && event.sender === popover.webContents) trayStatus(true)
   })
-  ipcMain.on('island:trayImage', (event, key: number, dataUrl: string) => {
-    if (!tray || !popover || event.sender !== popover.webContents || key !== trayKey) return
-    const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64')
-    tray.setImage(nativeImage.createFromBuffer(png, { scaleFactor: 2 }))
-  })
+  ipcMain.on('island:trayImage', () => {})
   ipcMain.on('island:size', (event, height: number) => {
-    if (!popover || event.sender !== popover.webContents) return
+    if (!popover || popover.isDestroyed() || event.sender !== popover.webContents) return
+    popoverSized = true
+    const nextHeight = Math.ceil(height)
+    if (nextHeight > 0) popoverHeight = nextHeight
+    if (popoverPendingShow) {
+      showPopoverNow()
+      return
+    }
+    if (!popover.isVisible()) return
     const bounds = popover.getBounds()
-    popover.setBounds({ ...bounds, height: Math.ceil(height) })
-    popover.invalidateShadow()
+    if (bounds.height !== popoverHeight) {
+      popover.setBounds({ ...bounds, height: popoverHeight })
+      popover.invalidateShadow()
+    }
   })
   ipcMain.on('island:interactive', (_event, interactive: boolean) => {
     island?.setIgnoreMouseEvents(!interactive, { forward: true })
@@ -197,7 +275,15 @@ export function setUpIsland(): void {
   ipcMain.on('island:openAries', () => openAries())
   ipcMain.on('island:push', (_event, next: IslandState) => {
     state = next
-    sendBoth('island:state', next)
+    send('island:state', next)
+    if (popover && !popover.isDestroyed()) {
+      if (popover.isVisible() || popoverPendingShow) {
+        popover.webContents.send('island:state', next)
+        popoverStateDirty = false
+      } else {
+        popoverStateDirty = true
+      }
+    }
     trayStatus()
   })
 
@@ -212,12 +298,15 @@ export function setUpIsland(): void {
       screen.on(event as 'display-added', () => {
         position()
         sendNotch()
-        void readSafeAreas().then(() => {
-          position()
-          sendNotch()
-        })
+        scheduleSafeAreasRefresh()
       })
     }
+  })
+  app.on('before-quit', () => {
+    if (safeAreasTimer) clearTimeout(safeAreasTimer)
+    safeAreasTimer = null
+    clearPopoverWarmTimer()
+    clearPopoverSyncTimer()
   })
 }
 
@@ -226,25 +315,63 @@ function setEnabled(on: boolean): void {
   else if (!on && island && !island.isDestroyed()) island.destroy()
 }
 
-function trayImage(): Electron.NativeImage {
-  const dir = app.isPackaged ? join(process.resourcesPath, 'tray') : join(app.getAppPath(), 'resources', 'tray')
-  const image = nativeImage.createFromPath(join(dir, 'trayTemplate.png'))
-  image.setTemplateImage(true)
-  return image
+function trayDir(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'tray') : join(app.getAppPath(), 'resources', 'tray')
 }
 
-let markUrl = ''
-function markDataUrl(): string {
-  if (!markUrl) {
-    const dir = app.isPackaged ? join(process.resourcesPath, 'tray') : join(app.getAppPath(), 'resources', 'tray')
-    markUrl = nativeImage.createFromPath(join(dir, 'trayTemplate@2x.png')).toDataURL()
+let cachedTrayImage: Electron.NativeImage | null = null
+
+function trayImage(): Electron.NativeImage {
+  if (!cachedTrayImage) {
+    cachedTrayImage = nativeImage.createFromPath(join(trayDir(), 'trayTemplate.png'))
+    cachedTrayImage.setTemplateImage(true)
   }
-  return markUrl
+  return cachedTrayImage
+}
+
+let cachedMarkAlpha: DecodedAlpha | null | undefined
+
+function markAlpha(): DecodedAlpha | null {
+  if (cachedMarkAlpha === undefined) {
+    try {
+      cachedMarkAlpha = decodePngAlpha(readFileSync(join(trayDir(), 'trayTemplate@2x.png')))
+    } catch {
+      cachedMarkAlpha = null
+    }
+  }
+  return cachedMarkAlpha
+}
+
+const trayBadgeCache = new Map<string, Electron.NativeImage>()
+
+function trayBadge(
+  seen: string,
+  waiting: number,
+  running: number,
+  failed: number,
+  limited: number,
+  done: number,
+  side: MenuBarSide,
+): Electron.NativeImage {
+  const existing = trayBadgeCache.get(seen)
+  if (existing) {
+    trayBadgeCache.delete(seen)
+    trayBadgeCache.set(seen, existing)
+    return existing
+  }
+  const png = renderTrayPillPng({ waiting, running, failed, limited, done, side }, markAlpha())
+  const img = nativeImage.createFromBuffer(png, { scaleFactor: 2 })
+  trayBadgeCache.set(seen, img)
+  while (trayBadgeCache.size > MAX_TRAY_CACHE) {
+    const oldest = trayBadgeCache.keys().next().value
+    if (oldest === undefined) break
+    trayBadgeCache.delete(oldest)
+  }
+  return img
 }
 
 let traySeen = ''
 let traySide: MenuBarSide = 'left'
-let trayKey = 0
 
 function trayStatus(force = false): void {
   if (!tray) return
@@ -270,17 +397,17 @@ function trayStatus(force = false): void {
   const seen = said ? `${waiting},${running},${failed},${limited},${done},${traySide}` : ''
   if (seen === traySeen && !force) return
   traySeen = seen
-  trayKey += 1
-  if (!seen) return void tray.setImage(trayImage())
-  popover ??= createPopover()
-  const ask: TrayDraw = { waiting, running, failed, limited, done, mark: markDataUrl(), side: traySide, key: trayKey }
-  popover.webContents.send('island:trayDraw', ask)
+  if (!seen) {
+    tray.setImage(trayImage())
+    return
+  }
+  tray.setImage(trayBadge(seen, waiting, running, failed, limited, done, traySide))
 }
 
 function createPopover(): BrowserWindow {
   const window = new BrowserWindow({
     width: POPOVER_WIDTH,
-    height: 120,
+    height: popoverHeight,
     show: false,
     frame: false,
     transparent: true,
@@ -301,31 +428,69 @@ function createPopover(): BrowserWindow {
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   loadIslandPage(window)
   window.on('blur', () => {
+    clearPopoverSyncTimer()
+    popoverPendingShow = false
     popoverHiddenAt = Date.now()
     window.hide()
   })
   window.on('closed', () => {
-    if (popover === window) popover = null
+    if (popover === window) {
+      clearPopoverSyncTimer()
+      popover = null
+      popoverPendingShow = false
+      popoverSized = false
+      popoverStateDirty = false
+    }
   })
   return window
 }
 
 function togglePopover(): void {
   if (!tray) return
-  popover ??= createPopover()
-  if (popover.isVisible()) return void popover.hide()
+  if (popover && !popover.isDestroyed() && popover.isVisible()) {
+    clearPopoverSyncTimer()
+    popoverPendingShow = false
+    popover.hide()
+    return
+  }
+  if (popoverPendingShow) return
   if (Date.now() - popoverHiddenAt < 300) return
-  const at = tray.getBounds()
-  const area = screen.getDisplayMatching(at).workArea
-  const x = Math.round(
-    Math.min(Math.max(at.x + at.width / 2 - POPOVER_WIDTH / 2, area.x + 8), area.x + area.width - POPOVER_WIDTH - 8),
-  )
-  popover.setBounds({ x, y: area.y + 4, width: POPOVER_WIDTH, height: popover.getBounds().height })
-  popover.show()
+  clearPopoverWarmTimer()
+  if (!popover || popover.isDestroyed()) {
+    popoverPendingShow = true
+    popoverSized = false
+    popoverStateDirty = false
+    popover = createPopover()
+    positionPopover(popover)
+    return
+  }
+  if (!popoverSized) {
+    popoverPendingShow = true
+    if (popoverStateDirty && state) {
+      popoverStateDirty = false
+      popover.webContents.send('island:state', state)
+    }
+    positionPopover(popover)
+    return
+  }
+  if (popoverStateDirty && state) {
+    popoverStateDirty = false
+    popoverPendingShow = true
+    popover.webContents.send('island:state', state)
+    clearPopoverSyncTimer()
+    popoverSyncTimer = setTimeout(() => {
+      popoverSyncTimer = null
+      if (popoverPendingShow) showPopoverNow()
+    }, POPOVER_SYNC_FALLBACK_MS)
+    return
+  }
+  showPopoverNow()
 }
 
 function popUpTrayMenu(): void {
   if (!tray) return
+  clearPopoverSyncTimer()
+  popoverPendingShow = false
   popover?.hide()
   const zh = state?.zh ? 1 : 0
   trayMenu = Menu.buildFromTemplate([
@@ -345,12 +510,24 @@ function setMenuBar(on: boolean): void {
     tray.setToolTip('Aries')
     tray.on('click', togglePopover)
     tray.on('right-click', popUpTrayMenu)
-    trayStatus()
-    popover ??= createPopover()
+    trayStatus(true)
+    clearPopoverWarmTimer()
+    popoverWarmTimer = setTimeout(() => {
+      popoverWarmTimer = null
+      if (!tray || (popover && !popover.isDestroyed())) return
+      popoverSized = false
+      popoverStateDirty = false
+      popover = createPopover()
+    }, POPOVER_WARM_MS)
   } else if (!on && tray) {
+    clearPopoverWarmTimer()
+    clearPopoverSyncTimer()
     tray.destroy()
     tray = null
     traySeen = ''
+    popoverPendingShow = false
+    popoverSized = false
+    popoverStateDirty = false
     if (popover && !popover.isDestroyed()) popover.destroy()
     popover = null
   }

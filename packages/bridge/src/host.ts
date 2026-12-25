@@ -117,8 +117,9 @@ async function shake(
   connectMs: number,
   handshakeMs: number,
   options: ChannelOptions = {},
+  onSocket?: (socket: Socket) => void,
 ): Promise<Shaken> {
-  const socket = await Socket.connect(env.webSocket, url, connectMs)
+  const socket = await Socket.connect(env.webSocket, url, connectMs, onSocket)
   try {
     return { socket, channel: await handshake(socket, key, handshakeMs, options) }
   } catch (error) {
@@ -153,16 +154,33 @@ async function viaBridge(
 function lanBridge(env: HostEnv, addrs: string, key: Uint8Array): Promise<Shaken | null> {
   const list = [...new Set(addrs.split(',').filter(Boolean))]
   const asked = new Set<string>()
+  const active = new Set<Socket>()
   return new Promise((resolve) => {
     let settled = false
     const settle = (found: Shaken | null) => {
+      if (settled) {
+        found?.socket.close()
+        return
+      }
       settled = true
+      for (const s of active) {
+        if (s !== found?.socket) s.close()
+      }
+      active.clear()
       resolve(found)
+    }
+    const track = (s: Socket) => {
+      if (settled) {
+        s.close()
+        return
+      }
+      active.add(s)
+      void s.closed.then(() => active.delete(s))
     }
     const ask = async (addr: string | null) => {
       if (!addr || settled || asked.has(addr)) return
       asked.add(addr)
-      const shaken = await shake(env, `ws://${addr}/ws`, key, 2000, 3000)
+      const shaken = await shake(env, `ws://${addr}/ws`, key, 2000, 3000, {}, track)
       if (settled) shaken.socket.close()
       else settle(shaken)
     }

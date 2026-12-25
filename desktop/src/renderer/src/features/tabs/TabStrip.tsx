@@ -1,10 +1,10 @@
 import { FileDiff, FileText, GitPullRequest, Plus, SquarePen, X } from 'lucide-react'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { memo, type ReactNode, useEffect, useRef } from 'react'
 import { t } from '@/i18n'
-import type { Agent, Workspace } from '@aries/core/model'
+import { type Agent, isSupervisedWorker, type Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
-import { agentsOfWorkspace, draftAgent, openAgent, useApp } from '@/store/app'
+import { draftAgent, openAgent, useApp } from '@/store/app'
 import { useInbox, viewKey } from '../github/store'
 import { StatusDot } from '../StatusDot'
 import { closeFile, fileKey, isDirty, useFiles } from '../terminal/files'
@@ -21,6 +21,24 @@ function agentStatus(agent: Agent): string {
 }
 
 const lastOpen: Record<string, string> = {}
+
+const latestWorkspaceAgentCache = new WeakMap<Record<string, Agent>, Map<string, Agent | undefined>>()
+
+function latestWorkspaceAgent(agents: Record<string, Agent>, workspaceId: string): Agent | undefined {
+  let byWorkspace = latestWorkspaceAgentCache.get(agents)
+  if (!byWorkspace) {
+    byWorkspace = new Map()
+    latestWorkspaceAgentCache.set(agents, byWorkspace)
+  }
+  if (byWorkspace.has(workspaceId)) return byWorkspace.get(workspaceId)
+  let latest: Agent | undefined
+  for (const a of Object.values(agents)) {
+    if (a.workspaceId !== workspaceId || a.archived || isSupervisedWorker(a)) continue
+    if (!latest || a.createdAt.localeCompare(latest.createdAt) >= 0) latest = a
+  }
+  byWorkspace.set(workspaceId, latest)
+  return latest
+}
 
 function Shell({
   on,
@@ -87,7 +105,17 @@ function Close({ label, onClose }: { label: string; onClose: () => void }) {
   )
 }
 
-function FileTab({ cwd, path, on, onClose }: { cwd: string; path: string; on: boolean; onClose: () => void }) {
+const FileTab = memo(function FileTab({
+  cwd,
+  path,
+  on,
+  onClose,
+}: {
+  cwd: string
+  path: string
+  on: boolean
+  onClose: () => void
+}) {
   const dirty = useFiles((s) => isDirty(s.files[fileKey(cwd, path)]))
   return (
     <Shell on={on} title={path} onClick={() => showPane(cwd, { kind: 'file', path })}>
@@ -97,9 +125,9 @@ function FileTab({ cwd, path, on, onClose }: { cwd: string; path: string; on: bo
       <Close label={t('Close file')} onClose={onClose} />
     </Shell>
   )
-}
+})
 
-function PrTab({ pane, onClose }: { pane: Extract<Pane, { kind: 'pr' }>; onClose: () => void }) {
+const PrTab = memo(function PrTab({ pane, onClose }: { pane: Extract<Pane, { kind: 'pr' }>; onClose: () => void }) {
   const cached = useInbox((s) => s.data[viewKey(pane.repo, pane.number)])
   const title = cached?.ok && typeof cached.value.title === 'string' ? cached.value.title : ''
   const label = title ? `#${pane.number} · ${title}` : `#${pane.number}`
@@ -114,7 +142,7 @@ function PrTab({ pane, onClose }: { pane: Extract<Pane, { kind: 'pr' }>; onClose
       <Close label={t('Close pull request tab')} onClose={onClose} />
     </Shell>
   )
-}
+})
 
 export function useHasTabs(workspace: Workspace | undefined): boolean {
   const cwd = workspace?.directory ?? ''
@@ -123,7 +151,7 @@ export function useHasTabs(workspace: Workspace | undefined): boolean {
   return files > 0 || !!pane
 }
 
-export function TabStrip({
+export const TabStrip = memo(function TabStrip({
   workspace,
   agentId,
   drafting,
@@ -137,10 +165,9 @@ export function TabStrip({
   const cwd = workspace.directory
   const files = useFiles((s) => s.tabs[cwd] ?? NONE)
   const pane = usePanes((s) => s.shown[cwd])
-  const agents = useApp((s) => s.agents)
   if (agentId && !drafting) lastOpen[workspace.id] = agentId
-  const list = agentsOfWorkspace(agents, workspace.id)
-  const agent = (lastOpen[workspace.id] && agents[lastOpen[workspace.id]]) || list[list.length - 1]
+  const preferredId = lastOpen[workspace.id]
+  const agent = useApp((s) => (preferredId && s.agents[preferredId]) || latestWorkspaceAgent(s.agents, workspace.id))
   const onAgent = !pane && !drafting && !!agent && agent.id === agentId
   const close = (path: string) => (onCloseFile ? onCloseFile(path) : closeFile(cwd, path))
   const diffLabel = (p: Extract<Pane, { kind: 'diff' }>) => (p.path ? p.path.split('/').pop() : t('All changes'))
@@ -206,4 +233,4 @@ export function TabStrip({
       <div className="min-w-4 flex-1" />
     </div>
   )
-}
+})

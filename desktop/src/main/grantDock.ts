@@ -13,17 +13,26 @@ const WIDTH = CARD_WIDTH + MARGIN * 2
 const HEIGHT = TOP + OVERHANG + CARD_HEIGHT + MARGIN
 const SIDEBAR = 232
 
-const FRAME_SCRIPT = `
+export const FAST_POLL_MS = 300
+export const STABLE_POLL_MS = 650
+export const IDLE_POLL_MS = 1000
+export const GRANT_POLL_MS = 300
+
+const frameScript = (ownPid: number) => `
 ObjC.import('AppKit'); ObjC.import('CoreGraphics')
 function run() {
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.systempreferences')
   if (apps.count === 0) return 'null'
-  const pid = apps.objectAtIndex(0).processIdentifier
+  const app = apps.objectAtIndex(0)
+  const pid = app.processIdentifier
+  const front = $.NSWorkspace.sharedWorkspace.frontmostApplication
+  const frontPid = front ? front.processIdentifier : -1
+  const active = frontPid === pid || frontPid === ${ownPid}
   const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))) || []
   for (const w of list) {
     if (w.kCGWindowOwnerPID !== pid || w.kCGWindowLayer !== 0) continue
     const b = w.kCGWindowBounds
-    if (b.Width > 300 && b.Height > 300) return JSON.stringify({ x: b.X, y: b.Y, width: b.Width, height: b.Height })
+    if (b.Width > 300 && b.Height > 300) return JSON.stringify({ x: b.X, y: b.Y, width: b.Width, height: b.Height, active })
   }
   return 'null'
 }`
@@ -33,18 +42,24 @@ interface Frame {
   y: number
   width: number
   height: number
+  active?: boolean
 }
 
 function settingsFrame(): Promise<Frame | null> {
   return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FRAME_SCRIPT], { timeout: 2000 }, (error, out) => {
-      if (error) return resolve(null)
-      try {
-        resolve(JSON.parse(out.trim()) as Frame | null)
-      } catch {
-        resolve(null)
-      }
-    })
+    execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', frameScript(process.pid)],
+      { timeout: 2000 },
+      (error, out) => {
+        if (error) return resolve(null)
+        try {
+          resolve(JSON.parse(out.trim()) as Frame | null)
+        } catch {
+          resolve(null)
+        }
+      },
+    )
   })
 }
 
@@ -69,17 +84,22 @@ function bundlePath(): string {
 
 let dock: BrowserWindow | null = null
 let timer: NodeJS.Timeout | null = null
+let grantTimer: NodeJS.Timeout | null = null
 let icon: NativeImage | null = null
 let generation = 0
+let ipcRegistered = false
 
-ipcMain.on('grant-dock:drag', (event) => {
-  if (!dock || dock.isDestroyed() || event.sender !== dock.webContents || !icon) return
-  event.sender.startDrag({ file: bundlePath(), icon: icon.resize({ width: 48, height: 48 }) })
-})
-
-ipcMain.on('grant-dock:close', (event) => {
-  if (dock && !dock.isDestroyed() && event.sender === dock.webContents) stopGrantDock()
-})
+function ensureIpc(): void {
+  if (ipcRegistered) return
+  ipcRegistered = true
+  ipcMain.on('grant-dock:drag', (event) => {
+    if (!dock || dock.isDestroyed() || event.sender !== dock.webContents || !icon) return
+    event.sender.startDrag({ file: bundlePath(), icon: icon.resize({ width: 48, height: 48 }) })
+  })
+  ipcMain.on('grant-dock:close', (event) => {
+    if (dock && !dock.isDestroyed() && event.sender === dock.webContents) stopGrantDock()
+  })
+}
 
 export interface GrantStep {
   what: string
@@ -158,15 +178,22 @@ ipcRenderer.on('grant-dock:state', (_e, s) => {
 
 export function stopGrantDock(): void {
   generation += 1
-  if (timer) clearInterval(timer)
+  if (timer) clearTimeout(timer)
   timer = null
+  if (grantTimer) clearTimeout(grantTimer)
+  grantTimer = null
   const current = dock
   dock = null
   if (current && !current.isDestroyed()) current.destroy()
 }
 
+function sameFrame(a: Frame | null, b: Frame): boolean {
+  return !!a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
 export async function showGrantDock(steps: GrantStep[], onGranted: () => void): Promise<void> {
   if (process.platform !== 'darwin' || steps.length === 0) return
+  ensureIpc()
   stopGrantDock()
   const gen = generation
   const loadedIcon = await nativeImage
@@ -231,6 +258,45 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
   let missing = 0
   let inFlight = false
   let started = Date.now()
+  let lastFrame: Frame | null = null
+  let stableTicks = 0
+
+  const schedule = (delay: number): void => {
+    if (gone() || done) return
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      void tick()
+    }, delay)
+  }
+
+  const completeStep = (): boolean => {
+    if (done || gone() || !steps[step].granted()) return false
+    done = true
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    if (grantTimer) {
+      clearTimeout(grantTimer)
+      grantTimer = null
+    }
+    onGranted()
+    update()
+    setTimeout(() => void advance(), 1100)
+    return true
+  }
+
+  const scheduleGrantCheck = (): void => {
+    if (gone() || done) return
+    if (grantTimer) clearTimeout(grantTimer)
+    grantTimer = setTimeout(() => {
+      grantTimer = null
+      if (completeStep()) return
+      scheduleGrantCheck()
+    }, GRANT_POLL_MS)
+  }
+
   const advance = async (): Promise<void> => {
     if (gone()) return
     const next = steps.findIndex((s, i) => i > step && !s.granted())
@@ -244,30 +310,53 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
     if (gone()) return
     step = next
     done = false
+    missing = 0
+    stableTicks = 0
+    lastFrame = null
     started = Date.now()
     update()
+    scheduleGrantCheck()
+    void tick()
   }
+
   const tick = async (): Promise<void> => {
     if (inFlight || done || gone()) return
     inFlight = true
+    const activeStep = step
+    let reschedImmediate = false
+    let nextDelay = FAST_POLL_MS
     try {
-      if (steps[step].granted()) {
-        done = true
-        onGranted()
-        update()
-        setTimeout(() => void advance(), 1100)
-        return
-      }
+      if (completeStep()) return
       if (Date.now() - started > 10 * 60_000) return stopGrantDock()
       const frame = await settingsFrame()
-      if (done || gone()) return
+      if (step !== activeStep) {
+        reschedImmediate = true
+        return
+      }
+      if (done || gone() || completeStep()) return
       if (!frame) {
+        stableTicks = 0
+        lastFrame = null
         if (seen && ++missing > 4) return stopGrantDock()
         window.hide()
+        nextDelay = FAST_POLL_MS
         return
       }
       seen = true
       missing = 0
+      if (frame.active === false) {
+        stableTicks = 0
+        lastFrame = null
+        if (window.isVisible()) window.hide()
+        nextDelay = IDLE_POLL_MS
+        return
+      }
+      if (sameFrame(lastFrame, frame)) stableTicks += 1
+      else {
+        stableTicks = 0
+        lastFrame = frame
+      }
+      nextDelay = stableTicks >= 2 ? STABLE_POLL_MS : FAST_POLL_MS
       const placed = placeDock(frame, screen.getDisplayMatching(frame).workArea)
       const bounds = {
         x: Math.round(placed.bounds.x),
@@ -285,8 +374,13 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
       if (!window.isVisible()) window.showInactive()
     } finally {
       inFlight = false
+      if (reschedImmediate) {
+        if (!done && !gone()) void tick()
+      } else {
+        schedule(nextDelay)
+      }
     }
   }
-  timer = setInterval(() => void tick(), 400)
+  scheduleGrantCheck()
   void tick()
 }

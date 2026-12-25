@@ -42,26 +42,42 @@ export function p2pProgram(): string | null {
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
 
-let shellPath: string[] | undefined
-function servicePath(program: string): string {
-  if (shellPath === undefined) {
+let shellPath: string[] | null = null
+let shellPathPromise: Promise<string[]> | null = null
+
+export function resolveShellPath(): Promise<string[]> {
+  if (shellPath !== null) return Promise.resolve(shellPath)
+  if (shellPathPromise) return shellPathPromise
+  if (process.platform === 'win32') {
     shellPath = []
-    if (process.platform !== 'win32') {
-      const shell = process.env.SHELL || '/bin/zsh'
-      const out = spawnSync(shell, ['-ilc', 'printf "__PATH__%s__PATH__" "$PATH"'], {
+    return Promise.resolve(shellPath)
+  }
+  const shell = process.env.SHELL || '/bin/zsh'
+  shellPathPromise = new Promise<string[]>((resolve) => {
+    execFile(
+      shell,
+      ['-ilc', 'printf "__PATH__%s__PATH__" "$PATH"'],
+      {
         encoding: 'utf8',
         timeout: 4000,
         env: { ...process.env, TERM: 'dumb' },
-      })
-      const found = /__PATH__(.*)__PATH__/.exec(out.stdout ?? '')
-      if (found) shellPath = found[1].split(delimiter).filter(Boolean)
-    }
-  }
+      },
+      (_error, stdout) => {
+        const found = /__PATH__(.*)__PATH__/.exec(String(stdout ?? ''))
+        shellPath = found ? found[1].split(delimiter).filter(Boolean) : []
+        resolve(shellPath)
+      },
+    )
+  })
+  return shellPathPromise
+}
+
+function servicePath(program: string): string {
   const home = homedir()
   const dirs = [
     dirname(program),
     dirname(realpathSafe(program)),
-    ...shellPath,
+    ...(shellPath ?? []),
     ...pathOf(process.env).split(delimiter),
     join(home, '.local', 'bin'),
     join(home, '.claude', 'local'),
@@ -112,6 +128,11 @@ export function serviceEnv(program: string): NodeJS.ProcessEnv {
   return env
 }
 
+export async function serviceEnvAsync(program: string): Promise<NodeJS.ProcessEnv> {
+  await resolveShellPath()
+  return serviceEnv(program)
+}
+
 function readEndpoint(home: string): { url: string; token: string } | null {
   try {
     const pid = JSON.parse(readFileSync(join(home, 'aries.pid'), 'utf8')) as { listen?: string }
@@ -144,8 +165,9 @@ export async function daemon(command: 'start' | 'stop', home: string): Promise<v
   const program = serviceProgram()
   if (!program) throw new Error('aries-service was not found. Build it with `cargo build -p aries-service`.')
   try {
+    const env = await serviceEnvAsync(program)
     await run(program, ['daemon', command, '--home', home], {
-      env: serviceEnv(program),
+      env,
       timeout: 20_000,
       windowsHide: true,
     })

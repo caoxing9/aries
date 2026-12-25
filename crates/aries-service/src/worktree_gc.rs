@@ -95,66 +95,97 @@ fn is_supervised_parent_archived(state: &crate::state::State, worker: &Value) ->
         .is_some_and(|p| !p["archivedAt"].is_null())
 }
 
-/// Returns `true` if any workspace (other than `skip_workspace_id`) is active and
-/// overlaps `target_key`, or any non-archived / running agent (other than `skip_agent_id`)
-/// overlaps `target_key`.
+struct ReferencedDirs {
+    active_workspaces: Vec<(String, PathBuf)>,
+    active_agents: Vec<(String, PathBuf)>,
+    all_set: HashSet<PathBuf>,
+    all_paths: Vec<PathBuf>,
+}
+
+impl ReferencedDirs {
+    fn build(host: &crate::host::Host) -> Self {
+        let mut active_ws_ids: HashSet<&str> = HashSet::new();
+        let mut active_agents: Vec<(String, PathBuf)> = Vec::new();
+        let mut all_set: HashSet<PathBuf> = HashSet::new();
+        for (id, a) in &host.state.agents {
+            let live = a["archivedAt"].is_null()
+                || matches!(a["status"].as_str(), Some("running" | "initializing"))
+                || host.has_live_session(id);
+            if live && let Some(ws_id) = a["workspaceId"].as_str() {
+                active_ws_ids.insert(ws_id);
+            }
+            for d in [
+                a["cwd"].as_str(),
+                a.pointer("/lineage/worktreeDir").and_then(Value::as_str),
+                a.pointer("/lineage/runDir").and_then(Value::as_str),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|d| !d.is_empty())
+            {
+                let canon = canon_key(Path::new(d));
+                all_set.insert(canon.clone());
+                if live {
+                    active_agents.push((id.clone(), canon));
+                }
+            }
+        }
+        let mut active_workspaces: Vec<(String, PathBuf)> = Vec::new();
+        for (id, w) in &host.state.workspaces {
+            let Some(d) = w["workspaceDirectory"].as_str().filter(|d| !d.is_empty()) else {
+                continue;
+            };
+            let canon = canon_key(Path::new(d));
+            all_set.insert(canon.clone());
+            if w["archivedAt"].is_null() || active_ws_ids.contains(id.as_str()) {
+                active_workspaces.push((id.clone(), canon));
+            }
+        }
+        let all_paths: Vec<PathBuf> = all_set.iter().cloned().collect();
+        Self {
+            active_workspaces,
+            active_agents,
+            all_set,
+            all_paths,
+        }
+    }
+
+    fn is_referenced_active(
+        &self,
+        target_key: &Path,
+        skip_workspace_id: Option<&str>,
+        skip_agent_id: Option<&str>,
+    ) -> bool {
+        if self.active_workspaces.iter().any(|(id, path)| {
+            skip_workspace_id != Some(id.as_str()) && paths_overlap(path, target_key)
+        }) {
+            return true;
+        }
+        self.active_agents
+            .iter()
+            .any(|(id, path)| skip_agent_id != Some(id.as_str()) && paths_overlap(path, target_key))
+    }
+
+    fn is_referenced_any(&self, target_key: &Path) -> bool {
+        self.all_set.contains(target_key)
+            || self
+                .all_paths
+                .iter()
+                .any(|path| paths_overlap(path, target_key))
+    }
+}
+
 pub(crate) fn is_dir_referenced_active(
     host: &crate::host::Host,
     target_key: &Path,
     skip_workspace_id: Option<&str>,
     skip_agent_id: Option<&str>,
 ) -> bool {
-    let active_ws = host.state.workspaces.iter().any(|(id, w)| {
-        skip_workspace_id != Some(id.as_str())
-            && (w["archivedAt"].is_null() || workspace_has_active_agent(host, id))
-            && w["workspaceDirectory"].as_str().is_some_and(|d| {
-                !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key)
-            })
-    });
-    if active_ws {
-        return true;
-    }
-    host.state.agents.iter().any(|(id, a)| {
-        if skip_agent_id == Some(id.as_str()) {
-            return false;
-        }
-        let live = a["archivedAt"].is_null()
-            || matches!(a["status"].as_str(), Some("running" | "initializing"))
-            || host.has_live_session(id);
-        if !live {
-            return false;
-        }
-        [
-            a["cwd"].as_str(),
-            a.pointer("/lineage/worktreeDir").and_then(Value::as_str),
-            a.pointer("/lineage/runDir").and_then(Value::as_str),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
-    })
+    ReferencedDirs::build(host).is_referenced_active(target_key, skip_workspace_id, skip_agent_id)
 }
 
-/// Returns `true` if ANY workspace or agent in `host.state` overlaps `target_key`.
 pub(crate) fn is_dir_referenced_any(host: &crate::host::Host, target_key: &Path) -> bool {
-    let any_ws = host.state.workspaces.values().any(|w| {
-        w["workspaceDirectory"]
-            .as_str()
-            .is_some_and(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
-    });
-    if any_ws {
-        return true;
-    }
-    host.state.agents.values().any(|a| {
-        [
-            a["cwd"].as_str(),
-            a.pointer("/lineage/worktreeDir").and_then(Value::as_str),
-            a.pointer("/lineage/runDir").and_then(Value::as_str),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|d| !d.is_empty() && paths_overlap(&canon_key(Path::new(d)), target_key))
-    })
+    ReferencedDirs::build(host).is_referenced_any(target_key)
 }
 
 /// Called right after `checkout_merge_request` or `checkout_pr_merge_request`
@@ -506,7 +537,7 @@ pub async fn cleanup_worker_if_safe(
                     return Ok(false);
                 }
             }
-            orchestration::remove_isolated_run_dir(&home, &dir);
+            orchestration::remove_isolated_run_dir_async(&home, &dir).await;
             return Ok(true);
         }
         Ok(false)
@@ -825,6 +856,10 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
     ws_snaps.sort_by_key(|ws| ws.archived && !ws.active_agent);
     worker_snaps.sort_by_key(|w| !(w.running || (!w.settled && !w.archived && !w.parent_archived)));
 
+    let refs = {
+        let host = shared.borrow();
+        ReferencedDirs::build(&host)
+    };
     let mut out: Vec<ClassifiedEntry> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
@@ -836,10 +871,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
         if !seen.insert(key.clone()) {
             continue;
         }
-        let overlapped_active = {
-            let host = shared.borrow();
-            is_dir_referenced_active(&host, &key, Some(&ws.id), None)
-        };
+        let overlapped_active = refs.is_referenced_active(&key, Some(&ws.id), None);
         let (bucket, target) = if !ws.archived || ws.active_agent || overlapped_active {
             (Bucket::Active, None)
         } else {
@@ -873,10 +905,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
         if !seen.insert(key.clone()) {
             continue;
         }
-        let overlapped_active = {
-            let host = shared.borrow();
-            is_dir_referenced_active(&host, &key, None, Some(&w.id))
-        };
+        let overlapped_active = refs.is_referenced_active(&key, None, Some(&w.id));
         let (bucket, target) = if w.running || overlapped_active {
             (Bucket::Active, None)
         } else if w.settled {
@@ -935,10 +964,7 @@ async fn classify_managed_dirs(shared: &Shared) -> Vec<ClassifiedEntry> {
             if !seen.insert(key.clone()) {
                 continue;
             }
-            let referenced = {
-                let host = shared.borrow();
-                is_dir_referenced_any(&host, &key)
-            };
+            let referenced = refs.is_referenced_any(&key);
             if referenced {
                 out.push(ClassifiedEntry {
                     path: p,
@@ -1025,17 +1051,12 @@ pub async fn storage_report(shared: &Shared) -> Result<Value, String> {
     Ok(summarize_entries(&entries).await)
 }
 
-/// Safely cleans all currently cleanable managed worktrees & settled worker run dirs.
 pub async fn cleanup_all_eligible(shared: &Shared) -> Result<Value, String> {
     let entries = classify_managed_dirs(shared).await;
     let home = shared.borrow().home.clone();
-    let cleanable_paths: Vec<PathBuf> = entries
-        .iter()
-        .filter(|e| e.bucket == Bucket::Cleanable)
-        .map(|e| e.path.clone())
-        .collect();
+    let all_paths: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
     let size_map: HashMap<PathBuf, u64> = tokio::task::spawn_blocking(move || {
-        cleanable_paths
+        all_paths
             .into_iter()
             .map(|p| {
                 let b = git::dir_size_bytes(&p);
@@ -1048,16 +1069,31 @@ pub async fn cleanup_all_eligible(shared: &Shared) -> Result<Value, String> {
 
     let mut cleaned_count = 0u64;
     let mut freed_bytes = 0u64;
-    let mut skipped_count = entries
-        .iter()
-        .filter(|e| e.bucket == Bucket::Skipped)
-        .count() as u64;
+    let mut active_count = 0u64;
+    let mut active_bytes = 0u64;
+    let mut skipped_count = 0u64;
+    let mut skipped_bytes = 0u64;
 
     for entry in entries {
+        let bytes = size_map.get(&entry.path).copied().unwrap_or(0);
+        match entry.bucket {
+            Bucket::Active => {
+                active_count += 1;
+                active_bytes = active_bytes.saturating_add(bytes);
+                continue;
+            }
+            Bucket::Skipped => {
+                skipped_count += 1;
+                skipped_bytes = skipped_bytes.saturating_add(bytes);
+                continue;
+            }
+            Bucket::Cleanable => {}
+        }
         let Some(target) = entry.target else {
+            skipped_count += 1;
+            skipped_bytes = skipped_bytes.saturating_add(bytes);
             continue;
         };
-        let bytes = size_map.get(&entry.path).copied().unwrap_or(0);
         let removed = match target {
             CleanTarget::Workspace(id) => cleanup_archived_workspace(shared.clone(), id)
                 .await
@@ -1075,14 +1111,14 @@ pub async fn cleanup_all_eligible(shared: &Shared) -> Result<Value, String> {
                         Ok(c) => c,
                         Err(_) => !path.join(".git").exists(),
                     };
-                    // Re-verify live state after async git check so a concurrently created
-                    // workspace or worker using this directory is NEVER deleted (TOCTOU guard).
                     let still_orphan = clean && {
                         let host = shared.borrow();
                         !is_dir_referenced_any(&host, &canon_key(&path))
                     };
                     if still_orphan {
-                        std::fs::remove_dir_all(&path).is_ok()
+                        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&path))
+                            .await
+                            .is_ok_and(|res| res.is_ok())
                     } else {
                         false
                     }
@@ -1096,10 +1132,20 @@ pub async fn cleanup_all_eligible(shared: &Shared) -> Result<Value, String> {
             freed_bytes = freed_bytes.saturating_add(bytes);
         } else {
             skipped_count += 1;
+            skipped_bytes = skipped_bytes.saturating_add(bytes);
         }
     }
 
-    let storage = storage_report(shared).await?;
+    let storage = json!({
+        "totalCount": active_count + skipped_count,
+        "totalBytes": active_bytes.saturating_add(skipped_bytes),
+        "activeCount": active_count,
+        "activeBytes": active_bytes,
+        "cleanableCount": 0u64,
+        "cleanableBytes": 0u64,
+        "skippedCount": skipped_count,
+        "skippedBytes": skipped_bytes,
+    });
     Ok(json!({
         "cleanedCount": cleaned_count,
         "freedBytes": freed_bytes,

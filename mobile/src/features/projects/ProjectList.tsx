@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { router } from 'expo-router'
 import type { Agent, Project, Workspace } from '@aries/core/model'
@@ -12,28 +12,71 @@ import { useLink } from '@/lib/link'
 import type { usePullToSearch } from '@/lib/pullToSearch'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
+import { createViewabilityTracker, RowMarkVisibility, type ViewabilityTracker } from '@/lib/viewability'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
-import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
+import { cachedSupervisedIndex, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
 
 const NO_WORKERS: Agent[] = []
+const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 }
 
-type Item =
-  | { kind: 'workspace'; workspace: Workspace }
-  | { kind: 'start'; project: Project }
-  | { kind: 'conversation'; agent: Agent; workspace?: Workspace }
+type RowItem =
+  | {
+      kind: 'workspace'
+      key: string
+      workspace: Workspace
+      count: number
+      status: RowStatus
+      first: boolean
+      last: boolean
+    }
+  | { kind: 'start'; key: string; project: Project; first: boolean; last: boolean }
+  | {
+      kind: 'conversation'
+      key: string
+      agentId: string
+      title: string
+      pinned: boolean
+      muted: boolean
+      timestamp: string
+      workspaceLabel: string
+      workspaceIsBranch: boolean
+      status: RowStatus
+      hasSquad: boolean
+      squadText: string
+      squadTone: string
+      participantKey: string
+      first: boolean
+      last: boolean
+    }
 
-const itemKey = (item: Item) => {
-  switch (item.kind) {
-    case 'workspace':
-      return item.workspace.id
-    case 'start':
-      return `start:${item.project.id}`
-    case 'conversation':
-      return `agent:${item.agent.id}`
+const itemKey = (item: RowItem) => item.key
+
+function sameRowItem(a: RowItem | undefined, b: RowItem): boolean {
+  if (!a || a.kind !== b.kind || a.first !== b.first || a.last !== b.last) return false
+  if (a.kind === 'start' && b.kind === 'start') return a.project === b.project
+  if (a.kind === 'workspace' && b.kind === 'workspace') {
+    return a.workspace === b.workspace && a.count === b.count && a.status === b.status
   }
+  if (a.kind === 'conversation' && b.kind === 'conversation') {
+    return (
+      a.agentId === b.agentId &&
+      a.title === b.title &&
+      a.pinned === b.pinned &&
+      a.muted === b.muted &&
+      a.timestamp === b.timestamp &&
+      a.workspaceLabel === b.workspaceLabel &&
+      a.workspaceIsBranch === b.workspaceIsBranch &&
+      a.status === b.status &&
+      a.hasSquad === b.hasSquad &&
+      a.squadText === b.squadText &&
+      a.squadTone === b.squadTone &&
+      a.participantKey === b.participantKey
+    )
+  }
+  return false
 }
 
 const newestFirst = (a: Agent, b: Agent) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt)
@@ -43,7 +86,7 @@ interface Section {
   project: Project
   count: number
   folded: boolean
-  data: Item[]
+  data: RowItem[]
 }
 
 const openConversation = (agentId: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId } })
@@ -69,126 +112,207 @@ export function ProjectList({
   onConversation?: (agentId: string) => void
   scroll?: ReturnType<typeof usePullToSearch>
 }) {
-  useZh()
+  const zh = useZh()
   const projects = useApp((s) => s.projects)
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
   const folded = useFolded((s) => s.folded)
   useEffect(loadFolded, [])
   const searching = !!query.trim()
-  const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
+  const workersByParent = useMemo(() => cachedSupervisedIndex(agents), [agents])
   const workspaceCounts = useMemo(() => countWorkspaceAgents(agents), [agents])
 
-  const sections = useMemo<Section[]>(
-    () =>
-      projectGroups({ projects, workspaces, agents }, conversations ? '' : query).flatMap(
-        ({ project, workspaces: list }) => {
-          const isFolded = !searching && folded.includes(project.id)
-          let items: Item[]
-          let count = list.length
-          if (!list.length) items = [{ kind: 'start', project }]
-          else if (!conversations) items = list.map((w) => ({ kind: 'workspace', workspace: w }))
-          else {
-            const q = query.trim().toLowerCase()
-            const has = (f: string | undefined) => !!f && f.toLowerCase().includes(q)
-            const projectHit = !q || has(project.name) || has(project.rootPath)
-            const shownList = list.filter((w) => w.kind !== 'worktree' || workspaceConversations(agents, w.id).length)
-            const several = shownList.length > 1
-            items = []
-            count = 0
-            const found: { agent: Agent; workspace?: Workspace }[] = []
-            const empty: Item[] = []
-            for (const w of shownList) {
-              const workspaceHit = projectHit || has(w.name) || has(w.branch) || has(w.directory)
-              const all = workspaceConversations(agents, w.id)
-              const shown = workspaceHit ? all : all.filter((a) => has(conversationTitle(a)))
-              count += shown.length
-              if (!all.length) {
-                if (q && workspaceHit) empty.push({ kind: 'workspace', workspace: w })
-                continue
-              }
-              found.push(...shown.map((agent) => ({ agent, workspace: several ? w : undefined })))
+  const prevRowsRef = useRef<Map<string, RowItem>>(new Map())
+  const sections = useMemo<Section[]>(() => {
+    void zh
+    const nextRows = new Map<string, RowItem>()
+    const keep = (item: RowItem): RowItem => {
+      const prev = prevRowsRef.current.get(item.key)
+      const stable = sameRowItem(prev, item) ? prev! : item
+      nextRows.set(stable.key, stable)
+      return stable
+    }
+    const built = projectGroups({ projects, workspaces, agents }, conversations ? '' : query).flatMap(
+      ({ project, workspaces: list }) => {
+        const isFolded = !searching && folded.includes(project.id)
+        type RawItem =
+          | { kind: 'workspace'; workspace: Workspace }
+          | { kind: 'start'; project: Project }
+          | { kind: 'conversation'; agent: Agent; workspace?: Workspace }
+        let raw: RawItem[]
+        let count = list.length
+        if (!list.length) raw = [{ kind: 'start', project }]
+        else if (!conversations) raw = list.map((w) => ({ kind: 'workspace', workspace: w }))
+        else {
+          const q = query.trim().toLowerCase()
+          const has = (f: string | undefined) => !!f && f.toLowerCase().includes(q)
+          const projectHit = !q || has(project.name) || has(project.rootPath)
+          const shownList = list.filter((w) => w.kind !== 'worktree' || workspaceConversations(agents, w.id).length)
+          const several = shownList.length > 1
+          raw = []
+          count = 0
+          const found: { agent: Agent; workspace?: Workspace }[] = []
+          const empty: RawItem[] = []
+          for (const w of shownList) {
+            const workspaceHit = projectHit || has(w.name) || has(w.branch) || has(w.directory)
+            const all = workspaceConversations(agents, w.id)
+            const shown = workspaceHit ? all : all.filter((a) => has(conversationTitle(a)))
+            count += shown.length
+            if (!all.length) {
+              if (q && workspaceHit) empty.push({ kind: 'workspace', workspace: w })
+              continue
             }
-            found.sort((a, b) => newestFirst(a.agent, b.agent))
-            items = [...found.map((f): Item => ({ kind: 'conversation', ...f })), ...empty]
-            if (!items.length) {
-              if (q) return []
-              items = [{ kind: 'start', project }]
-            }
+            found.push(...shown.map((agent) => ({ agent, workspace: several ? w : undefined })))
           }
-          return [{ key: project.id, project, count, folded: isFolded, data: isFolded ? [] : items }]
-        },
-      ),
-    [projects, workspaces, agents, query, folded, searching, conversations],
+          found.sort((a, b) => newestFirst(a.agent, b.agent))
+          raw = [...found.map((f): RawItem => ({ kind: 'conversation', ...f })), ...empty]
+          if (!raw.length) {
+            if (q) return []
+            raw = [{ kind: 'start', project }]
+          }
+        }
+        const data: RowItem[] = isFolded
+          ? []
+          : raw.map((item, index) => {
+              const first = index === 0
+              const last = index === raw.length - 1
+              if (item.kind === 'start') {
+                return keep({ kind: 'start', key: `start:${item.project.id}`, project: item.project, first, last })
+              }
+              if (item.kind === 'workspace') {
+                const w = item.workspace
+                return keep({
+                  kind: 'workspace',
+                  key: w.id,
+                  workspace: w,
+                  count: workspaceCounts.get(w.id) ?? 0,
+                  status: workspaceStatus(w, agents),
+                  first,
+                  last,
+                })
+              }
+              const childWorkers = workersByParent.get(item.agent.id) ?? NO_WORKERS
+              const status = rowStatusFromWorkers(item.agent, childWorkers)
+              const squad = summarizeSquadFromWorkers(item.agent, childWorkers)
+              const hasSquad = squad.workers.length > 0 || squad.paused
+              const squadText = squad.paused
+                ? t('Paused')
+                : squad.waitingCount > 0
+                  ? tf('{} needs you', squad.waitingCount)
+                  : squad.runningCount > 0
+                    ? tf('{} running', squad.runningCount)
+                    : squad.failedCount > 0
+                      ? t('Failed')
+                      : squad.workers.length > 0
+                        ? tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+                        : ''
+              const squadTone =
+                squad.paused || squad.failedCount > 0
+                  ? 'font-medium text-destructive'
+                  : squad.waitingCount > 0
+                    ? 'font-medium text-warning'
+                    : squad.runningCount > 0
+                      ? 'font-medium text-primary'
+                      : 'text-muted-foreground'
+              const w = item.workspace
+              return keep({
+                kind: 'conversation',
+                key: `agent:${item.agent.id}`,
+                agentId: item.agent.id,
+                title: conversationTitle(item.agent),
+                pinned: item.agent.pinned,
+                muted: !!item.agent.muted,
+                timestamp: item.agent.updatedAt || item.agent.createdAt,
+                workspaceLabel: w ? w.name || w.branch || w.projectName : '',
+                workspaceIsBranch: !!w?.branch,
+                status,
+                hasSquad,
+                squadText,
+                squadTone,
+                participantKey: squad.participantProviders.slice(0, 3).join(','),
+                first,
+                last,
+              })
+            })
+        return [{ key: project.id, project, count, folded: isFolded, data }]
+      },
+    )
+    prevRowsRef.current = nextRows
+    return built
+  }, [projects, workspaces, agents, workersByParent, workspaceCounts, query, folded, searching, conversations, zh])
+
+  const handlersRef = useRef({ onWorkspace, onProject, onConversation })
+  handlersRef.current = { onWorkspace, onProject, onConversation }
+  const handleWorkspace = useCallback((w: Workspace) => handlersRef.current.onWorkspace(w), [])
+  const handleProject = useCallback((p: Project) => handlersRef.current.onProject(p), [])
+  const handleConversation = useCallback((id: string) => handlersRef.current.onConversation(id), [])
+
+  const hasItemsRef = useRef(false)
+  hasItemsRef.current = sections.some((s) => s.data.length > 0)
+  const tracker = useMemo(createViewabilityTracker, [])
+  useEffect(() => {
+    tracker.reset()
+  }, [tracker, query, folded, conversations])
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { isViewable: boolean; index?: number | null; item: RowItem }[] }) => {
+      const keys: string[] = []
+      for (const token of viewableItems) {
+        if (token.isViewable && token.index != null && token.item) keys.push(token.item.key)
+      }
+      if (keys.length === 0 && hasItemsRef.current) {
+        tracker.reset()
+        return
+      }
+      tracker.update(keys)
+    },
+    [tracker],
   )
 
   const renderSectionHeader = useCallback(({ section }: { section: Section }) => <GroupHeader section={section} />, [])
   const renderSectionFooter = useCallback(() => <View className="h-2" />, [])
   const renderItem = useCallback(
-    ({ item, index, section }: { item: Item; index: number; section: Section }) => {
-      const first = index === 0
-      const last = index === section.data.length - 1
-      if (item.kind === 'start')
-        return <StartRow project={item.project} first={first} last={last} onProject={onProject} />
+    ({ item }: { item: RowItem }) => {
+      if (item.kind === 'start') {
+        return <StartRow project={item.project} first={item.first} last={item.last} onProject={handleProject} />
+      }
       if (item.kind === 'conversation') {
-        const childWorkers = workersByParent.get(item.agent.id) ?? NO_WORKERS
-        const status = rowStatusFromWorkers(item.agent, childWorkers)
-        const squad = summarizeSquadFromWorkers(item.agent, childWorkers)
-        const hasSquad = squad.workers.length > 0 || squad.paused
-        const squadText = squad.paused
-          ? t('Paused')
-          : squad.waitingCount > 0
-            ? tf('{} needs you', squad.waitingCount)
-            : squad.runningCount > 0
-              ? tf('{} running', squad.runningCount)
-              : squad.failedCount > 0
-                ? t('Failed')
-                : squad.workers.length > 0
-                  ? tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
-                  : ''
-        const squadTone =
-          squad.paused || squad.failedCount > 0
-            ? 'font-medium text-destructive'
-            : squad.waitingCount > 0
-              ? 'font-medium text-warning'
-              : squad.runningCount > 0
-                ? 'font-medium text-primary'
-                : 'text-muted-foreground'
-        const w = item.workspace
         return (
           <ConversationRow
-            agentId={item.agent.id}
-            title={conversationTitle(item.agent)}
-            pinned={item.agent.pinned}
-            muted={!!item.agent.muted}
-            timestamp={item.agent.updatedAt || item.agent.createdAt}
-            workspaceLabel={w ? w.name || w.branch || w.projectName : ''}
-            workspaceIsBranch={!!w?.branch}
-            status={status}
-            hasSquad={hasSquad}
-            squadText={squadText}
-            squadTone={squadTone}
-            participantKey={squad.participantProviders.slice(0, 3).join(',')}
-            first={first}
-            last={last}
-            onConversation={onConversation}
+            rowKey={item.key}
+            tracker={tracker}
+            agentId={item.agentId}
+            title={item.title}
+            pinned={item.pinned}
+            muted={item.muted}
+            timestamp={item.timestamp}
+            workspaceLabel={item.workspaceLabel}
+            workspaceIsBranch={item.workspaceIsBranch}
+            status={item.status}
+            hasSquad={item.hasSquad}
+            squadText={item.squadText}
+            squadTone={item.squadTone}
+            participantKey={item.participantKey}
+            first={item.first}
+            last={item.last}
+            onConversation={handleConversation}
           />
         )
       }
-      const w = item.workspace
       return (
         <WorkspaceRow
-          workspace={w}
-          count={workspaceCounts.get(w.id) ?? 0}
-          status={workspaceStatus(w, agents)}
-          first={first}
-          last={last}
-          onWorkspace={onWorkspace}
+          workspace={item.workspace}
+          count={item.count}
+          status={item.status}
+          first={item.first}
+          last={item.last}
+          onWorkspace={handleWorkspace}
         />
       )
     },
-    [agents, workersByParent, workspaceCounts, onConversation, onProject, onWorkspace],
+    [handleConversation, handleProject, handleWorkspace, tracker],
   )
+
+  const listEmpty = useMemo(() => <ProjectListEmpty searching={searching} />, [searching])
 
   return (
     <SectionList
@@ -204,11 +328,13 @@ export function ProjectList({
       maxToRenderPerBatch={12}
       updateCellsBatchingPeriod={40}
       initialNumToRender={16}
+      viewabilityConfig={VIEWABILITY_CONFIG}
+      onViewableItemsChanged={onViewableItemsChanged}
       ListHeaderComponent={header}
       renderSectionHeader={renderSectionHeader}
       renderSectionFooter={renderSectionFooter}
       renderItem={renderItem}
-      ListEmptyComponent={<ProjectListEmpty searching={searching} />}
+      ListEmptyComponent={listEmpty}
     />
   )
 }
@@ -328,6 +454,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
 })
 
 const ConversationRow = memo(function ConversationRow({
+  rowKey,
+  tracker,
   agentId,
   title,
   pinned,
@@ -344,6 +472,8 @@ const ConversationRow = memo(function ConversationRow({
   last,
   onConversation,
 }: {
+  rowKey: string
+  tracker: ViewabilityTracker
   agentId: string
   title: string
   pinned: boolean
@@ -433,7 +563,11 @@ const ConversationRow = memo(function ConversationRow({
               )}
             </View>
           </View>
-          {status !== 'idle' && <StatusGlyph status={status} />}
+          {status !== 'idle' && (
+            <RowMarkVisibility tracker={tracker} rowKey={rowKey} active={status === 'running'}>
+              <StatusGlyph status={status} />
+            </RowMarkVisibility>
+          )}
         </View>
       </Pressable>
     </RowMenu>

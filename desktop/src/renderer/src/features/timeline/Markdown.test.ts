@@ -2,6 +2,17 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
+const { highlightCodeHtmlMock, highlightCodeHtmlSyncMock } = vi.hoisted(() => ({
+  highlightCodeHtmlMock: vi.fn(async () => '<pre><code>highlighted</code></pre>'),
+  highlightCodeHtmlSyncMock: vi.fn((_code: string, _lang: string) => null as string | null),
+}))
+
+vi.mock('@/lib/shiki', () => ({
+  CODE_THEMES: { github: { bg: null, fg: null } },
+  highlightCodeHtmlSync: highlightCodeHtmlSyncMock,
+  highlightCodeHtml: highlightCodeHtmlMock,
+}))
+
 vi.mock('@/store/app', () => {
   const state = {
     view: { kind: 'workspace', workspaceId: 'ws-1', agentId: 'agent-1' },
@@ -83,5 +94,32 @@ describe('Markdown PR autolinks', () => {
 
     expect(html).toContain('<pre ')
     expect(html).toContain('<code>hello</code>')
+  })
+
+  it('renders plain pre/code for an incomplete streaming fenced code block without calling Shiki', () => {
+    highlightCodeHtmlMock.mockClear()
+    highlightCodeHtmlSyncMock.mockReturnValue(null)
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '```ts\nconst answer = 42',
+        streaming: true,
+      }),
+    )
+
+    expect(html).toContain('<pre ')
+    expect(html).toContain('<code>const answer = 42</code>')
+    expect(highlightCodeHtmlMock).not.toHaveBeenCalled()
+  })
+
+  it('uses highlightCodeHtmlSync synchronously for completed fenced code blocks when highlighter is warm', () => {
+    highlightCodeHtmlSyncMock.mockReturnValueOnce('<pre class="shiki"><code>const x = 1</code></pre>')
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '```ts\nconst x = 1\n```',
+      }),
+    )
+
+    expect(html).toContain('class="shiki"')
+    expect(html).toContain('<code>const x = 1</code>')
   })
 })

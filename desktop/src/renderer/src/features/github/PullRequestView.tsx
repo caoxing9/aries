@@ -41,6 +41,7 @@ import { WorkingMark } from '@/features/shell/Mark'
 import { parsePatch } from '@aries/core/diffView'
 import { type CheckRow, checksOf, type Detail, detailOf, fixPrompt, type PrAction, prActionCopy } from '@aries/core/pr'
 import { agoLong } from '../pages/dialogLib'
+import type { DiffFile } from '../review/diff'
 import { DiffView } from '../review/DiffView'
 import { Markdown } from '../timeline/Markdown'
 import {
@@ -675,6 +676,17 @@ function Summary({ repo, d, compact }: { repo: string; d: Detail; compact: boole
   )
 }
 
+export const PR_FOLD_LINES = 800
+
+export function shouldFoldPrDiff(
+  file: Pick<DiffFile, 'path' | 'hunks'>,
+  overrides?: Record<string, boolean>,
+  limit = PR_FOLD_LINES,
+): boolean {
+  if (overrides && file.path in overrides) return overrides[file.path]
+  return file.hunks.reduce((n, h) => n + h.lines.length, 0) > limit
+}
+
 function Code({
   repo,
   number,
@@ -691,10 +703,12 @@ function Code({
   const key = diffKey(repo, number)
   const answer = useInbox((st) => st.data[key])
   const [layout, setLayout] = useState<'split' | 'unified'>(compact ? 'unified' : 'split')
+  const [folded, setFolded] = useState<Record<string, boolean>>({})
   useEffect(() => {
     setLayout(compact ? 'unified' : 'split')
   }, [compact])
   useEffect(() => {
+    setFolded({})
     loadPullRequestDiff(repo, number)
   }, [repo, number])
   const files = useMemo(() => (answer?.ok ? parsePatch(s(answer.value, 'patch')) : []), [answer])
@@ -752,16 +766,36 @@ function Code({
       {answer.value.truncated === true && (
         <p className="text-[13px] text-warning">{t('This diff is long and was cut: GitHub has all of it')}</p>
       )}
-      {files.map((f) => (
-        <div key={f.path} className="overflow-hidden rounded-lg border">
-          <div className="flex h-8 items-center gap-2 border-b bg-muted/40 px-3 font-mono text-[12px]">
-            <span className="min-w-0 flex-1 truncate">{f.path}</span>
-            <span className="text-success">+{f.additions}</span>
-            <span className="text-destructive">−{f.deletions}</span>
+      {files.map((f) => {
+        const isFolded = shouldFoldPrDiff(f, folded, PR_FOLD_LINES)
+        const open = !isFolded
+        return (
+          <div key={f.path} className="overflow-hidden rounded-lg border">
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setFolded((prev) => ({ ...prev, [f.path]: open }))}
+              className={cn(
+                'flex h-8 w-full items-center gap-2 bg-muted/40 px-3 text-left font-mono text-[12px] outline-none hover:bg-accent/60 focus-visible:bg-accent/60',
+                open && 'border-b',
+              )}
+            >
+              <span
+                className={cn(
+                  'w-2.5 shrink-0 text-[9px] text-muted-foreground transition-transform',
+                  !open && '-rotate-90',
+                )}
+              >
+                ▼
+              </span>
+              <span className="min-w-0 flex-1 truncate">{f.path}</span>
+              <span className="text-success">+{f.additions}</span>
+              <span className="text-destructive">−{f.deletions}</span>
+            </button>
+            {open && <DiffView file={f} layout={compact ? 'unified' : layout} />}
           </div>
-          <DiffView file={f} layout={compact ? 'unified' : layout} />
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

@@ -21,10 +21,10 @@ import {
 } from '@aries/core/github'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 import { t } from '@/i18n'
-import { cachedHighlightHtml, CODE_THEMES, highlightCodeHtml } from '@/lib/shiki'
+import { CODE_THEMES, highlightCodeHtml, highlightCodeHtmlSync } from '@/lib/shiki'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { type Settings, useSettings } from '@/store/settings'
+import { useSettings } from '@/store/settings'
 import { openPullRequestInApp, useInbox, viewKey } from '../github/store'
 import { FileContextMenu } from './Cards'
 import { remarkNormalizePullRequestAutolinks } from './markdownLinks'
@@ -64,51 +64,66 @@ export function CopyButton({ text, className }: { text: string; className?: stri
   )
 }
 
-const HIGHLIGHT_DEBOUNCE_MS = 120
-const HIGHLIGHT_MAX_WAIT_MS = 240
+const STREAM_HIGHLIGHT_MS = 80
+const STREAM_HIGHLIGHT_MAX_CHARS = 24_000
 
 export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const theme = useSettings((s) => s.codeTheme)
   const incomplete = useIsCodeFenceIncomplete()
   const normalizedLang = lang?.toLowerCase()
-  const cached = normalizedLang ? cachedHighlightHtml(code, normalizedLang, theme) : null
-  const [highlighted, setHighlighted] = useState<string | null>(cached)
+  const syncHtml = !incomplete && normalizedLang ? highlightCodeHtmlSync(code, normalizedLang, theme, true) : null
+  const [highlighted, setHighlighted] = useState<string | null>(syncHtml)
+  const lastStreamAt = useRef(0)
   const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
-  const lastRunRef = useRef<{ at: number; lang?: string; theme?: Settings['codeTheme'] }>({ at: 0 })
   useEffect(() => {
     if (!normalizedLang) {
       setHighlighted(null)
       return
     }
-    const hit = cachedHighlightHtml(code, normalizedLang, theme)
+    if (incomplete) {
+      if (code.length > STREAM_HIGHLIGHT_MAX_CHARS) {
+        setHighlighted(null)
+        return
+      }
+      let live = true
+      const elapsed = Date.now() - lastStreamAt.current
+      const runHighlight = () => {
+        lastStreamAt.current = Date.now()
+        const sync = highlightCodeHtmlSync(code, normalizedLang, theme, false)
+        if (sync !== null) {
+          if (live) setHighlighted(sync)
+          return
+        }
+        highlightCodeHtml(code, normalizedLang, theme, false)
+          .then((out) => live && out !== null && setHighlighted(out))
+          .catch(() => {})
+      }
+      if (elapsed >= STREAM_HIGHLIGHT_MS) {
+        runHighlight()
+        return () => {
+          live = false
+        }
+      }
+      const timer = setTimeout(runHighlight, STREAM_HIGHLIGHT_MS - elapsed)
+      return () => {
+        live = false
+        clearTimeout(timer)
+      }
+    }
+    const hit = highlightCodeHtmlSync(code, normalizedLang, theme, true)
     if (hit !== null) {
       setHighlighted(hit)
       return
     }
     let live = true
-    const run = () => {
-      lastRunRef.current = { at: Date.now(), lang: normalizedLang, theme }
-      highlightCodeHtml(code, normalizedLang, theme, !incomplete)
-        .then((out) => live && setHighlighted(out))
-        .catch(() => {})
-    }
-    const prev = lastRunRef.current
-    const immediate = prev.at === 0 || prev.lang !== normalizedLang || prev.theme !== theme
-    if (immediate) {
-      run()
-      return () => {
-        live = false
-      }
-    }
-    const since = Date.now() - prev.at
-    const delay = Math.max(0, Math.min(HIGHLIGHT_DEBOUNCE_MS, HIGHLIGHT_MAX_WAIT_MS - since))
-    const timer = setTimeout(run, delay)
+    highlightCodeHtml(code, normalizedLang, theme, true)
+      .then((out) => live && setHighlighted(out))
+      .catch(() => {})
     return () => {
       live = false
-      clearTimeout(timer)
     }
   }, [code, normalizedLang, theme, incomplete])
-  const html = cached ?? highlighted
+  const html = syncHtml ?? highlighted
   return (
     <div
       className={cn('group/code relative my-3 overflow-hidden rounded-xl border', !pair.bg && 'bg-secondary/70')}

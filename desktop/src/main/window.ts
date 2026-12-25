@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, autoUpdater, BrowserWindow, nativeTheme, type Rectangle, screen, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, nativeTheme, type Rectangle, screen, shell, type WebContents } from 'electron'
 import type { WindowState } from '../shared/bridge'
 import { readPrefs, type WindowBounds, writePrefs } from './prefs'
 
@@ -25,17 +25,25 @@ const MIN_SIZE = { width: 760, height: 520 }
 
 const CONVERSATION_WIDTH = 960
 const CONVERSATION_STEP = 32
+const MAX_PENDING_SENDS = 64
 
 let main: BrowserWindow | null = null
 const conversations = new Set<BrowserWindow>()
+const pendingSends = new WeakMap<WebContents, { channel: string; args: unknown[] }[]>()
 
 let quitting = false
-app.on('before-quit', () => {
-  quitting = true
-})
-autoUpdater.on('before-quit-for-update', () => {
-  quitting = true
-})
+let quitHooksRegistered = false
+
+function ensureQuitHooks(): void {
+  if (quitHooksRegistered) return
+  quitHooksRegistered = true
+  app.on('before-quit', () => {
+    quitting = true
+  })
+  autoUpdater.on('before-quit-for-update', () => {
+    quitting = true
+  })
+}
 
 export function mainWindow(): BrowserWindow | null {
   return main && !main.isDestroyed() ? main : null
@@ -67,6 +75,7 @@ function keepBounds(window: BrowserWindow): void {
 }
 
 function createWindow(bounds: WindowBounds): BrowserWindow {
+  ensureQuitHooks()
   const window = new BrowserWindow({
     ...bounds,
     minWidth: MIN_SIZE.width,
@@ -101,9 +110,11 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
   })
 
   const sendState = () => {
-    if (!window.isDestroyed()) window.webContents.send('window:state', windowState(window))
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send('window:state', windowState(window))
+    }
   }
-  for (const event of ['enter-full-screen', 'leave-full-screen', 'focus', 'blur'] as const) {
+  for (const event of ['enter-full-screen', 'leave-full-screen', 'focus', 'blur', 'hide', 'show'] as const) {
     window.on(event as 'focus', sendState)
   }
 
@@ -129,7 +140,7 @@ function createWindow(bounds: WindowBounds): BrowserWindow {
   })
   window.webContents.on('did-attach-webview', (_event, guest) => {
     guest.setWindowOpenHandler(({ url, disposition }) => {
-      if (/^https?:/.test(url) && !window.isDestroyed())
+      if (/^https?:/.test(url) && !window.isDestroyed() && !window.webContents.isDestroyed())
         window.webContents.send('browser:new-tab', { url, background: disposition === 'background-tab' })
       return { action: 'deny' }
     })
@@ -174,7 +185,7 @@ export function createMainWindow(): BrowserWindow {
   })
   window.on('closed', () => {
     if (main === window) main = null
-    for (const other of conversations) other.close()
+    for (const other of conversations) if (!other.isDestroyed()) other.close()
   })
 
   loadPage(window)
@@ -236,8 +247,24 @@ export function showMainWindow(): BrowserWindow {
 export function sendToWindow(window: BrowserWindow, channel: string, ...args: unknown[]): void {
   const contents = window.isDestroyed() ? null : window.webContents
   if (!contents || contents.isDestroyed()) return
-  if (contents.isLoading()) contents.once('did-finish-load', () => contents.send(channel, ...args))
-  else contents.send(channel, ...args)
+  if (contents.isLoading()) {
+    let queue = pendingSends.get(contents)
+    if (!queue) {
+      queue = []
+      pendingSends.set(contents, queue)
+      contents.once('did-finish-load', () => {
+        const queued = pendingSends.get(contents)
+        pendingSends.delete(contents)
+        if (!queued || contents.isDestroyed()) return
+        for (const item of queued) contents.send(item.channel, ...item.args)
+      })
+      contents.once('destroyed', () => pendingSends.delete(contents))
+    }
+    if (queue.length >= MAX_PENDING_SENDS) queue.shift()
+    queue.push({ channel, args })
+    return
+  }
+  contents.send(channel, ...args)
 }
 
 export function sendToRenderer(channel: string, ...args: unknown[]): void {

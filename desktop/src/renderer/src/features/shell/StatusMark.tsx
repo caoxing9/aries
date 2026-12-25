@@ -1,8 +1,9 @@
 import { Clock, Hand } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { t } from '@/i18n'
 import { type RowStatus, STATUS_LABEL } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
+import { useSettings } from '@/store/settings'
 
 const DOT: Record<RowStatus, string> = {
   idle: 'bg-[var(--dot-idle)]',
@@ -23,25 +24,37 @@ const TURNS = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1]
 let sparkStep = 0
 let sparkTimer: ReturnType<typeof setInterval> | null = null
 const sparkListeners = new Set<() => void>()
+let visibilityAttached = false
 
+const prefersReducedListeners = new Set<() => void>()
 let prefersReducedQuery: MediaQueryList | null = null
 let prefersReducedMatches = false
-let envListenersAttached = false
 
-function initReducedMotion(): void {
-  if (prefersReducedQuery || typeof window === 'undefined' || !window.matchMedia) return
-  prefersReducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-  prefersReducedMatches = prefersReducedQuery.matches
-  prefersReducedQuery.addEventListener('change', (e) => {
-    prefersReducedMatches = e.matches
-    syncSparkTimer()
-  })
+function onPrefersReducedChange(e: MediaQueryListEvent): void {
+  prefersReducedMatches = e.matches
+  for (const fn of prefersReducedListeners) fn()
 }
 
-function isMotionReduced(): boolean {
-  if (typeof window === 'undefined') return true
-  initReducedMotion()
-  return prefersReducedMatches || document.documentElement.dataset.motion === 'reduced'
+function subscribePrefersReduced(onChange: () => void): () => void {
+  prefersReducedListeners.add(onChange)
+  if (!prefersReducedQuery && typeof window !== 'undefined' && window.matchMedia) {
+    prefersReducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    prefersReducedMatches = prefersReducedQuery.matches
+    prefersReducedQuery.addEventListener('change', onPrefersReducedChange)
+  }
+  return () => {
+    prefersReducedListeners.delete(onChange)
+    if (prefersReducedListeners.size === 0 && prefersReducedQuery) {
+      prefersReducedQuery.removeEventListener('change', onPrefersReducedChange)
+      prefersReducedQuery = null
+    }
+  }
+}
+
+function getPrefersReduced(): boolean {
+  if (prefersReducedQuery) return prefersReducedMatches
+  if (typeof window === 'undefined' || !window.matchMedia) return true
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 function stopSparkTimer(): void {
@@ -52,14 +65,14 @@ function stopSparkTimer(): void {
 }
 
 function syncSparkTimer(): void {
-  const shouldRun = sparkListeners.size > 0 && typeof document !== 'undefined' && !document.hidden && !isMotionReduced()
+  const shouldRun = sparkListeners.size > 0 && typeof document !== 'undefined' && !document.hidden
   if (!shouldRun) {
     stopSparkTimer()
     return
   }
   if (!sparkTimer) {
     sparkTimer = setInterval(() => {
-      if (document.hidden || isMotionReduced()) {
+      if (document.hidden) {
         stopSparkTimer()
         return
       }
@@ -75,8 +88,8 @@ function onSparkVisibilityChange(): void {
 
 function subscribeSpark(cb: () => void): () => void {
   sparkListeners.add(cb)
-  if (!envListenersAttached && typeof document !== 'undefined') {
-    envListenersAttached = true
+  if (!visibilityAttached && typeof document !== 'undefined') {
+    visibilityAttached = true
     document.addEventListener('visibilitychange', onSparkVisibilityChange)
   }
   syncSparkTimer()
@@ -84,8 +97,8 @@ function subscribeSpark(cb: () => void): () => void {
     sparkListeners.delete(cb)
     if (sparkListeners.size === 0) {
       stopSparkTimer()
-      if (envListenersAttached && typeof document !== 'undefined') {
-        envListenersAttached = false
+      if (visibilityAttached && typeof document !== 'undefined') {
+        visibilityAttached = false
         document.removeEventListener('visibilitychange', onSparkVisibilityChange)
       }
     }
@@ -94,11 +107,14 @@ function subscribeSpark(cb: () => void): () => void {
 
 export function Spark({ size = 13, className }: { size?: number; className?: string }) {
   const [, bump] = useState(0)
+  const settingReduced = useSettings((s) => s.motion === 'reduced')
+  const mediaReduced = useSyncExternalStore(subscribePrefersReduced, getPrefersReduced, () => true)
+  const reduced = settingReduced || mediaReduced
   useEffect(() => {
-    if (isMotionReduced()) return
+    if (reduced) return
     return subscribeSpark(() => bump((n) => n + 1))
-  }, [])
-  const glyph = isMotionReduced() ? MARKS[2] : MARKS[TURNS[sparkStep]]
+  }, [reduced])
+  const glyph = reduced ? MARKS[2] : MARKS[TURNS[sparkStep]]
   return (
     <span
       aria-hidden

@@ -13,7 +13,6 @@ import { isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify, setDraft, useApp } from '@/store/app'
-import { chosenIn } from '../timeline/Notes'
 import { messageWords, sentAt } from '@aries/core/text'
 import { type RewindMode, rewindModes } from '@aries/core/conversation'
 import { putMessageBack } from '../composer/actions'
@@ -56,14 +55,134 @@ const copy = (text: string) => {
   notify(t('Copied'))
 }
 
+const selectionListeners = new Set<() => void>()
+
+function handleSelectionChange(): void {
+  for (const listener of [...selectionListeners]) listener()
+}
+
+export function subscribeSelectionChange(listener: () => void): () => void {
+  if (typeof document === 'undefined') return () => {}
+  if (selectionListeners.size === 0) {
+    document.addEventListener('selectionchange', handleSelectionChange)
+  }
+  selectionListeners.add(listener)
+  return () => {
+    selectionListeners.delete(listener)
+    if (selectionListeners.size === 0) {
+      document.removeEventListener('selectionchange', handleSelectionChange)
+    }
+  }
+}
+
+const BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DD',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'TR',
+  'UL',
+])
+
+function fragmentText(node: Node): string {
+  if (node.nodeType === 3) return node.nodeValue ?? ''
+  if (node.nodeType === 1) {
+    const el = node as HTMLElement
+    if (el.hasAttribute('data-find-skip') || el.classList.contains('select-none')) return ''
+    if (el.tagName === 'BR') return '\n'
+  }
+  let out = ''
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    const piece = fragmentText(child)
+    if (!piece) continue
+    const isBlock = child.nodeType === 1 && BLOCK_TAGS.has((child as HTMLElement).tagName)
+    if (isBlock && out && !out.endsWith('\n')) out += '\n'
+    out += piece
+    if (isBlock && !out.endsWith('\n')) out += '\n'
+  }
+  return out
+}
+
+function hasTextOutside(range: Range, rootBounds: Range): boolean {
+  if (range.compareBoundaryPoints(Range.START_TO_START, rootBounds) < 0) {
+    const before = document.createRange()
+    before.setStart(range.startContainer, range.startOffset)
+    before.setEnd(rootBounds.startContainer, rootBounds.startOffset)
+    if (fragmentText(before.cloneContents()).trim()) return true
+  }
+  if (range.compareBoundaryPoints(Range.END_TO_END, rootBounds) > 0) {
+    const after = document.createRange()
+    after.setStart(rootBounds.endContainer, rootBounds.endOffset)
+    after.setEnd(range.endContainer, range.endOffset)
+    if (fragmentText(after.cloneContents()).trim()) return true
+  }
+  return false
+}
+
+export function selectedTextIn(root: HTMLElement | null): string | null {
+  if (!root || typeof window === 'undefined') return null
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null
+  const range = sel.getRangeAt(0)
+  if (!range.intersectsNode(root)) return null
+  if (root.contains(range.commonAncestorContainer)) {
+    const words = sel.toString().trim()
+    return words || null
+  }
+  const rootBounds = document.createRange()
+  rootBounds.selectNodeContents(root)
+  const clipped = rootBounds.cloneRange()
+  if (range.compareBoundaryPoints(Range.START_TO_START, rootBounds) > 0) {
+    clipped.setStart(range.startContainer, range.startOffset)
+  }
+  if (range.compareBoundaryPoints(Range.END_TO_END, rootBounds) < 0) {
+    clipped.setEnd(range.endContainer, range.endOffset)
+  }
+  if (clipped.collapsed) return null
+  const inside = fragmentText(clipped.cloneContents()).trim()
+  if (!inside) return null
+  if (!hasTextOutside(range, rootBounds)) {
+    const words = sel.toString().trim()
+    if (words) return words
+  }
+  return inside
+}
+
 function Action({
   label,
   onClick,
+  onMouseDown,
   lit,
   children,
 }: {
   label: string
   onClick: () => void
+  onMouseDown?: () => void
   lit?: boolean
   children: React.ReactNode
 }) {
@@ -73,7 +192,10 @@ function Action({
         <button
           type="button"
           aria-label={label}
-          onMouseDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => {
+            e.preventDefault()
+            onMouseDown?.()
+          }}
           onClick={onClick}
           className={cn(
             'flex size-[26px] items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-3.5',
@@ -182,15 +304,20 @@ export function ReplyActions({
 }) {
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
+  const canQuote = shown && !!ctx && !ctx.readOnly && !!agent
   const [chosen, setChosen] = useState<string | null>(null)
   useEffect(() => {
-    const look = () => {
-      const el = root.current
-      setChosen(el ? (chosenIn(el)?.words ?? null) : null)
+    if (!canQuote) {
+      setChosen(null)
+      return
     }
-    document.addEventListener('selectionchange', look)
-    return () => document.removeEventListener('selectionchange', look)
-  }, [root])
+    const update = () => {
+      const next = selectedTextIn(root.current)
+      setChosen((prev) => (prev === next ? prev : next))
+    }
+    update()
+    return subscribeSelectionChange(update)
+  }, [canQuote, root])
   const time = sentAt(at)
   return (
     <div
@@ -199,6 +326,7 @@ export function ReplyActions({
         !inline && 'mt-0.5',
         flushLeft && '-ml-1.5',
         shown && 'group-hover/reply:opacity-100 focus-within:opacity-100',
+        chosen && shown && 'opacity-100',
         !shown && 'pointer-events-none',
       )}
     >
@@ -214,7 +342,8 @@ export function ReplyActions({
             label={t('Quote in a message')}
             lit={!!chosen}
             onClick={() => {
-              quoteInComposer(agent.id, chosen ?? text)
+              const picked = selectedTextIn(root.current) ?? chosen
+              quoteInComposer(agent.id, picked ?? text)
               ctx.focusComposer?.()
             }}
           >

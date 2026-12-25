@@ -4,11 +4,13 @@ import { create } from 'zustand'
 import { useStore } from 'zustand'
 import { ServiceClient } from '@aries/core/client'
 import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
-import { readCache, writeCache } from './cache'
+import { type HydrateTouched, mergeHydratedCache, readCache, writeCache } from './cache'
 import { opener, p2pAgain } from './connection'
 import { allShown, type Host, learnHostDictates, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
+import { clearChangesCache } from '@/features/changes/store'
 import { setGithubTransport } from '@/features/github/api'
+import { clearGitHubCache } from '@/features/github/store'
 import { clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
 import { noteConn, noteLatency, resetLink, setOnline } from './link'
 import { notify } from './notice'
@@ -37,7 +39,9 @@ interface Kept {
   url: string
   password?: string
   session: Session
-  flushCache: () => void
+  flushCache: (immediate?: boolean) => void
+  cancelHydrate: () => void
+  hydrated: Promise<void>
 }
 const pool = new Map<string, Kept>()
 
@@ -64,19 +68,27 @@ function sessionFor(host: Host): Kept {
     stableMs: 30_000,
     waitOpenMs: 10_000,
   })
-  const s: Session = createSession(
-    client,
-    {
-      notify: (message, tone) => {
-        if (useActive.getState().session === s || client.state.status === 'open') notify(message, tone)
-      },
-      watching: (agentId) => foreground && useActive.getState().onScreen === agentId,
+  const s: Session = createSession(client, {
+    notify: (message, tone) => {
+      if (useActive.getState().session === s || client.state.status === 'open') notify(message, tone)
     },
-    readCache(host.id),
-  )
+    watching: (agentId) => foreground && useActive.getState().onScreen === agentId,
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   let dirty = false
-  const flushCache = () => {
+  let hydrating = false
+  let cancelled = false
+  let everLoaded = false
+  const touched: HydrateTouched = {
+    projects: false,
+    workspaces: false,
+    agents: false,
+    boards: false,
+    providers: false,
+    labelColors: false,
+  }
+  const touchedTimelines = new Set<string>()
+  const flushCache = (immediate = false) => {
     s.flushStream()
     if (timer) {
       clearTimeout(timer)
@@ -84,14 +96,45 @@ function sessionFor(host: Host): Kept {
     }
     if (!dirty) return
     dirty = false
-    writeCache(host.id, s.store.getState(), recent)
+    writeCache(host.id, s.store.getState(), recent, { immediate })
   }
   s.store.subscribe((state, prev) => {
+    if (hydrating) return
+    if (state.loaded) everLoaded = true
+    if (state.projects !== prev.projects) touched.projects = true
+    if (state.workspaces !== prev.workspaces) touched.workspaces = true
+    if (state.agents !== prev.agents) touched.agents = true
+    if (state.boards !== prev.boards) touched.boards = true
+    if (state.providers !== prev.providers) touched.providers = true
+    if (state.labelColors !== prev.labelColors) touched.labelColors = true
+    if (state.timelines !== prev.timelines) {
+      for (const id of Object.keys(state.timelines)) {
+        if (state.timelines[id] !== prev.timelines[id]) touchedTimelines.add(id)
+      }
+      for (const id of Object.keys(prev.timelines)) {
+        if (!(id in state.timelines)) touchedTimelines.add(id)
+      }
+    }
     if (!cacheableChanged(state, prev)) return
     dirty = true
     if (timer) clearTimeout(timer)
-    timer = setTimeout(flushCache, 8000)
+    timer = setTimeout(() => flushCache(false), 8000)
   })
+  const hydrated = readCache(host.id)
+    .then((cached) => {
+      if (!cached || cancelled || everLoaded) return
+      hydrating = true
+      try {
+        s.store.setState((cur) => {
+          if (everLoaded) return cur
+          const patch = mergeHydratedCache(cur, cached, touched, touchedTimelines)
+          return patch ? { ...cur, ...patch } : cur
+        })
+      } finally {
+        hydrating = false
+      }
+    })
+    .catch(() => {})
   s.store.subscribe((state, before) => {
     if (state.conn.status !== 'open' || before.conn.status === 'open') return
     learnHostName(host.id, state.conn.hostname)
@@ -100,7 +143,16 @@ function sessionFor(host: Host): Kept {
       () => client.state.status === 'open' && learnHostDictates(host.id, false),
     )
   })
-  return { url: host.url, password: host.password, session: s, flushCache }
+  return {
+    url: host.url,
+    password: host.password,
+    session: s,
+    flushCache,
+    cancelHydrate: () => {
+      cancelled = true
+    },
+    hydrated,
+  }
 }
 
 useActive.subscribe((a, before) => {
@@ -110,7 +162,7 @@ useActive.subscribe((a, before) => {
   recent.unshift(a.onScreen)
 })
 
-export function startApp(): void {
+export function startApp(): Promise<void> {
   setGithubTransport(async (op, key) => {
     const s = useActive.getState().session
     if (!s) throw new Error('Not connected')
@@ -127,6 +179,8 @@ export function startApp(): void {
   const use = (session: Session | null) => {
     for (const off of unlisten) off()
     clearOrchestrationSelectorCaches()
+    clearGitHubCache()
+    clearChangesCache()
     useActive.setState({ session })
     resetLink()
     unlisten = session ? [session.client.onState(noteConn), session.client.onLatency(noteLatency)] : []
@@ -141,7 +195,8 @@ export function startApp(): void {
     for (const [id, kept] of pool) {
       const host = wanted.find((h) => h.id === id)
       if (host && host.url === kept.url && host.password === kept.password) continue
-      kept.flushCache()
+      kept.cancelHydrate()
+      kept.flushCache(true)
       kept.session.stop()
       pool.delete(id)
       changed = true
@@ -159,6 +214,7 @@ export function startApp(): void {
     for (const kept of pool.values()) kept.session.start()
   }
   settle()
+  const initialHydrate = Promise.all([...pool.values()].map((kept) => kept.hydrated)).then(() => undefined)
   useHosts.subscribe((s, before) => {
     if (s.hosts !== before.hosts || s.current !== before.current || s.all !== before.all) settle()
   })
@@ -172,7 +228,7 @@ export function startApp(): void {
     if (state === 'background') wentBackground = true
     if (foreground !== was) useActive.setState({ foreground })
     if (!foreground && was) {
-      for (const kept of pool.values()) kept.flushCache()
+      for (const kept of pool.values()) kept.flushCache(true)
     } else if (foreground && !was) {
       if (wentBackground) p2pAgain()
       wentBackground = false
@@ -192,6 +248,7 @@ export function startApp(): void {
     lastType = net.type
     lastOnline = online
   })
+  return initialHydrate
 }
 
 const EMPTY: SessionState = emptySession()

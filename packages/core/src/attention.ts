@@ -113,8 +113,9 @@ export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAtt
     }
   }
 
-  problems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  readyWorkers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const cmpIsoDesc = (a: string, b: string) => (b > a ? 1 : b < a ? -1 : 0)
+  problems.sort((a, b) => cmpIsoDesc(a.updatedAt, b.updatedAt))
+  readyWorkers.sort((a, b) => cmpIsoDesc(a.updatedAt, b.updatedAt))
   const total = decisions.length + problems.length + readyWorkers.length
   const result: GlobalAttentionSummary = { decisions, problems, readyWorkers, total }
   summaryCache.set(agents, result)

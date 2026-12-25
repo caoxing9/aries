@@ -39,25 +39,32 @@ describe('an update request that stops answering', () => {
     expect(fail).toHaveBeenCalledTimes(1)
   })
 
-  it('goes on while the body keeps coming, and fails once it stops', () => {
+  it('goes on while the body keeps coming without churning timers per chunk, and fails once it stops', () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
     const request = new Request()
     const response = new EventEmitter()
     const fail = vi.fn()
     failWhenStalled(request, fail, 60_000)
+    expect(setTimeoutSpy).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(50_000)
     request.emit('response', response)
-    for (let i = 0; i < 5; i++) {
-      vi.advanceTimersByTime(50_000)
+    for (let i = 0; i < 200; i++) {
+      vi.advanceTimersByTime(100)
       response.emit('data', Buffer.alloc(1))
     }
+    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(3)
     expect(fail).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(60_000)
+    vi.advanceTimersByTime(59_999)
+    expect(fail).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
     expect(fail).toHaveBeenCalledTimes(1)
+    setTimeoutSpy.mockRestore()
   })
 
-  it('stops watching once the request is over, however it ended', () => {
+  it('stops watching once the request or response is over, however it ended', () => {
     for (const end of [
       (_r: Request, res: EventEmitter) => res.emit('end'),
+      (_r: Request, res: EventEmitter) => res.emit('close'),
       (r: Request) => r.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED')),
       (r: Request) => r.abort(),
     ]) {

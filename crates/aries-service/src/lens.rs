@@ -33,8 +33,7 @@ const EVENTS: [&str; 8] = [
 /// A conversation's labels a client may set: how it lists it.
 const LABELS: [&str; 4] = ["aries.group", "aries.named", "aries.pinned", "aries.muted"];
 
-/// The place the conversation, workspace or project `v` is of, or speaks of.
-fn place(state: &State, v: &Value) -> Option<String> {
+pub(crate) fn place(state: &State, v: &Value) -> Option<String> {
     let of = |record: &Value| {
         ["cwd", "workspaceDirectory", "projectRootPath"]
             .iter()
@@ -77,20 +76,34 @@ fn providers(frame: &mut Value) {
     }
 }
 
-/// An event as this connection is told it; `None`, it is not.
-pub fn event(shared: &Shared, who: &Connection, mut frame: Value) -> Option<Value> {
-    let kind = frame["message"]["type"].as_str().unwrap_or_default();
-    if who.lent().is_some() {
-        if kind == "providers_snapshot_update" {
-            providers(&mut frame);
-            return Some(frame);
+pub enum EventDelivery {
+    Ready(tokio_tungstenite::tungstenite::Utf8Bytes),
+    Mutate(Value),
+}
+
+pub fn event(
+    shared: &Shared,
+    who: &Connection,
+    frame: &crate::host::EventFrame,
+) -> Option<EventDelivery> {
+    if let Some(lent) = who.lent() {
+        if frame.kind == "providers_snapshot_update" {
+            let mut value: Value = serde_json::from_str(frame.text.as_str()).ok()?;
+            providers(&mut value);
+            return Some(EventDelivery::Mutate(value));
         }
-        if !EVENTS.contains(&kind) {
+        if !EVENTS.contains(&frame.kind.as_str()) {
             return None;
         }
+        let place = frame.lent_place.as_deref()?;
+        let host = shared.borrow();
+        return (borrow::owner(&host.home, place).as_deref() == Some(lent))
+            .then(|| EventDelivery::Ready(frame.text.clone()));
     }
-    let host = shared.borrow();
-    seen(&host.home, &host.state, who, &frame["message"]["payload"]).then_some(frame)
+    frame
+        .lent_place
+        .is_none()
+        .then(|| EventDelivery::Ready(frame.text.clone()))
 }
 
 /// Takes out of an answer that lists records those this connection does not see.

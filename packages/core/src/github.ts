@@ -80,28 +80,38 @@ export function splitBarePullRequestLink(text: string, href: string): { pr: Pull
 
 export type TextPrPart = { text: string } | { pr: PullRequestRef }
 
-const TRAILING_PUNCT = /[.,;:!?。，、；：！？"'`”’）】》」』]+$/
+const TRAILING_PUNCT_CHARS = new Set(Array.from('.,;:!?。，、；：！？"\'`”’）】》」』', (c) => c.charCodeAt(0)))
+
+const BRACKET_PAIRS: readonly [number, number][] = [
+  [40, 41],
+  [91, 93],
+  [123, 125],
+]
 
 function trimCandidateUrl(raw: string): string {
-  let s = raw
+  let end = raw.length
   for (;;) {
-    const before = s
-    s = s.replace(TRAILING_PUNCT, '')
-    for (const [open, close] of [
-      ['(', ')'],
-      ['[', ']'],
-      ['{', '}'],
-    ] as const) {
-      while (s.endsWith(close)) {
-        const opens = s.split(open).length - 1
-        const closes = s.split(close).length - 1
-        if (closes > opens) s = s.slice(0, -1)
-        else break
+    const before = end
+    while (end > 0 && TRAILING_PUNCT_CHARS.has(raw.charCodeAt(end - 1))) end--
+    for (let p = 0; p < BRACKET_PAIRS.length; p++) {
+      const [openCode, closeCode] = BRACKET_PAIRS[p]
+      if (end > 0 && raw.charCodeAt(end - 1) === closeCode) {
+        let opens = 0
+        let closes = 0
+        for (let i = 0; i < end; i++) {
+          const c = raw.charCodeAt(i)
+          if (c === openCode) opens++
+          else if (c === closeCode) closes++
+        }
+        while (end > 0 && raw.charCodeAt(end - 1) === closeCode && closes > opens) {
+          end--
+          closes--
+        }
       }
     }
-    if (s === before) break
+    if (end === before) break
   }
-  return s
+  return end === raw.length ? raw : raw.slice(0, end)
 }
 
 export function splitPullRequestLinks(text: string): TextPrPart[] {

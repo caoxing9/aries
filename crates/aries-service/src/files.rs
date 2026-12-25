@@ -184,7 +184,19 @@ pub fn execute(root: &Path, request: &Value) -> io::Result<Value> {
                 })
                 .find(|copy| directory.symlink_metadata(copy).is_err())
                 .ok_or_else(|| io::Error::other("Too many copies"))?;
-            fn copy_all(directory: &Dir, from: &Path, to: &Path, depth: usize) -> io::Result<()> {
+            const MAX_COPY_FILES: usize = 5_000;
+            const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
+            struct CopyBudget {
+                files: usize,
+                bytes: u64,
+            }
+            fn copy_all(
+                directory: &Dir,
+                from: &Path,
+                to: &Path,
+                depth: usize,
+                budget: &mut CopyBudget,
+            ) -> io::Result<()> {
                 let kind = directory.symlink_metadata(from)?;
                 if kind.is_dir() {
                     if depth > 64 {
@@ -193,14 +205,36 @@ pub fn execute(root: &Path, request: &Value) -> io::Result<Value> {
                     directory.create_dir(to)?;
                     for child in directory.read_dir(from)? {
                         let name = child?.file_name();
-                        copy_all(directory, &from.join(&name), &to.join(&name), depth + 1)?;
+                        copy_all(
+                            directory,
+                            &from.join(&name),
+                            &to.join(&name),
+                            depth + 1,
+                            budget,
+                        )?;
                     }
                 } else if kind.is_file() {
+                    budget.files += 1;
+                    if budget.files > MAX_COPY_FILES {
+                        return Err(io::Error::other("Too many files to duplicate"));
+                    }
+                    budget.bytes = budget.bytes.saturating_add(kind.len());
+                    if budget.bytes > MAX_COPY_BYTES {
+                        return Err(io::Error::other("Directory exceeds duplicate size limit"));
+                    }
                     directory.copy(from, directory, to)?;
                 }
                 Ok(())
             }
-            copy_all(&directory, path, &copy, 0)?;
+            let mut budget = CopyBudget { files: 0, bytes: 0 };
+            if let Err(error) = copy_all(&directory, path, &copy, 0, &mut budget) {
+                if directory.symlink_metadata(&copy).is_ok_and(|m| m.is_dir()) {
+                    let _ = directory.remove_dir_all(&copy);
+                } else {
+                    let _ = directory.remove_file(&copy);
+                }
+                return Err(error);
+            }
             response["parentPath"] = json!(parent);
             response["path"] = json!(copy);
         }

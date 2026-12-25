@@ -125,4 +125,32 @@ describe('diff', () => {
       expect(added - removed).toBe(m - n)
     }
   })
+
+  it('reuses unified cache across editCountsOf and diffEntriesOf and falls back cleanly past MYERS_MAX_D', () => {
+    const oldLines = Array.from({ length: 120 }, (_, i) => `row-${i}`)
+    const newLines = oldLines.slice()
+    newLines[10] = 'row-10-changed'
+    newLines.splice(50, 2)
+    newLines.splice(90, 0, 'added-a', 'added-b', 'added-c')
+    const oldText = `${oldLines.join('\n')}\n`
+    const newText = `${newLines.join('\n')}\n`
+
+    const d1 = { type: 'edit', filePath: '/a.ts', oldString: oldText, newString: newText }
+    const d2 = { type: 'edit', filePath: '/a.ts', oldString: oldText, newString: newText }
+    const countsFirst = editCountsOf(d1, 'edit')
+    const entriesAfterCounts = diffEntriesOf(d1)
+    const entriesFirst = diffEntriesOf(d2)
+    const countsAfterEntries = editCountsOf(d2, 'edit')
+
+    expect(countsFirst).toEqual([4, 3])
+    expect(countsAfterEntries).toEqual(countsFirst)
+    expect(entriesAfterCounts).toEqual(entriesFirst)
+    expect(entriesAfterCounts).toEqual(classifyUnifiedDiff(unifiedDiffLines(oldText, newText).lines))
+
+    const aHuge = Array.from({ length: 800 }, (_, i) => `old-${i}`).join('\n') + '\n'
+    const bHuge = Array.from({ length: 800 }, (_, i) => `new-${i}`).join('\n') + '\n'
+    const fallback = unifiedDiffLines(aHuge, bHuge)
+    expect([fallback.added, fallback.removed]).toEqual([800, 800])
+    expect(countUnifiedDiff(fallback.lines.join('\n'))).toEqual([800, 800])
+  })
 })

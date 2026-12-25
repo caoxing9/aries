@@ -134,21 +134,14 @@ pub(super) fn has_active_notifying_subtree_inner(
     false
 }
 
-/// Returns `true` when `agent_id` is still waiting on its supervised notifying
-/// subtree (either queued inbox items on `agent_id`, or any notifying descendant
-/// chain that is running, initializing, settling, or waiting on its own inbox)
-/// while still eligible to wake up (not stopped, errored, or breaker-tripped).
 pub(crate) fn has_active_notifying_subtree(state: &State, agent_id: &str) -> bool {
-    let mut visited = std::collections::HashSet::new();
-    has_active_notifying_subtree_inner(state, agent_id, &mut visited)
+    AgentIndex::build(state).has_active_notifying_subtree(state, agent_id)
 }
 
-/// Precomputed parent -> supervised-children adjacency index over `State::agents`,
-/// turning batch `enrich_agent` / `active_notifying_workers` / `tree_stats` from
-/// O(A^2) into O(A).
 pub(crate) struct AgentIndex<'a> {
     by_parent: std::collections::HashMap<&'a str, Vec<&'a str>>,
     by_lineage_parent: std::collections::HashMap<&'a str, Vec<&'a str>>,
+    running_lineage_parents: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> AgentIndex<'a> {
@@ -157,7 +150,17 @@ impl<'a> AgentIndex<'a> {
             std::collections::HashMap::new();
         let mut by_lineage_parent: std::collections::HashMap<&'a str, Vec<&'a str>> =
             std::collections::HashMap::new();
+        let mut running_lineage_parents: std::collections::HashSet<&'a str> =
+            std::collections::HashSet::new();
         for (id, agent) in &state.agents {
+            if agent["archivedAt"].is_null()
+                && matches!(agent["status"].as_str(), Some("running" | "initializing"))
+                && let Some(lpid) = agent
+                    .pointer("/lineage/parentAgentId")
+                    .and_then(Value::as_str)
+            {
+                running_lineage_parents.insert(lpid);
+            }
             if agent.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted") {
                 continue;
             }
@@ -179,7 +182,17 @@ impl<'a> AgentIndex<'a> {
         Self {
             by_parent,
             by_lineage_parent,
+            running_lineage_parents,
         }
+    }
+
+    pub(crate) fn has_running_lineage_child(&self, parent_id: &str) -> bool {
+        self.running_lineage_parents.contains(parent_id)
+    }
+
+    pub(crate) fn has_active_notifying_subtree(&self, state: &State, agent_id: &str) -> bool {
+        let mut visited = std::collections::HashSet::new();
+        self.has_active_notifying_subtree_indexed(state, agent_id, &mut visited)
     }
 
     fn is_notifying_worker_busy_indexed(
@@ -873,8 +886,7 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
         if had_already_delivered {
             let _ = host.persist();
         }
-        // Always check idle workers with a persisted `deferredParentNotification` marker
-        // even when `state.inbox` is empty (e.g., after a service restart mid-settling).
+        let index = AgentIndex::build(&host.state);
         let deferred: Vec<String> = host
             .state
             .agents
@@ -888,7 +900,7 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
                         .and_then(Value::as_bool)
                         == Some(true)
                     && !is_collaboration_stopped(&host.state, id)
-                    && !has_active_notifying_subtree(&host.state, id)
+                    && !index.has_active_notifying_subtree(&host.state, id)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -1298,12 +1310,30 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
     super::followup::on_peer_finished(shared, agent_id, outcome, reply);
     let (notify_parent, parent_id, canceled_by_parent, worktree_info, run_dir_info, worker_summary) = {
         let mut host = shared.borrow_mut();
-        // When a notifying worker finishes an intermediate turn while waiting on its own
-        // active notifying children (or already-queued child deliveries in its own inbox),
-        // defer reporting up to its parent until those children settle and this worker
-        // completes its final synthesis turn.
-        let defer_to_own_subtree = matches!(outcome, Outcome::Completed)
-            && has_active_notifying_subtree(&host.state, agent_id);
+        let (defer_to_own_subtree, parent_stranded, user_mention_escalated) = {
+            let index = AgentIndex::build(&host.state);
+            let defer = matches!(outcome, Outcome::Completed)
+                && index.has_active_notifying_subtree(&host.state, agent_id);
+            let stranded = host
+                .state
+                .agents
+                .get(agent_id)
+                .and_then(|worker| {
+                    worker
+                        .pointer("/lineage/parentAgentId")
+                        .and_then(Value::as_str)
+                })
+                .and_then(|parent_id| host.state.agents.get(parent_id))
+                .map(|parent| {
+                    parent["collaborationStopped"] == true
+                        || (parent["status"] == "error" && parent["continueAt"].is_null())
+                })
+                .unwrap_or(false);
+            let escalated = host.state.agents.get(agent_id).is_some_and(|agent| {
+                execution::user_mention_escalated_with_index(agent, &host.state, &index)
+            });
+            (defer, stranded, escalated)
+        };
         let interruption = if matches!(outcome, Outcome::Completed) && !defer_to_own_subtree {
             host.timeline(agent_id)
                 .ok()
@@ -1311,26 +1341,6 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         } else {
             None
         };
-        let parent_stranded = host
-            .state
-            .agents
-            .get(agent_id)
-            .and_then(|worker| {
-                worker
-                    .pointer("/lineage/parentAgentId")
-                    .and_then(Value::as_str)
-            })
-            .and_then(|parent_id| host.state.agents.get(parent_id))
-            .map(|parent| {
-                parent["collaborationStopped"] == true
-                    || (parent["status"] == "error" && parent["continueAt"].is_null())
-            })
-            .unwrap_or(false);
-        let user_mention_escalated = host
-            .state
-            .agents
-            .get(agent_id)
-            .is_some_and(|agent| execution::user_mention_escalated(agent, &host.state));
         let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return;
         };

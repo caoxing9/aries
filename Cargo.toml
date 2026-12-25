@@ -4,3 +4,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/aries-service", "crates/aries-push", "crates/aries-p2p"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

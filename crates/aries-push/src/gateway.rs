@@ -173,7 +173,10 @@ where
                     }
                     Some("act") => {
                         let sealed = v.get("sealed").and_then(Value::as_str).unwrap_or_default();
-                        let checked = secret().ok_or("no bridge").and_then(|s| deduper.check_fresh(&s, sealed, &tokens(), now()));
+                        let checked = match secret() {
+                            Some(s) => deduper.check_fresh_async(&s, sealed, &tokens(), now()).await,
+                            None => Err("no bridge"),
+                        };
                         let mut answer = json!({ "type": "acted", "from": v.get("from"), "ref": v.get("ref"), "ok": checked.is_ok() });
                         match checked {
                             Ok((token, act)) => on_act(&token, act),
@@ -193,9 +196,8 @@ where
     }
 }
 
-/// A device delivers `act` to the computer `id` through `gateway`
-/// (`host:port`): sealed to the bridge's `key`, signed with the device's
-/// pairing `token`. `Ok` once the computer took it.
+const DELIVER_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub async fn deliver(
     gateway: &str,
     tls: bool,
@@ -205,22 +207,34 @@ pub async fn deliver(
     act: &Act,
 ) -> Result<(), String> {
     let url = gateway_url(gateway, tls, &format!("to={id}")).ok_or("no gateway")?;
-    let (ws, _) = tokio_tungstenite::connect_async(&url)
+    let (ws, _) = tokio::time::timeout(DELIVER_TIMEOUT, tokio_tungstenite::connect_async(&url))
         .await
+        .map_err(|_| "the gateway timed out".to_owned())?
         .map_err(|e| e.to_string())?;
     let (mut sink, mut stream) = ws.split();
     let sealed = seal(
         key,
         super::act_json(token, now(), act).to_string().as_bytes(),
     );
-    sink.send(Message::Text(
-        json!({ "type": "act", "ref": 1, "sealed": sealed })
-            .to_string()
-            .into(),
-    ))
+    tokio::time::timeout(
+        DELIVER_TIMEOUT,
+        sink.send(Message::Text(
+            json!({ "type": "act", "ref": 1, "sealed": sealed })
+                .to_string()
+                .into(),
+        )),
+    )
     .await
+    .map_err(|_| "the gateway timed out".to_owned())?
     .map_err(|e| e.to_string())?;
-    while let Some(Ok(msg)) = stream.next().await {
+    let deadline = tokio::time::Instant::now() + DELIVER_TIMEOUT;
+    loop {
+        let next = tokio::time::timeout_at(deadline, stream.next())
+            .await
+            .map_err(|_| "the gateway timed out".to_owned())?;
+        let Some(Ok(msg)) = next else {
+            break;
+        };
         let Message::Text(t) = msg else { continue };
         let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else {
             continue;

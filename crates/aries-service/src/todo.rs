@@ -3262,7 +3262,7 @@ mod tests {
                             .is_ok_and(|it| it.status == TodoStatus::AutoResolved)
                     });
                     while let Ok(ev) = rx.try_recv() {
-                        if ev.pointer("/message/type").and_then(Value::as_str) == Some("todo_update") {
+                        if ev.kind == "todo_update" {
                             updates += 1;
                         }
                     }
@@ -3277,7 +3277,7 @@ mod tests {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 while let Ok(ev) = rx.try_recv() {
-                    if ev.pointer("/message/type").and_then(Value::as_str) == Some("todo_update") {
+                    if ev.kind == "todo_update" {
                         updates += 1;
                     }
                 }

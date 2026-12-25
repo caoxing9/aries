@@ -1,11 +1,22 @@
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
+import {
+  existsSync,
+  type FSWatcher,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  watch,
+} from 'node:fs'
+import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
-import { BrowserWindow, ipcMain, net, shell } from 'electron'
+import { app, ipcMain, net, shell } from 'electron'
 import { type EndpointModels, modelIdsOf, modelListUrls } from '../shared/endpointModels'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
+import { sendToAll } from './window'
 
 export const SETTINGS_KEYS = [
   'appearance',
@@ -42,6 +53,10 @@ export const SETTINGS_KEYS = [
 const settingsFile = (): string => dataPath('settings.json')
 
 let lastWritten: string | null = null
+let settingsWatcher: FSWatcher | null = null
+let settingsTimer: ReturnType<typeof setTimeout> | null = null
+let watchingSettings = false
+let settingsNeedsReattach = false
 
 const readText = (path: string): string | null => {
   try {
@@ -51,11 +66,14 @@ const readText = (path: string): string | null => {
   }
 }
 
-export function readSettingsFile(): Record<string, unknown> {
-  const v = readJson(settingsFile())
+function parseSettingsKeys(v: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (v && typeof v === 'object') for (const k of SETTINGS_KEYS) if (k in v) out[k] = (v as Record<string, unknown>)[k]
   return out
+}
+
+export function readSettingsFile(): Record<string, unknown> {
+  return parseSettingsKeys(readJson(settingsFile()))
 }
 
 export function writeSettingsFile(patch: unknown): void {
@@ -72,30 +90,99 @@ export function writeSettingsFile(patch: unknown): void {
   if (text === readText(settingsFile())) return
   lastWritten = text
   writePrivate(settingsFile(), text)
+  if (watchingSettings && !settingsWatcher) attachSettingsWatcher()
 }
 
-function watchSettingsFile(): void {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  const changed = () => {
-    timer = null
-    const text = readText(settingsFile())
-    if (text === null || text === lastWritten) return
-    lastWritten = text
-    const keys = readSettingsFile()
-    for (const w of BrowserWindow.getAllWindows())
-      if (!w.isDestroyed()) w.webContents.send('settings:fileChanged', keys)
-  }
+export function stopWatchingSettingsFile(): void {
+  watchingSettings = false
+  settingsNeedsReattach = false
+  if (settingsTimer) clearTimeout(settingsTimer)
+  settingsTimer = null
+  settingsWatcher?.close()
+  settingsWatcher = null
+}
+
+function isSymlink(path: string): boolean {
   try {
-    watch(dataDir(), (_event, name) => {
-      if (name && name.toString() !== 'settings.json') return
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(changed, 150)
-    }).on('error', () => {})
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+function attachSettingsWatcher(): void {
+  settingsWatcher?.close()
+  settingsWatcher = null
+  settingsNeedsReattach = false
+  const file = settingsFile()
+  const dir = dirname(file)
+  const changed = async () => {
+    settingsTimer = null
+    const reattach = settingsNeedsReattach
+    settingsNeedsReattach = false
+    let text: string | null = null
+    try {
+      text = await readFile(file, 'utf8')
+    } catch {}
+    if (!watchingSettings) return
+    if (reattach) attachSettingsWatcher()
+    if (text === null) {
+      lastWritten = null
+      return
+    }
+    if (text === lastWritten) return
+    lastWritten = text
+    try {
+      sendToAll('settings:fileChanged', parseSettingsKeys(JSON.parse(text)))
+    } catch {}
+  }
+  const schedule = (reattach: boolean) => {
+    if (reattach) settingsNeedsReattach = true
+    if (settingsTimer) clearTimeout(settingsTimer)
+    settingsTimer = setTimeout(() => void changed(), 150)
+  }
+  if (isSymlink(file)) {
+    try {
+      const watcher = watch(file, (event) => {
+        schedule(event === 'rename')
+      })
+      watcher.on('error', () => {
+        if (settingsWatcher === watcher) {
+          watcher.close()
+          settingsWatcher = null
+        }
+      })
+      settingsWatcher = watcher
+    } catch {}
+    return
+  }
+  if (!existsSync(dir)) return
+  try {
+    const watcher = watch(dir, (_event, filename) => {
+      if (filename && filename !== 'settings.json') return
+      schedule(isSymlink(file))
+    })
+    watcher.on('error', () => {
+      if (settingsWatcher === watcher) {
+        watcher.close()
+        settingsWatcher = null
+      }
+    })
+    settingsWatcher = watcher
   } catch {}
 }
 
+export function watchSettingsFile(): void {
+  lastWritten = readText(settingsFile())
+  watchingSettings = true
+  attachSettingsWatcher()
+}
+
 function openSettingsFile(): void {
-  if (!existsSync(settingsFile())) writePrivate(settingsFile(), {})
+  if (!existsSync(settingsFile())) {
+    writePrivate(settingsFile(), {})
+    if (watchingSettings && !settingsWatcher) attachSettingsWatcher()
+  }
   if (process.platform === 'darwin') execFile('/usr/bin/open', ['-t', settingsFile()], () => {})
   else void shell.openPath(settingsFile())
 }
@@ -107,20 +194,25 @@ function openServiceConfigFile(): void {
   else void shell.openPath(file)
 }
 
-function sizeOf(path: string): { count: number; bytes: number } {
+async function sizeOf(path: string): Promise<{ count: number; bytes: number }> {
+  let names: string[]
+  try {
+    names = await readdir(path)
+  } catch {
+    return { count: 0, bytes: 0 }
+  }
   let count = 0
   let bytes = 0
-  try {
-    for (const name of readdirSync(path)) {
-      try {
-        const s = statSync(join(path, name))
-        if (s.isFile()) {
-          count++
-          bytes += s.size
-        }
-      } catch {}
+  const batch = 32
+  for (let i = 0; i < names.length; i += batch) {
+    const stats = await Promise.all(names.slice(i, i + batch).map((name) => stat(join(path, name)).catch(() => null)))
+    for (const s of stats) {
+      if (s?.isFile()) {
+        count++
+        bytes += s.size
+      }
     }
-  } catch {}
+  }
   return { count, bytes }
 }
 
@@ -523,8 +615,8 @@ async function endpointModels(base: unknown, endpoint: unknown, key: unknown): P
 }
 
 export function registerSettings(): void {
-  lastWritten = readText(settingsFile())
   watchSettingsFile()
+  app.on('before-quit', stopWatchingSettingsFile)
   ipcMain.handle('settings:fonts', () => fontFamilies())
   ipcMain.handle('settings:file', () => readSettingsFile())
   ipcMain.handle('settings:writeFile', (_event, patch: unknown) => writeSettingsFile(patch))
@@ -537,7 +629,7 @@ export function registerSettings(): void {
   })
   ipcMain.handle('settings:home', () => homedir())
   ipcMain.handle('settings:storage', () => sizeOf(dataPath('sent-pictures')))
-  ipcMain.handle('settings:clearPictures', () => rmSync(dataPath('sent-pictures'), { recursive: true, force: true }))
+  ipcMain.handle('settings:clearPictures', () => rm(dataPath('sent-pictures'), { recursive: true, force: true }))
   ipcMain.handle('settings:agentCli', (_event, path: unknown) => agentCli(path))
   ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
   ipcMain.handle('settings:endpointModels', (_event, base: unknown, endpoint: unknown, key: unknown) =>

@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard'
 import { Stack } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, Alert, FlatList, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import type { PullRequestTab } from '@aries/core/github'
@@ -414,6 +414,12 @@ function Outline({
   )
 }
 
+const commentKey = (c: Comment, i: number) => `${c.at}:${c.author}:${i}`
+
+const renderSummaryScroll = (props: React.ComponentProps<typeof KeyboardAwareScrollView>) => (
+  <KeyboardAwareScrollView {...props} bottomOffset={24} />
+)
+
 function Summary({
   repo,
   d,
@@ -428,37 +434,64 @@ function Summary({
   onAsk: () => void
 }) {
   const body = d.body.trim()
+  const header = useMemo(
+    () => (
+      <View className="gap-5 pb-4">
+        <Head repo={repo} d={d} />
+        <Actions repo={repo} d={d} externalUrl={externalUrl} onAsk={onAsk} />
+        <View className="h-px bg-border" />
+        {body ? (
+          <Markdown text={body} agentId={agentId} />
+        ) : (
+          <Text className="text-sm text-muted-foreground">{t('No description')}</Text>
+        )}
+        {d.comments.length > 0 && (
+          <View className="border-t border-border pt-4">
+            <Text className="text-xs font-medium text-muted-foreground uppercase">
+              {tf('{} comments', d.comments.length)}
+            </Text>
+          </View>
+        )}
+      </View>
+    ),
+    [repo, d, externalUrl, onAsk, body, agentId],
+  )
+  const footer = useMemo(
+    () => (
+      <View className="pt-5">
+        <CommentBox repo={repo} number={d.number} />
+      </View>
+    ),
+    [repo, d.number],
+  )
+  const renderComment = useCallback(
+    ({ item }: { item: Comment }) => (
+      <View className="pb-4">
+        <CommentView c={item} agentId={agentId} />
+      </View>
+    ),
+    [agentId],
+  )
   return (
-    <KeyboardAwareScrollView
+    <FlatList
       style={{ flex: 1 }}
-      contentContainerStyle={{ gap: 20, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 64 }}
-      bottomOffset={24}
+      data={d.comments}
+      keyExtractor={commentKey}
+      renderItem={renderComment}
+      renderScrollComponent={renderSummaryScroll}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 64 }}
       keyboardDismissMode="interactive"
-    >
-      <Head repo={repo} d={d} />
-      <Actions repo={repo} d={d} externalUrl={externalUrl} onAsk={onAsk} />
-      <View className="h-px bg-border" />
-      {body ? (
-        <Markdown text={body} agentId={agentId} />
-      ) : (
-        <Text className="text-sm text-muted-foreground">{t('No description')}</Text>
-      )}
-      {d.comments.length > 0 && (
-        <View className="gap-4 border-t border-border pt-4">
-          <Text className="text-xs font-medium text-muted-foreground uppercase">
-            {tf('{} comments', d.comments.length)}
-          </Text>
-          {d.comments.map((c, i) => (
-            <CommentView key={`${c.at}${i}`} c={c} agentId={agentId} />
-          ))}
-        </View>
-      )}
-      <CommentBox repo={repo} number={d.number} />
-    </KeyboardAwareScrollView>
+      keyboardShouldPersistTaps="handled"
+      windowSize={7}
+      initialNumToRender={8}
+      maxToRenderPerBatch={6}
+      ListHeaderComponent={header}
+      ListFooterComponent={footer}
+    />
   )
 }
 
-function CommentView({ c, agentId }: { c: Comment; agentId?: string }) {
+const CommentView = memo(function CommentView({ c, agentId }: { c: Comment; agentId?: string }) {
   const review: [string, Tone] | null =
     c.review === 'APPROVED'
       ? [t('approved'), 'success']
@@ -481,7 +514,7 @@ function CommentView({ c, agentId }: { c: Comment; agentId?: string }) {
       )}
     </View>
   )
-}
+})
 
 function CommentBox({ repo, number }: { repo: string; number: number }) {
   const [words, setWords] = useState('')

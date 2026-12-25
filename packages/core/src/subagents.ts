@@ -288,8 +288,10 @@ export function formatChildDisplayName(parts: ChildDisplayName, translate: (key:
   return parts.title ? `${lead} · ${parts.title}` : lead
 }
 
+const cmpIsoAsc = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 export function indexUnifiedChildren(workers: readonly Agent[], subagents: readonly Subagent[]): Map<string, number> {
-  const orderedWorkers = [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+  const orderedWorkers = [...workers].sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt) || a.id.localeCompare(b.id))
   const map = new Map<string, number>()
   let n = 1
   for (const w of orderedWorkers) map.set(`worker:${w.id}`, n++)
@@ -423,7 +425,7 @@ export function unifiedSiblingsForPanel(
 
   let scopedWorkers: Agent[]
   if (workers.length <= 4) {
-    scopedWorkers = [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    scopedWorkers = [...workers].sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt))
   } else {
     const phases = groupWorkersByPhase(workers, parent)
     const activePhase =
@@ -435,7 +437,7 @@ export function unifiedSiblingsForPanel(
     for (const w of workers) {
       if (isRunning(w) || w.pending.length > 0) keep.set(w.id, w)
     }
-    scopedWorkers = [...keep.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    scopedWorkers = [...keep.values()].sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt))
   }
 
   let scopedSubs: Subagent[]

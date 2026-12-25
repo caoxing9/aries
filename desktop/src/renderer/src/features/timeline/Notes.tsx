@@ -224,8 +224,17 @@ export function chosenIn(root: HTMLElement): { words: string; at: Anchor } | nul
   }
 }
 
+function hasSelectionIn(root: HTMLElement): boolean {
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false
+  const range = sel.getRangeAt(0)
+  return root.contains(range.commonAncestorContainer) && !!sel.toString().trim()
+}
+
 export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<HTMLDivElement | null> }) {
   const [offer, setOffer] = useState<{ words: string; at: Anchor } | null>(null)
+  const offerRef = useRef(offer)
+  offerRef.current = offer
   const [card, setCard] = useState<{ words: string; at: Anchor } | null>(null)
   const [typed, setTyped] = useState('')
   const settled = useRef(false)
@@ -242,12 +251,12 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
       }, 0)
     }
     const change = () => {
-      const now = chosenIn(el)
-      if (!now) {
+      if (!offerRef.current) return
+      if (!hasSelectionIn(el)) {
         if (clearTimer) clearTimeout(clearTimer)
         clearTimer = setTimeout(() => {
           clearTimer = null
-          setOffer((o) => (chosenIn(el) ? o : null))
+          setOffer((o) => (o && hasSelectionIn(el) ? o : null))
         }, 400)
       } else if (clearTimer) {
         clearTimeout(clearTimer)

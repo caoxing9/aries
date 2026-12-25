@@ -1,18 +1,17 @@
 use crate::host::envelope;
 use cap_std::{ambient_authority, fs::Dir};
-use futures_util::SinkExt;
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{collections::HashMap, io::Write, path::Path, sync::Arc};
 use tempfile::NamedTempFile;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use tokio::{
+    io::AsyncReadExt,
+    sync::{Semaphore, mpsc},
+};
+use tokio_tungstenite::tungstenite::Message;
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 const CHUNK: usize = 128 * 1024;
+pub const MAX_CONCURRENT_DOWNLOADS: usize = 4;
 type Error = Box<dyn std::error::Error>;
 
 pub struct Upload {
@@ -105,9 +104,6 @@ impl Upload {
     }
 }
 
-/// Removes what was uploaded more than a week ago: a file sent for a
-/// message is read during that message's turn, and nothing reads it
-/// after.
 pub fn prune(home: &Path) {
     let Ok(uploads) = std::fs::read_dir(home.join("uploads")) else {
         return;
@@ -124,51 +120,121 @@ pub fn prune(home: &Path) {
     }
 }
 
-pub async fn download<S: AsyncRead + AsyncWrite + Unpin>(
-    socket: &mut WebSocketStream<S>,
-    cwd: &str,
-    request: &Value,
-) -> Result<(), Error> {
-    let path = request["path"].as_str().ok_or("Missing path")?;
+pub async fn download(
+    outbound: mpsc::Sender<Message>,
+    semaphore: Arc<Semaphore>,
+    cwd: String,
+    request: Value,
+) -> Result<(), String> {
+    let _permit = tokio::select! {
+        permit = semaphore.acquire_owned() => match permit {
+            Ok(permit) => permit,
+            Err(_) => return Ok(()),
+        },
+        () = outbound.closed() => return Ok(()),
+    };
+    let path = request["path"]
+        .as_str()
+        .ok_or_else(|| "Missing path".to_owned())?
+        .to_owned();
     let id = request["requestId"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 255)
-        .ok_or("Invalid request ID")?;
-    let dir = Dir::open_ambient_dir(cwd, ambient_authority())?;
-    // Asked before opening: opening a pipe waits for its other end.
-    if !dir.metadata(path)?.is_file() {
-        return Err("Not a regular file".into());
-    }
-    let mut file = dir.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > LIMIT {
-        return Err("File exceeds download limit or is not a regular file".into());
-    }
-    let header = |opcode| {
+        .ok_or_else(|| "Invalid request ID".to_owned())?
+        .to_owned();
+    let path_for_open = path.clone();
+    let (std_file, file_len) =
+        tokio::task::spawn_blocking(move || -> Result<(std::fs::File, u64), String> {
+            let dir =
+                Dir::open_ambient_dir(&cwd, ambient_authority()).map_err(|e| e.to_string())?;
+            if !dir
+                .metadata(&path_for_open)
+                .map_err(|e| e.to_string())?
+                .is_file()
+            {
+                return Err("Not a regular file".into());
+            }
+            let file = dir.open(&path_for_open).map_err(|e| e.to_string())?;
+            let metadata = file.metadata().map_err(|e| e.to_string())?;
+            if !metadata.is_file() || metadata.len() > LIMIT {
+                return Err("File exceeds download limit or is not a regular file".into());
+            }
+            Ok((file.into_std(), metadata.len()))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let mut file = tokio::fs::File::from_std(std_file);
+    let header = |opcode: u8| {
         let mut bytes = vec![opcode, id.len() as u8];
         bytes.extend_from_slice(id.as_bytes());
         bytes
     };
     let meta = serde_json::to_vec(
-        &json!({"size":metadata.len(),"encoding":"binary","fileName":Path::new(path).file_name().and_then(|part|part.to_str())}),
-    )?;
+        &json!({"size":file_len,"encoding":"binary","fileName":Path::new(&path).file_name().and_then(|part|part.to_str())}),
+    )
+    .map_err(|e| e.to_string())?;
     let mut start = header(0x10);
-    start.extend_from_slice(&u16::try_from(meta.len())?.to_be_bytes());
+    start.extend_from_slice(
+        &u16::try_from(meta.len())
+            .map_err(|e| e.to_string())?
+            .to_be_bytes(),
+    );
     start.extend_from_slice(&meta);
-    socket.send(Message::binary(start)).await?;
-    let mut bytes = vec![0; CHUNK];
-    let mut remaining = metadata.len();
+    if outbound.send(Message::binary(start)).await.is_err() {
+        return Ok(());
+    }
+    let mut bytes = vec![0u8; CHUNK];
+    let mut remaining = file_len;
     while remaining > 0 {
         let limit = remaining.min(CHUNK as u64) as usize;
-        let count = file.read(&mut bytes[..limit])?;
+        let count = file
+            .read(&mut bytes[..limit])
+            .await
+            .map_err(|e| e.to_string())?;
         if count == 0 {
             return Err("File changed during download".into());
         }
         let mut frame = header(0x11);
         frame.extend_from_slice(&bytes[..count]);
-        socket.send(Message::binary(frame)).await?;
+        if outbound.send(Message::binary(frame)).await.is_err() {
+            return Ok(());
+        }
         remaining -= count as u64;
     }
-    socket.send(Message::binary(header(0x12))).await?;
+    let _ = outbound.send(Message::binary(header(0x12))).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn download_respects_semaphore_concurrency_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sample.bin"), b"hello-world").unwrap();
+        let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS));
+        let held = sem
+            .clone()
+            .acquire_many_owned(MAX_CONCURRENT_DOWNLOADS as u32)
+            .await
+            .unwrap();
+        let (tx, mut rx) = mpsc::channel::<Message>(8);
+        let cwd = dir.path().to_str().unwrap().to_owned();
+        let req = json!({"requestId": "dl-1", "path": "sample.bin"});
+        let handle = tokio::spawn(download(tx, sem, cwd, req));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv())
+                .await
+                .is_err()
+        );
+        drop(held);
+        let mut frames = Vec::new();
+        while let Some(msg) = rx.recv().await {
+            frames.push(msg);
+        }
+        handle.await.unwrap().unwrap();
+        assert_eq!(frames.len(), 3);
+    }
 }

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -60,68 +61,109 @@ fn millis(at: &str) -> Option<u64> {
     u64::try_from(at.timestamp_millis()).ok()
 }
 
-/// Uses in a Claude Code transcript.
+fn parse_claude_line(line: &str, hits: &mut Vec<Hit>) {
+    if !line.contains("\"tool_use\"") || !(line.contains("\"Skill\"") || line.contains("SKILL.md"))
+    {
+        return;
+    }
+    let Ok(entry) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
+    let at = entry["timestamp"].as_str().and_then(millis).unwrap_or(0);
+    for part in entry["message"]["content"].as_array().into_iter().flatten() {
+        if part["type"] != "tool_use" {
+            continue;
+        }
+        let id = part["id"].as_str().unwrap_or_default().to_owned();
+        let names = if part["name"] == "Skill" {
+            part["input"]["skill"]
+                .as_str()
+                .map(|s| vec![s.to_owned()])
+                .unwrap_or_default()
+        } else {
+            skill_md_names(&part["input"].to_string())
+        };
+        for name in names {
+            hits.push((name, at, "claude".into(), id.clone()));
+        }
+    }
+}
+
+fn parse_codex_line(line: &str, hits: &mut Vec<Hit>) {
+    if !line.contains("SKILL.md") || !line.contains("call\"") {
+        return;
+    }
+    let Ok(entry) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
+    let payload = &entry["payload"];
+    if !matches!(
+        payload["type"].as_str(),
+        Some("function_call" | "custom_tool_call")
+    ) {
+        return;
+    }
+    let at = entry["timestamp"].as_str().and_then(millis).unwrap_or(0);
+    let id = payload["call_id"].as_str().unwrap_or_default().to_owned();
+    let said = format!("{}{}", payload["arguments"], payload["input"]);
+    for name in read_by_command(&said) {
+        hits.push((name, at, "codex".into(), id.clone()));
+    }
+}
+
+fn parse_timeline_line(line: &str, family: &str, at: &mut u64, hits: &mut Vec<Hit>) {
+    let quick = line.contains("SKILL.md") || line.contains("\"Skill\"");
+    if !quick && !line.contains("\"at\"") {
+        return;
+    }
+    let Ok(entry) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
+    let item = &entry["i"];
+    if let Some(when) = item["at"].as_str().and_then(millis) {
+        *at = when;
+    }
+    if !quick || item["type"] != "tool_call" {
+        return;
+    }
+    let id = item["callId"].as_str().unwrap_or_default().to_owned();
+    let detail = &item["detail"];
+    let names = if item["name"] == "Skill" {
+        detail["input"]["skill"]
+            .as_str()
+            .map(|s| vec![s.to_owned()])
+            .unwrap_or_default()
+    } else {
+        match detail["type"].as_str() {
+            Some("read") => skill_md_names(detail["filePath"].as_str().unwrap_or_default()),
+            Some("shell") => read_by_command(detail["command"].as_str().unwrap_or_default()),
+            _ => Vec::new(),
+        }
+    };
+    for name in names {
+        hits.push((name, *at, family.to_owned(), id.clone()));
+    }
+}
+
+#[cfg(test)]
 fn claude_hits(text: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     for line in text.lines() {
-        if !line.contains("\"tool_use\"")
-            || !(line.contains("\"Skill\"") || line.contains("SKILL.md"))
-        {
-            continue;
-        }
-        let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let at = entry["timestamp"].as_str().and_then(millis).unwrap_or(0);
-        for part in entry["message"]["content"].as_array().into_iter().flatten() {
-            if part["type"] != "tool_use" {
-                continue;
-            }
-            let id = part["id"].as_str().unwrap_or_default().to_owned();
-            let names = if part["name"] == "Skill" {
-                part["input"]["skill"]
-                    .as_str()
-                    .map(|s| vec![s.to_owned()])
-                    .unwrap_or_default()
-            } else {
-                skill_md_names(&part["input"].to_string())
-            };
-            for name in names {
-                hits.push((name, at, "claude".into(), id.clone()));
-            }
-        }
+        parse_claude_line(line, &mut hits);
     }
     hits
 }
 
-/// Uses in a Codex session.
+#[cfg(test)]
 fn codex_hits(text: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     for line in text.lines() {
-        if !line.contains("SKILL.md") || !line.contains("call\"") {
-            continue;
-        }
-        let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let payload = &entry["payload"];
-        if !matches!(
-            payload["type"].as_str(),
-            Some("function_call" | "custom_tool_call")
-        ) {
-            continue;
-        }
-        let at = entry["timestamp"].as_str().and_then(millis).unwrap_or(0);
-        let id = payload["call_id"].as_str().unwrap_or_default().to_owned();
-        let said = format!("{}{}", payload["arguments"], payload["input"]);
-        for name in read_by_command(&said) {
-            hits.push((name, at, "codex".into(), id.clone()));
-        }
+        parse_codex_line(line, &mut hits);
     }
     hits
 }
 
-/// Uses in an Aries timeline of an agent of `family`.
+#[cfg(test)]
 fn timeline_hits(text: &str, family: &str) -> Vec<Hit> {
     if !text.contains("SKILL.md") && !text.contains("\"Skill\"") {
         return Vec::new();
@@ -129,39 +171,89 @@ fn timeline_hits(text: &str, family: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     let mut at = 0;
     for line in text.lines() {
-        let quick = line.contains("SKILL.md") || line.contains("\"Skill\"");
-        if !quick && !line.contains("\"at\"") {
-            continue;
-        }
-        let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let item = &entry["i"];
-        if let Some(when) = item["at"].as_str().and_then(millis) {
-            at = when;
-        }
-        if !quick || item["type"] != "tool_call" {
-            continue;
-        }
-        let id = item["callId"].as_str().unwrap_or_default().to_owned();
-        let detail = &item["detail"];
-        let names = if item["name"] == "Skill" {
-            detail["input"]["skill"]
-                .as_str()
-                .map(|s| vec![s.to_owned()])
-                .unwrap_or_default()
-        } else {
-            match detail["type"].as_str() {
-                Some("read") => skill_md_names(detail["filePath"].as_str().unwrap_or_default()),
-                Some("shell") => read_by_command(detail["command"].as_str().unwrap_or_default()),
-                _ => Vec::new(),
-            }
-        };
-        for name in names {
-            hits.push((name, at, family.to_owned(), id.clone()));
-        }
+        parse_timeline_line(line, family, &mut at, &mut hits);
     }
     hits
+}
+
+#[derive(serde::Deserialize)]
+struct TimelineItemAt {
+    #[serde(default)]
+    at: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct TimelineLineAt {
+    #[serde(default)]
+    i: Option<TimelineItemAt>,
+}
+
+fn timeline_at(line: &str) -> Option<u64> {
+    let parsed: TimelineLineAt = serde_json::from_str(line).ok()?;
+    parsed.i?.at.as_deref().and_then(millis)
+}
+
+fn scan_file(path: &Path, kind: &str) -> (Vec<Hit>, Option<u64>) {
+    let Ok(file) = fs::File::open(path) else {
+        return (Vec::new(), None);
+    };
+    let mut reader = BufReader::new(file);
+    let mut buf = Vec::new();
+    let mut hits = Vec::new();
+    let mut first = None;
+    let mut line_no = 0usize;
+    let mut at = 0u64;
+    let timeline_family = kind.strip_prefix("aries:");
+    loop {
+        buf.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        let line_cow = String::from_utf8_lossy(&buf);
+        let line = line_cow.trim_end_matches(['\r', '\n']);
+        if line_no < 20 && first.is_none() {
+            if let Ok(entry) = serde_json::from_str::<Value>(line) {
+                first = entry["timestamp"]
+                    .as_str()
+                    .or(entry["i"]["at"].as_str())
+                    .and_then(millis);
+            }
+        }
+        line_no += 1;
+        match timeline_family {
+            None if kind == "claude" => parse_claude_line(line, &mut hits),
+            None => parse_codex_line(line, &mut hits),
+            Some(family) => {
+                if line.contains("SKILL.md") || line.contains("\"Skill\"") {
+                    parse_timeline_line(line, family, &mut at, &mut hits);
+                } else if line.contains("\"at\"")
+                    && let Some(when) = timeline_at(line)
+                {
+                    at = when;
+                }
+            }
+        }
+    }
+    (hits, first)
+}
+
+fn index_codex_filename(name: &str, set: &mut HashSet<String>) {
+    let stem = name.strip_suffix(".jsonl").unwrap_or(name);
+    if stem.is_empty() {
+        return;
+    }
+    set.insert(stem.to_owned());
+    for (idx, ch) in stem.char_indices() {
+        if matches!(ch, '-' | '_') {
+            let suffix = &stem[idx + 1..];
+            if !suffix.is_empty() {
+                set.insert(suffix.to_owned());
+            }
+        }
+    }
 }
 
 fn jsonl_under(dir: &Path, found: &mut Vec<PathBuf>) {
@@ -216,11 +308,12 @@ pub fn usage(user: &Path, home: &Path) -> Value {
     jsonl_under(&user.join(".claude/projects"), &mut found);
     sources.extend(found.drain(..).map(|p| (p, "claude".to_owned())));
     jsonl_under(&user.join(".codex/sessions"), &mut found);
-    // Codex keeps few of the sessions Aries runs: those it does are read there.
-    let codex_own: Vec<String> = found
-        .iter()
-        .filter_map(|p| p.file_name()?.to_str().map(str::to_owned))
-        .collect();
+    let mut codex_own_ids: HashSet<String> = HashSet::new();
+    for path in &found {
+        if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+            index_codex_filename(name, &mut codex_own_ids);
+        }
+    }
     sources.extend(found.drain(..).map(|p| (p, "codex".to_owned())));
     jsonl_under(&home.join("timelines"), &mut found);
     for path in found {
@@ -231,10 +324,7 @@ pub fn usage(user: &Path, home: &Path) -> Value {
         let Some((family, own)) = family_of.get(id) else {
             continue;
         };
-        if family == "codex"
-            && !own.is_empty()
-            && codex_own.iter().any(|f| f.contains(own.as_str()))
-        {
+        if family == "codex" && !own.is_empty() && codex_own_ids.contains(own.as_str()) {
             continue;
         }
         sources.push((path.clone(), format!("aries:{family}")));
@@ -261,19 +351,7 @@ pub fn usage(user: &Path, home: &Path) -> Value {
             (hits, kept["first"].as_u64())
         } else {
             cache_changed = true;
-            let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned();
-            let hits = match kind.as_str() {
-                "claude" => claude_hits(&text),
-                "codex" => codex_hits(&text),
-                other => timeline_hits(&text, other.trim_start_matches("aries:")),
-            };
-            let first = text.lines().take(20).find_map(|line| {
-                let entry: Value = serde_json::from_str(line).ok()?;
-                entry["timestamp"]
-                    .as_str()
-                    .or(entry["i"]["at"].as_str())
-                    .and_then(millis)
-            });
+            let (hits, first) = scan_file(&path, &kind);
             files.insert(
                 key,
                 json!({"size": meta.len(), "modified": modified, "first": first, "hits": hits}),
@@ -397,5 +475,25 @@ mod tests {
         assert_eq!(first["since"], millis("2026-12-01T00:00:00Z").unwrap());
         // From what was kept.
         assert_eq!(usage(u, h)["usage"], first["usage"]);
+    }
+
+    #[test]
+    fn scan_file_ignores_stray_at_in_tool_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.jsonl");
+        let expected = millis("2026-12-04T10:00:00Z").unwrap();
+        let content = [
+            r#"{"s":1,"e":1,"i":{"at":"2026-12-04T10:00:00Z","type":"user_message","text":"go"}}"#,
+            r#"{"s":2,"e":2,"i":{"type":"tool_call","detail":{"type":"shell","output":"{\"at\": 123}"}}}"#,
+            r#"{"s":3,"e":3,"i":{"at":"not-a-timestamp","type":"assistant_message","text":"ok"}}"#,
+            r#"{"s":4,"e":4,"i":{"callId":"c1","detail":{"input":{"skill":"issue"}},"name":"Skill","type":"tool_call"}}"#,
+        ]
+        .join("\n");
+        fs::write(&path, content).unwrap();
+        let (hits, first) = scan_file(&path, "aries:antigravity");
+        assert_eq!(first, Some(expected));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "issue");
+        assert_eq!(hits[0].1, expected);
     }
 }

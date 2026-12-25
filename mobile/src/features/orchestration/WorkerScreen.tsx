@@ -1,12 +1,12 @@
 import type { SFSymbol } from 'expo-symbols'
 import * as Haptics from '@/lib/haptics'
 import { router, Stack, useFocusEffect } from 'expo-router'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { MenuView } from '@react-native-menu/menu'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
+import { clearLiveTurnStart, foldAs } from '@aries/core/fold'
 import { type Subagent } from '@aries/core/conversation'
 import { cleanModelId, formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
@@ -22,7 +22,9 @@ import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
 import { useOlder } from '@/features/chat/older'
 import { RowView } from '@/features/chat/Rows'
+import { rowEntryKey, stabilizeTimelineRows, type TimelineRowEntry } from '@/features/chat/timelineRows'
 import { useChat } from '@/features/chat/store'
+import { markdownChunks } from '@/features/files/markdownChunks'
 import { useSettings, useToolDisplay, useTurnDuration } from '@/features/settings/store'
 import { useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -76,21 +78,42 @@ const WorkerTimeline = memo(function WorkerTimeline({
     return folded.reverse()
   }, [items, running, open, display, turnDuration])
 
-  const handleEndReached = useOlder(workerId, rows.length)
+  const pendingFirst = worker.pending[0]
+  const liveRevision = `${worker.pending.length}:${pendingFirst?.id ?? ''}:${pendingFirst?.kind ?? ''}:${pendingFirst?.title ?? ''}:${worker.lastUserMessageAt}`
+
+  const stableRef = useRef<{ workerId: string; byKey: Map<string, TimelineRowEntry>; items: readonly Item[] }>({
+    workerId: '',
+    byKey: new Map(),
+    items: NO_ITEMS,
+  })
+  const entries = useMemo(() => {
+    const prev = stableRef.current
+    const prevByKey = prev.workerId === workerId ? prev.byKey : new Map<string, TimelineRowEntry>()
+    const prevItems = prev.workerId === workerId ? prev.items : NO_ITEMS
+    const next = stabilizeTimelineRows(prevByKey, prevItems, rows, items, running, liveRevision)
+    stableRef.current = { workerId, byKey: next.byKey, items }
+    return next.entries
+  }, [workerId, rows, items, running, liveRevision])
+
+  const handleEndReached = useOlder(workerId, entries.length)
   const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
-  const renderRow = useCallback(
-    ({ item }: { item: (typeof rows)[number] }) => (
+  const ctxRef = useRef({ items, worker, running, handleToggle, onAttach, turnDuration })
+  ctxRef.current = { items, worker, running, handleToggle, onAttach, turnDuration }
+  const renderRow = useCallback(({ item }: { item: TimelineRowEntry }) => {
+    const ctx = ctxRef.current
+    return (
       <RowView
-        row={item}
-        items={items}
-        agent={worker}
-        onToggle={handleToggle}
-        onAttach={onAttach}
-        turnDuration={turnDuration}
+        row={item.row}
+        items={ctx.items}
+        agent={ctx.worker}
+        streaming={ctx.running}
+        onToggle={ctx.handleToggle}
+        onAttach={ctx.onAttach}
+        turnDuration={ctx.turnDuration}
       />
-    ),
-    [items, worker, handleToggle, onAttach, turnDuration],
-  )
+    )
+  }, [])
+  const extraData = `${workerId}:${worker.provider}:${turnDuration}`
 
   if (timeline?.loading && items.length === 0) {
     return (
@@ -116,8 +139,9 @@ const WorkerTimeline = memo(function WorkerTimeline({
   return (
     <FlatList
       inverted
-      data={rows}
-      keyExtractor={rowKey}
+      data={entries}
+      extraData={extraData}
+      keyExtractor={rowEntryKey}
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
       windowSize={9}
@@ -770,6 +794,10 @@ function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () 
   }
 
   const filePreview = data?.file && data.file.relativePath === previewPath ? data.file : undefined
+  const mdChunks = useMemo(
+    () => (previewPath?.endsWith('.md') && filePreview?.content ? markdownChunks(filePreview.content) : []),
+    [previewPath, filePreview?.content],
+  )
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -825,6 +853,24 @@ function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () 
                 {t('Binary file cannot be previewed inline')}
               </Text>
             </View>
+          ) : previewPath.endsWith('.md') && mdChunks.length > 1 ? (
+            <FlatList
+              className="flex-1"
+              data={mdChunks}
+              keyExtractor={(_, i) => String(i)}
+              contentContainerClassName="gap-3 px-4 py-4"
+              initialNumToRender={2}
+              maxToRenderPerBatch={2}
+              windowSize={5}
+              ListHeaderComponent={
+                filePreview?.truncated ? (
+                  <View className="rounded-xl border border-warning/35 bg-warning/10 px-3 py-2">
+                    <Text className="text-xs text-warning">{t('Preview truncated')}</Text>
+                  </View>
+                ) : undefined
+              }
+              renderItem={({ item }) => <Markdown text={item} />}
+            />
           ) : (
             <ScrollView className="flex-1" contentContainerClassName="gap-3 px-4 py-4">
               {filePreview?.truncated && (

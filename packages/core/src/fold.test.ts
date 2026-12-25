@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Item, parseOrchestrationDelivery } from './timeline'
+import { type Item, pageOf, parseOrchestrationDelivery, withOlder } from './timeline'
 import {
   artifacts,
   changes,
@@ -901,5 +901,366 @@ describe('fold', () => {
     expect(Array.from(out[0].reply).length).toBeLessThanOrEqual(220)
     expect(out[0].reply).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
     expect(out[0].reply.startsWith('🚀🚀🚀')).toBe(true)
+  })
+
+  it('keeps rowKeys stable across withOlder prepends for existing items, groups, thoughts, and cards', () => {
+    const tailPayload = {
+      epoch: 'ep1',
+      hasOlder: true,
+      entries: [
+        { seqStart: 10, seqEnd: 10, item: { type: 'user_message', text: 'turn 2', at: '2026-12-01T10:00:00Z' } },
+        { seqStart: 11, seqEnd: 11, item: { type: 'reasoning', text: 'plan step 2' } },
+        {
+          seqStart: 12,
+          seqEnd: 12,
+          item: {
+            type: 'tool_call',
+            callId: '',
+            name: 'write',
+            status: 'completed',
+            detail: { type: 'write', filePath: 'out.pdf', content: 'x' },
+            at: '2026-12-01T10:00:05Z',
+          },
+        },
+        {
+          seqStart: 13,
+          seqEnd: 13,
+          item: { type: 'assistant_message', text: 'Created out.pdf', at: '2026-12-01T10:00:10Z' },
+        },
+        {
+          seqStart: 14,
+          seqEnd: 14,
+          item: { type: 'user_message', text: 'turn 3', messageId: 'm3', at: '2026-12-01T10:20:00Z' },
+        },
+        { seqStart: 15, seqEnd: 15, item: { type: 'reasoning', text: 'thinking' } },
+        { seqStart: 16, seqEnd: 16, item: { type: 'assistant_message', text: 'Done 3', at: '2026-12-01T10:20:05Z' } },
+      ],
+    }
+    const olderPayload = {
+      epoch: 'ep1',
+      hasOlder: false,
+      entries: [
+        { seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'turn 1', at: '2026-12-01T09:00:00Z' } },
+        { seqStart: 2, seqEnd: 2, item: { type: 'assistant_message', text: 'Reply 1', at: '2026-12-01T09:00:10Z' } },
+      ],
+    }
+
+    const initial = pageOf(tailPayload)
+    for (const display of ['quiet', 'stream'] as const) {
+      const rowsBefore = foldAs(initial.items, false, {}, display)
+      const keysBefore = rowsBefore.map(rowKey)
+      expect(new Set(keysBefore).size).toBe(keysBefore.length)
+
+      const merged = withOlder(initial, initial, olderPayload)!
+      expect(merged).not.toBeNull()
+      const rowsAfter = foldAs(merged.items, false, {}, display)
+      const keysAfter = rowsAfter.map(rowKey)
+      expect(new Set(keysAfter).size).toBe(keysAfter.length)
+
+      for (const k of keysBefore) {
+        expect(keysAfter).toContain(k)
+      }
+      expect(keysAfter.slice(-keysBefore.length)).toEqual(keysBefore)
+    }
+  })
+
+  it('matches fresh uncached foldAs across incremental streaming flushes, choice mutations, and options', () => {
+    const base: Item[] = [
+      { kind: 'user', text: 't1', messageId: 'm1', at: '2026-12-01T08:00:00Z' },
+      tool('c1', 'read', 'completed', 'a.ts'),
+      edit('c2', 'a.ts', '@@ -1,1 +1,1 @@\n-a\n+b'),
+      { kind: 'assistant', text: 'r1', at: '2026-12-01T08:01:00Z' },
+      { kind: 'user', text: 't2', messageId: 'm2', at: '2026-12-01T08:10:00Z' },
+      { kind: 'reasoning', text: 'deep thought' },
+      { kind: 'assistant', text: 'r2', at: '2026-12-01T08:11:00Z' },
+    ]
+    const freshClone = (arr: Item[]): Item[] => arr.map((it) => ({ ...it }))
+    const choice: Record<string, boolean> = {}
+
+    for (const display of ['quiet', 'stream'] as const) {
+      const f1 = [
+        ...base,
+        { kind: 'user' as const, text: 'live', messageId: 'm3', at: '2026-12-01T08:20:00Z' },
+        said('a'),
+      ]
+      expect(foldAs(f1, true, choice, display)).toEqual(foldAs(freshClone(f1), true, { ...choice }, display))
+
+      const f2 = [...f1.slice(0, -1), said('ab')]
+      expect(foldAs(f2, true, choice, display)).toEqual(foldAs(freshClone(f2), true, { ...choice }, display))
+
+      choice['c1'] = true
+      choice['w:c1'] = true
+      choice['th:m2'] = true
+      expect(foldAs(f2, false, choice, display, { turnDuration: 'top-left' })).toEqual(
+        foldAs(freshClone(f2), false, { ...choice }, display, { turnDuration: 'top-left' }),
+      )
+      delete choice['c1']
+      delete choice['w:c1']
+      delete choice['th:m2']
+    }
+  })
+
+  it('matches brute-force orchestration recovery and avoids quadratic backtracking on pathological inputs', () => {
+    const roles = [undefined, 'worker', 'reviewer']
+    const groups = [undefined, 'stage1', 'stage2']
+    const labels = [
+      'Audit Core',
+      'Audit Core (retry 1)',
+      'Audit Core retry',
+      'Audit',
+      'Other Task (detail)',
+      'Other Task',
+    ]
+    let seed = 42
+    const next = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed
+    }
+    const refBase = (label: string) =>
+      label
+        .replace(/\s*\([^)]*\)\s*$/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
+
+    for (let trial = 0; trial < 200; trial++) {
+      const count = 2 + (next() % 14)
+      const deliveryItems: Item[] = Array.from({ length: count }, (_, i) => ({
+        kind: 'user',
+        text: 'orch',
+        source: 'orchestration',
+        orchestration: {
+          workers: [
+            {
+              workerId: next() % 3 === 0 ? '' : `w-${i}`,
+              label: labels[next() % labels.length],
+              provider: 'codex',
+              role: roles[next() % roles.length],
+              group: groups[next() % groups.length],
+              status: (['completed', 'interrupted', 'failed'] as const)[next() % 3],
+            },
+          ],
+        },
+      }))
+      const got = summarizeOrchRun(deliveryItems, 0, deliveryItems.length)
+      const deduped = got.workers
+
+      let expectedRecovered = 0
+      for (let i = 0; i < deduped.length; i++) {
+        const w = deduped[i]
+        if (w.status !== 'interrupted') continue
+        const wBase = refBase(w.label)
+        const ok = deduped.slice(i + 1).some((later) => {
+          if (later.status !== 'completed') return false
+          if (w.workerId && later.workerId && later.workerId === w.workerId) return true
+          if (w.role && later.role && later.role !== w.role) return false
+          if (w.group && later.group && later.group !== w.group) return false
+          const laterBase = refBase(later.label)
+          return (
+            wBase.length > 0 &&
+            (laterBase === wBase || laterBase.startsWith(`${wBase} `) || wBase.startsWith(`${laterBase} `))
+          )
+        })
+        if (ok) expectedRecovered++
+      }
+      expect(got.recoveredInterruptedCount).toBe(expectedRecovered)
+    }
+
+    const t0 = Date.now()
+    const evilOrch: Item = {
+      kind: 'user',
+      text: 'orch',
+      source: 'orchestration',
+      orchestration: {
+        workers: [
+          { workerId: 'w1', label: `${' '.repeat(30_000)}a`, provider: 'codex', status: 'interrupted' },
+          { workerId: 'w2', label: `${' '.repeat(30_000)}a`, provider: 'codex', status: 'completed' },
+        ],
+      },
+    }
+    expect(summarizeOrchRun([evilOrch], 0, 1).recoveredInterruptedCount).toBe(1)
+    const evilMade = made([wrote('w1', 'chart.pdf'), said(`${'.'.repeat(30_000)}a`)])
+    expect(evilMade).toEqual(['chart.pdf'])
+    expect(Date.now() - t0).toBeLessThan(100)
+  })
+
+  it('prefers deduplicated stableItemId over duplicate messageId for time, turn-meta, thought, and orch keys', () => {
+    const dupPage = pageOf({
+      epoch: 'ep1',
+      entries: [
+        {
+          seqStart: 1,
+          seqEnd: 1,
+          item: { type: 'user_message', text: 'first', messageId: 'dup-1', at: '2026-12-01T08:00:00Z' },
+        },
+        { seqStart: 2, seqEnd: 2, item: { type: 'reasoning', text: 'first thought' } },
+        {
+          seqStart: 3,
+          seqEnd: 3,
+          item: { type: 'assistant_message', text: 'first reply', at: '2026-12-01T08:01:00Z' },
+        },
+        {
+          seqStart: 4,
+          seqEnd: 4,
+          item: { type: 'user_message', text: 'second', messageId: 'dup-1', at: '2026-12-01T08:15:00Z' },
+        },
+        { seqStart: 5, seqEnd: 5, item: { type: 'reasoning', text: 'second thought' } },
+        {
+          seqStart: 6,
+          seqEnd: 6,
+          item: { type: 'assistant_message', text: 'second reply', at: '2026-12-01T08:16:00Z' },
+        },
+      ],
+    })
+
+    const firstPass = foldAs(dupPage.items, false, {}, 'quiet', { turnDuration: 'top-left' })
+    const secondPass = foldAs(dupPage.items, false, {}, 'quiet', { turnDuration: 'top-left' })
+    expect(secondPass).toEqual(firstPass)
+
+    const allKeys = firstPass.map(rowKey)
+    expect(new Set(allKeys).size).toBe(allKeys.length)
+
+    const timeRows = firstPass.filter((r) => r.kind === 'time')
+    const metaRows = firstPass.filter((r) => r.kind === 'turn-meta')
+    const thoughtRows = firstPass.filter((r) => r.kind === 'thought')
+    expect(timeRows).toHaveLength(2)
+    expect(timeRows[0].id).not.toBe(timeRows[1].id)
+    expect(metaRows).toHaveLength(2)
+    expect(metaRows[0].meta.id).not.toBe(metaRows[1].meta.id)
+    expect(thoughtRows).toHaveLength(2)
+    expect(thoughtRows[0].id).not.toBe(thoughtRows[1].id)
+    expect(liveTurnKey(dupPage.items, 0)).not.toBe(liveTurnKey(dupPage.items, 3))
+
+    const openSecondOnly = foldAs(dupPage.items, false, { [thoughtRows[1].id]: true }, 'quiet')
+    const openedThoughts = openSecondOnly.filter((r) => r.kind === 'thought')
+    expect(openedThoughts[0]).toMatchObject({ open: false })
+    expect(openedThoughts[1]).toMatchObject({ open: true })
+
+    const orchPage = pageOf({
+      epoch: 'ep2',
+      entries: [
+        {
+          seqStart: 1,
+          seqEnd: 1,
+          item: { type: 'user_message', text: 'run 1', messageId: 'dup-orch', at: '2026-12-01T09:00:00Z' },
+        },
+        {
+          seqStart: 2,
+          seqEnd: 2,
+          item: {
+            type: 'user_message',
+            text: 'Worker result: Task A (codex, completed)',
+            messageId: 'dup-del',
+            source: 'orchestration',
+          },
+        },
+        {
+          seqStart: 3,
+          seqEnd: 3,
+          item: { type: 'assistant_message', text: 'done 1', at: '2026-12-01T09:01:00Z' },
+        },
+        {
+          seqStart: 4,
+          seqEnd: 4,
+          item: { type: 'user_message', text: 'run 2', messageId: 'dup-orch', at: '2026-12-01T09:20:00Z' },
+        },
+        {
+          seqStart: 5,
+          seqEnd: 5,
+          item: {
+            type: 'user_message',
+            text: 'Worker result: Task B (codex, completed)',
+            messageId: 'dup-del',
+            source: 'orchestration',
+          },
+        },
+        {
+          seqStart: 6,
+          seqEnd: 6,
+          item: { type: 'assistant_message', text: 'done 2', at: '2026-12-01T09:21:00Z' },
+        },
+      ],
+    })
+    const orchFolded = foldAs(orchPage.items, false, {}, 'quiet', { turnDuration: 'top-left' })
+    const orchKeys = orchFolded.map(rowKey)
+    expect(new Set(orchKeys).size).toBe(orchKeys.length)
+    const orchRows = orchFolded.filter((r) => r.kind === 'orch')
+    expect(orchRows).toHaveLength(2)
+    expect(orchRows[0].id).not.toBe(orchRows[1].id)
+    const openSecondOrch = foldAs(orchPage.items, false, { [orchRows[1].id]: true }, 'quiet')
+    const toggledOrchs = openSecondOrch.filter((r) => r.kind === 'orch')
+    expect(toggledOrchs[0]).toMatchObject({ open: false })
+    expect(toggledOrchs[1]).toMatchObject({ open: true })
+
+    const bottomPage = pageOf({
+      epoch: 'ep3',
+      entries: [
+        {
+          seqStart: 1,
+          seqEnd: 1,
+          item: { type: 'user_message', text: 't1', messageId: 'dup-b', at: '2026-12-01T10:00:00Z' },
+        },
+        {
+          seqStart: 2,
+          seqEnd: 2,
+          item: { type: 'tool_call', callId: 'c-b1', name: 'shell', status: 'completed', detail: {} },
+        },
+        {
+          seqStart: 3,
+          seqEnd: 3,
+          item: { type: 'user_message', text: 't2', messageId: 'dup-b', at: '2026-12-01T10:20:00Z' },
+        },
+        {
+          seqStart: 4,
+          seqEnd: 4,
+          item: { type: 'tool_call', callId: 'c-b2', name: 'shell', status: 'completed', detail: {} },
+        },
+      ],
+    })
+    const bottomRows = foldAs(bottomPage.items, false, {}, 'quiet', { turnDuration: 'bottom-left' })
+    const bottomKeys = bottomRows.map(rowKey)
+    expect(new Set(bottomKeys).size).toBe(bottomKeys.length)
+    const bottomMeta = bottomRows.filter((r) => r.kind === 'turn-meta')
+    expect(bottomMeta).toHaveLength(2)
+    expect(bottomMeta[0].meta.id).not.toBe(bottomMeta[1].meta.id)
+
+    const tail = pageOf({
+      epoch: 'ep4',
+      hasOlder: true,
+      entries: [
+        {
+          seqStart: 10,
+          seqEnd: 10,
+          item: { type: 'user_message', text: 'later', messageId: 'cross-dup', at: '2026-12-01T12:00:00Z' },
+        },
+        { seqStart: 11, seqEnd: 11, item: { type: 'reasoning', text: 'later thought' } },
+        {
+          seqStart: 12,
+          seqEnd: 12,
+          item: { type: 'assistant_message', text: 'later reply', at: '2026-12-01T12:01:00Z' },
+        },
+      ],
+    })
+    const tailKeysBefore = foldAs(tail.items, false, {}, 'quiet', { turnDuration: 'top-left' }).map(rowKey)
+    const merged = withOlder(tail, tail, {
+      epoch: 'ep4',
+      hasOlder: false,
+      entries: [
+        {
+          seqStart: 1,
+          seqEnd: 1,
+          item: { type: 'user_message', text: 'earlier', messageId: 'cross-dup', at: '2026-12-01T11:00:00Z' },
+        },
+        { seqStart: 2, seqEnd: 2, item: { type: 'reasoning', text: 'earlier thought' } },
+        {
+          seqStart: 3,
+          seqEnd: 3,
+          item: { type: 'assistant_message', text: 'earlier reply', at: '2026-12-01T11:01:00Z' },
+        },
+      ],
+    })!
+    const mergedKeys = foldAs(merged.items, false, {}, 'quiet', { turnDuration: 'top-left' }).map(rowKey)
+    expect(new Set(mergedKeys).size).toBe(mergedKeys.length)
+    expect(mergedKeys.slice(-tailKeysBefore.length)).toEqual(tailKeysBefore)
   })
 })

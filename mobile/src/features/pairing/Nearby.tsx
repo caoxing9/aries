@@ -4,7 +4,9 @@ import { PairError, requestPair } from '@aries/bridge/host'
 import { parsePairingLink } from '@aries/bridge/links'
 import { b64, unb64 } from '@aries/bridge/bytes'
 import { Icon } from '@/components/Icon'
+import { useAppActive } from '@/lib/app'
 import { deviceName, env } from '@/lib/connection'
+import { useScreenFocused } from '@/lib/focus'
 import { addHost, switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { type Found, startScan, useNearby } from '@/lib/nearby'
@@ -87,13 +89,18 @@ function CodeDialog({ asking }: { asking: Asking | null }) {
 
 export function Nearby() {
   useZh()
+  const active = useAppActive()
+  const focused = useScreenFocused()
   const byKey = useNearby((s) => s.found)
   const found = useMemo(() => Object.values(byKey), [byKey])
   const scanning = useNearby((s) => s.scanning)
   const [busy, setBusy] = useState<string | null>(null)
   const [asking, setAsking] = useState<Asking | null>(null)
   const [round, setRound] = useState(0)
-  useEffect(() => startScan(), [round])
+  useEffect(() => {
+    if (!active || !focused) return
+    return startScan()
+  }, [round, active, focused])
   return (
     <View className="gap-2">
       <CodeDialog asking={asking} />

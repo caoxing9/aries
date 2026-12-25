@@ -76,3 +76,7 @@ html[data-timestamps='true'] .msg-time {
 html[data-timestamps='true'] .hover-time {
   display: none;
 }
+
+.timeline-row-settled {
+  contain: layout style;
+}

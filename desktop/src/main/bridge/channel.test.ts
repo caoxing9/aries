@@ -189,5 +189,9 @@ describe('a device kept to a folder', () => {
     expect(agents.message.payload.entries.map((e: { agent: { id: string } }) => e.agent.id)).toEqual(['a'])
     expect(scope(frame('agent_update', { agent: { id: 'b', cwd: '/Users/me/other' } }), F)).toBeNull()
     expect(scope(frame('pong', {}), F)).not.toBeNull()
+    expect(scope(frame('agent_stream', { delta: 'hello world streaming text' }), F)).toBe(
+      frame('agent_stream', { delta: 'hello world streaming text' }),
+    )
+    expect(refuse('{"type":"session","message":{"\\u0063wd":"/etc"}}', F)).not.toBeNull()
   })
 })

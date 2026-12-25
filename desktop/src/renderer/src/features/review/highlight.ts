@@ -69,7 +69,76 @@ async function tokenize(file: DiffFile, lang: string): Promise<Tokens | null> {
   return out
 }
 
-const cache = new Map<string, Promise<Tokens | null>>()
+const MAX_CACHED_LINES = 50_000
+const MAX_CACHED_FILES = 150
+
+interface CachedTokens {
+  promise: Promise<Tokens | null>
+  lines: number
+}
+
+export class TokenLruCache {
+  private entries = new Map<string, CachedTokens>()
+  private totalLines = 0
+
+  constructor(
+    readonly maxLines = MAX_CACHED_LINES,
+    readonly maxFiles = MAX_CACHED_FILES,
+  ) {}
+
+  get(key: string): Promise<Tokens | null> | undefined {
+    const hit = this.entries.get(key)
+    if (!hit) return undefined
+    this.entries.delete(key)
+    this.entries.set(key, hit)
+    return hit.promise
+  }
+
+  set(key: string, promise: Promise<Tokens | null>, lines: number): void {
+    const existing = this.entries.get(key)
+    if (existing) {
+      this.totalLines -= existing.lines
+      this.entries.delete(key)
+    }
+    const cost = Math.max(1, lines)
+    this.entries.set(key, { promise, lines: cost })
+    this.totalLines += cost
+    while (this.entries.size > 1 && (this.totalLines > this.maxLines || this.entries.size > this.maxFiles)) {
+      const oldestKey = this.entries.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.entries.get(oldestKey)
+      this.entries.delete(oldestKey)
+      if (oldest) this.totalLines -= oldest.lines
+    }
+  }
+
+  delete(key: string, promise?: Promise<Tokens | null>): void {
+    const existing = this.entries.get(key)
+    if (!existing) return
+    if (promise && existing.promise !== promise) return
+    this.entries.delete(key)
+    this.totalLines -= existing.lines
+  }
+
+  clear(): void {
+    this.entries.clear()
+    this.totalLines = 0
+  }
+
+  get size(): number {
+    return this.entries.size
+  }
+
+  get lines(): number {
+    return this.totalLines
+  }
+}
+
+const cache = new TokenLruCache()
+
+export function clearHighlightCache(): void {
+  cache.clear()
+}
 
 function keyOf(file: DiffFile): string {
   let hash = 2166136261
@@ -95,14 +164,22 @@ export function useTokens(file: DiffFile): Tokens | null {
     let live = true
     let pending = cache.get(key)
     if (!pending) {
-      pending = tokenize(file, lang).catch(() => null)
-      cache.set(key, pending)
-      if (cache.size > 300) cache.delete(cache.keys().next().value as string)
+      const created = tokenize(file, lang)
+        .then((res) => {
+          if (res === null) cache.delete(key, created)
+          return res
+        })
+        .catch(() => {
+          cache.delete(key, created)
+          return null
+        })
+      pending = created
+      cache.set(key, pending, size)
     }
     pending.then((t) => live && setTokens(t))
     return () => {
       live = false
     }
-  }, [key, lang])
+  }, [key, lang, size])
   return tokens
 }

@@ -39,19 +39,37 @@ function instance(): Zeroconf {
   return zc
 }
 
-export function startScan(): () => void {
+export const SCAN_TIMEOUT_MS = 30_000
+
+export function startScan(timeoutMs = SCAN_TIMEOUT_MS): () => void {
   const z = instance()
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    useNearby.setState({ scanning: false })
+    if (activeFinds === 0) {
+      try {
+        z.stop()
+      } catch {}
+    }
+  }
+
   useNearby.setState({ found: {}, scanning: true })
   try {
     z.scan({ type: 'aries', protocol: 'tcp', domain: 'local.' })
+    if (timeoutMs > 0) timer = setTimeout(stop, timeoutMs)
   } catch {
     useNearby.setState({ scanning: false })
+    stopped = true
   }
-  return () => {
-    try {
-      z.stop()
-    } catch {}
-  }
+  return stop
 }
 
 export function find(keyB64: string, ms: number): Promise<string | null> {

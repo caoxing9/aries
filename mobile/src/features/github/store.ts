@@ -40,22 +40,65 @@ export const useGitHub = create<GitHub>(() => ({
   limits: {},
 }))
 
+export const MAX_GITHUB_ENTRIES = 40
+
 const get = useGitHub.getState
 const set = useGitHub.setState
+const dataOrder = new Set<string>()
+let generation = 0
+
+function touchData(key: string): void {
+  dataOrder.delete(key)
+  dataOrder.add(key)
+}
+
+function writeData(key: string, answer: Answer): void {
+  touchData(key)
+  set((s) => {
+    const data = { ...s.data, [key]: answer }
+    let limits = s.limits
+    while (dataOrder.size > MAX_GITHUB_ENTRIES) {
+      const oldest = dataOrder.values().next().value
+      if (oldest === undefined) break
+      dataOrder.delete(oldest)
+      delete data[oldest]
+      if (oldest in limits) {
+        if (limits === s.limits) limits = { ...s.limits }
+        delete limits[oldest]
+      }
+    }
+    return limits === s.limits ? { data } : { data, limits }
+  })
+}
+
+export function clearGitHubCache(): void {
+  generation += 1
+  dataOrder.clear()
+  set({ data: {}, loading: {}, limits: {} })
+}
 
 async function fetchInto(key: string, asked: () => Promise<Json>, { keepOnError = false } = {}): Promise<boolean> {
+  const gen = generation
   set((s) => ({ loading: { ...s.loading, [key]: true } }))
   try {
     const data = await asked()
-    set((s) => ({ data: { ...s.data, [key]: { ok: true, data } } }))
+    if (gen !== generation) return false
+    writeData(key, { ok: true, data })
     return true
   } catch (error) {
+    if (gen !== generation) return false
     const message = (error as Error).message
     if (keepOnError && get().data[key]?.ok) notify(message, 'error')
-    else set((s) => ({ data: { ...s.data, [key]: { ok: false, error: message } } }))
+    else writeData(key, { ok: false, error: message })
     return false
   } finally {
-    set((s) => ({ loading: { ...s.loading, [key]: false } }))
+    if (gen === generation) {
+      set((s) => {
+        if (!(key in s.loading)) return s
+        const { [key]: _gone, ...loading } = s.loading
+        return { loading }
+      })
+    }
   }
 }
 
@@ -136,7 +179,11 @@ export function refreshPullRequest(repo: string, number: number): void {
 
 export function loadDiff(repo: string, number: number, again = false): void {
   const key = diffKey(repo, number)
-  if (!again && (get().data[key] || get().loading[key])) return
+  if (!again && get().data[key]) {
+    touchData(key)
+    return
+  }
+  if (!again && get().loading[key]) return
   void fetchInto(key, () => fetchDiff(repo, number))
 }
 

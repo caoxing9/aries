@@ -1,24 +1,13 @@
 import { memo, useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
-import { activeTodos, type Earlier, type Item, type TodoLine } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
 import { useApp } from '@/lib/app'
 import { tf, useZh } from '@/lib/i18n'
-
-const todosOf = new WeakMap<Item[], TodoLine[] | null>()
-
-function cachedActiveTodos(items: Item[] | undefined, earlier: Earlier | undefined): TodoLine[] | null {
-  if (!items) return null
-  const hit = todosOf.get(items)
-  if (hit !== undefined) return hit
-  const todos = activeTodos(items, earlier)
-  todosOf.set(items, todos)
-  return todos
-}
+import { cachedActiveTodos } from './todoCache'
 
 export const TaskDock = memo(function TaskDock({ agentId, running }: { agentId: string; running: boolean }) {
   useZh()
-  const todos = useApp((s) => cachedActiveTodos(s.timelines[agentId]?.items, s.timelines[agentId]?.earlier))
+  const todos = useApp((s) => cachedActiveTodos(agentId, s.timelines[agentId]?.items, s.timelines[agentId]?.earlier))
   const [open, setOpen] = useState(false)
   useEffect(() => {
     setOpen(false)

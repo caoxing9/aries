@@ -65,47 +65,70 @@ pub(super) fn ensure_board(
     Ok(canonical_shared)
 }
 
-/// Permanently removes a board's metadata and `<home>/boards/<boardId>` folder
-/// when its root conversation is permanently deleted. Returns `true` if a board
-/// entry was removed from `state.boards`.
-pub(crate) fn remove_board_for_root(home: &Path, state: &mut State, board_id: &str) -> bool {
+pub(crate) fn take_board_for_root(
+    home: &Path,
+    state: &mut State,
+    board_id: &str,
+) -> (bool, Option<std::path::PathBuf>) {
     let existed = state.boards.remove(board_id).is_some();
-    if is_safe_id(board_id) {
+    let dir = if is_safe_id(board_id) {
         let dir = board_dir(home, board_id);
-        if dir.exists() {
-            let _ = fs::remove_dir_all(&dir);
-        }
-    }
-    existed
+        dir.exists().then_some(dir)
+    } else {
+        None
+    };
+    (existed, dir)
 }
 
-/// Removes ONLY `state.boards[board_id]` and `<home>/boards/<boardId>/shared`,
-/// leaving `<home>/boards/<boardId>/runs/*` intact when surviving promoted
-/// workers still reside under that board directory.
-pub(crate) fn remove_board_shared_only(home: &Path, state: &mut State, board_id: &str) -> bool {
+pub(crate) fn take_board_shared_only(
+    home: &Path,
+    state: &mut State,
+    board_id: &str,
+) -> (bool, Option<std::path::PathBuf>) {
     let existed = state.boards.remove(board_id).is_some();
-    if is_safe_id(board_id) {
+    let dir = if is_safe_id(board_id) {
         let shared = board_shared_dir(home, board_id);
-        if shared.exists() {
-            let _ = fs::remove_dir_all(&shared);
-        }
-    }
-    existed
+        shared.exists().then_some(shared)
+    } else {
+        None
+    };
+    (existed, dir)
 }
 
-/// Safely removes an isolated non-git worker run directory ONLY if it lives
-/// strictly under `<home>/boards/`.
-pub(crate) fn remove_isolated_run_dir(home: &Path, run_dir: &str) {
+fn validated_isolated_run_dir(home: &Path, run_dir: &str) -> Option<std::path::PathBuf> {
     let trimmed = run_dir.trim();
     if trimmed.is_empty() {
-        return;
+        return None;
     }
     let boards_root = fs::canonicalize(home.join("boards")).unwrap_or_else(|_| home.join("boards"));
     let target = Path::new(trimmed);
     let resolved = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-    if resolved.starts_with(&boards_root) && resolved != boards_root && resolved.is_dir() {
+    (resolved.starts_with(&boards_root) && resolved != boards_root && resolved.is_dir())
+        .then_some(resolved)
+}
+
+pub(crate) fn remove_isolated_run_dir(home: &Path, run_dir: &str) {
+    if let Some(resolved) = validated_isolated_run_dir(home, run_dir) {
         let _ = fs::remove_dir_all(&resolved);
     }
+}
+
+pub(crate) async fn remove_isolated_run_dir_async(home: &Path, run_dir: &str) {
+    let home = home.to_path_buf();
+    let run_dir = run_dir.to_owned();
+    let _ = tokio::task::spawn_blocking(move || remove_isolated_run_dir(&home, &run_dir)).await;
+}
+
+pub(crate) async fn remove_dirs_blocking(paths: Vec<std::path::PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        for path in paths {
+            let _ = fs::remove_dir_all(path);
+        }
+    })
+    .await;
 }
 
 pub(super) fn sanitize_board_filename(

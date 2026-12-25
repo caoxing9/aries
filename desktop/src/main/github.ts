@@ -10,6 +10,7 @@ type Json = Record<string, unknown>
 
 const MAX_DIFF_BYTES = 2 * 1024 * 1024
 const ACTIONS = ['merge', 'squash', 'rebase', 'draft', 'ready', 'close', 'reopen']
+const REPO_CONCURRENCY = 6
 
 export function validRepo(repo: unknown): repo is string {
   if (typeof repo !== 'string') return false
@@ -25,7 +26,12 @@ export function repoOfRemote(remote: string): string | null {
   return validRepo(repo) ? repo : null
 }
 
+let cachedGh: string | null = null
+let cachedGhEnvPath: string | undefined
+
 function ghPath(): string | null {
+  const envPath = process.env.PATH
+  if (cachedGh && cachedGhEnvPath === envPath) return cachedGh
   const home = homedir()
   const dirs = [
     '/opt/homebrew/bin',
@@ -33,12 +39,19 @@ function ghPath(): string | null {
     '/usr/bin',
     join(home, '.local/bin'),
     join(home, 'bin'),
-    ...(process.env.PATH ?? '').split(delimiter),
+    ...(envPath ?? '').split(delimiter).filter(Boolean),
   ]
-  return dirs.map((d) => join(d, 'gh')).find((p) => existsSync(p)) ?? null
+  const found = dirs.map((d) => join(d, 'gh')).find((p) => existsSync(p)) ?? null
+  cachedGh = found
+  cachedGhEnvPath = found ? envPath : undefined
+  return found
 }
 
-function exec(file: string, args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
+function exec(
+  file: string,
+  args: string[],
+  cwd?: string,
+): Promise<{ code: number; errno?: string; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
       file,
@@ -49,12 +62,15 @@ function exec(file: string, args: string[], cwd?: string): Promise<{ code: numbe
         maxBuffer: 16 * 1024 * 1024,
         env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' },
       },
-      (error, stdout, stderr) =>
+      (error, stdout, stderr) => {
+        const err = error as (Error & { code?: number | string }) | null
         resolve({
-          code: error ? ((error as { code?: number }).code ?? 1) : 0,
+          code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+          errno: typeof err?.code === 'string' ? err.code : undefined,
           stdout: String(stdout),
           stderr: String(stderr),
-        }),
+        })
+      },
     )
   })
 }
@@ -63,6 +79,7 @@ async function gh(args: string[]): Promise<string> {
   const path = ghPath()
   if (!path) throw new Error('GitHub CLI (gh) is not installed on the computer: brew install gh, then gh auth login')
   const out = await exec(path, args)
+  if (out.errno === 'ENOENT') cachedGh = null
   if (out.code === 0) return out.stdout
   if (out.stderr.includes('gh auth login'))
     throw new Error('GitHub CLI on the computer is not signed in: run gh auth login')
@@ -86,6 +103,20 @@ async function ghJson(args: string[]): Promise<unknown> {
 async function repoOfFolder(root: string): Promise<string | null> {
   const out = await exec('git', ['-C', root, 'remote', 'get-url', 'origin'])
   return out.code === 0 ? repoOfRemote(out.stdout) : null
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = Array.from<R>({ length: items.length })
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i])
+    }
+  })
+  await Promise.all(workers)
+  return results
 }
 
 const s = (v: unknown, k: string): string => {
@@ -238,7 +269,12 @@ export async function runGithub(op: GithubOp): Promise<Json> {
             'number,repository',
           ]).catch(() => [])
         : Promise.resolve([])
-      const [involved, asked] = await Promise.all([ghJson(args), asking])
+      const roots = (op.roots ?? []).filter((r) => typeof r === 'string' && r.startsWith('/'))
+      const [involved, asked, repos] = await Promise.all([
+        ghJson(args),
+        asking,
+        mapLimit(roots, REPO_CONCURRENCY, repoOfFolder),
+      ])
       const askedKeys = new Set(
         (Array.isArray(asked) ? asked : []).map(
           (p) => `${s((p as Json).repository, 'nameWithOwner')}#${n(p, 'number')}`,
@@ -265,9 +301,9 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         ]
       })
       const local: Json = {}
-      for (const root of (op.roots ?? []).filter((r) => typeof r === 'string' && r.startsWith('/'))) {
-        const repo = await repoOfFolder(root)
-        if (repo && !(repo in local)) local[repo] = root
+      for (let i = 0; i < roots.length; i++) {
+        const repo = repos[i]
+        if (repo && !(repo in local)) local[repo] = roots[i]
       }
       return { items, local }
     }

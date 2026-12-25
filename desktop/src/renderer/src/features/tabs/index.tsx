@@ -1,7 +1,7 @@
 import { lazy, type ReactNode, Suspense, useState } from 'react'
+import { DelayedFallback } from '@/components/DelayedFallback'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
-import { WorkingMark } from '@/features/shell/Mark'
 import { PullRequestPane } from '../github'
 import { DiffPane } from '../review/DiffPane'
 import { ConfirmDialog } from '../terminal/ConfirmDialog'
@@ -43,13 +43,7 @@ export function useWorkspacePane(workspace: Workspace | undefined): ReactNode | 
   if (pane.kind === 'pr')
     return <PullRequestPane key={`${pane.repo}#${pane.number}`} workspace={workspace} pane={pane} />
   return (
-    <Suspense
-      fallback={
-        <div className="flex flex-1 items-center justify-center text-muted-foreground">
-          <WorkingMark className="size-5" />
-        </div>
-      }
-    >
+    <Suspense fallback={<DelayedFallback className="flex-1" />}>
       <FilePane key={pane.path} cwd={workspace.directory} path={pane.path} />
     </Suspense>
   )

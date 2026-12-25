@@ -33,7 +33,6 @@ function todoSignature(lines: TodoLine[]): string {
 }
 
 export function visibleInlineTodos(items: Item[], docked: boolean): Set<number> {
-  const visible = new Set<number>()
   let lastTodoIdx = -1
   for (let i = items.length - 1; i >= 0; i--) {
     if (items[i].kind === 'todo') {
@@ -41,8 +40,10 @@ export function visibleInlineTodos(items: Item[], docked: boolean): Set<number> 
       break
     }
   }
+  const visible = new Set<number>()
+  if (lastTodoIdx < 0) return visible
   let lastCompletedSig: string | null = null
-  for (let i = 0; i < items.length; i++) {
+  for (let i = 0; i <= lastTodoIdx; i++) {
     const it = items[i]
     if (it.kind !== 'todo' || it.lines.length === 0) continue
     if (isTodoComplete(it.lines)) {
@@ -211,6 +212,24 @@ export function summarizeTool(detail: Json): string {
   }
 }
 
+const itemStableIds = new WeakMap<Item, string>()
+let nextStableItemId = 1
+
+export function stableItemId(item: Item | undefined): string | undefined {
+  return item ? itemStableIds.get(item) : undefined
+}
+
+function stampItem(item: Item, id?: string): Item {
+  if (id !== undefined) itemStableIds.set(item, id)
+  else if (!itemStableIds.has(item)) itemStableIds.set(item, `i:${nextStableItemId++}`)
+  return item
+}
+
+function carryItemId(from: Item, to: Item): void {
+  const prev = itemStableIds.get(from)
+  if (prev) itemStableIds.set(to, prev)
+}
+
 export function itemOf(v: unknown): Item | null {
   if (!v || typeof v !== 'object') return null
   const text = str(v, 'text') ?? ''
@@ -229,35 +248,39 @@ export function itemOf(v: unknown): Item | null {
             ...(str(f, 'provider') ? { provider: str(f, 'provider') } : {}),
           }
         : undefined
-      return {
-        kind: 'user',
-        text,
-        messageId: str(v, 'messageId'),
-        at: str(v, 'at'),
-        ...(images.length ? { images } : {}),
-        ...(source ? { source } : {}),
-        ...(orchestration ? { orchestration } : {}),
-        ...(from ? { from } : {}),
-      }
+      const messageId = str(v, 'messageId')
+      return stampItem(
+        {
+          kind: 'user',
+          text,
+          messageId,
+          at: str(v, 'at'),
+          ...(images.length ? { images } : {}),
+          ...(source ? { source } : {}),
+          ...(orchestration ? { orchestration } : {}),
+          ...(from ? { from } : {}),
+        },
+        messageId ? `u:${messageId}` : undefined,
+      )
     }
     case 'assistant_message': {
       const session = runningElsewhere(text)
       if (session)
-        return {
+        return stampItem({
           kind: 'error',
           message: `This conversation is open somewhere else: a Claude Code session in a terminal or in the background (${session}). Close it there first to go on here: claude stop ${session}`,
-        }
-      return { kind: 'assistant', text, at: str(v, 'at') }
+        })
+      return stampItem({ kind: 'assistant', text, at: str(v, 'at') })
     }
     case 'reasoning':
-      return { kind: 'reasoning', text }
+      return stampItem({ kind: 'reasoning', text })
     case 'tool_call': {
       const detail = ((v as Json).detail as Json | undefined) ?? {}
       const error = (v as Json).error
       const at = str(v, 'at')
       const name = str(v, 'name') ?? ''
       const computer = computerTool(name) !== null
-      return {
+      return stampItem({
         kind: 'tool',
         callId: str(v, 'callId') ?? '',
         name,
@@ -272,11 +295,11 @@ export function itemOf(v: unknown): Item | null {
               ? error
               : (str(error, 'message') ?? JSON.stringify(error)),
         ...(at ? { at } : {}),
-      }
+      })
     }
     case 'todo': {
       const items = (v as Json).items
-      return {
+      return stampItem({
         kind: 'todo',
         live: (v as Json).tasks === true,
         lines: (Array.isArray(items) ? items : []).map((t) => {
@@ -286,10 +309,10 @@ export function itemOf(v: unknown): Item | null {
           const doing = status === 'in_progress' && !done ? str(t, 'activeForm')?.trim() || lineText : undefined
           return { done, text: lineText, doing }
         }),
-      }
+      })
     }
     case 'error':
-      return { kind: 'error', message: str(v, 'message') ?? '' }
+      return stampItem({ kind: 'error', message: str(v, 'message') ?? '' })
     case 'retry': {
       const rec = v as Json
       const num = (k: string) =>
@@ -298,7 +321,7 @@ export function itemOf(v: unknown): Item | null {
       const source = str(v, 'source')
       const waitingForNetwork = rec.waitingForNetwork === true ? true : undefined
       const resuming = rec.resuming === true ? true : undefined
-      return {
+      return stampItem({
         kind: 'retry',
         attempt: num('attempt') ?? 1,
         max: num('max') ?? 0,
@@ -308,18 +331,18 @@ export function itemOf(v: unknown): Item | null {
         ...(source ? { source } : {}),
         ...(waitingForNetwork ? { waitingForNetwork } : {}),
         ...(resuming ? { resuming } : {}),
-      }
+      })
     }
     case 'notification': {
       const message = str(v, 'message') ?? ''
-      return retryOf(message) ?? { kind: 'notice', message }
+      return stampItem(retryOf(message) ?? { kind: 'notice', message })
     }
     case 'compaction':
-      return compactionOf(v as Json)
+      return stampItem(compactionOf(v as Json))
     case 'handoff': {
       const toProvider = str(v, 'toProvider') ?? ''
       if (!toProvider) return null
-      return {
+      return stampItem({
         kind: 'handoff',
         fromProvider: str(v, 'fromProvider') ?? '',
         fromModel: str(v, 'fromModel'),
@@ -327,7 +350,7 @@ export function itemOf(v: unknown): Item | null {
         toModel: str(v, 'toModel'),
         summary: str(v, 'summary'),
         at: str(v, 'at'),
-      }
+      })
     }
     default:
       return null
@@ -344,32 +367,189 @@ const saysMore = (row: Item, incoming: Extract<Item, { kind: 'user' }>): boolean
   incoming.messageId !== undefined &&
   ((!!incoming.images && !row.images) || (!!incoming.source && !row.source) || (!!incoming.from && !row.from))
 
-function applyLiveInPlace(out: Item[], incoming: Item): boolean {
+interface ItemIndex {
+  map: Map<string, number>
+  delta: readonly [string, number][]
+  len: number
+  owner: Item[] | null
+}
+
+const itemIndexCache = new WeakMap<Item[], ItemIndex>()
+const INDEX_DELTA_LIMIT = 32
+
+function populateItemMap(items: Item[], map: Map<string, number>): void {
+  for (let i = 0; i < items.length; i++) {
+    const row = items[i]
+    if (row.kind === 'tool' && row.callId) map.set(`t:${row.callId}`, i)
+    else if (row.kind === 'compaction' && row.id) map.set(`c:${row.id}`, i)
+  }
+}
+
+function buildItemIndex(items: Item[], owned: boolean): ItemIndex {
+  const map = new Map<string, number>()
+  populateItemMap(items, map)
+  const idx: ItemIndex = { map, delta: [], len: items.length, owner: owned ? items : null }
+  itemIndexCache.set(items, idx)
+  return idx
+}
+
+function getSharedIndex(items: Item[]): ItemIndex {
+  const cached = itemIndexCache.get(items)
+  if (cached && cached.len === items.length) return cached
+  return buildItemIndex(items, false)
+}
+
+function getOwnedIndex(out: Item[], source?: Item[]): ItemIndex {
+  const cached = itemIndexCache.get(out)
+  if (cached && cached.len === out.length) {
+    if (cached.owner === out) return cached
+    const map = new Map(cached.map)
+    for (let i = 0; i < cached.delta.length; i++) map.set(cached.delta[i][0], cached.delta[i][1])
+    const owned: ItemIndex = { map, delta: [], len: out.length, owner: out }
+    itemIndexCache.set(out, owned)
+    return owned
+  }
+  if (source) {
+    const src = itemIndexCache.get(source)
+    if (src && src.len === out.length) {
+      const map = new Map(src.map)
+      for (let i = 0; i < src.delta.length; i++) map.set(src.delta[i][0], src.delta[i][1])
+      const owned: ItemIndex = { map, delta: [], len: out.length, owner: out }
+      itemIndexCache.set(out, owned)
+      return owned
+    }
+  }
+  return buildItemIndex(out, true)
+}
+
+function lookupIndexed(
+  items: Item[],
+  idx: ItemIndex,
+  key: string,
+  kind: 'tool' | 'compaction',
+  id: string,
+): { at: number; idx: ItemIndex } {
+  let at: number | undefined
+  for (let i = idx.delta.length - 1; i >= 0; i--) {
+    if (idx.delta[i][0] === key) {
+      at = idx.delta[i][1]
+      break
+    }
+  }
+  if (at === undefined) at = idx.map.get(key)
+  if (at === undefined) return { at: -1, idx }
+  if (at < items.length) {
+    const row = items[at]
+    if (kind === 'tool' && row.kind === 'tool' && row.callId === id) return { at, idx }
+    if (kind === 'compaction' && row.kind === 'compaction' && row.id === id) return { at, idx }
+  }
+  if (idx.owner === items) {
+    idx.map.clear()
+    populateItemMap(items, idx.map)
+    idx.delta = []
+    idx.len = items.length
+    const fresh = idx.map.get(key)
+    return { at: fresh === undefined ? -1 : fresh, idx }
+  }
+  const rebuilt = buildItemIndex(items, false)
+  const fresh = rebuilt.map.get(key)
+  return { at: fresh === undefined ? -1 : fresh, idx: rebuilt }
+}
+
+function attachNextIndex(out: Item[], base: ItemIndex, addedKey?: string, addedPos?: number): void {
+  if (base.owner === out) {
+    if (addedKey !== undefined && addedPos !== undefined) base.map.set(addedKey, addedPos)
+    base.len = out.length
+    return
+  }
+  if (addedKey === undefined || addedPos === undefined) {
+    base.owner = null
+    itemIndexCache.set(out, { map: base.map, delta: base.delta, len: out.length, owner: null })
+    return
+  }
+  if (base.delta.length < INDEX_DELTA_LIMIT) {
+    base.owner = null
+    itemIndexCache.set(out, {
+      map: base.map,
+      delta: [...base.delta, [addedKey, addedPos]],
+      len: out.length,
+      owner: null,
+    })
+    return
+  }
+  const map = new Map(base.map)
+  for (let i = 0; i < base.delta.length; i++) map.set(base.delta[i][0], base.delta[i][1])
+  map.set(addedKey, addedPos)
+  itemIndexCache.set(out, { map, delta: [], len: out.length, owner: null })
+}
+
+function stampIncoming(incoming: Item, newId?: string): void {
+  if (newId) {
+    if (incoming.kind === 'user' && incoming.messageId) stampItem(incoming, `u:${incoming.messageId}`)
+    else stampItem(incoming, newId)
+  } else if (incoming.kind === 'user' && incoming.messageId) {
+    stampItem(incoming, `u:${incoming.messageId}`)
+  } else {
+    stampItem(incoming)
+  }
+}
+
+function applyLiveInPlace(out: Item[], incoming: Item, idx?: ItemIndex, newId?: string): boolean {
   const last = out[out.length - 1]
   switch (incoming.kind) {
     case 'assistant':
       if (last?.kind === 'assistant') {
-        out[out.length - 1] = { ...last, text: last.text + incoming.text, at: incoming.at ?? last.at }
+        const next: Item = { ...last, text: last.text + incoming.text, at: incoming.at ?? last.at }
+        carryItemId(last, next)
+        out[out.length - 1] = next
+        if (idx) attachNextIndex(out, idx)
         return true
       }
       if (incoming.text.trim()) {
+        stampIncoming(incoming, newId)
         out.push(incoming)
+        if (idx) attachNextIndex(out, idx)
         return true
       }
+      if (idx) attachNextIndex(out, idx)
       return false
     case 'reasoning':
-      if (last?.kind === 'reasoning') out[out.length - 1] = { ...last, text: last.text + incoming.text }
-      else out.push(incoming)
+      if (last?.kind === 'reasoning') {
+        const next: Item = { ...last, text: last.text + incoming.text }
+        carryItemId(last, next)
+        out[out.length - 1] = next
+      } else {
+        stampIncoming(incoming, newId)
+        out.push(incoming)
+      }
+      if (idx) attachNextIndex(out, idx)
       return true
     case 'tool': {
       if (!incoming.callId) break
+      const key = `t:${incoming.callId}`
+      if (idx) {
+        const { at, idx: curIdx } = lookupIndexed(out, idx, key, 'tool', incoming.callId)
+        if (at >= 0) {
+          carryItemId(out[at], incoming)
+          out[at] = incoming
+          attachNextIndex(out, curIdx)
+          return true
+        }
+        stampIncoming(incoming, newId)
+        const pos = out.length
+        out.push(incoming)
+        attachNextIndex(out, curIdx, key, pos)
+        return true
+      }
       for (let i = out.length - 1; i >= 0; i--) {
         const row = out[i]
         if (row.kind === 'tool' && row.callId === incoming.callId) {
+          carryItemId(row, incoming)
           out[i] = incoming
           return true
         }
       }
+      stampIncoming(incoming, newId)
       out.push(incoming)
       return true
     }
@@ -382,12 +562,19 @@ function applyLiveInPlace(out: Item[], incoming: Item): boolean {
           ((incoming.messageId !== undefined && row.messageId === incoming.messageId) ||
             (row.messageId === undefined && incoming.messageId === undefined && row.text === incoming.text))
         ) {
-          if (!saysMore(row, incoming)) return false
+          if (!saysMore(row, incoming)) {
+            if (idx) attachNextIndex(out, idx)
+            return false
+          }
+          carryItemId(row, incoming)
           out[i] = incoming
+          if (idx) attachNextIndex(out, idx)
           return true
         }
       }
+      stampIncoming(incoming, newId)
       out.push(incoming)
+      if (idx) attachNextIndex(out, idx)
       return true
     }
     case 'todo': {
@@ -395,31 +582,67 @@ function applyLiveInPlace(out: Item[], incoming: Item): boolean {
         const row = out[i]
         if (row.kind === 'user') break
         if (row.kind === 'todo') {
+          carryItemId(row, incoming)
           out[i] = incoming
+          if (idx) attachNextIndex(out, idx)
           return true
         }
       }
+      stampIncoming(incoming, newId)
       out.push(incoming)
+      if (idx) attachNextIndex(out, idx)
       return true
     }
     case 'retry':
-      if (last?.kind === 'retry') out[out.length - 1] = incoming
-      else out.push(incoming)
+      if (last?.kind === 'retry') {
+        carryItemId(last, incoming)
+        out[out.length - 1] = incoming
+      } else {
+        stampIncoming(incoming, newId)
+        out.push(incoming)
+      }
+      if (idx) attachNextIndex(out, idx)
       return true
     case 'compaction': {
+      if (incoming.id && idx) {
+        const key = `c:${incoming.id}`
+        const { at, idx: curIdx } = lookupIndexed(out, idx, key, 'compaction', incoming.id)
+        if (at >= 0) {
+          const row = out[at]
+          if (row.kind === 'compaction' && (row.status === 'loading' || incoming.status !== 'loading')) {
+            carryItemId(row, incoming)
+            out[at] = incoming
+          }
+          attachNextIndex(out, curIdx)
+          return true
+        }
+        stampIncoming(incoming, newId)
+        const pos = out.length
+        out.push(incoming)
+        attachNextIndex(out, curIdx, key, pos)
+        return true
+      }
       for (let index = out.length - 1; index >= 0; index--) {
         const row = out[index]
         if (!incoming.id && row.kind === 'user') break
         if (row.kind === 'compaction' && row.id === incoming.id && (row.id || row.status === 'loading')) {
-          if (row.status === 'loading' || incoming.status !== 'loading') out[index] = incoming
+          if (row.status === 'loading' || incoming.status !== 'loading') {
+            carryItemId(row, incoming)
+            out[index] = incoming
+          }
+          if (idx) attachNextIndex(out, idx)
           return true
         }
       }
+      stampIncoming(incoming, newId)
       out.push(incoming)
+      if (idx) attachNextIndex(out, idx)
       return true
     }
   }
+  stampIncoming(incoming, newId)
   out.push(incoming)
+  if (idx) attachNextIndex(out, idx)
   return true
 }
 
@@ -440,9 +663,47 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
       }
     }
   }
+  const cachedIdx = itemIndexCache.get(items)
+  const validIdx =
+    cachedIdx && cachedIdx.len === items.length
+      ? cachedIdx
+      : (incoming.kind === 'tool' && incoming.callId) ||
+          (incoming.kind === 'compaction' && incoming.id) ||
+          items.length >= 16
+        ? getSharedIndex(items)
+        : undefined
   const out = items.slice()
-  applyLiveInPlace(out, incoming)
+  applyLiveInPlace(out, incoming, validIdx)
   return out
+}
+
+export function applyLiveBatch(items: Item[], incoming: readonly Item[]): Item[] {
+  if (incoming.length === 0) return items
+  if (incoming.length === 1) return applyLive(items, incoming[0])
+  const out = items.slice()
+  const idx = getOwnedIndex(out, items)
+  let changed = false
+  for (let i = 0; i < incoming.length; i++) {
+    if (applyLiveInPlace(out, incoming[i], idx)) changed = true
+  }
+  idx.owner = null
+  return changed ? out : items
+}
+
+export function joinLiveInPlace(
+  out: Item[],
+  endCursor: Cursor | undefined,
+  item: Item,
+  event: Json,
+): { changed: boolean; endCursor?: Cursor; gap?: true } | null {
+  const epoch = str(event, 'epoch')
+  const at = epoch && typeof event.seq === 'number' ? { epoch, seq: event.seq } : undefined
+  if (at && endCursor?.epoch === at.epoch && at.seq <= endCursor.seq) return null
+  const next = !!at && endCursor?.epoch === at.epoch && at.seq === endCursor.seq + 1
+  const idx = getOwnedIndex(out)
+  const seqId = at ? `s:${at.epoch}:${at.seq}` : undefined
+  const changed = applyLiveInPlace(out, item, idx, seqId)
+  return { changed, endCursor: at ?? endCursor, ...(next ? {} : { gap: true as const }) }
 }
 
 export function joinLive(
@@ -455,32 +716,59 @@ export function joinLive(
   const end = rows.endCursor
   if (at && end?.epoch === at.epoch && at.seq <= end.seq) return null
   const next = !!at && end?.epoch === at.epoch && at.seq === end.seq + 1
-  return { items: applyLive(rows.items, item), endCursor: at ?? end, ...(next ? {} : { gap: true as const }) }
+  const seqId = at ? `s:${at.epoch}:${at.seq}` : undefined
+  const last = rows.items[rows.items.length - 1]
+  if (item.kind === 'assistant' && last?.kind !== 'assistant' && !item.text.trim()) {
+    return { items: rows.items, endCursor: at ?? end, ...(next ? {} : { gap: true as const }) }
+  }
+  const cachedIdx = itemIndexCache.get(rows.items)
+  const validIdx =
+    cachedIdx && cachedIdx.len === rows.items.length
+      ? cachedIdx
+      : (item.kind === 'tool' && item.callId) || (item.kind === 'compaction' && item.id) || rows.items.length >= 16
+        ? getSharedIndex(rows.items)
+        : undefined
+  const out = rows.items.slice()
+  const changed = applyLiveInPlace(out, item, validIdx, seqId)
+  return { items: changed ? out : rows.items, endCursor: at ?? end, ...(next ? {} : { gap: true as const }) }
 }
 
 export function settled(rows: Item[]): Item[] {
   const items: Item[] = []
+  const idx = buildItemIndex(items, true)
   let turnTodoIdx = -1
   for (const row of rows) {
     if (row.kind === 'user') {
       turnTodoIdx = -1
       items.push(row)
+      idx.len = items.length
     } else if (row.kind === 'todo') {
-      if (turnTodoIdx >= 0) items[turnTodoIdx] = row
-      else {
+      if (turnTodoIdx >= 0) {
+        carryItemId(items[turnTodoIdx], row)
+        items[turnTodoIdx] = row
+      } else {
         turnTodoIdx = items.length
         items.push(row)
+        idx.len = items.length
       }
     } else if (row.kind === 'retry') {
       const last = items[items.length - 1]
-      if (last?.kind === 'retry') items[items.length - 1] = row
-      else items.push(row)
+      if (last?.kind === 'retry') {
+        carryItemId(last, row)
+        items[items.length - 1] = row
+      } else {
+        items.push(row)
+        idx.len = items.length
+      }
     } else if (row.kind === 'compaction') {
-      applyLiveInPlace(items, row)
+      applyLiveInPlace(items, row, idx)
     } else {
+      if (row.kind === 'tool' && row.callId) idx.map.set(`t:${row.callId}`, items.length)
       items.push(row)
+      idx.len = items.length
     }
   }
+  idx.owner = null
   return items
 }
 
@@ -529,12 +817,28 @@ export function mergeTimelineTail(
     current.endCursor.epoch === page.endCursor.epoch &&
     current.endCursor.seq > page.endCursor.seq
   )
-  const lastUser = [...page.items].reverse().find((item) => item.kind === 'user')
+  let lastUser: Extract<Item, { kind: 'user' }> | undefined
+  for (let i = page.items.length - 1; i >= 0; i--) {
+    const item = page.items[i]
+    if (item.kind === 'user') {
+      lastUser = item
+      break
+    }
+  }
   const anchored = !!(lastUser && current.items.some((item) => item.kind === 'user' && sameUser(item, lastUser)))
   if (newer && anchored) return current
 
   const sameEpoch = !!(current.endCursor && page.endCursor && current.endCursor.epoch === page.endCursor.epoch)
-  const firstPageUser = page.items.find((item) => item.kind === 'user')
+  let firstPageUser: Extract<Item, { kind: 'user' }> | undefined
+  let firstPageUserIdx = -1
+  for (let i = 0; i < page.items.length; i++) {
+    const item = page.items[i]
+    if (item.kind === 'user') {
+      firstPageUser = item
+      firstPageUserIdx = i
+      break
+    }
+  }
   const pageStartInCurrent = firstPageUser
     ? current.items.findIndex((item) => item.kind === 'user' && sameUser(item, firstPageUser))
     : -1
@@ -553,7 +857,7 @@ export function mergeTimelineTail(
   const base = retainWhole
     ? current.items
     : stitchTail
-      ? [...current.items.slice(0, pageStartInCurrent), ...page.items.slice(page.items.indexOf(firstPageUser))]
+      ? [...current.items.slice(0, pageStartInCurrent), ...page.items.slice(firstPageUserIdx)]
       : page.items
   const items = retainWhole ? base : keepUnconfirmed(current.items, base)
   if (retainWhole)
@@ -571,7 +875,10 @@ export function mergeTimelineTail(
       endCursor: page.endCursor,
     }
   return {
-    items: replay.reduce((rows, event) => applyLive(rows, event.item), items),
+    items: applyLiveBatch(
+      items,
+      replay.map((event) => event.item),
+    ),
     hasOlder: stitchTail ? current.hasOlder : page.hasOlder,
     startCursor: stitchTail ? current.startCursor : page.startCursor,
     endCursor: { epoch: replay[replay.length - 1].epoch, seq: replay[replay.length - 1].seq },
@@ -719,8 +1026,34 @@ export function pageOf(payload: Json): TimelinePage {
     typeof e?.[key] === 'number' ? (e[key] as number) : typeof e?.seq === 'number' ? (e.seq as number) : undefined
   const start = typeof startCursor?.seq === 'number' ? startCursor.seq : seqOf(first, 'seqStart')
   const end = typeof endCursor?.seq === 'number' ? endCursor.seq : seqOf(last, 'seqEnd')
+  const parsed: Item[] = []
+  const seenSeq = new Set<string>()
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]
+    const item = itemOf(e.item ?? e)
+    if (!item) continue
+    if (item.kind === 'user' && item.messageId) {
+      const uid = `u:${item.messageId}`
+      if (!seenSeq.has(uid)) {
+        seenSeq.add(uid)
+        itemStableIds.set(item, uid)
+      } else {
+        itemStableIds.set(item, `i:${nextStableItemId++}`)
+      }
+    } else {
+      const seq = seqOf(e, 'seqStart')
+      if (epoch && seq !== undefined) {
+        const seqId = `s:${epoch}:${seq}`
+        if (!seenSeq.has(seqId)) {
+          seenSeq.add(seqId)
+          itemStableIds.set(item, seqId)
+        }
+      }
+    }
+    parsed.push(item)
+  }
   return {
-    items: settled(entries.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)),
+    items: settled(parsed),
     startCursor: epoch && start !== undefined ? { epoch, seq: start } : undefined,
     endCursor: epoch && end !== undefined ? { epoch, seq: end } : undefined,
     hasOlder: payload.hasOlder === true,
@@ -746,31 +1079,54 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
   const end = pageOf(payload).endCursor
   if (!from || !to || !end || payload.reset !== false || payload.hasNewer === true) return null
   if (end.epoch !== to.epoch || end.seq < to.seq) return null
-  let items = base.items
+  const state: { items: Item[] | null; idx: ItemIndex | null } = { items: null, idx: null }
+  const ensureDraft = (): { items: Item[]; idx: ItemIndex } => {
+    if (!state.items) {
+      state.items = base.items.slice()
+      state.idx = getOwnedIndex(state.items, base.items)
+    }
+    return { items: state.items, idx: state.idx! }
+  }
   let earlier = base.earlier
   for (const row of Array.isArray(payload.entries) ? (payload.entries as Json[]) : []) {
     const item = itemOf(row.item)
     const start = row.seqStart
     if (typeof start !== 'number') return null
     if (!item) continue
+    const seqId = `s:${end.epoch}:${start}`
     if (start > to.seq) {
-      items = applyLive(items, item)
+      const draft = ensureDraft()
+      applyLiveInPlace(draft.items, item, draft.idx, seqId)
     } else if (start < from.seq) {
       if (item.kind === 'todo') earlier = { ...earlier, todo: item }
     } else if (item.kind === 'assistant' || item.kind === 'reasoning') {
-      let at = items.length - 1
-      while (items[at]?.kind === 'user') at--
-      const shown = items[at]
+      const cur = state.items ?? base.items
+      let at = cur.length - 1
+      while (cur[at]?.kind === 'user') at--
+      const shown = cur[at]
       if (shown?.kind !== item.kind || !item.text.startsWith(shown.text)) return null
-      items = [...items.slice(0, at), item, ...items.slice(at + 1)]
+      const draft = ensureDraft()
+      carryItemId(draft.items[at], item)
+      draft.items[at] = item
     } else if (item.kind === 'retry') {
-      if (items[items.length - 1]?.kind !== 'retry') return null
-      items = applyLive(items, item)
+      const cur = state.items ?? base.items
+      if (cur[cur.length - 1]?.kind !== 'retry') return null
+      const draft = ensureDraft()
+      applyLiveInPlace(draft.items, item, draft.idx, seqId)
     } else if (item.kind === 'tool' || item.kind === 'todo' || item.kind === 'compaction') {
-      items = applyLive(items, item)
+      const draft = ensureDraft()
+      applyLiveInPlace(draft.items, item, draft.idx, seqId)
     } else return null
   }
-  return { items, hasOlder: base.hasOlder, startCursor: from, endCursor: end, earlier, gap: false }
+  if (state.idx) state.idx.owner = null
+  return {
+    items: state.items ?? base.items,
+    hasOlder: base.hasOlder,
+    startCursor: from,
+    endCursor: end,
+    earlier,
+    gap: false,
+  }
 }
 
 export async function refreshTail(from: {
@@ -790,7 +1146,10 @@ export async function refreshTail(from: {
     if (now && joined) {
       const { epoch, seq } = joined.endCursor!
       const later = from.events().filter((e) => e.epoch === epoch && e.seq > seq)
-      const items = later.reduce((rows, e) => applyLive(rows, e.item), from.keepUnconfirmed(now.items, joined.items))
+      const items = applyLiveBatch(
+        from.keepUnconfirmed(now.items, joined.items),
+        later.map((e) => e.item),
+      )
       const last = later[later.length - 1]
       return {
         timeline: { ...joined, items, endCursor: last ? { epoch, seq: last.seq } : joined.endCursor },
@@ -834,6 +1193,15 @@ export function withOlder(
   const page = pageOf(payload)
   const calls = new Set(page.items.flatMap((i) => (i.kind === 'tool' && i.callId ? [i.callId] : [])))
   const rest = calls.size ? current.items.filter((i) => i.kind !== 'tool' || !calls.has(i.callId)) : current.items
+  const usedIds = new Set<string>()
+  for (let i = 0; i < rest.length; i++) {
+    const id = itemStableIds.get(rest[i])
+    if (id) usedIds.add(id)
+  }
+  for (let i = 0; i < page.items.length; i++) {
+    const id = itemStableIds.get(page.items[i])
+    if (id && usedIds.has(id)) itemStableIds.set(page.items[i], `i:${nextStableItemId++}`)
+  }
   return {
     items: settled([...page.items, ...rest]),
     hasOlder: page.hasOlder,

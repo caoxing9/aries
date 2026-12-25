@@ -72,7 +72,6 @@ const NO_SUBS: Subagent[] = []
 
 export function AgentView({ agent }: { agent: Agent }) {
   const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
-  const timeline = useApp((s) => s.timelines[agent.id])
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
@@ -231,7 +230,6 @@ export function AgentView({ agent }: { agent: Agent }) {
         <div className="relative flex min-h-0 flex-1 flex-col">
           <Timeline
             agentId={agent.id}
-            timeline={timeline}
             running={running}
             scrollRef={scroller}
             onFarFromEnd={setFar}
@@ -245,9 +243,9 @@ export function AgentView({ agent }: { agent: Agent }) {
               viewOf(agent.id)?.focus()
             }}
             scroller={scroller}
-            version={timeline?.items}
+            agentId={agent.id}
           />
-          <TurnRail agentId={agent.id} items={timeline?.items ?? []} />
+          <TurnRail agentId={agent.id} />
         </div>
       </TimelineActionsContext.Provider>
       <div

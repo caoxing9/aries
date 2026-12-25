@@ -10,7 +10,7 @@ import { LABEL_COLORS } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { archiveWorkspace, notify, renameAgent, renameWorkspace, setLabel, useApp } from '@/store/app'
 import { AddHostDialog } from '../hosts/dialogs'
-import { renameProject } from '../pages/Projects'
+import { renameProject } from '../pages/projectActions'
 import { addGroup, expand, renameGroup, setOrganize } from '@/store/layout'
 
 export type FrameDialog =
