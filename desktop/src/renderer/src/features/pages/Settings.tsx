@@ -39,7 +39,6 @@ import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { isZh, t, tf, useZh } from '@/i18n'
 import { playTune } from '@/lib/chiptune'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage, useApp } from '@/store/app'
@@ -433,7 +432,7 @@ function resolveTab(raw?: string): Tab | null {
 
 let shown: Tab = 'general'
 
-function SettingsPage({ params }: { params?: Record<string, string> }) {
+export function SettingsPage({ params }: { params?: Record<string, string> }) {
   useZh()
   const [tab, setTabState] = useState<Tab>(() => resolveTab(params?.tab) ?? shown)
   const [query, setQuery] = useState('')
@@ -2833,111 +2832,3 @@ function Maintenance() {
 }
 
 export const openSettings = (tab?: Tab): void => showPage('settings', tab ? { tab } : undefined)
-
-registerPage({
-  id: 'settings',
-  label: 'Settings',
-  icon: <Settings2 />,
-  component: SettingsPage,
-})
-registerCommands([
-  {
-    id: 'settings.open',
-    label: 'Settings',
-    group: 'Go to',
-    shortcut: '⌘,',
-    keywords: ['preferences', 'options'],
-    run: () => openSettings(),
-  },
-  {
-    id: 'settings.chat',
-    label: 'Chat',
-    group: 'Settings',
-    keywords: ['composer', 'tool calls', 'default model', 'system prompt', 'text generation'],
-    run: () => openSettings('chat'),
-  },
-  {
-    id: 'settings.providers',
-    label: 'Providers',
-    group: 'Settings',
-    keywords: ['agents', 'claude', 'codex', 'sign in', 'login', 'models', 'routing'],
-    run: () => openSettings('providers'),
-  },
-  {
-    id: 'settings.orchestration',
-    label: 'Multi-agent',
-    group: 'Settings',
-    keywords: ['multi-agent', 'orchestration', 'subtasks', 'btw', 'side chat', 'timeout'],
-    run: () => openSettings('orchestration'),
-  },
-  {
-    id: 'settings.environment',
-    label: 'Environment',
-    group: 'Settings',
-    keywords: ['env', 'variables', 'secrets', 'api key', 'token', '1password'],
-    run: () => openSettings('environment'),
-  },
-  {
-    id: 'settings.skills',
-    label: 'Skills',
-    group: 'Settings',
-    keywords: ['skill', 'skills', 'global', 'share', 'agents'],
-    run: () => openSettings('skills'),
-  },
-  {
-    id: 'settings.memory',
-    label: 'Memory',
-    group: 'Settings',
-    keywords: ['memory', 'remember', 'forget', 'agents'],
-    run: () => openSettings('memory'),
-  },
-  {
-    id: 'settings.computer',
-    label: 'Computer use',
-    group: 'Settings',
-    keywords: ['computer', 'apps', 'desktop', 'accessibility', 'screen'],
-    run: () => openSettings('computer'),
-  },
-  {
-    id: 'settings.mcp',
-    label: 'MCP servers',
-    group: 'Settings',
-    keywords: ['mcp', 'server', 'tools', 'agents'],
-    run: () => openSettings('mcp'),
-  },
-  {
-    id: 'settings.worktrees',
-    label: 'Worktrees',
-    group: 'Settings',
-    keywords: ['workspace', 'cleanup', 'archive', 'git', 'merge'],
-    run: () => openSettings('worktrees'),
-  },
-  {
-    id: 'settings.connections',
-    label: 'Connections',
-    group: 'Settings',
-    keywords: ['pair', 'phone', 'devices', 'spaces', 'relay', 'host'],
-    run: () => openSettings('connections'),
-  },
-  {
-    id: 'settings.appearance',
-    label: 'Appearance',
-    group: 'Settings',
-    keywords: ['theme', 'dark', 'light', 'font', 'language', '中文'],
-    run: () => openSettings('appearance'),
-  },
-  {
-    id: 'settings.maintenance',
-    label: 'Maintenance',
-    group: 'Settings',
-    keywords: ['diagnostics', 'logs', 'storage', 'restart', 'config.json', 'daemon'],
-    run: () => openSettings('maintenance'),
-  },
-  {
-    id: 'settings.keyboard',
-    label: 'Keyboard',
-    group: 'Settings',
-    keywords: ['keys', 'hotkeys', 'number shortcuts'],
-    run: () => openSettings('general'),
-  },
-])

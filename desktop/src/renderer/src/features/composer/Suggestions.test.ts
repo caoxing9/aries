@@ -1,5 +1,16 @@
+import { EditorSelection } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import type { SlashCommand } from '@aries/core/conversation'
+import { clearAttachments, putAttachments } from '../conversation/store'
+import { clearKept, keptCount } from './attach'
+import {
+  clearSessions,
+  existingSession,
+  sameChipData,
+  session,
+  sessionCount,
+  shouldNotifyComposerChange,
+} from './editor'
 import { slashRows } from './Suggestions'
 
 const command = (name: string, skill = false): SlashCommand => ({ name, description: '', hint: '', skill })
@@ -55,5 +66,83 @@ describe('slashRows', () => {
     expect(slashRows(commands, '', 'claude', true).map((row) => row.label)).toEqual(['/btw', '/compact', '/review'])
     expect(slashRows(commands, 'del', 'codex', true)).toEqual([])
     expect(slashRows(commands, 'review', 'codex', true).map((row) => row.label)).toEqual(['/review'])
+  })
+})
+
+describe('composer memory bounds and cursor-move filtering', () => {
+  it('scopes kept attachments per composer key and evicts immediately on clearAttachments', () => {
+    clearKept('k1')
+    clearKept('k2')
+    putAttachments('k1', [
+      { id: 'img-1', kind: 'image', name: 'a.png', mime: 'image/png', data: 'abc', url: 'data:image/png;base64,abc' },
+    ])
+    putAttachments('k2', [
+      { id: 'img-2', kind: 'image', name: 'b.png', mime: 'image/png', data: 'def', url: 'data:image/png;base64,def' },
+    ])
+    expect(keptCount('k1')).toBe(1)
+    expect(keptCount('k2')).toBe(1)
+
+    clearAttachments('k1')
+    expect(keptCount('k1')).toBe(0)
+    expect(keptCount('k2')).toBe(1)
+    clearAttachments('k2')
+    expect(keptCount('k2')).toBe(0)
+  })
+
+  it('caps composer editor sessions with LRU at 20 entries', () => {
+    clearSessions()
+    for (let i = 0; i < 25; i++) session(`s-${i}`, () => `draft ${i}`)
+    expect(sessionCount()).toBe(20)
+    expect(existingSession('s-0')).toBeUndefined()
+    expect(existingSession('s-4')).toBeUndefined()
+    expect(existingSession('s-5')).toBeDefined()
+    expect(existingSession('s-24')).toBeDefined()
+
+    session('s-5', () => '')
+    session('s-25', () => 'newest')
+    expect(sessionCount()).toBe(20)
+    expect(existingSession('s-5')).toBeDefined()
+    expect(existingSession('s-6')).toBeUndefined()
+    clearSessions()
+  })
+
+  it('suppresses React change notification on pure cursor moves unless a trigger boundary crosses', () => {
+    clearSessions()
+    const baseState = session('cursor-test', () => 'hello world @src')
+    const movedPlain = baseState.update({ selection: EditorSelection.cursor(2) }).state
+    const movedPlainAgain = movedPlain.update({ selection: EditorSelection.cursor(5) }).state
+    expect(shouldNotifyComposerChange(movedPlain, movedPlainAgain, false, true)).toBe(false)
+
+    const intoTrigger = movedPlainAgain.update({ selection: EditorSelection.cursor(16) }).state
+    expect(shouldNotifyComposerChange(movedPlainAgain, intoTrigger, false, true)).toBe(true)
+
+    const withinTrigger = intoTrigger.update({ selection: EditorSelection.cursor(14) }).state
+    expect(shouldNotifyComposerChange(intoTrigger, withinTrigger, false, true)).toBe(true)
+
+    const outOfTrigger = withinTrigger.update({ selection: EditorSelection.cursor(3) }).state
+    expect(shouldNotifyComposerChange(withinTrigger, outOfTrigger, false, true)).toBe(true)
+    expect(shouldNotifyComposerChange(movedPlain, movedPlainAgain, true, false)).toBe(true)
+    clearSessions()
+  })
+
+  it('compares ChipData by fields without JSON.stringify', () => {
+    expect(
+      sameChipData({ kind: 'mention', path: 'a.ts', dir: false }, { kind: 'mention', path: 'a.ts', dir: false }),
+    ).toBe(true)
+    expect(
+      sameChipData({ kind: 'mention', path: 'a.ts', dir: false }, { kind: 'mention', path: 'a.ts', dir: true }),
+    ).toBe(false)
+    expect(
+      sameChipData(
+        { kind: 'attachment', id: '1', type: 'image', name: 'a.png', mime: 'image/png' },
+        { kind: 'attachment', id: '1', type: 'image', name: 'a.png', mime: 'image/png' },
+      ),
+    ).toBe(true)
+    expect(
+      sameChipData(
+        { kind: 'attachment', id: '1', type: 'image', name: 'a.png', mime: 'image/png' },
+        { kind: 'attachment', id: '2', type: 'image', name: 'a.png', mime: 'image/png' },
+      ),
+    ).toBe(false)
   })
 })

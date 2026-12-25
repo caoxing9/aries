@@ -20,7 +20,7 @@ export function withChange(now: unknown, change: Change): unknown {
   return next
 }
 
-type Message =
+export type Message =
   | {
       type: 'change'
       store: string
@@ -29,6 +29,10 @@ type Message =
       to?: string
     }
   | { type: 'hello'; from: string }
+
+interface PostTarget {
+  postMessage(message: Message): void
+}
 
 const channel = typeof window === 'undefined' || !window.aries ? null : new BroadcastChannel('aries.windows')
 
@@ -39,25 +43,62 @@ interface Shared {
 
 const shared = new Map<string, Shared>()
 
-export function share<S extends object>(
+export interface ShareOptions<S extends object> {
+  keys?: (keyof S & string)[]
+  own?: (id: string) => boolean
+  late?: boolean
+  debounceMs?: number
+}
+
+export function bindSharedStore<S extends object>(
   name: string,
   store: StoreApi<S>,
-  { keys, own, late }: { keys?: (keyof S & string)[]; own?: (id: string) => boolean; late?: boolean } = {},
-): void {
-  if (!channel) return
+  target: PostTarget,
+  { keys, own, late, debounceMs = 0 }: ShareOptions<S> = {},
+): Shared & { flush(): void; dispose(): void } {
   const read = (key: string): unknown => (store.getState() as Record<string, unknown>)[key]
   const watched = (): string[] => keys ?? Object.keys(store.getState())
   const known: Record<string, unknown> = Object.fromEntries(watched().map((key) => [key, read(key)]))
-  store.subscribe(() => {
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
     for (const key of watched()) {
       const now = read(key)
+      if (now === known[key]) continue
       const change = changeOf(known[key], now, own)
       known[key] = now
-      if (change) channel.postMessage({ type: 'change', store: name, key, change } satisfies Message)
+      if (change) target.postMessage({ type: 'change', store: name, key, change } satisfies Message)
+    }
+  }
+
+  const unsubscribe = store.subscribe(() => {
+    let dirty = false
+    for (const key of watched()) {
+      if (read(key) !== known[key]) {
+        dirty = true
+        break
+      }
+    }
+    if (!dirty) return
+    if (debounceMs > 0) {
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(flush, debounceMs)
+    } else {
+      flush()
     }
   })
-  shared.set(name, {
+
+  if (debounceMs > 0 && typeof window !== 'undefined') {
+    window.addEventListener('pagehide', flush)
+  }
+
+  return {
     apply(key, change) {
+      if (timer !== null) flush()
       known[key] = withChange(read(key), change)
       store.setState({ [key]: known[key] } as Partial<S>)
     },
@@ -68,7 +109,23 @@ export function share<S extends object>(
             const change = changeOf({}, read(key), own)
             return change ? [[key, change]] : []
           }),
-  })
+    flush,
+    dispose() {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      unsubscribe()
+      if (debounceMs > 0 && typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', flush)
+      }
+    },
+  }
+}
+
+export function share<S extends object>(name: string, store: StoreApi<S>, options: ShareOptions<S> = {}): void {
+  if (!channel) return
+  shared.set(name, bindSharedStore(name, store, channel, options))
 }
 
 channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {

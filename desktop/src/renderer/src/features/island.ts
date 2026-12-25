@@ -54,6 +54,56 @@ function menuBarOn(): boolean {
   return menuBarIconOn(useSettings.getState().menuBarIcon, useHasNotch.getState().notch)
 }
 
+export function createIslandPushScheduler(
+  run: () => void,
+  doc: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> | undefined = typeof document !==
+  'undefined'
+    ? document
+    : undefined,
+  raf: ((cb: FrameRequestCallback) => number) | undefined = typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame
+    : undefined,
+  cancelRaf: ((id: number) => void) | undefined = typeof cancelAnimationFrame === 'function'
+    ? cancelAnimationFrame
+    : undefined,
+): { schedule: () => void; dispose: () => void } {
+  let scheduled = false
+  let rafId: number | null = null
+  const flush = () => {
+    rafId = null
+    if (!scheduled) return
+    scheduled = false
+    run()
+  }
+  const onVisibilityChange = () => {
+    if (doc?.hidden && rafId !== null) {
+      cancelRaf?.(rafId)
+      rafId = null
+      flush()
+    }
+  }
+  doc?.addEventListener('visibilitychange', onVisibilityChange)
+  return {
+    schedule: () => {
+      if (scheduled) return
+      scheduled = true
+      if (doc && !doc.hidden && raf) {
+        rafId = raf(flush)
+      } else {
+        queueMicrotask(flush)
+      }
+    },
+    dispose: () => {
+      if (rafId !== null) {
+        cancelRaf?.(rafId)
+        rafId = null
+      }
+      scheduled = false
+      doc?.removeEventListener('visibilitychange', onVisibilityChange)
+    },
+  }
+}
+
 if (bridge) {
   let last = ''
   let before: IslandRow[] | null = null
@@ -75,12 +125,13 @@ if (bridge) {
     last = json
     bridge.push(next)
   }
+  const { schedule: schedulePush } = createIslandPushScheduler(push)
   useApp.subscribe((s, prev) => {
-    if (s.agents !== prev.agents || s.providers !== prev.providers || s.loaded !== prev.loaded) push()
+    if (s.agents !== prev.agents || s.providers !== prev.providers || s.loaded !== prev.loaded) schedulePush()
   })
-  onLang(push)
-  useLimits.subscribe(push)
-  useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && push())
+  onLang(schedulePush)
+  useLimits.subscribe(schedulePush)
+  useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && schedulePush())
   push()
 
   let on: boolean | null = null
@@ -101,7 +152,7 @@ if (bridge) {
   useSettings.subscribe((s, prev) => {
     if (known && (s.notchIsland !== prev.notchIsland || s.menuBarIcon !== prev.menuBarIcon)) follow()
     if (s.menuBarSide !== prev.menuBarSide) bridge.setMenuBarSide(s.menuBarSide)
-    if (s.hiddenUsage !== prev.hiddenUsage) push()
+    if (s.hiddenUsage !== prev.hiddenUsage) schedulePush()
   })
 
   bridge.onAsk((ask) => {

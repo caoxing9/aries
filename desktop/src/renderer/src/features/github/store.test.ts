@@ -3,7 +3,10 @@ import type { Agent, Workspace } from '@aries/core/model'
 import { useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { usePanes } from '../tabs/store'
+import { PR_FOLD_LINES, shouldFoldPrDiff } from './PullRequestView'
 import {
+  type Answer,
+  diffKey,
   dockPrToPanel,
   fetchOp,
   NO_FILTERS,
@@ -11,6 +14,7 @@ import {
   popPrHistory,
   PR_PANEL,
   promotePrToTab,
+  pruneInboxData,
   refreshRepoPrs,
   repoKey,
   sendPrPromptToAgent,
@@ -288,5 +292,53 @@ describe('github PR navigation and store', () => {
     } finally {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
     }
+  })
+
+  it('evicts oldest PR diff entries beyond LRU cap while protecting inbox and active PR', () => {
+    const ok: Answer = { ok: true, value: { patch: '' } }
+    const data: Record<string, Answer> = { 'inbox:open': ok }
+    for (let i = 1; i <= 14; i++) {
+      data[diffKey('org/repo', i)] = ok
+    }
+    const protectedKeys = new Set([diffKey('org/repo', 1)])
+    const pruned = pruneInboxData(data, protectedKeys)
+    expect('inbox:open' in pruned).toBe(true)
+    expect(diffKey('org/repo', 1) in pruned).toBe(true)
+    expect(diffKey('org/repo', 2) in pruned).toBe(false)
+    expect(diffKey('org/repo', 5) in pruned).toBe(false)
+    expect(diffKey('org/repo', 6) in pruned).toBe(true)
+    expect(diffKey('org/repo', 14) in pruned).toBe(true)
+  })
+
+  it('auto-folds PullRequestView Code files exceeding the 800-line threshold unless overridden', () => {
+    const small = {
+      path: 'small.ts',
+      hunks: [
+        {
+          oldStart: 1,
+          oldCount: 2,
+          newStart: 1,
+          newCount: 2,
+          header: '',
+          lines: Array(10).fill({ kind: 'add', content: 'x' }),
+        },
+      ],
+    }
+    const large = {
+      path: 'large.ts',
+      hunks: [
+        {
+          oldStart: 1,
+          oldCount: PR_FOLD_LINES + 1,
+          newStart: 1,
+          newCount: PR_FOLD_LINES + 1,
+          header: '',
+          lines: Array(PR_FOLD_LINES + 1).fill({ kind: 'add', content: 'x' }),
+        },
+      ],
+    }
+    expect(shouldFoldPrDiff(small)).toBe(false)
+    expect(shouldFoldPrDiff(large)).toBe(true)
+    expect(shouldFoldPrDiff(large, { 'large.ts': false })).toBe(false)
   })
 })

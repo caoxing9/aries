@@ -76,3 +76,8 @@ html[data-timestamps='true'] .msg-time {
 html[data-timestamps='true'] .hover-time {
   display: none;
 }
+
+.timeline-row-settled {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}

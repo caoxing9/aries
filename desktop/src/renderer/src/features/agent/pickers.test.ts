@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Provider } from '@aries/core/model'
 import type { NewAgentChoice } from '@/store/app'
 import { draftTarget, resolveDefaultMode } from '../composer/controls'
+import { shouldSkipHabitMotion } from './HabitSuggestionsBar'
 import { initialChoice, ownAgent, trustedAgents } from './pickers'
 import { updateSettings } from '@/store/settings'
 
@@ -125,6 +126,37 @@ describe('a draft', () => {
       expect(initialChoice(trusted, last, true).modeId).toBe('default')
     } finally {
       updateSettings({ defaultPermission: 'default' })
+    }
+  })
+
+  it('honors data-motion="reduced" and document.hidden in HabitSuggestionsBar', () => {
+    const prevDoc = globalThis.document
+    const prevWin = globalThis.window
+    let hidden = false
+    const dataset: Record<string, string | undefined> = {}
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        get hidden() {
+          return hidden
+        },
+        documentElement: { dataset },
+      },
+    })
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { matchMedia: () => ({ matches: false }) },
+    })
+    try {
+      expect(shouldSkipHabitMotion()).toBe(false)
+      dataset.motion = 'reduced'
+      expect(shouldSkipHabitMotion()).toBe(true)
+      dataset.motion = undefined
+      hidden = true
+      expect(shouldSkipHabitMotion()).toBe(true)
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
     }
   })
 })

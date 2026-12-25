@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { isZh, t, tf } from '@/i18n'
 import { type Agent, isRunning, supervisedWorkersOf, workerExecutionReason } from '@aries/core/model'
 import {
@@ -149,14 +150,27 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
   )
 }
 
-function SentConversationChip({ name }: { name: string }) {
-  const agentId = useApp((s) => {
-    let best: Agent | undefined
-    for (const a of Object.values(s.agents)) {
-      if (a.title === name && (!best || a.updatedAt > best.updatedAt)) best = a
+const titleToAgentIdCache = new WeakMap<Record<string, Agent>, Map<string, string>>()
+
+export function resolveAgentIdByTitle(agents: Record<string, Agent>, name: string): string | undefined {
+  let map = titleToAgentIdCache.get(agents)
+  if (!map) {
+    map = new Map()
+    const bestAt = new Map<string, string>()
+    for (const a of Object.values(agents)) {
+      const prev = bestAt.get(a.title)
+      if (prev === undefined || a.updatedAt > prev) {
+        bestAt.set(a.title, a.updatedAt)
+        map.set(a.title, a.id)
+      }
     }
-    return best?.id
-  })
+    titleToAgentIdCache.set(agents, map)
+  }
+  return map.get(name)
+}
+
+const SentConversationChip = memo(function SentConversationChip({ name }: { name: string }) {
+  const agentId = useApp((s) => resolveAgentIdByTitle(s.agents, name))
   return (
     <span
       role={agentId ? 'button' : undefined}
@@ -172,7 +186,7 @@ function SentConversationChip({ name }: { name: string }) {
       <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">{name}</span>
     </span>
   )
-}
+})
 
 function SentFrom({ from }: { from: { agentId: string; title: string } }) {
   const here = useApp((s) => !!s.agents[from.agentId])
@@ -218,27 +232,25 @@ function MessageTime({ at }: { at?: string }) {
   ) : null
 }
 
-function resolveDeliveredWorkerId(
-  parentId: string,
+function resolveDeliveredWorker(
   entry: OrchestrationDeliveryWorker,
-  agents: Record<string, Agent>,
-): string | undefined {
-  if (entry.workerId && agents[entry.workerId] && !agents[entry.workerId].archived) return entry.workerId
-  const children = supervisedWorkersOf(agents, parentId)
+  children: Agent[],
+  directAgent: Agent | undefined,
+): Agent | undefined {
+  if (directAgent && !directAgent.archived) return directAgent
   const norm = (s?: string) => (s ?? '').trim().toLowerCase()
   const targetLabel = norm(entry.label)
   const targetProv = norm(entry.provider)
   const exact = children.find(
     (c) => norm(c.lineage?.label || c.title) === targetLabel && (!targetProv || norm(c.provider) === targetProv),
   )
-  if (exact) return exact.id
-  const byPrefix = children.find(
+  if (exact) return exact
+  return children.find(
     (c) =>
       targetLabel.length >= 4 &&
       norm(c.lineage?.label || c.title).startsWith(targetLabel) &&
       (!targetProv || norm(c.provider) === targetProv),
   )
-  return byPrefix?.id
 }
 
 function deliveryStatusMeta(status: string): {
@@ -258,24 +270,28 @@ function deliveryStatusMeta(status: string): {
   }
 }
 
-function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Extract<Item, { kind: 'user' }> }) {
-  const agents = useApp((s) => s.agents)
+const OrchestrationDeliveryRow = memo(function OrchestrationDeliveryRow({
+  agentId,
+  item,
+}: {
+  agentId: string
+  item: Extract<Item, { kind: 'user' }>
+}) {
+  const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
+  const parentProvider = useApp((s) => s.agents[agentId]?.provider)
+  const children = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agentId)))
+  const directAgents = useApp(useShallow((s) => workers.map((w) => (w.workerId ? s.agents[w.workerId] : undefined))))
   const providers = useApp((s) => s.providers)
   const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const subs = useConversation((s) => s.subagents[agentId])
-  const parentProvider = agents[agentId]?.provider
-  const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
-  const seqMap = useMemo(
-    () => indexUnifiedChildren(supervisedWorkersOf(agents, agentId), subs ?? []),
-    [agents, agentId, subs],
-  )
+  const seqMap = useMemo(() => indexUnifiedChildren(children, subs ?? []), [children, subs])
   if (!workers.length) return null
 
   return (
     <div className="my-0.5 flex flex-col" data-testid="orchestration-delivery">
       {workers.map((w, idx) => {
-        const targetId = resolveDeliveredWorkerId(agentId, w, agents)
-        const liveAgent = targetId ? agents[targetId] : undefined
+        const liveAgent = resolveDeliveredWorker(w, children, directAgents[idx])
+        const targetId = liveAgent?.id
         const effectiveStatus = w.status || w.workerState?.phase || 'completed'
         const meta = deliveryStatusMeta(effectiveStatus)
         const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
@@ -378,7 +394,7 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
       })}
     </div>
   )
-}
+})
 
 function OrchestrationRunRow({
   agentId,
@@ -1145,19 +1161,33 @@ export function createStickScheduler(
 
 const NO_FOLDS: Record<string, boolean> = {}
 const NO_ITEMS: Item[] = []
+const TAIL_UNCONTAINED_ROWS = 12
 
-export function Timeline({
-  agentId,
-  timeline,
-  running,
-  footer,
-  scrollRef,
-  onFarFromEnd,
-  readOnly = false,
-  dockedTodos = false,
-}: {
+export function isRowBeforeSplit(row: Row, splitAt: number): boolean {
+  if (splitAt <= 0) return false
+  switch (row.kind) {
+    case 'live':
+    case 'time':
+      return false
+    case 'item':
+      return row.index < splitAt && (!row.turnMeta || row.turnMeta.end <= splitAt)
+    case 'thought':
+    case 'orch':
+    case 'changes':
+    case 'made':
+    case 'artifacts':
+      return row.end <= splitAt
+    case 'turn-meta':
+      return !row.meta.live && row.meta.end <= splitAt
+    case 'group':
+    case 'work':
+      return !row.group.live && row.group.end <= splitAt
+  }
+}
+
+export function Timeline(props: {
   agentId: string
-  timeline: TimelineState | undefined
+  timeline?: TimelineState
   running: boolean
   footer?: React.ReactNode
   scrollRef?: React.RefObject<HTMLDivElement | null>
@@ -1165,6 +1195,10 @@ export function Timeline({
   readOnly?: boolean
   dockedTodos?: boolean
 }) {
+  const { agentId, running, footer, scrollRef, onFarFromEnd, readOnly = false, dockedTodos = false } = props
+  const hasTimelineProp = 'timeline' in props
+  const storeTimeline = useApp((s) => (hasTimelineProp ? undefined : s.timelines[agentId]))
+  const timeline = hasTimelineProp ? props.timeline : storeTimeline
   const own = useRef<HTMLDivElement>(null)
   const scroller = scrollRef ?? own
   const body = useRef<HTMLDivElement>(null)
@@ -1179,6 +1213,11 @@ export function Timeline({
   const prevAgentId = useRef<string | null>(null)
   const prevItemCount = useRef(0)
   const lastScrollTop = useRef(0)
+  const settledRef = useRef<{ agentId: string; splitAt: number; items: Item[] }>({
+    agentId: '',
+    splitAt: 0,
+    items: NO_ITEMS,
+  })
   const items = timeline?.items ?? NO_ITEMS
   const agent = useApp((s) => s.agents[agentId])
   const dir = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
@@ -1211,6 +1250,17 @@ export function Timeline({
     }
     return -1
   }, [items])
+
+  const splitAt = lastHumanUserIndex > 0 ? lastHumanUserIndex : 0
+  let settledItems = settledRef.current.items
+  if (
+    settledRef.current.agentId !== agentId ||
+    settledRef.current.splitAt !== splitAt ||
+    !sameSlice(settledRef.current.items, items, 0, splitAt)
+  ) {
+    settledItems = splitAt > 0 ? items.slice(0, splitAt) : NO_ITEMS
+    settledRef.current = { agentId, splitAt, items: settledItems }
+  }
 
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, { dockedTodos, turnDuration, settling })
@@ -1345,6 +1395,9 @@ export function Timeline({
           const grouped = row.kind === 'item' && row.grouped
           const orchNested = (row.kind === 'item' || row.kind === 'group') && !!row.orchNested
           const orchNarration = row.kind === 'item' && !!row.orchNested && kind === 'assistant'
+          const settledRow = isRowBeforeSplit(row, splitAt)
+          const rowItems = settledRow ? settledItems : items
+          const containRow = settledRow && i < rows.length - TAIL_UNCONTAINED_ROWS
           return (
             <div
               key={rowKey(row)}
@@ -1352,6 +1405,7 @@ export function Timeline({
               data-orch-nested={orchNested || undefined}
               className={cn(
                 'relative px-6',
+                containRow && 'timeline-row-settled',
                 step
                   ? row.kind === 'thought' || (display === 'quiet' && row.kind === 'group')
                     ? 'py-1'
@@ -1374,7 +1428,7 @@ export function Timeline({
               )}
               <RowView
                 row={row}
-                items={items}
+                items={rowItems}
                 agentId={agentId}
                 agent={agent}
                 running={running}

@@ -11,35 +11,54 @@ const ORDER: Record<IslandStage, number> = { waiting: 0, question: 0, running: 1
 
 const time = (iso: string | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
-function hasActiveNotifyingSubtree(agents: Record<string, Agent>, parentId: string): boolean {
-  const all = Object.values(agents)
-  const visited = new Set<string>([parentId])
-  const queue: string[] = [parentId]
-  while (queue.length > 0) {
-    const cur = queue.shift()!
-    for (const child of all) {
-      if (child.archived || visited.has(child.id) || child.lineage?.role === 'handoff') continue
-      if (child.parentId !== cur && child.lineage?.parentAgentId !== cur) continue
-      if (!isSupervisedWorker(child)) continue
-      if (child.lineage?.notifyParent === false) continue
-      if (isRunning(child)) return true
-      visited.add(child.id)
-      queue.push(child.id)
+const activeSubtreeCache = new WeakMap<Record<string, Agent>, Set<string>>()
+
+function activeNotifyingParentsOf(agents: Record<string, Agent>): Set<string> {
+  const cached = activeSubtreeCache.get(agents)
+  if (cached) return cached
+  const parentsOf = new Map<string, string[]>()
+  const queue: string[] = []
+  for (const child of Object.values(agents)) {
+    if (child.archived || child.lineage?.role === 'handoff') continue
+    if (!isSupervisedWorker(child)) continue
+    if (child.lineage?.notifyParent === false) continue
+    const p1 = child.parentId
+    const p2 = child.lineage?.parentAgentId
+    const parents: string[] = []
+    if (p1) parents.push(p1)
+    if (p2 && p2 !== p1) parents.push(p2)
+    if (parents.length === 0) continue
+    parentsOf.set(child.id, parents)
+    if (isRunning(child)) queue.push(child.id)
+  }
+  const active = new Set<string>()
+  let head = 0
+  while (head < queue.length) {
+    const cur = queue[head++]
+    const parents = parentsOf.get(cur)
+    if (!parents) continue
+    for (const parentId of parents) {
+      if (active.has(parentId)) continue
+      active.add(parentId)
+      if (parentsOf.has(parentId)) queue.push(parentId)
     }
   }
-  return false
+  activeSubtreeCache.set(agents, active)
+  return active
 }
 
-function isWaitingOnWorkers(agent: Agent, agents?: Record<string, Agent>): boolean {
+function isWaitingOnWorkers(agent: Agent, agents?: Record<string, Agent>, activeParents?: Set<string>): boolean {
   if ((agent.waitingOnWorkers ?? 0) > 0) return true
+  if (activeParents) return activeParents.has(agent.id)
   if (!agents) return false
-  return hasActiveNotifyingSubtree(agents, agent.id)
+  return activeNotifyingParentsOf(agents).has(agent.id)
 }
 
 export function islandRowOf(
   agent: Agent,
   providers: readonly Provider[],
   agents?: Record<string, Agent>,
+  activeParents?: Set<string>,
 ): IslandRow | null {
   if (agent.archived) return null
   const supervised = isSupervisedWorker(agent)
@@ -81,7 +100,7 @@ export function islandRowOf(
       : (agent.lastError ?? '')
     return { ...base, stage: 'failed', detail }
   }
-  if (isWaitingOnWorkers(agent, agents)) {
+  if (isWaitingOnWorkers(agent, agents, activeParents)) {
     return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
   }
   if (agent.requiresAttention) return { ...base, stage: 'done', detail: '' }
@@ -89,10 +108,13 @@ export function islandRowOf(
 }
 
 export function islandRowsOf(agents: Record<string, Agent>, providers: readonly Provider[]): IslandRow[] {
-  return Object.values(agents)
-    .map((a) => islandRowOf(a, providers, agents))
-    .filter((r): r is IslandRow => r !== null)
-    .sort((a, b) => ORDER[a.stage] - ORDER[b.stage] || b.at - a.at)
+  const activeParents = activeNotifyingParentsOf(agents)
+  const rows: IslandRow[] = []
+  for (const agent of Object.values(agents)) {
+    const row = islandRowOf(agent, providers, agents, activeParents)
+    if (row !== null) rows.push(row)
+  }
+  return rows.sort((a, b) => ORDER[a.stage] - ORDER[b.stage] || b.at - a.at)
 }
 
 export function islandStateOf(
@@ -101,14 +123,25 @@ export function islandStateOf(
   zh: boolean,
   all = islandRowsOf(agents, providers),
 ): IslandState {
-  const count = (...stages: IslandStage[]) => all.filter((r) => stages.includes(r.stage)).length
+  let waiting = 0
+  let running = 0
+  let failed = 0
+  let limited = 0
+  let done = 0
+  for (const r of all) {
+    if (r.stage === 'waiting' || r.stage === 'question') waiting += 1
+    else if (r.stage === 'running') running += 1
+    else if (r.stage === 'failed') failed += 1
+    else if (r.stage === 'limited') limited += 1
+    else if (r.stage === 'done') done += 1
+  }
   return {
     rows: all.slice(0, MOST),
-    waiting: count('waiting', 'question'),
-    running: count('running'),
-    failed: count('failed'),
-    limited: count('limited'),
-    done: count('done'),
+    waiting,
+    running,
+    failed,
+    limited,
+    done,
     zh,
     bump: 0,
     usage: [],

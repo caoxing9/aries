@@ -25,7 +25,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -480,9 +481,29 @@ function MadePreview({ path }: { path: string }) {
   const { word, icon } = fileKind(name)
   const dir = shortDir(path)
   const ext = extOf(name)
+  const isHtml = ext === 'html' || ext === 'htm'
+  const boxRef = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+
+  useEffect(() => {
+    if (!isHtml || typeof IntersectionObserver === 'undefined') return
+    const el = boxRef.current
+    if (!el) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (entry) setVisible(entry.isIntersecting)
+      },
+      { rootMargin: '300px 0px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isHtml])
+
   if (icon === 'image') return <MadeImage path={path} />
   return (
     <div
+      ref={boxRef}
       className="w-full overflow-hidden rounded-xl border bg-background"
       style={{ maxWidth: `min(100%, ${PREVIEW_W}px)` }}
     >
@@ -493,7 +514,7 @@ function MadePreview({ path }: { path: string }) {
         className="relative flex w-full items-center justify-center overflow-hidden bg-secondary hover:opacity-[0.72]"
         style={{ height: PREVIEW_H }}
       >
-        {ext === 'html' || ext === 'htm' ? (
+        {isHtml && visible ? (
           <iframe
             title={name}
             src={fileUrl(path)}
@@ -534,8 +555,7 @@ export function MadeCards({ paths }: { paths: string[] }) {
     const local = pathsKey ? pathsKey.split('\0').filter((p) => p.startsWith('/') || p.startsWith('~/')) : []
     if (local.length) statPaths(local)
   }, [pathsKey])
-  const stats = useTimelineUi((s) => s.stats)
-  const there = paths.filter((p) => stats[p]?.exists === true && !stats[p].dir)
+  const there = useTimelineUi(useShallow((s) => paths.filter((p) => s.stats[p]?.exists === true && !s.stats[p].dir)))
   const large = there.filter((p) => showsItself(p))
   const small = there.filter((p) => !large.includes(p))
   const shown = all ? large.length : MADE_SHOWN

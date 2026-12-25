@@ -3,7 +3,7 @@ import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import { type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
+import { clearEmptyPictures, notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
 import { withNotes, withQuotes } from '@aries/core/text'
 import {
   client,
@@ -322,6 +322,7 @@ export const imagesJson = (images: ImageInput[]): Json[] =>
   images.map((i) => ({ data: i.data, mimeType: i.mime, name: i.name.replace(/[[\]\n]/g, ' ').trim() }))
 
 function thumbnail(url: string, max = 360): Promise<string> {
+  if (typeof Image === 'undefined' || typeof document === 'undefined') return Promise.resolve(url)
   return new Promise((resolve) => {
     const img = new Image()
     img.onload = () => {
@@ -337,6 +338,8 @@ function thumbnail(url: string, max = 360): Promise<string> {
   })
 }
 
+const sentOwner = new Map<string, string>()
+
 function saveSent(): void {
   const { sent } = get()
   const entries = Object.entries(sent).slice(-SENT_KEPT)
@@ -349,22 +352,36 @@ function saveSent(): void {
   } catch {}
 }
 
-async function keepSent(messageId: string, text: string, images: ImageInput[], files: string[]): Promise<void> {
+export async function keepSent(
+  messageId: string,
+  text: string,
+  images: ImageInput[],
+  files: string[],
+  agentId?: string,
+): Promise<void> {
   if (!images.length && !files.length) return
+  if (agentId) sentOwner.set(messageId, agentId)
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
-  if (whole.length) void window.aries?.pictures?.keep(messageId, text, whole).catch(() => {})
-  const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
+  const keptOnDisk =
+    whole.length && typeof window !== 'undefined'
+      ? window.aries?.pictures?.keep(messageId, text, whole).catch(() => {})
+      : undefined
+  const thumbs = whole.length ? await Promise.all(whole.map((url) => thumbnail(url))) : []
+  await keptOnDisk
+  if (agentId && !sentOwner.has(messageId)) return
+  if (whole.length) clearEmptyPictures(messageId, text)
+  const small: Sent = { thumbs, images: [], imageNames: images.map((i) => i.name), files }
   set((s) => {
     const { [messageId]: _oldId, ...restSent } = s.sent
     const { [text]: _oldText, ...restByText } = s.sentByText
-    return pruneSentCache({ ...restSent, [messageId]: entry }, { ...restByText, [text]: entry }, SENT_KEPT)
-  })
-  const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
-  const small = { ...entry, thumbs }
-  set((s) => {
-    const { [messageId]: _oldId, ...restSent } = s.sent
-    const { [text]: _oldText, ...restByText } = s.sentByText
-    return pruneSentCache({ ...restSent, [messageId]: small }, { ...restByText, [text]: small }, SENT_KEPT)
+    const nextSent = { ...restSent, [messageId]: small }
+    const pruned = pruneSentCache(nextSent, { ...restByText, [text]: small }, SENT_KEPT)
+    if (pruned.sent !== nextSent) {
+      for (const id of Object.keys(nextSent)) {
+        if (!(id in pruned.sent)) sentOwner.delete(id)
+      }
+    }
+    return pruned
   })
   saveSent()
 }
@@ -388,6 +405,7 @@ export async function deliver(
     said,
     images,
     attachments.map((a) => String(a.fileName ?? 'file')),
+    agentId,
   )
   return sendMessage(agentId, said, {
     messageId,
@@ -499,8 +517,112 @@ function flushQueues(): void {
   }
 }
 
+function pruneRemovedAgents(agents: Record<string, Agent>, prevAgents: Record<string, Agent>): void {
+  const removed = new Set<string>()
+  for (const id of Object.keys(prevAgents)) {
+    if (!(id in agents)) removed.add(id)
+  }
+  if (removed.size === 0) return
+  const state = get()
+  const dropRecord = <T>(record: Record<string, T>): [Record<string, T>, boolean] => {
+    let changed = false
+    for (const id of removed) {
+      if (id in record) {
+        changed = true
+        break
+      }
+    }
+    if (!changed) return [record, false]
+    const next = { ...record }
+    for (const id of removed) delete next[id]
+    return [next, true]
+  }
+  const [subagents, subChanged] = dropRecord(state.subagents)
+  const [background, bgChanged] = dropRecord(state.background)
+  const [commands, cmdChanged] = dropRecord(state.commands)
+  const [queues, qChanged] = dropRecord(state.queues)
+  const [held, heldChanged] = dropRecord(state.held)
+  const [attachments, attChanged] = dropRecord(state.attachments)
+  let subTimelines = state.subTimelines
+  let subTlChanged = false
+  if (subChanged) {
+    const removedSubs = new Set<string>()
+    for (const id of removed) {
+      for (const sub of state.subagents[id] ?? []) removedSubs.add(sub.id)
+    }
+    if (removedSubs.size > 0) {
+      for (const subId of removedSubs) {
+        if (subId in subTimelines) {
+          if (!subTlChanged) {
+            subTimelines = { ...subTimelines }
+            subTlChanged = true
+          }
+          delete subTimelines[subId]
+        }
+      }
+    }
+  }
+  const dropOpenSub = !!state.openSub && removed.has(state.openSub.parentId)
+  let sent = state.sent
+  let sentByText = state.sentByText
+  let sentChanged = false
+  const removedSentIds: string[] = []
+  for (const [msgId, owner] of sentOwner) {
+    if (removed.has(owner)) removedSentIds.push(msgId)
+  }
+  if (removedSentIds.length > 0) {
+    const goneEntries = new Set<Sent>()
+    for (const msgId of removedSentIds) {
+      sentOwner.delete(msgId)
+      if (msgId in sent) {
+        if (!sentChanged) {
+          sent = { ...sent }
+          sentChanged = true
+        }
+        goneEntries.add(sent[msgId])
+        delete sent[msgId]
+      }
+    }
+    if (sentChanged && goneEntries.size > 0) {
+      const nextByText: Record<string, Sent> = {}
+      for (const [k, v] of Object.entries(sentByText)) {
+        if (!goneEntries.has(v)) nextByText[k] = v
+      }
+      sentByText = nextByText
+    }
+  }
+  if (
+    !subChanged &&
+    !bgChanged &&
+    !cmdChanged &&
+    !qChanged &&
+    !heldChanged &&
+    !attChanged &&
+    !subTlChanged &&
+    !dropOpenSub &&
+    !sentChanged
+  ) {
+    return
+  }
+  set({
+    ...(subChanged ? { subagents } : {}),
+    ...(bgChanged ? { background } : {}),
+    ...(cmdChanged ? { commands } : {}),
+    ...(qChanged ? { queues } : {}),
+    ...(heldChanged ? { held } : {}),
+    ...(attChanged ? { attachments } : {}),
+    ...(subTlChanged ? { subTimelines } : {}),
+    ...(dropOpenSub ? { openSub: null } : {}),
+    ...(sentChanged ? { sent, sentByText } : {}),
+  })
+  if (sentChanged) saveSent()
+}
+
 useApp.subscribe((s, prev) => {
-  if (s.agents !== prev.agents) flushQueues()
+  if (s.agents !== prev.agents) {
+    pruneRemovedAgents(s.agents, prev.agents)
+    flushQueues()
+  }
 })
 useConversation.subscribe((s, prev) => {
   if (s.queues !== prev.queues || s.held !== prev.held) flushQueues()
@@ -711,8 +833,9 @@ let looking: ReturnType<typeof setInterval> | null = null
 
 export function watchElsewhere(): () => void {
   const look = () => {
+    if (typeof document !== 'undefined' && document.hidden) return
     const ours = Object.values(useApp.getState().agents).some((a) => a.provider.startsWith('claude') && a.sessionId)
-    if (!ours || !window.aries.claudeBackgroundSessions) return
+    if (!ours || !window.aries?.claudeBackgroundSessions) return
     window.aries
       .claudeBackgroundSessions()
       .then((list) => {
@@ -721,11 +844,29 @@ export function watchElsewhere(): () => void {
       })
       .catch(() => {})
   }
-  look()
-  looking ??= setInterval(look, 5000)
-  return () => {
-    if (looking) clearInterval(looking)
+  const start = () => {
+    if (looking || (typeof document !== 'undefined' && document.hidden)) return
+    looking = setInterval(look, 5000)
+  }
+  const stop = () => {
+    if (!looking) return
+    clearInterval(looking)
     looking = null
+  }
+  const onVisibility = () => {
+    if (document.hidden) {
+      stop()
+    } else {
+      look()
+      start()
+    }
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+  look()
+  start()
+  return () => {
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    stop()
   }
 }
 

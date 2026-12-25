@@ -38,7 +38,7 @@ function ReviewBar({ workspace, path, count }: { workspace: Workspace; path: str
         ? t('Send 1 line comment, with a note…')
         : tf('Send {} line comments, with a note…', count)
   return (
-    <div className="flex h-12 w-full max-w-3xl shrink-0 items-center gap-2 self-center rounded-full border border-foreground/10 bg-popover/95 pr-1.5 pl-4 backdrop-blur-xl">
+    <div className="flex h-12 w-full max-w-3xl shrink-0 items-center gap-2 self-center rounded-full border border-foreground/10 bg-popover pr-1.5 pl-4 shadow-sm">
       <Pencil className="size-4 shrink-0 text-muted-foreground" />
       <input
         value={note}

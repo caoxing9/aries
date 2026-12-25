@@ -44,6 +44,7 @@ import {
   openInBrowser,
   openPath,
   pickArtifact,
+  resetBrowserNav,
   setArtifactsKind,
   setArtifactsScope,
   stepArtifact,
@@ -99,10 +100,25 @@ type WebView = HTMLElement & {
   goForward(): void
   reload(): void
   stop(): void
+  loadURL?(url: string): Promise<void>
   canGoBack(): boolean
   canGoForward(): boolean
   getURL(): string
   getTitle(): string
+}
+
+export function nextBrowserNavState(
+  current: { src: string; seq: number },
+  browser: { source: string; navSeq: number },
+): { src: string; seq: number } {
+  return browser.navSeq !== current.seq ? { src: browser.source, seq: browser.navSeq } : current
+}
+
+export function invokeWebView(view: WebView | null, action: (view: WebView) => void): void {
+  if (!view) return
+  try {
+    action(view)
+  } catch {}
 }
 
 export function BrowserTabLabel({ tab = BROWSER_PANEL }: { tab?: string }) {
@@ -119,6 +135,26 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
   const browser = useTimelineUi((s) => s.browsers[tab]) ?? NO_PAGE
   const page = useRef<WebView | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
+  const [nav, setNav] = useState(() => ({ src: browser.url || browser.source, seq: browser.navSeq }))
+  const nextNav = nextBrowserNavState(nav, browser)
+  if (nextNav !== nav) {
+    setNav(nextNav)
+  }
+  const src = nav.src
+  const hasPage = !!src
+  const appliedNav = useRef(nav)
+  useEffect(() => {
+    const prev = appliedNav.current
+    appliedNav.current = nav
+    const view = page.current
+    if (!view || !nav.src || nav.seq === prev.seq || nav.src !== prev.src) return
+    try {
+      void view.loadURL?.(nav.src)?.catch(() => {})
+    } catch {
+      view.setAttribute('src', nav.src)
+    }
+  }, [nav])
+  useEffect(() => () => resetBrowserNav(tab), [tab])
   useEffect(() => {
     const view = page.current
     if (!view) return
@@ -147,7 +183,7 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
       view.removeEventListener('did-navigate-in-page', done)
       view.removeEventListener('page-title-updated', done)
     }
-  }, [browser.source, tab])
+  }, [hasPage, tab])
   const go = () => {
     const url = typed !== null ? addressUrl(typed) : null
     if (url) openInBrowser(url, { tab })
@@ -156,13 +192,17 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
   return (
     <div className="flex h-full flex-col" data-testid="browser-panel">
       <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-2">
-        <Nav label={t('Back')} enabled={browser.canBack} onClick={() => page.current?.goBack()}>
+        <Nav label={t('Back')} enabled={browser.canBack} onClick={() => invokeWebView(page.current, (v) => v.goBack())}>
           <ChevronLeft />
         </Nav>
-        <Nav label={t('Forward')} enabled={browser.canForward} onClick={() => page.current?.goForward()}>
+        <Nav
+          label={t('Forward')}
+          enabled={browser.canForward}
+          onClick={() => invokeWebView(page.current, (v) => v.goForward())}
+        >
           <ChevronRight />
         </Nav>
-        <Nav label={t('Reload')} enabled={!!browser.source} onClick={() => page.current?.reload()}>
+        <Nav label={t('Reload')} enabled={!!src} onClick={() => invokeWebView(page.current, (v) => v.reload())}>
           <RotateCw />
         </Nav>
         <div className="mx-1 flex h-7 min-w-0 flex-1 items-center rounded-lg bg-(--surface1,var(--card)) px-2">
@@ -174,7 +214,7 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
               else if (e.key === 'Escape') setTyped(null)
             }}
             onBlur={() => setTyped(null)}
-            autoFocus={!browser.source}
+            autoFocus={!src}
             placeholder={t('Search or type a URL')}
             aria-label={t('Search or type a URL')}
             className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground"
@@ -189,10 +229,10 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
         </Nav>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {browser.source ? (
+        {src ? (
           <webview
             ref={page as never}
-            src={browser.source}
+            src={src}
             className="absolute inset-0 flex"
             partition="persist:browser"
             allowpopups={'true' as unknown as boolean}

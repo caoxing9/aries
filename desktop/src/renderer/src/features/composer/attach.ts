@@ -25,7 +25,42 @@ export const useComposerUi = create<ComposerUi>(() => ({
   shownCwd: null,
 }))
 
-const kept = new Map<string, Attachment>()
+const MAX_KEPT_KEYS = 20
+const MAX_KEPT_PER_KEY = 24
+const keptByKey = new Map<string, Map<string, Attachment>>()
+
+function rememberAttachment(key: string, attachment: Attachment): void {
+  let bucket = keptByKey.get(key)
+  if (bucket) {
+    keptByKey.delete(key)
+  } else {
+    bucket = new Map()
+  }
+  keptByKey.set(key, bucket)
+  bucket.delete(attachment.id)
+  bucket.set(attachment.id, attachment)
+  while (bucket.size > MAX_KEPT_PER_KEY) {
+    const oldest = bucket.keys().next().value
+    if (oldest === undefined) break
+    bucket.delete(oldest)
+  }
+  while (keptByKey.size > MAX_KEPT_KEYS) {
+    const oldestKey = keptByKey.keys().next().value
+    if (oldestKey === undefined) break
+    keptByKey.delete(oldestKey)
+  }
+}
+
+export function clearKept(key: string): void {
+  keptByKey.delete(key)
+}
+
+export function keptCount(key?: string): number {
+  if (key !== undefined) return keptByKey.get(key)?.size ?? 0
+  let total = 0
+  for (const bucket of keptByKey.values()) total += bucket.size
+  return total
+}
 
 const isChipped = (a: Attachment): boolean => !(a.kind === 'file' && a.context)
 
@@ -34,12 +69,13 @@ export function syncFromDoc(key: string): void {
   if (!state) return
   const ids = [...new Set(chipsOf(state).flatMap((c) => (c.data.kind === 'attachment' ? [c.data.id] : [])))]
   const now = useConversation.getState().attachments[key] ?? []
-  now.forEach((a) => kept.set(a.id, a))
+  now.forEach((a) => rememberAttachment(key, a))
   const byId = new Map(now.map((a) => [a.id, a]))
+  const bucket = keptByKey.get(key)
   const next = [
     ...now.filter((a) => !isChipped(a)),
     ...ids.flatMap((id) => {
-      const a = byId.get(id) ?? kept.get(id)
+      const a = byId.get(id) ?? bucket?.get(id)
       return a ? [a] : []
     }),
   ]
@@ -50,10 +86,15 @@ export function syncFromDoc(key: string): void {
 useConversation.subscribe((s, prev) => {
   if (s.attachments === prev.attachments) return
   for (const key of new Set([...Object.keys(s.attachments), ...Object.keys(prev.attachments)])) {
+    const present = key in s.attachments
     const next = s.attachments[key] ?? []
     const before = prev.attachments[key] ?? []
-    if (next === before) continue
-    next.forEach((a) => kept.set(a.id, a))
+    if (next === before && present === key in prev.attachments) continue
+    if (!present) {
+      keptByKey.delete(key)
+    } else {
+      next.forEach((a) => rememberAttachment(key, a))
+    }
     const state = stateOf(key) ?? existingSession(key)
     const inDoc = new Set(state ? chipsOf(state).flatMap((c) => (c.data.kind === 'attachment' ? [c.data.id] : [])) : [])
     const had = new Set(before.map((a) => a.id))
@@ -73,6 +114,13 @@ useConversation.subscribe((s, prev) => {
       )
       viewOf(key)?.focus()
     }
+  }
+})
+
+useApp.subscribe((s, prev) => {
+  if (s.agents === prev.agents) return
+  for (const id of Object.keys(prev.agents)) {
+    if (!(id in s.agents)) keptByKey.delete(id)
   }
 })
 

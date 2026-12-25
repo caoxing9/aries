@@ -15,6 +15,7 @@ import {
 } from '@aries/core/subagents'
 import { cn } from '@/lib/utils'
 import { type Timeline as TimelineState, useApp } from '@/store/app'
+import { useLayout } from '@/store/layout'
 import { useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
 import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
@@ -38,11 +39,13 @@ export function SubagentView({
   parentId,
   id,
   embedded = false,
+  active = true,
   siblingNav,
 }: {
   parentId: string
   id: string
   embedded?: boolean
+  active?: boolean
   siblingNav?: ReactNode
 }) {
   useZh()
@@ -51,6 +54,8 @@ export function SubagentView({
   const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const siblingWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, parentId)))
   const siblingSubs = useConversation((s) => s.subagents[parentId] ?? NO_SUBS)
+  const panelActive = useLayout((s) => !embedded || (s.explorerOpen && s.right === 'workers'))
+  const visible = active && panelActive
   const sub = siblingSubs.find((x) => x.id === id)
   const state = useConversation((s) => s.subTimelines[id])
   const running = sub?.status === 'running'
@@ -60,24 +65,39 @@ export function SubagentView({
   )
 
   useEffect(() => {
+    if (!visible) return
     if (!useConversation.getState().subTimelines[id]) void loadSubTimeline(parentId, id)
-  }, [parentId, id])
+  }, [parentId, id, visible])
 
   useEffect(() => {
-    if (!running) return
-    const poll = () => {
-      if (!document.hidden) void loadSubTimeline(parentId, id, true)
+    if (!running || !visible) return
+    let timer: ReturnType<typeof setInterval> | null = null
+    const start = () => {
+      if (timer || (typeof document !== 'undefined' && document.hidden)) return
+      timer = setInterval(() => {
+        if (!document.hidden) void loadSubTimeline(parentId, id, true)
+      }, POLL_MS)
     }
-    const timer = setInterval(poll, POLL_MS)
+    const stop = () => {
+      if (!timer) return
+      clearInterval(timer)
+      timer = null
+    }
     const onVisibility = () => {
-      if (!document.hidden) void loadSubTimeline(parentId, id, true)
+      if (document.hidden) {
+        stop()
+      } else {
+        void loadSubTimeline(parentId, id, true)
+        start()
+      }
     }
     document.addEventListener('visibilitychange', onVisibility)
+    start()
     return () => {
-      clearInterval(timer)
+      stop()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [parentId, id, running])
+  }, [parentId, id, running, visible])
 
   useEffect(() => {
     if (embedded) return

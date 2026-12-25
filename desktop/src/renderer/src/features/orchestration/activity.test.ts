@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { agentOf } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
-import { formatElapsed, workerActivitySummary } from './activity'
+import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
 
 describe('orchestration activity helpers', () => {
   it('formats elapsed durations compactly', () => {
@@ -60,5 +60,43 @@ describe('orchestration activity helpers', () => {
       },
     })!
     expect(workerActivitySummary(done)).toContain('+24 −3')
+  })
+
+  it('pauses subscribeTick when document is hidden and immediately fires on visibility return', () => {
+    vi.useFakeTimers()
+    const listeners = new Set<() => void>()
+    let hidden = false
+    const prevDoc = globalThis.document
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        get hidden() {
+          return hidden
+        },
+        addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+        removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      },
+    })
+    const onTick = vi.fn()
+    const unsub = subscribeTick(onTick)
+    try {
+      vi.advanceTimersByTime(3000)
+      expect(onTick).toHaveBeenCalledTimes(3)
+
+      hidden = true
+      for (const fn of listeners) fn()
+      vi.advanceTimersByTime(10_000)
+      expect(onTick).toHaveBeenCalledTimes(3)
+
+      hidden = false
+      for (const fn of listeners) fn()
+      expect(onTick).toHaveBeenCalledTimes(4)
+      vi.advanceTimersByTime(2000)
+      expect(onTick).toHaveBeenCalledTimes(6)
+    } finally {
+      unsub()
+      vi.useRealTimers()
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
+    }
   })
 })

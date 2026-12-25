@@ -26,6 +26,26 @@ const OCTAGON =
 const RUNES = small.RUNES
 const RINGS = `${circle(350)} ${circle(318)} ${circle(170)}`
 
+function inferMarkPx(size: number | undefined, className: string | undefined): number | null {
+  if (size !== undefined && size > 0) return size
+  if (!className) return 16
+  let inferred: number | null = 16
+  for (const token of className.split(/\s+/)) {
+    const plain = /^size-(\d+(?:\.\d+)?)$/.exec(token)
+    if (plain) {
+      inferred = Number(plain[1]) * 4
+      continue
+    }
+    const arbPx = /^size-\[(\d+(?:\.\d+)?)px\]$/.exec(token)
+    if (arbPx) {
+      inferred = Number(arbPx[1])
+      continue
+    }
+    if (/^(?:size|w)-/.test(token)) inferred = null
+  }
+  return inferred
+}
+
 export function Mark({ size = 72, animate = false }: { size?: number; animate?: boolean }) {
   const icon = useSettings((s) => s.appIcon)
   if (icon !== 'ember') return <IconMark icon={icon} size={size} animate={animate} />
@@ -57,6 +77,7 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
         icon={icon}
         ground={small.tileIsDark(icon) ? 'dark' : 'light'}
         still={!animate}
+        size={Math.round(size * (horns ? 0.72 : 0.76))}
         className={horns ? 'size-[72%] translate-y-[2.5%]' : 'size-[76%]'}
       />
     </div>
@@ -81,32 +102,28 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
             <stop offset=".6" stopColor="#0d0a0a" />
             <stop offset="1" stopColor="#050404" />
           </radialGradient>
+          <radialGradient id={`${id}-glow`} cx=".5" cy=".5" r=".5">
+            <stop offset="0" stopColor="#e2683f" stopOpacity=".28" />
+            <stop offset=".5" stopColor="#e2683f" stopOpacity=".14" />
+            <stop offset=".8" stopColor="#e2683f" stopOpacity=".04" />
+            <stop offset="1" stopColor="#e2683f" stopOpacity="0" />
+          </radialGradient>
           <linearGradient id={`${id}-neon`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#ffe6d3" />
             <stop offset=".5" stopColor="#f6a073" />
             <stop offset="1" stopColor="#e06a40" />
           </linearGradient>
-          <filter id={`${id}-b5`} x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="5" />
-          </filter>
-          <filter id={`${id}-b18`} x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="18" />
-          </filter>
-          <filter id={`${id}-b90`} x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="90" />
-          </filter>
           <path id={`${id}-runes`} d={circle(325)} />
         </defs>
         <rect width="1024" height="1024" fill={`url(#${id}-bg)`} />
-        <circle cx={C} cy={C} r="330" fill="#e2683f" opacity=".22" filter={`url(#${id}-b90)`} />
-        <g fill="none" stroke={neon} strokeLinejoin="round">
-          <path d={RINGS} strokeWidth="26" opacity=".45" filter={`url(#${id}-b18)`} />
-          <g opacity=".45">
-            <path d={STAR} className="mark-star" strokeWidth="26" filter={`url(#${id}-b18)`} />
-          </g>
-          <path d={RINGS} strokeWidth="9" opacity=".8" filter={`url(#${id}-b5)`} />
-          <g opacity=".8">
-            <path d={STAR} className="mark-star" strokeWidth="9" filter={`url(#${id}-b5)`} />
+        <circle cx={C} cy={C} r="460" fill={`url(#${id}-glow)`} />
+        <g fill="none" stroke={neon} strokeLinejoin="round" strokeLinecap="round">
+          <path d={RINGS} strokeWidth="34" opacity=".12" />
+          <path d={RINGS} strokeWidth="18" opacity=".24" />
+          <g className="mark-star">
+            <path d={STAR} strokeWidth="34" opacity=".12" />
+            <path d={STAR} strokeWidth="18" opacity=".26" />
+            <path d={STAR} strokeWidth="9" />
           </g>
         </g>
         <g className="mark-turn" fill="none" stroke={neon}>
@@ -125,15 +142,6 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
             <textPath href={`#${id}-runes`}>{RUNES}</textPath>
           </text>
         </g>
-        <path
-          d={STAR}
-          className="mark-star"
-          fill="none"
-          stroke={neon}
-          strokeWidth="9"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
         <path
           d={circle(170)}
           className="mark-turn-back slow"
@@ -155,27 +163,32 @@ export function WorkingMark({
   icon: given,
   ground,
   still,
+  size,
 }: {
   className?: string
   label?: string
   icon?: AppIconId
   ground?: 'dark' | 'light'
   still?: boolean
+  size?: number
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const ref = useRef<SVGSVGElement>(null)
-  const [px, setPx] = useState(16)
+  const inferredPx = inferMarkPx(size, className)
+  const [measuredPx, setMeasuredPx] = useState(16)
   const inUse = useSettings((s) => s.appIcon)
   const prefersDark = useSyncExternalStore(subscribeDark, () => darkQuery.matches)
   useLayoutEffect(() => {
+    if (inferredPx !== null) return
     const w = ref.current?.getBoundingClientRect().width
-    if (w) setPx(w)
-  }, [className])
+    if (w && w !== measuredPx) setMeasuredPx(w)
+  }, [inferredPx, className, measuredPx])
+  const px = inferredPx ?? measuredPx
   const classes = cn('mark-working size-4 shrink-0 overflow-visible text-primary', className)
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
   const motif = themed || look.motif === 'horns' ? look.motif : 'circle'
-  const style: Record<string, string | number> = { ['--star']: small.STAR_LENGTH }
+  const style: Record<string, string | number> = {}
   let lookAttr: string | undefined
   if (themed && ground) {
     const p = ground === 'dark' ? look.dark : (look.light ?? look.dark)
@@ -222,7 +235,7 @@ export function WorkingMark({
         <path id={`${id}-runes`} d={small.RUNES_PATH} />
       </defs>
       {motif === 'horns' ? (
-        <HornsDrawing id={id} paint={paint} px={px} />
+        <HornsDrawing paint={paint} px={px} />
       ) : motif === 'goo' ? (
         <GooDrawing paint={paint} m={m} />
       ) : motif === 'jelly' ? (
@@ -238,24 +251,12 @@ export function WorkingMark({
   )
 }
 
-function HornsDrawing({ id, paint, px }: { id: string; paint: string; px: number }) {
+function HornsDrawing({ paint, px }: { paint: string; px: number }) {
   const horns = small.hornsAt(px)
   return (
     <>
-      <clipPath id={`${id}-horns`}>
-        <path d={horns} />
-      </clipPath>
       <path d={horns} fill={paint} opacity={small.HORNS_GHOST} />
-      <g
-        clipPath={`url(#${id}-horns)`}
-        fill="none"
-        stroke={paint}
-        strokeDasharray={small.HORNS_DASH}
-        style={{ ['--horns' as string]: small.HORNS_LENGTH } as CSSProperties}
-      >
-        <path className="mark-horns" d={small.HORNS_BODY} strokeWidth={small.HORNS_BRUSH.body} />
-        <path className="mark-horns" d={small.HORNS_LINE} strokeWidth={small.HORNS_BRUSH.line} />
-      </g>
+      <path className="mark-horns" d={horns} fill={paint} />
     </>
   )
 }
@@ -284,10 +285,10 @@ function CircleDrawing({ id, paint, m }: { id: string; paint: string; m: number 
         />
         <path d={small.OCTAGON} strokeWidth={halo(W.octagon)} opacity={small.HALO.opacity * small.OPACITY.octagon} />
         <path d={small.OCTAGON} strokeWidth={W.octagon * m} opacity={small.OPACITY.octagon} />
-        <g opacity={small.HALO.opacity}>
-          <path className="mark-working-star" d={small.STAR} strokeWidth={halo(W.star)} />
+        <g className="mark-working-star">
+          <path d={small.STAR} strokeWidth={halo(W.star)} opacity={small.HALO.opacity} />
+          <path d={small.STAR} strokeWidth={W.star * m} />
         </g>
-        <path className="mark-working-star" d={small.STAR} strokeWidth={W.star * m} />
       </g>
       <g className="mark-working-runes">
         <text
@@ -333,7 +334,6 @@ function GooDrawing({ paint, m }: { paint: string; m: number }) {
           strokeWidth={GW.star * m}
           strokeLinejoin="round"
           strokeLinecap="round"
-          style={{ ['--star' as string]: small.GOO_STAR_LENGTH } as CSSProperties}
         />
         <path d={small.GOO_GLOSS} stroke="#fff" strokeWidth={10 * m} strokeLinecap="round" opacity={0.8} />
       </g>
@@ -413,18 +413,57 @@ const typing = (() => {
   const listeners = new Set<() => void>()
   let timer: ReturnType<typeof setInterval> | undefined
   let tick = ascii.asciiTick(Date.now())
-  return {
-    subscribe(onChange: () => void) {
-      listeners.add(onChange)
-      timer ??= setInterval(() => {
+  let watchingVisibility = false
+
+  const stop = () => {
+    if (timer !== undefined) {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+
+  const sync = () => {
+    const hidden = typeof document !== 'undefined' && document.hidden
+    if (!listeners.size || hidden) {
+      stop()
+      return
+    }
+    if (timer === undefined) {
+      tick = ascii.asciiTick(Date.now())
+      timer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) {
+          stop()
+          return
+        }
         tick = ascii.asciiTick(Date.now())
         listeners.forEach((l) => l())
       }, ascii.ASCII_FRAME)
+    }
+  }
+
+  const onVisibility = () => {
+    sync()
+    if (typeof document !== 'undefined' && !document.hidden && listeners.size) {
+      listeners.forEach((l) => l())
+    }
+  }
+
+  return {
+    subscribe(onChange: () => void) {
+      listeners.add(onChange)
+      if (!watchingVisibility && typeof document !== 'undefined') {
+        watchingVisibility = true
+        document.addEventListener('visibilitychange', onVisibility)
+      }
+      sync()
       return () => {
         listeners.delete(onChange)
         if (!listeners.size) {
-          clearInterval(timer)
-          timer = undefined
+          stop()
+          if (watchingVisibility && typeof document !== 'undefined') {
+            watchingVisibility = false
+            document.removeEventListener('visibilitychange', onVisibility)
+          }
         }
       }
     },
@@ -576,28 +615,24 @@ function LotusDrawing({ id, px, dark }: { id: string; px: number; dark: boolean 
         const sheen = ring.kind === 'glass' ? 0.6 : undefined
         return (
           <g key={ring.index} className={cn('mark-lotus-ring', ring.step > 0 && `mark-lotus-${tier}-${ring.step}`)}>
-            <g
-              style={tiny || ring.kind === 'glass' ? undefined : { filter: `drop-shadow(0 16px 16px ${look.shadow})` }}
-            >
-              {ring.petals.map((petal, i) => (
-                <g key={i} transform={`translate(${c} ${c}) rotate(${petal.angle.toFixed(2)})`}>
-                  <g className="mark-lotus-petal">
-                    <g
-                      transform={`translate(0 ${-ring.base}) rotate(${petal.lean.toFixed(2)}) scale(${petal.sx.toFixed(3)} ${petal.sy.toFixed(3)})`}
-                    >
-                      <use href={`#${id}-u${ring.index}`} />
-                      {ring.kind !== 'core' && (
-                        <>
-                          <use href={shape} fill={paint(`x${petal.sheen[0]}`)} opacity={sheen} />
-                          <use href={shape} fill={paint(`y${petal.sheen[1]}`)} opacity={sheen} />
-                        </>
-                      )}
-                      <use href={`#${id}-o${ring.index}`} />
-                    </g>
+            {ring.petals.map((petal, i) => (
+              <g key={i} transform={`translate(${c} ${c}) rotate(${petal.angle.toFixed(2)})`}>
+                <g className="mark-lotus-petal">
+                  <g
+                    transform={`translate(0 ${-ring.base}) rotate(${petal.lean.toFixed(2)}) scale(${petal.sx.toFixed(3)} ${petal.sy.toFixed(3)})`}
+                  >
+                    <use href={`#${id}-u${ring.index}`} />
+                    {ring.kind !== 'core' && (
+                      <>
+                        <use href={shape} fill={paint(`x${petal.sheen[0]}`)} opacity={sheen} />
+                        <use href={shape} fill={paint(`y${petal.sheen[1]}`)} opacity={sheen} />
+                      </>
+                    )}
+                    <use href={`#${id}-o${ring.index}`} />
                   </g>
                 </g>
-              ))}
-            </g>
+              </g>
+            ))}
           </g>
         )
       })}

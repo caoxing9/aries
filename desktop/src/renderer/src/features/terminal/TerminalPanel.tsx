@@ -17,6 +17,7 @@ import {
   killTerminal,
   sendInput,
   sendResize,
+  setScreenActive,
   showTerminal,
   type TerminalInfo,
   useTerminals,
@@ -35,6 +36,9 @@ function Screen({ id, active }: { id: string; active: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<{ term: Terminal; fit: () => void } | null>(null)
   const focusAsked = useTerminals((s) => s.focusAsked)
+
+  const activeRef = useRef(active)
+  activeRef.current = active
 
   useEffect(() => {
     const el = host.current
@@ -69,12 +73,16 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     }
     term.current = { term: t, fit }
     fit()
-    const detach = attachScreen(id, {
-      write: (data, reset) => {
-        if (reset) t.reset()
-        if (data) t.write(data)
+    const detach = attachScreen(
+      id,
+      {
+        write: (data, reset) => {
+          if (reset) t.reset()
+          if (data) t.write(data)
+        },
       },
-    })
+      activeRef.current,
+    )
     sendResize(id, t.cols, t.rows)
     const input = t.onData((data) => sendInput(id, data))
     const resized = t.onResize(({ cols, rows }) => sendResize(id, cols, rows))
@@ -106,11 +114,12 @@ function Screen({ id, active }: { id: string; active: boolean }) {
   }, [id])
 
   useEffect(() => {
+    setScreenActive(id, active)
     if (!active || !term.current || !host.current) return
     term.current.fit()
     if (focusAsked) askTerminalFocus(false)
     if (focusAsked || !typingElsewhere(host.current)) term.current.term.focus()
-  }, [active, focusAsked])
+  }, [id, active, focusAsked])
 
   return (
     <div

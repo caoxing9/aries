@@ -1231,6 +1231,42 @@ function SessionInspectorBody({
   )
 }
 
+const triggerSummaryCache = new WeakMap<Record<string, Agent>, Map<string, string>>()
+
+function triggerWorkerSummary(agents: Record<string, Agent>, agentId: string): string {
+  let byAgent = triggerSummaryCache.get(agents)
+  if (!byAgent) {
+    byAgent = new Map()
+    triggerSummaryCache.set(agents, byAgent)
+  }
+  const hit = byAgent.get(agentId)
+  if (hit !== undefined) return hit
+  const self = agents[agentId]
+  const paused = self ? isCollaborationPaused(self) : false
+  const pendingInbox = self?.pendingInboxCount ?? 0
+  let needs = 0
+  let running = 0
+  let ready = 0
+  for (const a of supervisedWorkersOf(agents, agentId)) {
+    if (a.pending.length > 0) needs++
+    if (isRunning(a)) running++
+    else if (isWorkerActionableForApply(a, self)) {
+      ready++
+    }
+  }
+  const summary = `${paused ? 1 : 0}:${needs}:${running}:${pendingInbox}:${ready}`
+  byAgent.set(agentId, summary)
+  return summary
+}
+
+function countRunningSubagents(list: Subagent[]): number {
+  let count = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].status === 'running') count++
+  }
+  return count
+}
+
 export function SessionInspectorTrigger({
   agent,
   open,
@@ -1245,26 +1281,8 @@ export function SessionInspectorTrigger({
   useZh()
   const agentId = agent?.id
 
-  const workerSummary = useApp((s): string => {
-    if (!agentId) return ''
-    const self = s.agents[agentId]
-    const paused = self ? isCollaborationPaused(self) : false
-    const pendingInbox = self?.pendingInboxCount ?? 0
-    let needs = 0
-    let running = 0
-    let ready = 0
-    for (const a of supervisedWorkersOf(s.agents, agentId)) {
-      if (a.pending.length > 0) needs++
-      if (isRunning(a)) running++
-      else if (isWorkerActionableForApply(a, self)) {
-        ready++
-      }
-    }
-    return `${paused ? 1 : 0}:${needs}:${running}:${pendingInbox}:${ready}`
-  })
-  const runningSubs = useConversation((s) =>
-    agentId ? (s.subagents[agentId] ?? NO_SUBS).filter((x) => x.status === 'running').length : 0,
-  )
+  const workerSummary = useApp((s): string => (agentId ? triggerWorkerSummary(s.agents, agentId) : ''))
+  const runningSubs = useConversation((s) => (agentId ? countRunningSubagents(s.subagents[agentId] ?? NO_SUBS) : 0))
 
   const [pausedFlag, needsCount, runningWorkers, pendingInbox, readyCount] = workerSummary
     ? workerSummary.split(':').map(Number)

@@ -1,5 +1,5 @@
 import { Copy, FileText, GitBranch, MoreHorizontal, Pencil, RotateCw, TextQuote, Undo2 } from 'lucide-react'
-import { createContext, type RefObject, useContext, useEffect, useState } from 'react'
+import { createContext, type RefObject, useContext, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,7 +13,6 @@ import { isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify, setDraft, useApp } from '@/store/app'
-import { chosenIn } from '../timeline/Notes'
 import { messageWords, sentAt } from '@aries/core/text'
 import { type RewindMode, rewindModes } from '@aries/core/conversation'
 import { putMessageBack } from '../composer/actions'
@@ -56,14 +55,26 @@ const copy = (text: string) => {
   notify(t('Copied'))
 }
 
+function selectedTextIn(root: HTMLElement | null): string | null {
+  if (!root || typeof window === 'undefined') return null
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null
+  const range = sel.getRangeAt(0)
+  if (!root.contains(range.commonAncestorContainer)) return null
+  const words = sel.toString().trim()
+  return words || null
+}
+
 function Action({
   label,
   onClick,
+  onMouseDown,
   lit,
   children,
 }: {
   label: string
   onClick: () => void
+  onMouseDown?: () => void
   lit?: boolean
   children: React.ReactNode
 }) {
@@ -73,7 +84,10 @@ function Action({
         <button
           type="button"
           aria-label={label}
-          onMouseDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => {
+            e.preventDefault()
+            onMouseDown?.()
+          }}
           onClick={onClick}
           className={cn(
             'flex size-[26px] items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-3.5',
@@ -183,17 +197,13 @@ export function ReplyActions({
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
   const [chosen, setChosen] = useState<string | null>(null)
-  useEffect(() => {
-    const look = () => {
-      const el = root.current
-      setChosen(el ? (chosenIn(el)?.words ?? null) : null)
-    }
-    document.addEventListener('selectionchange', look)
-    return () => document.removeEventListener('selectionchange', look)
-  }, [root])
+  const refreshChosen = () => setChosen(selectedTextIn(root.current))
   const time = sentAt(at)
   return (
     <div
+      onMouseEnter={refreshChosen}
+      onFocus={refreshChosen}
+      onMouseLeave={() => setChosen(null)}
       className={cn(
         'flex h-7 items-center gap-0.5 opacity-0 transition-opacity',
         !inline && 'mt-0.5',
@@ -213,8 +223,10 @@ export function ReplyActions({
           <Action
             label={t('Quote in a message')}
             lit={!!chosen}
+            onMouseDown={refreshChosen}
             onClick={() => {
-              quoteInComposer(agent.id, chosen ?? text)
+              const picked = selectedTextIn(root.current) ?? chosen
+              quoteInComposer(agent.id, picked ?? text)
               ctx.focusComposer?.()
             }}
           >

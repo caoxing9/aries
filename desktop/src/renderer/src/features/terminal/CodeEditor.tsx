@@ -11,7 +11,7 @@ import {
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorState, type Extension, Text } from '@codemirror/state'
 import {
   crosshairCursor,
   drawSelection,
@@ -27,7 +27,7 @@ import {
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 import './editor.css'
-import { useFiles } from './files'
+import { registerDraftBinding, useFiles } from './files'
 
 const theme = EditorView.theme({
   '&': { height: '100%', fontSize: '12.5px', color: 'var(--foreground)', backgroundColor: 'var(--background)' },
@@ -94,15 +94,26 @@ const highlight = HighlightStyle.define([
 
 interface Kept {
   state?: EditorState
+  view?: EditorView
+  savedDoc: Text
   version: number
   language: Compartment
-  handlers: { current: { onChange: (text: string) => void; onSave: () => void } }
+  languageLoaded?: string
+  unregisterBinding?: () => void
+  handlers: {
+    current: { onDirtyChange?: (dirty: boolean) => void; onChange?: (text: string) => void; onSave: () => void }
+  }
 }
 
 const kept = new Map<string, Kept>()
 
 useFiles.subscribe((s) => {
-  for (const key of kept.keys()) if (!s.files[key]) kept.delete(key)
+  for (const [key, entry] of kept) {
+    if (!s.files[key]) {
+      entry.unregisterBinding?.()
+      kept.delete(key)
+    }
+  }
 })
 
 async function languageOf(name: string): Promise<Extension | null> {
@@ -147,7 +158,10 @@ function extensionsOf(k: Kept): Extension[] {
     k.language.of([]),
     theme,
     EditorView.updateListener.of((u) => {
-      if (u.docChanged) k.handlers.current.onChange(u.state.doc.toString())
+      if (!u.docChanged) return
+      const h = k.handlers.current
+      if (h.onDirtyChange) h.onDirtyChange(!u.state.doc.eq(k.savedDoc))
+      if (h.onChange) h.onChange(u.state.doc.toString())
     }),
   ]
 }
@@ -157,6 +171,7 @@ export function CodeEditor({
   version,
   fileName,
   doc,
+  onDirtyChange,
   onChange,
   onSave,
 }: {
@@ -164,32 +179,56 @@ export function CodeEditor({
   version: number
   fileName: string
   doc: string
-  onChange: (text: string) => void
+  onDirtyChange?: (dirty: boolean) => void
+  onChange?: (text: string) => void
   onSave: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
-  const handlers = useRef({ onChange, onSave })
-  handlers.current = { onChange, onSave }
+  const handlers = useRef({ onDirtyChange, onChange, onSave })
+  handlers.current = { onDirtyChange, onChange, onSave }
 
   useEffect(() => {
     if (!host.current) return
     let k = kept.get(stateKey)
     if (!k || k.version !== version || !k.state) {
-      k = { version, language: new Compartment(), handlers }
-      k.state = EditorState.create({ doc, extensions: extensionsOf(k) })
-      kept.set(stateKey, k)
+      k?.unregisterBinding?.()
+      const savedText = useFiles.getState().files[stateKey]?.saved ?? doc
+      const savedDoc = Text.of(savedText.split(/\r\n|\r|\n/))
+      const entry: Kept = { version, language: new Compartment(), savedDoc, handlers }
+      entry.state = EditorState.create({ doc, extensions: extensionsOf(entry) })
+      if (doc === savedText) entry.savedDoc = entry.state.doc
+      entry.unregisterBinding = registerDraftBinding(stateKey, {
+        read: () => (entry.view ? entry.view.state.doc.toString() : (entry.state?.doc.toString() ?? doc)),
+        onSaved: (content) => {
+          const curDoc = entry.view ? entry.view.state.doc : entry.state?.doc
+          if (curDoc && curDoc.length === content.length && curDoc.toString() === content) {
+            entry.savedDoc = curDoc
+            return false
+          }
+          entry.savedDoc = Text.of(content.split(/\r\n|\r|\n/))
+          return curDoc ? !curDoc.eq(entry.savedDoc) : false
+        },
+      })
+      kept.set(stateKey, entry)
+      k = entry
     }
     k.handlers = handlers
     const mine = k
     const view = new EditorView({ state: mine.state, parent: host.current })
+    mine.view = view
     let alive = true
-    void languageOf(fileName).then((ext) => {
-      if (alive && ext) view.dispatch({ effects: mine.language.reconfigure(ext) })
-    })
+    if (mine.languageLoaded !== fileName) {
+      void languageOf(fileName).then((ext) => {
+        if (!alive) return
+        mine.languageLoaded = fileName
+        if (ext) view.dispatch({ effects: mine.language.reconfigure(ext) })
+      })
+    }
     view.focus()
     return () => {
       alive = false
       mine.state = view.state
+      if (mine.view === view) mine.view = undefined
       view.destroy()
     }
   }, [stateKey, version, fileName])

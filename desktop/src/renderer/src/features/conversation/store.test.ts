@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { client } from '@/store/app'
+import type { Agent } from '@aries/core/model'
+import { client, useApp } from '@/store/app'
+import { findPictures, picturesKey, useTimelineUi } from '../timeline/store'
+import { scrollFindRangeIntoView } from './Find'
 import {
   capRecord,
   commandsKey,
+  keepSent,
   loadCommands,
   mergeSubTimelineItems,
   pruneSentCache,
   type Sent,
   useConversation,
+  watchElsewhere,
 } from './store'
 import type { Item } from '@aries/core/timeline'
 
@@ -102,5 +107,291 @@ describe('sub-timeline merging & cache bounds', () => {
     expect('m-0' in pruned.sent).toBe(false)
     expect('text-0' in pruned.sentByText).toBe(false)
     expect('m-99' in pruned.sent).toBe(true)
+  })
+
+  it('drops full uncompressed images from sent cache once thumbnails exist and prunes slices for removed agents', async () => {
+    const mk = (id: string): Agent => ({
+      id,
+      provider: 'claude',
+      cwd: '/repo',
+      title: id,
+      status: 'idle',
+      archived: false,
+      pinned: false,
+      requiresAttention: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      lastUserMessageAt: '2026-01-01T00:00:00Z',
+      modes: [],
+      pending: [],
+    })
+    useApp.setState({ agents: { a1: mk('a1'), a2: mk('a2') } })
+    await keepSent('msg-1', 'hello', [{ name: 'pic.png', mime: 'image/png', data: 'AAAA' }], ['doc.txt'], 'a1')
+    const saved = useConversation.getState().sent['msg-1']
+    expect(saved).toBeDefined()
+    expect(saved?.images).toEqual([])
+    expect(saved?.thumbs).toHaveLength(1)
+    expect(saved?.files).toEqual(['doc.txt'])
+
+    useConversation.setState((s) => ({
+      subagents: {
+        ...s.subagents,
+        a1: [{ id: 'sub-1', parentId: 'a1', title: 'S1', subtitle: '', status: 'completed', swarm: false }],
+        a2: [{ id: 'sub-2', parentId: 'a2', title: 'S2', subtitle: '', status: 'completed', swarm: false }],
+      },
+      subTimelines: {
+        ...s.subTimelines,
+        'sub-1': { items: [], loading: false },
+        'sub-2': { items: [], loading: false },
+      },
+      background: { ...s.background, a1: [], a2: [] },
+      commands: { ...s.commands, a1: [], a2: [] },
+      queues: { ...s.queues, a1: [], a2: [] },
+    }))
+
+    useApp.setState({ agents: { a2: mk('a2') } })
+    const st = useConversation.getState()
+    expect(st.subagents.a1).toBeUndefined()
+    expect(st.subTimelines['sub-1']).toBeUndefined()
+    expect(st.background.a1).toBeUndefined()
+    expect(st.commands.a1).toBeUndefined()
+    expect(st.queues.a1).toBeUndefined()
+    expect(st.sent['msg-1']).toBeUndefined()
+    expect(st.subagents.a2).toHaveLength(1)
+    expect(st.subTimelines['sub-2']).toBeDefined()
+  })
+
+  it('pauses watchElsewhere polling while document is hidden and refreshes immediately when visible', () => {
+    vi.useFakeTimers()
+    const listeners = new Set<() => void>()
+    let hidden = false
+    const prevDoc = globalThis.document
+    const prevWin = globalThis.window
+    const claudeBackgroundSessions = vi.fn(async () => ['sess-1'])
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        get hidden() {
+          return hidden
+        },
+        addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+        removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      },
+    })
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { aries: { claudeBackgroundSessions } },
+    })
+    const mk = (id: string): Agent => ({
+      id,
+      provider: 'claude',
+      cwd: '/repo',
+      title: id,
+      sessionId: 'sess-1',
+      status: 'idle',
+      archived: false,
+      pinned: false,
+      requiresAttention: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      lastUserMessageAt: '2026-01-01T00:00:00Z',
+      modes: [],
+      pending: [],
+    })
+    useApp.setState({ agents: { a1: mk('a1') } })
+    const stop = watchElsewhere()
+    try {
+      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(5000)
+      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(2)
+
+      hidden = true
+      for (const fn of listeners) fn()
+      vi.advanceTimersByTime(20_000)
+      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(2)
+
+      hidden = false
+      for (const fn of listeners) fn()
+      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+      vi.useRealTimers()
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+    }
+  })
+
+  it('clears empty cached pictures and retries in-flight findPictures after keepSent finishes writing to disk', async () => {
+    const prevWin = globalThis.window
+    let resolveKeepA!: () => void
+    let resolveKeepB!: () => void
+    let resolveFindB!: (value: string[]) => void
+    let savedA = false
+    let savedB = false
+    let findBCalls = 0
+    const keep = vi.fn((messageId: string) => {
+      if (messageId === 'pic-a') {
+        return new Promise<void>((resolve) => {
+          resolveKeepA = () => {
+            savedA = true
+            resolve()
+          }
+        })
+      }
+      return new Promise<void>((resolve) => {
+        resolveKeepB = () => {
+          savedB = true
+          resolve()
+        }
+      })
+    })
+    const find = vi.fn((_cwd: string, messageId: string) => {
+      if (messageId === 'pic-a') return Promise.resolve(savedA ? ['data:image/png;base64,FULL_A'] : [])
+      findBCalls += 1
+      if (findBCalls === 1) {
+        return new Promise<string[]>((resolve) => {
+          resolveFindB = resolve
+        })
+      }
+      return Promise.resolve(savedB ? ['data:image/png;base64,FULL_B'] : [])
+    })
+    vi.spyOn(client, 'request').mockResolvedValue({ images: [] })
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { aries: { pictures: { keep, find } } },
+    })
+
+    const mk = (id: string): Agent => ({
+      id,
+      provider: 'claude',
+      cwd: '/repo',
+      title: id,
+      status: 'idle',
+      archived: false,
+      pinned: false,
+      requiresAttention: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      lastUserMessageAt: '2026-01-01T00:00:00Z',
+      modes: [],
+      pending: [],
+    })
+    useApp.setState({ agents: { a1: mk('a1') } })
+    useTimelineUi.setState({ pictures: {} })
+
+    try {
+      const keepA = keepSent('pic-a', 'see a', [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }], [], 'a1')
+      findPictures('/repo', 'a1', 'pic-a', 'see a')
+      const keyA = picturesKey('pic-a', 'see a')
+      await vi.waitFor(() => expect(useTimelineUi.getState().pictures[keyA]).toEqual([]))
+
+      resolveKeepA()
+      await keepA
+      expect(keyA in useTimelineUi.getState().pictures).toBe(false)
+
+      findPictures('/repo', 'a1', 'pic-a', 'see a')
+      await vi.waitFor(() => expect(useTimelineUi.getState().pictures[keyA]).toEqual(['data:image/png;base64,FULL_A']))
+
+      const keepB = keepSent('pic-b', 'see b', [{ name: 'b.png', mime: 'image/png', data: 'BBBB' }], [], 'a1')
+      findPictures('/repo', 'a1', 'pic-b', 'see b')
+      const keyB = picturesKey('pic-b', 'see b')
+      resolveKeepB()
+      await keepB
+      resolveFindB([])
+      await vi.waitFor(() => expect(useTimelineUi.getState().pictures[keyB]).toEqual(['data:image/png;base64,FULL_B']))
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+    }
+  })
+
+  it('bails out of keepSent when the owning agent is removed mid-flight while preserving concurrent live writes', async () => {
+    const prevWin = globalThis.window
+    const resolvers = new Map<string, () => void>()
+    const keep = vi.fn(
+      (messageId: string) =>
+        new Promise<void>((resolve) => {
+          resolvers.set(messageId, resolve)
+        }),
+    )
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { aries: { pictures: { keep, find: vi.fn(async () => []) } } },
+    })
+
+    const mk = (id: string): Agent => ({
+      id,
+      provider: 'claude',
+      cwd: '/repo',
+      title: id,
+      status: 'idle',
+      archived: false,
+      pinned: false,
+      requiresAttention: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      lastUserMessageAt: '2026-01-01T00:00:00Z',
+      modes: [],
+      pending: [],
+    })
+    useApp.setState({ agents: { gone: mk('gone'), live: mk('live') } })
+    useConversation.setState({ sent: {}, sentByText: {} })
+
+    try {
+      const goneTask = keepSent('msg-gone', 'bye', [{ name: 'g.png', mime: 'image/png', data: 'GGGG' }], [], 'gone')
+      const liveOne = keepSent('msg-live-1', 'one', [{ name: '1.png', mime: 'image/png', data: '1111' }], [], 'live')
+      const liveTwo = keepSent('msg-live-2', 'two', [{ name: '2.png', mime: 'image/png', data: '2222' }], [], 'live')
+
+      useApp.setState({ agents: { live: mk('live') } })
+
+      resolvers.get('msg-gone')?.()
+      await goneTask
+      expect(useConversation.getState().sent['msg-gone']).toBeUndefined()
+      expect(useConversation.getState().sentByText.bye).toBeUndefined()
+
+      resolvers.get('msg-live-1')?.()
+      await liveOne
+      resolvers.get('msg-live-2')?.()
+      await liveTwo
+      expect(useConversation.getState().sent['msg-live-1']).toBeDefined()
+      expect(useConversation.getState().sent['msg-live-2']).toBeDefined()
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+    }
+  })
+})
+
+describe('scrollFindRangeIntoView', () => {
+  it('uses scrollIntoView when content-visibility:auto yields a zero-sized range rect, else scrolls the container', () => {
+    const scrollIntoView = vi.fn()
+    const scrollTo = vi.fn()
+    const root = {
+      scrollTop: 100,
+      getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, left: 0, right: 800, width: 800 }),
+      scrollTo,
+    } as unknown as HTMLElement
+
+    const hiddenRange = {
+      getBoundingClientRect: () => ({ width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 }),
+      startContainer: { parentElement: { scrollIntoView } },
+    } as unknown as Range
+    scrollFindRangeIntoView(hiddenRange, root)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    const offscreenRange = {
+      getBoundingClientRect: () => ({ width: 40, height: 16, top: 900, bottom: 916, left: 10, right: 50 }),
+      startContainer: { parentElement: { scrollIntoView } },
+    } as unknown as Range
+    scrollFindRangeIntoView(offscreenRange, root)
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 800, behavior: 'smooth' })
+
+    const visibleRange = {
+      getBoundingClientRect: () => ({ width: 40, height: 16, top: 200, bottom: 216, left: 10, right: 50 }),
+      startContainer: { parentElement: { scrollIntoView } },
+    } as unknown as Range
+    scrollFindRangeIntoView(visibleRange, root)
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
   })
 })

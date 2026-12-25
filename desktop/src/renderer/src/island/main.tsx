@@ -1,5 +1,5 @@
 import { AppWindow, Check, Clock, Hand, Plus, TriangleAlert } from 'lucide-react'
-import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { StrictMode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   type IslandPlace,
@@ -10,7 +10,6 @@ import {
   OPEN_ARIES,
 } from '../../../shared/island'
 import { ProviderMark } from '@/features/ProviderMark'
-import { WorkingMark } from '@/features/shell/Mark'
 import { cn } from '@/lib/utils'
 import { drawTrayImage } from './trayImage'
 import './island.css'
@@ -19,6 +18,9 @@ const bridge = window.island!
 
 const WING = 36
 const OPEN_WIDTH = 440
+
+const ISLAND_STAR =
+  'M12,3.4 L15.29,19.95 L4.56,7.05 L20.6,12 L4.56,16.95 L15.29,4.05 L12,20.6 L8.71,4.05 L19.44,16.95 L3.4,12 L19.44,7.05 L8.71,19.95 Z'
 
 const WORDS = {
   waiting: ['Needs approval', '需要允许'],
@@ -46,10 +48,44 @@ const TONE: Record<IslandStage, string> = {
   done: 'text-emerald-400',
 }
 
-function StageIcon({ stage, className }: { stage: IslandStage; className?: string }) {
-  if (stage === 'running') return <WorkingMark className={cn('size-4', className)} ground="dark" />
+function IslandMark({ animate = false, className }: { animate?: boolean; className?: string }) {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const stroke = `url(#${id})`
+  return (
+    <svg viewBox="0 0 24 24" className={cn('size-4 shrink-0', className)} aria-hidden>
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ffe6d3" />
+          <stop offset=".5" stopColor="#f6a073" />
+          <stop offset="1" stopColor="#e06a40" />
+        </linearGradient>
+      </defs>
+      <g
+        className={animate ? 'island-mark-spin' : undefined}
+        fill="none"
+        stroke={stroke}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="12" cy="12" r="9.2" strokeWidth="1.7" />
+        <path d={ISLAND_STAR} strokeWidth="1.25" opacity=".9" />
+      </g>
+    </svg>
+  )
+}
+
+function StageIcon({
+  stage,
+  animate = false,
+  className,
+}: {
+  stage: IslandStage
+  animate?: boolean
+  className?: string
+}) {
+  if (stage === 'running') return <IslandMark animate={animate} className={className} />
   if (stage === 'waiting' || stage === 'question')
-    return <Hand className={cn('hand-wave size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
+    return <Hand className={cn(animate && 'hand-wave', 'size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
   const Glyph = stage === 'failed' ? TriangleAlert : stage === 'limited' ? Clock : Check
   return <Glyph className={cn('size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
 }
@@ -68,7 +104,7 @@ function since(row: IslandRow, now: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-function Row({ row, zh, now }: { row: IslandRow; zh: boolean; now: number }) {
+function Row({ row, zh, now, animate }: { row: IslandRow; zh: boolean; now: number; animate: boolean }) {
   return (
     <div
       role="button"
@@ -79,7 +115,7 @@ function Row({ row, zh, now }: { row: IslandRow; zh: boolean; now: number }) {
         {row.stage === 'running' ? (
           <ProviderMark family={row.provider} ground="dark" />
         ) : (
-          <StageIcon stage={row.stage} />
+          <StageIcon stage={row.stage} animate={animate} />
         )}
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-white">{row.title}</span>
         <span className={cn('shrink-0 text-[11.5px] font-medium', TONE[row.stage])}>{word(row.stage, zh)}</span>
@@ -198,7 +234,7 @@ function OpenAries({ zh }: { zh: boolean }) {
   )
 }
 
-function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }) {
+function MenuBarPanel({ state, now, hidden }: { state: IslandState | null; now: number; hidden: boolean }) {
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = panel.current
@@ -213,11 +249,12 @@ function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }
   const zh = state?.zh ?? false
   const rows = state?.rows ?? []
   const top = rows[0]
+  const animate = !hidden
   return (
     <div ref={panel} className="overflow-hidden rounded-[20px] bg-black text-white select-none">
       <div className="flex h-[30px] items-center justify-between px-3">
         <span className="flex items-center gap-2">
-          {top ? <StageIcon stage={top.stage} /> : <WorkingMark className="size-4" ground="dark" still />}
+          {top ? <StageIcon stage={top.stage} animate={animate} /> : <IslandMark className="size-4" />}
           <span className="text-[12.5px] font-semibold">Aries</span>
           {top && state && <RestRight state={state} />}
         </span>
@@ -227,7 +264,7 @@ function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }
         {rows.length ? (
           <div className="flex max-h-[320px] flex-col overflow-y-auto">
             {rows.map((row) => (
-              <Row key={row.id} row={row} zh={zh} now={now} />
+              <Row key={row.id} row={row} zh={zh} now={now} animate={animate} />
             ))}
           </div>
         ) : (
@@ -310,7 +347,7 @@ function Island() {
   }, [bodyMounted])
 
   if (!place) return null
-  if (place.menuBar) return <MenuBarPanel state={state} now={now} />
+  if (place.menuBar) return <MenuBarPanel state={state} now={now} hidden={hidden} />
   const zh = state?.zh ?? false
   const rows = state?.rows ?? []
   const active = rows.length > 0
@@ -332,6 +369,7 @@ function Island() {
   const height = open ? band + bodyHeight : band
   const top = rows[0]
   const compact = !open && place.notch
+  const animate = open && !hidden
 
   return (
     <div className="flex h-full w-full justify-center" style={{ paddingTop: place.notch ? 0 : place.barHeight + 6 }}>
@@ -356,7 +394,7 @@ function Island() {
                 className={cn('flex items-center', compact ? 'justify-center' : 'gap-2')}
                 style={compact ? { width: WING } : undefined}
               >
-                <StageIcon stage={top.stage} className={compact ? 'size-3.5' : undefined} />
+                <StageIcon stage={top.stage} animate={animate} className={compact ? 'size-3.5' : undefined} />
                 {!compact && <span className="text-[12.5px] font-semibold">Aries</span>}
                 {open && <RestRight state={state!} />}
               </span>
@@ -373,7 +411,7 @@ function Island() {
           ) : open ? (
             <>
               <span className="flex items-center gap-2">
-                <WorkingMark className="size-4" ground="dark" still />
+                <IslandMark className="size-4" />
                 <span className="text-[12.5px] font-semibold">Aries</span>
               </span>
               <OpenAries zh={zh} />
@@ -382,7 +420,11 @@ function Island() {
         </div>
         {open && (
           <div ref={body} className="island-in flex flex-col px-2 pb-2.5">
-            {active ? rows.map((row) => <Row key={row.id} row={row} zh={zh} now={now} />) : <Quiet zh={zh} />}
+            {active ? (
+              rows.map((row) => <Row key={row.id} row={row} zh={zh} now={now} animate={animate} />)
+            ) : (
+              <Quiet zh={zh} />
+            )}
             <Usage usage={state?.usage ?? []} zh={zh} />
           </div>
         )}

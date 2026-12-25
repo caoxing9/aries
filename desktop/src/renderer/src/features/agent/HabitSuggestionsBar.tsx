@@ -15,13 +15,34 @@ import { hasQuotesFor, useTimelineUi } from '../timeline/store'
 
 const NO_ATTACHMENTS: never[] = []
 const seen = new Map<string, string>()
+const MAX_SEEN = 100
 const REST = 30
 const SEA = SEA_HEIGHT + 2 - REST
+
+export function shouldSkipHabitMotion(): boolean {
+  if (typeof document !== 'undefined') {
+    if (document.hidden) return true
+    if (document.documentElement?.dataset?.motion === 'reduced') return true
+  }
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return true
+  }
+  return false
+}
+
+function rememberSeen(agentId: string, ids: string): void {
+  seen.delete(agentId)
+  seen.set(agentId, ids)
+  if (seen.size > MAX_SEEN) {
+    const oldest = seen.keys().next().value
+    if (oldest !== undefined) seen.delete(oldest)
+  }
+}
 
 function Decoded({ text, delay, each, play }: { text: string; delay: number; each: number; play: boolean }) {
   const el = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
-    if (play && el.current) return decodeInto(el.current, text, delay, each)
+    if (play && !shouldSkipHabitMotion() && el.current) return decodeInto(el.current, text, delay, each)
     if (el.current) el.current.textContent = text
   }, [text, delay, each, play])
   return <span ref={el} aria-hidden />
@@ -93,8 +114,8 @@ function Band({
 
   useLayoutEffect(() => {
     if (!isNew || !host.current || !row.current || !canvas.current) return
-    seen.set(agentId, ids)
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    rememberSeen(agentId, ids)
+    if (shouldSkipHabitMotion()) return
     setRolling(true)
     setWave((n) => n + 1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,7 +123,21 @@ function Band({
 
   useLayoutEffect(() => {
     if (!wave || !host.current || !row.current || !canvas.current) return
-    return rollIn({ host: host.current, row: row.current, canvas: canvas.current }, 25, () => setRolling(false))
+    if (shouldSkipHabitMotion()) {
+      setRolling(false)
+      return
+    }
+    const stop = rollIn({ host: host.current, row: row.current, canvas: canvas.current }, 25, () => setRolling(false))
+    const onVisibility = () => {
+      if (!document.hidden) return
+      stop()
+      setRolling(false)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      stop()
+    }
   }, [wave])
 
   const told = items.find((item) => item.id === over && item.prompt !== item.label)

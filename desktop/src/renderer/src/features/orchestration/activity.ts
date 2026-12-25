@@ -5,20 +5,50 @@ import { formatElapsedMs } from '@aries/core/text'
 export { workerActivitySummary }
 
 let tickTimer: ReturnType<typeof setInterval> | null = null
+let visibilityAttached = false
 const tickListeners = new Set<() => void>()
+
+function fireTick(): void {
+  for (const fn of tickListeners) fn()
+}
+
+function startTickTimer(): void {
+  if (tickTimer || tickListeners.size === 0) return
+  if (typeof document !== 'undefined' && document.hidden) return
+  tickTimer = setInterval(fireTick, 1000)
+}
+
+function stopTickTimer(): void {
+  if (!tickTimer) return
+  clearInterval(tickTimer)
+  tickTimer = null
+}
+
+function onTickVisibilityChange(): void {
+  if (typeof document === 'undefined') return
+  if (document.hidden) {
+    stopTickTimer()
+  } else if (tickListeners.size > 0) {
+    fireTick()
+    startTickTimer()
+  }
+}
 
 export function subscribeTick(cb: () => void): () => void {
   tickListeners.add(cb)
-  if (!tickTimer) {
-    tickTimer = setInterval(() => {
-      for (const fn of tickListeners) fn()
-    }, 1000)
+  if (!visibilityAttached && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onTickVisibilityChange)
+    visibilityAttached = true
   }
+  startTickTimer()
   return () => {
     tickListeners.delete(cb)
-    if (tickListeners.size === 0 && tickTimer) {
-      clearInterval(tickTimer)
-      tickTimer = null
+    if (tickListeners.size === 0) {
+      stopTickTimer()
+      if (visibilityAttached && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onTickVisibilityChange)
+        visibilityAttached = false
+      }
     }
   }
 }

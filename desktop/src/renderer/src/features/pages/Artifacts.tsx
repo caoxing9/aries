@@ -1,5 +1,4 @@
 import {
-  AppWindow,
   Check,
   ChevronDown,
   ExternalLink,
@@ -20,10 +19,9 @@ import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/blocks'
 import { WorkingMark } from '@/features/shell/Mark'
 import { t } from '@/i18n'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
-import { client, onConnected, openAgent, showPage, useApp } from '@/store/app'
+import { client, onConnected, openAgent, useApp } from '@/store/app'
 import { fileUrl } from '@aries/core/text'
 import { ProviderMark } from '../ProviderMark'
 import { ArtifactsViewer, EmptyState } from '../timeline/Panels'
@@ -85,7 +83,7 @@ function providerName(id: string, providers: { id: string; label?: string }[]): 
   return known ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : '')
 }
 
-function ArtifactsPage() {
+export function ArtifactsPage() {
   const { list, failed, kind: chosen, provider, query } = useArtifacts()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
@@ -286,20 +284,3 @@ function ArtifactsPage() {
     </TitledPage>
   )
 }
-
-registerPage({
-  id: 'artifacts',
-  label: 'Artifacts',
-  icon: <AppWindow />,
-  component: ArtifactsPage,
-  sidebarOrder: 40,
-})
-registerCommands([
-  {
-    id: 'page.artifacts',
-    label: 'Artifacts',
-    group: 'Go to',
-    keywords: ['artifacts', 'files', 'pages', 'pictures', 'made', '产物'],
-    run: () => showPage('artifacts'),
-  },
-])

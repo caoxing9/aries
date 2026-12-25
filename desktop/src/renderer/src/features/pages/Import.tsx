@@ -1,88 +1,17 @@
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, FolderGit2, Folder, MessageSquare } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { agentOf, folderName } from '@aries/core/model'
-import { registerCommands, registerPage } from '@/lib/registry'
+import { folderName } from '@aries/core/model'
 import { ago, cn, tildify } from '@/lib/utils'
 import { plural, t, tf } from '@/i18n'
-import { client, failed, goBack, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
-import { openImportProjects } from './dialogStore'
+import { client, goBack, useApp } from '@/store/app'
+import { ImportLink, importSession, importSessions, useImporting } from './importActions'
 import { type ImportProject, importProjectsOf, type RecentSession, sessionOf } from './records'
 import { Tick, usePicked } from './pick'
 import { Mark } from '../composer/marks'
-import { importChoice } from '../agent/pickers'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
-interface ImportState {
-  busy: Set<string>
-  done: Set<string>
-  progress?: { done: number; total: number }
-}
-
-export const useImporting = create<ImportState>(() => ({ busy: new Set(), done: new Set() }))
-
-async function importOne(s: RecentSession): Promise<string | null> {
-  useImporting.setState((st) => ({ busy: new Set(st.busy).add(s.handle) }))
-  try {
-    const choice = importChoice(useApp.getState().providers.find((p) => p.id === s.provider))
-    const payload = await client.request(
-      'import_agent_request',
-      {
-        providerId: s.provider,
-        providerHandleId: s.handle,
-        cwd: s.cwd,
-        ...(s.title ? { title: s.title } : {}),
-        ...(choice.model ? { modelId: choice.model } : {}),
-        ...(choice.thinkingId ? { thinkingOptionId: choice.thinkingId } : {}),
-        ...(choice.modeId ? { modeId: choice.modeId } : {}),
-      },
-      120_000,
-    )
-    const agent = agentOf(payload.agent)
-    if (agent) upsertAgent(agent)
-    useImporting.setState((st) => ({ done: new Set(st.done).add(s.handle) }))
-    return agent?.id ?? null
-  } finally {
-    useImporting.setState((st) => {
-      const busy = new Set(st.busy)
-      busy.delete(s.handle)
-      return { busy }
-    })
-  }
-}
-
-export async function importSession(s: RecentSession): Promise<void> {
-  try {
-    const id = await importOne(s)
-    if (id) openAgent(id)
-  } catch (error) {
-    failed(t('Could not import the session'))(error)
-  }
-}
-
-export async function importSessions(sessions: RecentSession[]): Promise<void> {
-  if (!sessions.length || useImporting.getState().progress) return
-  let failures = 0
-  notify(tf('Importing {} sessions…', sessions.length))
-  useImporting.setState({ progress: { done: 0, total: sessions.length } })
-  for (const [i, s] of sessions.entries()) {
-    try {
-      await importOne(s)
-    } catch {
-      failures += 1
-    }
-    useImporting.setState({ progress: { done: i + 1, total: sessions.length } })
-  }
-  useImporting.setState({ progress: undefined })
-  const imported = sessions.length - failures
-  notify(
-    failures
-      ? tf('Imported {} sessions; {} could not be imported', imported, failures)
-      : tf('Imported {} sessions', imported),
-    failures ? 'error' : 'info',
-  )
-}
+export { ImportLink, importSession, importSessions, useImporting }
 
 function ProviderMark({ provider }: { provider: string }) {
   return (
@@ -439,7 +368,7 @@ function ProjectsTab() {
   )
 }
 
-function ImportPage({ params }: { params?: Record<string, string> }) {
+export function ImportPage({ params }: { params?: Record<string, string> }) {
   const [tab, setTab] = useState<'sessions' | 'projects'>(params?.tab === 'projects' ? 'projects' : 'sessions')
   useEffect(() => {
     if (params?.tab === 'projects' || params?.tab === 'sessions') setTab(params.tab)
@@ -466,30 +395,3 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
     </Page>
   )
 }
-
-export function ImportLink() {
-  return (
-    <Button variant="ghost" size="sm" onClick={openImportProjects}>
-      <Download />
-      {t('Import projects')}
-    </Button>
-  )
-}
-
-registerPage({ id: 'import', label: 'Import', icon: <Download />, component: ImportPage })
-registerCommands([
-  {
-    id: 'page.import',
-    label: 'Import sessions',
-    group: 'Go to',
-    keywords: ['claude', 'codex', 'antigravity', 'resume'],
-    run: () => showPage('import'),
-  },
-  {
-    id: 'page.import-projects',
-    label: 'Import projects',
-    group: 'Actions',
-    keywords: ['claude', 'codex', 'antigravity', 'resume'],
-    run: openImportProjects,
-  },
-])

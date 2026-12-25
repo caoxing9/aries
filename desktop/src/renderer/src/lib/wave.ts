@@ -8,10 +8,10 @@ const FRAME_MS = 48
 const WIDTH = 440
 export const SEA_HEIGHT = 76
 
-// prettier-ignore
 const BAYER = [
-  0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
-  3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+  0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54,
+  22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29,
+  53, 21,
 ]
 
 const clamp = (v: number, min: number, max: number): number => Math.max(min, Math.min(max, v))
@@ -23,6 +23,12 @@ const smooth = (from: number, to: number, v: number): number => {
 const chance = (x: number): number => {
   const s = Math.sin(x * 127.1 + 2805.3) * 43758.5453
   return s - Math.floor(s)
+}
+
+function isMotionReduced(): boolean {
+  if (typeof window === 'undefined') return true
+  if (typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduced') return true
+  return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }
 
 export const surface = (u: number): number => (u < FRONT || u > BACK ? 0 : Math.exp(-((u / (u < 0 ? 1.15 : 2.3)) ** 2)))
@@ -84,36 +90,103 @@ export function seaDots(sea: Sea, width: number, pitch: number, dot: number): [n
   return dots
 }
 
+interface WordMetric {
+  el: HTMLElement
+  left: number
+  width: number
+}
+
 export function rollIn(
   { host, row, canvas }: { host: HTMLElement; row: HTMLElement; canvas: HTMLCanvasElement },
   lift: number,
   done: () => void,
 ): () => void {
+  if (isMotionReduced() || (typeof document !== 'undefined' && document.hidden)) {
+    done()
+    return () => {}
+  }
+
   const pen = canvas.getContext('2d')
-  const words = () => [...row.children] as HTMLElement[]
   const born = performance.now()
   let last = 0
   let shown = 1
   let frame = 0
+  let stopped = false
 
-  const stop = () => {
+  let rowLeft = 0
+  let right = 0
+  let width = WIDTH
+  let wordMetrics: WordMetric[] = []
+  let scale = (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1
+  let pitch = Math.max(2, Math.round(2.5 * scale))
+  let dot = Math.max(1, Math.round(1.55 * scale))
+  let canvasW = 0
+  let canvasH = 0
+  let fillColor = ''
+
+  const measure = () => {
+    rowLeft = row.offsetLeft
+    right = rowLeft + row.offsetWidth
+    width = Math.min(host.clientWidth, Math.max(WIDTH, right + 200))
+    const children = [...row.children] as HTMLElement[]
+    wordMetrics = children.map((el) => ({ el, left: el.offsetLeft, width: el.offsetWidth }))
+    scale = (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1
+    pitch = Math.max(2, Math.round(2.5 * scale))
+    dot = Math.max(1, Math.round(1.55 * scale))
+    if (pen) {
+      const nextW = Math.round(width * scale)
+      const nextH = Math.round(SEA_HEIGHT * scale)
+      if (canvasW !== nextW || canvasH !== nextH) {
+        canvasW = nextW
+        canvasH = nextH
+        canvas.style.width = `${width}px`
+        canvas.width = nextW
+        canvas.height = nextH
+      }
+      fillColor = getComputedStyle(canvas).color
+    }
+  }
+
+  measure()
+
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+  ro?.observe(host)
+  ro?.observe(row)
+
+  const cleanup = () => {
+    if (stopped) return
+    stopped = true
     cancelAnimationFrame(frame)
+    ro?.disconnect()
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     host.style.removeProperty('--sea')
     row.style.opacity = ''
-    for (const word of words()) word.style.transform = ''
-    pen?.clearRect(0, 0, canvas.width, canvas.height)
+    for (const word of wordMetrics) word.el.style.transform = ''
+    if (pen && canvasW > 0 && canvasH > 0) pen.clearRect(0, 0, canvasW, canvasH)
   }
+
+  const onVisibility = () => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      cleanup()
+      done()
+    }
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+
   const step = (now: number) => {
+    if (stopped) return
+    if (isMotionReduced() || (typeof document !== 'undefined' && document.hidden)) {
+      cleanup()
+      return done()
+    }
     frame = requestAnimationFrame(step)
-    if (now - last < FRAME_MS) return
+    if (last && now - last < FRAME_MS) return
     last = now
     const age = Math.max(0, now - born) / 1000
-    const right = row.offsetLeft + row.offsetWidth
-    const width = Math.min(host.clientWidth, Math.max(WIDTH, right + 200))
     const rolling = age < (width + 40 + BACK * HEIGHT + 20) / SPEED
     if (!rolling) shown *= 0.91
     if (shown < 0.02) {
-      stop()
+      cleanup()
       return done()
     }
     const x = width + 40 - SPEED * age
@@ -122,25 +195,21 @@ export function rollIn(
     const push = ahead < 14 ? (ahead * ahead) / 28 + ahead * 0.5 : ahead
     host.style.setProperty('--sea', (rolling ? smooth(0, 0.35, age) : shown).toFixed(3))
     row.style.opacity = rolling ? smooth(width + 30, width - 40, x).toFixed(3) : ''
-    for (const word of words()) {
-      const from = row.offsetLeft + word.offsetLeft + push - x
-      const up = height > 2 ? Math.max(0, height * ride(from / height, (from + word.offsetWidth) / height) - 22) : 0
-      const bob = Math.sin(age * 5 + word.offsetLeft * 0.03) * 1.5 * smooth(4, 60, push)
-      word.style.transform = `translate(${(push - up * 0.25).toFixed(1)}px, ${(bob - up - lift * shown).toFixed(1)}px)`
+    for (const word of wordMetrics) {
+      const from = rowLeft + word.left + push - x
+      const up = height > 2 ? Math.max(0, height * ride(from / height, (from + word.width) / height) - 22) : 0
+      const bob = Math.sin(age * 5 + word.left * 0.03) * 1.5 * smooth(4, 60, push)
+      word.el.style.transform = `translate(${(push - up * 0.25).toFixed(1)}px, ${(bob - up - lift * shown).toFixed(1)}px)`
     }
 
-    if (!pen) return
-    const scale = devicePixelRatio || 1
-    const pitch = Math.max(2, Math.round(2.5 * scale))
-    const dot = Math.max(1, Math.round(1.55 * scale))
-    canvas.style.width = `${width}px`
-    canvas.width = Math.round(width * scale)
-    canvas.height = Math.round(SEA_HEIGHT * scale)
-    pen.fillStyle = getComputedStyle(canvas).color
+    if (!pen || canvasW <= 0 || canvasH <= 0) return
+    pen.clearRect(0, 0, canvasW, canvasH)
+    pen.fillStyle = fillColor
     const sea = { x, height, time: now / 1000, level: smooth(0, 0.7, age), shown }
     for (const [left, top] of seaDots(sea, width, pitch / scale, dot / scale))
       pen.fillRect(Math.round(left * scale), Math.round(top * scale), dot, dot)
   }
+
   step(born)
-  return stop
+  return cleanup
 }

@@ -15,7 +15,16 @@ import {
 } from '@aries/core/mentions'
 import { type Model, providerFamily } from '@aries/core/model'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
-import { beforeCaret, CONVERSATION, insertMentionSpec, MODEL, replaceMentionSpec, slashSpec, triggerOf } from './doc'
+import {
+  beforeCaret,
+  CONVERSATION,
+  insertMentionSpec,
+  MODEL,
+  replaceMentionSpec,
+  slashSpec,
+  type Trigger,
+  triggerOf,
+} from './doc'
 import { Mark } from './marks'
 import { recalling } from './recall'
 import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
@@ -128,6 +137,19 @@ export function slashRows(
     .map(({ c }) => row(c, sectionOf(c)))
 }
 
+type MenuKey = 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'
+
+interface ChipSwitchState {
+  from: number
+  to: number
+  providerId: string
+  currentModelId?: string
+  initialIndex: number
+}
+
+const NO_AGENTS: ReturnType<typeof useApp.getState>['agents'] = {}
+const NO_WORKSPACES: ReturnType<typeof useApp.getState>['workspaces'] = {}
+
 export function useSuggestions(
   state: EditorState | null,
   ctx: SuggestContext,
@@ -137,34 +159,105 @@ export function useSuggestions(
   const trigger = caret ? triggerOf(caret.before) : null
   const triggerStart = trigger?.kind === 'slash' && !!trigger.start
   const triggerId = trigger ? `${trigger.kind}:${triggerStart ? '^' : ''}${trigger.query}` : null
-  const [selected, setSelected] = useState(0)
-  const [drilledProviderId, setDrilledProviderId] = useState<string | null>(null)
-  const [subSelected, setSubSelected] = useState(0)
   const [closedFor, setClosedFor] = useState<string | null>(null)
-  const [chipSwitch, setChipSwitch] = useState<{
-    from: number
-    to: number
-    providerId: string
-    currentModelId?: string
-  } | null>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
-  const cmdKey = commandsKey(ctx.agentId, ctx.provider, ctx.cwd)
-  const commands = useConversation((s) => s.commands[cmdKey])
-  const files = useConversation((s) => s.suggestions)
-  const agents = useApp((s) => s.agents)
-  const providers = useApp((s) => s.providers)
-  const workspaces = useApp((s) => s.workspaces)
+  const [chipSwitch, setChipSwitch] = useState<ChipSwitchState | null>(null)
+  const menuRef = useRef<(key: MenuKey) => boolean>(() => false)
 
   useEffect(() => {
-    setSelected(0)
-    setDrilledProviderId(null)
-    setSubSelected(0)
     setClosedFor(null)
   }, [triggerId])
 
   useEffect(() => {
     setChipSwitch(null)
   }, [state, ctx.key])
+
+  const editModelChip = (range: { from: number; to: number }, path: string) => {
+    const parsed = parseModelMentionPath(path)
+    if (!parsed) return
+    const p = useApp.getState().providers.find((x) => x.id === parsed.provider)
+    const models = p ? orderedModelsOf(p) : []
+    if (models.length <= 1) return
+    if (chipSwitch && chipSwitch.from === range.from && chipSwitch.to === range.to) {
+      setChipSwitch(null)
+      return
+    }
+    const idx = parsed.model ? models.findIndex((m) => m.id === parsed.model) : 0
+    setChipSwitch({
+      from: range.from,
+      to: range.to,
+      providerId: parsed.provider,
+      currentModelId: parsed.model,
+      initialIndex: idx >= 0 ? idx : 0,
+    })
+  }
+
+  const active = !!chipSwitch || (!!trigger && triggerId !== closedFor)
+  if (!active) menuRef.current = () => false
+
+  const menu = (key: MenuKey): boolean => menuRef.current(key)
+
+  const panel = active ? (
+    <ActiveSuggestions
+      ctx={ctx}
+      trigger={trigger}
+      triggerStart={triggerStart}
+      triggerId={triggerId}
+      chipSwitch={chipSwitch}
+      setChipSwitch={setChipSwitch}
+      onCloseTrigger={() => setClosedFor(triggerId)}
+      apply={apply}
+      menuRef={menuRef}
+    />
+  ) : null
+
+  return { panel, menu, editModelChip }
+}
+
+function ActiveSuggestions({
+  ctx,
+  trigger,
+  triggerStart,
+  triggerId,
+  chipSwitch,
+  setChipSwitch,
+  onCloseTrigger,
+  apply,
+  menuRef,
+}: {
+  ctx: SuggestContext
+  trigger: Trigger | null
+  triggerStart: boolean
+  triggerId: string | null
+  chipSwitch: ChipSwitchState | null
+  setChipSwitch: (next: ChipSwitchState | null) => void
+  onCloseTrigger: () => void
+  apply: (spec: (s: EditorState) => object) => void
+  menuRef: React.RefObject<(key: MenuKey) => boolean>
+}) {
+  const [selected, setSelected] = useState(0)
+  const [drilledProviderId, setDrilledProviderId] = useState<string | null>(null)
+  const [subSelected, setSubSelected] = useState(chipSwitch?.initialIndex ?? 0)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const triggerKind = trigger?.kind
+  const triggerQuery = trigger?.query ?? ''
+  const isSlash = triggerKind === 'slash'
+  const isMention = triggerKind === 'mention'
+  const cmdKey = commandsKey(ctx.agentId, ctx.provider, ctx.cwd)
+  const commands = useConversation((s) => (isSlash ? s.commands[cmdKey] : undefined))
+  const files = useConversation((s) => (isMention ? s.suggestions : null))
+  const agents = useApp((s) => (isMention ? s.agents : NO_AGENTS))
+  const providers = useApp((s) => s.providers)
+  const workspaces = useApp((s) => (isMention ? s.workspaces : NO_WORKSPACES))
+
+  useEffect(() => {
+    setSelected(0)
+    setDrilledProviderId(null)
+    setSubSelected(0)
+  }, [triggerId])
+
+  useEffect(() => {
+    if (chipSwitch) setSubSelected(chipSwitch.initialIndex)
+  }, [chipSwitch])
 
   useEffect(() => {
     if (!chipSwitch) return
@@ -175,23 +268,19 @@ export function useSuggestions(
     }
     window.addEventListener('mousedown', onDown, true)
     return () => window.removeEventListener('mousedown', onDown, true)
-  }, [chipSwitch])
+  }, [chipSwitch, setChipSwitch])
 
-  const slash = trigger?.kind === 'slash'
   useEffect(() => {
-    if (slash) loadCommands(ctx.agentId, ctx.provider, ctx.cwd)
-  }, [slash, ctx.agentId, ctx.provider, ctx.cwd])
+    if (isSlash) loadCommands(ctx.agentId, ctx.provider, ctx.cwd)
+  }, [isSlash, ctx.agentId, ctx.provider, ctx.cwd])
 
-  const mentionQuery = trigger?.kind === 'mention' ? trigger.query : null
+  const mentionQuery = isMention ? triggerQuery : null
   useEffect(() => {
     if (mentionQuery === null || !ctx.cwd) return
     const cwd = ctx.cwd
     const timer = setTimeout(() => suggestFiles(cwd, mentionQuery), 60)
     return () => clearTimeout(timer)
   }, [mentionQuery, ctx.cwd])
-
-  const triggerKind = trigger?.kind
-  const triggerQuery = trigger?.query ?? ''
 
   const rows: Row[] = useMemo(() => {
     if (!triggerKind) return []
@@ -271,7 +360,7 @@ export function useSuggestions(
   const chipModels = useMemo(() => (chipProvider ? orderedModelsOf(chipProvider) : []), [chipProvider])
   const chipMode = !!chipSwitch && !!chipProvider && chipModels.length > 1
 
-  const openTrigger = !!trigger && triggerId !== closedFor && rows.length > 0
+  const openTrigger = !!trigger && rows.length > 0
   const open = chipMode || openTrigger
   const count = rows.length
   const safeSelected = count > 0 ? Math.min(selected, count - 1) : 0
@@ -279,21 +368,6 @@ export function useSuggestions(
   const drilledModels = chipMode ? chipModels : (drilledRow?.subModels ?? [])
   const isDrilled = chipMode || (!!drilledRow && drilledModels.length > 1)
   const safeSubSelected = drilledModels.length > 0 ? Math.min(subSelected, drilledModels.length - 1) : 0
-
-  const editModelChip = (range: { from: number; to: number }, path: string) => {
-    const parsed = parseModelMentionPath(path)
-    if (!parsed) return
-    const p = providers.find((x) => x.id === parsed.provider)
-    const models = p ? orderedModelsOf(p) : []
-    if (models.length <= 1) return
-    if (chipSwitch && chipSwitch.from === range.from && chipSwitch.to === range.to) {
-      setChipSwitch(null)
-      return
-    }
-    const idx = parsed.model ? models.findIndex((m) => m.id === parsed.model) : 0
-    setChipSwitch({ from: range.from, to: range.to, providerId: parsed.provider, currentModelId: parsed.model })
-    setSubSelected(idx >= 0 ? idx : 0)
-  }
 
   const insertPath = (path: string, dir: boolean) => {
     apply((s: EditorState) => {
@@ -346,7 +420,7 @@ export function useSuggestions(
     insertPath(modelMentionPath(drilledRow.providerMark, model.id), false)
   }
 
-  const menu = (key: 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'): boolean => {
+  menuRef.current = (key: MenuKey): boolean => {
     if (!open) return false
     if (chipMode) {
       if (key === 'down') {
@@ -408,11 +482,19 @@ export function useSuggestions(
       else choose(safeSelected)
       return true
     }
-    setClosedFor(triggerId)
+    onCloseTrigger()
     return true
   }
 
-  const panel = open ? (
+  useEffect(
+    () => () => {
+      menuRef.current = () => false
+    },
+    [menuRef],
+  )
+
+  if (!open) return null
+  return (
     <Panel
       panelRef={panelRef}
       rows={rows}
@@ -451,8 +533,7 @@ export function useSuggestions(
       onHoverSub={setSubSelected}
       onPickSub={chooseSub}
     />
-  ) : null
-  return { panel, menu, editModelChip }
+  )
 }
 
 function Panel({

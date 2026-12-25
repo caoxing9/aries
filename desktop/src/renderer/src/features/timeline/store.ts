@@ -38,6 +38,7 @@ export interface Browser {
   loading: boolean
   canBack: boolean
   canForward: boolean
+  navSeq: number
 }
 
 export interface Artifact {
@@ -73,7 +74,15 @@ interface TimelineUi {
   goTo: { agentId: string; index: number; at: number } | null
 }
 
-export const NO_PAGE: Browser = { source: '', url: '', title: '', loading: false, canBack: false, canForward: false }
+export const NO_PAGE: Browser = {
+  source: '',
+  url: '',
+  title: '',
+  loading: false,
+  canBack: false,
+  canForward: false,
+  navSeq: 0,
+}
 
 const BROWSERS_KEY = 'aries.browsers'
 
@@ -118,16 +127,30 @@ const get = useTimelineUi.getState
 share('notes', useTimelineUi, { keys: ['notes'] })
 share('quotes', useTimelineUi, { keys: ['quotes'] })
 
+const MAX_OPEN_FLAGS = 200
+
 export function setFold(agentId: string, id: string, open: boolean): void {
   set((s) => ({ folds: { ...s.folds, [agentId]: { ...s.folds[agentId], [id]: open } } }))
 }
 
 export function toggleTool(callId: string): void {
-  set((s) => ({ openTools: { ...s.openTools, [callId]: !s.openTools[callId] } }))
+  set((s) => {
+    if (s.openTools[callId]) {
+      const { [callId]: _gone, ...rest } = s.openTools
+      return { openTools: rest }
+    }
+    return { openTools: trimCache({ ...s.openTools, [callId]: true }, MAX_OPEN_FLAGS) }
+  })
 }
 
 export function toggleThought(key: string): void {
-  set((s) => ({ openThoughts: { ...s.openThoughts, [key]: !s.openThoughts[key] } }))
+  set((s) => {
+    if (s.openThoughts[key]) {
+      const { [key]: _gone, ...rest } = s.openThoughts
+      return { openThoughts: rest }
+    }
+    return { openThoughts: trimCache({ ...s.openThoughts, [key]: true }, MAX_OPEN_FLAGS) }
+  })
 }
 
 export function goToRow(agentId: string, index: number): void {
@@ -399,14 +422,27 @@ function browserTab(): string | null {
   return l.explorerTabs.findLast(isBrowserTab) ?? null
 }
 
+let nextBrowserNavSeq = 0
+
 export function openInBrowser(
   url: string,
   options: { tab?: string; newTab?: boolean; background?: boolean } = {},
 ): void {
   const tab = options.tab ?? (options.newTab ? null : browserTab()) ?? newPanelTab(BROWSER_PANEL)
-  set((s) => ({ browsers: { ...s.browsers, [tab]: { ...(s.browsers[tab] ?? NO_PAGE), source: url, url, title: '' } } }))
+  const navSeq = ++nextBrowserNavSeq
+  set((s) => ({
+    browsers: { ...s.browsers, [tab]: { ...(s.browsers[tab] ?? NO_PAGE), source: url, url, title: '', navSeq } },
+  }))
   if (!options.background) showExplorerTab(tab)
   else useLayout.setState((l) => ({ explorerTabs: [...l.explorerTabs, tab] }))
+}
+
+export function resetBrowserNav(tab: string): void {
+  set((s) => {
+    const cur = s.browsers[tab]
+    if (!cur || (!cur.canBack && !cur.canForward && !cur.loading)) return s
+    return { browsers: { ...s.browsers, [tab]: { ...cur, canBack: false, canForward: false, loading: false } } }
+  })
 }
 
 export function newBrowserTab(): void {
@@ -420,7 +456,18 @@ export function toggleBrowser(): void {
 }
 
 export function browserNavigated(tab: string, patch: Partial<Browser>): void {
-  set((s) => ({ browsers: { ...s.browsers, [tab]: { ...(s.browsers[tab] ?? NO_PAGE), ...patch } } }))
+  set((s) => {
+    const cur = s.browsers[tab] ?? NO_PAGE
+    let changed = false
+    for (const k of Object.keys(patch) as (keyof Browser)[]) {
+      if (cur[k] !== patch[k]) {
+        changed = true
+        break
+      }
+    }
+    if (!changed) return s
+    return { browsers: { ...s.browsers, [tab]: { ...cur, ...patch } } }
+  })
 }
 
 useLayout.subscribe((l, prev) => {
@@ -436,6 +483,12 @@ useLayout.subscribe((l, prev) => {
   })
 })
 
+let lastSavedBrowsersJson: string | null = null
+
+export function resetSavedBrowsersCache(): void {
+  lastSavedBrowsersJson = null
+}
+
 if (isMainWindow && typeof localStorage !== 'undefined') {
   useTimelineUi.subscribe((s, prev) => {
     if (s.browsers === prev.browsers) return
@@ -444,7 +497,10 @@ if (isMainWindow && typeof localStorage !== 'undefined') {
         .map(([tab, b]) => [tab, b.url || b.source] as const)
         .filter(([, url]) => /^https?:/.test(url)),
     )
-    localStorage.setItem(BROWSERS_KEY, JSON.stringify(urls))
+    const json = JSON.stringify(urls)
+    if (json === lastSavedBrowsersJson) return
+    lastSavedBrowsersJson = json
+    localStorage.setItem(BROWSERS_KEY, json)
   })
 }
 
@@ -540,19 +596,47 @@ export function closeArtifacts(): void {
 }
 
 const looking = new Set<string>()
+const picturesGen = new Map<string, number>()
 
 export const picturesKey = (messageId: string | undefined, text: string): string => `${messageId ?? ''}|${text.trim()}`
+
+export function clearEmptyPictures(messageId: string | undefined, text: string): void {
+  const key = picturesKey(messageId, text)
+  if (looking.has(key)) picturesGen.set(key, (picturesGen.get(key) ?? 0) + 1)
+  const cur = get().pictures[key]
+  if (!cur || cur.length > 0) return
+  set((s) => {
+    const entry = s.pictures[key]
+    if (!entry || entry.length > 0) return s
+    const { [key]: _gone, ...pictures } = s.pictures
+    return { pictures }
+  })
+}
 
 export function findPictures(cwd: string, agentId: string, messageId: string | undefined, text: string): void {
   const key = picturesKey(messageId, text)
   if (key in get().pictures || looking.has(key) || !window.aries?.pictures) return
   looking.add(key)
+  const gen = picturesGen.get(key) ?? 0
   void window.aries.pictures
     .find(cwd, messageId ?? '', text)
     .then(async (list) => (list.length || !messageId ? list : await messagePictures(client, agentId, messageId)))
-    .then((list) => set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: list }, MAX_PICTURES_CACHE) })))
-    .catch(() => set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: [] }, MAX_PICTURES_CACHE) })))
-    .finally(() => looking.delete(key))
+    .then((list) => {
+      if (list.length === 0 && (picturesGen.get(key) ?? 0) !== gen) return
+      set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: list }, MAX_PICTURES_CACHE) }))
+    })
+    .catch(() => {
+      if ((picturesGen.get(key) ?? 0) !== gen) return
+      set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: [] }, MAX_PICTURES_CACHE) }))
+    })
+    .finally(() => {
+      looking.delete(key)
+      const invalidated = (picturesGen.get(key) ?? 0) !== gen
+      picturesGen.delete(key)
+      if (invalidated && !(key in get().pictures)) {
+        findPictures(cwd, agentId, messageId, text)
+      }
+    })
 }
 
 const EVERY = 2000
@@ -574,12 +658,14 @@ export const due = (changed: number, asked: number | undefined): boolean =>
 let busy = false
 
 async function follow(): Promise<void> {
+  if (typeof document !== 'undefined' && document.hidden) return
   const { conn, agents } = useApp.getState()
   if (busy || conn.status !== 'open' || !window.aries?.followStamps) return
   const watched = Object.values(agents).filter(
     (a) => !a.archived && a.status === 'idle' && a.pending.length === 0 && a.sessionId,
   )
-  for (const id of [...seen.keys()]) if (!watched.some((w) => w.id === id)) seen.delete(id)
+  const watchedIds = new Set(watched.map((w) => w.id))
+  for (const id of seen.keys()) if (!watchedIds.has(id)) seen.delete(id)
   if (!watched.length) return
   busy = true
   try {
@@ -616,14 +702,135 @@ async function follow(): Promise<void> {
 }
 
 let following: ReturnType<typeof setInterval> | null = null
+let followVisibilityHandler: (() => void) | null = null
+
+export function stopFollowing(): void {
+  if (following) {
+    clearInterval(following)
+    following = null
+  }
+  if (followVisibilityHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', followVisibilityHandler)
+    followVisibilityHandler = null
+  }
+}
 
 export function startFollowing(): void {
   if (!isMainWindow) return
-  following ??= setInterval(() => void follow(), EVERY)
+  const startTimer = () => {
+    if (following || (typeof document !== 'undefined' && document.hidden)) return
+    following = setInterval(() => void follow(), EVERY)
+  }
+  const stopTimer = () => {
+    if (!following) return
+    clearInterval(following)
+    following = null
+  }
+  if (!followVisibilityHandler && typeof document !== 'undefined') {
+    followVisibilityHandler = () => {
+      if (document.hidden) {
+        stopTimer()
+      } else {
+        void follow()
+        startTimer()
+      }
+    }
+    document.addEventListener('visibilitychange', followVisibilityHandler)
+  }
+  startTimer()
+}
+
+function pruneRemovedTimelineAgents(
+  agents: ReturnType<typeof useApp.getState>['agents'],
+  prevAgents: ReturnType<typeof useApp.getState>['agents'],
+): void {
+  const removed = new Set<string>()
+  for (const id of Object.keys(prevAgents)) {
+    if (!(id in agents)) removed.add(id)
+  }
+  if (removed.size === 0) return
+  const state = get()
+  let folds = state.folds
+  let foldsChanged = false
+  let previews = state.previews
+  let previewsChanged = false
+  let artifacts = state.artifacts
+  let artifactsChanged = false
+  let notes = state.notes
+  let notesChanged = false
+  let quotes = state.quotes
+  let quotesChanged = false
+  for (const id of removed) {
+    seen.delete(id)
+    if (id in folds) {
+      if (!foldsChanged) {
+        folds = { ...folds }
+        foldsChanged = true
+      }
+      delete folds[id]
+    }
+    if (id in previews) {
+      if (!previewsChanged) {
+        previews = { ...previews }
+        previewsChanged = true
+      }
+      delete previews[id]
+    }
+    for (const k of [artifactsKey(id, false), artifactsKey(id, true)]) {
+      if (k in artifacts) {
+        if (!artifactsChanged) {
+          artifacts = { ...artifacts }
+          artifactsChanged = true
+        }
+        delete artifacts[k]
+      }
+    }
+    if (id in notes) {
+      if (!notesChanged) {
+        notes = { ...notes }
+        notesChanged = true
+      }
+      delete notes[id]
+    }
+  }
+  for (const [qid, q] of Object.entries(quotes)) {
+    if (removed.has(q.agentId)) {
+      if (!quotesChanged) {
+        quotes = { ...quotes }
+        quotesChanged = true
+      }
+      delete quotes[qid]
+    }
+  }
+  const dropGoTo = !!state.goTo && removed.has(state.goTo.agentId)
+  const dropOpenFlags = Object.keys(agents).length === 0 && Object.keys(prevAgents).length > 0
+  if (
+    !foldsChanged &&
+    !previewsChanged &&
+    !artifactsChanged &&
+    !notesChanged &&
+    !quotesChanged &&
+    !dropGoTo &&
+    !dropOpenFlags
+  ) {
+    return
+  }
+  set({
+    ...(foldsChanged ? { folds } : {}),
+    ...(previewsChanged ? { previews } : {}),
+    ...(artifactsChanged ? { artifacts } : {}),
+    ...(notesChanged ? { notes } : {}),
+    ...(quotesChanged ? { quotes } : {}),
+    ...(dropGoTo ? { goTo: null } : {}),
+    ...(dropOpenFlags ? { openTools: {}, openThoughts: {} } : {}),
+  })
 }
 
 useApp.subscribe((s, prev) => {
   if (s.agents === prev.agents) return
+  pruneRemovedTimelineAgents(s.agents, prev.agents)
+  const l = useLayout.getState()
+  if (!l.explorerOpen || l.explorerTab !== ARTIFACTS_PANEL) return
   if (Object.keys(get().artifacts).length === 0) return
   const id = openAgentId()
   if (!id) return

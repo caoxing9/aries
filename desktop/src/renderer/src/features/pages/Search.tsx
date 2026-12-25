@@ -1,112 +1,14 @@
 import { GitBranch, MessageSquare, Search as SearchIcon, SquareStack } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
-import { type Agent, folderName, type Workspace } from '@aries/core/model'
-import { workspaceNamedBy, workspaceTitle } from '@aries/core/sidebar'
 import { t, tf } from '@/i18n'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'
-import { openAgent, openWorkspace, showPage, useApp } from '@/store/app'
+import { showPage } from '@/store/app'
 import { StatusDot } from '../StatusDot'
-import { openFromHistory, useArchivedAgents } from './History'
 import { rank } from './match'
-import { workspaceOwnName } from './records'
+import { ARCHIVED_SHOWN, type Found, foundFields, openFound, useArchivedFindable, useFindable } from './searchLib'
 import { Empty, Keys, Page, SearchField, useListNav } from '@/components/blocks'
 
-export interface Found {
-  kind: 'workspace' | 'agent'
-  id: string
-  title: string
-  where: string
-  branch?: string
-  at: string
-  status: string
-  worktree?: boolean
-  archived?: Agent
-}
-
-function agentStatus(a: Agent): string {
-  if (a.pending.length) return 'needs_input'
-  if (a.status === 'running' || a.status === 'initializing') return 'running'
-  if (a.continueAt) return 'waiting'
-  if (a.status === 'error') return 'failed'
-  return a.requiresAttention ? 'done' : ''
-}
-
-function whereIn(w: Workspace | undefined, cwd: string): string {
-  const project = w ? w.projectName || folderName(w.projectRoot) : folderName(cwd)
-  const own = w ? workspaceOwnName(w) : ''
-  return own ? `${project} · ${own}` : project
-}
-
-export function useFindable(): Found[] {
-  const workspaces = useApp((s) => s.workspaces)
-  const agents = useApp((s) => s.agents)
-  return useMemo(() => {
-    const live = Object.values(workspaces).filter((w) => !w.archiving)
-    const namedBy = new Set(live.map((w) => workspaceNamedBy(w, agents)?.id).filter(Boolean))
-    const ws: Found[] = live.map((w: Workspace) => ({
-      kind: 'workspace',
-      id: w.id,
-      title: workspaceTitle(w, agents),
-      where: whereIn(w, w.projectRoot),
-      branch: w.branch,
-      at: w.activityAt,
-      status: w.status,
-      worktree: w.kind === 'worktree',
-    }))
-    const conversations: Found[] = Object.values(agents)
-      .filter((a) => !a.archived && !a.parentId && a.workspaceId && workspaces[a.workspaceId] && !namedBy.has(a.id))
-      .map((a) => {
-        const w = workspaces[a.workspaceId!]
-        return {
-          kind: 'agent',
-          id: a.id,
-          title: a.title,
-          where: whereIn(w, a.cwd),
-          branch: w?.branch,
-          at: a.lastUserMessageAt || a.updatedAt,
-          status: agentStatus(a),
-        }
-      })
-    return [...ws, ...conversations].sort((a, b) => b.at.localeCompare(a.at))
-  }, [workspaces, agents])
-}
-
-export function useArchivedFindable(searching: boolean): Found[] {
-  const archived = useArchivedAgents(searching)
-  const workspaces = useApp((s) => s.workspaces)
-  const agents = useApp((s) => s.agents)
-  return useMemo(
-    () =>
-      archived
-        .filter((a) => !agents[a.id])
-        .map((a) => {
-          const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
-          return {
-            kind: 'agent' as const,
-            id: a.id,
-            title: a.title,
-            where: whereIn(w, a.cwd),
-            branch: w?.branch,
-            at: a.lastUserMessageAt || a.updatedAt,
-            status: '',
-            archived: a,
-          }
-        })
-        .sort((a, b) => b.at.localeCompare(a.at)),
-    [archived, agents, workspaces],
-  )
-}
-
-export const ARCHIVED_SHOWN = 20
-
-export const foundFields = (f: Found) => [f.title, f.where, f.branch]
-
-export function openFound(f: Found): void {
-  if (f.archived) void openFromHistory(f.archived)
-  else if (f.kind === 'workspace') openWorkspace(f.id)
-  else openAgent(f.id)
-}
+export { ARCHIVED_SHOWN, type Found, foundFields, openFound, useArchivedFindable, useFindable }
 
 export function FoundRow({
   item,
@@ -156,7 +58,7 @@ export function FoundRow({
   )
 }
 
-function SearchPage() {
+export function SearchPage() {
   const all = useFindable()
   const [query, setQuery] = useState('')
   const archivedAll = useArchivedFindable(query.trim() !== '')
@@ -231,14 +133,3 @@ function SearchPage() {
     </Page>
   )
 }
-
-registerPage({ id: 'search', label: 'Search', icon: <SearchIcon />, component: SearchPage, sidebarOrder: 10 })
-registerCommands([
-  {
-    id: 'page.search',
-    label: 'Search',
-    group: 'Go to',
-    keywords: ['find', 'workspaces', 'conversations'],
-    run: () => showPage('search'),
-  },
-])

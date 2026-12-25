@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { useRegistry } from '@/lib/registry'
@@ -14,7 +14,7 @@ import { WorkspaceView } from '@/features/WorkspaceView'
 import { FrameDialogs } from '@/features/shell/dialogs'
 import { ReportIssueDialog } from '@/features/shell/Feedback'
 import { useQuitHint } from '@/features/shell/frame'
-import { Mark } from '@/features/shell/Mark'
+import { Mark, WorkingMark } from '@/features/shell/Mark'
 import { NoticeBar } from '@/features/shell/Notices'
 import { TitlebarControls, useTitlebarInset } from '@/features/shell/TitlebarControls'
 import { showNewWorkspace, startClient, useApp } from '@/store/app'
@@ -24,7 +24,17 @@ function Page({ id, params }: { id: string; params?: Record<string, string> }) {
   const page = useRegistry((s) => s.pages.find((p) => p.id === id))
   if (!page) return null
   const Component = page.component
-  return <Component params={params} />
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center text-muted-foreground">
+          <WorkingMark className="size-5" />
+        </div>
+      }
+    >
+      <Component params={params} />
+    </Suspense>
+  )
 }
 
 function Home() {

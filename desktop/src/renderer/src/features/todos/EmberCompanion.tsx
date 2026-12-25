@@ -56,11 +56,16 @@ export function EmberCompanion({
     const isReduced = () => reduced || document.documentElement.dataset.motion === 'reduced'
 
     let center: { x: number; y: number } | null = null
-    const updateCenter = () => {
+    let measuredAt = 0
+    const invalidateCenter = () => {
+      center = null
+      measuredAt = 0
+    }
+    const updateCenter = (now: number) => {
       const rect = wrapRef.current?.getBoundingClientRect()
       center = rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null
+      measuredAt = now
     }
-    updateCenter()
 
     let raf = 0
     let lastX = 0
@@ -70,13 +75,13 @@ export function EmberCompanion({
       lastX = e.clientX
       lastY = e.clientY
       if (raf) return
-      raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame((now) => {
         raf = 0
         if (document.hidden || isReduced()) {
           resetEyes()
           return
         }
-        if (!center) updateCenter()
+        if (!center || now - measuredAt > 500) updateCenter(now)
         const el = eyesRef.current
         if (!center || !el) return
         const dx = lastX - center.x
@@ -86,6 +91,7 @@ export function EmberCompanion({
         el.style.transform = `translate(${(Math.cos(angle) * dist).toFixed(2)}px, ${(Math.sin(angle) * dist).toFixed(2)}px)`
       })
     }
+    const onPointerEnter = () => invalidateCenter()
     const onMotionChange = (e: MediaQueryListEvent) => {
       reduced = e.matches
       if (isReduced()) resetEyes()
@@ -97,21 +103,22 @@ export function EmberCompanion({
           raf = 0
         }
       } else {
-        updateCenter()
+        invalidateCenter()
       }
     }
 
-    const ro = typeof ResizeObserver !== 'undefined' && wrapRef.current ? new ResizeObserver(updateCenter) : null
-    if (ro && wrapRef.current) ro.observe(wrapRef.current)
+    const wrap = wrapRef.current
+    const ro = typeof ResizeObserver !== 'undefined' && wrap ? new ResizeObserver(invalidateCenter) : null
+    if (ro && wrap) ro.observe(wrap)
+    wrap?.addEventListener('pointerenter', onPointerEnter, { passive: true })
     window.addEventListener('mousemove', onMove, { passive: true })
-    window.addEventListener('resize', updateCenter, { passive: true })
-    window.addEventListener('scroll', updateCenter, { passive: true, capture: true })
+    window.addEventListener('resize', invalidateCenter, { passive: true })
     document.addEventListener('visibilitychange', onVisibility)
     mq?.addEventListener('change', onMotionChange)
     return () => {
+      wrap?.removeEventListener('pointerenter', onPointerEnter)
       window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('resize', updateCenter)
-      window.removeEventListener('scroll', updateCenter, true)
+      window.removeEventListener('resize', invalidateCenter)
       document.removeEventListener('visibilitychange', onVisibility)
       mq?.removeEventListener('change', onMotionChange)
       ro?.disconnect()

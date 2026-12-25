@@ -1,92 +1,22 @@
 import { Archive, ArchiveRestore, ChevronLeft, Clock, Folder, GitBranch, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { create } from 'zustand'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
-import { type Agent, agentsOf, folderName, providerFamily, type Workspace, workspaceOf } from '@aries/core/model'
-import { registerCommands, registerPage } from '@/lib/registry'
+import { type Agent, folderName, providerFamily } from '@aries/core/model'
 import { ago, cn } from '@/lib/utils'
-import {
-  client,
-  failed,
-  loadTimeline,
-  notify,
-  onServiceEvent,
-  openAgent,
-  showPage,
-  upsertAgent,
-  useApp,
-} from '@/store/app'
+import { client, failed, loadTimeline, notify, openAgent, showPage, useApp } from '@/store/app'
 import { AgentView } from '../agent/AgentView'
 import { ProviderMark } from '../ProviderMark'
+import { type HistoryGroup, loadHistory, openFromHistory, useArchivedAgents, useHistory } from './historyStore'
 import { rank } from './match'
 import { Input, Segmented, Spinner, useListNav } from '@/components/blocks'
 import { Tick, usePicked } from './pick'
 
-type Group = 'time' | 'project'
-
-interface HistoryState {
-  agents: Agent[] | null
-  workspaces: Record<string, Workspace>
-  error?: string
-  loading: boolean
-  group: Group
-}
+export { loadHistory, openFromHistory, useArchivedAgents }
 
 const lastAt = (a: Agent): string => a.lastUserMessageAt || a.updatedAt
-
-const useHistory = create<HistoryState>(() => ({ agents: null, workspaces: {}, loading: false, group: 'time' }))
-
-export async function loadHistory(): Promise<void> {
-  useHistory.setState({ loading: true })
-  try {
-    const payload = await client.request('fetch_agent_history_request', {
-      filter: { includeArchived: true },
-      sort: [{ key: 'updated_at', direction: 'desc' }],
-      page: { limit: 500 },
-    })
-    const agents = agentsOf(payload)
-      .filter((a) => !a.parentId)
-      .sort((a, b) => lastAt(b).localeCompare(lastAt(a)))
-    const raw = (payload as { workspaces?: unknown[] } | null)?.workspaces
-    const workspaces: Record<string, Workspace> = {}
-    for (const w of Array.isArray(raw) ? raw : []) {
-      const ws = workspaceOf(w)
-      if (ws) workspaces[ws.id] = ws
-    }
-    useHistory.setState({ agents, workspaces, loading: false, error: undefined })
-  } catch (error) {
-    useHistory.setState({ loading: false, error: (error as Error).message })
-  }
-}
-
-let reload: ReturnType<typeof setTimeout> | undefined
-onServiceEvent('agent_update', () => {
-  const view = useApp.getState().view
-  if (view.kind !== 'page' || view.page !== 'history') return
-  clearTimeout(reload)
-  reload = setTimeout(() => void loadHistory(), 600)
-})
-
-export function useArchivedAgents(enabled: boolean): Agent[] {
-  const agents = useHistory((s) => s.agents)
-  useEffect(() => {
-    if (enabled) void loadHistory()
-  }, [enabled])
-  return useMemo(() => (agents ?? []).filter((a) => a.archived), [agents])
-}
-
-export function openFromHistory(agent: Agent): void {
-  if (!agent.archived) {
-    if (!useApp.getState().agents[agent.id]) upsertAgent(agent)
-    openAgent(agent.id)
-    return
-  }
-  upsertAgent(agent)
-  showPage('history', { agent: agent.id })
-}
 
 async function deleteArchived(agents: Agent[]): Promise<boolean> {
   const ids = agents.map((a) => a.id)
@@ -166,7 +96,7 @@ function Viewing({ agentId }: { agentId: string }) {
   )
 }
 
-function ArchivePage() {
+export function ArchivePage() {
   const viewing = useApp((s) => (s.view.kind === 'page' ? s.view.params?.agent : undefined))
   return viewing ? <Viewing agentId={viewing} /> : <ArchiveList />
 }
@@ -304,7 +234,7 @@ function ArchiveList() {
               { id: 'time', label: <Clock className="size-[15px]" />, title: t('Group by time') },
               { id: 'project', label: <Folder className="size-[15px]" />, title: t('Group by project') },
             ]}
-            onChange={(next: Group) => {
+            onChange={(next: HistoryGroup) => {
               useHistory.setState({ group: next })
               setActive(0)
             }}
@@ -440,14 +370,3 @@ function ArchiveList() {
     </div>
   )
 }
-
-registerPage({ id: 'history', label: 'Archive', icon: <Archive />, component: ArchivePage, sidebarOrder: 20 })
-registerCommands([
-  {
-    id: 'page.history',
-    label: 'Archive',
-    group: 'Go to',
-    keywords: ['history', 'sessions', 'archived', 'restore', 'delete'],
-    run: () => showPage('history'),
-  },
-])

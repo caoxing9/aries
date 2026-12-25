@@ -28,6 +28,7 @@ import { modelDisplayParts } from '@aries/core/mentions'
 import { useApp } from '@/store/app'
 import { useConversation } from '../conversation/store'
 import {
+  beforeCaret,
   type ChipData,
   chipField,
   chipName,
@@ -38,9 +39,10 @@ import {
   deletedChips,
   MODEL,
   parseModelMentionPath,
+  triggerOf,
 } from './doc'
 import { markSvg } from './marks'
-import { recallField, recallSpec, sentFrom } from './recall'
+import { recallField, recalling, recallSpec, sentFrom } from './recall'
 
 export interface Handlers {
   submit(): void
@@ -51,7 +53,7 @@ export interface Handlers {
   takeSuggestion?(): boolean
   paste?(files: File[]): void
   openChip?(data: ChipData, range?: { from: number; to: number }): void
-  changed?(state: EditorState): void
+  changed?(state: EditorState, docChanged?: boolean): void
 }
 
 const handlers = new Map<string, Handlers>()
@@ -122,6 +124,57 @@ function providerGlyph(providerId: string): HTMLElement {
   return span
 }
 
+export function sameChipData(a: ChipData, b: ChipData): boolean {
+  if (a === b) return true
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'mention' && b.kind === 'mention') return a.path === b.path && a.dir === b.dir
+  if (a.kind === 'attachment' && b.kind === 'attachment') {
+    return a.id === b.id && a.type === b.type && a.name === b.name && a.mime === b.mime
+  }
+  return false
+}
+
+const chipWatchers = new Map<string, Map<string, Set<() => void>>>()
+let chipUnsubscribe: (() => void) | null = null
+
+function watchAttachmentStatus(key: string, id: string, cb: () => void): () => void {
+  let byId = chipWatchers.get(key)
+  if (!byId) {
+    byId = new Map()
+    chipWatchers.set(key, byId)
+  }
+  let callbacks = byId.get(id)
+  if (!callbacks) {
+    callbacks = new Set()
+    byId.set(id, callbacks)
+  }
+  callbacks.add(cb)
+  if (!chipUnsubscribe) {
+    chipUnsubscribe = useConversation.subscribe((s, prev) => {
+      if (s.attachments === prev.attachments) return
+      for (const [k, watchersById] of chipWatchers) {
+        if (s.attachments[k] === prev.attachments[k]) continue
+        for (const fns of watchersById.values()) {
+          for (const fn of fns) fn()
+        }
+      }
+    })
+  }
+  return () => {
+    const curById = chipWatchers.get(key)
+    const curSet = curById?.get(id)
+    if (curSet) {
+      curSet.delete(cb)
+      if (curSet.size === 0) curById!.delete(id)
+      if (curById!.size === 0) chipWatchers.delete(key)
+    }
+    if (chipWatchers.size === 0 && chipUnsubscribe) {
+      chipUnsubscribe()
+      chipUnsubscribe = null
+    }
+  }
+}
+
 class ChipWidget extends WidgetType {
   private unsubscribe?: () => void
   constructor(
@@ -132,7 +185,7 @@ class ChipWidget extends WidgetType {
     super()
   }
   eq(other: ChipWidget): boolean {
-    return other.selected === this.selected && JSON.stringify(other.data) === JSON.stringify(this.data)
+    return other.selected === this.selected && other.key === this.key && sameChipData(other.data, this.data)
   }
   toDOM(view: EditorView): HTMLElement {
     const d = this.data
@@ -159,7 +212,7 @@ class ChipWidget extends WidgetType {
         el.classList.toggle('cm-chip-failed', a?.kind === 'file' && a.status === 'failed')
       }
       mark()
-      this.unsubscribe = useConversation.subscribe(mark)
+      this.unsubscribe = watchAttachmentStatus(this.key, d.id, mark)
       el.addEventListener('mousedown', (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -370,8 +423,31 @@ const events = EditorView.domEventHandlers({
   },
 })
 
+export function triggerKeyOf(state: EditorState): string | null {
+  if (recalling(state)) return null
+  const caret = beforeCaret(state)
+  const trigger = caret ? triggerOf(caret.before) : null
+  if (!trigger) return null
+  const start = trigger.kind === 'slash' && !!trigger.start
+  return `${trigger.kind}:${start ? '^' : ''}${trigger.query}`
+}
+
+export function shouldNotifyComposerChange(
+  startState: EditorState,
+  nextState: EditorState,
+  docChanged: boolean,
+  selectionSet: boolean,
+): boolean {
+  if (docChanged) return true
+  if (recalling(startState) !== recalling(nextState)) return true
+  if (!selectionSet) return false
+  return triggerKeyOf(startState) !== triggerKeyOf(nextState)
+}
+
 const listener = EditorView.updateListener.of((u) => {
-  if (u.docChanged || u.selectionSet) of(u.state)?.changed?.(u.state)
+  if (shouldNotifyComposerChange(u.startState, u.state, u.docChanged, u.selectionSet)) {
+    of(u.state)?.changed?.(u.state, u.docChanged)
+  }
 })
 
 const theme = EditorView.theme({
@@ -416,26 +492,50 @@ const base: Extension = [
   attributesSlot.of([]),
 ]
 
+const MAX_SESSIONS = 20
 const sessions = new Map<string, EditorState>()
+const views = new Map<string, EditorView>()
+
+function storeSession(key: string, state: EditorState): void {
+  sessions.delete(key)
+  sessions.set(key, state)
+  if (sessions.size <= MAX_SESSIONS) return
+  for (const oldest of sessions.keys()) {
+    if (sessions.size <= MAX_SESSIONS) break
+    if (views.has(oldest)) continue
+    sessions.delete(oldest)
+  }
+}
 
 export function session(key: string, text: () => string): EditorState {
   let s = sessions.get(key)
   if (!s) {
     s = createState(key, text(), base)
-    sessions.set(key, s)
   }
+  storeSession(key, s)
   return s
 }
 
 export const existingSession = (key: string): EditorState | undefined => sessions.get(key)
 
-const views = new Map<string, EditorView>()
+export const sessionCount = (): number => sessions.size
+
+export function clearSessions(): void {
+  sessions.clear()
+}
+
+useApp.subscribe((s, prev) => {
+  if (s.agents === prev.agents) return
+  for (const id of Object.keys(prev.agents)) {
+    if (!(id in s.agents) && !views.has(id)) sessions.delete(id)
+  }
+})
 
 export function bindView(key: string, view: EditorView): () => void {
   views.set(key, view)
   return () => {
     if (views.get(key) === view) {
-      sessions.set(key, view.state)
+      storeSession(key, view.state)
       views.delete(key)
     }
   }
@@ -460,8 +560,8 @@ export function edit(
   const s = spec(state)
   if (!s) return
   const next = state.update(s).state
-  sessions.set(key, next)
-  of(next)?.changed?.(next)
+  storeSession(key, next)
+  of(next)?.changed?.(next, true)
 }
 
 export function configure(view: EditorView, placeholder: string, label: string): void {

@@ -1,4 +1,4 @@
-import { Activity, AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } from 'lucide-react'
+import { AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
@@ -6,9 +6,8 @@ import { createResetSpender } from '@aries/core/usage'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { client, notify, onConnected, showPage, useApp } from '@/store/app'
+import { client, notify, onConnected, useApp } from '@/store/app'
 import {
   cacheHitRate,
   compact,
@@ -943,7 +942,7 @@ function LimitsSection() {
   )
 }
 
-function UsagePage() {
+export function UsagePage() {
   useZh()
   useEffect(() => {
     refreshUsage()
@@ -969,14 +968,3 @@ function UsagePage() {
     </TitledPage>
   )
 }
-
-registerPage({ id: 'usage', label: 'Usage', icon: <Activity />, component: UsagePage })
-registerCommands([
-  {
-    id: 'page.usage',
-    label: 'Usage',
-    group: 'Go to',
-    keywords: ['limits', 'quota', 'plan', 'cost'],
-    run: () => showPage('usage'),
-  },
-])

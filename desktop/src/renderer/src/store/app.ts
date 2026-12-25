@@ -20,11 +20,11 @@ import { agentInput, keepUnconfirmed, type NewAgent, type NewAgentChoice } from 
 import { type UserGroup, userGroupsOf } from '@aries/core/sidebar'
 import {
   applyLive,
+  applyLiveBatch,
   type Cursor,
   cutBefore,
   type Item,
   itemOf,
-  joinLive,
   type Earlier,
   olderAsk,
   refreshTail,
@@ -111,7 +111,7 @@ function loadChoice(): NewAgentChoice | null {
 
 export const isNewComposer = (key: string): boolean => key === 'new' || key.startsWith('new:')
 
-share('app', useApp, { keys: ['drafts'], own: isNewComposer })
+share('app', useApp, { keys: ['drafts'], own: isNewComposer, debounceMs: 250 })
 
 export function setDraft(key: string, text: string): void {
   useApp.setState((s) => ({ drafts: { ...s.drafts, [key]: text } }))
@@ -160,15 +160,28 @@ export function upsertAgent(agent: Agent): void {
   }
 }
 
-function removeAgent(id: string): void {
+export function removeAgent(id: string): void {
   pendingStreams.delete(id)
   timelineOrder.delete(id)
+  timelineTailRequests.delete(id)
+  timelineTailEvents.delete(id)
   set((s) => {
     const { [id]: _gone, ...agents } = s.agents
     const nextBoards = s.boards[id] ? Object.fromEntries(Object.entries(s.boards).filter(([k]) => k !== id)) : s.boards
-    if (!s.timelines[id]) return { agents, boards: nextBoards }
-    const { [id]: _goneTl, ...timelines } = s.timelines
-    return { agents, boards: nextBoards, timelines }
+    const nextTimelines = s.timelines[id]
+      ? (() => {
+          const { [id]: _goneTl, ...timelines } = s.timelines
+          return timelines
+        })()
+      : s.timelines
+    const nextDrafts =
+      id in s.drafts
+        ? (() => {
+            const { [id]: _goneDraft, ...drafts } = s.drafts
+            return drafts
+          })()
+        : s.drafts
+    return { agents, boards: nextBoards, timelines: nextTimelines, drafts: nextDrafts }
   })
   syncTimelineSubscription()
 }
@@ -196,13 +209,129 @@ export function loadBoards(): void {
     .catch(() => {})
 }
 
+const STREAM_FLUSH_MS = 32
+
+interface PendingStreamBuffer {
+  endCursor?: Cursor
+  gap?: true
+  items: Item[]
+  assistantWs: string[] | null
+  assistantWsAt?: string
+  assistantFirst: Extract<Item, { kind: 'assistant' }> | null
+  assistantRest: string[] | null
+  assistantAt?: string
+  reasoningFirst: Extract<Item, { kind: 'reasoning' }> | null
+  reasoningRest: string[] | null
+}
+
 const timelineOrder = new Set<string>()
-const pendingStreams = new Map<string, Timeline>()
+const pendingStreams = new Map<string, PendingStreamBuffer>()
 const timelineTailRequests = new Map<string, number>()
 const timelineTailEvents = new Map<string, { request: number; events: TimelineTailEvent[] }>()
 let nextTimelineTailRequest = 0
 let streamFlushRaf: number | null = null
 let streamFlushTimeout: ReturnType<typeof setTimeout> | null = null
+let lastStreamFlushAt = 0
+let streamVisibilityDoc: Document | null = null
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+function emptyTimeline(): Timeline {
+  return { items: [], hasOlder: false, loading: false, loadingOlder: false }
+}
+
+function flushBufferText(buf: PendingStreamBuffer): void {
+  if (buf.assistantWs) {
+    buf.items.push({ kind: 'assistant', text: buf.assistantWs.join(''), at: buf.assistantWsAt })
+    buf.assistantWs = null
+    buf.assistantWsAt = undefined
+  }
+  if (buf.assistantFirst) {
+    buf.items.push(buf.assistantFirst)
+    if (buf.assistantRest) {
+      buf.items.push({ kind: 'assistant', text: buf.assistantRest.join(''), at: buf.assistantAt })
+      buf.assistantRest = null
+    }
+    buf.assistantFirst = null
+    buf.assistantAt = undefined
+  }
+  if (buf.reasoningFirst) {
+    buf.items.push(buf.reasoningFirst)
+    if (buf.reasoningRest) {
+      buf.items.push({ kind: 'reasoning', text: buf.reasoningRest.join('') })
+      buf.reasoningRest = null
+    }
+    buf.reasoningFirst = null
+  }
+}
+
+function materializeTimeline(base: Timeline, buf: PendingStreamBuffer): Timeline {
+  flushBufferText(buf)
+  const items = applyLiveBatch(base.items, buf.items)
+  return {
+    ...base,
+    items,
+    endCursor: buf.endCursor ?? base.endCursor,
+    ...(buf.gap ? { gap: true as const } : {}),
+  }
+}
+
+function currentTimeline(agentId: string): Timeline | undefined {
+  const base = get().timelines[agentId]
+  const buf = pendingStreams.get(agentId)
+  if (!buf) return base
+  return materializeTimeline(base ?? emptyTimeline(), buf)
+}
+
+export function bufferStreamItem(agentId: string, item: Item, payload: Json): boolean {
+  const existing = get().timelines[agentId]
+  let buf = pendingStreams.get(agentId)
+  if (!buf) {
+    if (!existing && !watchedAgentIds.has(agentId)) return false
+    buf = {
+      endCursor: existing?.endCursor,
+      gap: existing?.gap ? true : undefined,
+      items: [],
+      assistantWs: null,
+      assistantFirst: null,
+      assistantRest: null,
+      reasoningFirst: null,
+      reasoningRest: null,
+    }
+  }
+  const epoch = typeof payload.epoch === 'string' && payload.epoch ? payload.epoch : undefined
+  const at = epoch && typeof payload.seq === 'number' ? { epoch, seq: payload.seq } : undefined
+  const end = buf.endCursor
+  if (at && end?.epoch === at.epoch && at.seq <= end.seq) return false
+  const next = !!at && end?.epoch === at.epoch && at.seq === end.seq + 1
+  buf.endCursor = at ?? end
+  if (!next) buf.gap = true
+
+  if (item.kind === 'assistant') {
+    if (buf.reasoningFirst) flushBufferText(buf)
+    if (buf.assistantFirst) {
+      ;(buf.assistantRest ??= []).push(item.text)
+      if (item.at !== undefined) buf.assistantAt = item.at
+    } else if (item.text.trim()) {
+      buf.assistantFirst = item
+    } else if (buf.items.length > 0 || existing?.items.at(-1)?.kind === 'assistant') {
+      ;(buf.assistantWs ??= []).push(item.text)
+      if (item.at !== undefined) buf.assistantWsAt = item.at
+    }
+  } else if (item.kind === 'reasoning') {
+    if (buf.assistantWs || buf.assistantFirst) flushBufferText(buf)
+    if (buf.reasoningFirst) (buf.reasoningRest ??= []).push(item.text)
+    else buf.reasoningFirst = item
+  } else {
+    flushBufferText(buf)
+    buf.items.push(item)
+  }
+
+  pendingStreams.set(agentId, buf)
+  return true
+}
 
 function touchTimelineOrder(agentId: string): void {
   timelineOrder.delete(agentId)
@@ -252,14 +381,30 @@ function applyTimelineEviction(
 }
 
 function cancelStreamFlush(): void {
-  if (streamFlushRaf !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(streamFlushRaf)
+  if (streamFlushRaf !== null) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(streamFlushRaf)
     streamFlushRaf = null
   }
   if (streamFlushTimeout !== null) {
     clearTimeout(streamFlushTimeout)
     streamFlushTimeout = null
   }
+}
+
+function onStreamVisibilityChange(): void {
+  if (typeof document !== 'undefined' && document.hidden && streamFlushRaf !== null) {
+    cancelStreamFlush()
+    flushPendingStreams()
+  }
+}
+
+function ensureStreamVisibilityListener(): void {
+  if (typeof document === 'undefined' || streamVisibilityDoc === document) return
+  if (streamVisibilityDoc) {
+    streamVisibilityDoc.removeEventListener('visibilitychange', onStreamVisibilityChange)
+  }
+  streamVisibilityDoc = document
+  document.addEventListener('visibilitychange', onStreamVisibilityChange)
 }
 
 export function flushPendingStreams(onlyAgentId?: string): void {
@@ -269,43 +414,52 @@ export function flushPendingStreams(onlyAgentId?: string): void {
     pendingStreams.delete(onlyAgentId)
     if (pendingStreams.size === 0) cancelStreamFlush()
     touchTimelineOrder(onlyAgentId)
-    set((s) => ({
-      timelines: applyTimelineEviction({ ...s.timelines, [onlyAgentId]: queued }, s.agents),
-    }))
+    set((s) => {
+      const base = s.timelines[onlyAgentId] ?? emptyTimeline()
+      const next = materializeTimeline(base, queued)
+      return { timelines: applyTimelineEviction({ ...s.timelines, [onlyAgentId]: next }, s.agents) }
+    })
     return
   }
   if (pendingStreams.size === 0) return
   cancelStreamFlush()
+  lastStreamFlushAt = nowMs()
   const batch = [...pendingStreams.entries()]
   pendingStreams.clear()
   set((s) => {
     const next = { ...s.timelines }
-    for (const [id, timeline] of batch) {
+    for (const [id, queued] of batch) {
       touchTimelineOrder(id)
-      next[id] = timeline
+      next[id] = materializeTimeline(s.timelines[id] ?? emptyTimeline(), queued)
     }
     return { timelines: applyTimelineEviction(next, s.agents) }
   })
 }
 
-function scheduleStreamFlush(): void {
+export function scheduleStreamFlush(): void {
   if (streamFlushRaf !== null || streamFlushTimeout !== null) return
-  if (typeof document !== 'undefined' && document.hidden) {
-    streamFlushTimeout = setTimeout(() => {
-      streamFlushTimeout = null
-      flushPendingStreams()
-    }, 32)
-  } else if (typeof requestAnimationFrame === 'function') {
+  ensureStreamVisibilityListener()
+  const hidden = typeof document !== 'undefined' && document.hidden
+  const wait = hidden ? STREAM_FLUSH_MS : Math.max(0, STREAM_FLUSH_MS - (nowMs() - lastStreamFlushAt))
+  if (!hidden && wait === 0 && typeof requestAnimationFrame === 'function') {
     streamFlushRaf = requestAnimationFrame(() => {
       streamFlushRaf = null
       flushPendingStreams()
     })
-  } else {
-    streamFlushTimeout = setTimeout(() => {
-      streamFlushTimeout = null
-      flushPendingStreams()
-    }, 32)
+    return
   }
+  streamFlushTimeout = setTimeout(() => {
+    streamFlushTimeout = null
+    const nowHidden = typeof document !== 'undefined' && document.hidden
+    if (!nowHidden && typeof requestAnimationFrame === 'function') {
+      streamFlushRaf = requestAnimationFrame(() => {
+        streamFlushRaf = null
+        flushPendingStreams()
+      })
+    } else {
+      flushPendingStreams()
+    }
+  }, wait)
 }
 
 function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {
@@ -550,24 +704,17 @@ function onEvent(type: string, payload: Json): void {
       switch (event.type) {
         case 'timeline': {
           const item = itemOf(event.item)
+          if (!item) return
           const tail = timelineTailEvents.get(agentId)
-          if (item && tail && tail.request === timelineTailRequests.get(agentId)) {
+          if (tail && tail.request === timelineTailRequests.get(agentId)) {
             const epoch = typeof payload.epoch === 'string' ? payload.epoch : ''
             const seq = typeof payload.seq === 'number' ? payload.seq : undefined
             if (epoch && seq !== undefined) tail.events.push({ epoch, seq, item })
           }
-          const base =
-            pendingStreams.get(agentId) ??
-            get().timelines[agentId] ??
-            (watchedAgentIds.has(agentId)
-              ? { items: [], hasOlder: false, loading: false, loadingOlder: false }
-              : undefined)
-          const next = item && base ? joinLive(base, item, payload) : null
-          if (!next) return
+          if (!bufferStreamItem(agentId, item, payload)) return
           if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') {
-            patchTimeline(agentId, () => next)
+            flushPendingStreams(agentId)
           } else {
-            pendingStreams.set(agentId, { ...base, ...next })
             scheduleStreamFlush()
           }
           return
@@ -647,7 +794,7 @@ async function refresh(agentId: string): Promise<void> {
   try {
     const fresh = await refreshTail({
       ask: (body) => askTimeline(agentId, body),
-      current: () => pendingStreams.get(agentId) ?? get().timelines[agentId],
+      current: () => currentTimeline(agentId),
       events: () => timelineTailEvents.get(agentId)?.events ?? [],
       stale,
       keepUnconfirmed,

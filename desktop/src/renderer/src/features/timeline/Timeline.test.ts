@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from '@aries/core/fold'
+import type { Agent } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
-import { areRowPropsEqual, createStickScheduler, shouldDetachStick } from './Timeline'
+import {
+  areRowPropsEqual,
+  createStickScheduler,
+  isRowBeforeSplit,
+  resolveAgentIdByTitle,
+  shouldDetachStick,
+} from './Timeline'
 
 const userItem = (text: string): Item => ({ kind: 'user', text })
 const assistantItem = (text: string): Item => ({ kind: 'assistant', text })
@@ -129,5 +136,53 @@ describe('Timeline createStickScheduler', () => {
     expect(shouldDetachStick(120, true, 499, 500)).toBe(true)
     expect(shouldDetachStick(120, false, 500, 500)).toBe(true)
     expect(shouldDetachStick(10, true, 400, 500)).toBe(false)
+  })
+})
+
+describe('Timeline settled prefix and title lookup helpers', () => {
+  it('identifies rows strictly before the active tail turn split', () => {
+    expect(isRowBeforeSplit({ kind: 'item', index: 0, grouped: false, turnEnd: false }, 4)).toBe(true)
+    expect(isRowBeforeSplit({ kind: 'item', index: 4, grouped: false, turnEnd: false }, 4)).toBe(false)
+    expect(
+      isRowBeforeSplit(
+        {
+          kind: 'item',
+          index: 3,
+          grouped: false,
+          turnEnd: true,
+          turnMeta: { id: 't0', start: 0, body: 1, end: 4, live: false, steps: 0, hasWork: false },
+        },
+        4,
+      ),
+    ).toBe(true)
+    expect(isRowBeforeSplit({ kind: 'made', start: 0, end: 4, id: 'm0' }, 4)).toBe(true)
+    expect(isRowBeforeSplit({ kind: 'made', start: 4, end: 6, id: 'm1' }, 4)).toBe(false)
+    expect(isRowBeforeSplit({ kind: 'live' }, 4)).toBe(false)
+  })
+
+  it('resolves the most recently updated agent by title using WeakMap index', () => {
+    const mk = (id: string, title: string, updatedAt: string): Agent => ({
+      id,
+      provider: 'claude',
+      cwd: '/repo',
+      title,
+      status: 'idle',
+      archived: false,
+      pinned: false,
+      requiresAttention: false,
+      createdAt: updatedAt,
+      updatedAt,
+      lastUserMessageAt: updatedAt,
+      modes: [],
+      pending: [],
+    })
+    const agents: Record<string, Agent> = {
+      a1: mk('a1', 'Build Fix', '2026-01-01T00:00:00Z'),
+      a2: mk('a2', 'Build Fix', '2026-01-02T00:00:00Z'),
+      a3: mk('a3', 'Other', '2026-01-03T00:00:00Z'),
+    }
+    expect(resolveAgentIdByTitle(agents, 'Build Fix')).toBe('a2')
+    expect(resolveAgentIdByTitle(agents, 'Other')).toBe('a3')
+    expect(resolveAgentIdByTitle(agents, 'Missing')).toBeUndefined()
   })
 })

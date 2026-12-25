@@ -57,10 +57,51 @@ async function ask(type: string, body: Json, timeoutMs?: number): Promise<Json> 
 
 let watched: string | null = null
 let watchers = 0
+const MAX_CHANGES_CWDS = 6
+const UNWATCHED_EVICT_MS = 60_000
+const evictTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+export function pruneReviewChanges(
+  changes: Record<string, Changes>,
+  activeCwd: string | null,
+  max = MAX_CHANGES_CWDS,
+): Record<string, Changes> {
+  const keys = Object.keys(changes)
+  if (keys.length <= max) return changes
+  let excess = keys.length - max
+  const next = { ...changes }
+  for (const k of keys) {
+    if (excess <= 0) break
+    if (activeCwd && k === activeCwd) continue
+    delete next[k]
+    excess -= 1
+  }
+  return next
+}
+
+export function evictChanges(cwd: string): void {
+  const timer = evictTimers.get(cwd)
+  if (timer) {
+    clearTimeout(timer)
+    evictTimers.delete(cwd)
+  }
+  set((s) => {
+    if (!(cwd in s.changes)) return s
+    const { [cwd]: _gone, ...changes } = s.changes
+    return { changes }
+  })
+}
+
+function storeChanges(cwd: string, value: Changes): void {
+  set((s) => {
+    const { [cwd]: _old, ...rest } = s.changes
+    return { changes: pruneReviewChanges({ ...rest, [cwd]: value }, watched, MAX_CHANGES_CWDS) }
+  })
+}
 
 function setChanges(cwd: string, payload: Json): void {
   const d = diffSetOf(payload)
-  patch('changes', cwd, { loaded: true, files: d.files, tooLarge: d.tooLarge, error: d.error })
+  storeChanges(cwd, { loaded: true, files: d.files, tooLarge: d.tooLarge, error: d.error })
 }
 
 function subscribe(cwd: string): void {
@@ -71,7 +112,7 @@ function subscribe(cwd: string): void {
     })
     .catch((error: Error) => {
       if (watched === cwd)
-        patch('changes', cwd, {
+        storeChanges(cwd, {
           ...(get().changes[cwd] ?? { files: [], tooLarge: false }),
           loaded: true,
           error: error.message,
@@ -79,9 +120,28 @@ function subscribe(cwd: string): void {
     })
 }
 
+function scheduleEvict(cwd: string): void {
+  const prev = evictTimers.get(cwd)
+  if (prev) clearTimeout(prev)
+  evictTimers.set(
+    cwd,
+    setTimeout(() => {
+      evictTimers.delete(cwd)
+      if (watched !== cwd) evictChanges(cwd)
+    }, UNWATCHED_EVICT_MS),
+  )
+}
+
 export function watchChanges(cwd: string): () => void {
+  const pending = evictTimers.get(cwd)
+  if (pending) {
+    clearTimeout(pending)
+    evictTimers.delete(cwd)
+  }
   if (watched === cwd) watchers++
   else {
+    const previous = watched
+    if (previous) scheduleEvict(previous)
     watched = cwd
     watchers = 1
     set({ watching: cwd })
@@ -92,11 +152,64 @@ export function watchChanges(cwd: string): () => void {
     watched = null
     set({ watching: null })
     client.request('unsubscribe_checkout_diff_request', { subscriptionId: cwd }).catch(() => {})
+    scheduleEvict(cwd)
   }
 }
 
+useApp.subscribe((s, prev) => {
+  if (s.workspaces === prev.workspaces) return
+  const liveDirs = new Set(Object.values(s.workspaces).map((w) => w.directory))
+  const removedDirs = new Set<string>()
+  for (const w of Object.values(prev.workspaces)) {
+    if (!liveDirs.has(w.directory)) removedDirs.add(w.directory)
+  }
+  if (removedDirs.size === 0) return
+  const st = get()
+  let changes = st.changes
+  let changesChanged = false
+  let status = st.status
+  let statusChanged = false
+  let prs = st.prs
+  let prsChanged = false
+  for (const dir of removedDirs) {
+    if (dir === watched) continue
+    const timer = evictTimers.get(dir)
+    if (timer) {
+      clearTimeout(timer)
+      evictTimers.delete(dir)
+    }
+    if (dir in changes) {
+      if (!changesChanged) {
+        changes = { ...changes }
+        changesChanged = true
+      }
+      delete changes[dir]
+    }
+    if (dir in status) {
+      if (!statusChanged) {
+        status = { ...status }
+        statusChanged = true
+      }
+      delete status[dir]
+    }
+    if (dir in prs) {
+      if (!prsChanged) {
+        prs = { ...prs }
+        prsChanged = true
+      }
+      delete prs[dir]
+    }
+  }
+  if (!changesChanged && !statusChanged && !prsChanged) return
+  set({
+    ...(changesChanged ? { changes } : {}),
+    ...(statusChanged ? { status } : {}),
+    ...(prsChanged ? { prs } : {}),
+  })
+})
+
 export function reloadChanges(cwd: string): void {
-  patch('changes', cwd, { ...(get().changes[cwd] ?? { files: [], tooLarge: false }), loaded: false, error: undefined })
+  storeChanges(cwd, { ...(get().changes[cwd] ?? { files: [], tooLarge: false }), loaded: false, error: undefined })
   subscribe(cwd)
 }
 

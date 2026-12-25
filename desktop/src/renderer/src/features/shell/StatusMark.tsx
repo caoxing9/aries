@@ -1,5 +1,4 @@
 import { Clock, Hand } from 'lucide-react'
-import { useEffect, useState } from 'react'
 import { t } from '@/i18n'
 import { type RowStatus, STATUS_LABEL } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
@@ -17,95 +16,16 @@ export function Dot({ status, className }: { status: RowStatus; className?: stri
   return <span className={cn('inline-block size-[7px] shrink-0 rounded-full', DOT[status], className)} />
 }
 
-const MARKS = ['·', '✢', '✳\u{fe0e}', '✶', '✻', '✽']
-const TURNS = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1]
-
-let sparkStep = 0
-let sparkTimer: ReturnType<typeof setInterval> | null = null
-const sparkListeners = new Set<() => void>()
-
-let prefersReducedQuery: MediaQueryList | null = null
-let prefersReducedMatches = false
-let envListenersAttached = false
-
-function initReducedMotion(): void {
-  if (prefersReducedQuery || typeof window === 'undefined' || !window.matchMedia) return
-  prefersReducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-  prefersReducedMatches = prefersReducedQuery.matches
-  prefersReducedQuery.addEventListener('change', (e) => {
-    prefersReducedMatches = e.matches
-    syncSparkTimer()
-  })
-}
-
-function isMotionReduced(): boolean {
-  if (typeof window === 'undefined') return true
-  initReducedMotion()
-  return prefersReducedMatches || document.documentElement.dataset.motion === 'reduced'
-}
-
-function stopSparkTimer(): void {
-  if (sparkTimer) {
-    clearInterval(sparkTimer)
-    sparkTimer = null
-  }
-}
-
-function syncSparkTimer(): void {
-  const shouldRun = sparkListeners.size > 0 && typeof document !== 'undefined' && !document.hidden && !isMotionReduced()
-  if (!shouldRun) {
-    stopSparkTimer()
-    return
-  }
-  if (!sparkTimer) {
-    sparkTimer = setInterval(() => {
-      if (document.hidden || isMotionReduced()) {
-        stopSparkTimer()
-        return
-      }
-      sparkStep = (sparkStep + 1) % TURNS.length
-      for (const fn of sparkListeners) fn()
-    }, 120)
-  }
-}
-
-function onSparkVisibilityChange(): void {
-  syncSparkTimer()
-}
-
-function subscribeSpark(cb: () => void): () => void {
-  sparkListeners.add(cb)
-  if (!envListenersAttached && typeof document !== 'undefined') {
-    envListenersAttached = true
-    document.addEventListener('visibilitychange', onSparkVisibilityChange)
-  }
-  syncSparkTimer()
-  return () => {
-    sparkListeners.delete(cb)
-    if (sparkListeners.size === 0) {
-      stopSparkTimer()
-      if (envListenersAttached && typeof document !== 'undefined') {
-        envListenersAttached = false
-        document.removeEventListener('visibilitychange', onSparkVisibilityChange)
-      }
-    }
-  }
-}
+const SPARK_GLYPH = '✳\u{fe0e}'
 
 export function Spark({ size = 13, className }: { size?: number; className?: string }) {
-  const [, bump] = useState(0)
-  useEffect(() => {
-    if (isMotionReduced()) return
-    return subscribeSpark(() => bump((n) => n + 1))
-  }, [])
-  const glyph = isMotionReduced() ? MARKS[2] : MARKS[TURNS[sparkStep]]
   return (
     <span
       aria-hidden
-      className={cn('inline-flex shrink-0 items-center justify-center font-mono text-primary', className)}
+      className={cn('spark-glyph inline-flex shrink-0 items-center justify-center font-mono text-primary', className)}
       style={{ width: size, height: size, fontSize: size, lineHeight: `${size}px`, fontFamily: 'Menlo, monospace' }}
     >
-      {glyph}
+      {SPARK_GLYPH}
     </span>
   )
 }

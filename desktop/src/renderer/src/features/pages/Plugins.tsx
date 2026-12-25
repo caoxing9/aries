@@ -23,9 +23,9 @@ import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
-import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, onConnected, showPage, useApp } from '@/store/app'
+import { takeHandedAutomation, useHandedAutomation } from './scheduleStore'
 import {
   awayOf,
   type HandedFile,
@@ -62,12 +62,7 @@ export const usePlugins = create<PluginsState>(() => ({
   working: {},
 }))
 
-export const useHandedAutomation = create<{ automation: Json | null }>(() => ({ automation: null }))
-export const takeHandedAutomation = (): Json | null => {
-  const a = useHandedAutomation.getState().automation
-  useHandedAutomation.setState({ automation: null })
-  return a
-}
+export { takeHandedAutomation, useHandedAutomation }
 
 const useTakeIn = create<{ file: HandedFile | null }>(() => ({ file: null }))
 
@@ -1152,29 +1147,10 @@ function PluginsList({ kind }: { kind: Kind }) {
   )
 }
 
-function PluginsPage({ params }: { params?: Record<string, string> }) {
+export function PluginsPage({ params }: { params?: Record<string, string> }) {
   return <PluginsList key={params?.kind ?? 'plugin'} kind={params?.kind === 'integration' ? 'integration' : 'plugin'} />
 }
 
-function IntegrationsPage() {
+export function IntegrationsPage() {
   return <PluginsList kind="integration" />
 }
-
-registerPage({ id: 'plugins', label: 'Plugins', icon: <Layers />, component: PluginsPage, sidebarOrder: 40 })
-registerPage({ id: 'integrations', label: 'Integrations', icon: <Workflow />, component: IntegrationsPage })
-registerCommands([
-  {
-    id: 'page.plugins',
-    label: 'Plugins',
-    group: 'Go to',
-    keywords: ['extensions', 'add-ons'],
-    run: () => showPage('plugins'),
-  },
-  {
-    id: 'page.integrations',
-    label: 'Integrations',
-    group: 'Go to',
-    keywords: ['accounts', 'connect', 'github', 'slack'],
-    run: () => showPage('integrations'),
-  },
-])

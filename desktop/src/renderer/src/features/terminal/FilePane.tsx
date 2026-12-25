@@ -5,7 +5,7 @@ import { t, tf } from '@/i18n'
 import { notify } from '@/store/app'
 import { FilePreview, previewType } from '../timeline/Preview'
 import { CodeEditor } from './CodeEditor'
-import { downloadFile, editFile, fileKey, isDirty, type OpenFile, reloadFile, saveFile, useFiles } from './files'
+import { downloadFile, fileKey, isDirty, markFileDirty, type OpenFile, reloadFile, saveFile, useFiles } from './files'
 import { nameOf } from './paths'
 import { WorkingMark } from '@/features/shell/Mark'
 
@@ -82,7 +82,7 @@ function Body({ cwd, path, file }: { cwd: string; path: string; file: OpenFile }
         version={file.version}
         fileName={nameOf(path)}
         doc={file.draft}
-        onChange={(text) => editFile(cwd, path, text)}
+        onDirtyChange={(dirty) => markFileDirty(cwd, path, dirty)}
         onSave={() => void saveFile(cwd, path)}
       />
     </div>

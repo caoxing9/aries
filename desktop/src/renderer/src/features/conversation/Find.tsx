@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { useApp } from '@/store/app'
 import { cycle, matchOffsets } from '@aries/core/conversation'
 
 const ALL = 'aries-find'
@@ -30,6 +31,18 @@ function rangesIn(root: HTMLElement, query: string): Range[] {
   return out
 }
 
+export function scrollFindRangeIntoView(range: Range, root: HTMLElement): void {
+  const box = range.getBoundingClientRect()
+  if (box.width === 0 && box.height === 0) {
+    range.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    return
+  }
+  const frame = root.getBoundingClientRect()
+  if (box.top < frame.top + 60 || box.bottom > frame.bottom - 60) {
+    root.scrollTo({ top: root.scrollTop + box.top - frame.top - frame.height / 3, behavior: 'smooth' })
+  }
+}
+
 function clear(): void {
   highlights()?.delete(ALL)
   highlights()?.delete(CURRENT)
@@ -40,38 +53,61 @@ export function FindBar({
   onClose,
   scroller,
   version,
+  agentId,
 }: {
   open: boolean
   onClose: () => void
   scroller: RefObject<HTMLDivElement | null>
-  version: unknown
+  version?: unknown
+  agentId?: string
 }) {
-  const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
+  if (!open) return null
+  return (
+    <FindBarOpen
+      onClose={onClose}
+      scroller={scroller}
+      version={version}
+      agentId={agentId}
+      query={query}
+      setQuery={setQuery}
+    />
+  )
+}
+
+function FindBarOpen({
+  onClose,
+  scroller,
+  version,
+  agentId,
+  query,
+  setQuery,
+}: {
+  onClose: () => void
+  scroller: RefObject<HTMLDivElement | null>
+  version?: unknown
+  agentId?: string
+  query: string
+  setQuery: (q: string) => void
+}) {
+  const storeItems = useApp((s) => (agentId && version === undefined ? s.timelines[agentId]?.items : undefined))
+  const effectiveVersion = version !== undefined ? version : storeItems
+  const input = useRef<HTMLInputElement>(null)
   const [ranges, setRanges] = useState<Range[]>([])
   const [index, setIndex] = useState(0)
   const hasHighlights = useRef(false)
-  const lastSearchKey = useRef<{ open: boolean; query: string }>({ open: false, query: '' })
+  const lastQuery = useRef<string | null>(null)
 
   useEffect(() => {
-    if (open) {
-      input.current?.focus()
-      input.current?.select()
-    } else {
-      if (hasHighlights.current) {
-        clear()
-        hasHighlights.current = false
-      }
-      setRanges((prev) => (prev.length ? [] : prev))
-    }
-  }, [open])
-
-  useEffect(() => () => clear(), [])
+    input.current?.focus()
+    input.current?.select()
+    return () => clear()
+  }, [])
 
   useLayoutEffect(() => {
     const root = scroller.current
-    if (!open || !root || !query.trim()) {
-      lastSearchKey.current = { open, query }
+    if (!root || !query.trim()) {
+      lastQuery.current = query
       if (hasHighlights.current) {
         clear()
         hasHighlights.current = false
@@ -79,8 +115,8 @@ export function FindBar({
       setRanges((prev) => (prev.length ? [] : prev))
       return
     }
-    const immediate = lastSearchKey.current.open !== open || lastSearchKey.current.query !== query
-    lastSearchKey.current = { open, query }
+    const immediate = lastQuery.current !== query
+    lastQuery.current = query
     const run = () => {
       const el = scroller.current
       if (!el) return
@@ -96,30 +132,25 @@ export function FindBar({
     }
     const timer = setTimeout(run, 150)
     return () => clearTimeout(timer)
-  }, [open, query, version, scroller])
+  }, [query, effectiveVersion, scroller])
 
   useLayoutEffect(() => {
     const range = ranges[index]
-    if (!open || !range) {
+    if (!range) {
       highlights()?.delete(CURRENT)
       return
     }
     highlights()?.set(CURRENT, new Highlight(range))
     const root = scroller.current
     if (!root) return
-    const box = range.getBoundingClientRect()
-    const frame = root.getBoundingClientRect()
-    if (box.top < frame.top + 60 || box.bottom > frame.bottom - 60) {
-      root.scrollTo({ top: root.scrollTop + box.top - frame.top - frame.height / 3, behavior: 'smooth' })
-    }
-  }, [ranges, index, open, scroller])
+    scrollFindRangeIntoView(range, root)
+  }, [ranges, index, scroller])
 
   const go = (step: 1 | -1) => setIndex((i) => cycle(i, ranges.length, step))
 
-  if (!open) return null
   return (
     <div
-      className="absolute top-2 right-6 z-20 flex h-10 w-[360px] items-center gap-1 rounded-xl border bg-popover/95 pr-1 pl-3 shadow-lg backdrop-blur"
+      className="absolute top-2 right-6 z-20 flex h-10 w-[360px] items-center gap-1 rounded-xl border bg-popover pr-1 pl-3 shadow-lg"
       data-testid="find"
       data-find-skip
     >

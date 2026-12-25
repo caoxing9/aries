@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { directoryEntriesOf } from '@aries/core/files'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
+import { useLayout } from '@/store/layout'
 import { t, tf } from '@/i18n'
 import { closePane, showPane, usePanes } from '../tabs/store'
 import { Downloads, isFileFrame } from './frames'
@@ -24,6 +25,7 @@ export interface OpenFile {
   kind: 'text' | 'image' | 'pdf' | 'media' | 'binary'
   saved: string
   draft: string
+  dirty: boolean
   modifiedAt: string
   revision?: string
   size: number
@@ -31,6 +33,20 @@ export interface OpenFile {
   conflict: boolean
   imageUrl?: string
   version: number
+}
+
+interface DraftBinding {
+  read: () => string
+  onSaved: (content: string) => boolean
+}
+
+const draftBindings = new Map<string, DraftBinding>()
+
+export function registerDraftBinding(key: string, binding: DraftBinding): () => void {
+  draftBindings.set(key, binding)
+  return () => {
+    if (draftBindings.get(key) === binding) draftBindings.delete(key)
+  }
 }
 
 interface Files {
@@ -49,7 +65,7 @@ const get = useFiles.getState
 export const fileKey = (cwd: string, path: string): string => `${cwd}\u0000${path}`
 
 export const isDirty = (f: OpenFile | undefined): boolean =>
-  !!f && f.kind === 'text' && f.status === 'ready' && f.draft !== f.saved
+  !!f && f.kind === 'text' && f.status === 'ready' && (f.dirty || f.draft !== f.saved)
 
 function patchListing(cwd: string, dir: string, patch: Partial<Listing>): void {
   set((s) => {
@@ -107,6 +123,7 @@ const blank = (path: string): OpenFile => ({
   kind: kindOf(path),
   saved: '',
   draft: '',
+  dirty: false,
   modifiedAt: '',
   size: 0,
   saving: false,
@@ -125,6 +142,26 @@ async function readText(cwd: string, path: string): Promise<Json> {
   return (p.file as Json | undefined) ?? {}
 }
 
+function applyTextFile(cwd: string, path: string, f: Json): void {
+  const key = fileKey(cwd, path)
+  draftBindings.delete(key)
+  const text = f.encoding === 'utf-8' && typeof f.content === 'string' ? f.content : null
+  const current = get().files[key]
+  patchFile(cwd, path, {
+    status: 'ready',
+    error: undefined,
+    kind: text === null ? 'binary' : 'text',
+    saved: text ?? '',
+    draft: text ?? '',
+    dirty: false,
+    modifiedAt: typeof f.modifiedAt === 'string' ? f.modifiedAt : '',
+    revision: typeof f.revision === 'string' ? f.revision : undefined,
+    size: typeof f.size === 'number' ? f.size : 0,
+    conflict: false,
+    version: (current?.version ?? 0) + 1,
+  })
+}
+
 async function readFile(cwd: string, path: string, { quiet = false } = {}): Promise<void> {
   const type = imageType(path) ?? previewType(path)
   if (!quiet) patchFile(cwd, path, { status: 'loading', error: undefined })
@@ -138,20 +175,7 @@ async function readFile(cwd: string, path: string, { quiet = false } = {}): Prom
       return
     }
     const f = await readText(cwd, path)
-    const text = f.encoding === 'utf-8' && typeof f.content === 'string' ? f.content : null
-    const current = get().files[fileKey(cwd, path)]
-    patchFile(cwd, path, {
-      status: 'ready',
-      error: undefined,
-      kind: text === null ? 'binary' : 'text',
-      saved: text ?? '',
-      draft: text ?? '',
-      modifiedAt: typeof f.modifiedAt === 'string' ? f.modifiedAt : '',
-      revision: typeof f.revision === 'string' ? f.revision : undefined,
-      size: typeof f.size === 'number' ? f.size : 0,
-      conflict: false,
-      version: (current?.version ?? 0) + 1,
-    })
+    applyTextFile(cwd, path, f)
   } catch (error) {
     patchFile(cwd, path, { status: 'error', error: (error as Error).message })
   }
@@ -179,6 +203,8 @@ export function shownFile(cwd: string): string | undefined {
 
 export function closeFile(cwd: string, path: string): void {
   const key = fileKey(cwd, path)
+  draftBindings.delete(key)
+  staleFiles.delete(key)
   const url = get().files[key]?.imageUrl
   if (url) URL.revokeObjectURL(url)
   set((s) => {
@@ -190,7 +216,15 @@ export function closeFile(cwd: string, path: string): void {
 }
 
 export function editFile(cwd: string, path: string, draft: string): void {
-  patchFile(cwd, path, { draft })
+  const cur = get().files[fileKey(cwd, path)]
+  if (!cur) return
+  patchFile(cwd, path, { draft, dirty: draft !== cur.saved })
+}
+
+export function markFileDirty(cwd: string, path: string, dirty: boolean): void {
+  const cur = get().files[fileKey(cwd, path)]
+  if (!cur || cur.dirty === dirty) return
+  patchFile(cwd, path, { dirty })
 }
 
 export function reloadFile(cwd: string, path: string): Promise<void> {
@@ -198,9 +232,11 @@ export function reloadFile(cwd: string, path: string): Promise<void> {
 }
 
 export async function saveFile(cwd: string, path: string, { overwrite = false } = {}): Promise<void> {
-  const f = get().files[fileKey(cwd, path)]
+  const key = fileKey(cwd, path)
+  const f = get().files[key]
   if (!f || f.kind !== 'text' || f.status !== 'ready' || f.saving) return
-  const content = f.draft
+  const binding = draftBindings.get(key)
+  const content = binding ? binding.read() : f.draft
   patchFile(cwd, path, { saving: true })
   try {
     let stamp = { modifiedAt: f.modifiedAt, revision: f.revision }
@@ -220,10 +256,13 @@ export async function saveFile(cwd: string, path: string, { overwrite = false } 
     })
     const result = (p.result as Json | undefined) ?? {}
     if (result.status === 'written') {
+      const stillDirty = binding ? binding.onSaved(content) : false
       patchFile(cwd, path, {
         saving: false,
         conflict: false,
         saved: content,
+        draft: content,
+        dirty: stillDirty,
         modifiedAt: typeof result.modifiedAt === 'string' ? result.modifiedAt : stamp.modifiedAt,
         revision: typeof result.revision === 'string' ? result.revision : stamp.revision,
         size: new TextEncoder().encode(content).length,
@@ -313,9 +352,15 @@ function retarget(cwd: string, from: string, to: string): void {
     const files = { ...s.files }
     for (const p of s.tabs[cwd] ?? []) {
       if (!isWithin(p, from)) continue
-      const f = files[fileKey(cwd, p)]
-      delete files[fileKey(cwd, p)]
-      if (f) files[fileKey(cwd, move(p))] = { ...f, path: move(p) }
+      const oldKey = fileKey(cwd, p)
+      const movedPath = move(p)
+      const newKey = fileKey(cwd, movedPath)
+      const f = files[oldKey]
+      const draft = draftBindings.get(oldKey)?.read() ?? f?.draft ?? ''
+      draftBindings.delete(oldKey)
+      if (staleFiles.delete(oldKey)) staleFiles.add(newKey)
+      delete files[oldKey]
+      if (f) files[newKey] = { ...f, path: movedPath, draft }
     }
     return {
       files,
@@ -379,30 +424,116 @@ export function openPathFromConversation(path: string): void {
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
+const staleTrees = new Set<string>()
+const staleFiles = new Set<string>()
 
-function refreshSoon(cwd: string): void {
-  if (!get().listings[cwd]) return
+const workspaceDirOf = (s: ReturnType<typeof useApp.getState>): string | undefined =>
+  s.view.kind === 'workspace' ? s.workspaces[s.view.workspaceId]?.directory : undefined
+
+function activeWorkspaceDir(): string | undefined {
+  return workspaceDirOf(useApp.getState())
+}
+
+function flushStaleForActiveWorkspace(): void {
+  const cwd = activeWorkspaceDir()
+  if (!cwd) return
+  if (isFilesPanelVisible(cwd) && staleTrees.delete(cwd)) void refreshTree(cwd)
+  const visible = visibleFilePath(cwd)
+  if (visible) {
+    const key = fileKey(cwd, visible)
+    if (staleFiles.delete(key)) {
+      const f = get().files[key]
+      if (f && f.status === 'ready' && f.kind === 'text' && !isDirty(f)) void refreshFile(cwd, visible)
+    }
+  }
+}
+
+function isFilesPanelVisible(cwd: string): boolean {
+  if (typeof document !== 'undefined' && document.hidden) return false
+  const l = useLayout.getState()
+  return l.explorerOpen && l.explorerTab === FILES_PANEL && activeWorkspaceDir() === cwd
+}
+
+function visibleFilePath(cwd: string): string | undefined {
+  if (typeof document !== 'undefined' && document.hidden) return undefined
+  if (activeWorkspaceDir() !== cwd) return undefined
+  return shownFile(cwd)
+}
+
+export function refreshSoon(cwd: string): void {
+  const hasListing = !!get().listings[cwd]
+  const hasTabs = (get().tabs[cwd]?.length ?? 0) > 0
+  if (!hasListing && !hasTabs) return
   clearTimeout(timers.get(cwd))
   timers.set(
     cwd,
     setTimeout(() => {
       timers.delete(cwd)
-      void refreshTree(cwd)
-      for (const path of get().tabs[cwd] ?? []) {
-        const f = get().files[fileKey(cwd, path)]
-        if (f && f.status === 'ready' && f.kind === 'text' && !isDirty(f)) void refreshFile(cwd, path)
+      if (hasListing) {
+        if (isFilesPanelVisible(cwd)) {
+          staleTrees.delete(cwd)
+          void refreshTree(cwd)
+        } else {
+          staleTrees.add(cwd)
+        }
+      }
+      const openPaths = get().tabs[cwd] ?? []
+      if (!openPaths.length) return
+      const visible = visibleFilePath(cwd)
+      for (const path of openPaths) {
+        const key = fileKey(cwd, path)
+        const f = get().files[key]
+        if (!f || f.status !== 'ready' || f.kind !== 'text' || isDirty(f)) continue
+        if (path === visible) {
+          staleFiles.delete(key)
+          void refreshFile(cwd, path)
+        } else {
+          staleFiles.add(key)
+        }
       }
     }, 400),
   )
 }
 
-async function refreshFile(cwd: string, path: string): Promise<void> {
+export async function refreshFile(cwd: string, path: string): Promise<void> {
   try {
     const f = await readText(cwd, path)
     const current = get().files[fileKey(cwd, path)]
     if (!current || isDirty(current) || f.modifiedAt === current.modifiedAt) return
-    await readFile(cwd, path, { quiet: true })
+    applyTextFile(cwd, path, f)
   } catch {}
+}
+
+usePanes.subscribe((s, prev) => {
+  if (s.shown === prev.shown) return
+  const cwd = activeWorkspaceDir()
+  if (!cwd) return
+  const visible = visibleFilePath(cwd)
+  if (!visible) return
+  const key = fileKey(cwd, visible)
+  if (!staleFiles.delete(key)) return
+  const f = get().files[key]
+  if (f && f.status === 'ready' && f.kind === 'text' && !isDirty(f)) void refreshFile(cwd, visible)
+})
+
+useLayout.subscribe((l, prev) => {
+  if (l.explorerOpen === prev.explorerOpen && l.explorerTab === prev.explorerTab) return
+  if (!l.explorerOpen || l.explorerTab !== FILES_PANEL) return
+  const cwd = activeWorkspaceDir()
+  if (cwd && isFilesPanelVisible(cwd) && staleTrees.delete(cwd)) void refreshTree(cwd)
+})
+
+useApp.subscribe((s, prev) => {
+  if (s.view === prev.view && s.workspaces === prev.workspaces) return
+  const next = workspaceDirOf(s)
+  if (next && next !== workspaceDirOf(prev)) flushStaleForActiveWorkspace()
+})
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return
+    flushStaleForActiveWorkspace()
+  })
 }
 
 onServiceEvent('agent_stream', (p) => {

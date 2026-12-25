@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@aries/core/model'
 import type { IslandRow } from '../../../shared/island'
+import { createIslandPushScheduler } from './island'
 import { heardRows, islandSound, islandStateOf } from './islandState'
 
 const agent = (id: string, over: Partial<Agent>): Agent => ({
@@ -194,6 +195,47 @@ describe('the island', () => {
       ['doneRoot', 'done'],
     ])
   })
+
+  it('handles cycles, handoffs, dual parent pointers, and large idle graphs in linear time', () => {
+    const agents: Record<string, Agent> = {}
+    for (let i = 0; i < 500; i++) {
+      agents[`idle-${i}`] = agent(`idle-${i}`, { status: 'idle' })
+    }
+    agents.cycleA = agent('cycleA', {
+      parentId: 'cycleB',
+      status: 'idle',
+      lineage: { parentAgentId: 'cycleB', role: 'worker', visibility: 'supervised', notifyParent: true },
+    })
+    agents.cycleB = agent('cycleB', {
+      parentId: 'cycleA',
+      status: 'idle',
+      lineage: { parentAgentId: 'cycleA', role: 'worker', visibility: 'supervised', notifyParent: true },
+    })
+    agents.handoffParent = agent('handoffParent', { status: 'idle', requiresAttention: true })
+    agents.handoffChild = agent('handoffChild', {
+      parentId: 'handoffParent',
+      status: 'running',
+      lineage: { parentAgentId: 'handoffParent', role: 'handoff', visibility: 'supervised', notifyParent: true },
+    })
+    agents.parentA = agent('parentA', { status: 'idle' })
+    agents.lineageRoot = agent('lineageRoot', { status: 'idle' })
+    agents.lineageWorker = agent('lineageWorker', {
+      parentId: 'parentA',
+      status: 'running',
+      lineage: { parentAgentId: 'lineageRoot', role: 'worker', visibility: 'supervised', notifyParent: true },
+    })
+
+    const start = performance.now()
+    const state = islandStateOf(agents, [], false)
+    const elapsed = performance.now() - start
+
+    expect(elapsed).toBeLessThan(100)
+    expect(state.rows.map((r) => [r.id, r.stage])).toEqual([
+      ['parentA', 'running'],
+      ['lineageRoot', 'running'],
+      ['handoffParent', 'done'],
+    ])
+  })
 })
 
 describe('what the island sounds', () => {
@@ -238,5 +280,55 @@ describe('what the island sounds', () => {
     expect(islandSound([row('a', 'running')], [row('a', 'running')])).toBeNull()
     expect(islandSound([row('a', 'done')], [])).toBeNull()
     expect(islandSound([], [row('a', 'done')])).toBeNull()
+  })
+})
+
+describe('createIslandPushScheduler', () => {
+  it('cancels pending rAF and flushes immediately when document hides, then pushes via microtask while hidden', async () => {
+    const listeners = new Set<() => void>()
+    let hidden = false
+    const doc = {
+      get hidden() {
+        return hidden
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    } as unknown as Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'>
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextId = 1
+    const raf = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++
+      frames.set(id, cb)
+      return id
+    })
+    const cancelRaf = vi.fn((id: number) => {
+      frames.delete(id)
+    })
+    const run = vi.fn()
+    const scheduler = createIslandPushScheduler(run, doc, raf, cancelRaf)
+
+    try {
+      scheduler.schedule()
+      scheduler.schedule()
+      expect(raf).toHaveBeenCalledTimes(1)
+      expect(run).not.toHaveBeenCalled()
+
+      const staleCb = [...frames.values()][0]
+      hidden = true
+      for (const fn of listeners) fn()
+
+      expect(cancelRaf).toHaveBeenCalledTimes(1)
+      expect(run).toHaveBeenCalledTimes(1)
+
+      staleCb?.(0)
+      expect(run).toHaveBeenCalledTimes(1)
+
+      scheduler.schedule()
+      expect(raf).toHaveBeenCalledTimes(1)
+      await Promise.resolve()
+      expect(run).toHaveBeenCalledTimes(2)
+    } finally {
+      scheduler.dispose()
+    }
   })
 })
