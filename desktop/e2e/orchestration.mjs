@@ -256,6 +256,9 @@ try {
   await step(
     'live delegated reviewer shows in main conversation + Summary and wakes parent automatically',
     async () => {
+      await page.getByRole('button', { name: 'Organize sidebar' }).click()
+      await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
+      await page.getByRole('menuitem', { name: 'In conversation' }).click()
       const box = composer()
       await box.fill('DELEGATE_LIVE_REVIEW')
       await box.press('Enter')

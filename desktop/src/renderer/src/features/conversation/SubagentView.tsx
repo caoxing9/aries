@@ -1,13 +1,23 @@
 import { ArrowLeft, Bot, RefreshCw, Square } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import { t, useZh } from '@/i18n'
+import { type Subagent } from '@aries/core/conversation'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
+import { supervisedWorkersOf } from '@aries/core/model'
+import {
+  childDistinctBadge,
+  indexUnifiedChildren,
+  nativeAsChild,
+  nativeOrigin,
+  nativeSubagentSubtitle,
+} from '@aries/core/subagents'
 import { cn } from '@/lib/utils'
 import { type Timeline as TimelineState, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
-import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { closeWorkerView } from '../orchestration/store'
 import { StatusDot } from '../StatusDot'
 import { Timeline } from '../timeline/Timeline'
@@ -15,6 +25,7 @@ import { TimelineActionsContext } from './MessageActions'
 import { loadSubTimeline, stopBackground, useConversation } from './store'
 
 const POLL_MS = 2000
+const NO_SUBS: Subagent[] = []
 
 const STATUS: Record<string, string> = {
   running: 'Working',
@@ -37,9 +48,16 @@ export function SubagentView({
   useZh()
   const parent = useApp((s) => s.agents[parentId])
   const providers = useApp((s) => s.providers)
-  const sub = useConversation((s) => s.subagents[parentId]?.find((x) => x.id === id))
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const siblingWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, parentId)))
+  const siblingSubs = useConversation((s) => s.subagents[parentId] ?? NO_SUBS)
+  const sub = siblingSubs.find((x) => x.id === id)
   const state = useConversation((s) => s.subTimelines[id])
   const running = sub?.status === 'running'
+  const seq = useMemo(
+    () => indexUnifiedChildren(siblingWorkers, siblingSubs).get(`native:${id}`),
+    [siblingWorkers, siblingSubs, id],
+  )
 
   useEffect(() => {
     if (!useConversation.getState().subTimelines[id]) void loadSubTimeline(parentId, id)
@@ -89,6 +107,8 @@ export function SubagentView({
   const modelDisplay = providerId ? formatModelDisplay(providerId, sub?.model || parent?.model, providers) : ''
   const detail = sub ? nativeSubagentSubtitle(sub) : ''
   const origin = nativeOrigin(sub ?? { swarm: false })
+  const child = sub ? nativeAsChild(parentId, sub, providerId ?? '', seq) : undefined
+  const badge = child ? childDistinctBadge(child, providerId, nameFormat) : undefined
   const statusText = STATUS[sub?.status ?? ''] ? t(STATUS[sub?.status ?? '']) : (sub?.status ?? '')
   const failedRun = sub?.status === 'failed'
   const dotStatus = running ? 'running' : failedRun ? 'failed' : sub?.status === 'completed' ? 'done' : ''
@@ -112,10 +132,12 @@ export function SubagentView({
           </>
         )}
         <ChildOriginMark origin={origin} size={15} />
-        <span className="min-w-0 truncate text-[13px] font-semibold text-foreground" title={sub?.title}>
-          {sub?.title ?? t('Sub-agent')}
-        </span>
-        <ChildOriginBadge badge={origin.badge} />
+        {child ? (
+          <ChildDisplayTitle child={child} className="text-[13px] font-semibold text-foreground" />
+        ) : (
+          <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">{t('Sub-agent')}</span>
+        )}
+        <ChildOriginBadge badge={badge} />
         {!embedded && (modelDisplay || detail) && (
           <span
             className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline"

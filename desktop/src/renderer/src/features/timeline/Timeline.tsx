@@ -93,9 +93,9 @@ import {
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
-import { workerOrigin } from '@aries/core/subagents'
+import { indexUnifiedChildren, templateIncludesRole, workerOrigin, workerRoleKey } from '@aries/core/subagents'
 import { Mark } from '../composer/marks'
-import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openWorkerView } from '../orchestration/store'
 
 export function segments(text: string): ({ text: string } | { chip: string })[] {
@@ -259,8 +259,14 @@ function deliveryStatusMeta(status: string): {
 function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Extract<Item, { kind: 'user' }> }) {
   const agents = useApp((s) => s.agents)
   const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const subs = useConversation((s) => s.subagents[agentId])
   const parentProvider = agents[agentId]?.provider
   const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
+  const seqMap = useMemo(
+    () => indexUnifiedChildren(supervisedWorkersOf(agents, agentId), subs ?? []),
+    [agents, agentId, subs],
+  )
   if (!workers.length) return null
 
   return (
@@ -280,6 +286,19 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
           },
           parentProvider,
         )
+        const roleKey = workerRoleKey(liveAgent?.lineage?.role ?? w.role)
+        const seq = targetId ? seqMap.get(`worker:${targetId}`) : undefined
+        const provId = w.provider || liveAgent?.provider || ''
+        const provName = providers.find((p) => p.id === provId)?.label ?? provId
+        const nameCtx = {
+          ...(seq !== undefined ? { seq } : {}),
+          roleKey,
+          rawTitle: w.label,
+          providerLabel: provName,
+          modelLabel: modelText,
+        }
+        const badge =
+          origin.badge && !(templateIncludesRole(nameFormat) && origin.badge === roleKey) ? origin.badge : undefined
         const diff = liveAgent?.lineage?.diffStat ?? w.diffStat
         const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0)
         const errorText =
@@ -304,10 +323,8 @@ function OrchestrationDeliveryRow({ agentId, item }: { agentId: string; item: Ex
               size={13}
               className="opacity-85 group-hover/del:opacity-100"
             />
-            <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground/80" title={w.label}>
-              {w.label}
-            </span>
-            <ChildOriginBadge badge={origin.badge} />
+            <ChildDisplayTitle ctx={nameCtx} className="text-[12.5px] font-medium text-foreground/80" />
+            <ChildOriginBadge badge={badge} />
             {provDisplay && (
               <span className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline">
                 {provDisplay}

@@ -5,28 +5,32 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { t, useZh } from '@/i18n'
 import { type Subagent } from '@aries/core/conversation'
 import { type Agent, isRunning, supervisedWorkersOf, type Workspace } from '@aries/core/model'
-import { conversationTitle } from '@aries/core/sidebar'
 import {
+  childDistinctBadge,
   childDotStatus,
   childKey,
   childOrigin,
   type ChildRef,
-  childTitle,
+  formatChildName,
+  indexUnifiedChildren,
   isChildRunning,
   isChildWaiting,
+  nativeAsChild,
   resolvePanelSelectedChild,
   sameChildRef,
   type UnifiedChild,
   unifiedSiblingsForPanel,
+  workerAsChild,
 } from '@aries/core/subagents'
 import { registerPanel } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
 import { useConversation } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
 import { StatusDot } from '../StatusDot'
-import { ChildOriginBadge, ChildOriginMark } from './ChildOrigin'
+import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark, resolveChildFormatContext } from './ChildOrigin'
 import { openChildView, openWorkersCompare, useOrchestration, WORKERS_PANEL_ID } from './store'
 import { WorkerView } from './WorkerView'
 
@@ -37,25 +41,35 @@ function WorkersTabLabel() {
   useZh()
   const openWorker = useOrchestration((s) => s.openWorker)
   const openSub = useConversation((s) => s.openSub)
+  const parentId = openSub?.parentId ?? openWorker?.parentId
   const worker = useApp((s) => (openWorker ? s.agents[openWorker.workerId] : undefined))
-  const sub = useConversation((s) =>
-    openSub ? s.subagents[openSub.parentId]?.find((x) => x.id === openSub.id) : undefined,
-  )
+  const parent = useApp((s) => (parentId ? s.agents[parentId] : undefined))
+  const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const siblingWorkers = useApp(useShallow((s) => (parentId ? supervisedWorkersOf(s.agents, parentId) : NO_WORKERS)))
+  const siblingSubs = useConversation((s) => (parentId ? (s.subagents[parentId] ?? NO_SUBS) : NO_SUBS))
+  const sub = openSub ? siblingSubs.find((x) => x.id === openSub.id) : undefined
+  const seqMap = useMemo(() => indexUnifiedChildren(siblingWorkers, siblingSubs), [siblingWorkers, siblingSubs])
+
   if (openSub && sub) {
     const activeRun = sub.status === 'running'
+    const child = nativeAsChild(openSub.parentId, sub, parent?.provider ?? '', seqMap.get(`native:${sub.id}`))
+    const label = formatChildName(resolveChildFormatContext(child, providers), nameFormat, t)
     return (
       <span className="inline-flex max-w-44 items-center gap-1.5 truncate">
         {activeRun && <LoaderCircle className="size-3 shrink-0 animate-spin text-primary" />}
-        <span className="truncate">{sub.title}</span>
+        <span className="truncate">{label}</span>
       </span>
     )
   }
   if (!worker || worker.archived) return <>{t('Sub-agent')}</>
   const activeRun = isRunning(worker) && worker.pending.length === 0
+  const child = workerAsChild(openWorker?.parentId ?? '', worker, seqMap.get(`worker:${worker.id}`))
+  const label = formatChildName(resolveChildFormatContext(child, providers), nameFormat, t)
   return (
     <span className="inline-flex max-w-44 items-center gap-1.5 truncate">
       {activeRun && <LoaderCircle className="size-3 shrink-0 animate-spin text-primary" />}
-      <span className="truncate">{worker.lineage?.label || conversationTitle(worker)}</span>
+      <span className="truncate">{label}</span>
     </span>
   )
 }
@@ -77,6 +91,7 @@ function CompactSiblingSwitcher({
   canCompare: boolean
   onStep: (delta: number) => void
 }) {
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
   if (siblings.length <= 1) return null
   return (
     <div className="flex shrink-0 items-center rounded-md border border-border/60 bg-background/60">
@@ -105,6 +120,7 @@ function CompactSiblingSwitcher({
             const running = isChildRunning(c) && !isChildWaiting(c)
             const diff = c.kind === 'worker' ? c.worker.lineage?.diffStat : undefined
             const origin = childOrigin(c, parentProvider)
+            const badge = childDistinctBadge(c, parentProvider, nameFormat)
             return (
               <DropdownMenuItem
                 key={childKey(c)}
@@ -119,8 +135,8 @@ function CompactSiblingSwitcher({
                   )}
                 </span>
                 <ChildOriginMark origin={origin} provider={c.provider} size={13} />
-                <span className="min-w-0 flex-1 truncate">{childTitle(c)}</span>
-                <ChildOriginBadge badge={origin.badge} />
+                <ChildDisplayTitle child={c} className="flex-1" />
+                <ChildOriginBadge badge={badge} />
                 {diff && (diff.additions > 0 || diff.deletions > 0) && (
                   <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
                     <span className="text-(--ok)">+{diff.additions}</span>

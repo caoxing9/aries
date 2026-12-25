@@ -75,6 +75,16 @@ import {
   themeCss,
   widePercentOf,
 } from './look'
+import {
+  type ChildNameFormatContext,
+  clampSidebarTreeMaxVisible,
+  SIDEBAR_TREE_MAX_VISIBLE_MAX,
+  SIDEBAR_TREE_MAX_VISIBLE_MIN,
+  SUBTASK_NAME_PRESETS,
+  type SubtaskSortOrder,
+} from '@aries/core/subagents'
+import { Mark } from '../composer/marks'
+import { ChildDisplayTitle } from '../orchestration/ChildOrigin'
 import { Markdown } from '../timeline/Markdown'
 import { useHasNotch } from '../island'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
@@ -157,8 +167,8 @@ const TABS: TabDef[] = [
   },
   {
     id: 'orchestration',
-    label: 'Collaboration',
-    about: 'Control when agents can work together.',
+    label: 'Multi-agent',
+    about: 'Cross-provider collaboration, sub-agent display, and worker defaults.',
     icon: <Workflow />,
   },
   {
@@ -261,12 +271,6 @@ const SEARCH_ITEMS: SearchItem[] = [
     keywords: 'quota rate limit reset resume auto claude codex 用量 限制 额度 重置 自动继续',
   },
   {
-    id: 'subtasks-display',
-    tab: 'chat',
-    label: 'Subtasks display',
-    keywords: 'inline sidebar tree workers 子任务 侧边栏',
-  },
-  {
     id: 'follow-ups',
     tab: 'chat',
     label: 'Todos',
@@ -286,7 +290,37 @@ const SEARCH_ITEMS: SearchItem[] = [
     id: 'orchestration-enabled',
     tab: 'orchestration',
     label: 'Cross-provider collaboration',
-    keywords: 'delegate multi-agent 跨提供商 编排 委派',
+    keywords: 'delegate multi-agent 多智能体 跨提供商 编排 委派',
+  },
+  {
+    id: 'subtasks-display',
+    tab: 'orchestration',
+    label: 'Subtasks display',
+    keywords: 'inline sidebar tree workers 子任务 子智能体 侧边栏',
+  },
+  {
+    id: 'show-completed-subtasks',
+    tab: 'orchestration',
+    label: 'Show completed sub-agents',
+    keywords: 'completed finished hide auto-hide subtasks subagents sidebar 已完成 自动隐藏 子智能体 子任务',
+  },
+  {
+    id: 'sidebar-tree-max-visible',
+    tab: 'orchestration',
+    label: 'Sidebar max visible',
+    keywords: 'limit count max rows scroll sidebar tree 数量 上限 滚动 侧边栏',
+  },
+  {
+    id: 'subtask-sort-order',
+    tab: 'orchestration',
+    label: 'Sub-agent order',
+    keywords: 'sort order asc desc newest oldest 排序 升序 降序',
+  },
+  {
+    id: 'subtask-name-format',
+    tab: 'orchestration',
+    label: 'Sub-agent naming',
+    keywords: 'name format template prefix number sequence role provider model 命名 格式 规则 序号 角色',
   },
   { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
   { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
@@ -793,29 +827,6 @@ function Chat() {
           </SRow>
           <ContinueAfterLimitRow />
           <SRow
-            id="subtasks-display"
-            title={t('Subtasks display')}
-            hint={t('Where delegated workers, reviews, and side chats appear')}
-            reset={
-              s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
-                <SResetButton
-                  label={t('Reset to default')}
-                  onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
-                />
-              ) : null
-            }
-          >
-            <Seg<OrchestrationDisplay>
-              label={t('Subtasks display')}
-              value={s.orchestrationDisplay}
-              onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
-              options={[
-                { id: 'inline', label: t('In conversation') },
-                { id: 'sidebar-tree', label: t('Sidebar tree') },
-              ]}
-            />
-          </SRow>
-          <SRow
             id="custom-groups"
             title={t('Custom groups')}
             hint={t(
@@ -902,6 +913,7 @@ function ContinueAfterLimitRow() {
 }
 
 function OrchestrationSettingsCard() {
+  const s = useSettings()
   const config = usePages((s) => s.config)
   const rawEnabled = config ? configAt(config, '/orchestration/enabled') : undefined
   const enabled = typeof rawEnabled === 'boolean' ? rawEnabled : true
@@ -930,6 +942,75 @@ function OrchestrationSettingsCard() {
           aria-label={t('Cross-provider collaboration')}
         />
       </SRow>
+      <SRow
+        id="subtasks-display"
+        title={t('Subtasks display')}
+        hint={t('Where delegated workers, reviews, and side chats appear')}
+        reset={
+          s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
+            />
+          ) : null
+        }
+      >
+        <Seg<OrchestrationDisplay>
+          label={t('Subtasks display')}
+          value={s.orchestrationDisplay}
+          onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
+          options={[
+            { id: 'inline', label: t('In conversation') },
+            { id: 'sidebar-tree', label: t('Sidebar tree') },
+          ]}
+        />
+      </SRow>
+      <SRow
+        id="show-completed-subtasks"
+        title={t('Show completed sub-agents')}
+        hint={t(
+          'Keep completed sub-agents visible in the conversation bar and sidebar tree. Turn off to auto-hide them once finished',
+        )}
+        reset={
+          s.showCompletedSubtasks !== defaultSettings.showCompletedSubtasks ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() => updateSettings({ showCompletedSubtasks: defaultSettings.showCompletedSubtasks })}
+            />
+          ) : null
+        }
+      >
+        <Switch
+          checked={s.showCompletedSubtasks}
+          onCheckedChange={(showCompletedSubtasks) => updateSettings({ showCompletedSubtasks })}
+          aria-label={t('Show completed sub-agents')}
+        />
+      </SRow>
+      <SidebarTreeMaxVisibleRow />
+      <SRow
+        id="subtask-sort-order"
+        title={t('Sub-agent order')}
+        hint={t('Order sub-agents from newest to oldest or oldest to newest')}
+        reset={
+          s.subtaskSortOrder !== defaultSettings.subtaskSortOrder ? (
+            <SResetButton
+              label={t('Reset to default')}
+              onClick={() => updateSettings({ subtaskSortOrder: defaultSettings.subtaskSortOrder })}
+            />
+          ) : null
+        }
+      >
+        <Seg<SubtaskSortOrder>
+          label={t('Sub-agent order')}
+          value={s.subtaskSortOrder}
+          onChange={(subtaskSortOrder) => updateSettings({ subtaskSortOrder })}
+          options={[
+            { id: 'asc', label: t('Ascending') },
+            { id: 'desc', label: t('Descending') },
+          ]}
+        />
+      </SRow>
+      <SubtaskNameFormatRow />
       <SAdvanced label={t('Advanced')} targetIds={['default-side-chat', 'worker-timeout']}>
         <SRow
           id="default-side-chat"
@@ -975,6 +1056,140 @@ function OrchestrationSettingsCard() {
         </SRow>
       </SAdvanced>
     </SCard>
+  )
+}
+
+function SidebarTreeMaxVisibleRow() {
+  const saved = useSettings((s) => s.sidebarTreeMaxVisible)
+  const [draft, setDraft] = useState(String(saved))
+
+  useEffect(() => {
+    setDraft(String(saved))
+  }, [saved])
+
+  const commit = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      setDraft(String(saved))
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(saved))
+      return
+    }
+    const clamped = clampSidebarTreeMaxVisible(parsed)
+    updateSettings({ sidebarTreeMaxVisible: clamped })
+    setDraft(String(clamped))
+  }
+
+  return (
+    <SRow
+      id="sidebar-tree-max-visible"
+      title={t('Sidebar max visible')}
+      hint={t('Maximum sub-agents shown per conversation (1–15) before scrolling inside the sidebar tree')}
+      reset={
+        saved !== defaultSettings.sidebarTreeMaxVisible ? (
+          <SResetButton
+            label={t('Reset to default')}
+            onClick={() => updateSettings({ sidebarTreeMaxVisible: defaultSettings.sidebarTreeMaxVisible })}
+          />
+        ) : null
+      }
+    >
+      <Input
+        type="number"
+        inputMode="numeric"
+        min={SIDEBAR_TREE_MAX_VISIBLE_MIN}
+        max={SIDEBAR_TREE_MAX_VISIBLE_MAX}
+        value={draft}
+        aria-label={t('Sidebar max visible')}
+        onChange={(e) => {
+          const v = e.target.value
+          setDraft(v)
+          if (/^\d+$/.test(v)) {
+            const n = Number(v)
+            if (n >= SIDEBAR_TREE_MAX_VISIBLE_MIN && n <= SIDEBAR_TREE_MAX_VISIBLE_MAX) {
+              updateSettings({ sidebarTreeMaxVisible: n })
+            }
+          }
+        }}
+        onBlur={() => commit(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commit(draft)
+            e.currentTarget.blur()
+          }
+        }}
+        className="h-8 w-20 text-center font-mono text-[13px] tabular-nums"
+      />
+    </SRow>
+  )
+}
+
+const SUBTASK_NAME_PREVIEW_SAMPLES: readonly { provider: string; ctx: ChildNameFormatContext }[] = [
+  {
+    provider: 'codex',
+    ctx: { seq: 1, roleKey: 'Task', rawTitle: 'foldAs 缓存优化', providerLabel: 'Codex', modelLabel: 'gpt-5.4' },
+  },
+  {
+    provider: 'claude',
+    ctx: { seq: 2, roleKey: 'Review', rawTitle: 'WorkingMark 减负', providerLabel: 'Claude', modelLabel: 'opus-4-6' },
+  },
+]
+
+function SubtaskNameFormatRow() {
+  const format = useSettings((s) => s.subtaskNameFormat)
+  return (
+    <SBlock id="subtask-name-format" className="gap-3">
+      <div className="flex items-start gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="text-[14px] text-foreground">{t('Sub-agent naming')}</div>
+          <div className="text-[12px] leading-snug text-muted-foreground">
+            {t('Choose how sub-agents are named across the sidebar, conversation bar, and summary')}
+          </div>
+        </div>
+        {format !== defaultSettings.subtaskNameFormat && (
+          <SResetButton
+            label={t('Reset to default')}
+            onClick={() => updateSettings({ subtaskNameFormat: defaultSettings.subtaskNameFormat })}
+          />
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('Sub-agent naming')}>
+        {SUBTASK_NAME_PRESETS.map((preset) => {
+          const active = format === preset.template
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => updateSettings({ subtaskNameFormat: preset.template })}
+              className={cn(
+                'h-7 rounded-lg border px-2.5 text-[12px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                active
+                  ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
+                  : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
+            >
+              {t(preset.labelKey)}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="flex flex-col gap-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
+        <span className="text-[11px] font-medium text-muted-foreground">{t('Preview')}</span>
+        {SUBTASK_NAME_PREVIEW_SAMPLES.map((sample) => (
+          <div key={sample.ctx.seq} className="flex h-6 items-center gap-2 text-[12.5px]">
+            <Mark provider={sample.provider} size={14} />
+            <ChildDisplayTitle ctx={sample.ctx} format={format} className="font-medium text-foreground/90" />
+          </div>
+        ))}
+      </div>
+    </SBlock>
   )
 }
 
@@ -2638,7 +2853,7 @@ registerCommands([
     id: 'settings.chat',
     label: 'Chat',
     group: 'Settings',
-    keywords: ['composer', 'tool calls', 'subtasks', 'default model', 'system prompt', 'text generation'],
+    keywords: ['composer', 'tool calls', 'default model', 'system prompt', 'text generation'],
     run: () => openSettings('chat'),
   },
   {
@@ -2650,9 +2865,9 @@ registerCommands([
   },
   {
     id: 'settings.orchestration',
-    label: 'Collaboration',
+    label: 'Multi-agent',
     group: 'Settings',
-    keywords: ['multi-agent', 'orchestration', 'btw', 'side chat', 'timeout'],
+    keywords: ['multi-agent', 'orchestration', 'subtasks', 'btw', 'side chat', 'timeout'],
     run: () => openSettings('orchestration'),
   },
   {

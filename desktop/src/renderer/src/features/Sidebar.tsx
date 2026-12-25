@@ -101,7 +101,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { isZh, t, tf } from '@/i18n'
 import { chatTime } from '@aries/core/text'
 import { type Subagent } from '@aries/core/conversation'
-import { type Agent, folderName, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { type Agent, folderName, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { type ChildRef, selectSidebarTreeChildren } from '@aries/core/subagents'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -176,7 +177,6 @@ import {
   SidebarTreeLeading,
   SidebarWorkerTree,
   useOrchestration,
-  workerNeedsAttentionInTree,
 } from './orchestration'
 import { useConversation } from './conversation/store'
 import { StatusMark } from './shell/StatusMark'
@@ -644,6 +644,8 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
   const providers = useApp((s) => s.providers)
   const agents = useApp((s) => s.agents)
   const display = useSettings((s) => s.orchestrationDisplay)
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
+  const sortOrder = useSettings((s) => s.subtaskSortOrder)
   const custom = useSettings((s) => s.customGroups)
   const used = useMemo(() => new Set(Object.values(agents).map((a) => a.provider)), [agents])
   const choices = providers.filter((p) => used.has(p.id))
@@ -701,6 +703,13 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
           {pick(t('Sidebar tree'), display === 'sidebar-tree', () =>
             updateSettings({ orchestrationDisplay: 'sidebar-tree' }),
           )}
+          <DropdownMenuSeparator />
+          {pick(t('Show completed sub-agents'), showCompleted, () =>
+            updateSettings({ showCompletedSubtasks: !showCompleted }),
+          )}
+          <DropdownMenuSeparator />
+          {pick(t('Ascending'), sortOrder === 'asc', () => updateSettings({ subtaskSortOrder: 'asc' }))}
+          {pick(t('Descending'), sortOrder === 'desc', () => updateSettings({ subtaskSortOrder: 'desc' }))}
         </DropdownMenuSubContent>
       </DropdownMenuSub>
     </>
@@ -1676,35 +1685,30 @@ export const ConversationRow = memo(function ConversationRow({
   const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const status = useApp((s) => rowStatus(agent, s.agents))
   const display = useSettings((s) => s.orchestrationDisplay)
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const userExpanded = useOrchestration((s) => s.treeExpanded[agent.id] ?? null)
   const setUserExpanded = (expanded: boolean | null) => setTreeExpanded(agent.id, expanded)
-  const activeTreeWorkers = useMemo(
-    () =>
-      workers.filter(
-        (w) =>
-          workerNeedsAttentionInTree(w, agent) || (openWorker?.parentId === agent.id && openWorker.workerId === w.id),
-      ),
-    [workers, agent, openWorker],
-  )
-  const activeTreeSubs = useMemo(
-    () => subs.filter((s) => s.status === 'running' || (openSub?.parentId === agent.id && openSub.id === s.id)),
-    [subs, agent.id, openSub],
-  )
-  const activeTreeCount = activeTreeWorkers.length + activeTreeSubs.length
   const hasOpenChild = !!openWorker || !!openSub
-  const showTree = display === 'sidebar-tree' && activeTreeCount > 0
-  const pinned = rowPinned({ agent, workspace })
   const isCurrentAgent = useApp(
     (s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId,
   )
+  const tree = useMemo(() => {
+    const selectedChild: ChildRef | null = isCurrentAgent
+      ? openSub
+        ? { kind: 'native', parentId: agent.id, id: openSub.id }
+        : openWorker
+          ? { kind: 'worker', parentId: agent.id, id: openWorker.workerId }
+          : null
+      : null
+    return selectSidebarTreeChildren(agent.id, agent, workers, subs, { showCompleted, selectedChild })
+  }, [agent, workers, subs, showCompleted, isCurrentAgent, openSub, openWorker])
+  const showTree = display === 'sidebar-tree' && tree.totalCount > 0
+  const pinned = rowPinned({ agent, workspace })
   const selected = isCurrentAgent && !hasOpenChild
-  const hasAttentionChild =
-    activeTreeWorkers.some((w) => workerNeedsAttentionInTree(w, agent)) ||
-    activeTreeSubs.some((s) => s.status === 'running')
-  const treeExpanded = userExpanded ?? hasAttentionChild
+  const treeExpanded = userExpanded ?? (showCompleted ? true : tree.hasAttention)
   const toggleTree = () => setUserExpanded(!treeExpanded)
   const title = conversationTitle(agent)
   const dragGroups = useLayout((l) => l.organize.mode === 'group')
@@ -1741,12 +1745,9 @@ export const ConversationRow = memo(function ConversationRow({
         collapsedBadge={
           showTree && !treeExpanded ? (
             <SidebarTreeCollapsedCount
-              count={activeTreeCount}
-              runningCount={
-                activeTreeWorkers.filter((w) => isRunning(w) && w.pending.length === 0).length +
-                activeTreeSubs.filter((s) => s.status === 'running').length
-              }
-              waitingCount={activeTreeWorkers.filter((w) => w.pending.length > 0).length}
+              count={tree.totalCount}
+              runningCount={tree.runningCount}
+              waitingCount={tree.waitingCount}
               onExpand={() => setUserExpanded(true)}
             />
           ) : undefined
@@ -1779,6 +1780,7 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
   const workers = useApp(useShallow((s) => (shown ? supervisedWorkersOf(s.agents, shown.id) : NO_AGENTS)))
   const colors = useApp((s) => s.labelColors)
   const display = useSettings((s) => s.orchestrationDisplay)
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const title = shown ? conversationTitle(shown) : w.name || w.branch || w.projectName || folderName(w.directory)
   const userExpanded = useOrchestration((s) => (shown ? (s.treeExpanded[shown.id] ?? null) : null))
   const setUserExpanded = (expanded: boolean | null) => {
@@ -1791,31 +1793,19 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
   const hasOpenChild = !!openWorker || !!openSub
   const selected = isCurrentWorkspace && !hasOpenChild
   const row = { agent: shown, workspace: w }
-  const activeTreeWorkers = useMemo(
-    () =>
-      shown
-        ? workers.filter(
-            (x) =>
-              workerNeedsAttentionInTree(x, shown) ||
-              (openWorker?.parentId === shown.id && openWorker.workerId === x.id),
-          )
-        : [],
-    [workers, shown, openWorker],
-  )
-  const activeTreeSubs = useMemo(
-    () =>
-      shown
-        ? subs.filter((s) => s.status === 'running' || (openSub?.parentId === shown.id && openSub.id === s.id))
-        : [],
-    [subs, shown, openSub],
-  )
-  const activeTreeCount = activeTreeWorkers.length + activeTreeSubs.length
-  const showTree = display === 'sidebar-tree' && !!shown && activeTreeCount > 0
-  const hasAttentionChild =
-    !!shown &&
-    (activeTreeWorkers.some((x) => workerNeedsAttentionInTree(x, shown)) ||
-      activeTreeSubs.some((s) => s.status === 'running'))
-  const treeExpanded = userExpanded ?? hasAttentionChild
+  const tree = useMemo(() => {
+    if (!shown) return null
+    const selectedChild: ChildRef | null = isCurrentWorkspace
+      ? openSub
+        ? { kind: 'native', parentId: shown.id, id: openSub.id }
+        : openWorker
+          ? { kind: 'worker', parentId: shown.id, id: openWorker.workerId }
+          : null
+      : null
+    return selectSidebarTreeChildren(shown.id, shown, workers, subs, { showCompleted, selectedChild })
+  }, [shown, workers, subs, showCompleted, isCurrentWorkspace, openSub, openWorker])
+  const showTree = display === 'sidebar-tree' && !!shown && !!tree && tree.totalCount > 0
+  const treeExpanded = userExpanded ?? (showCompleted ? true : (tree?.hasAttention ?? false))
   const toggleTree = () => setUserExpanded(!treeExpanded)
   const pinned = rowPinned(row)
   const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
@@ -1862,14 +1852,11 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
           ) : undefined
         }
         collapsedBadge={
-          showTree && !treeExpanded ? (
+          showTree && !treeExpanded && tree ? (
             <SidebarTreeCollapsedCount
-              count={activeTreeCount}
-              runningCount={
-                activeTreeWorkers.filter((x) => isRunning(x) && x.pending.length === 0).length +
-                activeTreeSubs.filter((s) => s.status === 'running').length
-              }
-              waitingCount={activeTreeWorkers.filter((x) => x.pending.length > 0).length}
+              count={tree.totalCount}
+              runningCount={tree.runningCount}
+              waitingCount={tree.waitingCount}
               onExpand={() => setUserExpanded(true)}
             />
           ) : undefined

@@ -26,5 +26,7 @@
   "Fast. Chinese, English and them mixed": "快。中文、英文和中英混说",
   "Better with English amid Chinese, and slower": "中文里夹英文更准，慢一些",
   "The service set up on the computer, with your own key": "电脑上设置的服务，用你自己的密钥",
-  "A short sound as a message is sent and as dictation begins and ends; none while the phone is silenced": "发送消息、听写开始和结束时的提示音；手机静音时不响"
+  "A short sound as a message is sent and as dictation begins and ends; none while the phone is silenced": "发送消息、听写开始和结束时的提示音；手机静音时不响",
+  "Keep completed sub-agents visible in the conversation bar. Turn off to auto-hide them once finished": "在对话顶部的子智能体栏中保留已完成项；关闭后将在完成时自动隐藏",
+  "Choose how sub-agents are named in the conversation bar and overview": "选择子智能体在对话栏与协作概览中的命名格式"
 }

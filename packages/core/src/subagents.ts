@@ -50,6 +50,7 @@ export type UnifiedChild =
       parentId: string
       worker: Agent
       provider: string
+      seq?: number
     }
   | {
       kind: 'native'
@@ -57,7 +58,244 @@ export type UnifiedChild =
       parentId: string
       subagent: Subagent
       provider: string
+      seq?: number
     }
+
+export type ChildRoleKey = 'Task' | 'Review' | 'Side chat' | 'Compare' | 'Native' | 'Swarm'
+
+export const SUBTASK_NAME_PRESETS = [
+  { id: 'seq-role-title', template: '#{n} {role} · {title}', labelKey: '#1 Role · Title' },
+  { id: 'padded-role-title', template: '{nn} {role} · {title}', labelKey: '01 Role · Title' },
+  { id: 'seq-title', template: '#{n} {title}', labelKey: '#1 Title' },
+  { id: 'padded-title', template: '{nn} {title}', labelKey: '01 Title' },
+  { id: 'provider-title', template: '[{provider}] {title}', labelKey: '[Provider] Title' },
+  { id: 'title-only', template: '{title}', labelKey: 'Title only' },
+] as const
+
+export type SubtaskNamePreset = (typeof SUBTASK_NAME_PRESETS)[number]
+export type SubtaskNameFormat = SubtaskNamePreset['template']
+
+export const DEFAULT_SUBTASK_NAME_FORMAT: SubtaskNameFormat = '#{n} {role} · {title}'
+
+export function isSubtaskNameFormat(value: unknown): value is SubtaskNameFormat {
+  return typeof value === 'string' && SUBTASK_NAME_PRESETS.some((p) => p.template === value)
+}
+
+export function normalizeSubtaskNameFormat(value: unknown): SubtaskNameFormat {
+  return isSubtaskNameFormat(value) ? value : DEFAULT_SUBTASK_NAME_FORMAT
+}
+
+export interface ChildNameFormatContext {
+  seq?: number
+  roleKey: ChildRoleKey
+  rawTitle: string
+  providerLabel?: string
+  modelLabel?: string
+}
+
+export type ChildNameSegmentKind = 'index' | 'meta' | 'title' | 'sep'
+
+export interface ChildNameSegment {
+  kind: ChildNameSegmentKind
+  text: string
+}
+
+export interface ChildDisplayName {
+  seq?: number
+  roleKey: ChildRoleKey
+  title: string
+}
+
+export function templateIncludesRole(template?: string): boolean {
+  const tpl = template?.trim() || DEFAULT_SUBTASK_NAME_FORMAT
+  return /\{role\}/i.test(tpl)
+}
+
+export function workerRoleKey(role?: string): ChildRoleKey {
+  if (role === 'reviewer') return 'Review'
+  if (role === 'side') return 'Side chat'
+  if (role === 'compare') return 'Compare'
+  return 'Task'
+}
+
+export function childRoleKey(child: UnifiedChild): ChildRoleKey {
+  if (child.kind === 'native') return child.subagent.swarm ? 'Swarm' : 'Native'
+  return workerRoleKey(child.worker.lineage?.role)
+}
+
+export function childDistinctBadge(
+  child: UnifiedChild,
+  parentProvider?: string,
+  template: string = DEFAULT_SUBTASK_NAME_FORMAT,
+): string | undefined {
+  const badge = childOrigin(child, parentProvider).badge
+  if (!badge) return undefined
+  if (templateIncludesRole(template) && badge === childRoleKey(child)) return undefined
+  return badge
+}
+
+const ROLE_PREFIX_PATTERNS: Record<ChildRoleKey, RegExp> = {
+  Review: /^(?:review|审查|代码审查)\s*[·:：\-—/]\s*/i,
+  'Side chat': /^(?:\/btw\s+|(?:side\s*chat|旁聊)\s*[·:：\-—/]\s*)/i,
+  Compare: /^(?:compare|对比)\s*[·:：\-—/]\s*/i,
+  Task: /^(?:task|worker|subtask|sub-?agent|任务|子任务|子智能体)\s*[·:：\-—/]\s*/i,
+  Swarm: /^swarm\s*[·:：\-—/]\s*/i,
+  Native: /^(?:native|sub-?agent|原生|子智能体)\s*[·:：\-—/]\s*/i,
+}
+
+export function normalizeChildTitle(raw: string, roleKey: ChildRoleKey, stripRolePrefix = true): string {
+  const collapsed = raw
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:#{1,6}\s+|[-*•]\s+)/, '')
+    .trim()
+  if (!collapsed) return ''
+  if (!stripRolePrefix) return collapsed
+  const stripped = collapsed.replace(ROLE_PREFIX_PATTERNS[roleKey], '').trim()
+  return stripped || collapsed
+}
+
+export function childNameContext(
+  child: UnifiedChild,
+  extra?: { providerLabel?: string; modelLabel?: string },
+): ChildNameFormatContext {
+  return {
+    ...(child.seq !== undefined ? { seq: child.seq } : {}),
+    roleKey: childRoleKey(child),
+    rawTitle: childTitle(child),
+    providerLabel: extra?.providerLabel,
+    modelLabel: extra?.modelLabel,
+  }
+}
+
+const MATCHING_CLOSE: Record<string, string> = { '[': ']', '(': ')', '【': '】' }
+const TOKEN_EXPR_RE =
+  /(\[|\(|【)\{(n|nn|role|provider|model|title)\}(\]|\)|】)|(#)?\{(n|nn)\}|\{(role|provider|model|title)\}/gi
+const ONLY_SEP_RE = /^[\s·•:：\-—/|]+$/
+
+export function formatChildNameSegments(
+  ctx: ChildNameFormatContext,
+  template: string = DEFAULT_SUBTASK_NAME_FORMAT,
+  translate: (key: string) => string = (k) => k,
+): ChildNameSegment[] {
+  const tpl = template?.trim() ? template : DEFAULT_SUBTASK_NAME_FORMAT
+  const hasRole = /\{role\}/i.test(tpl)
+  const cleanTitle = normalizeChildTitle(ctx.rawTitle, ctx.roleKey, hasRole)
+
+  const resolveToken = (name: string): { kind: ChildNameSegmentKind; value: string } => {
+    switch (name.toLowerCase()) {
+      case 'n':
+        return { kind: 'index', value: ctx.seq !== undefined ? String(ctx.seq) : '' }
+      case 'nn':
+        return { kind: 'index', value: ctx.seq !== undefined ? String(ctx.seq).padStart(2, '0') : '' }
+      case 'role':
+        return { kind: 'meta', value: translate(ctx.roleKey) }
+      case 'provider':
+        return { kind: 'meta', value: ctx.providerLabel?.trim() ?? '' }
+      case 'model':
+        return { kind: 'meta', value: ctx.modelLabel?.trim() ?? '' }
+      case 'title':
+        return { kind: 'title', value: cleanTitle }
+      default:
+        return { kind: 'sep', value: '' }
+    }
+  }
+
+  const raw: ChildNameSegment[] = []
+  let last = 0
+  TOKEN_EXPR_RE.lastIndex = 0
+  for (let m = TOKEN_EXPR_RE.exec(tpl); m; m = TOKEN_EXPR_RE.exec(tpl)) {
+    if (m.index > last) {
+      raw.push({ kind: 'sep', text: tpl.slice(last, m.index) })
+    }
+    if (m[1] && m[2] && m[3]) {
+      const { kind, value } = resolveToken(m[2])
+      if (MATCHING_CLOSE[m[1]] === m[3]) {
+        if (value) raw.push({ kind, text: `${m[1]}${value}${m[3]}` })
+      } else {
+        raw.push({ kind: 'sep', text: m[1] })
+        if (value) raw.push({ kind, text: value })
+        raw.push({ kind: 'sep', text: m[3] })
+      }
+    } else if (m[5]) {
+      const { value } = resolveToken(m[5])
+      if (value) raw.push({ kind: 'index', text: `${m[4] ?? ''}${value}` })
+    } else if (m[6]) {
+      const { kind, value } = resolveToken(m[6])
+      if (value) raw.push({ kind, text: value })
+    }
+    last = m.index + m[0].length
+  }
+  if (last < tpl.length) {
+    raw.push({ kind: 'sep', text: tpl.slice(last) })
+  }
+
+  const out: ChildNameSegment[] = []
+  for (const seg of raw) {
+    if (!seg.text) continue
+    if (seg.kind === 'sep' && ONLY_SEP_RE.test(seg.text)) {
+      if (out.length === 0) continue
+      const prev = out[out.length - 1]
+      if (prev.kind === 'sep' && ONLY_SEP_RE.test(prev.text)) continue
+      out.push({ kind: 'sep', text: seg.text.replace(/\s+/g, ' ') })
+    } else {
+      out.push(seg)
+    }
+  }
+  while (out.length > 0 && out[out.length - 1].kind === 'sep' && ONLY_SEP_RE.test(out[out.length - 1].text)) {
+    out.pop()
+  }
+  if (out.length > 0 && out[0].kind === 'sep') {
+    const trimmed = out[0].text.trimStart()
+    if (trimmed) out[0] = { ...out[0], text: trimmed }
+    else out.shift()
+  }
+  if (out.length > 0 && out[out.length - 1].kind === 'sep') {
+    const trimmed = out[out.length - 1].text.trimEnd()
+    if (trimmed) out[out.length - 1] = { ...out[out.length - 1], text: trimmed }
+    else out.pop()
+  }
+
+  if (out.length === 0) {
+    const fallback = cleanTitle || translate(ctx.roleKey)
+    return fallback ? [{ kind: 'title', text: fallback }] : []
+  }
+  return out
+}
+
+export function formatChildName(
+  ctx: ChildNameFormatContext,
+  template: string = DEFAULT_SUBTASK_NAME_FORMAT,
+  translate: (key: string) => string = (k) => k,
+): string {
+  return formatChildNameSegments(ctx, template, translate)
+    .map((s) => s.text)
+    .join('')
+}
+
+export function childDisplayParts(child: UnifiedChild): ChildDisplayName {
+  const roleKey = childRoleKey(child)
+  return {
+    ...(child.seq !== undefined ? { seq: child.seq } : {}),
+    roleKey,
+    title: normalizeChildTitle(childTitle(child), roleKey),
+  }
+}
+
+export function formatChildDisplayName(parts: ChildDisplayName, translate: (key: string) => string = (k) => k): string {
+  const role = translate(parts.roleKey)
+  const lead = parts.seq !== undefined ? `#${parts.seq} ${role}` : role
+  return parts.title ? `${lead} · ${parts.title}` : lead
+}
+
+export function indexUnifiedChildren(workers: readonly Agent[], subagents: readonly Subagent[]): Map<string, number> {
+  const orderedWorkers = [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+  const map = new Map<string, number>()
+  let n = 1
+  for (const w of orderedWorkers) map.set(`worker:${w.id}`, n++)
+  for (const s of subagents) map.set(`native:${s.id}`, n++)
+  return map
+}
 
 export const childKey = (child: Pick<UnifiedChild, 'kind' | 'id'>): string => `${child.kind}:${child.id}`
 
@@ -125,12 +363,31 @@ export function childDotStatus(child: UnifiedChild): 'running' | 'needs-you' | '
   return 'done'
 }
 
-export function workerAsChild(parentId: string, worker: Agent): UnifiedChild {
-  return { kind: 'worker', id: worker.id, parentId, worker, provider: worker.provider }
+export function workerAsChild(parentId: string, worker: Agent, seq?: number): UnifiedChild {
+  return {
+    kind: 'worker',
+    id: worker.id,
+    parentId,
+    worker,
+    provider: worker.provider,
+    ...(seq !== undefined ? { seq } : {}),
+  }
 }
 
-export function nativeAsChild(parentId: string, subagent: Subagent, parentProvider: string): UnifiedChild {
-  return { kind: 'native', id: subagent.id, parentId, subagent, provider: parentProvider }
+export function nativeAsChild(
+  parentId: string,
+  subagent: Subagent,
+  parentProvider: string,
+  seq?: number,
+): UnifiedChild {
+  return {
+    kind: 'native',
+    id: subagent.id,
+    parentId,
+    subagent,
+    provider: parentProvider,
+    ...(seq !== undefined ? { seq } : {}),
+  }
 }
 
 export function mergeUnifiedChildren(
@@ -140,9 +397,12 @@ export function mergeUnifiedChildren(
   subagents: readonly Subagent[],
 ): UnifiedChild[] {
   const parentProvider = parent?.provider ?? ''
+  const seqMap = indexUnifiedChildren(workers, subagents)
   const combined: UnifiedChild[] = [
-    ...workers.map((w) => workerAsChild(parentId, w)),
-    ...sortSubagents([...subagents]).map((s) => nativeAsChild(parentId, s, parentProvider)),
+    ...workers.map((w) => workerAsChild(parentId, w, seqMap.get(`worker:${w.id}`))),
+    ...sortSubagents([...subagents]).map((s) =>
+      nativeAsChild(parentId, s, parentProvider, seqMap.get(`native:${s.id}`)),
+    ),
   ]
   return combined
     .map((item, idx) => ({ item, idx, rank: childUrgencyRank(item, parent) }))
@@ -158,6 +418,7 @@ export function unifiedSiblingsForPanel(
   selected: ChildRef | null,
 ): UnifiedChild[] {
   const parentProvider = parent?.provider ?? ''
+  const seqMap = indexUnifiedChildren(workers, subagents)
   const orderedSubs = sortSubagents([...subagents])
 
   let scopedWorkers: Agent[]
@@ -193,8 +454,8 @@ export function unifiedSiblingsForPanel(
   }
 
   return [
-    ...scopedWorkers.map((w) => workerAsChild(parentId, w)),
-    ...scopedSubs.map((s) => nativeAsChild(parentId, s, parentProvider)),
+    ...scopedWorkers.map((w) => workerAsChild(parentId, w, seqMap.get(`worker:${w.id}`))),
+    ...scopedSubs.map((s) => nativeAsChild(parentId, s, parentProvider, seqMap.get(`native:${s.id}`))),
   ]
 }
 
@@ -240,8 +501,10 @@ export function summarizeUnifiedChildren(
   parent: Agent | undefined,
   workers: readonly Agent[],
   subagents: readonly Subagent[],
+  sortOrder?: SubtaskSortOrder,
 ): UnifiedChildrenSummary {
-  const all = mergeUnifiedChildren(parentId, parent, workers, subagents)
+  const merged = mergeUnifiedChildren(parentId, parent, workers, subagents)
+  const all = sortOrder ? orderUnifiedChildren(merged, parent, sortOrder) : merged
   const liveOrActionable = all.filter((c) => isChildLiveOrActionable(c, parent))
   let runningCount = 0
   let waitingCount = 0
@@ -287,5 +550,135 @@ export function summarizeUnifiedChildren(
     completedCount,
     participantProviders,
     featured: all[0],
+  }
+}
+
+export const SIDEBAR_TREE_MAX_VISIBLE_MIN = 1
+export const SIDEBAR_TREE_MAX_VISIBLE_MAX = 15
+export const DEFAULT_SIDEBAR_TREE_MAX_VISIBLE = 5
+
+export function clampSidebarTreeMaxVisible(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_SIDEBAR_TREE_MAX_VISIBLE
+  return Math.min(SIDEBAR_TREE_MAX_VISIBLE_MAX, Math.max(SIDEBAR_TREE_MAX_VISIBLE_MIN, Math.round(value)))
+}
+
+export type SubtaskSortOrder = 'asc' | 'desc'
+
+export const DEFAULT_SUBTASK_SORT_ORDER: SubtaskSortOrder = 'asc'
+
+export function isSubtaskSortOrder(value: unknown): value is SubtaskSortOrder {
+  return value === 'desc' || value === 'asc'
+}
+
+export interface SidebarTreeSelection {
+  visible: UnifiedChild[]
+  totalCount: number
+  runningCount: number
+  waitingCount: number
+  hasAttention: boolean
+}
+
+function compareBySeq(a: UnifiedChild, b: UnifiedChild, order: SubtaskSortOrder): number {
+  const sa = a.seq ?? 0
+  const sb = b.seq ?? 0
+  return order === 'asc' ? sa - sb : sb - sa
+}
+
+export function orderUnifiedChildren(
+  children: readonly UnifiedChild[],
+  parent: Agent | undefined,
+  order: SubtaskSortOrder = DEFAULT_SUBTASK_SORT_ORDER,
+): UnifiedChild[] {
+  const activeTier = (c: UnifiedChild): number => {
+    if (isChildWaiting(c)) return 0
+    if (isChildRunning(c)) return 1
+    if (isChildLiveOrActionable(c, parent)) return 2
+    return 3
+  }
+  return [...children].sort((a, b) => activeTier(a) - activeTier(b) || compareBySeq(a, b, order))
+}
+
+export function selectSidebarTreeChildren(
+  parentId: string,
+  parent: Agent | undefined,
+  workers: readonly Agent[],
+  subagents: readonly Subagent[],
+  opts: {
+    showCompleted: boolean
+    selectedChild?: ChildRef | null
+    sortOrder?: SubtaskSortOrder
+  },
+): SidebarTreeSelection {
+  const parentProvider = parent?.provider ?? ''
+  const seqMap = indexUnifiedChildren(workers, subagents)
+  const allChildren: UnifiedChild[] = [
+    ...workers.map((w) => workerAsChild(parentId, w, seqMap.get(`worker:${w.id}`))),
+    ...subagents.map((s) => nativeAsChild(parentId, s, parentProvider, seqMap.get(`native:${s.id}`))),
+  ]
+
+  const eligible = allChildren.filter((child) => {
+    if (opts.showCompleted) return true
+    if (isChildLiveOrActionable(child, parent)) return true
+    return sameChildRef(opts.selectedChild, { kind: child.kind, parentId, id: child.id })
+  })
+
+  const visible = orderUnifiedChildren(eligible, parent, opts.sortOrder ?? DEFAULT_SUBTASK_SORT_ORDER)
+  let runningCount = 0
+  let waitingCount = 0
+  let hasAttention = false
+  for (const child of eligible) {
+    if (isChildWaiting(child)) waitingCount++
+    else if (isChildRunning(child)) runningCount++
+    if (isChildLiveOrActionable(child, parent)) hasAttention = true
+  }
+
+  return {
+    visible,
+    totalCount: eligible.length,
+    runningCount,
+    waitingCount,
+    hasAttention,
+  }
+}
+
+export interface InlineTraySelection {
+  children: UnifiedChild[]
+  visible: boolean
+}
+
+export function selectInlineTrayChildren(summary: UnifiedChildrenSummary, showCompleted: boolean): InlineTraySelection {
+  const children = showCompleted ? summary.all : summary.liveOrActionable
+  const visible =
+    children.length > 0 && (children.length > 1 || children.some((c) => !isChildRunning(c) && !isChildWaiting(c)))
+  return { children, visible }
+}
+
+export interface CollabHeaderSelection {
+  children: UnifiedChild[]
+  featured?: UnifiedChild
+  hasFailed: boolean
+  participantProviders: string[]
+}
+
+export function selectCollabHeaderChildren(
+  summary: UnifiedChildrenSummary,
+  showCompleted: boolean,
+): CollabHeaderSelection {
+  const children = showCompleted ? summary.all : summary.liveOrActionable
+  const seen = new Set<string>()
+  const participantProviders: string[] = []
+  let hasFailed = false
+  for (const c of children) {
+    if (childOutcome(c) === 'failed') hasFailed = true
+    if (c.provider && !seen.has(c.provider)) {
+      seen.add(c.provider)
+      participantProviders.push(c.provider)
+    }
+  }
+  return {
+    children,
+    featured: children[0],
+    hasFailed,
+    participantProviders,
   }
 }

@@ -5,6 +5,7 @@ import { Image } from 'expo-image'
 import { Stack, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
+import { formatChildName, SUBTASK_NAME_PRESETS } from '@aries/core/subagents'
 import { fileSize } from '@aries/core/text'
 import { Latency, LinkDot } from '@/components/LinkDot'
 import { withHostChip } from '@/components/TabStack'
@@ -21,7 +22,10 @@ import {
   setPush,
   setPushEvent,
   setSendBehavior,
+  setShowCompletedSubtasks,
   setSounds,
+  setSubtaskNameFormat,
+  setSubtaskSortOrder,
   setTextSize,
   setToolDisplay,
   setTurnDuration,
@@ -178,6 +182,9 @@ function SendingSection() {
   const tools = useSettings((s) => s.toolDisplay)
   const turnDuration = useSettings((s) => s.turnDuration)
   const behavior = useSettings((s) => s.sendBehavior)
+  const showCompletedSubtasks = useSettings((s) => s.showCompletedSubtasks)
+  const subtaskSortOrder = useSettings((s) => s.subtaskSortOrder)
+  const subtaskNameFormat = useSettings((s) => s.subtaskNameFormat)
   const sounds = useSettings((s) => s.sounds)
   return (
     <Section title={t('Sending')}>
@@ -214,6 +221,37 @@ function SendingSection() {
           { id: 'interrupt', label: t('Interrupt'), subtitle: t('Stops the turn and starts a new one with it') },
           { id: 'queue', label: t('Queue'), subtitle: t('Holds it until the turn ends') },
         ]}
+      />
+      <SwitchRow
+        title={t('Show completed sub-agents')}
+        hint={t('Keep completed sub-agents visible in the conversation bar. Turn off to auto-hide them once finished')}
+        value={showCompletedSubtasks}
+        onChange={setShowCompletedSubtasks}
+      />
+      <ChoiceRow
+        title={t('Sub-agent order')}
+        hint={t('Order sub-agents from newest to oldest or oldest to newest')}
+        value={subtaskSortOrder}
+        onChange={setSubtaskSortOrder}
+        choices={[
+          { id: 'asc', label: t('Ascending') },
+          { id: 'desc', label: t('Descending') },
+        ]}
+      />
+      <ChoiceRow
+        title={t('Sub-agent naming')}
+        hint={t('Choose how sub-agents are named in the conversation bar and overview')}
+        value={subtaskNameFormat}
+        onChange={setSubtaskNameFormat}
+        choices={SUBTASK_NAME_PRESETS.map((p) => ({
+          id: p.template,
+          label: t(p.labelKey),
+          subtitle: formatChildName(
+            { seq: 1, roleKey: 'Review', rawTitle: 'Auth flow', providerLabel: 'Codex' },
+            p.template,
+            t,
+          ),
+        }))}
       />
       {hasSounds ? (
         <SwitchRow

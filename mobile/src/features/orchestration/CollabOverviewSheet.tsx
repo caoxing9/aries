@@ -3,22 +3,27 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent } from '@aries/core/conversation'
-import { formatModelDisplay } from '@aries/core/mentions'
+import { cleanModelId, formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, type BoardItem, isRunning, providerFamily } from '@aries/core/model'
 import {
+  childDistinctBadge,
   childKey,
+  childNameContext,
+  formatChildName,
   isChildRunning,
   isChildWaiting,
+  nativeAsChild,
   nativeOrigin,
   nativeSubagentSubtitle,
   summarizeUnifiedChildren,
-  workerOrigin,
+  workerAsChild,
 } from '@aries/core/subagents'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { rowLongPress, SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { stopBackground, useChat } from '@/features/chat/store'
+import { useSettings } from '@/features/settings/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
@@ -43,12 +48,13 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
   const boardId = agent ? agent.lineage?.rootAgentId || agent.id : agentId
   const board = useApp((s) => s.boards[boardId])
   const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
+  const sortOrder = useSettings((s) => s.subtaskSortOrder)
   const [readingItemId, setReadingItemId] = useState<string | null>(null)
 
   const squad = useMemo(() => (agent ? summarizeSquadFromWorkers(agent, workers) : null), [agent, workers])
   const unified = useMemo(
-    () => (agent && squad ? summarizeUnifiedChildren(agent.id, agent, squad.workers, subs) : null),
-    [agent, squad, subs],
+    () => (agent && squad ? summarizeUnifiedChildren(agent.id, agent, squad.workers, subs, sortOrder) : null),
+    [agent, squad, subs, sortOrder],
   )
   const boardItems = useMemo(() => [...(board?.items ?? [])].reverse(), [board])
   const readingItem = useMemo(
@@ -209,7 +215,9 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
               child.kind === 'worker' ? (
                 <WorkerOverviewRow
                   key={childKey(child)}
+                  parentId={agent.id}
                   worker={child.worker}
+                  seq={child.seq}
                   parentProvider={agent.provider}
                   bordered={idx > 0}
                   onOpen={openWorker}
@@ -218,6 +226,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                 <NativeSubagentOverviewRow
                   key={childKey(child)}
                   sub={child.subagent}
+                  seq={child.seq}
                   parent={agent}
                   bordered={idx > 0}
                   onOpen={openSubagent}
@@ -242,7 +251,9 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
               child.kind === 'worker' ? (
                 <WorkerOverviewRow
                   key={childKey(child)}
+                  parentId={agent.id}
                   worker={child.worker}
+                  seq={child.seq}
                   parentProvider={agent.provider}
                   bordered={idx > 0}
                   onOpen={openWorker}
@@ -251,6 +262,7 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
                 <NativeSubagentOverviewRow
                   key={childKey(child)}
                   sub={child.subagent}
+                  seq={child.seq}
                   parent={agent}
                   bordered={idx > 0}
                   onOpen={openSubagent}
@@ -292,22 +304,36 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
 
 const NativeSubagentOverviewRow = memo(function NativeSubagentOverviewRow({
   sub,
+  seq,
   parent,
   bordered,
   onOpen,
 }: {
   sub: Subagent
+  seq?: number
   parent: Agent
   bordered: boolean
   onOpen: (id: string) => void
 }) {
   const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const modelLabel = formatModelDisplay(parent.provider, parent.model, providers)
   const running = sub.status === 'running'
   const failed = sub.status === 'failed'
   const canceled = sub.status === 'canceled'
   const detail = nativeSubagentSubtitle(sub)
   const origin = nativeOrigin(sub)
+  const child = nativeAsChild(parent.id, sub, parent.provider, seq)
+  const providerLabel = providers.find((p) => p.id === parent.provider)?.label ?? parent.provider
+  const displayName = formatChildName(
+    childNameContext(child, {
+      providerLabel,
+      modelLabel: sub.model ? cleanModelId(sub.model) : undefined,
+    }),
+    nameFormat,
+    t,
+  )
+  const badge = childDistinctBadge(child, parent.provider, nameFormat)
   const metaParts = [modelLabel, canceled ? t('Stopped') : t('Read-only')].filter(Boolean)
 
   return (
@@ -324,11 +350,11 @@ const NativeSubagentOverviewRow = memo(function NativeSubagentOverviewRow({
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-center gap-1.5">
           <Text className="shrink text-[14px] font-medium text-foreground" numberOfLines={1}>
-            {sub.title}
+            {displayName}
           </Text>
-          {origin.badge && (
+          {badge && (
             <View className="rounded border border-border px-1.5 py-0.5">
-              <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
+              <Text className="text-[10px] text-muted-foreground">{t(badge)}</Text>
             </View>
           )}
         </View>
@@ -375,22 +401,37 @@ const NativeSubagentOverviewRow = memo(function NativeSubagentOverviewRow({
 })
 
 const WorkerOverviewRow = memo(function WorkerOverviewRow({
+  parentId,
   worker,
+  seq,
   parentProvider,
   bordered,
   onOpen,
 }: {
+  parentId: string
   worker: Agent
+  seq?: number
   parentProvider?: string
   bordered: boolean
   onOpen: (workerId: string) => void
 }) {
   const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const items = useApp((s) => s.timelines[worker.id]?.items)
   const running = isRunning(worker)
   const elapsed = useElapsed(running, worker.lastUserMessageAt || worker.createdAt, worker.id)
   const fam = providerFamily(worker.provider, providers)
-  const origin = workerOrigin(worker, parentProvider)
+  const child = workerAsChild(parentId, worker, seq)
+  const providerLabel = providers.find((p) => p.id === worker.provider)?.label ?? worker.provider
+  const displayName = formatChildName(
+    childNameContext(child, {
+      providerLabel,
+      modelLabel: worker.model ? cleanModelId(worker.model) : undefined,
+    }),
+    nameFormat,
+    t,
+  )
+  const badge = childDistinctBadge(child, parentProvider, nameFormat)
   const activity = workerActivitySummary(worker, items)
   const diff = worker.lineage?.diffStat
   const artifacts = worker.lineage?.artifacts ?? []
@@ -412,11 +453,11 @@ const WorkerOverviewRow = memo(function WorkerOverviewRow({
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-center gap-1.5">
           <Text className="shrink text-[14px] font-medium text-foreground" numberOfLines={1}>
-            {worker.lineage?.label || worker.title}
+            {displayName}
           </Text>
-          {origin.badge && (
+          {badge && (
             <View className="rounded border border-border px-1.5 py-0.5">
-              <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
+              <Text className="text-[10px] text-muted-foreground">{t(badge)}</Text>
             </View>
           )}
           <View className="flex-1" />

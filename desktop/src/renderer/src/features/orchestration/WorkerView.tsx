@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -26,25 +27,29 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
+import { type Subagent } from '@aries/core/conversation'
 import { formatModelDisplay } from '@aries/core/mentions'
 import {
   type Agent,
   isRunning,
   isWorkerActionableForApply,
+  supervisedWorkersOf,
   type WorkerArtifact,
   workerExecutionReason,
   workerOutcome,
 } from '@aries/core/model'
-import { workerOrigin } from '@aries/core/subagents'
+import { childDistinctBadge, indexUnifiedChildren, workerAsChild } from '@aries/core/subagents'
 import { cn } from '@/lib/utils'
 import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
 import { StatusDot } from '../StatusDot'
 import { TimelineActionsContext } from '../conversation/MessageActions'
+import { useConversation } from '../conversation/store'
 import { Markdown } from '../timeline/Markdown'
 import { Timeline } from '../timeline/Timeline'
 import { PermissionCard } from '../agent/PermissionCard'
-import { ChildOriginBadge } from './ChildOrigin'
+import { ChildDisplayTitle, ChildOriginBadge } from './ChildOrigin'
 import {
   applyWorkerChanges,
   cleanupWorker,
@@ -54,6 +59,8 @@ import {
   sendToWorker,
   sendWorkerFeedbackToParent,
 } from './store'
+
+const NO_SUBS: Subagent[] = []
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -285,8 +292,15 @@ export function WorkerView({
   useZh()
   const worker = useApp((s) => s.agents[workerId])
   const parent = useApp((s) => s.agents[parentId])
+  const siblingWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, parentId)))
+  const siblingSubs = useConversation((s) => s.subagents[parentId] ?? NO_SUBS)
   const timeline = useApp((s) => s.timelines[workerId])
   const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const seq = useMemo(
+    () => indexUnifiedChildren(siblingWorkers, siblingSubs).get(`worker:${workerId}`),
+    [siblingWorkers, siblingSubs, workerId],
+  )
   const [replyText, setReplyText] = useState('')
   const [sending, setSending] = useState(false)
   const [applying, setApplying] = useState(false)
@@ -410,13 +424,13 @@ export function WorkerView({
             </>
           )}
           <Mark provider={worker.provider} size={15} />
-          <span
-            className="min-w-0 truncate text-[13px] font-semibold text-foreground"
-            title={lineage?.label || worker.title}
-          >
-            {lineage?.label || worker.title}
-          </span>
-          <ChildOriginBadge badge={workerOrigin(worker, parent?.provider).badge} />
+          <ChildDisplayTitle
+            child={workerAsChild(parentId, worker, seq)}
+            className="text-[13px] font-semibold text-foreground"
+          />
+          <ChildOriginBadge
+            badge={childDistinctBadge(workerAsChild(parentId, worker, seq), parent?.provider, nameFormat)}
+          />
           {!embedded && (
             <span
               className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline"

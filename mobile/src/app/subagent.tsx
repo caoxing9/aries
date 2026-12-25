@@ -1,16 +1,23 @@
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
+import { type Subagent } from '@aries/core/conversation'
 import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
+import { cleanModelId } from '@aries/core/mentions'
+import { type Agent } from '@aries/core/model'
+import { childNameContext, formatChildName, indexUnifiedChildren, nativeAsChild } from '@aries/core/subagents'
 import type { Item } from '@aries/core/timeline'
 import { RowView } from '@/features/chat/Rows'
 import { loadSubTimeline, stopBackground, useChat, watchSubTimeline } from '@/features/chat/store'
-import { useTurnDuration } from '@/features/settings/store'
+import { cachedSupervisedWorkers } from '@/features/orchestration/store'
+import { useSettings, useTurnDuration } from '@/features/settings/store'
 import { useActive, useApp, useAppActive } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { WorkingMark } from '@/components/WorkingMark'
 
 const NO_ITEMS: Item[] = []
+const NO_SUBS: Subagent[] = []
+const NO_WORKERS: Agent[] = []
 const NOOP = () => {}
 
 export default function SubagentPage() {
@@ -19,7 +26,15 @@ export default function SubagentPage() {
   const activeSession = useActive((a) => a.session)
   const appActive = useAppActive()
   const parent = useApp((s) => s.agents[parentId])
-  const sub = useChat((s) => s.subagents[parentId]?.find((x) => x.id === id))
+  const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const siblingWorkers = useApp((s) => (parentId ? cachedSupervisedWorkers(s.agents, parentId) : NO_WORKERS))
+  const siblingSubs = useChat((s) => (parentId ? (s.subagents[parentId] ?? NO_SUBS) : NO_SUBS))
+  const sub = siblingSubs.find((x) => x.id === id)
+  const seq = useMemo(
+    () => (parentId ? indexUnifiedChildren(siblingWorkers, siblingSubs).get(`native:${id}`) : undefined),
+    [parentId, siblingWorkers, siblingSubs, id],
+  )
   const timeline = useChat((s) => s.subTimelines[id])
   const running = sub?.status === 'running'
   useEffect(() => {
@@ -68,7 +83,16 @@ export default function SubagentPage() {
     <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
-          title: sub?.title || t('Sub-agent'),
+          title: sub
+            ? formatChildName(
+                childNameContext(nativeAsChild(parentId, sub, parent?.provider ?? '', seq), {
+                  providerLabel: providers.find((p) => p.id === parent?.provider)?.label ?? parent?.provider,
+                  modelLabel: sub.model ? cleanModelId(sub.model) : undefined,
+                }),
+                nameFormat,
+                t,
+              )
+            : t('Sub-agent'),
           headerRight:
             running && sub?.stopToken
               ? () => (
