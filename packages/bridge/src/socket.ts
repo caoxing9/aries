@@ -32,6 +32,7 @@ export class Socket {
   private waiting: { resolve: (f: Frame | null) => void; timer?: ReturnType<typeof setTimeout> } | null = null
   private ended = false
   private listener: ((f: Frame) => void) | null = null
+  private finish!: () => void
   readonly closed: Promise<void>
 
   constructor(readonly ws: WebSocketLike) {
@@ -44,8 +45,6 @@ export class Socket {
       const end = () => {
         if (this.ended) return
         this.ended = true
-        this.queue = []
-        this.queueHead = 0
         this.listener = null
         const w = this.waiting
         this.waiting = null
@@ -55,6 +54,7 @@ export class Socket {
         }
         resolve()
       }
+      this.finish = end
       ws.onclose = end
       ws.onerror = end
     })
@@ -112,6 +112,9 @@ export class Socket {
       return
     }
     if (this.queue.length - this.queueHead >= MAX_QUEUED_FRAMES) {
+      this.queue = []
+      this.queueHead = 0
+      this.finish()
       this.close(1008, 'Receive queue overflow')
       return
     }
@@ -153,8 +156,7 @@ export class Socket {
   }
 
   onFrame(listener: (f: Frame) => void): void {
-    if (this.ended) return
-    this.listener = listener
+    if (!this.ended) this.listener = listener
     const queued = this.queue
     const start = this.queueHead
     this.queue = []

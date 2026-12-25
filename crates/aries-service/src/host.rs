@@ -2705,7 +2705,7 @@ impl Host {
     pub(crate) fn append(&mut self, agent: &str, mut item: Value) -> Result<u64, String> {
         if matches!(
             item["type"].as_str(),
-            Some("assistant_message" | "reasoning")
+            Some("assistant_message" | "tool_call")
         ) && item["at"].is_null()
         {
             item["at"] = now();
@@ -7717,5 +7717,60 @@ mod tests {
             assert!(!host.is_artifact("ag_rw", &target_1));
             assert!(host.is_artifact("ag_rw", &target_2));
         }
+    }
+
+    #[test]
+    fn append_stamps_at_on_tool_call_and_assistant_message_but_not_reasoning() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut state = State::default();
+        state.agents.insert(
+            "ag_at".into(),
+            json!({
+                "id": "ag_at",
+                "provider": "claude",
+                "status": "idle",
+                "cwd": home.display().to_string(),
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut host = Host::new(home.to_owned(), state).unwrap();
+        host.append(
+            "ag_at",
+            json!({"type": "tool_call", "callId": "c1", "status": "running"}),
+        )
+        .unwrap();
+        host.append("ag_at", json!({"type": "reasoning", "text": "thinking"}))
+            .unwrap();
+        host.append(
+            "ag_at",
+            json!({"type": "assistant_message", "text": "answer"}),
+        )
+        .unwrap();
+        host.append(
+            "ag_at",
+            json!({
+                "type": "tool_call",
+                "callId": "c2",
+                "status": "completed",
+                "at": "2026-01-01T00:00:00Z",
+            }),
+        )
+        .unwrap();
+
+        let items: Vec<Value> = host.timeline("ag_at").unwrap().items().cloned().collect();
+        assert_eq!(items.len(), 4);
+
+        let tool_at = items[0]["at"].as_str().expect("tool_call must carry at");
+        assert!(chrono::DateTime::parse_from_rfc3339(tool_at).is_ok());
+
+        assert!(items[1].get("at").is_none());
+
+        let assistant_at = items[2]["at"]
+            .as_str()
+            .expect("assistant_message must carry at");
+        assert!(chrono::DateTime::parse_from_rfc3339(assistant_at).is_ok());
+
+        assert_eq!(items[3]["at"], "2026-01-01T00:00:00Z");
     }
 }

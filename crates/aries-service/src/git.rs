@@ -2236,6 +2236,75 @@ pub async fn is_branch_merged(root: &str, worktree_cwd: &str, base_branch: Optio
     false
 }
 
+const MAX_DIGEST_CONTENT_HASH_FILES: usize = 200;
+const MAX_DIGEST_CONTENT_HASH_BYTES: u64 = 65_536;
+
+fn hash_file_metadata(hasher: &mut sha2::Sha256, full: &Path, content_hashed: &mut usize) {
+    use sha2::Digest;
+    match std::fs::symlink_metadata(full) {
+        Ok(meta) => {
+            let file_type = meta.file_type();
+            let type_tag: u8 = if file_type.is_symlink() {
+                2
+            } else if file_type.is_dir() {
+                1
+            } else if file_type.is_file() {
+                0
+            } else {
+                3
+            };
+            hasher.update([type_tag]);
+            hasher.update(meta.len().to_le_bytes());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                hasher.update(meta.permissions().mode().to_le_bytes());
+            }
+            #[cfg(not(unix))]
+            {
+                hasher.update([u8::from(meta.permissions().readonly())]);
+            }
+            if let Ok(modified) = meta.modified() {
+                match modified.duration_since(std::time::UNIX_EPOCH) {
+                    Ok(dur) => {
+                        hasher.update([1u8]);
+                        hasher.update(dur.as_nanos().to_le_bytes());
+                    }
+                    Err(err) => {
+                        hasher.update([2u8]);
+                        hasher.update(err.duration().as_nanos().to_le_bytes());
+                    }
+                }
+            } else {
+                hasher.update([0u8]);
+            }
+            if file_type.is_symlink() {
+                if let Ok(target) = std::fs::read_link(full) {
+                    hasher.update([1u8]);
+                    hasher.update(target.as_os_str().as_encoded_bytes());
+                    hasher.update([0u8]);
+                } else {
+                    hasher.update([0u8]);
+                }
+            } else if file_type.is_file()
+                && meta.len() <= MAX_DIGEST_CONTENT_HASH_BYTES
+                && *content_hashed < MAX_DIGEST_CONTENT_HASH_FILES
+            {
+                *content_hashed += 1;
+                if let Ok(bytes) = std::fs::read(full) {
+                    hasher.update([1u8]);
+                    hasher.update(sha2::Sha256::digest(&bytes));
+                } else {
+                    hasher.update([0u8]);
+                }
+            }
+        }
+        Err(_) => {
+            hasher.update([0xFF]);
+        }
+    }
+}
+
 pub async fn diff_digest(cwd: &str) -> Result<Vec<u8>, String> {
     use sha2::{Digest, Sha256};
     let head = command(cwd, "git", &["rev-parse", "--verify", "HEAD"])
@@ -2248,25 +2317,27 @@ pub async fn diff_digest(cwd: &str) -> Result<Vec<u8>, String> {
     hasher.update(&status);
     hasher.update([0u8]);
     if !status.is_empty() {
-        let cached = command_bytes(cwd, &["diff", "--cached", "--raw", "-z"])
-            .await
-            .unwrap_or_default();
-        hasher.update(&cached);
+        let (cached, unstaged, root) = tokio::join!(
+            command_bytes(cwd, &["diff", "--cached", "--raw", "-z"]),
+            command_bytes(cwd, &["diff", "--raw", "-z"]),
+            repo_root(cwd),
+        );
+        hasher.update(cached.unwrap_or_default());
         hasher.update([0u8]);
-        let root_buf = repo_root(cwd)
-            .await
+        hasher.update(unstaged.unwrap_or_default());
+        hasher.update([0u8]);
+        let root_buf = root
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(cwd));
         let status_clone = status;
         let file_digest = tokio::task::spawn_blocking(move || {
             let mut fhasher = Sha256::new();
-            let mut entries = status_clone.split(|&b| b == 0).peekable();
-            let mut count = 0usize;
+            let mut entries = status_clone.split(|&b| b == 0);
+            let mut content_hashed = 0usize;
             while let Some(entry) = entries.next() {
-                if entry.len() < 4 || count >= 200 {
+                if entry.len() < 4 {
                     continue;
                 }
-                count += 1;
                 let x = entry[0];
                 let y = entry[1];
                 let rel = &entry[3..];
@@ -2279,24 +2350,7 @@ pub async fn diff_digest(cwd: &str) -> Result<Vec<u8>, String> {
                 fhasher.update(entry);
                 fhasher.update([0u8]);
                 let full = root_buf.join(rel_str);
-                match std::fs::symlink_metadata(&full) {
-                    Ok(meta) => {
-                        fhasher.update(meta.len().to_le_bytes());
-                        if let Ok(modified) = meta.modified()
-                            && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
-                        {
-                            fhasher.update(dur.as_nanos().to_le_bytes());
-                        }
-                        if meta.is_file() && meta.len() <= 65_536 {
-                            if let Ok(bytes) = std::fs::read(&full) {
-                                fhasher.update(Sha256::digest(&bytes));
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        fhasher.update([0xFF]);
-                    }
-                }
+                hash_file_metadata(&mut fhasher, &full, &mut content_hashed);
             }
             fhasher.finalize().to_vec()
         })
@@ -2877,5 +2931,54 @@ mod tests {
         std::fs::write(sub.join("tracked.txt"), "v3\n").unwrap();
         let d4 = diff_digest(sub_cwd).await.unwrap();
         assert_ne!(d3, d4);
+    }
+
+    #[tokio::test]
+    async fn diff_digest_tracks_large_dirty_repo_beyond_200_entries_and_unix_mode_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        run(repo, &["init", "-q", "-b", "main"]);
+        let script = repo.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\necho v1\n").unwrap();
+        run(repo, &["add", "."]);
+        run(repo, &["commit", "-q", "-m", "init"]);
+
+        let cwd = repo.to_str().unwrap();
+        std::fs::write(&script, "#!/bin/sh\necho v2\n").unwrap();
+        for i in 0..225 {
+            std::fs::write(
+                repo.join(format!("dirty_{i:03}.txt")),
+                format!("init {i}\n"),
+            )
+            .unwrap();
+        }
+        let d0 = diff_digest(cwd).await.unwrap();
+
+        let tail = repo.join("dirty_224.txt");
+        std::fs::write(&tail, "updated content past entry 200\n").unwrap();
+        let d1 = diff_digest(cwd).await.unwrap();
+        assert_ne!(d0, d1);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+            let d2 = diff_digest(cwd).await.unwrap();
+            assert_ne!(d1, d2);
+
+            let mut tail_perms = std::fs::metadata(&tail).unwrap().permissions();
+            tail_perms.set_mode(0o755);
+            std::fs::set_permissions(&tail, tail_perms).unwrap();
+            let d3 = diff_digest(cwd).await.unwrap();
+            assert_ne!(d2, d3);
+
+            let mut revert_perms = std::fs::metadata(&script).unwrap().permissions();
+            revert_perms.set_mode(0o644);
+            std::fs::set_permissions(&script, revert_perms).unwrap();
+            let d4 = diff_digest(cwd).await.unwrap();
+            assert_ne!(d3, d4);
+        }
     }
 }

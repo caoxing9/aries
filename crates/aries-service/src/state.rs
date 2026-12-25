@@ -63,6 +63,9 @@ pub fn write_atomic_nosync(home: &Path, name: &str, bytes: &[u8]) -> io::Result<
 }
 
 pub fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let file = fs::OpenOptions::new().write(true).open(path)?;
+    #[cfg(not(windows))]
     let file = fs::File::open(path)?;
     file.sync_all()
 }
@@ -655,5 +658,20 @@ mod tests {
         let snapshot: Value = serde_json::to_value(&state).unwrap();
         state.reconcile();
         assert_eq!(serde_json::to_value(&state).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn sync_file_flushes_existing_file_without_truncating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, b"{\"ok\":true}").unwrap();
+        super::sync_file(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"ok\":true}");
+        assert_eq!(
+            super::sync_file(&dir.path().join("missing.json"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
     }
 }
