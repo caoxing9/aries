@@ -85,7 +85,8 @@ vi.mock('@/lib/i18n', () => ({ t: (s: string) => s, tf: (s: string) => s }))
 vi.mock('@/lib/notice', () => ({ notify: () => {} }))
 vi.mock('@/lib/pictures', () => ({ keepPictures: () => {} }))
 
-const { jpegFileName, MAX_IMAGE_EDGE, prepareImageAttachment, resizeTarget } = await import('./imageResize')
+const { IMAGE_COMPRESS, isPngSource, jpegFileName, MAX_IMAGE_EDGE, pngFileName, prepareImageAttachment, resizeTarget } =
+  await import('./imageResize')
 const { mergeSubTimelineItems } = await import('./store')
 const { cachedActiveTodos, clearActiveTodosCache } = await import('./todoCache')
 const { MAX_CHIP_THUMBS, clearChipThumbs, getCachedChipThumb, writeChipThumb } = await import('@/lib/chipThumbs')
@@ -218,32 +219,41 @@ describe('markdownChunks', () => {
 })
 
 describe('imageResize helpers', () => {
-  it('computes bounded resize targets and normalizes filenames to jpeg', () => {
+  it('computes bounded resize targets and normalizes filenames for jpeg and png', () => {
     expect(resizeTarget(1000, 800)).toBeNull()
+    expect(resizeTarget(1179, 2556)).toBeNull()
     expect(resizeTarget(4032, 3024)).toEqual({ width: MAX_IMAGE_EDGE })
-    expect(resizeTarget(1179, 2556)).toEqual({ height: MAX_IMAGE_EDGE })
+    expect(resizeTarget(1179, 3200)).toEqual({ height: MAX_IMAGE_EDGE })
     expect(jpegFileName('screenshot.png')).toBe('screenshot.jpg')
     expect(jpegFileName('photo.JPEG')).toBe('photo.JPEG')
+    expect(pngFileName('photo.jpg')).toBe('photo.png')
+    expect(pngFileName('diagram.PNG')).toBe('diagram.PNG')
+    expect(isPngSource({ uri: 'file:///raw.png' })).toBe(true)
+    expect(isPngSource({ uri: 'file:///asset?id=1', mime: 'image/png' })).toBe(true)
+    expect(isPngSource({ uri: 'file:///shot.heic', screenshot: true })).toBe(true)
+    expect(isPngSource({ uri: 'file:///IMG_001.HEIC', name: 'IMG_001.HEIC', mime: 'image/heic' })).toBe(false)
   })
 
-  it('releases manipulator contexts and ImageRefs in order, including first full-res ref before resize pass', async () => {
+  it('preserves lossless PNG for PNG sources and screenshots while still enforcing MAX_IMAGE_EDGE and releasing refs', async () => {
     const events: string[] = []
+    const saveCalls: unknown[] = []
     let pass = 0
     manipulateImpl = () => {
       const idx = ++pass
       const ctx = {
-        resize: () => {
-          events.push(`ctx${idx}.resize`)
+        resize: (target: unknown) => {
+          events.push(`ctx${idx}.resize:${JSON.stringify(target)}`)
           return ctx
         },
         renderAsync: async () => {
           events.push(`ctx${idx}.render`)
           return {
             width: idx === 1 ? 4032 : MAX_IMAGE_EDGE,
-            height: idx === 1 ? 3024 : 1536,
-            saveAsync: async () => {
+            height: idx === 1 ? 3024 : 1920,
+            saveAsync: async (opts: unknown) => {
+              saveCalls.push(opts)
               events.push(`img${idx}.save`)
-              return { uri: 'file:///out.jpg', base64: 'QUFB' }
+              return { uri: 'file:///out.png', base64: 'QUFB' }
             },
             release: () => events.push(`img${idx}.release`),
           }
@@ -254,16 +264,60 @@ describe('imageResize helpers', () => {
     }
 
     const result = await prepareImageAttachment({ uri: 'file:///raw.png', name: 'raw.png' })
-    expect(result).toEqual({ name: 'raw.jpg', mime: 'image/jpeg', data: 'QUFB', uri: 'file:///out.jpg' })
+    expect(result).toEqual({ name: 'raw.png', mime: 'image/png', data: 'QUFB', uri: 'file:///out.png' })
+    expect(saveCalls).toEqual([{ format: 'png', base64: true }])
     expect(events).toEqual([
       'ctx1.render',
       'ctx1.release',
       'img1.release',
-      'ctx2.resize',
+      `ctx2.resize:${JSON.stringify({ width: MAX_IMAGE_EDGE })}`,
       'ctx2.render',
       'ctx2.release',
       'img2.save',
       'img2.release',
+    ])
+  })
+
+  it('encodes non-PNG photos as JPEG at IMAGE_COMPRESS and preserves PNG for screenshots even with non-PNG URIs', async () => {
+    const saveCalls: unknown[] = []
+    manipulateImpl = () => {
+      const ctx = {
+        resize: () => ctx,
+        renderAsync: async () => ({
+          width: 1200,
+          height: 900,
+          saveAsync: async (opts: { format: string }) => {
+            saveCalls.push(opts)
+            return { uri: opts.format === 'png' ? 'file:///shot.png' : 'file:///photo.jpg', base64: 'QkJC' }
+          },
+          release: () => {},
+        }),
+        release: () => {},
+      }
+      return ctx
+    }
+
+    const photo = await prepareImageAttachment({
+      uri: 'file:///IMG_001.HEIC',
+      width: 1200,
+      height: 900,
+      name: 'IMG_001.HEIC',
+      mime: 'image/heic',
+    })
+    expect(photo).toEqual({ name: 'IMG_001.jpg', mime: 'image/jpeg', data: 'QkJC', uri: 'file:///photo.jpg' })
+
+    const shot = await prepareImageAttachment({
+      uri: 'ph://asset-123',
+      width: 1179,
+      height: 2556,
+      name: 'screenshot.png',
+      screenshot: true,
+    })
+    expect(shot).toEqual({ name: 'screenshot.png', mime: 'image/png', data: 'QkJC', uri: 'file:///shot.png' })
+
+    expect(saveCalls).toEqual([
+      { format: 'jpeg', compress: IMAGE_COMPRESS, base64: true },
+      { format: 'png', base64: true },
     ])
   })
 

@@ -28,7 +28,23 @@ import { ThemeColorsProvider, useColors, useNavigationTheme } from '@/lib/theme'
 void SplashScreen.preventAutoHideAsync()
 setLang('auto')
 
-let started = false
+const INITIAL_HYDRATE_TIMEOUT_MS = 200
+
+let started: Promise<void> | null = null
+
+async function waitForHydration(hydrated: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      hydrated,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 export const unstable_settings = { anchor: '(tabs)' }
 
@@ -62,17 +78,17 @@ function RootContent() {
   const ready = useHosts((s) => s.ready)
   useZh()
   useEffect(() => {
-    void Promise.all([loadSettings(), loadHosts()]).then(() => {
+    void Promise.all([loadSettings(), loadHosts()]).then(async () => {
       void loadPictures()
       if (!started) {
-        started = true
         clearFetchedPictures()
         setPushPrefs(pushPrefs)
         onPushPrefs(() => void register())
-        startApp()
+        started = startApp()
         startWidgetSync()
         void startPush()
       }
+      await waitForHydration(started, INITIAL_HYDRATE_TIMEOUT_MS)
       void SplashScreen.hideAsync()
     })
   }, [])

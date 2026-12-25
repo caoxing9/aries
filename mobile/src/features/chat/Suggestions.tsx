@@ -10,7 +10,7 @@ import { t } from '@/lib/i18n'
 import { loadCommands, pickConversation, pickMention, setDraft, suggestFiles, useChat } from './store'
 
 const MOST = 8
-const SUGGEST_DEBOUNCE_MS = 150
+const SUGGEST_DEBOUNCE_MS = 70
 
 interface Props {
   chatKey: string
@@ -122,6 +122,10 @@ function Mentions({
   const { query, from, to } = trigger
   useEffect(() => {
     if (!cwd) return
+    if (query === '') {
+      suggestFiles(cwd, query)
+      return
+    }
     const timer = setTimeout(() => suggestFiles(cwd, query), SUGGEST_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [query, cwd])

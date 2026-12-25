@@ -61,7 +61,7 @@ const ICON_RIPPLE = { borderless: true, radius: 16 } as const
 async function pickMedia(key: string, camera: boolean): Promise<void> {
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: camera ? ['images'] : ['images', 'videos'],
-    quality: 0.8,
+    quality: 1,
     allowsMultipleSelection: !camera,
     selectionLimit: 10,
   }
@@ -91,6 +91,7 @@ async function pickMedia(key: string, camera: boolean): Promise<void> {
           width: asset.width,
           height: asset.height,
           name: plan.name,
+          mime: plan.mime,
         })
         addImage(key, prepared)
       } catch (error) {

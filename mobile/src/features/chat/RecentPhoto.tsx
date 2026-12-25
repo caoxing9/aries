@@ -72,12 +72,15 @@ export async function askForRecentPhotos(): Promise<void> {
 async function attach(key: string, offer: Offer): Promise<void> {
   const info = await MediaLibrary.getAssetInfoAsync(offer.id)
   const source = info.localUri ?? info.uri
+  const png = offer.screenshot || /\.png$/i.test(info.filename ?? '')
   try {
     const prepared = await prepareImageAttachment({
       uri: source,
       width: info.width,
       height: info.height,
-      name: offer.screenshot ? 'screenshot.jpg' : 'photo.jpg',
+      name: offer.screenshot ? 'screenshot.png' : png ? 'photo.png' : 'photo.jpg',
+      mime: png ? 'image/png' : undefined,
+      screenshot: offer.screenshot,
     })
     addImage(key, prepared)
   } catch {

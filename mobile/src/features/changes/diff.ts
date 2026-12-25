@@ -2,8 +2,8 @@ import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/c
 
 export { badgeOf, type DiffFile, diffFileOf, diffSetOf, parsePatch, splitPath, totals } from '@aries/core/diffView'
 
-export const MAX_DIFF_LINE_CHARS = 320
-export const MAX_DIFF_WIDTH = 2400
+export const MAX_DIFF_LINE_CHARS = 2000
+export const MAX_DIFF_WIDTH = 7200
 
 export const expandTabs = (s: string): string => (s.includes('\t') ? s.replace(/\t/g, '    ') : s)
 

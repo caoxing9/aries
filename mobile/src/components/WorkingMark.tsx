@@ -496,7 +496,7 @@ function JellyMark({ size, sparks: spark, still }: { size: number; sparks: strin
   )
 }
 
-const SWAY_TICK_MS = Math.max(ascii.ASCII_FRAME, 80)
+const SWAY_TICK_MS = ascii.ASCII_FRAME
 
 const typing = (() => {
   const listeners = new Set<() => void>()

@@ -26,15 +26,19 @@ const WIDTH = 78
 const OVERSCROLL_PAD = 120
 
 export function longSwipeThreshold(rowWidth: number, actionCount: number): number {
+  'worklet'
   return Math.max(rowWidth * 0.5, actionCount * WIDTH + 48)
 }
 
 export function nextArmedSide(current: number, sign: number, now: boolean): number {
+  'worklet'
   if (now) return sign
   return current === sign ? 0 : current
 }
 
 let openRow: SwipeableMethods | null = null
+
+type Armed = SharedValue<number>
 
 function armTick() {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
@@ -63,15 +67,15 @@ function Actions({
   translation,
   rowWidth,
   backdropWidth,
-  onArm,
+  armed,
   methods,
 }: {
   actions: SwipeAction[]
   side: 'leading' | 'trailing'
   translation: SharedValue<number>
-  rowWidth: number
+  rowWidth: SharedValue<number>
   backdropWidth: number
-  onArm: (sign: number, armed: boolean) => void
+  armed: Armed
   methods: SwipeableMethods
 }) {
   const sign = side === 'leading' ? 1 : -1
@@ -79,17 +83,21 @@ function Actions({
   const outer = side === 'leading' ? 0 : actions.length - 1
   const outerAction = actions[outer]
   const lift = useSharedValue(0)
-  const threshold = longSwipeThreshold(rowWidth, actions.length)
 
   useAnimatedReaction(
-    () => sign * translation.value > threshold,
+    () => {
+      const threshold = longSwipeThreshold(rowWidth.value, actions.length)
+      return sign * translation.value > threshold
+    },
     (now, before) => {
       if (now === before) return
-      if (now || before !== null) scheduleOnRN(onArm, sign, now)
-      lift.value = withSpring(now ? 1 : 0, { damping: 22, stiffness: 320 })
+      if (now || before !== null) {
+        armed.value = nextArmedSide(armed.value, sign, now)
+        lift.value = withSpring(now ? 1 : 0, { damping: 22, stiffness: 320 })
+      }
       if (now && before !== null) scheduleOnRN(armTick)
     },
-    [threshold, sign, onArm],
+    [actions.length, armed, lift, rowWidth, sign, translation],
   )
 
   const extra = () => {
@@ -174,10 +182,11 @@ export function SwipeRow({
 }) {
   const ref = useRef<SwipeableMethods>(null)
   const openedRef = useRef<SwipeableMethods | null>(null)
-  const armedRef = useRef(0)
   const translationRef = useRef<SharedValue<number> | null>(null)
-  const widthRef = useRef(Math.max(Math.ceil(Dimensions.get('window').width), WIDTH))
-  const [engaged, setEngaged] = useState(false)
+  const initialWidth = Math.max(Math.ceil(Dimensions.get('window').width), WIDTH)
+  const rowWidth = useSharedValue(initialWidth)
+  const [backdropWidth, setBackdropWidth] = useState(Math.max(initialWidth + OVERSCROLL_PAD, WIDTH))
+  const armed = useSharedValue(0)
 
   useEffect(() => {
     return () => {
@@ -191,32 +200,32 @@ export function SwipeRow({
     [leading, more, trailing],
   )
 
-  const handleArm = useCallback((sign: number, now: boolean) => {
-    armedRef.current = nextArmedSide(armedRef.current, sign, now)
-  }, [])
-
-  const engage = useCallback(() => {
-    setEngaged((prev) => (prev ? prev : true))
-  }, [])
-
-  const handleLayout = useCallback((e: { nativeEvent: { layout: { width: number } } }) => {
-    const w = Math.ceil(e.nativeEvent.layout.width)
-    if (w > 0) widthRef.current = w
-  }, [])
+  const handleLayout = useCallback(
+    (e: { nativeEvent: { layout: { width: number } } }) => {
+      const w = Math.ceil(e.nativeEvent.layout.width)
+      if (w > 0) {
+        rowWidth.value = w
+        const needed = Math.max(w + OVERSCROLL_PAD, WIDTH)
+        setBackdropWidth((prev) => (needed > prev ? needed : prev))
+      }
+    },
+    [rowWidth],
+  )
 
   const handleWillOpen = useCallback(
     (direction: SwipeDirection) => {
-      setEngaged(true)
       const sign = direction === SwipeDirection.RIGHT ? 1 : direction === SwipeDirection.LEFT ? -1 : 0
       const actions = sign === 1 ? leading : sign === -1 ? trailing : NO_ACTIONS
-      const threshold = longSwipeThreshold(widthRef.current, actions.length)
+      const threshold = longSwipeThreshold(rowWidth.value, actions.length)
       const currentTranslation = translationRef.current?.value ?? 0
-      const armed =
-        armedRef.current === sign || (sign !== 0 && actions.length > 0 && sign * currentTranslation > threshold)
-      const long = armed && sign === 1 ? leading[0] : armed && sign === -1 ? trailing[trailing.length - 1] : undefined
+      const isArmed =
+        (sign !== 0 && armed.value === sign) ||
+        (sign !== 0 && actions.length > 0 && sign * currentTranslation > threshold)
+      const long =
+        isArmed && sign === 1 ? leading[0] : isArmed && sign === -1 ? trailing[trailing.length - 1] : undefined
       if (openRow && openRow !== ref.current) openRow.close()
       if (long) {
-        armedRef.current = 0
+        armed.value = 0
         ref.current?.close()
         long.run()
         return
@@ -225,22 +234,18 @@ export function SwipeRow({
       openRow = ref.current
       openedRef.current = ref.current
     },
-    [leading, trailing],
+    [armed, leading, rowWidth, trailing],
   )
 
   const handleClose = useCallback(() => {
-    armedRef.current = 0
+    armed.value = 0
     if (openRow === ref.current || (openedRef.current && openRow === openedRef.current)) openRow = null
     openedRef.current = null
-    setEngaged(false)
-  }, [])
+  }, [armed])
 
   const renderLeftActions = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>, methods: SwipeableMethods) => {
       translationRef.current = translation
-      if (!engaged) return <View style={{ width: leading.length * WIDTH }} />
-      const rowWidth = widthRef.current
-      const backdropWidth = Math.max(rowWidth + OVERSCROLL_PAD, WIDTH)
       return (
         <Actions
           actions={leading}
@@ -248,20 +253,17 @@ export function SwipeRow({
           translation={translation}
           rowWidth={rowWidth}
           backdropWidth={backdropWidth}
-          onArm={handleArm}
+          armed={armed}
           methods={methods}
         />
       )
     },
-    [engaged, leading, handleArm],
+    [armed, backdropWidth, leading, rowWidth],
   )
 
   const renderRightActions = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>, methods: SwipeableMethods) => {
       translationRef.current = translation
-      if (!engaged) return <View style={{ width: trailing.length * WIDTH }} />
-      const rowWidth = widthRef.current
-      const backdropWidth = Math.max(rowWidth + OVERSCROLL_PAD, WIDTH)
       return (
         <Actions
           actions={trailing}
@@ -269,12 +271,12 @@ export function SwipeRow({
           translation={translation}
           rowWidth={rowWidth}
           backdropWidth={backdropWidth}
-          onArm={handleArm}
+          armed={armed}
           methods={methods}
         />
       )
     },
-    [engaged, trailing, handleArm],
+    [armed, backdropWidth, rowWidth, trailing],
   )
 
   if (!leading.length && !trailing.length) {
@@ -290,7 +292,6 @@ export function SwipeRow({
         rightThreshold={WIDTH * 0.6}
         overshootLeft={leading.length > 0}
         overshootRight={trailing.length > 0}
-        onSwipeableOpenStartDrag={engage}
         onSwipeableWillOpen={handleWillOpen}
         onSwipeableClose={handleClose}
         renderLeftActions={leading.length ? renderLeftActions : undefined}

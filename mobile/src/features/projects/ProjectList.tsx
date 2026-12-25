@@ -247,12 +247,21 @@ export function ProjectList({
   const handleProject = useCallback((p: Project) => handlersRef.current.onProject(p), [])
   const handleConversation = useCallback((id: string) => handlersRef.current.onConversation(id), [])
 
+  const hasItemsRef = useRef(false)
+  hasItemsRef.current = sections.some((s) => s.data.length > 0)
   const tracker = useMemo(createViewabilityTracker, [])
+  useEffect(() => {
+    tracker.reset()
+  }, [tracker, query, folded, conversations])
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: { isViewable: boolean; item: RowItem }[] }) => {
+    ({ viewableItems }: { viewableItems: { isViewable: boolean; index?: number | null; item: RowItem }[] }) => {
       const keys: string[] = []
       for (const token of viewableItems) {
-        if (token.isViewable && token.item) keys.push(token.item.key)
+        if (token.isViewable && token.index != null && token.item) keys.push(token.item.key)
+      }
+      if (keys.length === 0 && hasItemsRef.current) {
+        tracker.reset()
+        return
       }
       tracker.update(keys)
     },

@@ -20,6 +20,10 @@ const SHOWN_BYTES = 200_000
 const PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 const PIECE = 16_000
 
+function MarkdownChunkSeparator() {
+  return <View style={{ height: 10 }} />
+}
+
 type State =
   | { kind: 'loading'; received?: number; size?: number }
   | { kind: 'text'; text: string; cut: boolean; markdown: boolean }
@@ -270,6 +274,7 @@ function Body({
               initialNumToRender={2}
               maxToRenderPerBatch={2}
               windowSize={5}
+              ItemSeparatorComponent={MarkdownChunkSeparator}
               renderItem={({ item }) => <Markdown text={item} />}
               ListFooterComponent={tail}
             />

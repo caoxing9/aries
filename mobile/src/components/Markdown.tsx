@@ -22,6 +22,7 @@ const GITHUB_HOST_RE = /github\.com\//i
 function pullRequestChips(text: string): Record<string, { label: string }> {
   if (!GITHUB_HOST_RE.test(text)) return EMPTY_CHIPS
   const chips: Record<string, { label: string }> = {}
+  let any = false
   let before = ''
   for (const part of splitPullRequestLinks(text)) {
     if (!('pr' in part)) {
@@ -32,8 +33,9 @@ function pullRequestChips(text: string): Record<string, { label: string }> {
     if (before.endsWith('](')) continue
     const tab = pr.tab === 'code' ? ` · ${t('Code')}` : pr.tab === 'checks' ? ` · ${t('Checks')}` : ''
     chips[pr.url] = { label: `${shortPullRequestLabel(pr.repo, pr.number)}${tab}` }
+    any = true
   }
-  return chips
+  return any ? chips : EMPTY_CHIPS
 }
 
 const SYNTAX_DARK = {
@@ -176,7 +178,7 @@ export const Markdown = memo(function Markdown({
 }) {
   const { colors: c, dark } = useTheme()
   const k = useTextScale()
-  const chips = useMemo(() => (streaming ? EMPTY_CHIPS : pullRequestChips(text)), [text, streaming])
+  const chips = useMemo(() => pullRequestChips(text), [text])
   const style = markdownStyleFor(c, dark, k)
   const handleLinkPress = useCallback(
     ({ url }: { url: string }) => {

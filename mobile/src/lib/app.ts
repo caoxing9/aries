@@ -41,6 +41,7 @@ interface Kept {
   session: Session
   flushCache: (immediate?: boolean) => void
   cancelHydrate: () => void
+  hydrated: Promise<void>
 }
 const pool = new Map<string, Kept>()
 
@@ -119,19 +120,21 @@ function sessionFor(host: Host): Kept {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => flushCache(false), 8000)
   })
-  void readCache(host.id).then((cached) => {
-    if (!cached || cancelled || everLoaded) return
-    hydrating = true
-    try {
-      s.store.setState((cur) => {
-        if (everLoaded) return cur
-        const patch = mergeHydratedCache(cur, cached, touched, touchedTimelines)
-        return patch ? { ...cur, ...patch } : cur
-      })
-    } finally {
-      hydrating = false
-    }
-  })
+  const hydrated = readCache(host.id)
+    .then((cached) => {
+      if (!cached || cancelled || everLoaded) return
+      hydrating = true
+      try {
+        s.store.setState((cur) => {
+          if (everLoaded) return cur
+          const patch = mergeHydratedCache(cur, cached, touched, touchedTimelines)
+          return patch ? { ...cur, ...patch } : cur
+        })
+      } finally {
+        hydrating = false
+      }
+    })
+    .catch(() => {})
   s.store.subscribe((state, before) => {
     if (state.conn.status !== 'open' || before.conn.status === 'open') return
     learnHostName(host.id, state.conn.hostname)
@@ -148,6 +151,7 @@ function sessionFor(host: Host): Kept {
     cancelHydrate: () => {
       cancelled = true
     },
+    hydrated,
   }
 }
 
@@ -158,7 +162,7 @@ useActive.subscribe((a, before) => {
   recent.unshift(a.onScreen)
 })
 
-export function startApp(): void {
+export function startApp(): Promise<void> {
   setGithubTransport(async (op, key) => {
     const s = useActive.getState().session
     if (!s) throw new Error('Not connected')
@@ -210,6 +214,7 @@ export function startApp(): void {
     for (const kept of pool.values()) kept.session.start()
   }
   settle()
+  const initialHydrate = Promise.all([...pool.values()].map((kept) => kept.hydrated)).then(() => undefined)
   useHosts.subscribe((s, before) => {
     if (s.hosts !== before.hosts || s.current !== before.current || s.all !== before.all) settle()
   })
@@ -243,6 +248,7 @@ export function startApp(): void {
     lastType = net.type
     lastOnline = online
   })
+  return initialHydrate
 }
 
 const EMPTY: SessionState = emptySession()

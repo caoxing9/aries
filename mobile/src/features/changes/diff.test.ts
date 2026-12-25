@@ -34,11 +34,16 @@ beforeEach(() => {
 })
 
 describe('diff row width clamping and tab expansion', () => {
-  it('clamps extreme line widths to MAX_DIFF_WIDTH while preserving screen width', () => {
+  it('clamps extreme line widths to MAX_DIFF_WIDTH while preserving long code and CJK lines', () => {
+    expect(MAX_DIFF_LINE_CHARS).toBe(2000)
+    expect(MAX_DIFF_WIDTH).toBe(7200)
     expect(clampDiffWidth(14570, 390)).toBe(MAX_DIFF_WIDTH)
     expect(clampDiffWidth(300, 390)).toBe(390)
     expect(clampDiffWidth(1200, 390)).toBe(1200)
+    expect(clampDiffWidth(5000, 390)).toBe(5000)
     expect(clampDiffWidth(2600, 2800)).toBe(2800)
+    const cjk = '中'.repeat(600)
+    expect(clampDiffLine(cjk)).toBe(cjk)
   })
 
   it('pre-expands tabs and truncates excessively long lines inside unifiedRows', () => {

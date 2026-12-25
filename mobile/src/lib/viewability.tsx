@@ -5,6 +5,7 @@ export interface ViewabilityTracker {
   isVisible(key: string): boolean
   subscribe(key: string, cb: () => void): () => void
   update(keys: Iterable<string>): void
+  reset(): void
 }
 
 export function createViewabilityTracker(): ViewabilityTracker {
@@ -41,7 +42,18 @@ export function createViewabilityTracker(): ViewabilityTracker {
     }
   }
 
-  return { isVisible, subscribe, update }
+  const reset = (): void => {
+    const prev = visible
+    if (prev === null) return
+    visible = null
+    for (const [key, set] of listeners) {
+      if (!prev.has(key)) {
+        for (const cb of set) cb()
+      }
+    }
+  }
+
+  return { isVisible, subscribe, update, reset }
 }
 
 export function RowMarkVisibility({

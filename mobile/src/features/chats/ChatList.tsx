@@ -1,5 +1,5 @@
 import { router } from 'expo-router'
-import { memo, useCallback, useMemo, useRef, type ComponentProps } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
 import { useStore } from 'zustand'
@@ -215,12 +215,21 @@ export function ChatList({
     openRef.current(id)
   }, [])
 
+  const hasItemsRef = useRef(false)
+  hasItemsRef.current = sections.some((s) => s.data.length > 0)
   const tracker = useMemo(createViewabilityTracker, [])
+  useEffect(() => {
+    tracker.reset()
+  }, [tracker, query])
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: { isViewable: boolean; item: ChatRowModel }[] }) => {
+    ({ viewableItems }: { viewableItems: { isViewable: boolean; index?: number | null; item: ChatRowModel }[] }) => {
       const keys: string[] = []
       for (const token of viewableItems) {
-        if (token.isViewable && token.item) keys.push(token.item.key)
+        if (token.isViewable && token.index != null && token.item) keys.push(token.item.key)
+      }
+      if (keys.length === 0 && hasItemsRef.current) {
+        tracker.reset()
+        return
       }
       tracker.update(keys)
     },
