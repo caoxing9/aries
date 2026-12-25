@@ -131,9 +131,6 @@ export function Segmented<T extends string | number | boolean | null>({
   )
 }
 
-export const inputClass =
-  'h-8 w-full rounded-md border bg-background px-2.5 text-[13px] outline-none placeholder:text-muted-foreground/70 focus:border-ring/50 focus:ring-2 focus:ring-ring/25 disabled:opacity-50'
-
 export function Input({ className, ...props }: ComponentProps<typeof UIInput>) {
   return <UIInput spellCheck={false} className={className} {...props} />
 }

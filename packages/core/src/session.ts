@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
-import type { ConnState, ServiceClient } from './client'
+import { type ConnState, type ServiceClient, uuid } from './client'
 import {
   type Agent,
   agentOf,
@@ -90,14 +90,7 @@ type EventHandler = (payload: Json, type: string) => void
 
 const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.fromEntries(list.map((x) => [x.id, x]))
 
-export function uuid(): string {
-  const b = new Uint8Array(16)
-  ;(globalThis as unknown as { crypto: { getRandomValues(a: Uint8Array): Uint8Array } }).crypto.getRandomValues(b)
-  b[6] = (b[6] & 0x0f) | 0x40
-  b[8] = (b[8] & 0x3f) | 0x80
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
+export { uuid }
 
 export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
   return Object.values(agents)

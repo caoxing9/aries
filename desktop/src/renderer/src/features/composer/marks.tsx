@@ -3,7 +3,7 @@ import { type Provider, providerAliasBadge, providerFamily } from '@aries/core/m
 import antigravity from './marks/antigravity.svg?raw'
 import claude from './marks/claude.svg?raw'
 import codex from './marks/codex.svg?raw'
-import deepseek from '../pages/icons/deepseek.svg?raw'
+import deepseek from './marks/deepseek.svg?raw'
 import gemini from './marks/gemini.svg?raw'
 import grok from './marks/grok.svg?raw'
 import { cn } from '@/lib/utils'

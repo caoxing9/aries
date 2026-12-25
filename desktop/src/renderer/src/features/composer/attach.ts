@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { relativeTo, UPLOAD_LIMIT } from '@aries/core/conversation'
-import { t, tf } from '@/i18n'
+import { t } from '@/i18n'
 import { notify, useApp } from '@/store/app'
 import { useHosts } from '../hosts/store'
 import { addFiles, type Attachment, useConversation } from '../conversation/store'
@@ -107,17 +107,6 @@ export function insertPath(key: string, path: string, cwd: string | null, dir: b
   viewOf(key)?.focus()
 }
 
-export function insertText(key: string, text: string): void {
-  edit(key, (st) => {
-    const sel = st.selection.main
-    return {
-      changes: { from: sel.from, to: sel.to, insert: text },
-      selection: { anchor: sel.from + text.length },
-      scrollIntoView: true,
-    }
-  })
-}
-
 const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
 let installed = false
@@ -182,5 +171,3 @@ function dropFiles(e: DragEvent): void {
   })
   attachFiles(key, files)
 }
-
-export const tooLarge = (name: string): void => notify(tf('“{}” is too large to attach', name), 'error')

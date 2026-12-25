@@ -34,7 +34,13 @@ export default defineConfig({
     },
   },
   renderer: {
-    resolve: { alias: { '@': resolve(import.meta.dirname, 'src/renderer/src') } },
+    resolve: {
+      alias: {
+        '@': resolve(import.meta.dirname, 'src/renderer/src'),
+        clsx: 'cn',
+        'tailwind-merge': 'cn/config',
+      },
+    },
     plugins: [react(), tailwindcss()],
     build: {
       rollupOptions: {

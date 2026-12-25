@@ -887,18 +887,8 @@ export function snoozePermission(agentId: string, permissionId: string): void {
   })
 }
 
-export function setAgentModel(agentId: string, modelId: string): void {
-  client.request('set_agent_model_request', { agentId, modelId }).catch(failed('Could not change the model'))
-}
-
 export function setAgentMode(agentId: string, modeId: string): void {
   client.request('set_agent_mode_request', { agentId, modeId }).catch(failed('Could not change the mode'))
-}
-
-export function setAgentThinking(agentId: string, thinkingOptionId: string): void {
-  client
-    .request('set_agent_thinking_request', { agentId, thinkingOptionId })
-    .catch(failed('Could not change the thinking level'))
 }
 
 export function renameAgent(agentId: string, name: string): void {

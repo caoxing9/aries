@@ -9,6 +9,6 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   }
 }

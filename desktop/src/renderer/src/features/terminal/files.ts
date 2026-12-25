@@ -98,10 +98,6 @@ export function toggleDir(cwd: string, dir: string, open?: boolean): void {
   if (next && !get().listings[cwd]?.[dir]?.entries) void loadDir(cwd, dir)
 }
 
-export function collapseAll(cwd: string): void {
-  set((s) => ({ expanded: { ...s.expanded, [cwd]: [] } }))
-}
-
 export function select(cwd: string, path: string | undefined): void {
   set((s) => ({ selected: { ...s.selected, [cwd]: path } }))
 }

@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 
-export const SUMMARY_CARD_WIDTH = 372
 export const SUMMARY_PIN_RESERVE = 396
 export const SUMMARY_PIN_HIDE_BELOW = 980
 export const SUMMARY_PIN_SHOW_AT = 1020

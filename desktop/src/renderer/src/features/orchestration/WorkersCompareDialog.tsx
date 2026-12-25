@@ -180,7 +180,7 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
         {latestReply ? (
-          <Markdown text={latestReply} className="text-[13px] leading-relaxed" />
+          <Markdown text={latestReply} streaming={running} className="text-[13px] leading-relaxed" />
         ) : running ? (
           <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground">
             <Loader2 className="size-4 shrink-0 animate-spin text-primary" />

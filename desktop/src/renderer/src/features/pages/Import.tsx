@@ -94,7 +94,11 @@ function ProviderMark({ provider }: { provider: string }) {
 
 function byFolder(sessions: RecentSession[]): { cwd: string; sessions: RecentSession[] }[] {
   const groups = new Map<string, RecentSession[]>()
-  for (const s of sessions) groups.set(s.cwd, [...(groups.get(s.cwd) ?? []), s])
+  for (const s of sessions) {
+    const bucket = groups.get(s.cwd)
+    if (bucket) bucket.push(s)
+    else groups.set(s.cwd, [s])
+  }
   return [...groups.entries()].map(([cwd, list]) => ({ cwd, sessions: list }))
 }
 

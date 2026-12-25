@@ -53,7 +53,11 @@ export function DiffFiles({
   const isFolded = (f: DiffFile) => folded[f.path] ?? f.hunks.reduce((n, h) => n + h.lines.length, 0) > FOLD_LINES
   const byFile = useMemo(() => {
     const map = new Map<string, LineComment[]>()
-    for (const c of comments ?? []) map.set(c.path, [...(map.get(c.path) ?? []), c])
+    for (const c of comments ?? []) {
+      const bucket = map.get(c.path)
+      if (bucket) bucket.push(c)
+      else map.set(c.path, [c])
+    }
     return map
   }, [comments])
   return (

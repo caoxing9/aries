@@ -91,12 +91,6 @@ export function imageType(path: string): string | undefined {
   return dot > 0 ? IMAGES[name.slice(dot + 1).toLowerCase()] : undefined
 }
 
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
 export function nameProblem(name: string): string | null {
   if (!name.trim()) return 'Enter a name'
   if (name.includes('/')) return 'A name cannot contain “/”'

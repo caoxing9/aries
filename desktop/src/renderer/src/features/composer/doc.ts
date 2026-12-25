@@ -271,16 +271,6 @@ export function prependPartsSpec(state: EditorState, parts: Part[]) {
   }
 }
 
-export function prependQuoteSpec(state: EditorState, quote: string) {
-  const empty = isEmpty(outgoing(state))
-  const insert = `${quote}\n`
-  return {
-    changes: { from: 0, to: empty ? state.doc.length : 0, insert },
-    selection: EditorSelection.cursor(empty ? insert.length : state.doc.length + insert.length),
-    scrollIntoView: true,
-  }
-}
-
 export function removeChipsSpec(state: EditorState, remove: (id: string) => boolean) {
   const changes = chipsOf(state)
     .filter((c) => c.data.kind === 'attachment' && remove(c.data.id))

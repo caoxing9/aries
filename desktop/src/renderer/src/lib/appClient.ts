@@ -392,12 +392,14 @@ export class AppClient extends ServiceClient {
     super.deliver('workspace_update', { kind: 'remove', id })
   }
 
-  private saving: ReturnType<typeof setTimeout> | null = null
+  private saving = false
 
   private changed(): void {
     for (const listener of this.changes) listener()
-    this.saving ??= setTimeout(() => {
-      this.saving = null
+    if (this.saving) return
+    this.saving = true
+    setTimeout(() => {
+      this.saving = false
       this.keep()
     }, 1000)
   }

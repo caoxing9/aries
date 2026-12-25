@@ -11,8 +11,8 @@
     "typecheck:packages": "tsc --noEmit -p packages/core && tsc --noEmit -p packages/bridge"
   },
   "devDependencies": {
-    "oxfmt": "^0.81.0",
-    "oxlint": "^1.96.0"
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0"
   },
   "packageManager": "pnpm@12.28.0"
 }

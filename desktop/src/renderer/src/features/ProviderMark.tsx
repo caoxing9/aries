@@ -1,11 +1,11 @@
 import { Cpu } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import antigravitySvg from './composer/marks/antigravity.svg?raw'
+import claudeSvg from './composer/marks/claude.svg?raw'
+import codexSvg from './composer/marks/codex.svg?raw'
+import deepseekSvg from './composer/marks/deepseek.svg?raw'
+import geminiSvg from './composer/marks/gemini.svg?raw'
 import grokSvg from './composer/marks/grok.svg?raw'
-import antigravitySvg from './pages/icons/antigravity.svg?raw'
-import claudeSvg from './pages/icons/claude.svg?raw'
-import codexSvg from './pages/icons/codex.svg?raw'
-import deepseekSvg from './pages/icons/deepseek.svg?raw'
-import geminiSvg from './pages/icons/gemini.svg?raw'
 
 const bare = (svg: string) => svg.replace(/<!--[\s\S]*?-->/g, '').replace(/<title>[\s\S]*?<\/title>/g, '')
 const MARKS: Record<string, string> = {

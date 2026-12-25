@@ -17,8 +17,6 @@ import { DictationStatus } from '../composer/DictationStatus'
 import { cancelDictation } from '../composer/speech'
 import { hasQuotesFor, useTimelineUi } from '../timeline/store'
 
-export type ComposerContext = SuggestContext
-
 export function Composer({
   ctx,
   placeholder,

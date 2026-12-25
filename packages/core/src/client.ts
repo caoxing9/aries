@@ -27,7 +27,7 @@ export interface ClientOptions {
   waitOpenMs?: number
 }
 
-function uuid(): string {
+export function uuid(): string {
   const b = new Uint8Array(16)
   ;(globalThis as unknown as { crypto: { getRandomValues(a: Uint8Array): Uint8Array } }).crypto.getRandomValues(b)
   b[6] = (b[6] & 0x0f) | 0x40

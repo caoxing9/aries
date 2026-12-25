@@ -71,7 +71,10 @@ export function slashRows(
   const plugins = new Map<string, SlashCommand[]>()
   for (const c of all) {
     const ns = space(c)
-    if (ns) plugins.set(ns, [...(plugins.get(ns) ?? []), c])
+    if (!ns) continue
+    const bucket = plugins.get(ns)
+    if (bucket) bucket.push(c)
+    else plugins.set(ns, [c])
   }
   const row = (c: SlashCommand, section: string): Row => {
     const ns = space(c)

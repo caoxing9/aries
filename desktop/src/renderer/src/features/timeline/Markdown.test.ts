@@ -50,4 +50,38 @@ describe('Markdown PR autolinks', () => {
     expect(html).toContain('（已 squash 合并')
     expect(html).not.toContain('href="https://github.com/caoxing9/aries/pull/570（已"')
   })
+
+  it('repairs incomplete syntax while streaming and preserves CJK emphasis', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '测试**加粗内容**（说明）与未闭合的**流式',
+        streaming: true,
+      }),
+    )
+
+    expect(html).toContain('<strong>加粗内容</strong>（说明）')
+    expect(html).toContain('<strong>流式</strong>')
+  })
+
+  it('keeps file:// URLs while neutralizing javascript: URLs', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '[open](file:///tmp/demo.ts) [bad](javascript:alert(1))',
+      }),
+    )
+
+    expect(html).toContain('href="file:///tmp/demo.ts"')
+    expect(html).not.toContain('javascript:')
+  })
+
+  it('renders single-line fenced code blocks without a language as CodeBlock', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '```\nhello\n```',
+      }),
+    )
+
+    expect(html).toContain('<pre ')
+    expect(html).toContain('<code>hello</code>')
+  })
 })

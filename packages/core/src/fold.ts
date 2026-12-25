@@ -1048,21 +1048,6 @@ export function describe(s: Summary): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-export function counts(s: Summary): [string, number][] {
-  const list: [string, number][] = [
-    ['shell', s.commands],
-    ['edit', s.edited],
-    ['read', s.read],
-    ['search', s.searches],
-    ['fetch', s.fetches],
-    ['sub_agent', s.agents],
-    ['workflow', s.workflows],
-    ['plan', s.plans],
-    ['other', s.other],
-  ]
-  return list.filter(([, n]) => n > 0)
-}
-
 const msOf = (iso: string | undefined): number | undefined => {
   if (!iso) return undefined
   const ms = Date.parse(iso)

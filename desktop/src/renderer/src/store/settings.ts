@@ -23,8 +23,6 @@ export type DefaultPermission = 'default' | 'ask' | 'edits' | 'plan' | 'auto' | 
 
 export type PreferredEditor = 'cursor' | 'vscode' | 'zed'
 
-export type LinkOpen = 'aries' | 'system'
-
 export type NotifyWhen = 'never' | 'away' | 'always'
 export type UpdateEvery = '5m' | 'hour' | 'day' | 'manual'
 
