@@ -118,49 +118,60 @@ pub unsafe extern "C" fn aries_p2p_free(text: *mut c_char) {
 #[cfg(target_os = "android")]
 mod android {
     use jni::{
-        JNIEnv,
+        Env, EnvUnowned,
+        errors::{LogErrorAndDefault, ThrowRuntimeExAndDefault},
         objects::{JClass, JString},
-        sys::{jint, jstring},
+        sys::jint,
     };
 
-    fn string(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    fn string(env: &Env<'_>, s: &JString<'_>) -> Option<String> {
         if s.is_null() {
             return None;
         }
-        env.get_string(s)
-            .ok()
-            .map(String::from)
-            .filter(|s| !s.is_empty())
+        s.try_to_string(env).ok().filter(|s| !s.is_empty())
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_forward(
-        mut env: JNIEnv,
-        _: JClass,
-        id: JString,
-        relay: JString,
+    pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_forward<'local>(
+        mut env: EnvUnowned<'local>,
+        _: JClass<'local>,
+        id: JString<'local>,
+        relay: JString<'local>,
         ms: jint,
-    ) -> jstring {
-        let id = string(&mut env, &id).unwrap_or_default();
-        let relay = string(&mut env, &relay);
-        let json = super::forward_json(&id, relay.as_deref(), u64::try_from(ms).unwrap_or(0));
-        env.new_string(json)
-            .map_or(std::ptr::null_mut(), |s| s.into_raw())
+    ) -> JString<'local> {
+        env.with_env(|env| -> jni::errors::Result<JString<'local>> {
+            let id = string(env, &id).unwrap_or_default();
+            let relay = string(env, &relay);
+            let json = super::forward_json(&id, relay.as_deref(), u64::try_from(ms).unwrap_or(0));
+            JString::from_str(env, json)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_warm(
-        mut env: JNIEnv,
-        _: JClass,
-        relay: JString,
+    pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_warm<'local>(
+        mut env: EnvUnowned<'local>,
+        _: JClass<'local>,
+        relay: JString<'local>,
     ) {
-        let relay = string(&mut env, &relay);
-        super::warm(relay);
+        env.with_env(|env| -> jni::errors::Result<()> {
+            let relay = string(env, &relay);
+            super::warm(relay);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_networkChanged(_: JNIEnv, _: JClass) {
-        super::network_changed();
+    pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_networkChanged(
+        mut env: EnvUnowned<'_>,
+        _: JClass<'_>,
+    ) {
+        env.with_env(|_| -> jni::errors::Result<()> {
+            super::network_changed();
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
     }
 }
 

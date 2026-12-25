@@ -13,10 +13,10 @@ description = "The earlier phone app's Rust code for the bridge's channel and pu
 [dependencies]
 snow = "0.9"
 crypto_box = { version = "0.9", features = ["std"] }
-base64 = "0.22"
+base64 = "0.23"
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync"] }
-tokio-tungstenite = "0.28"
+tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Push's shared part, as the app and the service build it.
 aries-push = { path = "../../../crates/aries-push" }

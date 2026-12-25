@@ -481,6 +481,7 @@ impl Apns {
         development: &str,
     ) -> Result<Self, String> {
         use p256::pkcs8::DecodePrivateKey;
+        crate::init_tls();
         let key = SigningKey::from_pkcs8_pem(pem.trim())
             .map_err(|e| format!("not a PKCS#8 P-256 key: {e}"))?;
         let client = reqwest::Client::builder()

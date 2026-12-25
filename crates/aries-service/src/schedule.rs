@@ -1011,8 +1011,10 @@ pub(crate) fn next(cadence: &Value, after: DateTime<Utc>) -> Result<String, Stri
             let expression = cadence["expression"]
                 .as_str()
                 .ok_or("Missing cron expression")?;
-            let schedule = expression
-                .parse::<croner::Cron>()
+            let schedule = croner::parser::CronParser::builder()
+                .sloppy_ranges(true)
+                .build()
+                .parse(expression)
                 .map_err(|error| error.to_string())?;
             let timezone = cadence["timezone"]
                 .as_str()
@@ -2429,5 +2431,20 @@ mod tests {
                 .contains("Invalid orchestration.maxDepth"),
             "expected invalid orchestration error, got: {bad}"
         );
+    }
+
+    #[test]
+    fn cron_keeps_shorthand_step_syntax_compatible() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-25T10:02:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        for (expression, expected) in [
+            ("0/15 * * * *", "2026-12-25T10:15:00+00:00"),
+            ("5/5 * * * *", "2026-12-25T10:05:00+00:00"),
+            ("/10 * * * *", "2026-12-25T10:10:00+00:00"),
+        ] {
+            let cadence = json!({"type": "cron", "expression": expression, "timezone": "UTC"});
+            assert_eq!(super::next(&cadence, now).unwrap(), expected);
+        }
     }
 }

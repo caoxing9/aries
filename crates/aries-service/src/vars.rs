@@ -357,7 +357,7 @@ fn save_kept(keep: Option<u64>) {
 #[cfg(all(target_os = "macos", not(debug_assertions), not(test)))]
 mod keychain {
     use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
+        PasswordOptions, delete_generic_password, generic_password, set_generic_password,
     };
 
     pub const VALUES: &str = "Aries: values read from 1Password";
@@ -365,7 +365,7 @@ mod keychain {
     const ACCOUNT: &str = "aries-service";
 
     pub fn load(item: &str) -> Option<Vec<u8>> {
-        get_generic_password(item, ACCOUNT).ok()
+        generic_password(PasswordOptions::new_generic_password(item, ACCOUNT)).ok()
     }
 
     pub fn save(item: &str, bytes: &[u8]) -> Result<(), String> {
