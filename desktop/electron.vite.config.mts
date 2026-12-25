@@ -17,6 +17,7 @@ export default defineConfig({
           'fflate',
           'qrcode',
           'tweetnacl',
+          'zustand',
           '@aries/core',
           '@aries/bridge',
         ],
