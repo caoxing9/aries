@@ -33,7 +33,11 @@ export function Mark({ size = 72, animate = false }: { size?: number; animate?: 
 }
 
 function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; animate: boolean }) {
-  const [c0, c1, c2] = small.markLook(icon).tile
+  const {
+    motif,
+    tile: [c0, c1, c2],
+  } = small.markLook(icon)
+  const horns = motif === 'horns'
   return (
     <div
       className="relative flex shrink-0 items-center justify-center overflow-hidden shadow-lg"
@@ -41,7 +45,9 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
         width: size,
         height: size,
         borderRadius: size * 0.24,
-        background: `radial-gradient(85% 85% at 50% 45%, ${c0} 0%, ${c1} 60%, ${c2} 100%)`,
+        background: horns
+          ? `linear-gradient(${c0}, ${c1}, ${c2})`
+          : `radial-gradient(85% 85% at 50% 45%, ${c0} 0%, ${c1} 60%, ${c2} 100%)`,
       }}
       data-testid="mark"
       data-animate={animate || undefined}
@@ -51,7 +57,7 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
         icon={icon}
         ground={small.tileIsDark(icon) ? 'dark' : 'light'}
         still={!animate}
-        className="size-[76%]"
+        className={horns ? 'size-[72%] translate-y-[2.5%]' : 'size-[76%]'}
       />
     </div>
   )
@@ -168,7 +174,7 @@ export function WorkingMark({
   const classes = cn('mark-working size-4 shrink-0 overflow-visible text-primary', className)
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
-  const motif = themed ? look.motif : 'circle'
+  const motif = themed || look.motif === 'horns' ? look.motif : 'circle'
   const style: Record<string, string | number> = { ['--star']: small.STAR_LENGTH }
   let lookAttr: string | undefined
   if (themed && ground) {
@@ -215,7 +221,9 @@ export function WorkingMark({
         </linearGradient>
         <path id={`${id}-runes`} d={small.RUNES_PATH} />
       </defs>
-      {motif === 'goo' ? (
+      {motif === 'horns' ? (
+        <HornsDrawing id={id} paint={paint} px={px} />
+      ) : motif === 'goo' ? (
         <GooDrawing paint={paint} m={m} />
       ) : motif === 'jelly' ? (
         <JellyDrawing id={id} m={m} />
@@ -227,6 +235,28 @@ export function WorkingMark({
         <CircleDrawing id={id} paint={paint} m={m} />
       )}
     </svg>
+  )
+}
+
+function HornsDrawing({ id, paint, px }: { id: string; paint: string; px: number }) {
+  const horns = small.hornsAt(px)
+  return (
+    <>
+      <clipPath id={`${id}-horns`}>
+        <path d={horns} />
+      </clipPath>
+      <path d={horns} fill={paint} opacity={small.HORNS_GHOST} />
+      <g
+        clipPath={`url(#${id}-horns)`}
+        fill="none"
+        stroke={paint}
+        strokeDasharray={small.HORNS_DASH}
+        style={{ ['--horns' as string]: small.HORNS_LENGTH } as CSSProperties}
+      >
+        <path className="mark-horns" d={small.HORNS_BODY} strokeWidth={small.HORNS_BRUSH.body} />
+        <path className="mark-horns" d={small.HORNS_LINE} strokeWidth={small.HORNS_BRUSH.line} />
+      </g>
+    </>
   )
 }
 

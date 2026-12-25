@@ -24,6 +24,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import Svg, {
   Circle,
+  ClipPath,
   Defs,
   Ellipse,
   G,
@@ -99,7 +100,9 @@ export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: num
   const box = { width: size, height: size }
   return (
     <View style={box} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {look.motif === 'goo' ? (
+      {look.motif === 'horns' ? (
+        <HornsMark size={size} color={paint.solid} still={still} />
+      ) : look.motif === 'goo' ? (
         <GooMark size={size} paint={paint} still={still} />
       ) : look.motif === 'jelly' ? (
         <JellyMark size={size} sparks={paint.runes} still={still} />
@@ -141,6 +144,41 @@ function useGradient(paint: Paint) {
       </LinearGradient>
     ) : null
   return { id, fill, defs }
+}
+
+function HornsMark({ size, color, still }: { size: number; color: string; still: boolean }) {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const round = useLoop(mark.HORNS_TIMING, still, mark.HORNS_CAST.grown)
+  const line = useAnimatedProps(() => ({ strokeDashoffset: mark.hornsOffset(round.value) }))
+  const horns = mark.hornsAt(size)
+  return (
+    <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
+      <Defs>
+        <ClipPath id={`${id}-horns`}>
+          <Path d={horns} />
+        </ClipPath>
+      </Defs>
+      <Path d={horns} fill={color} fillOpacity={mark.HORNS_GHOST} />
+      <G clipPath={`url(#${id}-horns)`}>
+        <AnimatedPath
+          d={mark.HORNS_BODY}
+          fill="none"
+          stroke={color}
+          strokeWidth={mark.HORNS_BRUSH.body}
+          strokeDasharray={mark.HORNS_DASH}
+          animatedProps={line}
+        />
+        <AnimatedPath
+          d={mark.HORNS_LINE}
+          fill="none"
+          stroke={color}
+          strokeWidth={mark.HORNS_BRUSH.line}
+          strokeDasharray={mark.HORNS_DASH}
+          animatedProps={line}
+        />
+      </G>
+    </Svg>
+  )
 }
 
 function CircleMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {

@@ -1,13 +1,14 @@
-export type AppIconId = 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'lotus' | 'ivory' | 'suspenders'
+export type AppIconId = 'horns' | 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'lotus' | 'ivory' | 'suspenders'
 
 export interface AppIcon {
   id: AppIconId
   name: string
 }
 
-export const DEFAULT_APP_ICON: AppIconId = 'synthwave'
+export const DEFAULT_APP_ICON: AppIconId = 'horns'
 
 export const APP_ICONS: AppIcon[] = [
+  { id: 'horns', name: 'Horns' },
   { id: 'synthwave', name: 'Synthwave' },
   { id: 'ember', name: 'Ember' },
   { id: 'slime', name: 'Slime' },

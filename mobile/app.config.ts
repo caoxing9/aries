@@ -4,6 +4,7 @@ import { type ConfigPlugin, withAndroidManifest } from 'expo/config-plugins'
 import pkg from './package.json'
 
 const ALTERNATE_ICONS: Record<string, string> = {
+  synthwave: '#090C1F',
   ember: '#0D0A0A',
   slime: '#0A1F17',
   jelly: '#170A24',
@@ -14,7 +15,7 @@ const ALTERNATE_ICONS: Record<string, string> = {
 }
 const OWN_TINTED = new Set(['slime', 'jelly', 'inky', 'lotus', 'suspenders'])
 const tintedOf = (id: string) =>
-  OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : '../assets/app-icon/icon-tinted-1024.png'
+  OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : './assets/icons/circle-tinted.png'
 const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) => ({
   name: id[0].toUpperCase() + id.slice(1),
   ios: {
@@ -79,7 +80,7 @@ const config: ExpoConfig = {
   android: {
     package: 'dev.aries.app',
     versionCode: Number(process.env.BUILD_NUMBER ?? 1),
-    adaptiveIcon: { backgroundColor: '#090C1F', foregroundImage: './assets/adaptive-icon.png' },
+    adaptiveIcon: { backgroundColor: '#28292D', foregroundImage: './assets/adaptive-icon.png' },
   },
   plugins: [
     'expo-router',

@@ -1424,7 +1424,7 @@ function Appearance() {
               <div className="flex flex-col gap-0.5">
                 <div className="text-[14px] text-foreground">{t('App icon')}</div>
                 <div className="text-[12px] leading-snug text-muted-foreground">
-                  {t('The magic circle in another colour in the Dock, while Aries is open')}
+                  {t('Another icon in the Dock while Aries is open; what shows while it works follows it')}
                 </div>
               </div>
               <AppIconPicker current={s.appIcon} onPick={(appIcon) => updateSettings({ appIcon })} />

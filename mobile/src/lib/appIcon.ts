@@ -5,6 +5,7 @@ import { type AppIconId, appIconOfNative, DEFAULT_APP_ICON, nativeIconName } fro
 export { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
 
 export const APP_ICON_THUMBS: Record<AppIconId, number> = {
+  horns: require('../../assets/icons/thumbs/horns.png'),
   ember: require('../../assets/icons/thumbs/ember.png'),
   synthwave: require('../../assets/icons/thumbs/synthwave.png'),
   slime: require('../../assets/icons/thumbs/slime.png'),

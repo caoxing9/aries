@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Regenerates every app icon from gen_icon.py: the SVGs, their PNGs, the macOS
-# .icns, the iOS appiconset (with its dark and tinted variants) and the phone
-# app's icons (mobile/assets).
+# .icns, the iOS appiconset (with its dark and tinted variants), the phone
+# app's icons (mobile/assets) and the site's (docs/icon.png).
 # Needs Google Chrome (headless render), sips and iconutil (built into macOS).
 set -e
 cd "${0:A:h}"
@@ -27,21 +27,27 @@ for sz in 16 32 128 256 512; do
   sips -z $((sz*2)) $((sz*2)) icon-macos-1024.png --out AppIcon.iconset/icon_${sz}x${sz}@2x.png >/dev/null
 done
 iconutil -c icns AppIcon.iconset -o AppIcon.icns && rm -rf AppIcon.iconset
-# The alternate icons (every theme but synthwave, the app's own), picked in
+# The site.
+sips -z 256 256 icon-macos-1024.png --out ../../docs/icon.png >/dev/null
+# The alternate icons (every theme but horns, the app's own), picked in
 # Settings: the phone's (iOS full bleed, Android's adaptive foreground), and
-# the Mac's Dock icon for each theme, synthwave too (to go back to), at 512.
+# the Mac's Dock icon for each theme, horns too (to go back to), at 512.
 mkdir -p ../../mobile/assets/icons/thumbs ../../desktop/resources/app-icons
-# Settings' previews on the phone, small: synthwave's is the app's own icon.
-sips -z 180 180 icon-ios-1024.png --out ../../mobile/assets/icons/thumbs/synthwave.png >/dev/null
+# Settings' previews on the phone, small: horns's is the app's own icon.
+sips -z 180 180 icon-ios-1024.png --out ../../mobile/assets/icons/thumbs/horns.png >/dev/null
+# The circles' tinted icon, one for all of them (a tinted icon has no colour of its own).
+python3 gen_icon.py tinted .tmp-tinted.svg synthwave
+render .tmp-tinted.svg .tmp-tinted.png && rm .tmp-tinted.svg
+mv .tmp-tinted.png ../../mobile/assets/icons/circle-tinted.png
 for theme in $(python3 gen_icon.py - - list); do
   for kind in macos ios android; do
-    [[ $theme == synthwave && $kind != macos ]] && continue
+    [[ $theme == horns && $kind != macos ]] && continue
     python3 gen_icon.py $kind .tmp-$kind.svg $theme
     render .tmp-$kind.svg .tmp-$kind.png
     rm .tmp-$kind.svg
   done
   sips -z 512 512 .tmp-macos.png --out ../../desktop/resources/app-icons/$theme.png >/dev/null && rm .tmp-macos.png
-  [[ $theme == synthwave ]] && continue
+  [[ $theme == horns ]] && continue
   if [[ " $(python3 gen_icon.py - - motifs) " == *" $theme "* ]]; then
     python3 gen_icon.py tinted .tmp-tinted.svg $theme
     render .tmp-tinted.svg .tmp-tinted.png && rm .tmp-tinted.svg
