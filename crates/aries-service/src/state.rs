@@ -54,6 +54,19 @@ pub fn write(home: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+pub fn write_atomic_nosync(home: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    use io::Write;
+    let mut file = tempfile::NamedTempFile::new_in(home)?;
+    file.write_all(bytes)?;
+    file.persist(home.join(name))?;
+    Ok(())
+}
+
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    let file = fs::File::open(path)?;
+    file.sync_all()
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
     pub projects: BTreeMap<String, Value>,

@@ -1332,18 +1332,22 @@ impl SessionReplay {
                 let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
                     return;
                 };
-                let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
-                if kind == "tool_call" {
-                    *call = json!({});
-                }
-                if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
-                    for (k, v) in update {
-                        if !v.is_null() && k != "sessionUpdate" {
-                            call.insert(k.clone(), v.clone());
+                let done = {
+                    let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
+                    if kind == "tool_call" {
+                        *call = json!({});
+                    }
+                    if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
+                        for (k, v) in update {
+                            if !v.is_null() && k != "sessionUpdate" {
+                                call.insert(k.clone(), v.clone());
+                            }
                         }
                     }
-                }
-                let snapshot = self.calls[&id].clone();
+                    is_terminal_call_status(call["status"].as_str())
+                };
+                let owned_snapshot = if done { self.calls.remove(&id) } else { None };
+                let snapshot = owned_snapshot.as_ref().unwrap_or_else(|| &self.calls[&id]);
                 let title = snapshot["title"].as_str().unwrap_or_default();
                 if title.ends_with("update_steps") {
                     if let Some(steps) = snapshot["rawInput"]["steps"].as_array() {
@@ -1356,7 +1360,7 @@ impl SessionReplay {
                     }
                     return;
                 }
-                let shown = row(&id, &snapshot);
+                let shown = row(&id, snapshot);
                 if let Some(&idx) = self.call_index.get(&id) {
                     self.items[idx] = shown;
                 } else {
@@ -6375,22 +6379,26 @@ impl Antigravity {
                 if is_new {
                     self.wake_if_detached();
                 }
-                let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
-                if kind == "tool_call" {
-                    *call = json!({});
-                }
-                if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
-                    for (key, value) in update {
-                        if !value.is_null() && key != "sessionUpdate" {
-                            call.insert(key.clone(), value.clone());
+                let done = {
+                    let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
+                    if kind == "tool_call" {
+                        *call = json!({});
+                    }
+                    if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
+                        for (key, value) in update {
+                            if !value.is_null() && key != "sessionUpdate" {
+                                call.insert(key.clone(), value.clone());
+                            }
                         }
                     }
-                }
-                // Its checklist comes as an `update_steps` call, not a
-                // plan: shown as one.
-                let call_snapshot = self.calls[&id].clone();
+                    is_terminal_call_status(call["status"].as_str())
+                };
+                let call_snapshot = if done {
+                    self.calls.remove(&id).unwrap_or(Value::Null)
+                } else {
+                    self.calls[&id].clone()
+                };
                 let title = call_snapshot["title"].as_str().unwrap_or_default();
-                let done = is_terminal_call_status(call_snapshot["status"].as_str());
                 if done {
                     self.call_order.retain(|existing| existing != &id);
                     self.untrack_background(&id);

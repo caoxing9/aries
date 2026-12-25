@@ -332,3 +332,28 @@ fn a_kept_key_is_read_back() {
     assert_eq!(secret_from_b64("not a key"), None);
     assert_eq!(secret_from_b64("AAAA"), None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refresh_drains_retired_forwards_and_clears_connections() {
+    let (_computer, dialer, id, _port) = reached().await;
+    assert_eq!(dialer.forwards.lock().await.len(), 1);
+    let forward = dialer
+        .forwards
+        .lock()
+        .await
+        .get(&(id.clone(), None))
+        .unwrap()
+        .clone();
+    assert!(forward.connection.lock().await.is_some());
+
+    dialer.paths_changed();
+    dialer.refresh().await;
+
+    assert!(dialer.forwards.lock().await.is_empty());
+    assert!(forward.connection.lock().await.is_none());
+    assert!(!forward.listening.load(Ordering::SeqCst));
+
+    let reopened = dialer.forward(&id, None, 5000).await.unwrap();
+    assert_eq!(say(reopened, "ok").await, "echo ok");
+    assert_eq!(dialer.forwards.lock().await.len(), 1);
+}

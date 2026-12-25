@@ -1141,9 +1141,7 @@ fn run(
             let extra = runs.len() - KEPT;
             runs.drain(..extra);
         }
-        host.state
-            .save(&host.home)
-            .map_err(|error| error.to_string())?;
+        host.persist().map_err(|error| error.to_string())?;
     }
     tell(schedule, &record, "ack", "");
     if let Some(agent) = follow {
@@ -1154,7 +1152,7 @@ fn run(
             if let Some(record) = host.state.agents.get_mut(&agent) {
                 record["labels"]["aries.run-id"] = json!(key);
             }
-            if let Err(error) = host.state.save(&host.home) {
+            if let Err(error) = host.persist() {
                 eprintln!("Saving an automation's run: {error}");
             }
         }
@@ -1182,7 +1180,7 @@ fn run(
             if let Some(record) = closed {
                 self::ended(&host, &schedule_id, &record);
             }
-            if let Err(error) = host.state.save(&host.home) {
+            if let Err(error) = host.persist() {
                 eprintln!("Saving an automation's run: {error}");
             }
         });
@@ -1230,7 +1228,7 @@ fn run(
             if let Some(record) = closed {
                 self::ended(&host, &schedule_id, &record);
             }
-            if let Err(error) = host.state.save(&host.home) {
+            if let Err(error) = host.persist() {
                 eprintln!("Saving an automation's run: {error}");
             }
         });
@@ -1284,7 +1282,7 @@ fn run(
         if let Some(record) = closed {
             self::ended(&host, &schedule_id, &record);
         }
-        if let Err(error) = host.state.save(&host.home) {
+        if let Err(error) = host.persist() {
             eprintln!("Saving a scheduled run: {error}");
         }
     });
@@ -1337,7 +1335,7 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
                 }
             }
         }
-        if let Err(error) = host.state.save(&host.home) {
+        if let Err(error) = host.persist() {
             eprintln!("Saving an automation: {error}");
         }
     }
@@ -1442,7 +1440,7 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
             host.state
                 .schedules
                 .insert(schedule_id.clone(), current.clone());
-            if let Err(error) = host.state.save(&host.home) {
+            if let Err(error) = host.persist() {
                 eprintln!("Saving an automation: {error}");
             }
             current
@@ -1587,7 +1585,7 @@ fn pass(shared: &Shared, schedule: &Value, why: Option<String>) {
             current["probeError"] = json!(why);
         }
     }
-    if let Err(error) = host.state.save(&host.home) {
+    if let Err(error) = host.persist() {
         eprintln!("Saving an automation: {error}");
     }
 }
@@ -1707,9 +1705,7 @@ pub async fn asked(shared: &Shared, request: &Value) -> Result<Value, String> {
                     None => run["replies"] = json!([said]),
                 }
                 let run = run.clone();
-                host.state
-                    .save(&host.home)
-                    .map_err(|error| error.to_string())?;
+                host.persist().map_err(|error| error.to_string())?;
                 host.state
                     .schedules
                     .get(&schedule_id)
@@ -2068,9 +2064,7 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
         _ => return Err("Unknown schedule operation".into()),
     };
     if changed {
-        host.state
-            .save(&host.home)
-            .map_err(|error| error.to_string())?;
+        host.persist().map_err(|error| error.to_string())?;
     }
     payload["requestId"] = request["requestId"].clone();
     Ok(envelope(&format!("{kind}/response"), payload))

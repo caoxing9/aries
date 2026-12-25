@@ -1111,6 +1111,7 @@ impl Codex {
         self.turn = None;
         self.spoke = false;
         self.images.clear();
+        self.streamed.clear();
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
         }

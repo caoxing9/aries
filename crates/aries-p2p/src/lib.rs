@@ -117,10 +117,10 @@ type Peer = (String, Option<String>);
 #[derive(Default)]
 pub struct Dialer {
     endpoints: Mutex<HashMap<Option<String>, (Endpoint, u64)>>,
+    binding: Mutex<HashMap<Option<String>, Arc<Mutex<()>>>>,
     forwards: Mutex<HashMap<Peer, Arc<Forward>>>,
-    /// Counts [`Self::paths_changed`]: what each endpoint and port was made at.
+    known_addrs: Mutex<HashMap<Peer, EndpointAddr>>,
     paths: AtomicU64,
-    /// Tests: endpoints made again bind loopback alone, with no relay.
     #[cfg(test)]
     loopback: bool,
 }
@@ -182,30 +182,47 @@ impl Dialer {
         builder(relay)?.bind().await.map_err(|e| e.to_string())
     }
 
-    /// The endpoint on `relay`, made now (in the background is how a
-    /// device should call it, as soon as it knows it may need it). One made
-    /// before the paths changed is replaced, and closed: the sessions over
-    /// it end, and are made again over the new one.
     pub async fn warm(&self, relay: Option<&str>) -> Result<Endpoint, String> {
         let key = relay.map(str::to_owned);
         let now = self.now();
-        let mut endpoints = self.endpoints.lock().await;
-        if let Some((e, at)) = endpoints.get(&key)
-            && *at == now
         {
-            return Ok(e.clone());
+            let endpoints = self.endpoints.lock().await;
+            if let Some((e, at)) = endpoints.get(&key)
+                && *at == now
+            {
+                return Ok(e.clone());
+            }
+        }
+        let relay_lock = {
+            let mut binding = self.binding.lock().await;
+            binding.entry(key.clone()).or_default().clone()
+        };
+        let _guard = relay_lock.lock().await;
+        let now = self.now();
+        {
+            let endpoints = self.endpoints.lock().await;
+            if let Some((e, at)) = endpoints.get(&key)
+                && *at == now
+            {
+                return Ok(e.clone());
+            }
         }
         let e = self.bind(relay).await?;
+        let mut endpoints = self.endpoints.lock().await;
+        if let Some((existing, at)) = endpoints.get(&key)
+            && *at >= now
+        {
+            let kept = existing.clone();
+            drop(endpoints);
+            tokio::spawn(async move { e.close().await });
+            return Ok(kept);
+        }
         if let Some((old, _)) = endpoints.insert(key, (e.clone(), now)) {
             tokio::spawn(async move { old.close().await });
         }
         Ok(e)
     }
 
-    /// A loopback port (on 127.0.0.1) whose connections are sessions with
-    /// the computer whose endpoint is `id`, found through `relay` (its
-    /// home, the one its link names), else by its id (n0's lookup). The
-    /// computer is reached first, within `ms`: an error says it was not.
     pub async fn forward(&self, id: &str, relay: Option<&str>, ms: u64) -> Result<u16, String> {
         let key = (id.to_owned(), relay.map(str::to_owned));
         let existing = self.forwards.lock().await.get(&key).cloned();
@@ -214,15 +231,17 @@ impl Dialer {
                 f.connection(ms).await?;
                 return Ok(f.port);
             }
-            // Its port is dead, or made before the paths changed: a new one
-            // for the same computer (its addresses as they were).
             f.retire();
+            *f.connection.lock().await = None;
             let mut forwards = self.forwards.lock().await;
             if forwards.get(&key).is_some_and(|g| Arc::ptr_eq(g, &f)) {
                 forwards.remove(&key);
             }
             drop(forwards);
             return self.forward_to(key, f.to.clone(), relay, ms).await;
+        }
+        if let Some(to) = self.known_addrs.lock().await.remove(&key) {
+            return self.forward_to(key, to, relay, ms).await;
         }
         let peer: EndpointId = id.parse().map_err(|_| "Not a peer to peer id".to_owned())?;
         let mut to = EndpointAddr::new(peer);
@@ -315,17 +334,35 @@ impl Dialer {
         self.paths.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Replaces what was made before the paths changed: the ports stop
-    /// and each endpoint is made again on fresh sockets (the old one closed,
-    /// so the sessions over it end and are made again, punching through
-    /// anew rather than staying on the relay).
     pub async fn refresh(&self) {
         let now = self.now();
-        // Kept, retired: the next forward makes each again from the
-        // computer's addresses as they were.
-        for f in self.forwards.lock().await.values() {
-            if f.paths != now {
-                f.retire();
+        let retired: Vec<(Peer, Arc<Forward>)> = {
+            let mut forwards = self.forwards.lock().await;
+            let stale_keys: Vec<Peer> = forwards
+                .iter()
+                .filter(|(_, f)| f.paths != now)
+                .map(|(k, _)| k.clone())
+                .collect();
+            let mut removed = Vec::with_capacity(stale_keys.len());
+            for key in stale_keys {
+                if let Some(f) = forwards.remove(&key) {
+                    removed.push((key, f));
+                }
+            }
+            removed
+        };
+        let mut preserved_addrs = Vec::new();
+        for (key, f) in retired {
+            f.retire();
+            *f.connection.lock().await = None;
+            if f.to.ip_addrs().next().is_some() {
+                preserved_addrs.push((key, f.to.clone()));
+            }
+        }
+        if !preserved_addrs.is_empty() {
+            let mut known = self.known_addrs.lock().await;
+            for (key, to) in preserved_addrs {
+                known.insert(key, to);
             }
         }
         let stale: Vec<Option<String>> = self

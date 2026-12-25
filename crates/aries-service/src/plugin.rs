@@ -1540,7 +1540,6 @@ pub async fn usage(home: &Path) -> Vec<Value> {
     entries
 }
 
-/// What is at `path`, gone: a link taken away, a folder with all in it.
 pub(crate) fn clear(path: &Path) -> Result<(), String> {
     let Ok(kind) = fs::symlink_metadata(path) else {
         return Ok(());
@@ -1553,6 +1552,12 @@ pub(crate) fn clear(path: &Path) -> Result<(), String> {
         fs::remove_dir_all(path)
     }
     .map_err(|error| error.to_string())
+}
+
+pub(crate) async fn clear_async(path: PathBuf) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || clear(&path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 pub(crate) fn secluded(path: &Path) -> Result<(), String> {
@@ -1590,12 +1595,11 @@ pub async fn add(home: &Path, source: &str) -> Result<Value, String> {
         let plugin = read(&folder, name)?;
         let id = plugin["id"].as_str().unwrap_or_default().to_owned();
         let target = plugins.join(&id);
-        clear(&target)?;
+        clear_async(target.clone()).await?;
         crate::platform::link_dir(&folder, &target).map_err(|error| error.to_string())?;
         id
     } else {
         let incoming = plugins.join(format!(".incoming-{}", crate::state::id()));
-        // Without an id of its own it has its repository's name.
         let name = source
             .trim_end_matches('/')
             .trim_end_matches(".git")
@@ -1618,12 +1622,12 @@ pub async fn add(home: &Path, source: &str) -> Result<Value, String> {
         let id = match cloned {
             Ok(plugin) => plugin["id"].as_str().unwrap_or_default().to_owned(),
             Err(error) => {
-                let _ = clear(&incoming);
+                let _ = clear_async(incoming).await;
                 return Err(error);
             }
         };
         let target = plugins.join(&id);
-        clear(&target)?;
+        clear_async(target.clone()).await?;
         fs::rename(&incoming, &target).map_err(|error| error.to_string())?;
         id
     };
@@ -2111,11 +2115,11 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
                 mark(&home, "away", id, true)?;
                 mark(&home, "brought", id, false)?;
             } else {
-                clear(&root(&home).join(id))?;
+                clear_async(root(&home).join(id)).await?;
             }
             for gone in std::iter::once(id).chain(with.iter().map(String::as_str)) {
                 mark(&home, "off", gone, false)?;
-                clear(&data(&home, gone))?;
+                clear_async(data(&home, gone)).await?;
             }
             json!({})
         }

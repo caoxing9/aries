@@ -606,6 +606,8 @@ impl Claude {
         self.busy = false;
         self.compacting = false;
         self.spoke = false;
+        self.streamed.clear();
+        self.sent = None;
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
         }

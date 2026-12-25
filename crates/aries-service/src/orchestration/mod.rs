@@ -147,8 +147,8 @@ mod router;
 mod tests;
 
 pub(crate) use board::{
-    board_dir, board_runs_dir, board_shared_dir, board_shared_dir_if_exists, remove_board_for_root,
-    remove_board_shared_only, remove_isolated_run_dir,
+    board_dir, board_runs_dir, board_shared_dir, board_shared_dir_if_exists, remove_dirs_blocking,
+    remove_isolated_run_dir_async, take_board_for_root, take_board_shared_only,
 };
 #[cfg(test)]
 pub(crate) use board::{

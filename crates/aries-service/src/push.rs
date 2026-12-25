@@ -674,6 +674,7 @@ where
 /// Intermediate notifying workers stay rolled up under their parent so the
 /// Live Activity never flip-flops between turns.
 pub fn summary(state: &crate::state::State, now: i64) -> Summary {
+    let index = crate::orchestration::AgentIndex::build(state);
     let at = |record: &Value, key: &str| {
         record[key]
             .as_str()
@@ -751,7 +752,7 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 });
             }
 
-            let waiting_on_workers = crate::orchestration::has_active_notifying_subtree(state, id);
+            let waiting_on_workers = index.has_active_notifying_subtree(state, id);
             let until = at(record, "continueAt");
             let stage = match asked {
                 Some(request) if request["kind"] == "question" => Stage::Question,

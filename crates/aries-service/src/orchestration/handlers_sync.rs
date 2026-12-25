@@ -394,7 +394,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             let filter_ids: Option<Vec<&str>> = request["workerIds"]
                 .as_array()
                 .map(|arr| arr.iter().filter_map(Value::as_str).collect());
-            let mut workers: Vec<Value> = host
+            let matching: Vec<&Value> = host
                 .state
                 .agents
                 .values()
@@ -409,8 +409,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                         ids.is_empty() || a["id"].as_str().is_some_and(|id| ids.contains(&id))
                     })
                 })
-                .map(|a| host::enrich(&host.home, &host.state, a))
                 .collect();
+            let mut workers = host::enrich_batch(&host.home, &host.state, matching);
             workers.sort_by(|a, b| a["createdAt"].as_str().cmp(&b["createdAt"].as_str()));
             Ok(reply(
                 json!({"parentAgentId": parent_id, "workers": workers}),

@@ -163,7 +163,123 @@ impl Drop for SessionConfirmGuard {
     }
 }
 
-async fn session<S: AsyncRead + AsyncWrite + Unpin>(
+struct WatchedAgentsGuard {
+    shared: Shared,
+    ids: Option<Vec<String>>,
+}
+
+impl WatchedAgentsGuard {
+    fn new(shared: Shared) -> Self {
+        Self { shared, ids: None }
+    }
+
+    fn set(&mut self, next: Vec<String>) {
+        if let Some(prev) = self.ids.take() {
+            self.shared.borrow_mut().unwatch_agents(&prev);
+        }
+        self.shared.borrow_mut().watch_agents(&next);
+        self.ids = Some(next);
+    }
+
+    fn matches(&self, agent_id: Option<&str>) -> bool {
+        self.ids
+            .as_ref()
+            .is_none_or(|watched| watched.iter().any(|id| agent_id == Some(id.as_str())))
+    }
+}
+
+impl Drop for WatchedAgentsGuard {
+    fn drop(&mut self) {
+        if let Some(prev) = self.ids.take() {
+            self.shared.borrow_mut().unwatch_agents(&prev);
+        }
+    }
+}
+
+struct WatchedDiffGuard {
+    shared: Shared,
+    cwd: Option<String>,
+    rx: Option<broadcast::Receiver<tokio_tungstenite::tungstenite::Utf8Bytes>>,
+}
+
+impl WatchedDiffGuard {
+    fn new(shared: Shared) -> Self {
+        Self {
+            shared,
+            cwd: None,
+            rx: None,
+        }
+    }
+
+    fn watch(&mut self, cwd: String, initial_digest: Option<Vec<u8>>) {
+        if self.cwd.as_deref() == Some(cwd.as_str()) {
+            return;
+        }
+        self.clear();
+        let rx = host::watch_diff(&self.shared, &cwd, initial_digest);
+        self.cwd = Some(cwd);
+        self.rx = Some(rx);
+    }
+
+    fn clear(&mut self) {
+        self.rx = None;
+        if let Some(cwd) = self.cwd.take() {
+            host::unwatch_diff(&self.shared, &cwd);
+        }
+    }
+}
+
+impl Drop for WatchedDiffGuard {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+const MAX_CONSECUTIVE_OUT_FRAMES: usize = 4;
+
+async fn next_writer_message(
+    out_rx: &mut mpsc::Receiver<Message>,
+    dl_rx: &mut mpsc::Receiver<Message>,
+    dl_open: &mut bool,
+    out_streak: &mut usize,
+) -> Option<Message> {
+    loop {
+        if *dl_open && *out_streak >= MAX_CONSECUTIVE_OUT_FRAMES {
+            match dl_rx.try_recv() {
+                Ok(msg) => {
+                    *out_streak = 0;
+                    return Some(msg);
+                }
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    *dl_open = false;
+                }
+                Err(mpsc::error::TryRecvError::Empty) => {
+                    *out_streak = 0;
+                }
+            }
+        }
+        tokio::select! {
+            m = out_rx.recv() => match m {
+                Some(msg) => {
+                    *out_streak += 1;
+                    return Some(msg);
+                }
+                None => return None,
+            },
+            m = dl_rx.recv(), if *dl_open => match m {
+                Some(msg) => {
+                    *out_streak = 0;
+                    return Some(msg);
+                }
+                None => {
+                    *dl_open = false;
+                }
+            },
+        }
+    }
+}
+
+async fn session<S: AsyncRead + AsyncWrite + Unpin + 'static>(
     stream: S,
     shared: Shared,
     token: Rc<String>,
@@ -215,81 +331,103 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     });
     let compaction_status = hello["capabilities"]["compaction_status"] == true;
     let mut events = (!is_todo_agent).then(|| shared.borrow().events.subscribe());
-    let mut terminal_output =
-        (!is_todo_agent).then(|| shared.borrow().terminals.output.subscribe());
+    let mut terminal_output: Option<broadcast::Receiver<(String, u64, std::sync::Arc<[u8]>)>> =
+        None;
     let mut slots = HashMap::<String, (u8, u64)>::new();
     let mut uploads = HashMap::new();
-    // A computer paired only for the agents here, as the bridge names it:
-    // what it sees and may ask is `lens`'s to say.
     let who = borrow::Connection::new(hello["lent"].as_str().map(str::to_owned));
-    let mut watched_agents: Option<Vec<String>> = None;
-    let mut watched_diff: Option<(String, Value)> = None;
-    // Looked at again every few seconds while a diff is watched, one
-    // look at a time: a tick missed while nothing was watched, or while
-    // a look took long, is not made up for.
-    let mut refresh = interval(Duration::from_secs(3));
-    refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut refreshing = false;
+    let mut watched_agents = WatchedAgentsGuard::new(shared.clone());
+    let mut watched_diff = WatchedDiffGuard::new(shared.clone());
     let (done, mut finished) = mpsc::unbounded_channel();
+    let (mut ws_sink, mut ws_stream) = socket.split();
+    let (out_tx, mut out_rx) = mpsc::channel::<Message>(256);
+    let (dl_tx, mut dl_rx) = mpsc::channel::<Message>(4);
+    let download_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(
+        transfer::MAX_CONCURRENT_DOWNLOADS,
+    ));
+    let writer_task = tokio::task::spawn_local(async move {
+        let mut dl_open = true;
+        let mut out_streak = 0usize;
+        while let Some(msg) =
+            next_writer_message(&mut out_rx, &mut dl_rx, &mut dl_open, &mut out_streak).await
+        {
+            if ws_sink.send(msg).await.is_err() {
+                break;
+            }
+        }
+        let _ = ws_sink.close().await;
+    });
     let info = envelope(
         "status",
         json!({"status":"server_info","version":env!("CARGO_PKG_VERSION"),
         "hostname":environment::var("HOSTNAME").unwrap_or_else(|_|"Aries".into()),
         "lent":who.lent().is_some()}),
     );
-    socket.send(Message::text(info.to_string())).await?;
+    if out_tx.send(Message::text(info.to_string())).await.is_err() {
+        drop(out_tx);
+        drop(dl_tx);
+        let _ = writer_task.await;
+        return Ok(());
+    }
     loop {
         let mut reply = tokio::select! {
             event = async { events.as_mut().unwrap().recv().await }, if events.is_some() => match event {
                 Ok(event) => {
-                    if event.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
-                        && event.pointer("/message/payload/event/type").and_then(Value::as_str) == Some("timeline")
-                        && watched_agents.as_ref().is_some_and(|watched|!watched.iter().any(|id|event.pointer("/message/payload/agentId").and_then(Value::as_str)==Some(id))) {
+                    if event.is_timeline && !watched_agents.matches(event.agent_id.as_deref()) {
                         continue;
                     }
-                    match lens::event(&shared, &who, event) {
-                        Some(event) => event,
+                    match lens::event(&shared, &who, &event) {
+                        Some(lens::EventDelivery::Ready(text))
+                            if compaction_status || !event.has_non_completed_compaction =>
+                        {
+                            if out_tx.send(Message::Text(text)).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Some(lens::EventDelivery::Ready(text)) => {
+                            let Ok(parsed) = serde_json::from_str::<Value>(text.as_str()) else {
+                                continue;
+                            };
+                            parsed
+                        }
+                        Some(lens::EventDelivery::Mutate(value)) => value,
                         None => continue,
                     }
                 }
-                // Too far behind to be caught up from here: the client
-                // connects again and asks for everything as it is now.
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
                     eprintln!("A client fell {missed} events behind; its connection is closed");
                     break;
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            diff_msg = async { watched_diff.rx.as_mut().unwrap().recv().await }, if watched_diff.rx.is_some() => match diff_msg {
+                Ok(frame) => {
+                    if out_tx.send(Message::Text(frame)).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => {
+                    watched_diff.clear();
+                    continue;
+                }
+            },
             Some(done) = finished.recv() => match done {
                 Done::Reply(reply) => reply,
-                Done::Diff { cwd, payload, reply: Some(reply) } => {
-                    if let Some(payload) = payload {
-                        watched_diff = Some((cwd, payload));
-                        refresh.reset();
+                Done::Diff {
+                    cwd,
+                    subscribed,
+                    digest,
+                    reply,
+                } => {
+                    if subscribed {
+                        watched_diff.watch(cwd, digest);
                     }
                     reply
                 }
-                Done::Diff { cwd, payload, reply: None } => {
-                    refreshing = false;
-                    match (&mut watched_diff, payload) {
-                        (Some((watched, last)), Some(payload)) if *watched == cwd && *last != payload => {
-                            *last = payload.clone();
-                            envelope("checkout_diff_update", payload)
-                        }
-                        _ => continue,
-                    }
-                }
             },
-            _ = refresh.tick(), if watched_diff.is_some() && !refreshing => {
-                let Some((cwd, _)) = &watched_diff else { continue };
-                refreshing = true;
-                let (cwd, done) = (cwd.clone(), done.clone());
-                tokio::task::spawn_local(async move {
-                    let payload = git::execute("subscribe_checkout_diff_request", &cwd, &Value::Null).await.ok();
-                    let _ = done.send(Done::Diff { cwd, payload, reply: None });
-                });
-                continue;
-            }
             output = async { terminal_output.as_mut().unwrap().recv().await }, if terminal_output.is_some() => {
                 match output {
                     Ok((id, end, bytes)) => {
@@ -297,40 +435,47 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             let mut frame = vec![1,*slot];
                             frame.extend_from_slice(&bytes[bytes.len().saturating_sub((end-*previous) as usize)..]);
                             *previous = end;
-                            socket.send(Message::binary(frame)).await?;
+                            if out_tx.send(Message::binary(frame)).await.is_err() {
+                                break;
+                            }
                         }
                     }
-                    // Output was missed, and what comes next would not
-                    // join on: each terminal attached is sent again as
-                    // it stands.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         for (id, (slot, previous)) in &mut slots {
                             let Ok((end, bytes)) = shared.borrow().terminals.replay(id) else { continue };
                             let mut frame = vec![5,*slot];
                             frame.extend_from_slice(&bytes);
                             *previous = end;
-                            socket.send(Message::binary(frame)).await?;
+                            if out_tx.send(Message::binary(frame)).await.is_err() {
+                                break;
+                            }
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
                 continue;
             }
-            frame = socket.next() => {
+            frame = ws_stream.next() => {
                 let Some(frame) = frame else { break };
                 let data = match frame? {
                     Message::Text(data) => data,
                     Message::Close(_) => break,
-                    Message::Ping(bytes) => {socket.send(Message::Pong(bytes)).await?; continue;}
+                    Message::Ping(bytes) => {
+                        if out_tx.send(Message::Pong(bytes)).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     Message::Binary(bytes) => {
                         if is_todo_agent || who.lent().is_some() {
                             continue;
                         }
-                        // A frame that is not an upload's, or a disk
-                        // that will not take it, ends that upload and
-                        // nothing else.
                         match transfer::Upload::receive(&mut uploads,&bytes) {
-                            Ok(Some(reply)) => socket.send(Message::text(reply.to_string())).await?,
+                            Ok(Some(reply)) => {
+                                if out_tx.send(Message::text(reply.to_string())).await.is_err() {
+                                    break;
+                                }
+                            }
                             Ok(None) => {}
                             Err(error) => eprintln!("An upload frame was refused: {error}"),
                         }
@@ -394,11 +539,12 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                         };
                         let result = match kind {
                             "agent.timeline.set_subscription.request" => {
-                                watched_agents = Some(request["agentIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect());
+                                let ids: Vec<String> = request["agentIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+                                watched_agents.set(ids);
                                 Ok(envelope("agent.timeline.set_subscription.response",json!({"requestId":request["requestId"]})))
                             }
                             "unsubscribe_checkout_diff_request" => {
-                                watched_diff = None;
+                                watched_diff.clear();
                                 Ok(envelope("unsubscribe_checkout_diff_response",json!({"requestId":request["requestId"]})))
                             }
                             "file.upload.request" => {
@@ -578,14 +724,105 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 Ok(envelope(&kind.replace("request","response"),payload))
                             }
                             "file_explorer_request" if request["acceptBinary"] == true => {
-                                let cwd = request["cwd"].as_str().unwrap_or_default();
-                                let known = shared.borrow().state.workspaces.values().any(|workspace|workspace["workspaceDirectory"] == cwd);
-                                if known || host::artifact_read(&mut shared.borrow_mut(),cwd,request) {
-                                    match transfer::download(&mut socket,cwd,request).await {
-                                        Ok(()) => continue,
-                                        Err(error) => Err(error.to_string())
-                                    }
+                                let cwd = request["cwd"].as_str().unwrap_or_default().to_owned();
+                                let known = shared.borrow().state.workspaces.values().any(|workspace|workspace["workspaceDirectory"] == cwd.as_str());
+                                if known || host::artifact_read(&mut shared.borrow_mut(),&cwd,request) {
+                                    let (dl_tx, download_sem, request, done) = (dl_tx.clone(), download_sem.clone(), request.clone(), done.clone());
+                                    tokio::task::spawn_local(async move {
+                                        if let Err(error) = transfer::download(dl_tx, download_sem, cwd, request.clone()).await {
+                                            let _ = done.send(Done::Reply(envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))));
+                                        }
+                                    });
+                                    continue;
                                 } else {Err("Unknown workspace directory".into())}
+                            }
+                            "agent.artifacts.request" => {
+                                let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let reply = match host::artifacts_request_async(&shared, &request).await {
+                                        Ok(mut payload) => {
+                                            payload["requestId"] = request["requestId"].clone();
+                                            envelope("agent.artifacts.response", payload)
+                                        }
+                                        Err(error) => envelope("rpc_error", json!({"requestId":request["requestId"],"error":error})),
+                                    };
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
+                            kind if kind == "file_explorer_request" || kind.starts_with("fs.") => {
+                                let cwd = request["cwd"].as_str().unwrap_or_default().to_owned();
+                                if cwd.is_empty() {
+                                    Err("Missing cwd".into())
+                                } else {
+                                    let known = {
+                                        let host = shared.borrow();
+                                        host.state
+                                            .workspaces
+                                            .values()
+                                            .any(|workspace| workspace["workspaceDirectory"] == cwd.as_str())
+                                            || host
+                                                .state
+                                                .projects
+                                                .values()
+                                                .any(|project| project["projectRootPath"] == cwd.as_str())
+                                    };
+                                    let allowed = known
+                                        || host::artifact_read(&mut shared.borrow_mut(), &cwd, request);
+                                    let list_dirs_only = !allowed
+                                        && kind == "file_explorer_request"
+                                        && request["mode"] == "list"
+                                        && request["path"].as_str().is_none_or(|path| path == ".")
+                                        && Path::new(&cwd).is_absolute();
+                                    if allowed || list_dirs_only {
+                                        let (kind_owned, request, done) =
+                                            (kind.to_owned(), request.clone(), done.clone());
+                                        tokio::task::spawn_local(async move {
+                                            let cwd_clone = cwd.clone();
+                                            let req_clone = request.clone();
+                                            let executed = tokio::task::spawn_blocking(move || {
+                                                files::execute(Path::new(&cwd_clone), &req_clone)
+                                            })
+                                            .await
+                                            .map_err(|e| e.to_string())
+                                            .and_then(|res| res.map_err(|e| e.to_string()));
+                                            let reply = if list_dirs_only {
+                                                match executed {
+                                                    Ok(mut listed) => {
+                                                        if let Some(entries) = listed
+                                                            .pointer_mut("/directory/entries")
+                                                            .and_then(Value::as_array_mut)
+                                                        {
+                                                            entries.retain(|entry| entry["kind"] == "directory");
+                                                        }
+                                                        listed["requestId"] = request["requestId"].clone();
+                                                        envelope(&kind_owned.replace("request", "response"), listed)
+                                                    }
+                                                    Err(error) => envelope(
+                                                        "rpc_error",
+                                                        json!({"requestId": request["requestId"], "error": error}),
+                                                    ),
+                                                }
+                                            } else {
+                                                let mut payload = executed.unwrap_or_else(|error| {
+                                                    json!({
+                                                        "cwd": cwd,
+                                                        "path": request["path"],
+                                                        "mode": request["mode"],
+                                                        "error": error,
+                                                        "result": {"status": "error", "error": error}
+                                                    })
+                                                });
+                                                payload["requestId"] = request["requestId"].clone();
+                                                envelope(&kind_owned.replace("request", "response"), payload)
+                                            };
+                                            let _ = done.send(Done::Reply(reply));
+                                        });
+                                        continue;
+                                    } else {
+                                        Err("Unknown workspace directory".into())
+                                    }
+                                }
                             }
                             // What may take as long as a network does (an
                             // account query, a push, a hook) is answered
@@ -611,18 +848,28 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 slots.remove(id);
                                 let replay = shared.borrow().terminals.replay(id);
                                 if let (Ok((end, bytes)),Some(slot)) = (replay,(0..=255).find(|slot|!slots.values().any(|(used,_)|used==slot))) {
+                                    if terminal_output.is_none() {
+                                        terminal_output = Some(shared.borrow().terminals.output.subscribe());
+                                    }
                                     slots.insert(id.to_owned(),(slot,end));
                                     let reply = envelope("subscribe_terminal_response",json!({"requestId":request["requestId"],"terminalId":id,"slot":slot}));
-                                    socket.send(Message::text(reply.to_string())).await?;
+                                    if out_tx.send(Message::text(reply.to_string())).await.is_err() {
+                                        break;
+                                    }
                                     let mut frame = vec![5,slot];
                                     frame.extend_from_slice(&bytes);
-                                    socket.send(Message::binary(frame)).await?;
+                                    if out_tx.send(Message::binary(frame)).await.is_err() {
+                                        break;
+                                    }
                                     continue;
                                 }
                                 Err("Cannot attach terminal".into())
                             }
                             "unsubscribe_terminal_request" => {
                                 slots.remove(request["terminalId"].as_str().unwrap_or_default());
+                                if slots.is_empty() {
+                                    terminal_output = None;
+                                }
                                 continue;
                             }
                             "subscribe_terminals_request" | "create_terminal_request" | "kill_terminal_request" | "terminal_input" => terminal::dispatch(&shared,request),
@@ -712,6 +959,11 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                             .unwrap_or(Value::Null);
                                     }
                                     tokio::task::spawn_local(async move {
+                                        let pre_digest = if kind == "subscribe_checkout_diff_request" {
+                                            git::diff_digest(&cwd).await.ok()
+                                        } else {
+                                            None
+                                        };
                                         let result = git::execute(&kind,&cwd,&request).await;
                                         let auto_archived = if let Ok(ref res) = result
                                             && matches!(kind.as_str(), "checkout_merge_request" | "checkout_pr_merge_request")
@@ -728,7 +980,12 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                         payload["requestId"] = request["requestId"].clone();
                                         let reply = envelope(&kind.replace("request","response"),payload);
                                         let _ = done.send(if kind == "subscribe_checkout_diff_request" {
-                                            Done::Diff { cwd, payload: result.ok(), reply: Some(reply) }
+                                            Done::Diff {
+                                                cwd,
+                                                subscribed: result.is_ok(),
+                                                digest: if result.is_ok() { pre_digest } else { None },
+                                                reply,
+                                            }
                                         } else {
                                             Done::Reply(reply)
                                         });
@@ -748,9 +1005,13 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         if !compaction_status {
             legacy_compactions(&mut reply);
         }
-        socket.send(Message::text(reply.to_string())).await?;
+        if out_tx.send(Message::text(reply.to_string())).await.is_err() {
+            break;
+        }
     }
-    let _ = socket.close(None).await;
+    drop(out_tx);
+    drop(dl_tx);
+    let _ = writer_task.await;
     Ok(())
 }
 
@@ -810,15 +1071,13 @@ fn legacy_live_compaction_never_announces_an_unsuccessful_result_as_success() {
     }
 }
 
-/// What a request answered off a session's loop came back with.
 enum Done {
     Reply(Value),
-    /// A workspace's diff: as first asked for (with the answer to that),
-    /// or as looked at again since.
     Diff {
         cwd: String,
-        payload: Option<Value>,
-        reply: Option<Value>,
+        subscribed: bool,
+        digest: Option<Vec<u8>>,
+        reply: Value,
     },
 }
 
@@ -904,7 +1163,7 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
         let _ = fs::remove_dir_all(home.join(left));
     }
     let host = Rc::new(RefCell::new(host));
-    // Notifications to paired phones go from here, the app open or not.
+    host::start_background_flusher(&host);
     push::start(&host);
     let mut pushes = interval(Duration::from_secs(1));
     let mut again = false;
@@ -999,11 +1258,10 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
             guard.cleanup();
         }
     }
-    // Stopped for good (not to start again): the phones' Live Activities
-    // ended, given a moment to go.
     if !again && host.borrow_mut().push.end_lives() {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
+    host::flush_all_on_shutdown(&host).await;
     fs::remove_file(home.join("aries.pid"))?;
     fs::remove_file(home.join("local-credential"))?;
     let _ = fs::remove_file(home.join("stop"));
@@ -2396,5 +2654,31 @@ mod main_tests {
             exchange_wait_for(Some("todo/list")),
             Duration::from_secs(40)
         );
+    }
+
+    #[tokio::test]
+    async fn next_writer_message_does_not_starve_downloads_under_saturated_out_rx() {
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(32);
+        let (dl_tx, mut dl_rx) = mpsc::channel::<Message>(8);
+        for i in 0..20 {
+            out_tx
+                .send(Message::text(format!("out-{i}")))
+                .await
+                .unwrap();
+        }
+        dl_tx.send(Message::binary(vec![0x11, 1])).await.unwrap();
+        dl_tx.send(Message::binary(vec![0x11, 2])).await.unwrap();
+        let mut dl_open = true;
+        let mut out_streak = 0usize;
+        let mut saw_dl = 0usize;
+        for _ in 0..(MAX_CONSECUTIVE_OUT_FRAMES * 2 + 4) {
+            let msg = next_writer_message(&mut out_rx, &mut dl_rx, &mut dl_open, &mut out_streak)
+                .await
+                .unwrap();
+            if matches!(msg, Message::Binary(_)) {
+                saw_dl += 1;
+            }
+        }
+        assert_eq!(saw_dl, 2);
     }
 }

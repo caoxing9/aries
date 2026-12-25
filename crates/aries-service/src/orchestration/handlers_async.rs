@@ -1296,13 +1296,9 @@ pub(crate) async fn handle_async(
                     &input,
                 );
                 if let Err(err) = turn_result {
-                    // Roll back orphan child record if starting the turn failed.
                     host.state.agents.remove(&worker_id);
                     host.drop_session(&worker_id);
                     remove_review_diff_artifact(&host.home, &worker_id);
-                    if let Some(ref run_dir) = isolated_run_dir {
-                        remove_isolated_run_dir(&host.home, run_dir);
-                    }
                     let _ = host.persist();
                     host.publish(
                         "agent_update",
@@ -1351,7 +1347,7 @@ pub(crate) async fn handle_async(
                         }
                     }
                     if let Some(run_dir) = allocated_run_dir {
-                        remove_isolated_run_dir(&home, &run_dir);
+                        remove_isolated_run_dir_async(&home, &run_dir).await;
                     }
                     Err(err)
                 }
@@ -1801,7 +1797,7 @@ pub(crate) async fn handle_async(
                     };
                     let mut removed_dir = false;
                     if remove_after && fully_applied && !overlapped_ref {
-                        remove_isolated_run_dir(&home, &run_dir);
+                        remove_isolated_run_dir_async(&home, &run_dir).await;
                         removed_dir = !Path::new(&run_dir).exists();
                     }
                     let mut host = shared.borrow_mut();
@@ -2044,7 +2040,7 @@ pub(crate) async fn handle_async(
                 if let Some(run_dir) = run_dir_info
                     && (force || already_applied)
                 {
-                    remove_isolated_run_dir(&home, &run_dir);
+                    remove_isolated_run_dir_async(&home, &run_dir).await;
                 }
                 Ok(())
             }
@@ -2385,7 +2381,7 @@ pub(crate) async fn handle_async(
                 if err_msg.is_none()
                     && let Some(run_dir) = run_dir_info
                 {
-                    remove_isolated_run_dir(&home, &run_dir);
+                    remove_isolated_run_dir_async(&home, &run_dir).await;
                     if std::path::Path::new(&run_dir).exists() {
                         err_msg = Some("Could not remove worker run directory".into());
                     }
