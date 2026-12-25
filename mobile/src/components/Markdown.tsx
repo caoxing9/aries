@@ -3,17 +3,15 @@ import * as WebBrowser from 'expo-web-browser'
 import { memo, useCallback, useMemo } from 'react'
 import { Platform } from 'react-native'
 import { EnrichedMarkdownText, type MarkdownStyle, type TextContextMenuItem } from 'react-native-enriched-markdown'
-import { useCSSVariable, useUniwind } from 'uniwind'
 import { parsePullRequestUrl, shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { useTextScale } from '@/features/settings/store'
 import { t } from '@/lib/i18n'
+import { type ThemeColors, useTheme } from '@/lib/theme'
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
 const BARE_URL = /https?:\/\/[A-Za-z0-9_.~:/?#@!$&*+,;=%-]+[A-Za-z0-9_~/#=&%-]/
 const LINK_RECOGNITION = { text: BARE_URL }
-const COLOR_NAMES = ['foreground', 'muted-foreground', 'faint', 'primary', 'secondary', 'border', 'background'] as const
-const COLOR_VARS = COLOR_NAMES.map((n) => `--color-${n}`)
 
 const PULL_REQUEST = '^https?://(www\\.)?github\\.com/[^/]+/[^/]+/pull/\\d+'
 
@@ -63,16 +61,106 @@ const SYNTAX_LIGHT = {
   attribute: '#0550AE',
 }
 
-function useColors() {
-  const values = useCSSVariable(COLOR_VARS)
-  const key = values.map((v) => String(v ?? '')).join('|')
-  return useMemo(() => {
-    const parts = key.split('|')
-    return Object.fromEntries(COLOR_NAMES.map((n, i) => [n, parts[i] ?? ''])) as Record<
-      (typeof COLOR_NAMES)[number],
-      string
-    >
-  }, [key])
+const styleCache = new WeakMap<ThemeColors, Map<string, MarkdownStyle>>()
+
+function markdownStyleFor(c: ThemeColors, dark: boolean, k: number): MarkdownStyle {
+  let byScale = styleCache.get(c)
+  if (!byScale) {
+    byScale = new Map()
+    styleCache.set(c, byScale)
+  }
+  const key = `${dark ? '1' : '0'}:${k}`
+  const cached = byScale.get(key)
+  if (cached) return cached
+  const body = { fontSize: 16 * k, lineHeight: 24 * k, color: c.foreground }
+  const heading = (size: number, line: number, weight: '700' | '600', top: number, bottom: number) => ({
+    fontSize: size * k,
+    lineHeight: line * k,
+    fontWeight: weight,
+    color: c.foreground,
+    marginTop: top,
+    marginBottom: bottom,
+  })
+  const style: MarkdownStyle = {
+    paragraph: { ...body, marginBottom: 10 },
+    h1: heading(22, 28, '700', 6, 8),
+    h2: heading(19, 26, '700', 6, 8),
+    h3: heading(17, 24, '600', 4, 6),
+    h4: heading(16, 23, '600', 4, 6),
+    h5: heading(15, 22, '600', 4, 4),
+    h6: { ...heading(14, 20, '600', 4, 4), color: c['muted-foreground'] },
+    list: {
+      ...body,
+      bulletColor: c['muted-foreground'],
+      markerColor: c['muted-foreground'],
+      gapWidth: 8,
+      marginLeft: 4,
+      marginBottom: 10,
+    },
+    blockquote: {
+      ...body,
+      color: c['muted-foreground'],
+      borderColor: c.border,
+      borderWidth: 3,
+      gapWidth: 10,
+      backgroundColor: 'transparent',
+      marginBottom: 10,
+    },
+    code: {
+      fontFamily: MONO,
+      fontSize: 14 * k,
+      color: c.foreground,
+      backgroundColor: c.secondary,
+      borderColor: c.border,
+    },
+    codeBlock: {
+      fontFamily: MONO,
+      fontSize: 13 * k,
+      lineHeight: 19 * k,
+      color: c.foreground,
+      backgroundColor: c.secondary,
+      borderColor: c.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 12,
+      syntaxColors: dark ? SYNTAX_DARK : SYNTAX_LIGHT,
+    },
+    link: { color: c.primary, underline: false },
+    linkVariants: {
+      [PULL_REQUEST]: {
+        color: c.foreground,
+        backgroundColor: c.secondary,
+        pill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1, maxWidth: 240 },
+      },
+    },
+    strikethrough: { color: c.faint },
+    underline: { color: c.foreground },
+    table: {
+      fontSize: 15 * k,
+      lineHeight: 21 * k,
+      color: c.foreground,
+      borderColor: c.border,
+      borderWidth: 1,
+      borderRadius: 10,
+      headerBackgroundColor: c.secondary,
+      headerTextColor: c.foreground,
+      rowEvenBackgroundColor: c.background,
+      rowOddBackgroundColor: c.background,
+      cellPaddingHorizontal: 10,
+      cellPaddingVertical: 7,
+    },
+    taskList: {
+      checkedColor: c.primary,
+      borderColor: c['muted-foreground'],
+      checkmarkColor: '#ffffff',
+      checkedTextColor: c['muted-foreground'],
+    },
+    math: { color: c.foreground, backgroundColor: c.secondary },
+    inlineMath: { color: c.foreground },
+    thematicBreak: { color: c.border },
+  }
+  byScale.set(key, style)
+  return style
 }
 
 export const Markdown = memo(function Markdown({
@@ -86,99 +174,10 @@ export const Markdown = memo(function Markdown({
   menu?: TextContextMenuItem[]
   agentId?: string
 }) {
-  const c = useColors()
-  const dark = useUniwind().theme === 'dark'
+  const { colors: c, dark } = useTheme()
   const k = useTextScale()
-  const chips = useMemo(() => pullRequestChips(text), [text])
-  const style = useMemo<MarkdownStyle>(() => {
-    const body = { fontSize: 16 * k, lineHeight: 24 * k, color: c.foreground }
-    const heading = (size: number, line: number, weight: '700' | '600', top: number, bottom: number) => ({
-      fontSize: size * k,
-      lineHeight: line * k,
-      fontWeight: weight,
-      color: c.foreground,
-      marginTop: top,
-      marginBottom: bottom,
-    })
-    return {
-      paragraph: { ...body, marginBottom: 10 },
-      h1: heading(22, 28, '700', 6, 8),
-      h2: heading(19, 26, '700', 6, 8),
-      h3: heading(17, 24, '600', 4, 6),
-      h4: heading(16, 23, '600', 4, 6),
-      h5: heading(15, 22, '600', 4, 4),
-      h6: { ...heading(14, 20, '600', 4, 4), color: c['muted-foreground'] },
-      list: {
-        ...body,
-        bulletColor: c['muted-foreground'],
-        markerColor: c['muted-foreground'],
-        gapWidth: 8,
-        marginLeft: 4,
-        marginBottom: 10,
-      },
-      blockquote: {
-        ...body,
-        color: c['muted-foreground'],
-        borderColor: c.border,
-        borderWidth: 3,
-        gapWidth: 10,
-        backgroundColor: 'transparent',
-        marginBottom: 10,
-      },
-      code: {
-        fontFamily: MONO,
-        fontSize: 14 * k,
-        color: c.foreground,
-        backgroundColor: c.secondary,
-        borderColor: c.border,
-      },
-      codeBlock: {
-        fontFamily: MONO,
-        fontSize: 13 * k,
-        lineHeight: 19 * k,
-        color: c.foreground,
-        backgroundColor: c.secondary,
-        borderColor: c.border,
-        borderWidth: 1,
-        borderRadius: 12,
-        padding: 12,
-        syntaxColors: dark ? SYNTAX_DARK : SYNTAX_LIGHT,
-      },
-      link: { color: c.primary, underline: false },
-      linkVariants: {
-        [PULL_REQUEST]: {
-          color: c.foreground,
-          backgroundColor: c.secondary,
-          pill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1, maxWidth: 240 },
-        },
-      },
-      strikethrough: { color: c.faint },
-      underline: { color: c.foreground },
-      table: {
-        fontSize: 15 * k,
-        lineHeight: 21 * k,
-        color: c.foreground,
-        borderColor: c.border,
-        borderWidth: 1,
-        borderRadius: 10,
-        headerBackgroundColor: c.secondary,
-        headerTextColor: c.foreground,
-        rowEvenBackgroundColor: c.background,
-        rowOddBackgroundColor: c.background,
-        cellPaddingHorizontal: 10,
-        cellPaddingVertical: 7,
-      },
-      taskList: {
-        checkedColor: c.primary,
-        borderColor: c['muted-foreground'],
-        checkmarkColor: '#ffffff',
-        checkedTextColor: c['muted-foreground'],
-      },
-      math: { color: c.foreground, backgroundColor: c.secondary },
-      inlineMath: { color: c.foreground },
-      thematicBreak: { color: c.border },
-    }
-  }, [c, k, dark])
+  const chips = useMemo(() => (streaming ? EMPTY_CHIPS : pullRequestChips(text)), [text, streaming])
+  const style = markdownStyleFor(c, dark, k)
   const handleLinkPress = useCallback(
     ({ url }: { url: string }) => {
       const pr = parsePullRequestUrl(url)

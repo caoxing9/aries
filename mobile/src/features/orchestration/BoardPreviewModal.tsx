@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard'
-import { useEffect, useState } from 'react'
-import { Alert, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import { useEffect, useMemo, useState } from 'react'
+import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type BoardItem, providerFamily } from '@aries/core/model'
 import { boardKindLabel, formatBytes } from '@aries/core/text'
@@ -8,6 +8,7 @@ import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
+import { markdownChunks } from '@/features/files/markdownChunks'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
@@ -59,6 +60,10 @@ export function BoardNoteReader({
   }, [boardId, item.id, liveRev, liveSize])
 
   const isMarkdown = liveItem.kind === 'note' || liveItem.kind === 'verdict' || liveItem.path.endsWith('.md')
+  const mdChunks = useMemo(
+    () => (isMarkdown && data?.content ? markdownChunks(data.content) : []),
+    [isMarkdown, data?.content],
+  )
   const family = liveItem.provider ? providerFamily(liveItem.provider, providers) : ''
 
   const confirmDelete = () => {
@@ -148,6 +153,24 @@ export function BoardNoteReader({
             {t('Binary file cannot be previewed inline')}
           </Text>
         </View>
+      ) : isMarkdown && mdChunks.length > 1 ? (
+        <FlatList
+          className="flex-1"
+          data={mdChunks}
+          keyExtractor={(_, i) => String(i)}
+          contentContainerClassName="gap-3 px-4 py-4"
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={5}
+          ListHeaderComponent={
+            data?.truncated ? (
+              <View className="rounded-xl border border-warning/35 bg-warning/10 px-3 py-2">
+                <Text className="text-xs text-warning">{t('Preview truncated')}</Text>
+              </View>
+            ) : undefined
+          }
+          renderItem={({ item: chunk }) => <Markdown text={chunk} />}
+        />
       ) : (
         <ScrollView className="flex-1" contentContainerClassName="gap-3 px-4 py-4">
           {data?.truncated && (

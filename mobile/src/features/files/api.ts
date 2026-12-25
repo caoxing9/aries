@@ -1,3 +1,4 @@
+import { File, FileMode, type FileHandle } from 'expo-file-system'
 import type { ServiceClient } from '@aries/core/client'
 import { directoryEntriesOf, type FileEntry } from '@aries/core/files'
 import { uuid } from '@aries/core/session'
@@ -109,9 +110,14 @@ function ascii(b: Uint8Array): string {
   return s
 }
 
+const MAX_PREALLOC_BYTES = 64 * 1024 * 1024
+
 interface Pending {
   chunks: Uint8Array[]
+  buffer?: Uint8Array
   received: number
+  onChunk?: (chunk: Uint8Array) => void
+  finish?: () => Promise<void>
   resolve: (b: Uint8Array) => void
   reject: (e: Error) => void
   onProgress?: (received: number, size?: number) => void
@@ -136,6 +142,7 @@ function fail(id: string, error: Error): void {
   if (d.timer !== undefined) clearTimeout(d.timer)
   d.cleanup?.()
   d.chunks.length = 0
+  d.buffer = undefined
   d.reject(error)
 }
 
@@ -157,22 +164,58 @@ function take(bytes: Uint8Array): void {
     const metaLength = body.length >= 2 ? (body[0] << 8) | body[1] : 0
     try {
       const meta = JSON.parse(new TextDecoder().decode(body.subarray(2, 2 + metaLength))) as Json
-      if (typeof meta.size === 'number') d.size = meta.size
+      if (typeof meta.size === 'number') {
+        d.size = meta.size
+        if (!d.onChunk && meta.size > 0 && meta.size <= MAX_PREALLOC_BYTES && d.received === 0 && !d.chunks.length) {
+          d.buffer = new Uint8Array(meta.size)
+        }
+      }
     } catch {}
     d.onProgress?.(0, d.size)
   } else if (bytes[0] === 0x11) {
-    d.chunks.push(body.slice())
+    if (d.onChunk) {
+      d.onChunk(body.slice())
+    } else if (d.buffer && d.received + body.length <= d.buffer.byteLength) {
+      d.buffer.set(body, d.received)
+    } else {
+      if (d.buffer) {
+        if (d.received > 0) d.chunks.push(d.buffer.subarray(0, d.received))
+        d.buffer = undefined
+      }
+      d.chunks.push(body.slice())
+    }
     d.received += body.length
     d.onProgress?.(d.received, d.size)
   } else {
     pending.delete(id)
     if (d.timer !== undefined) clearTimeout(d.timer)
     d.cleanup?.()
+    if (d.finish) {
+      void d.finish().then(
+        () => d.resolve(new Uint8Array(0)),
+        (error: unknown) => d.reject(error instanceof Error ? error : new Error(String(error))),
+      )
+      return
+    }
+    if (d.buffer) {
+      const out = d.received === d.buffer.byteLength ? d.buffer : d.buffer.subarray(0, d.received)
+      d.buffer = undefined
+      d.resolve(out)
+      return
+    }
+    if (d.chunks.length === 1) {
+      const only = d.chunks[0]
+      d.chunks.length = 0
+      d.resolve(only)
+      return
+    }
     const out = new Uint8Array(d.received)
     let at = 0
-    for (const c of d.chunks) {
+    for (let i = 0; i < d.chunks.length; i++) {
+      const c = d.chunks[i]
       out.set(c, at)
       at += c.length
+      d.chunks[i] = undefined as unknown as Uint8Array
     }
     d.chunks.length = 0
     d.resolve(out)
@@ -196,14 +239,19 @@ function listen(c: ServiceClient): void {
   })
 }
 
-export function fetchBytes(
+function startTransfer(
   cwd: string,
   path: string,
-  onProgress?: (received: number, size?: number) => void,
-  by?: string,
-  signal?: AbortSignal,
+  options: {
+    onProgress?: (received: number, size?: number) => void
+    by?: string
+    signal?: AbortSignal
+    onChunk?: (chunk: Uint8Array) => void
+    finish?: () => Promise<void>
+    onAbortOrFail?: () => void
+  },
 ): Promise<Uint8Array> {
-  if (signal?.aborted) return Promise.reject(abortError())
+  if (options.signal?.aborted) return Promise.reject(abortError())
   let c: ServiceClient
   try {
     c = client()
@@ -214,15 +262,123 @@ export function fetchBytes(
   listen(c)
   const requestId = uuid()
   const done = new Promise<Uint8Array>((resolve, reject) => {
-    const d: Pending = { chunks: [], received: 0, resolve, reject, onProgress }
-    if (signal) {
+    const d: Pending = {
+      chunks: [],
+      received: 0,
+      resolve,
+      reject: (error) => {
+        options.onAbortOrFail?.()
+        reject(error)
+      },
+      onProgress: options.onProgress,
+      onChunk: options.onChunk,
+      finish: options.finish,
+    }
+    if (options.signal) {
       const onAbort = () => fail(requestId, abortError())
-      signal.addEventListener('abort', onAbort, { once: true })
-      d.cleanup = () => signal.removeEventListener('abort', onAbort)
+      options.signal.addEventListener('abort', onAbort, { once: true })
+      d.cleanup = () => options.signal?.removeEventListener('abort', onAbort)
     }
     pending.set(requestId, d)
     arm(requestId, d)
   })
-  c.send('file_explorer_request', { cwd, path, mode: 'file', acceptBinary: true, requestId, ...asked(by) })
+  c.send('file_explorer_request', { cwd, path, mode: 'file', acceptBinary: true, requestId, ...asked(options.by) })
   return done
+}
+
+export function fetchBytes(
+  cwd: string,
+  path: string,
+  onProgress?: (received: number, size?: number) => void,
+  by?: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  return startTransfer(cwd, path, { onProgress, by, signal })
+}
+
+const activeTempUris = new Set<string>()
+
+export const isActiveTempFile = (uri: string): boolean => activeTempUris.has(uri)
+
+function deleteFileSafe(file: File): void {
+  try {
+    if (file.exists) file.delete()
+  } catch {}
+}
+
+export async function fetchToFile(
+  cwd: string,
+  path: string,
+  target: File,
+  onProgress?: (received: number, size?: number) => void,
+  by?: string,
+  signal?: AbortSignal,
+): Promise<File> {
+  if (signal?.aborted) throw abortError()
+  const parent = target.parentDirectory
+  if (!parent.exists) parent.create({ intermediates: true })
+  const temp = new File(parent, `.${target.name}.tmp-${uuid()}`)
+  const tempUri = temp.uri
+  activeTempUris.add(tempUri)
+  let handle: FileHandle | null = null
+  let closed = false
+  let moved = false
+  let writeFailed: Error | null = null
+  let writeChain = Promise.resolve()
+  const closeSafe = () => {
+    if (closed) return
+    closed = true
+    try {
+      handle?.close()
+    } catch {}
+  }
+  try {
+    temp.create()
+    try {
+      if (typeof temp.open === 'function') handle = temp.open(FileMode.WriteOnly)
+    } catch {
+      handle = null
+    }
+    if (!handle) {
+      const bytes = await fetchBytes(cwd, path, onProgress, by, signal)
+      await temp.write(bytes)
+    } else {
+      const opened = handle
+      await startTransfer(cwd, path, {
+        onProgress,
+        by,
+        signal,
+        onChunk: (chunk) => {
+          if (writeFailed) return
+          writeChain = writeChain.then(async () => {
+            if (closed || writeFailed) return
+            try {
+              await opened.writeBytes(chunk)
+            } catch (error) {
+              writeFailed = error instanceof Error ? error : new Error(String(error))
+            }
+          })
+        },
+        finish: async () => {
+          await writeChain
+          closeSafe()
+          if (writeFailed) throw writeFailed
+        },
+        onAbortOrFail: () => {
+          void writeChain.finally(closeSafe)
+        },
+      })
+    }
+    if (signal?.aborted) throw abortError()
+    await temp.move(target, { overwrite: true })
+    moved = true
+    return target
+  } catch (error) {
+    await writeChain.catch(() => {})
+    closeSafe()
+    if (!moved) deleteFileSafe(temp)
+    throw error
+  } finally {
+    activeTempUris.delete(tempUri)
+  }
 }

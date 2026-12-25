@@ -11,8 +11,9 @@ import { useActive, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { MONO } from '@/features/changes/DiffView'
 import { HeaderButton, TwoLineTitle } from '@/features/changes/parts'
-import { dirOf, fetchBytes, kindOf, nameOf, readText } from './api'
-import { cacheCopy, download, share } from './save'
+import { dirOf, kindOf, nameOf, readText } from './api'
+import { markdownChunks } from './markdownChunks'
+import { cacheStreamedFile, download, share } from './save'
 import { WorkingMark } from '@/components/WorkingMark'
 
 const SHOWN_BYTES = 200_000
@@ -108,9 +109,7 @@ export default function FileScreen({
       if (size !== undefined && size > PREVIEW_MAX_BYTES) return { kind: 'none', why: t('Too large to preview here') }
       if (Platform.OS === 'android' && path.toLowerCase().endsWith('.pdf'))
         return { kind: 'none', why: t("This file can't be shown here") }
-      const bytes = await fetchBytes(cwd, path, onProgress, by, controller.signal)
-      if (!live) return null
-      const file = await cacheCopy(cwd, path, bytes)
+      const file = await cacheStreamedFile(cwd, path, onProgress, by, controller.signal)
       if (!live) return null
       return { kind: kind === 'page' ? 'page' : 'image', file }
     }
@@ -184,6 +183,7 @@ function Body({
   busy: boolean
 }) {
   const parts = useMemo(() => (state.kind === 'text' && !state.markdown ? pieces(state.text) : []), [state])
+  const mdParts = useMemo(() => (state.kind === 'text' && state.markdown ? markdownChunks(state.text) : []), [state])
   switch (state.kind) {
     case 'loading':
       return (
@@ -260,6 +260,21 @@ function Body({
         </Text>
       ) : undefined
       if (state.markdown) {
+        if (mdParts.length > 1) {
+          return (
+            <FlatList
+              data={mdParts}
+              keyExtractor={(_, i) => String(i)}
+              contentInsetAdjustmentBehavior="automatic"
+              contentContainerClassName="p-4 pb-12"
+              initialNumToRender={2}
+              maxToRenderPerBatch={2}
+              windowSize={5}
+              renderItem={({ item }) => <Markdown text={item} />}
+              ListFooterComponent={tail}
+            />
+          )
+        }
         return (
           <ScrollView
             className="flex-1"

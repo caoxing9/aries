@@ -1,9 +1,11 @@
 import { Directory, File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 import { Platform } from 'react-native'
+import { uuid } from '@aries/core/session'
+import { scheduleIdle } from '@/lib/idle'
 import { notify } from '@/lib/notice'
 import { tf } from '@/lib/i18n'
-import { fetchBytes, mimeOf, nameOf } from './api'
+import { fetchBytes, fetchToFile, isActiveTempFile, mimeOf, nameOf } from './api'
 
 function freeName(dir: Directory, name: string): File {
   const dot = name.lastIndexOf('.')
@@ -31,7 +33,12 @@ export function clearFileCache(): void {
   } catch {}
 }
 
-export function pruneFileCache(keepUri?: string): void {
+const activeCopyTemps = new Set<string>()
+
+const isTempActive = (uri: string): boolean => isActiveTempFile(uri) || activeCopyTemps.has(uri)
+
+export async function pruneFileCache(keepUri?: string): Promise<void> {
+  await Promise.resolve()
   try {
     const root = filesCacheDir()
     if (!root.exists) return
@@ -39,6 +46,7 @@ export function pruneFileCache(keepUri?: string): void {
     let totalBytes = 0
     for (const item of root.list()) {
       if (item instanceof File) {
+        if (isTempActive(item.uri)) continue
         const size = item.size ?? 0
         totalBytes += size
         entries.push({ file: item, size, mtime: item.lastModified ?? item.modificationTime ?? 0 })
@@ -52,6 +60,7 @@ export function pruneFileCache(keepUri?: string): void {
         }
         for (const child of children) {
           if (child instanceof File) {
+            if (isTempActive(child.uri)) continue
             const size = child.size ?? 0
             totalBytes += size
             entries.push({
@@ -82,15 +91,58 @@ export function pruneFileCache(keepUri?: string): void {
   } catch {}
 }
 
-export async function cacheCopy(cwd: string, path: string, bytes: Uint8Array): Promise<File> {
+let cancelScheduledPrune: (() => void) | null = null
+
+function schedulePruneFileCache(keepUri?: string): void {
+  cancelScheduledPrune?.()
+  cancelScheduledPrune = scheduleIdle(() => {
+    cancelScheduledPrune = null
+    void pruneFileCache(keepUri)
+  })
+}
+
+function cacheTarget(cwd: string, path: string): File {
   const dir = new Directory(filesCacheDir(), hash(`${cwd}\0${path}`))
   if (!dir.exists) dir.create({ intermediates: true })
-  const file = new File(dir, nameOf(path))
-  if (file.exists) file.delete()
-  file.create()
-  await file.write(bytes)
-  pruneFileCache(file.uri)
-  return file
+  return new File(dir, nameOf(path))
+}
+
+export async function cacheCopy(cwd: string, path: string, bytes: Uint8Array): Promise<File> {
+  const target = cacheTarget(cwd, path)
+  const temp = new File(target.parentDirectory, `.${target.name}.tmp-${uuid()}`)
+  const tempUri = temp.uri
+  activeCopyTemps.add(tempUri)
+  let moved = false
+  try {
+    temp.create()
+    await temp.write(bytes)
+    await temp.move(target, { overwrite: true })
+    moved = true
+    schedulePruneFileCache(target.uri)
+    return target
+  } catch (error) {
+    if (!moved) {
+      try {
+        if (temp.exists) temp.delete()
+      } catch {}
+    }
+    throw error
+  } finally {
+    activeCopyTemps.delete(tempUri)
+  }
+}
+
+export async function cacheStreamedFile(
+  cwd: string,
+  path: string,
+  onProgress?: (received: number, size?: number) => void,
+  by?: string,
+  signal?: AbortSignal,
+): Promise<File> {
+  const target = cacheTarget(cwd, path)
+  await fetchToFile(cwd, path, target, onProgress, by, signal)
+  schedulePruneFileCache(target.uri)
+  return target
 }
 
 export async function download(cwd: string, path: string, by?: string): Promise<File | null> {
@@ -98,10 +150,8 @@ export async function download(cwd: string, path: string, by?: string): Promise<
   const name = nameOf(path)
   notify(tf('Downloading “{}”…', name))
   try {
-    const bytes = await fetchBytes(cwd, path, undefined, by)
     const file = freeName(Paths.document, name)
-    file.create()
-    await file.write(bytes)
+    await fetchToFile(cwd, path, file, undefined, by)
     notify(tf('Saved “{}” to Files › Aries', file.name))
     return file
   } catch (error) {
@@ -136,7 +186,7 @@ async function downloadToPicked(cwd: string, path: string, by?: string): Promise
 export async function share(cwd: string, path: string, kept?: File, by?: string): Promise<void> {
   const name = nameOf(path)
   try {
-    const file = kept ?? (await cacheCopy(cwd, path, await fetchBytes(cwd, path, undefined, by)))
+    const file = kept ?? (await cacheStreamedFile(cwd, path, undefined, by))
     if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available')
     await Sharing.shareAsync(file.uri, { mimeType: mimeOf(path), dialogTitle: name })
   } catch (error) {

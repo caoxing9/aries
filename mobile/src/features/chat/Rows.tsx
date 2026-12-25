@@ -95,6 +95,7 @@ import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
 import { session, useApp, useAppActive } from '@/lib/app'
+import { useScreenFocused } from '@/lib/focus'
 import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { rewind, useChat } from './store'
@@ -1141,21 +1142,23 @@ function TodoCard({ item }: { item: Extract<Item, { kind: 'todo' }> }) {
 }
 
 export function Dots() {
+  const active = useAppActive()
+  const focused = useScreenFocused()
+  const still = useReducedMotion()
+  const animate = active && focused && !still
   return (
     <View className="flex-row items-center gap-[3px]">
       {[0, 1, 2].map((i) => (
-        <Dot key={i} delay={i * 160} />
+        <Dot key={i} delay={i * 160} animate={animate} still={still} />
       ))}
     </View>
   )
 }
 
-function Dot({ delay }: { delay: number }) {
+function Dot({ delay, animate, still }: { delay: number; animate: boolean; still: boolean }) {
   const o = useSharedValue(0.3)
-  const active = useAppActive()
-  const still = useReducedMotion()
   useEffect(() => {
-    if (!active || still) {
+    if (!animate) {
       cancelAnimation(o)
       if (still) o.value = 0.6
       return
@@ -1172,7 +1175,7 @@ function Dot({ delay }: { delay: number }) {
       ),
     )
     return () => cancelAnimation(o)
-  }, [o, delay, active, still])
+  }, [o, delay, animate, still])
   const style = useAnimatedStyle(() => ({ opacity: o.value }))
   return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
 }
@@ -1408,6 +1411,7 @@ interface RowViewProps {
   row: Row
   items: Item[]
   agent: Agent
+  streaming?: boolean
   onToggle: (id: string) => void
   onAttach: (text: string) => void
   subId?: string
@@ -1503,7 +1507,14 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       if (prev.row.turnMeta && !sameSlice(prev.items, next.items, prev.row.turnMeta.start, prev.row.turnMeta.end)) {
         return false
       }
-      if (prevItem?.kind === 'retry' && isRunning(prev.agent) !== isRunning(next.agent)) return false
+      if (
+        prevIsLast &&
+        (prevItem?.kind === 'assistant' || prevItem?.kind === 'reasoning' || prevItem?.kind === 'retry')
+      ) {
+        const prevStreaming = prev.streaming ?? isRunning(prev.agent)
+        const nextStreaming = next.streaming ?? isRunning(next.agent)
+        if (prevStreaming !== nextStreaming) return false
+      }
       return true
     }
   }
@@ -1513,12 +1524,14 @@ export const RowView = memo(function RowView({
   row,
   items,
   agent,
+  streaming,
   onToggle,
   onAttach,
   subId,
   turnDuration = 'bottom-left',
 }: RowViewProps) {
   useZh()
+  const liveRun = streaming ?? isRunning(agent)
   const clockScope = subId ? `${agent.id}:${subId}` : agent.id
   const runHint = subId ? undefined : agent.lastUserMessageAt || undefined
   switch (row.kind) {
@@ -1672,13 +1685,14 @@ export const RowView = memo(function RowView({
             <UserBubble item={item} agent={agent} onAttach={onAttach} />
           )
         case 'assistant': {
+          const isTailStreaming = liveRun && row.index === items.length - 1
           const meta = row.turnEnd && row.turnMeta && !row.turnMeta.live ? row.turnMeta : undefined
           const showFooter = isBottomTurnDuration(turnDuration) && !!meta && !isTrivialTurn(meta)
           const footer = showFooter && meta ? formatTurnMeta(meta, isZh()) : undefined
           return (
             <Reply
               text={item.text}
-              streaming={row.turnEnd === false && row.index === items.length - 1}
+              streaming={isTailStreaming}
               items={items}
               turnMeta={meta}
               footer={footer || undefined}
@@ -1689,7 +1703,7 @@ export const RowView = memo(function RowView({
           )
         }
         case 'reasoning':
-          return <Thinking text={item.text} live={row.index === items.length - 1} grouped={row.grouped} />
+          return <Thinking text={item.text} live={liveRun && row.index === items.length - 1} grouped={row.grouped} />
         case 'tool':
           return <ToolRow tool={item} agentId={agent.id} index={row.index} grouped={row.grouped} subId={subId} />
         case 'todo':
@@ -1713,7 +1727,7 @@ export const RowView = memo(function RowView({
             <View className="my-1 flex-row items-center gap-2 rounded-xl bg-warning/10 px-3 py-2">
               <Icon sf="arrow.clockwise" md="refresh" size={14} color="warning" />
               <Text className="flex-1 text-xs text-warning">
-                {retryWords(item, isRunning(agent) && row.index === items.length - 1)}
+                {retryWords(item, liveRun && row.index === items.length - 1)}
               </Text>
             </View>
           )

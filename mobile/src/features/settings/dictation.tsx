@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import type { SpeechEngine, SpeechModel, SpeechModelId, SpeechStatus } from '@aries/core/dictation'
 import { fileSize } from '@aries/core/text'
 import { canDictate } from '@/features/chat/dictation'
-import { session, useApp } from '@/lib/app'
+import { session, useApp, useAppActive } from '@/lib/app'
+import { useScreenFocused } from '@/lib/focus'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { setDictationEngine, useSettings } from './store'
@@ -26,6 +27,8 @@ function hint(model: SpeechModel): string {
 export function DictationSection() {
   const engine = useSettings((s) => s.dictationEngine)
   const open = useApp((s) => s.conn.status === 'open')
+  const active = useAppActive()
+  const focused = useScreenFocused()
   const [status, setStatus] = useState<SpeechStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -43,10 +46,18 @@ export function DictationSection() {
   }, [open, load])
   const busy = !!status?.models?.some((m) => m.state === 'downloading' || m.state === 'unpacking')
   useEffect(() => {
-    if (!busy) return
-    const timer = setInterval(() => void load(), 1000)
+    if (!busy || !active || !focused) return
+    let inFlight = false
+    const poll = () => {
+      if (inFlight) return
+      inFlight = true
+      void load().finally(() => {
+        inFlight = false
+      })
+    }
+    const timer = setInterval(poll, 1000)
     return () => clearInterval(timer)
-  }, [busy, load])
+  }, [busy, active, focused, load])
 
   if (!canDictate) return null
   const ask = (type: string, model: SpeechModelId) =>

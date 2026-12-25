@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { isCut, withoutMark } from '@aries/core/conversation'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
@@ -10,6 +10,7 @@ import { Icon } from '@/components/Icon'
 import { session } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { batchDiffLines, type DiffBlockTone } from './diffBlocks'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 type Json = Record<string, unknown>
@@ -53,37 +54,22 @@ function Code({ title, text }: { title: string; text: string }) {
   )
 }
 
-function Diff({ list }: { list: DiffLine[] }) {
-  let chars = 0
-  const shown: DiffLine[] = []
-  let cut = false
-  for (const line of list) {
-    chars += line.text.length
-    if (chars > MAX_CHARS) {
-      cut = true
-      break
-    }
-    shown.push(line)
-  }
+const DIFF_TONE_CLASS: Record<DiffBlockTone, string> = {
+  add: 'bg-success/10 text-success',
+  del: 'bg-destructive/10 text-destructive',
+  meta: 'text-muted-foreground',
+  ctx: 'text-foreground',
+}
+
+const Diff = memo(function Diff({ list }: { list: DiffLine[] }) {
+  const { blocks, cut } = useMemo(() => batchDiffLines(list, MAX_CHARS), [list])
   return (
     <Panel title={t('Changes')}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View className="py-1">
-          {shown.map((line, i) => (
-            <Text
-              key={i}
-              selectable
-              className={`px-3 font-mono text-xs leading-[18px] ${
-                line.kind === 'add'
-                  ? 'bg-success/10 text-success'
-                  : line.kind === 'del'
-                    ? 'bg-destructive/10 text-destructive'
-                    : line.kind === 'hunk' || line.kind === 'meta'
-                      ? 'text-muted-foreground'
-                      : 'text-foreground'
-              }`}
-            >
-              {line.text || ' '}
+          {blocks.map((block, i) => (
+            <Text key={i} selectable className={`px-3 font-mono text-xs leading-[18px] ${DIFF_TONE_CLASS[block.tone]}`}>
+              {block.text}
             </Text>
           ))}
           {cut && <Text className="px-3 font-mono text-xs leading-[18px] text-muted-foreground">…</Text>}
@@ -91,7 +77,7 @@ function Diff({ list }: { list: DiffLine[] }) {
       </ScrollView>
     </Panel>
   )
-}
+})
 
 function Path({ path }: { path: string }) {
   return (

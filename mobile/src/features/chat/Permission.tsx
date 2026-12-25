@@ -1,13 +1,14 @@
 import * as Haptics from '@/lib/haptics'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
-import { diffEntriesOf } from '@aries/core/diff'
+import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { AUTO_RESOLVE_SHOWN_MS, autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { subscribeTick } from '@/features/orchestration/activity'
 import { session, useAppActive } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
+import { batchDiffLines, type DiffBlockTone } from './diffBlocks'
 
 function answer(
   agentId: string,
@@ -245,11 +246,19 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
 }
 
 const MAX_PREVIEW_CHARS = 12_000
+const NO_DIFF: DiffLine[] = []
 const clipPreview = (s: string) => (s.length <= MAX_PREVIEW_CHARS ? s : `${s.slice(0, MAX_PREVIEW_CHARS)}\n…`)
 const detailStr = (d: Record<string, unknown>, key: string): string | undefined =>
   typeof d[key] === 'string' && d[key] ? (d[key] as string) : undefined
 
-function hasRichDetail(permission: Permission): boolean {
+const DIFF_TONE_CLASS: Record<DiffBlockTone, string> = {
+  add: 'bg-success/10 text-success',
+  del: 'bg-destructive/10 text-destructive',
+  meta: 'text-muted-foreground',
+  ctx: 'text-foreground',
+}
+
+function hasRichDetail(permission: Permission, diffLines: readonly DiffLine[]): boolean {
   const d = permission.detail
   if (!d) return false
   switch (permission.detailType) {
@@ -258,10 +267,7 @@ function hasRichDetail(permission: Permission): boolean {
     case 'edit':
     case 'write':
       return (
-        !!detailStr(d, 'filePath') ||
-        !!detailStr(d, 'unifiedDiff') ||
-        !!detailStr(d, 'content') ||
-        diffEntriesOf(d).length > 0
+        !!detailStr(d, 'filePath') || !!detailStr(d, 'unifiedDiff') || !!detailStr(d, 'content') || diffLines.length > 0
       )
     case 'read':
       return !!detailStr(d, 'filePath')
@@ -274,7 +280,8 @@ function hasRichDetail(permission: Permission): boolean {
   }
 }
 
-function PermissionPreview({ permission }: { permission: Permission }) {
+function PermissionPreview({ permission, diffLines }: { permission: Permission; diffLines: readonly DiffLine[] }) {
+  const batched = useMemo(() => batchDiffLines(diffLines, MAX_PREVIEW_CHARS), [diffLines])
   const d = permission.detail
   if (!d) return null
   switch (permission.detailType) {
@@ -307,22 +314,10 @@ function PermissionPreview({ permission }: { permission: Permission }) {
     case 'edit':
     case 'write': {
       const path = detailStr(d, 'filePath')
-      const diffLines = permission.detailType === 'edit' || detailStr(d, 'unifiedDiff') ? diffEntriesOf(d) : []
       const content = permission.detailType === 'write' ? detailStr(d, 'content') : undefined
       if (!path && !diffLines.length && !content) return null
       const added = typeof d.addedLines === 'number' ? d.addedLines : 0
       const removed = typeof d.removedLines === 'number' ? d.removedLines : 0
-      let chars = 0
-      const shown = []
-      let cut = false
-      for (const line of diffLines) {
-        chars += line.text.length
-        if (chars > MAX_PREVIEW_CHARS) {
-          cut = true
-          break
-        }
-        shown.push(line)
-      }
       return (
         <View className="gap-1.5">
           {!!path && (
@@ -346,29 +341,23 @@ function PermissionPreview({ permission }: { permission: Permission }) {
               )}
             </View>
           )}
-          {shown.length > 0 ? (
+          {batched.blocks.length > 0 ? (
             <View className="overflow-hidden rounded-xl border border-border bg-secondary">
               <ScrollView style={{ maxHeight: 220 }}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   <View className="py-1">
-                    {shown.map((line, i) => (
+                    {batched.blocks.map((block, i) => (
                       <Text
                         key={i}
                         selectable
-                        className={`px-3 font-mono text-xs leading-[18px] ${
-                          line.kind === 'add'
-                            ? 'bg-success/10 text-success'
-                            : line.kind === 'del'
-                              ? 'bg-destructive/10 text-destructive'
-                              : line.kind === 'hunk' || line.kind === 'meta'
-                                ? 'text-muted-foreground'
-                                : 'text-foreground'
-                        }`}
+                        className={`px-3 font-mono text-xs leading-[18px] ${DIFF_TONE_CLASS[block.tone]}`}
                       >
-                        {line.text || ' '}
+                        {block.text}
                       </Text>
                     ))}
-                    {cut && <Text className="px-3 font-mono text-xs leading-[18px] text-muted-foreground">…</Text>}
+                    {batched.cut && (
+                      <Text className="px-3 font-mono text-xs leading-[18px] text-muted-foreground">…</Text>
+                    )}
                   </View>
                 </ScrollView>
               </ScrollView>
@@ -410,7 +399,23 @@ function PermissionPreview({ permission }: { permission: Permission }) {
   }
 }
 
-export function PermissionCard({ agentId, permission }: { agentId: string; permission: Permission }) {
+export const PermissionCard = memo(function PermissionCard({
+  agentId,
+  permission,
+}: {
+  agentId: string
+  permission: Permission
+}) {
+  const detail = permission.detail
+  const detailType = permission.detailType
+  const diffLines = useMemo(() => {
+    if (!detail) return NO_DIFF
+    if (detailType === 'edit' || (detailType === 'write' && detailStr(detail, 'unifiedDiff'))) {
+      return diffEntriesOf(detail)
+    }
+    return NO_DIFF
+  }, [detail, detailType])
+
   const questions = questionsOf(permission.input)
   if (questions?.length && (permission.kind === 'question' || permission.actions.length === 0)) {
     return <Questions key={permission.id} agentId={agentId} permission={permission} />
@@ -459,7 +464,7 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
     )
   }
   const isQuestion = permission.kind === 'question'
-  const rich = !isQuestion && hasRichDetail(permission)
+  const rich = !isQuestion && hasRichDetail(permission, diffLines)
   return (
     <Card
       icon={
@@ -472,7 +477,7 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       title={t(permission.title)}
     >
       {rich ? (
-        <PermissionPreview permission={permission} />
+        <PermissionPreview permission={permission} diffLines={diffLines} />
       ) : permission.description ? (
         <View className="rounded-xl bg-secondary px-3 py-2">
           <Text selectable className="font-mono text-xs leading-[18px] text-foreground" numberOfLines={8}>
@@ -491,4 +496,4 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       <Actions agentId={agentId} permission={permission} />
     </Card>
   )
-}
+})

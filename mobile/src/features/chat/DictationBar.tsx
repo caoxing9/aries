@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, type ScrollViewInstance, Text, View } from 'react-native'
 import { spaced } from '@aries/core/dictation'
 import { Icon } from '@/components/Icon'
@@ -13,7 +13,7 @@ const TALLEST = 28
 export const useDictating = (chatKey: string | undefined): boolean =>
   useDictation((s) => !!chatKey && s.key === chatKey)
 
-export function MicButton({ chatKey }: { chatKey: string }) {
+export const MicButton = memo(function MicButton({ chatKey }: { chatKey: string }) {
   if (!useCanDictate()) return null
   return (
     <Pressable
@@ -26,7 +26,7 @@ export function MicButton({ chatKey }: { chatKey: string }) {
       <Icon sf="mic" md="mic-none" size={21} color="foreground" />
     </Pressable>
   )
-}
+})
 
 function Bars() {
   const levels = useDictation((s) => s.levels)

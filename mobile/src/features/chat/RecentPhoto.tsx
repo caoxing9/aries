@@ -1,19 +1,20 @@
 import * as Haptics from '@/lib/haptics'
 import { Image } from 'expo-image'
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as MediaLibrary from 'expo-media-library/legacy'
-import { type ReactNode, useEffect, useState } from 'react'
+import { memo, type ReactNode, useEffect, useState } from 'react'
 import { AppState, Pressable, Text, View } from 'react-native'
 import { create } from 'zustand'
 import { Icon } from '@/components/Icon'
 import { t } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { prepareImageAttachment } from './imageResize'
 import { addImage, useChat } from './store'
 
 const FRESH_MS = 60_000
 const SHOWN_MS = 30_000
 const PHOTO_W = 56
 const PHOTO_H = 76
+const MAX_OFFERED = 100
 
 interface Offer {
   id: string
@@ -24,6 +25,15 @@ interface Offer {
 const useOffer = create<{ offer: Offer | null }>(() => ({ offer: null }))
 const offered = new Set<string>()
 let hide: ReturnType<typeof setTimeout> | undefined
+
+function rememberOffered(id: string): void {
+  offered.add(id)
+  while (offered.size > MAX_OFFERED) {
+    const oldest = offered.values().next().value
+    if (oldest === undefined) break
+    offered.delete(oldest)
+  }
+}
 
 const dismiss = () => {
   if (hide) clearTimeout(hide)
@@ -42,7 +52,7 @@ async function look(): Promise<void> {
     })
     const asset = page.assets[0]
     if (!asset || offered.has(asset.id)) return
-    offered.add(asset.id)
+    rememberOffered(asset.id)
     if (hide) clearTimeout(hide)
     useOffer.setState({
       offer: { id: asset.id, uri: asset.uri, screenshot: !!asset.mediaSubtypes?.includes('screenshot') },
@@ -62,22 +72,23 @@ export async function askForRecentPhotos(): Promise<void> {
 async function attach(key: string, offer: Offer): Promise<void> {
   const info = await MediaLibrary.getAssetInfoAsync(offer.id)
   const source = info.localUri ?? info.uri
-  const image = await ImageManipulator.manipulate(source).renderAsync()
-  const png = offer.screenshot
-  const out = await image.saveAsync({ format: png ? SaveFormat.PNG : SaveFormat.JPEG, compress: 0.8, base64: true })
-  if (!out.base64) throw new Error(t('Could not read the photo'))
-  addImage(key, {
-    name: png ? 'screenshot.png' : 'photo.jpg',
-    mime: png ? 'image/png' : 'image/jpeg',
-    data: out.base64,
-    uri: out.uri,
-  })
+  try {
+    const prepared = await prepareImageAttachment({
+      uri: source,
+      width: info.width,
+      height: info.height,
+      name: offer.screenshot ? 'screenshot.jpg' : 'photo.jpg',
+    })
+    addImage(key, prepared)
+  } catch {
+    throw new Error(t('Could not read the photo'))
+  }
 }
 
-export function RecentPhoto({ chatKey, children }: { chatKey: string; children: ReactNode }) {
+export const RecentPhoto = memo(function RecentPhoto({ chatKey, children }: { chatKey: string; children: ReactNode }) {
   const offer = useOffer((s) => s.offer)
   const [busy, setBusy] = useState(false)
-  const draft = useChat((s) => s.drafts[chatKey] ?? '')
+  const hasDraft = useChat((s) => Boolean(s.drafts[chatKey]))
 
   useEffect(() => {
     void look()
@@ -95,8 +106,8 @@ export function RecentPhoto({ chatKey, children }: { chatKey: string; children: 
   }, [])
 
   useEffect(() => {
-    if (draft) dismiss()
-  }, [draft])
+    if (hasDraft) dismiss()
+  }, [hasDraft])
 
   return (
     <View>
@@ -147,4 +158,4 @@ export function RecentPhoto({ chatKey, children }: { chatKey: string; children: 
       )}
     </View>
   )
-}
+})

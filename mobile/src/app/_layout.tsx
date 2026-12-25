@@ -20,9 +20,10 @@ import { startWidgetSync } from '@/features/usage/store'
 import { loadSettings, onPushPrefs, pushPrefs } from '@/features/settings/store'
 import { loadHosts, useHosts } from '@/lib/hosts'
 import { loadPictures } from '@/lib/pictures'
+import { clearFetchedPictures } from '@/features/chat/pictures'
 import { register, setPushPrefs, startPush } from '@/lib/push'
 import { setLang, useZh } from '@/lib/i18n'
-import { useColors, useNavigationTheme } from '@/lib/theme'
+import { ThemeColorsProvider, useColors, useNavigationTheme } from '@/lib/theme'
 
 void SplashScreen.preventAutoHideAsync()
 setLang('auto')
@@ -50,13 +51,22 @@ const GROUPED = new Set([
 ])
 
 export default function RootLayout() {
+  return (
+    <ThemeColorsProvider>
+      <RootContent />
+    </ThemeColorsProvider>
+  )
+}
+
+function RootContent() {
   const ready = useHosts((s) => s.ready)
   useZh()
   useEffect(() => {
     void Promise.all([loadSettings(), loadHosts()]).then(() => {
-      loadPictures()
+      void loadPictures()
       if (!started) {
         started = true
+        clearFetchedPictures()
         setPushPrefs(pushPrefs)
         onPushPrefs(() => void register())
         startApp()

@@ -7,7 +7,7 @@ import { KeyboardController, KeyboardChatScrollView, KeyboardStickyView } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { placeName } from '@aries/core/attention'
-import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
+import { clearLiveTurnStart, foldAs } from '@aries/core/fold'
 import { type Agent, isRunning } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
@@ -25,13 +25,14 @@ import { promptName } from '@/components/NamePrompt'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { TaskDock } from '@/features/chat/TaskDock'
+import { rowEntryKey, stabilizeTimelineRows, type TimelineRowEntry } from '@/features/chat/timelineRows'
 import { CollabHeaderBar } from '@/features/orchestration/CollabHeaderBar'
 import { cachedBubbledPending, cachedWorkspaceAgents } from '@/features/orchestration/store'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
-import { useCSSVariable } from 'uniwind'
+import { useColors } from '@/lib/theme'
 import { WorkingMark } from '@/components/WorkingMark'
 
 const NO_ITEMS: Item[] = []
@@ -259,7 +260,7 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
   )
   const workspaceAgents = useApp((s) => cachedWorkspaceAgents(s.agents, workspaceId))
   const others = useMemo(() => workspaceAgents.filter((a) => a.id !== agentId), [workspaceAgents, agentId])
-  const background = useCSSVariable('--color-background')
+  const background = useColors().background
   if (!agent) return null
   const newHere = () => {
     void KeyboardController.dismiss()
@@ -280,7 +281,7 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
         headerTransparent: IOS,
         scrollEdgeEffects: { top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' },
         headerShadowVisible: false,
-        headerStyle: !IOS && typeof background === 'string' ? { backgroundColor: background } : undefined,
+        headerStyle: !IOS ? { backgroundColor: background } : undefined,
         headerTitle: () =>
           IOS ? (
             <Glass
@@ -380,25 +381,71 @@ const ChatTimeline = memo(function ChatTimeline({
     return folded.reverse()
   }, [items, running, open, display, turnDuration])
 
+  const pendingFirst = agent.pending[0]
+  const liveRevision = `${agent.pending.length}:${pendingFirst?.id ?? ''}:${pendingFirst?.kind ?? ''}:${pendingFirst?.title ?? ''}:${agent.lastUserMessageAt}`
+
+  const stableRef = useRef<{ agentId: string; byKey: Map<string, TimelineRowEntry>; items: readonly Item[] }>({
+    agentId: '',
+    byKey: new Map(),
+    items: NO_ITEMS,
+  })
+  const entries = useMemo(() => {
+    const prev = stableRef.current
+    const prevByKey = prev.agentId === agentId ? prev.byKey : new Map<string, TimelineRowEntry>()
+    const prevItems = prev.agentId === agentId ? prev.items : NO_ITEMS
+    const next = stabilizeTimelineRows(prevByKey, prevItems, rows, items, running, liveRevision)
+    stableRef.current = { agentId, byKey: next.byKey, items }
+    return next.entries
+  }, [agentId, rows, items, running, liveRevision])
+
   const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
   const attach = useCallback(
     (text: string) =>
       setDraft(agentId, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agentId] ?? ''}`),
     [agentId],
   )
-  const handleEndReached = useOlder(agentId, rows.length)
-  const renderItem = useCallback(
-    ({ item }: { item: (typeof rows)[number] }) => (
+  const handleEndReached = useOlder(agentId, entries.length)
+
+  const ctxRef = useRef({ items, agent, running, handleToggle, attach, turnDuration })
+  ctxRef.current = { items, agent, running, handleToggle, attach, turnDuration }
+
+  const renderItem = useCallback(({ item }: { item: TimelineRowEntry }) => {
+    const ctx = ctxRef.current
+    return (
       <RowView
-        row={item}
-        items={items}
-        agent={agent}
-        onToggle={handleToggle}
-        onAttach={attach}
-        turnDuration={turnDuration}
+        row={item.row}
+        items={ctx.items}
+        agent={ctx.agent}
+        streaming={ctx.running}
+        onToggle={ctx.handleToggle}
+        onAttach={ctx.attach}
+        turnDuration={ctx.turnDuration}
       />
+    )
+  }, [])
+
+  const extraData = `${agentId}:${agent.provider}:${turnDuration}`
+  const listFooter = useMemo(
+    () =>
+      timeline?.loadingOlder ? (
+        <View className="items-center py-4">
+          <WorkingMark size={22} />
+        </View>
+      ) : undefined,
+    [timeline?.loadingOlder],
+  )
+  const listHeader = useMemo(
+    () => (
+      <>
+        {timeline?.refreshing && !running && (
+          <View className="items-start py-2">
+            <WorkingMark size={22} />
+          </View>
+        )}
+        <BackgroundWorkLine agentId={agentId} />
+      </>
     ),
-    [items, agent, handleToggle, attach, turnDuration],
+    [timeline?.refreshing, running, agentId],
   )
 
   if (timeline?.loading && items.length === 0) {
@@ -415,8 +462,9 @@ const ChatTimeline = memo(function ChatTimeline({
       renderScrollComponent={renderScroll}
       onScroll={onScroll}
       scrollEventThrottle={64}
-      data={rows}
-      keyExtractor={rowKey}
+      data={entries}
+      extraData={extraData}
+      keyExtractor={rowEntryKey}
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
       windowSize={9}
@@ -426,23 +474,8 @@ const ChatTimeline = memo(function ChatTimeline({
       contentContainerStyle={contentContainerStyle}
       onEndReached={handleEndReached}
       onEndReachedThreshold={0.6}
-      ListFooterComponent={
-        timeline?.loadingOlder ? (
-          <View className="items-center py-4">
-            <WorkingMark size={22} />
-          </View>
-        ) : undefined
-      }
-      ListHeaderComponent={
-        <>
-          {timeline?.refreshing && !running && (
-            <View className="items-start py-2">
-              <WorkingMark size={22} />
-            </View>
-          )}
-          <BackgroundWorkLine agentId={agentId} />
-        </>
-      }
+      ListFooterComponent={listFooter}
+      ListHeaderComponent={listHeader}
       renderItem={renderItem}
     />
   )
@@ -546,7 +579,10 @@ export default function Chat() {
       <KeyboardStickyView
         offset={{ opened: restingBottom(insets.bottom) - 6 }}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
-        onLayout={(e) => setComposerHeight(e.nativeEvent.layout.height)}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height)
+          setComposerHeight((prev) => (prev === h ? prev : h))
+        }}
       >
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>

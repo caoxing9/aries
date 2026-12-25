@@ -6,11 +6,9 @@ import {
   useContext,
   useEffect,
   useId,
-  useState,
   useSyncExternalStore,
 } from 'react'
 import { Platform, Text, View } from 'react-native'
-import { NavigationContext } from 'expo-router/react-navigation'
 import Animated, {
   cancelAnimation,
   Easing,
@@ -35,11 +33,12 @@ import Svg, {
   Text as SvgText,
   TextPath,
 } from 'react-native-svg'
-import { useCSSVariable, useUniwind } from 'uniwind'
 import * as mark from '@aries/core/mark'
 import * as ascii from '@aries/core/markAscii'
 import { useAppActive } from '@/lib/app'
 import { useAppIcon } from '@/lib/appIcon'
+import { useScreenFocused } from '@/lib/focus'
+import { useTheme } from '@/lib/theme'
 
 const AnimatedPath = Animated.createAnimatedComponent(Path)
 const AnimatedCircle = Animated.createAnimatedComponent(Circle)
@@ -61,34 +60,12 @@ export function MarkVisibility({ visible, children }: { visible: boolean; childr
   return <VisibilityContext.Provider value={visible}>{children}</VisibilityContext.Provider>
 }
 
-function useScreenFocused(): boolean {
-  const navigation = useContext(NavigationContext)
-  const [focused, setFocused] = useState(() =>
-    navigation && typeof navigation.isFocused === 'function' ? navigation.isFocused() : true,
-  )
-  useEffect(() => {
-    if (!navigation || typeof navigation.addListener !== 'function' || typeof navigation.isFocused !== 'function') {
-      setFocused(true)
-      return
-    }
-    setFocused(navigation.isFocused())
-    const offFocus = navigation.addListener('focus', () => setFocused(true))
-    const offBlur = navigation.addListener('blur', () => setFocused(false))
-    return () => {
-      offFocus()
-      offBlur()
-    }
-  }, [navigation])
-  return focused
-}
-
 export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: number }) {
   const icon = useAppIcon((s) => s.id)
   const look = mark.markLook(icon)
-  const primary = useCSSVariable('--color-primary')
-  const accent = typeof primary === 'string' ? primary : '#d97757'
-  const { theme } = useUniwind()
-  const palette = theme === 'dark' ? look.dark : look.light
+  const { colors, dark } = useTheme()
+  const accent = colors.primary
+  const palette = dark ? look.dark : look.light
   const paint: Paint = palette
     ? { lines: palette.lines, solid: palette.lines[1], runes: palette.runes }
     : { lines: null, solid: accent, runes: accent }
@@ -107,9 +84,9 @@ export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: num
       ) : look.motif === 'jelly' ? (
         <JellyMark size={size} sparks={paint.runes} still={still} />
       ) : look.motif === 'lotus' ? (
-        <LotusMark size={size} still={still} dark={theme === 'dark'} />
+        <LotusMark size={size} still={still} dark={dark} />
       ) : look.motif === 'sway' ? (
-        <SwayMark size={size} still={still} dark={theme === 'dark'} />
+        <SwayMark size={size} still={still} dark={dark} />
       ) : (
         <CircleMark size={size} paint={paint} still={still} />
       )}
@@ -519,6 +496,8 @@ function JellyMark({ size, sparks: spark, still }: { size: number; sparks: strin
   )
 }
 
+const SWAY_TICK_MS = Math.max(ascii.ASCII_FRAME, 80)
+
 const typing = (() => {
   const listeners = new Set<() => void>()
   let timer: ReturnType<typeof setInterval> | undefined
@@ -526,10 +505,13 @@ const typing = (() => {
   return {
     subscribe(onChange: () => void) {
       listeners.add(onChange)
-      timer ??= setInterval(() => {
+      if (!timer) {
         tick = ascii.asciiTick(Date.now())
-        listeners.forEach((l) => l())
-      }, ascii.ASCII_FRAME)
+        timer = setInterval(() => {
+          tick = ascii.asciiTick(Date.now())
+          listeners.forEach((l) => l())
+        }, SWAY_TICK_MS)
+      }
       return () => {
         listeners.delete(onChange)
         if (!listeners.size) {
@@ -545,6 +527,18 @@ const typingStill = () => () => {}
 const stillTick = () => -1
 const MONO_ADVANCE = 0.602
 
+type AsciiFrame = ReturnType<typeof ascii.asciiRest>
+const blocksCache = new WeakMap<AsciiFrame, ReturnType<typeof ascii.asciiBlocks>>()
+
+function cachedAsciiBlocks(frame: AsciiFrame): ReturnType<typeof ascii.asciiBlocks> {
+  let cached = blocksCache.get(frame)
+  if (!cached) {
+    cached = ascii.asciiBlocks(frame)
+    blocksCache.set(frame, cached)
+  }
+  return cached
+}
+
 function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
   const tick = useSyncExternalStore(still ? typingStill : typing.subscribe, still ? stillTick : typing.now)
   const frame = tick < 0 ? ascii.asciiRest() : ascii.asciiDanceAt(tick)
@@ -552,7 +546,7 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
     const ink = ascii.ASCII_BLOCK_INK[dark ? 'dark' : 'light']
     return (
       <Svg width={size} height={size} viewBox={`0 0 ${mark.MARK_VIEW} ${mark.MARK_VIEW}`}>
-        {ascii.asciiBlocks(frame).map((b) => (
+        {cachedAsciiBlocks(frame).map((b) => (
           <Path key={b.part} d={b.d} fill={ink[b.part]} />
         ))}
       </Svg>
@@ -654,11 +648,21 @@ const LOTUS_PETAL = /^(pearl|edge|core|glass|glass-edge|gold|occl|fold|tip|[xy]\
 const LOTUS_PETAL_COMPACT = /^pearl$/
 const LOTUS_GLASS_COMPACT = /^glass$/
 
+const lotusGradCache = new WeakMap<mark.LotusPalette, ReturnType<typeof mark.lotusGradients>>()
+
+function cachedLotusGradients(look: mark.LotusPalette): ReturnType<typeof mark.lotusGradients> {
+  let cached = lotusGradCache.get(look)
+  if (!cached) {
+    cached = mark.lotusGradients(look)
+    lotusGradCache.set(look, cached)
+  }
+  return cached
+}
+
 function LotusDefs({ id, look, only }: { id: string; look: mark.LotusPalette; only: RegExp }) {
   return (
     <Defs>
-      {mark
-        .lotusGradients(look)
+      {cachedLotusGradients(look)
         .filter((g) => only.test(g.id))
         .map((g) => {
           const stops = g.stops.map(([o, color, a], i) => <Stop key={i} offset={o} stopColor={color} stopOpacity={a} />)

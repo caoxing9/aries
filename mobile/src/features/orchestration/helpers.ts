@@ -1,4 +1,10 @@
-import { globalAttentionCount, isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import {
+  type GlobalAttentionSummary,
+  globalAttentionCount,
+  globalAttentionSummary,
+  isCollaborationPaused,
+  MAX_CONSECUTIVE_WORKER_FAILURES,
+} from '@aries/core/attention'
 import {
   type Agent,
   type AgentOrchStats,
@@ -277,12 +283,50 @@ const deliveryChildrenIndexCache = new WeakMap<AgentsSnapshot, Map<string, Agent
 const deliveryChildrenCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
 const lastDeliveryChildren = new Map<string, Agent[]>()
 const latestAgentByTitleCache = new WeakMap<AgentsSnapshot, Map<string, string>>()
+const stableAttentionSummaryCache = new WeakMap<AgentsSnapshot, GlobalAttentionSummary>()
+let lastAttentionSummary: GlobalAttentionSummary | null = null
 
 export function clearOrchestrationSelectorCaches(): void {
   lastBubbledPending.clear()
   lastWorkspaceAgents.clear()
   lastSupervisedWorkers.clear()
   lastDeliveryChildren.clear()
+  lastAttentionSummary = null
+}
+
+function sameAttentionSummary(a: GlobalAttentionSummary, b: GlobalAttentionSummary): boolean {
+  if (a === b) return true
+  if (
+    a.total !== b.total ||
+    a.decisions.length !== b.decisions.length ||
+    a.problems.length !== b.problems.length ||
+    a.readyWorkers.length !== b.readyWorkers.length
+  ) {
+    return false
+  }
+  for (let i = 0; i < a.decisions.length; i++) {
+    const x = a.decisions[i]
+    const y = b.decisions[i]
+    if (x.agent !== y.agent || x.parent !== y.parent || x.permission !== y.permission) return false
+  }
+  for (let i = 0; i < a.problems.length; i++) {
+    if (a.problems[i] !== b.problems[i]) return false
+  }
+  for (let i = 0; i < a.readyWorkers.length; i++) {
+    if (a.readyWorkers[i] !== b.readyWorkers[i]) return false
+  }
+  return true
+}
+
+export function cachedStableAttentionSummary(agents: AgentsSnapshot): GlobalAttentionSummary {
+  const hit = stableAttentionSummaryCache.get(agents)
+  if (hit) return hit
+  const summary = globalAttentionSummary(agents)
+  const stable =
+    lastAttentionSummary && sameAttentionSummary(lastAttentionSummary, summary) ? lastAttentionSummary : summary
+  lastAttentionSummary = stable
+  stableAttentionSummaryCache.set(agents, stable)
+  return stable
 }
 
 const sameAgents = (a: readonly Agent[], b: readonly Agent[]) => a.length === b.length && a.every((x, i) => x === b[i])

@@ -12,7 +12,8 @@ import {
 import { elapsed, type Installs, installsListed, installTold } from '@aries/core/installs'
 import { type Provider, type ProviderPlan } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
-import { session, useActive, useApp } from '@/lib/app'
+import { session, useActive, useApp, useAppActive } from '@/lib/app'
+import { useScreenFocused } from '@/lib/focus'
 import { t, tf, useZh } from '@/lib/i18n'
 import { Dot } from './ui'
 import { WorkingMark } from '@/components/WorkingMark'
@@ -187,14 +188,16 @@ function useInstallNews(): void {
 
 function InstallButton({ provider }: { provider: string }) {
   const install = useInstalls(installOf(provider))
+  const active = useAppActive()
+  const focused = useScreenFocused()
   const [, tick] = useState(0)
   const [logOpen, setLogOpen] = useState(false)
   const running = !!install?.running
   useEffect(() => {
-    if (!running) return
+    if (!running || !active || !focused) return
     const timer = setInterval(() => tick((n) => n + 1), 1000)
     return () => clearInterval(timer)
-  }, [running])
+  }, [running, active, focused])
   const start = () => {
     const s = session()
     if (!s || running) return

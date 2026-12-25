@@ -33,7 +33,7 @@ function emit(event: string, payload: unknown) {
 
 vi.mock('react-native-zeroconf', () => ({ default: FakeZeroconf }))
 
-const { find, startScan, useNearby } = await import('./nearby')
+const { SCAN_TIMEOUT_MS, find, startScan, useNearby } = await import('./nearby')
 
 beforeEach(() => {
   scanSpy.mockClear()
@@ -80,6 +80,34 @@ describe('nearby Bonjour find lifecycle', () => {
 
     vi.advanceTimersByTime(5000)
     await expect(p2).resolves.toBeNull()
+    expect(stopSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops UI startScan automatically after SCAN_TIMEOUT_MS', () => {
+    vi.useFakeTimers()
+    const cleanup = startScan()
+    expect(useNearby.getState().scanning).toBe(true)
+    expect(stopSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(SCAN_TIMEOUT_MS)
+    expect(useNearby.getState().scanning).toBe(false)
+    expect(stopSpy).toHaveBeenCalledTimes(1)
+
+    cleanup()
+    expect(stopSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call z.stop() in startScan cleanup while find() is active', async () => {
+    vi.useFakeTimers()
+    const stopUiScan = startScan()
+    const pendingFind = find('key-in-flight', 5000)
+
+    stopUiScan()
+    expect(useNearby.getState().scanning).toBe(false)
+    expect(stopSpy).not.toHaveBeenCalled()
+
+    emit('resolved', { name: 'MacC', txt: { pk: 'key-in-flight' }, ipv4: ['10.0.0.9'], port: 9999 })
+    await expect(pendingFind).resolves.toBe('10.0.0.9:9999')
     expect(stopSpy).toHaveBeenCalledTimes(1)
   })
 })

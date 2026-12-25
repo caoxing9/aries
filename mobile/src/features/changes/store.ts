@@ -13,12 +13,46 @@ export interface Changes {
   error?: string
 }
 
+export const MAX_CHANGES_ENTRIES = 12
+
 export const useChanges = create<Record<string, Changes>>(() => ({}))
 
 const EMPTY: Changes = { loaded: false, files: [], tooLarge: false }
+const changesOrder = new Set<string>()
+let generation = 0
+
+function touchCwd(cwd: string): void {
+  changesOrder.delete(cwd)
+  changesOrder.add(cwd)
+}
 
 function put(cwd: string, value: Partial<Changes>): void {
-  useChanges.setState((s) => ({ [cwd]: { ...(s[cwd] ?? EMPTY), ...value } }))
+  touchCwd(cwd)
+  useChanges.setState((s) => {
+    const next: Record<string, Changes> = { ...s, [cwd]: { ...(s[cwd] ?? EMPTY), ...value } }
+    let remaining = Object.keys(next).length
+    for (const oldCwd of [...changesOrder]) {
+      if (remaining <= MAX_CHANGES_ENTRIES) break
+      if (oldCwd === watched || oldCwd === cwd) continue
+      changesOrder.delete(oldCwd)
+      if (oldCwd in next) {
+        delete next[oldCwd]
+        remaining -= 1
+      }
+    }
+    return next
+  }, true)
+}
+
+export function clearChangesCache(): void {
+  generation += 1
+  changesOrder.clear()
+  stopHearing?.()
+  stopHearing = null
+  hearing = null
+  watched = null
+  watchers = 0
+  useChanges.setState({}, true)
 }
 
 function setFrom(cwd: string, payload: Json): void {
@@ -34,14 +68,15 @@ let stopHearing: (() => void) | null = null
 function subscribe(cwd: string): void {
   const client = session()?.client
   if (!client) return
+  const gen = generation
   listen(client)
   client
     .request('subscribe_checkout_diff_request', { cwd, compare: { mode: 'uncommitted' } }, 120_000)
     .then((p) => {
-      if (watched === cwd) setFrom(cwd, p)
+      if (gen === generation && watched === cwd) setFrom(cwd, p)
     })
     .catch((error: Error) => {
-      if (watched === cwd) put(cwd, { loaded: true, error: error.message })
+      if (gen === generation && watched === cwd) put(cwd, { loaded: true, error: error.message })
     })
 }
 

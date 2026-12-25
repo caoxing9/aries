@@ -1,5 +1,7 @@
 import { router, Stack } from 'expo-router'
+import { useCallback } from 'react'
 import { Platform, Pressable, View } from 'react-native'
+import type { Project, Workspace } from '@aries/core/model'
 import { HostChip } from '@/components/HostChip'
 import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
@@ -11,6 +13,8 @@ import { newInProject, openWorkspace } from '@/features/projects/store'
 export default function Projects() {
   useZh()
   const pull = usePullToSearch('projects')
+  const handleWorkspace = useCallback((w: Workspace) => openWorkspace(w.id), [])
+  const handleProject = useCallback((p: Project) => newInProject(p.id), [])
   return (
     <>
       <Stack.Screen
@@ -33,8 +37,8 @@ export default function Projects() {
         underBar
         conversations
         scroll={pull}
-        onWorkspace={(w) => openWorkspace(w.id)}
-        onProject={(p) => newInProject(p.id)}
+        onWorkspace={handleWorkspace}
+        onProject={handleProject}
       />
     </>
   )

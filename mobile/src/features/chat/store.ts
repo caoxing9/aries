@@ -26,7 +26,7 @@ import { type Agent, isRunning } from '@aries/core/model'
 import type { Session } from '@aries/core/session'
 import { uuid } from '@aries/core/session'
 import { CONTEXT_MARK, conversationContext } from '@aries/core/text'
-import { applyLive, type Item, itemOf, settled } from '@aries/core/timeline'
+import { type Item, itemOf, settled } from '@aries/core/timeline'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { keepPictures } from '@/lib/pictures'
@@ -150,8 +150,17 @@ function keepAttachment(a: Attachment): void {
   }
 }
 
+const MAX_CARETS = 64
 const lastCarets = new Map<string, number>()
-export const noteCaret = (key: string, at: number) => lastCarets.set(key, at)
+export const noteCaret = (key: string, at: number) => {
+  lastCarets.delete(key)
+  lastCarets.set(key, at)
+  while (lastCarets.size > MAX_CARETS) {
+    const oldest = lastCarets.keys().next().value
+    if (oldest === undefined) break
+    lastCarets.delete(oldest)
+  }
+}
 
 function syncAttachments(key: string): void {
   const ids = [...new Set((get().chips[key] ?? []).flatMap((k) => (k.startsWith('a:') ? [k.slice(2)] : [])))]
@@ -582,14 +591,23 @@ const askingCommands = new Set<string>()
 export function loadCommands(agentId: string): void {
   if (askingCommands.has(agentId) || !session) return
   askingCommands.add(agentId)
-  if (!Array.isArray(get().commands[agentId])) set((s) => ({ commands: { ...s.commands, [agentId]: 'loading' } }))
+  if (!Array.isArray(get().commands[agentId]))
+    set((s) => ({ commands: capRecord({ ...s.commands, [agentId]: 'loading' }, MAX_AGENT_CHAT_CACHE, agentId) }))
   session.client
     .request('list_commands_request', { agentId }, 60_000)
-    .then((p) => set((s) => ({ commands: { ...s.commands, [agentId]: commandsOf(p) } })))
+    .then((p) =>
+      set((s) => ({ commands: capRecord({ ...s.commands, [agentId]: commandsOf(p) }, MAX_AGENT_CHAT_CACHE, agentId) })),
+    )
     .catch(() =>
       set((s) => {
         const known = s.commands[agentId]
-        return { commands: { ...s.commands, [agentId]: Array.isArray(known) ? known : [] } }
+        return {
+          commands: capRecord(
+            { ...s.commands, [agentId]: Array.isArray(known) ? known : [] },
+            MAX_AGENT_CHAT_CACHE,
+            agentId,
+          ),
+        }
       }),
     )
     .finally(() => askingCommands.delete(agentId))
@@ -676,9 +694,102 @@ export function stopBackground(agentId: string, itemId: string, stopToken: strin
 }
 
 export const MAX_SUB_TIMELINES = 10
+export const MAX_AGENT_CHAT_CACHE = 40
 
 const subWatchCounts = new Map<string, number>()
 const subTimelineOrder = new Set<string>()
+const loadingSubTimelines = new Set<string>()
+
+export function mergeSubTimelineItems(items: readonly Item[]): Item[] {
+  const out: Item[] = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const last = out[out.length - 1]
+    if (item.kind === 'assistant') {
+      if (last?.kind === 'assistant') {
+        out[out.length - 1] = { ...last, text: last.text + item.text, at: item.at ?? last.at }
+      } else if (item.text.trim()) {
+        out.push(item)
+      }
+    } else if (item.kind === 'reasoning') {
+      if (last?.kind === 'reasoning') {
+        out[out.length - 1] = { ...last, text: last.text + item.text }
+      } else {
+        out.push(item)
+      }
+    } else {
+      out.push(item)
+    }
+  }
+  return out
+}
+
+function capRecord<T>(map: Record<string, T>, max: number, keepKey?: string): Record<string, T> {
+  const keys = Object.keys(map)
+  if (keys.length <= max) return map
+  const next = { ...map }
+  let remaining = keys.length
+  for (const key of keys) {
+    if (remaining <= max) break
+    if (key === keepKey) continue
+    delete next[key]
+    remaining -= 1
+  }
+  return next
+}
+
+export function pruneAgentChatState(agentId: string): void {
+  lastCarets.delete(agentId)
+  reads.delete(agentId)
+  set((s) => {
+    const hasDraft = agentId in s.drafts
+    const hasChips = agentId in s.chips
+    const hasCarets = agentId in s.carets
+    const hasAttach = agentId in s.attachments
+    const hasQueues = agentId in s.queues
+    const hasCommands = agentId in s.commands
+    const hasSubs = agentId in s.subagents
+    const hasBg = agentId in s.background
+    if (!hasDraft && !hasChips && !hasCarets && !hasAttach && !hasQueues && !hasCommands && !hasSubs && !hasBg) {
+      return s
+    }
+    const patch: Partial<ChatState> = {}
+    if (hasDraft) {
+      const { [agentId]: _d, ...rest } = s.drafts
+      patch.drafts = rest
+    }
+    if (hasChips) {
+      const { [agentId]: _c, ...rest } = s.chips
+      patch.chips = rest
+    }
+    if (hasCarets) {
+      const { [agentId]: _ca, ...rest } = s.carets
+      patch.carets = rest
+    }
+    if (hasAttach) {
+      for (const a of s.attachments[agentId] ?? []) kept.delete(a.id)
+      const { [agentId]: _a, ...rest } = s.attachments
+      patch.attachments = rest
+    }
+    if (hasQueues) {
+      const { [agentId]: _q, ...rest } = s.queues
+      patch.queues = rest
+    }
+    if (hasCommands) {
+      const { [agentId]: _cm, ...rest } = s.commands
+      patch.commands = rest
+    }
+    if (hasSubs) {
+      const { [agentId]: _sb, ...rest } = s.subagents
+      patch.subagents = rest
+    }
+    if (hasBg) {
+      const { [agentId]: _bg, ...rest } = s.background
+      patch.background = rest
+    }
+    return patch
+  })
+}
 
 const touchSubTimeline = (id: string): void => {
   subTimelineOrder.delete(id)
@@ -733,6 +844,8 @@ export function watchSubTimeline(id: string): () => void {
 }
 
 export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
+  if (quiet && loadingSubTimelines.has(id)) return
+  loadingSubTimelines.add(id)
   touchSubTimeline(id)
   if (!quiet)
     set((s) => ({
@@ -750,11 +863,7 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
         limit: 300,
       })) ?? {}
     const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
-    let items = settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i))
-    items = items.reduce<Item[]>(
-      (out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]),
-      [],
-    )
+    const items = mergeSubTimelineItems(settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)))
     touchSubTimeline(id)
     set((s) => ({ subTimelines: pruneSubTimelines({ ...s.subTimelines, [id]: { items, loading: false } }) }))
   } catch (error) {
@@ -765,6 +874,8 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
         [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message },
       }),
     }))
+  } finally {
+    loadingSubTimelines.delete(id)
   }
 }
 
@@ -785,8 +896,10 @@ export function bindSession(next: Session | null): void {
   session = next
   kept.clear()
   reads.clear()
+  lastCarets.clear()
   subWatchCounts.clear()
   subTimelineOrder.clear()
+  loadingSubTimelines.clear()
   for (const fn of sessionBindListeners) {
     try {
       fn()
@@ -821,19 +934,36 @@ export function bindSession(next: Session | null): void {
       if (payload.kind !== 'upsert') return
       const sub = subagentOf(payload.subagent)
       if (!sub?.parentId) return
-      set((s) => ({ subagents: { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) } }))
+      set((s) => ({
+        subagents: capRecord(
+          { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) },
+          MAX_AGENT_CHAT_CACHE,
+          sub.parentId,
+        ),
+      }))
       if (subWatchCounts.has(sub.id)) void loadSubTimeline(sub.parentId, sub.id, true)
     }),
   )
   offs.push(
     next.onServiceEvent('agent.background_work.update', (payload) => {
       const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
-      if (agentId) set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(payload) } }))
+      if (agentId)
+        set((s) => ({
+          background: capRecord({ ...s.background, [agentId]: backgroundOf(payload) }, MAX_AGENT_CHAT_CACHE, agentId),
+        }))
     }),
   )
   offs.push(
     next.store.subscribe((s, prev) => {
-      if (s.agents !== prev.agents) flushQueues()
+      if (s.agents !== prev.agents) {
+        flushQueues()
+        if (s.loaded) {
+          for (const [id, before] of Object.entries(prev.agents)) {
+            const after = s.agents[id]
+            if (!after || (after.archived && !before.archived)) pruneAgentChatState(id)
+          }
+        }
+      }
     }),
   )
   unbindSession = () => {
@@ -845,7 +975,8 @@ export async function archiveWithUndo(agentId: string, on?: Session | null): Pro
   const s = on ?? session
   if (!s) return false
   const ok = await s.archiveAgent(agentId)
-  if (ok)
+  if (ok) {
+    pruneAgentChatState(agentId)
     notify('Archived', 'info', {
       label: 'Undo',
       run: () =>
@@ -853,5 +984,6 @@ export async function archiveWithUndo(agentId: string, on?: Session | null): Pro
           .request('refresh_agent_request', { agentId, restore: true })
           .catch((error: unknown) => failed('Could not restore the conversation')(error)),
     })
+  }
   return ok
 }
