@@ -1,7 +1,3 @@
-// Liquid Glass where iOS 26 has it, as Messages' field and buttons float
-// over the conversation; elsewhere a card's fill with a hairline. And the
-// fade at a screen's edge that the conversation scrolls out under.
-
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
 import { useId } from 'react'
 import { Platform, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native'
@@ -11,7 +7,6 @@ import { NativeEdgeBlur } from '../../modules/aries-edge-blur'
 
 export const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable()
 
-/** The native edge blur (modules/aries-edge-blur): iOS only. */
 const EdgeBlur = Platform.OS === 'ios' ? NativeEdgeBlur() : null
 
 export function Glass({
@@ -47,12 +42,6 @@ export function Glass({
   )
 }
 
-/**
- * What scrolls under the bar at `edge` softens out, as under Messages' bars:
- * a blur full at the edge (native, iOS), and over it the background from
- * clear to nearly solid. iOS's own soft scroll edge does not come to an
- * inverted list; on Android the fade alone.
- */
 export function EdgeFade({
   edge,
   height,
@@ -62,7 +51,6 @@ export function EdgeFade({
   height: number
   style?: StyleProp<ViewStyle>
 }) {
-  // `useId`'s colons do not survive `url(#…)`.
   const id = `fade${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const background = useCSSVariable('--color-background')
   const color = typeof background === 'string' ? background : '#000'

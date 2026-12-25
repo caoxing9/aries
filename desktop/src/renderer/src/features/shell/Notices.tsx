@@ -2,13 +2,6 @@ import { CircleAlert, X } from 'lucide-react'
 import { t, tn } from '@/i18n'
 import { dismissNotice, runNoticeAction, useNotice } from '@/store/notice'
 
-/**
- * The notice over the main surface: a small pill in the text's colour (dark,
- * or light in dark mode), centred near its top, under the title row and clear
- * of the composer, so it reads as on top of the conversation rather than in
- * it. One control at its end: the action (Undo) when it has one, else a close
- * button; an error has a mark before its message. `top`: the title row's height.
- */
 export function NoticeBar({ top = 40 }: { top?: number }) {
   const notice = useNotice((s) => s.notice)
   if (!notice) return null
@@ -17,7 +10,6 @@ export function NoticeBar({ top = 40 }: { top?: number }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 z-40 flex justify-center px-4" style={{ top: top + 8 + 64 }}>
       <div
-        // A new notice comes in afresh, even over the one before.
         key={notice.id}
         role={error ? 'alert' : 'status'}
         data-testid="notice"

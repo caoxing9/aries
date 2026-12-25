@@ -1,8 +1,3 @@
-// Finding things by a few typed letters: the palette, Search, History and
-// the filters. Every word typed must be found in one of the fields; the
-// first field (the name) counts for more than the rest (project, folder).
-
-/** How one word sits in a text: 0 not at all, higher is better. */
 function wordScore(word: string, text: string): number {
   const t = text.toLowerCase()
   if (!t) return 0
@@ -10,10 +5,8 @@ function wordScore(word: string, text: string): number {
   if (t.startsWith(word)) return 5
   const at = t.indexOf(word)
   if (at > 0) {
-    // At the start of one of its words (`new-feature`, `My project`).
     return /[\s\-_/.:·(]/.test(t[at - 1]) ? 4 : 3
   }
-  // The letters in order (`nwws` for `new workspace`), for words long enough to mean it.
   if (word.length >= 2) {
     let i = 0
     for (const c of t) if (c === word[i]) i++
@@ -22,10 +15,6 @@ function wordScore(word: string, text: string): number {
   return 0
 }
 
-/**
- * How well `query` matches: higher is better, 0 when some word of it is
- * nowhere. An empty query matches everything a little.
- */
 export function score(query: string, fields: (string | undefined)[]): number {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return 1
@@ -43,7 +32,6 @@ export function score(query: string, fields: (string | undefined)[]): number {
   return total
 }
 
-/** The items that match, best first; ties keep their order. */
 export function rank<T>(items: T[], query: string, fields: (item: T) => (string | undefined)[]): T[] {
   if (!query.trim()) return items
   return items

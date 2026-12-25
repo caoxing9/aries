@@ -1,8 +1,3 @@
-// The app: the pairing screen until a computer is paired, then the tabs
-// with the conversation and what it opens pushed over them; on a wide
-// window (an iPad, an unfolded iPhone Duo) the conversations in a sidebar
-// beside them (features/layout/Shell).
-
 import 'react-native-get-random-values'
 import '../../global.css'
 
@@ -36,13 +31,11 @@ let started = false
 
 export const unstable_settings = { anchor: '(tabs)' }
 
-/** A bar's title: iOS's 17 pt semibold; Android's top app bar has it larger and medium (Material's title). */
 const TITLE =
   Platform.OS === 'ios'
     ? ({ fontSize: 17, fontWeight: '600' } as const)
     : ({ fontSize: 20, fontWeight: '500' } as const)
 
-/** The screens drawn on a grouped list's backdrop: their header in the same colour, no band between. */
 const GROUPED = new Set([
   'add-project',
   'changes/[workspaceId]',
@@ -60,7 +53,6 @@ export default function RootLayout() {
   const ready = useHosts((s) => s.ready)
   useZh()
   useEffect(() => {
-    // The person's settings (language, theme) before anything shows; then the computers.
     void Promise.all([loadSettings(), loadHosts()]).then(() => {
       loadPictures()
       if (!started) {
@@ -75,8 +67,6 @@ export default function RootLayout() {
     })
   }, [])
   const theme = useNavigationTheme()
-  // Android's window shows through while a screen slides in or the keyboard opens: in the app's own
-  // background, not the system's white (or black) behind a theme that differs from it.
   useEffect(() => {
     if (Platform.OS === 'android') void SystemUI.setBackgroundColorAsync(theme.colors.background).catch(() => {})
   }, [theme.colors.background])
@@ -93,7 +83,6 @@ export default function RootLayout() {
           <NoticeView />
           <BoardPreviewModal />
           <NamePromptHost />
-          {/* The app's look, not the device's: a light theme on a phone in dark mode wants dark text up there. */}
           <StatusBar style={theme.dark ? 'light' : 'dark'} />
         </KeyboardProvider>
       </LayoutProvider>
@@ -105,10 +94,7 @@ function Screens() {
   const theme = useNavigationTheme()
   const c = useColors()
   const { mode } = useLayout()
-  // A sheet from the bottom has no title: the grabber, then what it offers.
   const sheet = { presentation: 'formSheet', headerShown: false, sheetGrabberVisible: true } as const
-  // Beside the sidebar a conversation takes the last one's place at once, as a split view's detail does: no
-  // Back (the sidebar is the way to the others), the sidebar's button where it was.
   const beside =
     mode === 'phone'
       ? {}
@@ -129,7 +115,6 @@ function Screens() {
           headerTitleStyle: { color: c.foreground, ...TITLE },
           headerStyle: { backgroundColor: bg },
           contentStyle: { backgroundColor: bg },
-          // The status bar is each screen's on iOS (view-controller based): dark text on the light theme.
           statusBarStyle: theme.dark ? 'light' : 'dark',
         }
       }}

@@ -1,9 +1,3 @@
-// The conversations, newest first, the pinned in a section of their own
-// above the rest, and with groups made (a customer, a matter; on the
-// desktop or here) each group's in its own: the Chats tab's list on a phone, the sidebar's beside the
-// conversation on a wide window (an iPad, an unfolded iPhone Duo). Plain
-// rows the width of their column, as T3 Code's phone app lists threads.
-
 import { router } from 'expo-router'
 import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
@@ -31,23 +25,19 @@ import { type Chat, chatsOf, moveTo, useComputerNames, useShownLists } from './c
 
 const NO_WORKERS: Agent[] = []
 
-/** A new conversation, pushed over what is open. */
 export function compose() {
   void KeyboardController.dismiss()
   router.push('/new')
 }
 
-/** `own`: a group the user made, its title their words (not translated). */
 type Section = { key: string; title: string; own?: boolean; data: Chat[] }
 
-/** The conversations matching `query` (title, workspace, project), the pinned first; groups of one name on several computers are one. */
 function sectionsOf(listed: Record<string, Listed>, names: Record<string, string>, query: string): Section[] {
   const shown = chatsOf(listed, names, query)
   const isPinned = ({ hostId, agent }: Chat) =>
     !!(agent.pinned || (agent.workspaceId && listed[hostId].lists.workspaces[agent.workspaceId]?.pinned))
   const pinned = shown.filter(isPinned)
   const rest = shown.filter((c) => !isPinned(c))
-  // By the groups made: each with conversations in it, then those in none.
   const groupNames = [...new Set(Object.values(listed).flatMap(({ lists }) => lists.sidebarGroups.map((g) => g.name)))]
   if (groupNames.length) {
     const by = new Map<string, Chat[]>(groupNames.map((name) => [name, []]))
@@ -61,7 +51,6 @@ function sectionsOf(listed: Record<string, Listed>, names: Record<string, string
       ...(none.length ? [{ key: 'ungrouped', title: 'Ungrouped', data: none }] : []),
     ]
   }
-  // Headed only when there is something pinned: else one plain list, as before.
   if (!pinned.length) return rest.length ? [{ key: 'recent', title: '', data: rest }] : []
   return [
     { key: 'pinned', title: 'Pinned', data: pinned },
@@ -71,10 +60,6 @@ function sectionsOf(listed: Record<string, Listed>, names: Record<string, string
 
 type ListProps = Omit<ComponentProps<typeof SectionList<Chat, Section>>, 'sections' | 'renderItem'>
 
-/**
- * The list: every computer's, each row saying which it is on, or the one's in use. `selected`: the conversation open beside it (the sidebar's), drawn picked.
- * `onOpen`: what a row does, its computer in use by then; pushes the conversation by default.
- */
 export function ChatList({
   query,
   selected,
@@ -149,8 +134,6 @@ export function ChatList({
           ownPinned={item.pinned}
           muted={!!item.muted}
           pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
-          // Where it runs as the desktop says it: the project (renamed or not), a worktree's branch; not the workspace's
-          // own name, which for a project's folder is only the first conversation it was made for.
           workspaceName={
             item.workspaceId && workspaces[item.workspaceId] ? placeName(workspaces[item.workspaceId], projects) : ''
           }
@@ -189,10 +172,6 @@ export function ChatList({
   )
 }
 
-/**
- * The empty list's words: connecting, or nothing there. The only part that reads the link (its state,
- * its round trip), so the link's updates never re-render a list that has conversations in it.
- */
 function ChatListEmpty({ searching }: { searching: boolean }) {
   const link = useLink()
   const loaded = useApp((s) => s.loaded)
@@ -219,7 +198,6 @@ function ChatListEmpty({ searching }: { searching: boolean }) {
   )
 }
 
-/** The computers shown that cannot be reached now: what is listed of them is what was last seen. */
 function Away({ names }: { names: Record<string, string> }) {
   const sessions = useSessions((s) => s.sessions)
   return Object.keys(names).map((id) =>
@@ -228,7 +206,6 @@ function Away({ names }: { names: Record<string, string> }) {
 }
 
 function AwayLine({ session: s, name }: { session: Session; name: string }) {
-  // Tried and failed: not one being reached for the first time, or lost a moment ago.
   const away = useStore(
     s.store,
     ({ conn }) => conn.status === 'closed' || (conn.status === 'connecting' && conn.attempt > 1),
@@ -248,12 +225,6 @@ function AwayLine({ session: s, name }: { session: Session; name: string }) {
 const keyOf = (c: Chat) => c.key
 const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId: id } })
 
-/**
- * A conversation: its title (two lines at most) and, at the right, what it
- * is doing when it is doing something, else how long ago; its workspace
- * under it. Pinned ones carry a pin. Picked (open beside the sidebar): on a
- * rounded fill, as a sidebar's selection is drawn.
- */
 const Row = memo(function Row({
   hostId,
   computer,
@@ -275,9 +246,7 @@ const Row = memo(function Row({
   onOpen,
 }: {
   hostId: string
-  /** The computer it is on, when several's are listed. */
   computer: string
-  /** There are groups on its computer to move it to. */
   grouping: boolean
   agentId: string
   title: string
@@ -334,7 +303,6 @@ const Row = memo(function Row({
         run: () => promptName(renameLabel, title, (name) => void sessionOf(hostId)?.renameAgent(agentId, name)),
       },
       { label: muteLabel, run: () => sessionOf(hostId)?.muteAgent(agentId, !muted) },
-      // Groups are turned on and made on the desktop; here, once there are some.
       ...(grouping ? [{ label: moveLabel, run: () => moveToGroup(hostId, agentId) }] : []),
     ],
     [hostId, agentId, title, muted, renameLabel, muteLabel, moveLabel, grouping],
@@ -416,7 +384,6 @@ const Row = memo(function Row({
   )
 })
 
-/** A conversation's "Move to group": the groups made (its own marked), none, or a new one. */
 function moveToGroup(hostId: string, agentId: string): void {
   const s = sessionOf(hostId)
   if (!s) return

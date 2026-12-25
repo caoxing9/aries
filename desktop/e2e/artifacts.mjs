@@ -1,5 +1,3 @@
-// The Artifacts page: everything the agents made, on every project, in one list.
-//   pnpm run build && node e2e/artifacts.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch()

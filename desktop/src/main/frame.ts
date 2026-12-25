@@ -1,17 +1,3 @@
-// What the main process does for the whole app:
-//
-// - its own log: `~/.aries/aries.log` (the one before
-//   it, `aries.log.1`), the app's lines at info and above and the page's
-//   errors, keys and tokens blanked; a Aries opened from the Finder has no
-//   terminal, so without it what went wrong was said to nobody.
-// - keeping the Mac awake while its agents work: idle
-//   sleep held off, and the display too when asked.
-// - text as it was typed: no smart quotes,
-//   dashes, full stops or capitals put in by macOS.
-// - reporting an issue: filed by Aries's relay, which
-//   holds the token, so no GitHub account is needed.
-// - ⌘Q asks twice: the first press shows a hint.
-
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -20,10 +6,6 @@ import { app, ipcMain, powerSaveBlocker, systemPreferences } from 'electron'
 import { dataDir } from './bridge/files'
 import { redact } from './logtail'
 
-// ---------------------------------------------------------------------------
-// The log
-
-/** Past this, the log moves to `aries.log.1` and starts again. */
 const MAX_BYTES = 1024 * 1024
 
 export const appLogPath = (): string => join(dataDir(), 'aries.log')
@@ -34,7 +16,6 @@ function stamp(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
 }
 
-/** One line in the log: `time LEVEL target: message`. */
 export function appLog(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void {
   const line = redact(`${stamp()} ${level.padEnd(5)} ${target}: ${message}`, [], homedir())
   const path = appLogPath()
@@ -48,7 +29,6 @@ export function appLog(level: 'INFO' | 'WARN' | 'ERROR', target: string, message
 }
 
 function keepLog(): void {
-  // The main process's own warnings and errors go there too, as they did to the terminal.
   for (const [method, level] of [
     ['warn', 'WARN'],
     ['error', 'ERROR'],
@@ -71,12 +51,8 @@ function keepLog(): void {
   appLog('INFO', 'app', `Aries ${app.getVersion()} started${app.isPackaged ? '' : ' (development)'}`)
 }
 
-// ---------------------------------------------------------------------------
-// Keeping the Mac awake
-
 let hold: { id: number; display: boolean } | null = null
 
-/** Holds the Mac awake (`display`: the screen on too) or lets it sleep (`null`). */
 export function keepAwake(want: { display: boolean } | null): void {
   if (hold && want && hold.display === want.display) return
   if (hold) {
@@ -90,10 +66,6 @@ export function keepAwake(want: { display: boolean } | null): void {
 
 export const awakeState = (): { display: boolean } | null => (hold ? { display: hold.display } : null)
 
-// ---------------------------------------------------------------------------
-// Text as typed
-
-/** The substitutions an AppKit text field makes on its own, off for this app only. */
 const SUBSTITUTIONS = [
   'NSAutomaticQuoteSubstitutionEnabled',
   'NSAutomaticDashSubstitutionEnabled',
@@ -110,31 +82,20 @@ function keepAsTyped(): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Reporting an issue
-
-/** Aries's relay, which files reports for people without a GitHub account (`relay/src/feedback.rs`). */
 const FILER = 'ws://47.119.154.134:8443/feedback'
 
 export interface IssueReport {
   title: string
   body: string
   label: string
-  /** Files sent after the report, each in a binary frame of its own. */
   attachments?: { name: string; bytes: Uint8Array }[]
 }
 
 export type Filed = { ok: true; url: string; withoutAttachments?: boolean } | { ok: false; reason: string }
 
-/**
- * Files the issue through the relay: its page on GitHub, or why not
- * (`NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`).
- * `withoutAttachments`: filed, but by a relay too old to take files.
- */
 export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_URL || FILER): Promise<Filed> {
   const files = report.attachments ?? []
   const bytes = files.reduce((n, f) => n + f.bytes.byteLength, 0)
-  // Uploads are slow from some places: a minute a megabyte or so beyond the report's time, at most five.
   const wait = Math.min(25_000 + bytes / 20, 300_000)
   return new Promise((resolve) => {
     let done = false
@@ -194,8 +155,6 @@ export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_
   })
 }
 
-// ---------------------------------------------------------------------------
-
 export function setUpFrame(): void {
   keepLog()
   keepAsTyped()
@@ -213,6 +172,5 @@ export function setUpFrame(): void {
     return fileIssue({ title: report.title, body: report.body, label: String(report.label ?? ''), attachments })
   })
   ipcMain.on('app:quit', () => app.quit())
-  // For the e2e tests: whether the Mac is held awake now.
   if (process.env.ARIES_E2E) (globalThis as Record<string, unknown>).ariesAwake = awakeState
 }

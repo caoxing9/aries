@@ -1,7 +1,3 @@
-// With no computer paired: how to pair one. Scan the QR code the Mac app
-// shows (Settings › Pair a device), paste its pairing link, or give an
-// address; the computers paired before are below.
-
 import { Redirect, router } from 'expo-router'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -50,7 +46,6 @@ function Action({
 const ICON = require('../../assets/icon.png')
 const CIRCLE = 132
 
-/** Aries's magic circle, turning slowly (still when the system asks for less motion or app is backgrounded). */
 function Circle() {
   const reducedMotion = useReducedMotion()
   const active = useAppActive()
@@ -69,7 +64,6 @@ function Circle() {
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }))
   return (
     <View className="mb-3 items-center justify-center" style={{ width: CIRCLE, height: CIRCLE }}>
-      {/* The icon's square cut to its circle: turning, no corner shows. */}
       <Animated.View style={[{ width: CIRCLE, height: CIRCLE, borderRadius: CIRCLE / 2, overflow: 'hidden' }, style]}>
         <Image
           source={ICON}

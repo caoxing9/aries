@@ -1,7 +1,3 @@
-// What the Devices & hosts page shows, kept fresh from the main process:
-// the hosts this app connects to, the devices that reach this Mac, a phone
-// asking to pair, pairing with a computer nearby.
-
 import { create } from 'zustand'
 import { clearAttention, client, notify, openAgentId, useApp } from '@/store/app'
 import type { DevicesState, HostsEvent, HostsState, PairingProgress, PairRequest } from '../../../../shared/hosts'
@@ -10,11 +6,8 @@ import { followedOf, followOthers, knownLists, ownLists, takeOpening } from './o
 interface Hosts {
   state: HostsState | null
   devices: DevicesState | null
-  /** A phone on this network asking to pair, waiting on someone here. */
   request: PairRequest | null
-  /** Pairing with a computer nearby, while it goes. */
   pairing: PairingProgress | null
-  /** Bumped when what a pairing link carries changed (the relay): the QR code is made again. */
   linkTick: number
 }
 
@@ -22,11 +15,9 @@ export const useHosts = create<Hosts>(() => ({ state: null, devices: null, reque
 
 const api = () => window.aries.hosts
 
-/** Connected to another computer (a space is this one's): its files are not here. */
 export const onAnotherComputer = (state: HostsState | null): boolean =>
   !!state && state.current !== null && !state.spaces.some((s) => s.id === state.current)
 
-/** The same empty list each time: a selector's new `[]` would render forever. */
 export const NO_SPACES: HostsState['spaces'] = []
 
 export async function refreshHosts(): Promise<void> {
@@ -47,14 +38,8 @@ const NO_LISTS = {
   sidebarGroups: [],
 }
 
-/** Whether the sidebar has asked for the other computers' lists (a conversation's own window has no sidebar at first). */
 let following = false
 
-/**
- * The page goes on on another host, `current`: with what the sidebar already
- * knew of it, else empty until the client has reconnected there. The
- * conversation it was switched to for is opened.
- */
 function startOver(current: string | null): void {
   const before = useHosts.getState().state
   const left = { id: before?.current ?? null, lists: ownLists() }
@@ -81,7 +66,6 @@ function startOver(current: string | null): void {
   if (open?.agentId) seenOnceOpen(open.agentId)
 }
 
-/** Its dot cleared once the computer it is on has been reached (the connection there now is still the last one's). */
 function seenOnceOpen(agentId: string): void {
   let left = false
   const off = client.onState((conn) => {
@@ -93,7 +77,6 @@ function seenOnceOpen(agentId: string): void {
   })
 }
 
-/** The sidebar is there: the other computers' conversations are kept beside this one's. */
 export function followComputers(): void {
   if (following) return
   following = true
@@ -111,7 +94,6 @@ function onEvent(e: HostsEvent): void {
       break
     case 'devices':
       void refreshDevices()
-      // A revoke-all changes the QR code's token.
       useHosts.setState((s) => ({ linkTick: s.linkTick + 1 }))
       break
     case 'switched':
@@ -148,11 +130,9 @@ export function startHostsClient(): void {
   api().onEvent(onEvent)
   void refreshHosts()
   void refreshDevices()
-  // A request that came before the page was there.
   void api()
     .pendingPairRequest()
     .then((request) => request && useHosts.setState({ request }))
-  // A host that could not be reached says why on the page.
   client.onState((conn) => {
     if (conn.status !== 'connecting') void refreshHosts()
   })

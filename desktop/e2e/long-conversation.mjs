@@ -1,8 +1,3 @@
-// A long conversation opened: only its last few rows are loaded, older ones
-// as it is scrolled up; a long output comes whole when its call is opened;
-// opened again, only what changed is asked for.
-// `pnpm run build` first, then `node e2e/long-conversation.mjs`.
-
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,7 +6,6 @@ import { settle, startConversation } from './timeline-seed.mjs'
 
 const STATE = '.aries/service/state.json'
 
-// A service's record of two conversations, to put a long one in.
 const first = await launch()
 let state, long, other
 try {
@@ -52,7 +46,6 @@ const t = await launch({
 })
 try {
   const { page } = t
-  // What the page asks of its service, and how much comes back.
   const asks = []
   let bytes = 0
   page.on('websocket', (ws) => {
@@ -84,14 +77,12 @@ try {
   await quiet()
   console.log('opened with', asks.map((a) => `${a.direction} ${a.limit}`).join(', '), `· ${bytes} bytes`)
   assert.deepEqual([asks[0].direction, asks[0].limit], ['tail', 10])
-  // The view is filled, and no more: the conversation's beginning is not here.
   const fits = await timeline.evaluate((el) => el.scrollHeight > el.clientHeight)
   assert.ok(fits, 'there is something to scroll')
   assert.ok(asks.length < 9, `${asks.length} asks`)
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 0)
   await t.shot('long-conversation')
 
-  // Scrolled up, it loads on to its beginning, and stands where it was meanwhile.
   for (let i = 0; i < 60 && !(await timeline.getByText('Question 0', { exact: true }).count()); i++) {
     await timeline.hover()
     await page.mouse.wheel(0, -1500)
@@ -100,7 +91,6 @@ try {
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 1)
   assert.equal(await timeline.getByText('Answer 59', { exact: true }).count(), 1)
 
-  // Another conversation and back: only what changed since.
   await open('The other one')
   await quiet()
   asks.length = bytes = 0
@@ -113,7 +103,6 @@ try {
   )
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 1)
 
-  // A call opened: the whole of its output, the middle that was cut too.
   await timeline.evaluate((el) => (el.scrollTop = 0))
   await page.waitForTimeout(300)
   if (!(await timeline.getByText('step 0-0').count()))

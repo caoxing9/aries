@@ -45,9 +45,7 @@ describe('triggers', () => {
   it('reads the @ query the caret ends', () => {
     expect(triggerAt('look at @src/ma', 15)).toEqual({ kind: 'mention', query: 'src/ma', from: 8, to: 15 })
     expect(triggerAt('@', 1)).toEqual({ kind: 'mention', query: '', from: 0, to: 1 })
-    // The caret in the middle: what is before it counts.
     expect(triggerAt('see @REA and more', 8)).toEqual({ kind: 'mention', query: 'REA', from: 4, to: 8 })
-    // An address is not a mention.
     expect(triggerAt('mail me@example.com', 19)).toBeNull()
     expect(triggerAt('@done ', 6)).toBeNull()
   })
@@ -149,7 +147,6 @@ describe('uploads', () => {
   it('frames a file as begin, chunks and end under the request id', () => {
     const bytes = new Uint8Array(300 * 1024).map((_, i) => i % 251)
     const frames = fileFrames('req-1', 'a.bin', 'application/octet-stream', '1970-01-01T00:00:00.000Z', bytes)
-    // 300 KiB: three chunks of at most 128 KiB.
     expect(frames.map((f) => f[0])).toEqual([FILE_BEGIN, FILE_CHUNK, FILE_CHUNK, FILE_CHUNK, FILE_END])
     for (const f of frames) {
       expect(f[1]).toBe(5)
@@ -270,7 +267,6 @@ describe('sub-agents and background work', () => {
     const sub = (id: string, status: string) =>
       subagentOf({ id, description: `Survey ${id}`, subtitle: 'general-purpose', status, stopToken: id })!
     expect(backgroundWork([], [sub('a', 'completed')])).toBeNull()
-    // One: named, by the agent's words, else its command.
     expect(
       backgroundWork([{ id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev', stopToken: '1' }], [])
         ?.title,
@@ -279,7 +275,6 @@ describe('sub-agents and background work', () => {
       'Running · npm run dev',
     )
     expect(backgroundWork([{ id: '1', kind: 'shell', label: '' }], [])?.title).toBe('Running a command')
-    // Schedule items get their own kind and title wording.
     const sched = backgroundWork([{ id: 's1', kind: 'schedule', label: 'Check CI every 5m' }], [])!
     expect(sched.pieces[0].kind).toBe('schedule')
     expect(sched.title).toBe('Scheduled · Check CI every 5m')
@@ -293,7 +288,6 @@ describe('sub-agents and background work', () => {
         [],
       )?.title,
     ).toBe('Running 1 command and 1 schedule')
-    // Several: counted, commands first; only the sub-agents still at work.
     const many = backgroundWork(
       [
         { id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev', stopToken: '1' },

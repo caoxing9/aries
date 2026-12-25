@@ -21,7 +21,6 @@ describe('fetched remote picture LRU cache', () => {
     for (let i = 0; i < MAX_FETCHED_PICTURES; i++) {
       recordFetchedPictures(`m-${i}`, [`data:image/png;base64,${i}`])
     }
-    // Touch m-0 so it becomes most recently used; m-1 should be evicted next.
     expect(getFetchedPictures('m-0')).toEqual(['data:image/png;base64,0'])
 
     recordFetchedPictures('m-new', ['data:image/png;base64,new'])

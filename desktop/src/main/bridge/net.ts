@@ -1,6 +1,3 @@
-// This Mac on the network: its LAN and Tailscale addresses, what it calls
-// itself, and whether an address answers.
-
 import { execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { connect } from 'node:net'
@@ -13,12 +10,6 @@ const isPrivate = (ip: string): boolean => {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
 
-/**
- * This Mac's address on the LAN: a private IPv4 address of a physical
- * interface (Wi-Fi / Ethernet first). The default route is not used first:
- * with a VPN or a proxy's TUN mode it points at a virtual interface phones
- * on the Wi-Fi cannot reach.
- */
 export async function lanIp(): Promise<string | null> {
   let best: { rank: number; ip: string } | null = null
   for (const [name, list] of Object.entries(networkInterfaces())) {
@@ -30,7 +21,6 @@ export async function lanIp(): Promise<string | null> {
     }
   }
   if (best) return best.ip
-  // The default route's interface (a UDP "connect" sends nothing).
   return new Promise((resolve) => {
     const socket = createSocket('udp4')
     socket.on('error', () => resolve(null))
@@ -42,7 +32,6 @@ export async function lanIp(): Promise<string | null> {
   })
 }
 
-/** This Mac's Tailscale address (100.64.0.0/10), when Tailscale runs. */
 export function tailscaleIp(): string | null {
   for (const list of Object.values(networkInterfaces())) {
     for (const iface of list ?? []) {
@@ -56,7 +45,6 @@ export function tailscaleIp(): string | null {
 
 let name: string | undefined
 
-/** What this computer calls itself: its ComputerName on a Mac. */
 export function deviceName(): string {
   if (name === undefined) {
     name = ''
@@ -72,7 +60,6 @@ export function deviceName(): string {
   return name
 }
 
-/** Whether `addr` (`host:port`) takes a TCP connection within `ms`. */
 export function reachable(addr: string, ms: number): Promise<boolean> {
   const at = addr.lastIndexOf(':')
   const host = addr.slice(0, at)

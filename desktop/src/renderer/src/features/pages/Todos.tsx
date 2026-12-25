@@ -1,7 +1,3 @@
-// Follow-ups ("待办"): AI-Agent-native deferred mental loops across three
-// purpose-built views — 3-card Fanned Hand ("待处理"), Logarithmic Multi-Year
-// Horizon ("稍后提醒"), and Collapsible Monthly Stamped Stubs ("已完成").
-
 import {
   Check,
   ChevronDown,
@@ -110,7 +106,6 @@ function TodosPage() {
   const [activeIndex, setActiveIndex] = useState(0)
   const [flipped, setFlipped] = useState(false)
 
-  // Card animation state for the active center card.
   const [anim, setAnim] = useState<{
     id: string
     seal?: { text: string; tone: 'primary' | 'success' }
@@ -119,8 +114,6 @@ function TodosPage() {
   } | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Pointer drag state for left/right swipe on center card.
-  // Live (dx, dy) stays in refs and mutates DOM transforms inside rAF so dragging causes zero 120Hz re-renders.
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragZone, setDragZone] = useState<'none' | 'left' | 'right'>('none')
   const draggingIdRef = useRef<string | null>(null)
@@ -133,10 +126,8 @@ function TodosPage() {
   const dragCrossed = useRef<'none' | 'left' | 'right'>('none')
   const wheelLock = useRef(0)
 
-  // Editable draft overrides keyed by item id.
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({})
 
-  // Inline zero-modal 2-phase confirmation (server-issued preview + single-use confirmToken).
   const [pendingConfirm, setPendingConfirm] = useState<{
     id: string
     kind: 'primary' | 'dismiss'
@@ -188,18 +179,15 @@ function TodosPage() {
     [draftEdits],
   )
 
-  // Living Ember reactive mood & transient message.
   const [emberMoodOverride, setEmberMoodOverride] = useState<EmberMood | null>(null)
   const [emberTransientSay, setEmberTransientSay] = useState<string | null>(null)
   const [sparkKey, setSparkKey] = useState(0)
   const emberTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pokeCount = useRef(0)
 
-  // Tab pulse feedback.
   const [tabPulse, setTabPulse] = useState<{ shelf: Shelf; ok?: boolean } | null>(null)
   const pulseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Tab 2 ("稍后提醒") drag-to-reschedule & exact date picker.
   const [draggingLaterId, setDraggingLaterId] = useState<string | null>(null)
   const [dragOverBucket, setDragOverBucket] = useState<HorizonBucketKey | null>(null)
   const [dragOverNowTab, setDragOverNowTab] = useState(false)
@@ -207,7 +195,6 @@ function TodosPage() {
   const [dateInput, setDateInput] = useState('')
   const bucketRefs = useRef<Partial<Record<HorizonBucketKey, HTMLDivElement | null>>>({})
 
-  // Tab 3 ("已完成") filter, search, collapsible monthly chapters & pagination.
   const [doneFilter, setDoneFilter] = useState<DoneFilter>('all')
   const [doneSearch, setDoneSearch] = useState('')
   const [openChapters, setOpenChapters] = useState<Record<string, boolean>>({})
@@ -228,7 +215,6 @@ function TodosPage() {
 
   const nowAll = useMemo(() => {
     const list = items.filter(isNowItem)
-    // Sort due before proposed, newest updated first.
     return list.sort((a, b) => {
       const rank = (it: TodoItem) => (it.status === 'due' || it.status === 'checking' ? 0 : 1)
       return rank(a) - rank(b) || b.updatedAt - a.updatedAt
@@ -260,7 +246,6 @@ function TodosPage() {
     return { proposedCount: proposed, feishuCount: feishu, checkCount: check }
   }, [nowAll])
 
-  // Prune stale draft overrides for items that have left the "now" shelf.
   useEffect(() => {
     setDraftEdits((prev) => {
       const keys = Object.keys(prev)
@@ -282,7 +267,6 @@ function TodosPage() {
 
   const checkableDueItems = useMemo(() => nowAll.filter((it) => it.status === 'due' && isCheckableItem(it)), [nowAll])
 
-  // Keep activeIndex cleanly bounded when cards are removed or filtered.
   const safeIndex = nowFiltered.length > 0 ? Math.min(activeIndex, nowFiltered.length - 1) : 0
   useEffect(() => {
     if (activeIndex !== safeIndex) setActiveIndex(safeIndex)
@@ -293,7 +277,6 @@ function TodosPage() {
     if (nowAll.length <= 4 && peekGrid) setPeekGrid(false)
   }, [nowAll.length, nowFilter, peekGrid])
 
-  // Open the newest completed month by default once loaded.
   const doneChapters = useMemo(() => {
     const q = doneSearch.trim().toLowerCase()
     const filtered = doneItems.filter((it) => {
@@ -334,7 +317,6 @@ function TodosPage() {
     }, 650)
   }, [])
 
-  // Keyboard shortcuts: Left/Right cycle cards, Escape closes modal/flip, Cmd/Ctrl+Z undoes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName
@@ -398,7 +380,6 @@ function TodosPage() {
     flashEmber('happy', line, true, 1800)
   }
 
-  // Primary card action (stamp button or right swipe)
   const executePrimary = useCallback(
     async (item: TodoItem, prepared?: PreparedAction) => {
       if (busy) return
@@ -419,7 +400,6 @@ function TodosPage() {
           return
         }
 
-        // If the card's primary action is a check-only card (`action.kind === 'none'` + checkable)
         if (item.action.kind === 'none' && isCheckableItem(item)) {
           setEmberMoodOverride('scanning')
           setEmberTransientSay('正在核实最新代码…')
@@ -447,7 +427,6 @@ function TodosPage() {
           return
         }
 
-        // Plain completion (`action.kind === 'none'` without check) completes directly.
         if (item.action.kind === 'none') {
           const done = await completeTodo(item.id, '已完成')
           if (!mountedRef.current || !done) return
@@ -462,7 +441,6 @@ function TodosPage() {
           return
         }
 
-        // External / handoff actions MUST execute using the server-prepared `confirmToken`.
         if (!prepared) return
         const sealLabel =
           item.action.kind === 'mock_message'
@@ -508,7 +486,6 @@ function TodosPage() {
     [busy, flashEmber, pulseTab],
   )
 
-  // Snooze card (left swipe or back quick defer)
   const executeSnooze = useCallback(
     async (item: TodoItem, opts: { days?: number; remindAt?: number }, sayLabel: string) => {
       if (busy) return
@@ -531,7 +508,6 @@ function TodosPage() {
     [busy, flashEmber, pulseTab],
   )
 
-  // Tear / dismiss card
   const executeDismiss = useCallback(
     async (item: TodoItem) => {
       if (busy) return
@@ -557,7 +533,6 @@ function TodosPage() {
     [busy, flashEmber],
   )
 
-  // Check a specific card manually (e.g. from card back or check button)
   const executeSingleCheck = useCallback(
     async (item: TodoItem) => {
       if (busy) return
@@ -621,7 +596,6 @@ function TodosPage() {
     }
   }
 
-  // Apply current drag offset straight to GPU-composited styles without React re-renders.
   const applyDragFrame = useCallback(() => {
     const { dx, dy } = dragDeltaRef.current
     const cardEl = activeCardRef.current
@@ -643,7 +617,6 @@ function TodosPage() {
     if (draggingId) applyDragFrame()
   }, [draggingId, dragZone, applyDragFrame])
 
-  // Pointer swipe handlers for center card (deliberate 165px commit threshold + tactile detent)
   const onCardPointerDown = (e: ReactPointerEvent<HTMLDivElement>, item: TodoItem) => {
     if (busy || flipped) return
     if ((e.target as HTMLElement).closest('button, textarea, input, a')) return
@@ -708,7 +681,6 @@ function TodosPage() {
     }
   }
 
-  // Trackpad horizontal scroll cycles the fan smoothly
   const onFanWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (nowFiltered.length <= 1 || busy) return
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 22) {
@@ -719,7 +691,6 @@ function TodosPage() {
     }
   }
 
-  // Date picker modal helpers
   const openDatePicker = (item: TodoItem) => {
     setDateModalId(item.id)
     setDateInput(formatInputDate(item.schedule.remindAt))
@@ -747,7 +718,6 @@ function TodosPage() {
     pulseTab('later')
   }
 
-  // Bucketed items for Tab 2 ("稍后提醒")
   const bucketMap = useMemo(() => {
     const map: Record<HorizonBucketKey, TodoItem[]> = {
       this_week: [],
@@ -763,7 +733,6 @@ function TodosPage() {
     return map
   }, [laterItems])
 
-  // Compute Ember live mood & speech
   const anyChecking = batchChecking || Object.keys(checkingIds).length > 0
   const emberMood: EmberMood = emberMoodOverride
     ? emberMoodOverride
@@ -792,10 +761,8 @@ function TodosPage() {
 
   return (
     <div className="aries-todo-root relative flex h-full w-full flex-col overflow-hidden text-foreground">
-      {/* macOS frameless window drag region */}
       <div className="drag h-9 shrink-0" />
 
-      {/* Clean Top Bar: 3 plain tabs + contextual right actions */}
       <header className="z-10 flex shrink-0 items-center justify-between gap-3 px-7 pt-1 pb-2.5">
         <div className="flex items-center gap-1.5">
           <button
@@ -925,14 +892,10 @@ function TodosPage() {
         </div>
       </header>
 
-      {/* ================================================================
-          TAB 1: 待处理 — Living Ember + Symmetric 3-Card Fanned Hand
-         ================================================================ */}
       {shelf === 'now' && (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 px-6 pb-6">
           <EmberCompanion mood={emberMood} say={emberSay} sparkKey={sparkKey} onPoke={handlePokeEmber} />
 
-          {/* Category filter pills only appear when deck has > 4 cards */}
           {nowAll.length > 4 && (
             <div className="flex items-center gap-1.5">
               {(
@@ -982,7 +945,6 @@ function TodosPage() {
               )}
             </div>
           ) : peekGrid ? (
-            /* Grid Overview Mode for large decks */
             <div className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-1 pt-1 pb-5">
               <div className="mx-auto grid max-w-[880px] grid-cols-[repeat(auto-fill,minmax(225px,1fr))] gap-3">
                 {nowFiltered.map((it, idx) => {
@@ -1024,7 +986,6 @@ function TodosPage() {
               </div>
             </div>
           ) : (
-            /* Symmetric 3-Card Fanned Hand */
             <>
               <div className="td-fan-arena" onWheel={onFanWheel}>
                 {nowFiltered.map((item, idx) => {
@@ -1069,7 +1030,6 @@ function TodosPage() {
                         cardAnim?.fly === 'up' && 'fly-up',
                       )}
                     >
-                      {/* Side card click mask brings clicked neighbor straight to center */}
                       {!isCenter && (
                         <button
                           type="button"
@@ -1086,19 +1046,16 @@ function TodosPage() {
                       )}
 
                       <div className="td-ticket-inner">
-                        {/* FRONT FACE */}
                         <div className={cn('td-ticket-face', item.status === 'proposed' && 'proposal-face')}>
                           <div className="relative flex flex-1 flex-col justify-between px-[22px] pt-[18px] pb-[13px]">
                             {isScanning && <div className="td-scan-beam" />}
 
-                            {/* Physical Ink Postmark Seal */}
                             {cardAnim?.seal && (
                               <div className={cn('td-ink-seal slam', cardAnim.seal.tone === 'success' && 'success')}>
                                 <span>{cardAnim.seal.text}</span>
                               </div>
                             )}
 
-                            {/* Drag intent badges: dashed preview below threshold, solid locked above 165px */}
                             {isDragging && (
                               <>
                                 <div
@@ -1130,7 +1087,6 @@ function TodosPage() {
                               </>
                             )}
 
-                            {/* Card Head */}
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex min-w-0 items-center gap-2">
                                 <span
@@ -1162,7 +1118,6 @@ function TodosPage() {
                               </span>
                             </div>
 
-                            {/* Card Title or Scrollable Server-Verified Outgoing Preview */}
                             {confirmKind === 'primary' ? (
                               <div
                                 className="my-1 flex flex-col gap-1 rounded-[11px] border border-primary/25 px-3 py-2 text-[12px]"
@@ -1189,7 +1144,6 @@ function TodosPage() {
                               </div>
                             )}
 
-                            {/* Sub location + Flip trigger */}
                             <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
                               <code className="min-w-0 truncate font-mono text-[11.5px]">{codeLocOf(item)}</code>
                               {isCenter && (
@@ -1208,13 +1162,11 @@ function TodosPage() {
                             </div>
                           </div>
 
-                          {/* Perforated Divider */}
                           <div className="td-perf-divider">
                             <span className="td-notch l" />
                             <span className="td-notch r" />
                           </div>
 
-                          {/* Tear-off Action Stub (with inline zero-modal 2-step guard for high-impact actions) */}
                           <div className={cn('td-ticket-stub', cardAnim?.ripping && 'ripping')}>
                             {confirmKind === 'primary' ? (
                               <>
@@ -1347,7 +1299,6 @@ function TodosPage() {
                           </div>
                         </div>
 
-                        {/* BACK FACE (Code snippet + editable draft + exact reschedule) */}
                         <div className="td-ticket-face td-ticket-back">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-[12.5px] font-semibold text-foreground">{item.title}</span>
@@ -1459,7 +1410,6 @@ function TodosPage() {
                 })}
               </div>
 
-              {/* Clean minimalist stepper (no misleading side labels beside < / >) */}
               <div className="flex items-center justify-center gap-2 text-[12px] text-muted-foreground/75 select-none">
                 {nowFiltered.length > 1 && (
                   <button
@@ -1490,12 +1440,8 @@ function TodosPage() {
         </div>
       )}
 
-      {/* ================================================================
-          TAB 2: 稍后提醒 — Logarithmic Multi-Year Time Horizon Buckets
-         ================================================================ */}
       {shelf === 'later' && (
         <div className="td-fade-in flex min-h-0 flex-1 flex-col gap-3 px-7 pt-1">
-          {/* Quick bucket jump pills */}
           {laterItems.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {HORIZON_BUCKETS.filter((b) => bucketMap[b.key].length > 0).map((b) => (
@@ -1521,7 +1467,6 @@ function TodosPage() {
               {HORIZON_BUCKETS.map((b) => {
                 const list = bucketMap[b.key]
                 const isEmpty = list.length === 0
-                // Normally hide empty buckets; reveal them smoothly while dragging!
                 if (isEmpty && !draggingLaterId) return null
 
                 return (
@@ -1634,9 +1579,6 @@ function TodosPage() {
         </div>
       )}
 
-      {/* ================================================================
-          TAB 3: 已完成 — Collapsible Monthly/Yearly Stamped Stub Wall
-         ================================================================ */}
       {shelf === 'done' && (
         <div className="td-fade-in flex min-h-0 flex-1 flex-col gap-3.5 px-7 pt-1">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
@@ -1810,7 +1752,6 @@ function TodosPage() {
         </div>
       )}
 
-      {/* Exact Date Picker Modal */}
       {dateModalId && (
         <div
           role="dialog"
@@ -1861,7 +1802,6 @@ function TodosPage() {
         </div>
       )}
 
-      {/* Global Undo Bar (⌘Z) */}
       {undoEntry && (
         <div className="td-fade-in fixed bottom-5 left-1/2 z-50 inline-flex h-[34px] -translate-x-1/2 items-center gap-2.5 rounded-full bg-foreground px-3.5 text-[12.5px] text-background shadow-lg">
           <span>{undoEntry.label}</span>

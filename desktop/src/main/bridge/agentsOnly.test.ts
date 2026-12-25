@@ -41,7 +41,6 @@ describe('a device paired only for the agents', () => {
     expect(gate.fromDevice(ask)).toEqual([])
     expect(gate.fromService(info(true))).toEqual({ device: info(true), service: [ask] })
     expect(gate.fromDevice(ask)).toEqual([ask])
-    // Nothing the bridge answers itself, no second hello, no bytes.
     for (const type of ['aries_usage_request', 'aries_github_request', 'hello', 'aries_push_register'])
       expect(gate.fromDevice(JSON.stringify({ type }))).toEqual([])
     expect(gate.fromDevice(new Uint8Array([1]))).toEqual([])
@@ -84,13 +83,11 @@ describe('what was paired before there were two kinds', () => {
     writeFileSync(file, JSON.stringify(before))
     const bridge = new Bridge({ host: '127.0.0.1', bonjour: false, pushEvery: 3_600_000 })
     expect(bridge.devices().map((d) => d.use)).toEqual(['all', 'all'])
-    // The second kind is kept apart, where an Aries from before does not find it.
     const link = await bridge.agentsLink()
     expect(parsePairingLink(link!)?.use).toBe('agents')
     const { agentsDevices, ...rest } = read()
     expect(rest).toEqual(before)
     expect(agentsDevices).toHaveLength(1)
-    // Its own link says nothing new.
     expect(await bridge.pairingLink()).not.toContain('use=')
     expect(new Bridge({ bonjour: false }).devices().map((d) => d.use)).toEqual(['all', 'all', 'agents'])
   })

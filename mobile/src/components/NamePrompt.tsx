@@ -1,8 +1,3 @@
-// A name asked for in a dialog: iOS's own alert with its text field
-// (`Alert.prompt`), and on Android, which has no such alert (the call does
-// nothing there), a dialog of ours in Material's shape. `NamePromptHost` is
-// mounted once, at the app's root, over every screen.
-
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Alert, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native'
 import { t } from '@/lib/i18n'
@@ -21,7 +16,6 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l)
 }
 
-/** Asks for a name, `initial` filled in; `done` gets what was typed, trimmed and not empty. */
 export function promptName(title: string, initial: string, done: (name: string) => void): void {
   if (Platform.OS === 'ios') {
     Alert.prompt(title, undefined, (name) => name.trim() && done(name.trim()), 'plain-text', initial)
@@ -30,7 +24,6 @@ export function promptName(title: string, initial: string, done: (name: string) 
   set({ title, initial, done })
 }
 
-/** Android's dialog for `promptName`: nothing on iOS, whose alert is the system's. */
 export function NamePromptHost() {
   const ask = useSyncExternalStore(subscribe, () => asking)
   const c = useColors()

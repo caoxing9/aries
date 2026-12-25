@@ -1,6 +1,3 @@
-// A picture full screen over black, as Photos shows one: pinch to zoom
-// (iOS), a tap or the close button to go back.
-
 import { Image } from 'expo-image'
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'

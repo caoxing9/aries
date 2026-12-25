@@ -1,8 +1,3 @@
-// Tree-view rendering of supervised orchestration child workers underneath
-// their parent conversation in the sidebar (active when `orchestrationDisplay`
-// is `'sidebar-tree'`), with icon-aligned SVG branch connectors, hover-only
-// parent disclosure chevron, subtle visual hierarchy, and context-menu parity.
-
 import { Archive, Check, ChevronDown, Ellipsis, Square } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import {
@@ -36,17 +31,11 @@ import { applyWorkerChanges, cleanupWorker, openSubagentView, openWorkerView, us
 
 const NO_SUBS: Subagent[] = []
 
-/** True when a worker is active, awaiting approval, or has genuinely actionable user-owned changes. */
 export function workerNeedsAttentionInTree(w: Agent, parent?: Agent): boolean {
   if (isRunning(w) || w.pending.length > 0) return true
   return isWorkerActionableForApply(w, parent)
 }
 
-/**
- * Leading icon slot for a parent conversation with subtasks:
- * shows the provider mark cleanly at rest (zero chevron clutter), and smoothly
- * morphs into a clickable disclosure chevron centered over the tree trunk on row hover.
- */
 export function SidebarTreeLeading({
   children,
   expanded,
@@ -77,7 +66,6 @@ export function SidebarTreeLeading({
   )
 }
 
-/** Quiet, borderless right-side count shown ONLY while a parent's subtask tree is collapsed. */
 export function SidebarTreeCollapsedCount({
   count,
   runningCount = 0,
@@ -119,11 +107,6 @@ export function SidebarTreeCollapsedCount({
   )
 }
 
-/**
- * Indented tree branch listing ONLY active, pending-approval, genuinely actionable, or
- * currently inspected child agents (both supervised workers and provider-native sub-agents / Swarm).
- * Historical completed items stay out of the sidebar so navigation stays calm.
- */
 export function SidebarWorkerTree({
   parentId,
   workers,
@@ -170,7 +153,6 @@ export function SidebarWorkerTree({
   ]
   if (!visible.length) return null
 
-  // Index of the last running (or waiting) child so the vertical trunk flows continuously down to it.
   let lastRunningIdx = -1
   let lastWaitingIdx = -1
   visible.forEach((entry, i) => {
@@ -210,10 +192,6 @@ export function SidebarWorkerTree({
   )
 }
 
-/**
- * Vector tree branch anchored dead-center under the parent's leading 14px icon
- * (`15px` inside `mx-2`), with zero double-drawn alpha overlap between segments.
- */
 function TreeConnector({
   isFirst,
   isLast,
@@ -237,7 +215,6 @@ function TreeConnector({
   const midY = isFirst ? 16 : 14
   const bendY = midY - 6
   const curvePath = `M 1.5 0 V ${bendY} Q 1.5 ${midY} 7.5 ${midY} H 13`
-  // Start lower continuation at `bendY` so translucent strokes never double-draw the shared upper stem.
   const lowerTrunkPath = `M 1.5 ${bendY} V ${h}`
 
   const neutralStroke = 'color-mix(in oklab, var(--foreground) 16%, transparent)'
@@ -269,7 +246,6 @@ function TreeConnector({
         isFirst ? '-top-[2px] h-[30px]' : 'top-0 h-[28px]',
       )}
     >
-      {/* Lower vertical trunk continuing to siblings below */}
       {!isLast && (
         <path
           d={lowerTrunkPath}
@@ -288,7 +264,6 @@ function TreeConnector({
         />
       )}
 
-      {/* Curved L-branch entering this child row */}
       <path
         d={curvePath}
         stroke={branchStroke}
@@ -310,7 +285,6 @@ function TreeConnector({
   )
 }
 
-/** Subscribes to live timeline activity and elapsed clock ONLY while the tooltip is open. */
 function WorkerTooltipBody({ worker, label, activeRun }: { worker: Agent; label: string; activeRun: boolean }) {
   const elapsed = useElapsed(activeRun, worker.lastUserMessageAt || worker.createdAt)
   const activity = useApp((s) => workerActivitySummary(worker, s.timelines[worker.id]?.items))
@@ -455,7 +429,6 @@ function SidebarWorkerRow({
               </TooltipContent>
             </Tooltip>
 
-            {/* Hover quick actions + menu */}
             <div
               className={cn(
                 'flex shrink-0 items-center overflow-hidden transition-opacity',
@@ -491,7 +464,6 @@ function SidebarWorkerRow({
               </DropdownMenu>
             </div>
 
-            {/* Status mark (Spark when running, waving Hand when waiting, dot when unread/failed) */}
             {status !== 'idle' && (
               <span
                 className={cn(

@@ -11,7 +11,6 @@ describe('listsOf', () => {
     const read = listsOf({ a, b })
     const first = read.get()
     expect(Object.keys(first)).toEqual(['a', 'b'])
-    // The connection or a timeline is not a list.
     a.store.setState({ loaded: true, timelines: {} })
     expect(read.get()).toBe(first)
     a.store.setState({ agents: {} })

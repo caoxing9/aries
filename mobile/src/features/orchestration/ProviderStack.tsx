@@ -1,6 +1,3 @@
-// Compact overlapped provider marks for multi-agent list rows, collaboration
-// status pills, and coalesced delivery cards on mobile.
-
 import { memo } from 'react'
 import { View } from 'react-native'
 import { providerFamily } from '@aries/core/model'
@@ -16,7 +13,6 @@ export const ProviderStack = memo(function ProviderStack({
 }: {
   providerIds: readonly string[]
   size?: number
-  /** Border color matching the surface behind the stack so overlapping circles cut out cleanly. */
   ringClass?: string
 }) {
   const providers = useApp((s) => s.providers)

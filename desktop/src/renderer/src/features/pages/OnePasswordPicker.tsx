@@ -1,14 +1,3 @@
-// Settings › Environment: picking from 1Password instead of typing a
-// reference. The service runs `op` on the Mac and hands back accounts, item
-// titles and field labels with their references, never a value
-// (`vars.rs`). To import, items are ticked (found by title, vault or tag),
-// their fields asked of op together, then ticked and named, and all added
-// at once; or a 1Password Environment is opened, its secrets all ticked.
-// To pick, one field is chosen for the form that opened it. An `op` too
-// old for Environments, or none, is updated or installed from here.
-// Importing through the app, it advises 1Password's own way for agents:
-// their secrets in a vault of their own, read by a service account.
-
 import { ArrowLeft, ChevronRight, KeyRound, Layers, ShieldCheck, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, ErrorLine, Modal, SearchField, Spinner } from '@/components/blocks'
@@ -37,14 +26,12 @@ import { Seg } from './settingsKit'
 export interface Picked {
   reference: string
   name: string
-  /** The account it is in: the same vault and item may be in another. */
   account: string | null
 }
 
 interface Group {
   item: OpItem
   fields: OpField[]
-  /** An Environment's secrets, not an item's fields: its name is kept with each. */
   environment?: boolean
 }
 
@@ -55,7 +42,6 @@ interface OpEnvironment {
 
 type Source = 'items' | 'environments'
 
-/** Installs the newest 1Password CLI, or brings the one here up to it; what it is after. */
 export async function updateOpCli(): Promise<OpStatus> {
   const p = await client.request('env/op/update', {}, 15 * 60_000)
   return p as unknown as OpStatus
@@ -67,15 +53,12 @@ export async function opCliStatus(): Promise<OpStatus> {
 
 type Step = { at: 'accounts' } | { at: 'items' } | { at: 'fields'; groups: Group[] }
 
-/** A field, told apart from one of the same id in another item. */
 const fieldKey = (item: OpItem, field: OpField): string => `${itemKey(item)}/${field.id}`
 
-/** How many items are shown at once; a search finds the rest. */
 const SHOWN = 200
 
 const WAITING = 'Waiting for 1Password… unlock it if it asks'
 
-/** Where the advice to use a service account is remembered as put away. */
 const ADVICE_PUT_AWAY = 'aries.1password.serviceAccountAdvice'
 
 export function OnePasswordPicker({
@@ -88,12 +71,9 @@ export function OnePasswordPicker({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** `import`: tick items, then fields, and add them; `pick`: choose one for a form. */
   mode: 'import' | 'pick'
-  /** Names already set: an import over one replaces it. */
   taken: string[]
   onPicked?: (picked: Picked) => void
-  /** The advice taken: the picker closes, and Settings opens the service account's form. */
   onUseServiceAccount?: () => void
 }) {
   const [step, setStep] = useState<Step | null>(null)
@@ -103,17 +83,13 @@ export function OnePasswordPicker({
   const [accounts, setAccounts] = useState<OpAccount[]>([])
   const [items, setItems] = useState<OpItem[]>([])
   const [query, setQuery] = useState('')
-  /** Items ticked to import, by `itemKey`. */
   const [chosenItems, setChosenItems] = useState<Set<string>>(new Set())
-  /** Fields ticked, and their names, by `fieldKey`. */
   const [ticked, setTicked] = useState<Set<string>>(new Set())
   const [names, setNames] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
-  /** Where an import is from: items' fields, or an Environment's secrets. */
   const [source, setSource] = useState<Source>('items')
   const [status, setStatus] = useState<OpStatus | null>(null)
   const [environments, setEnvironments] = useState<OpEnvironment[] | null>(null)
-  /** Read with a service account: no accounts, only the vaults it was given. */
   const [serviceAccount, setServiceAccount] = useState(false)
   const [advicePutAway, setAdvicePutAway] = useState(() => localStorage.getItem(ADVICE_PUT_AWAY) === '1')
 
@@ -156,8 +132,6 @@ export function OnePasswordPicker({
     ).then(() => loadItems(chosen))
   }
 
-  // Opened: which account first (op signed in to several, none chosen
-  // yet, asks), then the items.
   const start = (): void => {
     setStep(null)
     setSource('items')
@@ -177,14 +151,12 @@ export function OnePasswordPicker({
       start,
     )
   }
-  // Started each time it opens, by the latest `start`.
   const starting = useRef(start)
   starting.current = start
   useEffect(() => {
     if (open) starting.current()
   }, [open])
 
-  /** The fields of `wanted`, asked of op together, each item's suggested ones ticked. */
   const openItems = (wanted: OpItem[]): void => {
     void run(
       t(WAITING),
@@ -198,7 +170,6 @@ export function OnePasswordPicker({
           90_000,
         )
         const said = (p.items as unknown as { item: { id: string }; fields: OpField[] }[]) ?? []
-        // The items as listed (their tags and all), with what op said of each.
         const groups = said.flatMap((g) => {
           const item = wanted.find((i) => i.id === g.item.id)
           return item ? [{ item, fields: g.fields ?? [] }] : []
@@ -220,7 +191,6 @@ export function OnePasswordPicker({
     )
   }
 
-  /** The Environments of the account, once the CLI here knows them. */
   const environmentsOf = async (from: OpAccount | null): Promise<void> => {
     const now = await opCliStatus()
     setStatus(now)
@@ -238,7 +208,6 @@ export function OnePasswordPicker({
     if (next === 'environments' && environments === null) loadEnvironments()
   }
 
-  /** The CLI installed or brought up to date, then where the picker was. */
   const updateCli = (then: () => void): void => {
     void run(
       t('Updating the 1Password CLI… this may take a minute'),
@@ -359,7 +328,6 @@ export function OnePasswordPicker({
     </>
   )
 
-  // Read through the app: 1Password's way for agents advised, until put away.
   const advice =
     mode === 'import' && !serviceAccount && !advicePutAway && onUseServiceAccount ? (
       <div className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5">

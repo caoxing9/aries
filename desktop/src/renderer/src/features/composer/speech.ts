@@ -1,19 +1,3 @@
-// Dictation made text by the service (Settings › Dictation: a model on its
-// computer, or a cloud service the person set up), not by macOS. The
-// microphone is recorded here at 16 kHz and sent as it is recorded
-// (`speech/start`, then `speech/audio` sixteen times a second); the service
-// answers with what was said, piece by piece as the speaker pauses
-// (`speech/text`), each put in at the composer's caret, and the rest when
-// dictation stops (`speech/finish`). While a piece is being said, a model
-// tells it as far as it goes (`speech/partial`): shown at the caret, grey,
-// until the piece itself comes. A cloud service says it all at the end.
-//
-// The models are the service's, each downloaded when chosen
-// (`speech/download`); while one downloads, its progress is asked for every
-// second. The cloud service's address, key and model, and the terms to
-// expect, are kept by the service too (`speech/configure`): its key is
-// never told back.
-
 import { create } from 'zustand'
 import {
   lacking,
@@ -37,25 +21,16 @@ export type { SpeechCloud, SpeechEngine, SpeechModel, SpeechModelId } from '@ari
 export const useSpeech = create<{
   models: SpeechModel[] | null
   cloud: SpeechCloud | null
-  /** Words to expect, comma-separated: the cloud's prompt, Qwen3-ASR's hotwords. */
   terms: string
-  /** Why there are none: the service not connected, or one without dictation (older than this app). */
   error: string | null
 }>(() => ({ models: null, cloud: null, terms: '', error: null }))
 
-/** How many sixteenths of a second the composer shows of the voice. */
 const SHOWN = 18
 
-/**
- * How loud each of the last sixteenths of a second was, the latest last,
- * while the microphone is recorded here; none when it is not (`DictationStatus`).
- */
 export const useMic = create<{ heard: number[] }>(() => ({ heard: [] }))
 
-/** Dictation's sound, where Settings has it on. */
 const sound = (tune: Tune) => useSettings.getState().dictationSound && playTune(tune)
 
-/** The longest a dictation goes on: the service hears ten minutes. */
 const LONGEST_MS = 10 * 60_000
 
 let polling: ReturnType<typeof setTimeout> | null = null
@@ -69,7 +44,6 @@ function take(payload: SpeechStatus): void {
     : null
 }
 
-/** The models and the cloud service as the service has them now. */
 export async function loadSpeech(): Promise<void> {
   try {
     take(await client.request('speech/status'))
@@ -89,7 +63,6 @@ export const downloadModel = (model: SpeechModelId) => ask('speech/download', mo
 export const cancelDownload = (model: SpeechModelId) => ask('speech/cancel', model, t('Could not stop the download'))
 export const removeModel = (model: SpeechModelId) => ask('speech/remove', model, t('Could not remove the model'))
 
-/** Sets the cloud service or the terms: what is not given stays as it is. Whether it was kept. */
 export const configureSpeech = (patch: {
   baseUrl?: string
   model?: string
@@ -107,7 +80,6 @@ export const configureSpeech = (patch: {
     },
   )
 
-/** The microphone, told as 16 kHz mono samples a sixteenth of a second at a time until stopped. */
 class Recording {
   seconds = 0
   private constructor(
@@ -125,16 +97,10 @@ class Recording {
 
   static async start(heard: (samples: Float32Array) => void): Promise<Recording> {
     const stream = await navigator.mediaDevices.getUserMedia({
-      // The voice as it is, kept level and without what the speakers play;
-      // the browser's noise suppression is left off, as it blurs the sounds
-      // the model goes by.
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true },
     })
-    // At 16 kHz where the browser converts it; else converted here (`resample`).
     const context = new AudioContext({ sampleRate: RATE })
     const source = context.createMediaStreamSource(stream)
-    // A script processor (not a worklet): the page is a file, where a
-    // worklet's module may not load. It writes nothing to its output.
     const node = context.createScriptProcessor(1024, 1, 1)
     source.connect(node)
     node.connect(context.destination)
@@ -149,17 +115,14 @@ class Recording {
   }
 }
 
-/** The dictation going on: recorded (`mic`), or stopped and its last words waited for. */
 let live: {
   id: string
   key: string
   mic: Recording | null
   timer: ReturnType<typeof setTimeout>
 } | null = null
-/** The microphone asked for and not given yet: a second press then does nothing. */
 let starting = false
 
-/** `text` as it goes at the caret of composer `key`: spaced from what is before it. */
 function placed(key: string, text: string): string {
   const view = viewOf(key)
   if (!text || !view) return text
@@ -167,7 +130,6 @@ function placed(key: string, text: string): string {
   return spaced(view.state.doc.sliceString(Math.max(0, at - 1), at), text)
 }
 
-/** `text` put in at the caret of composer `key`, in place of what was shown of it as it was said. */
 function insert(key: string, text: string): void {
   const view = viewOf(key)
   if (!view) return
@@ -176,21 +138,18 @@ function insert(key: string, text: string): void {
   view.dispatch({ ...view.state.replaceSelection(placed(key, text)), effects: settled, scrollIntoView: true })
 }
 
-/** What is being said, as far as it goes, shown at the caret of composer `key`; nothing takes it away. */
 const unsettled = (key: string, text: string) => viewOf(key)?.dispatch({ effects: setUnsettled.of(placed(key, text)) })
 
 client.onEvent((type, payload) => {
   if (!live || payload.id !== live.id) return
   if (type === 'speech/text') insert(live.key, String(payload.text ?? ''))
   else if (type === 'speech/partial') unsettled(live.key, String(payload.text ?? ''))
-  // The model stopped, or another device began to dictate there.
   else if (type === 'speech/error') {
     drop()
     notify(tf('Dictation stopped: {}', String(payload.error ?? t('Unknown'))), 'error')
   }
 })
 
-/** Ends the dictation here without its last words; the service is told to forget it. */
 function drop(): void {
   if (!live) return
   clearTimeout(live.timer)
@@ -202,7 +161,6 @@ function drop(): void {
   useComposerUi.setState({ dictating: false, transcribing: false })
 }
 
-/** What is missing before `engine` can be used, said with a way to Settings; nothing when it can. */
 function missing(engine: SpeechEngine): string | null {
   const { models, cloud, error } = useSpeech.getState()
   if (!models) return tf('Dictation stopped: {}', error ?? t('Unknown'))
@@ -212,7 +170,6 @@ function missing(engine: SpeechEngine): string | null {
   return lacks.what === 'model' ? tf('{} is not downloaded yet', lacks.name) : tf('Dictation stopped: {}', t('Unknown'))
 }
 
-/** Starts dictating into composer `key`, or stops and waits for the last words. */
 export async function dictateLocally(key: string, engine: SpeechEngine): Promise<void> {
   if (useComposerUi.getState().transcribing || starting) return
   if (live) return finish()
@@ -230,8 +187,6 @@ export async function dictateLocally(key: string, engine: SpeechEngine): Promise
       )
     }
     const id = crypto.randomUUID()
-    // Asked first, so that it is there before the audio; the model loads
-    // while the microphone opens and the first words are said.
     const started = client.request('speech/start', { id, engine })
     const opening = Recording.start((samples) => {
       client.send('speech/audio', { id, audio: base64(pcm16(samples)) })
@@ -270,16 +225,12 @@ async function finish(): Promise<void> {
   clearTimeout(now.timer)
   useMic.setState({ heard: [] })
   useComposerUi.setState({ dictating: false, transcribing: true })
-  // The last syllable is still on its way from the microphone.
   await new Promise((resolve) => setTimeout(resolve, 150))
   if (live !== now) return mic.stop()
   mic.stop()
-  // After the microphone, which would hear it.
   sound('heard')
-  // Too short to have said anything.
   if (mic.seconds < 0.3) return drop()
   try {
-    // What was said comes as `speech/text` before this is answered.
     await client.request('speech/finish', { id: now.id }, 120_000 + mic.seconds * 2_000)
     viewOf(now.key)?.focus()
   } catch (e) {
@@ -293,7 +244,6 @@ async function finish(): Promise<void> {
   }
 }
 
-/** Stops a dictation being recorded without making text of the rest (Esc). */
 export function cancelDictation(): boolean {
   if (!live?.mic) return false
   drop()

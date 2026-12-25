@@ -1,6 +1,3 @@
-// Visual diff preview + selective per-file apply dialog for isolated git worktree
-// workers, plus the Shared Collaboration Board item preview dialog.
-
 import {
   AlertTriangle,
   Check,
@@ -47,7 +44,6 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** Always returns the explicit list of checked file paths to apply so truncated previews (>200 files) never silently apply hidden files. */
 export function resolveWorkerDiffApplyPaths(
   files: readonly Pick<DiffFile, 'path'>[],
   selected: ReadonlySet<string>,
@@ -206,7 +202,6 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* File selection sidebar */}
             <aside className="scroll-thin flex w-72 shrink-0 flex-col border-r bg-muted/25">
               <label className="flex cursor-pointer items-center gap-2.5 border-b px-3.5 py-2.5 text-[12px] font-medium text-muted-foreground select-none hover:bg-accent/50">
                 <input type="checkbox" checked={allSelected} onChange={toggleAll} className="size-4 accent-primary" />
@@ -265,14 +260,12 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
               )}
             </aside>
 
-            {/* Diff viewer */}
             <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
               <DiffFiles files={files} layout={single ? 'unified' : layout} wrap={false} className="text-[13px]" />
             </div>
           </div>
         )}
 
-        {/* Footer with conflict error display and selective apply */}
         <div className="flex flex-col gap-2 border-t bg-card/80 px-5 py-3">
           {applyError && (
             <div className="flex items-start gap-2 rounded-lg border border-(--danger)/35 bg-(--danger)/8 px-3 py-2 text-[12.5px] text-(--danger)">
@@ -354,7 +347,6 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
     const itemKey = `${boardId}:${state.item.id}`
     const switchedItem = prevItemKeyRef.current !== itemKey
     prevItemKeyRef.current = itemKey
-    // While editing the same item, keep the user's draft intact; stale-save conflict check runs on Save.
     if (!switchedItem && editing) return
     let alive = true
     if (switchedItem) {

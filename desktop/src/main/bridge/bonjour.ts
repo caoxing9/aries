@@ -1,20 +1,9 @@
-// Bonjour: the bridge advertises
-// `_aries._tcp` named after this computer, its TXT record `v=1` and
-// `pk=<the bridge's public key, base64>`; phones (and other Macs) find it on
-// the LAN by that key, whatever its address now.
-//
-// On a Mac the advertisement goes through the system's mDNSResponder
-// (`dns-sd -R`, what `DNSServiceRegister` does): a name
-// conflict renames the service, never the computer. Finding computers uses
-// a multicast DNS browser of its own.
-
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { Bonjour, type Service } from 'bonjour-service'
 
 export const SERVICE_TYPE = 'aries'
 
-/** A service instance name: at most 63 bytes, cut at a character. */
 export function instanceName(name: string): string {
   let out = ''
   for (const c of name) {
@@ -26,7 +15,6 @@ export function instanceName(name: string): string {
 
 let advertised: { stop: () => void } | null = null
 
-/** Advertises the bridge at `port` as `name`, until `stopAdvertising` or the app quits. */
 export function advertise(name: string, port: number, publicKeyB64: string): void {
   stopAdvertising()
   const instance = instanceName(name)
@@ -52,13 +40,9 @@ export function stopAdvertising(): void {
   advertised = null
 }
 
-/** A bridge found on the LAN. */
 export interface Found {
-  /** The computer's name, as it advertises itself. */
   name: string
-  /** The bridge's public key, base64. */
   key: string
-  /** `ip:port`. */
   addr: string
 }
 
@@ -72,11 +56,6 @@ function foundOf(service: Service): Found | null {
   return { name: service.name, key, addr: `${ip}:${service.port}` }
 }
 
-/**
- * Looks for bridges on the LAN for `ms`. `stopWhen` ends the look early
- * (a key found). One computer on several interfaces is one entry, at its
- * LAN address rather than loopback or link-local.
- */
 export function browse(ms: number, stopWhen?: (found: Found) => boolean): Promise<Found[]> {
   return new Promise((resolve) => {
     let bonjour: Bonjour
@@ -110,7 +89,6 @@ export function browse(ms: number, stopWhen?: (found: Found) => boolean): Promis
   })
 }
 
-/** The address of the bridge whose key is `key`, as soon as it is found within `ms`. */
 export async function find(key: string, ms: number): Promise<string | null> {
   const list = await browse(ms, (f) => f.key === key)
   return list.find((f) => f.key === key)?.addr ?? null

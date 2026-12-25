@@ -1,5 +1,3 @@
-// Follow-ups ("待办") domain model mirroring `crates/aries-service/src/todo.rs`.
-
 export type TodoStatus =
   | 'proposed'
   | 'scheduled'

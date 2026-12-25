@@ -1,8 +1,3 @@
-// The panes' edges (react-resizable-panels) and the projects' order
-// (dnd-kit): dragged and by the keyboard, kept, folded away by a drag; and
-// at the header's right, what is left of the plans this week (a stand-in
-// `codex` on PATH says its limits).
-//   pnpm run build && node e2e/panes.mjs
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +9,6 @@ function check(ok, what) {
   console.log(`  ok  ${what}`)
 }
 
-// `codex app-server`, as far as the service asks it for the plan's limits: 20% of the 5 hours used, 42% of the week.
 const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-codex-'))
 writeFileSync(
   join(bin, 'codex'),
@@ -62,7 +56,6 @@ try {
   const sidebar = page.getByTestId('sidebar')
   await sidebar.getByText('Create the invoice notes').waitFor()
 
-  // The sidebar's edge: dragged wider, kept.
   const edge = page.getByTestId('sidebar-edge')
   const before = await width('sidebar')
   await drag(edge, 80)
@@ -70,14 +63,12 @@ try {
   check(wider > before + 60, `the sidebar dragged wider (${Math.round(before)} → ${Math.round(wider)}px)`)
   check(Math.abs((await layout()).sidebarWidth - wider) < 3, 'its width is kept')
 
-  // By the keyboard: the edge focused, an arrow narrows it.
   await edge.focus()
   await page.keyboard.press('ArrowLeft')
   await page.waitForTimeout(150)
   check((await width('sidebar')) < wider, 'the arrow keys resize it')
   check((await layout()).sidebarWidth < wider, 'and that width is kept')
 
-  // Dragged far in: it folds away; ⌘B brings it back as wide as it was.
   const kept = (await layout()).sidebarWidth
   await drag(edge, -400)
   await page.locator('aside').waitFor({ state: 'detached' })
@@ -87,11 +78,9 @@ try {
   await page.waitForTimeout(200)
   check(Math.abs((await width('sidebar')) - kept) < 4, `⌘B brings it back at ${kept}px`)
 
-  // A conversation with the explorer: its edge narrows it; dragged far out, it folds away.
   await sidebar.getByText('Read the readme again, in short').click()
   await page.getByTestId('explorer').waitFor()
 
-  // At the header's right: what is left of each plan this week, and with the pointer resting on it each window.
   const usage = page.getByTestId('usage-summary')
   await usage.getByText('Codex').waitFor({ timeout: 60_000 })
   check(
@@ -103,7 +92,6 @@ try {
   await details.getByText('80%').waitFor()
   check((await details.innerText()).includes('58%'), 'the 5 hours and the week, each with what is left')
   await t.shot('panes-usage')
-  // Its eye takes Codex out of the pill (the card keeps its name, folded), and brings it back.
   await details.getByRole('button', { name: 'Hide from top bar' }).click()
   await usage.getByText('Usage').waitFor()
   check(!(await usage.innerText()).includes('Codex'), 'Codex taken out of the pill: it reads Usage')
@@ -112,7 +100,6 @@ try {
   await details.getByRole('button', { name: 'Show in top bar' }).click()
   await usage.getByText('Codex').waitFor()
   check((await usage.innerText()).includes('58%'), 'Codex back in the pill')
-  // The pointer gone, the card goes.
   await page.mouse.move(0, 400)
   await details.waitFor({ state: 'detached' })
   const explorerBefore = await width('explorer')
@@ -122,11 +109,9 @@ try {
   await page.getByTestId('explorer').waitFor({ state: 'detached' })
   check(!(await layout()).explorerOpen, 'dragged past its least, the explorer folds away')
 
-  // The terminal under it: dragged taller.
   await page.keyboard.press('Meta+j')
   const bottomEdge = page.getByTestId('bottom-edge')
   await bottomEdge.waitFor()
-  // Opened, it settles at its height a frame later.
   await page.waitForFunction(
     () => (document.querySelector('[data-testid="bottom-pane"]')?.getBoundingClientRect().height ?? 0) > 100,
   )
@@ -136,7 +121,6 @@ try {
   check((await layout()).bottomHeight > heightBefore + 60, 'the terminal dragged taller')
   await page.keyboard.press('Meta+j')
 
-  // The projects' order: the first dragged under the second.
   const rows = page.locator('[data-project-row]')
   const order = () => rows.evaluateAll((all) => all.map((r) => r.textContent?.trim()))
   const first = await order()
@@ -153,7 +137,6 @@ try {
   check((await layout()).projectOrder?.length >= 2, 'the order is kept')
   check((await header(top).getAttribute('aria-expanded')) === unfolded, 'the drag did not fold the project')
 
-  // By the keyboard: Space picks it up, ↑ moves it, Space puts it down.
   await header(top).focus()
   await page.keyboard.press('Space')
   await page.waitForTimeout(100)
@@ -164,7 +147,6 @@ try {
   const third = await order()
   check(third.indexOf(top) < third.indexOf(next), `moved back by the keyboard: ${third.join(', ')}`)
 
-  // A press without a drag still folds and unfolds it.
   const expanded = () => header(top).getAttribute('aria-expanded')
   const was = await expanded()
   await header(top).click()

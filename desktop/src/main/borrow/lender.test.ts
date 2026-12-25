@@ -17,7 +17,6 @@ let lenders: Lender[]
 let trusted: boolean
 const results = new Map<string, (said: Json) => void>()
 
-/** The other computer's service: gives a place, and hears what came of its calls. */
 beforeEach(async () => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'aries-lender-')))
   mkdirSync(join(base, 'web'))
@@ -79,7 +78,6 @@ it('asks nothing for the conversation set so, and only for it, after a restart t
   first.setUnasked(ID, 'a1', true)
   expect((await read('a1')).text).toContain('KEY=1')
   expect(ask).toHaveBeenCalledTimes(1)
-  // Another conversation on the same folder is asked for.
   expect(String((await read('a2')).error)).toContain('did not allow')
   expect(ask).toHaveBeenCalledTimes(2)
 
@@ -113,7 +111,6 @@ it.skipIf(process.platform === 'win32')('runs a command as the user only for a c
   writeFileSync(join(base, 'beside.txt'), 'out of the folder\n')
   const go = (more: Json) => call('a1', 'folder_run', { command: 'cat ../beside.txt; echo $MINE', ...more })
 
-  // Not trusted: neither when it asks for that, nor in the mode where nothing is asked.
   expect(String((await go({ outside: true })).error)).toContain('trusts fully')
   own.setUnasked(ID, 'a1', true)
   expect(String((await go({ outside: true })).error)).toContain('trusts fully')
@@ -131,7 +128,6 @@ it.skipIf(process.platform === 'win32')('runs a command as the user only for a c
   expect((await go({})).text).toContain('out of the folder')
   expect(ask).toHaveBeenCalledTimes(2)
 
-  // No longer trusted while the user is asked.
   own.setUnasked(ID, 'a1', false)
   ask.mockImplementationOnce(async () => {
     trusted = false

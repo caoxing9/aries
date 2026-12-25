@@ -1,20 +1,12 @@
-// The phone's short sounds: dictation beginning and ending, a message
-// sent. The Mac's notes (`@aries/core/tunes`), made samples the first time
-// each is played and handed to `modules/aries-sound`, which plays them as
-// the system plays its own: not at all while the phone is silenced.
-// Settings › Sending turns them off.
-
 import { rendered, type Tune } from '@aries/core/tunes'
 import { settings } from '@/features/settings/store'
 import { player } from '../../modules/aries-sound'
 
 export type Sound = Extract<Tune, 'listening' | 'heard' | 'sent'>
 
-/** Whether this build plays sounds (not Expo Go, nor an older binary under an update). */
 export const hasSounds = !!player
 
 const RATE = 44_100
-/** The notes' volumes are for a Mac's speakers at a desk; a phone's are smaller, and it is held away. */
 const LOUDER = 3.5
 
 const loaded = new Set<Sound>()
@@ -36,7 +28,5 @@ export function playSound(sound: Sound): void {
       loaded.add(sound)
     }
     player.play(sound)
-  } catch {
-    // No sound is not worth an error.
-  }
+  } catch {}
 }

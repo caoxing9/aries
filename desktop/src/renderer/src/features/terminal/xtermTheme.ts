@@ -1,7 +1,3 @@
-// The terminal's colours: the app's own background, text and clay cursor,
-// and sixteen ANSI colours softened to sit on ivory (or on the dark warm
-// grey), following the system's appearance as the rest of the app does.
-
 import type { ITheme } from '@xterm/xterm'
 
 const light = {
@@ -42,7 +38,6 @@ const dark = {
   brightWhite: '#f5f4ee',
 }
 
-/** The system's dark mode. Where there is no window (the tests run in Node), a stand-in that is never dark. */
 export const darkQuery: MediaQueryList =
   typeof window === 'undefined'
     ? ({ matches: false, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList)

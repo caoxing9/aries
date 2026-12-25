@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "lint": "oxlint packages desktop/src desktop/e2e mobile/src",
+    "lint": "oxlint .",
     "fmt": "oxfmt packages desktop/src desktop/e2e mobile/src",
     "fmt:check": "oxfmt --check packages desktop/src desktop/e2e mobile/src",
     "test:packages": "vitest run --dir packages",

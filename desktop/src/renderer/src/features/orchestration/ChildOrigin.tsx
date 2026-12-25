@@ -1,9 +1,3 @@
-// Shared ultra-quiet provenance primitives used across Timeline, Sidebar, Summary,
-// WorkTracks, and the right Explorer panel:
-// - Provider-native capabilities (sub-agent / Swarm / Workflow): monochrome line glyph
-// - Aries standalone provider agents (worker / reviewer / side / compare): full-color provider logo
-// - At most ONE 10px transparent hairline micro-badge per row — zero loud colored pills.
-
 import { Bot, Users, Workflow } from 'lucide-react'
 import type { ChildOrigin } from '@aries/core/subagents'
 import { t } from '@/i18n'

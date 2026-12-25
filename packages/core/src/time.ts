@@ -1,15 +1,10 @@
-// How long ago something was, as the lists say it: briefly ("5m", "now")
-// or in words ("5 minutes ago", "刚刚").
-
 import { isZh, t } from './i18n'
 
-/** `iso`'s time in ms, or null when it does not parse. */
 const msOf = (iso: string | undefined): number | null => {
   const ms = iso ? Date.parse(iso) : Number.NaN
   return Number.isFinite(ms) ? ms : null
 }
 
-/** Briefly: `now`, `5m`, `3h`, `2d`, `4mo`; empty when `iso` does not parse. */
 export function ago(iso: string | undefined, now = Date.now()): string {
   const then = msOf(iso)
   if (then === null) return ''
@@ -21,7 +16,6 @@ export function ago(iso: string | undefined, now = Date.now()): string {
   return `${Math.floor(s / (86_400 * 30))}mo`
 }
 
-/** In words: "just now", "5 minutes ago" / "刚刚", "5 分钟前"; empty when `iso` does not parse. */
 export function agoLong(iso: string | undefined, now = Date.now()): string {
   const then = msOf(iso)
   if (then === null) return ''

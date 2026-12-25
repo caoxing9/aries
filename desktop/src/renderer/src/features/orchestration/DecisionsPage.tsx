@@ -1,6 +1,3 @@
-// Global "Needs You / Decisions" inbox: aggregates pending permissions & questions,
-// failed/paused orchestrations, and ready workers across all projects & supervised workers.
-
 import {
   AlertTriangle,
   ArrowLeft,
@@ -109,7 +106,6 @@ function DecisionsPage() {
             </div>
           )}
 
-          {/* 1. Decisions (approvals & questions across all threads + supervised workers) */}
           {decisions.length > 0 && (
             <section className="flex flex-col gap-2.5">
               <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -144,7 +140,6 @@ function DecisionsPage() {
             </section>
           )}
 
-          {/* 2. Problems (failed runs, stopped collaboration, tripped circuit breakers) */}
           {problems.length > 0 && (
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
@@ -260,7 +255,6 @@ function DecisionsPage() {
             </section>
           )}
 
-          {/* 3. Ready (finished workers with diffs/reviews) */}
           {readyWorkers.length > 0 && (
             <section className="flex flex-col gap-2">
               <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">

@@ -2,7 +2,6 @@ import { cn } from '@/lib/utils'
 import { GripVerticalIcon } from 'lucide-react'
 import * as ResizablePrimitive from 'react-resizable-panels'
 
-// An edge is easy to catch, as Claude's: 16px of grab area around its line for a mouse (the library's default is 10), more for a finger.
 const RESIZE_TARGET = { coarse: 24, fine: 16 }
 
 function ResizablePanelGroup({ className, ...props }: ResizablePrimitive.GroupProps) {

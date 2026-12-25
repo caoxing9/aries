@@ -35,7 +35,6 @@ function normalizeChildren(parent: MarkdownNode): void {
   parent.children = children
 }
 
-/** Normalizes malformed bare PR autolinks before Markdown components render them. */
 export function remarkNormalizePullRequestAutolinks() {
   return (tree: MarkdownNode): void => normalizeChildren(tree)
 }

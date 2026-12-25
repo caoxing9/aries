@@ -1,7 +1,3 @@
-// A conversation continued in another agent (a model of another agent
-// picked in an open conversation): opens the structured handoff dialog
-// (in-place segment switch or clean conversation with an editable brief).
-
 import type { Agent } from '@aries/core/model'
 import { openHandoffDialog } from '../orchestration'
 import { forbiddenModel } from './controls'

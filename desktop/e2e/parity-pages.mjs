@@ -1,16 +1,9 @@
-// Settings, in English and in Chinese: every section, a provider's details,
-// the add-provider steps, the fonts, restart, pairing, new-space and unpair
-// dialogs, screenshotted (`e2e/shots/parity-pages-<lang>-*.png`). It checks
-// the words each section shows are there, the language picker switches the
-// page, and the settings take.
-//   pnpm run build && node e2e/parity-pages.mjs [en|zh]
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launch } from './harness.mjs'
 
-// The page's own Chinese, from the tables it reads.
 const tables = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'packages', 'core', 'src', 'i18n', 'zh')
 const ZH = Object.assign({}, ...readdirSync(tables).map((f) => JSON.parse(readFileSync(join(tables, f), 'utf8'))))
 
@@ -39,7 +32,6 @@ async function run(lang) {
     await page.keyboard.press('Meta+,')
     await see(tr('Notifications'))
 
-    // General
     for (const w of [
       ['Turn finished', '轮次结束'],
       ['Approvals', '审批'],
@@ -54,17 +46,14 @@ async function run(lang) {
     await shot('general')
     await toBottom()
     await shot('general-end')
-    // The ⌘1–9 switch takes.
     await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings')).numberShortcuts), false)
     await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
-    // Turn finished: never, unless on screen, always.
     await main.getByRole('button', { name: tr('Turn finished') }).click()
     await shot('turn-finished-menu')
     await page.getByRole('menuitem', { name: tr('Always') }).click()
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings')).notifyFinished), 'always')
 
-    // Appearance
     await tab('Appearance')
     for (const w of [
       ['Color theme', '颜色主题'],
@@ -79,7 +68,6 @@ async function run(lang) {
     await shot('appearance')
     await toBottom()
     await shot('appearance-end')
-    // A colour theme takes: the page's background follows it.
     await main.getByRole('button', { name: tr('Color theme') }).click()
     await shot('theme-menu')
     await page.getByRole('menuitem', { name: tr('Midnight') }).click()
@@ -91,12 +79,10 @@ async function run(lang) {
     await shot('theme-midnight')
     await main.getByRole('button', { name: tr('Color theme') }).click()
     await page.getByRole('menuitem', { name: tr('Ivory & Clay') }).click()
-    // The fonts.
     await main.getByRole('button', { name: tr('System font') }).click()
     await dialog.getByText(tr("Default (the system's font)")).waitFor()
     await shot('fonts')
     await closeDialog()
-    // The language picker switches the page.
     const other = zh ? 'English' : '中文'
     await main.getByRole('tab', { name: other }).click()
     await main
@@ -110,7 +96,6 @@ async function run(lang) {
       .first()
       .waitFor()
 
-    // Chat
     await tab('Chat')
     for (const w of [
       ['Tool calls', '工具调用'],
@@ -122,20 +107,17 @@ async function run(lang) {
     ])
       await see(tr(...w))
     await shot('chat')
-    // The default model menu.
     await main.getByRole('button', { name: tr('Default model') }).click()
     await shot('default-model-menu')
     await page.keyboard.press('Escape')
     await toBottom()
     await shot('chat-end')
 
-    // Providers
     await tab('Providers')
     await see(tr('Coding agents'))
     await main.getByRole('button', { name: tr('Add provider') }).waitFor()
     await page.waitForTimeout(1500)
     await shot('providers')
-    // A provider's details.
     await main.locator('button[aria-expanded]').first().click()
     await see(tr('Account'))
     await see(tr('Model & routing'))
@@ -144,7 +126,6 @@ async function run(lang) {
     await toBottom()
     await shot('provider-open-end')
     await main.locator('button[aria-expanded="true"]').first().click()
-    // Adding a provider, step by step.
     await main.getByRole('button', { name: tr('Add provider') }).click()
     await dialog.getByText(tr('Accounts')).first().waitFor()
     await dialog.getByRole('button', { name: tr('Show more') }).click()
@@ -166,7 +147,6 @@ async function run(lang) {
     await shot('add-provider-2-custom')
     await closeDialog()
 
-    // Orchestration
     await tab('Collaboration')
     await see(tr('Cross-provider collaboration'))
     if (await main.getByText(tr('Default side chat'), { exact: true }).count()) {
@@ -177,14 +157,12 @@ async function run(lang) {
     await see(tr('Worker timeout'))
     await shot('orchestration')
 
-    // Worktrees
     await tab('Worktrees')
     await see(tr('Cleanup rules'))
     await see(tr('Archive after merge'))
     await see(tr('Clean archived worktrees'))
     await shot('worktrees')
 
-    // Connections
     await tab('Connections')
     await see(tr('Service version'))
     await see(tr('Run agents on this Mac'))
@@ -192,7 +170,6 @@ async function run(lang) {
     await shot('connections')
     await toBottom()
     await shot('connections-end')
-    // Pair a device's: the page's other one pairs with a computer whose Claude is used here.
     await main
       .getByRole('button', { name: tr('Pair…'), exact: true })
       .first()
@@ -208,7 +185,6 @@ async function run(lang) {
     await shot('unpair')
     await closeDialog()
 
-    // Maintenance
     await tab('Maintenance')
     await see(tr('Managed worktrees'))
     await see(tr('Host service'))

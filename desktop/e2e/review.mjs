@@ -1,17 +1,9 @@
-// Code review and git in the real app: the
-// explorer's Changes page on edits made in the test project, the diff tab
-// with line comments and a note sent to the agent, split view, and git
-// through the palette: commit, push, switching branch, stash and pop, and
-// a pull request (a stand-in `gh` on PATH).
-//   pnpm run build && node e2e/review.mjs
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
 
-// `gh`, as far as the service asks it: no pull request until one is
-// created, then an open one with checks, merged once merged.
 const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-gh-'))
 const prState = join(bin, 'pr-state')
 writeFileSync(
@@ -31,7 +23,6 @@ esac
 )
 chmodSync(join(bin, 'gh'), 0o755)
 
-// The service's PATH starts with the login shell's: the stand-in goes first there too.
 const profile = `export PATH="${bin}:$PATH"\n`
 const t = await launch({
   env: { PATH: `${bin}:${process.env.PATH}` },
@@ -49,7 +40,6 @@ const write = (path, text) => {
 }
 const step = (name) => console.log(`review: ${name}`)
 const notice = (text) => page.getByText(text).first().waitFor({ timeout: 30_000 })
-/** A command of the palette (⌘K), by its words. */
 const command = async (label) => {
   await page.keyboard.press('Meta+k')
   await page.keyboard.type(label)
@@ -80,7 +70,6 @@ export const TIMEOUT = 30_000
 `
 
 try {
-  // A remote of its own (a bare repository beside it), and a first version of the app.
   const remote = join(t.home, 'remote.git')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   git('remote', 'add', 'origin', remote)
@@ -116,13 +105,11 @@ try {
   )
   write('notes.md', '# Notes\n\n- The port comes from `PORT` now.\n- Requests time out sooner.\n')
   writeFileSync(join(t.project, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 0, 0]))
-  // The explorer's launcher.
   await page.getByTestId('explorer-launcher').getByRole('button', { name: 'Changes' }).click()
   const changes = page.locator('[data-panel-page="changes"]')
   await changes.locator('section[data-file="src/app.ts"] [data-anchor="new:5"]').waitFor({ timeout: 30_000 })
   await changes.locator('section[data-file="notes.md"]').waitFor()
   await changes.locator('section[data-file="logo.png"]').getByText('Binary file not shown').waitFor()
-  // Syntax colours arrive a moment after the lines; the words changed are marked.
   await changes.locator('[data-anchor="new:4"] .shiki span[style]').first().waitFor({ timeout: 15_000 })
   await changes.locator('[data-anchor="new:5"] mark').first().waitFor()
   await page.waitForTimeout(300)
@@ -189,7 +176,6 @@ try {
   await page.getByLabel('Review note').press('Enter')
   await notice(/Review sent to/)
   await page.getByPlaceholder(/^Ask the agent about these changes/).waitFor()
-  // Back to the conversation, its tab the strip's first.
   await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab').first().click()
   await page.getByText('Review of `src/app.ts`:').first().waitFor({ timeout: 15_000 })
   await page.waitForTimeout(400)
@@ -249,13 +235,11 @@ try {
   await notice('Pop stash done')
   await changes.locator('section[data-file="notes.md"]').waitFor({ timeout: 30_000 })
   git('commit', '-qam', 'Note the retries')
-  // A commit made elsewhere shows in the page by itself.
   await changes.getByText('No changes', { exact: true }).waitFor({ timeout: 30_000 })
 
   step('a pull request: create, then squash and merge')
   await command('Create pull request')
   await notice(/Pull request created: https:\/\/github.com\/example\/proj-a\/pull\/7/)
-  // An open one is merged, from the palette.
   for (let i = 0; i < 30; i++) {
     await page.keyboard.press('Meta+k')
     await page.keyboard.type('Squash')

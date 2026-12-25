@@ -1,7 +1,3 @@
-// The explorer's Changes page: every changed file's diff, live, one under the other in
-// one scroll, under a slim row with the count and the totals. The whole
-// view, split or with line comments, is a tab away ("Open in a tab").
-
 import { FileDiff, Maximize2, RefreshCw } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
@@ -86,9 +82,7 @@ function Changes({ workspace }: { workspace: Workspace }) {
   )
 }
 
-/** The workspace's `+adds −dels`, when there are any (beside Changes in the explorer's launcher). */
 export function ChangesBadge({ workspace }: { workspace: Workspace }) {
-  // While the page shows them, the live changes; else the workspace's record.
   const live = useReview((s) => (s.watching === workspace.directory ? s.changes[workspace.directory] : undefined))
   const sum =
     live?.loaded && !live.error

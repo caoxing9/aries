@@ -1,8 +1,3 @@
-// Terminals, files and the editor, in the real app against its own service:
-// a shell in the Terminal panel (tabs, input, Unicode, resize, replay),
-// the Files panel's tree and context menu, the editor's save and its
-// conflict, an image, a download, and a file opened from the conversation.
-//   pnpm run build && node e2e/terminal.mjs
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +5,6 @@ import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { launch } from './harness.mjs'
 
-/** A small PNG: a clay square with an ivory dot. */
 function png(size = 24) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n
@@ -53,13 +47,10 @@ function png(size = 24) {
 
 const step = (name) => console.log(`terminal e2e: ${name}`)
 
-// zsh, whatever the machine's login shell is (bash on CI's Macs): the
-// prompt the test waits for is the one its .zshrc sets.
 const t = await launch({ env: { SHELL: '/bin/zsh' } })
 const { page, app } = t
 const proj = t.project
 try {
-  // The shell starts without zsh's first-run questions.
   writeFileSync(join(t.home, '.zshrc'), 'PS1="%1~ %# "\n')
   mkdirSync(join(proj, 'src'), { recursive: true })
   writeFileSync(
@@ -80,7 +71,6 @@ try {
   await box.press('Enter')
   const readRow = page.getByRole('link', { name: 'README.md' }).first()
   await page.getByText('What is here').waitFor({ timeout: 60_000 })
-  // The turn's work is one line once done: opened, its Read row.
   await page
     .getByRole('button', { name: /read 1 file/i })
     .first()
@@ -88,7 +78,6 @@ try {
   await readRow.waitFor({ timeout: 60_000 })
   step('workspace with a Read tool row')
 
-  // ---------------------------------------------------------------- Terminal
   const screen = () => page.locator('[data-terminal][aria-hidden="false"] .xterm-rows')
   const screenText = async () => (await screen().innerText()).replace(/ /g, ' ')
   const waitFor = async (what, test, timeout = 15_000) => {
@@ -100,7 +89,6 @@ try {
     throw new Error(`timed out waiting for ${what}`)
   }
 
-  // The terminals' tabs, named "Terminal" or by the shell's title.
   const termTabs = page.getByRole('tablist', { name: 'Terminal' }).getByRole('tab')
   await page.keyboard.press('Meta+J')
   await termTabs.first().waitFor()
@@ -115,7 +103,6 @@ try {
   step(`typed, Unicode echoed, the shell has ${cols} columns`)
   await t.shot('terminal-1-shell')
 
-  // A prompt's Nerd Font icon (the branch, U+E0A0) drawn from the bundled symbols, not a box.
   await page.keyboard.type("printf '\\ue0a0 main\\n'")
   await page.keyboard.press('Enter')
   await waitFor('the icon', async () => /\ue0a0 main/.test(await screenText()))
@@ -145,7 +132,6 @@ try {
   await waitFor('the replay', async () => /héllo 中文 42/.test(await screenText()))
   step('closed a tab; ⌃` hid the panel; ⌘J showed it again with the screen replayed')
 
-  // ------------------------------------------------------------------ Files
   await page.keyboard.press('Meta+J')
   await page.keyboard.press('Meta+Shift+F')
   const tree = page.getByRole('tree', { name: 'Files' })
@@ -156,7 +142,6 @@ try {
   step('⇧⌘F opens the tree; a folder opens in place')
   await t.shot('files-1-tree')
 
-  // Keyboard: down to hello.ts, Enter opens it.
   await item('src').focus()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
@@ -175,7 +160,6 @@ try {
   if (!saved.includes('export const answer = 42')) throw new Error(`not saved: ${saved}`)
   step('⌘S saved the edit to disk')
 
-  // Someone else writes the file: the next save is refused, then overwritten.
   writeFileSync(join(proj, 'src', 'hello.ts'), '// changed elsewhere\n')
   const later = new Date(Date.now() + 5000)
   utimesSync(join(proj, 'src', 'hello.ts'), later, later)
@@ -192,12 +176,10 @@ try {
     throw new Error('overwrite did not save')
   step('a save after a change on disk was refused; Overwrite wrote it')
 
-  // A UTF-8 file with a non-ASCII name.
   await item('notes-中文.md').click()
   await page.getByText('日本語').waitFor()
   step('a Unicode file opened as text')
 
-  // The image.
   await item('logo.png').click()
   const img = page.locator('[data-pane="file"] img')
   await img.waitFor()
@@ -205,7 +187,6 @@ try {
   step('the PNG previewed at its size')
   await t.shot('files-4-image')
 
-  // Download, through a save dialog answered here.
   const downloads = mkdtempSync(join(tmpdir(), 'aries-e2e-dl-'))
   const target = join(downloads, 'logo-copy.png')
   await app.evaluate(({ dialog }, path) => {
@@ -216,7 +197,6 @@ try {
   if (!readFileSync(target).equals(logo)) throw new Error('the download is not the file')
   step('downloaded logo.png byte for byte')
 
-  // Context menu: duplicate, rename, delete; new file and folder.
   await item('README.md').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Duplicate' }).click()
   await item('README copy.md').waitFor()
@@ -250,8 +230,6 @@ try {
   if (!existsSync(join(proj, 'src', 'docs', 'todo.txt'))) throw new Error('no file made')
   step('new folder and new file (opened in a tab)')
 
-  // ---------------------------------------------------- From the conversation
-  // Back to the conversation: its tab leads the strip.
   await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab').first().click()
   await readRow.click()
   await page.getByRole('tab', { name: /README\.md/ }).waitFor()
@@ -261,7 +239,6 @@ try {
   await waitFor('the terminal', async () => /héllo 中文 42/.test(await screenText()))
   await t.shot('terminal-3-together')
 
-  // Dark.
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(400)
   await page.getByRole('tab', { name: /hello\.ts/ }).click()

@@ -1,4 +1,3 @@
-// Shared usage report, plan limits, and forecasting via @aries/core/usage.
 export {
   type AccountQuotaSummary,
   accountQuotaSummary,
@@ -44,7 +43,6 @@ export {
   windowRemainingPct,
 } from '@aries/core/usage'
 
-/** A moment in this phone's time: `14:05` today, `11-12 14:05` otherwise. */
 export function timeLabel(at: number): string {
   const when = new Date(at * 1000)
   const now = new Date()

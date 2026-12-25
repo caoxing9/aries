@@ -1,7 +1,3 @@
-// The packaged app (`pnpm run dist` first) starts the service it carries:
-// opened with a throwaway HOME and service home, nothing of the real
-// `~/.aries` touched. The service is stopped afterwards.
-//   node e2e/packaged.mjs [path/to/Aries.app]
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -13,7 +9,6 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(join(desktop, 'package.json'))
 const { _electron } = require('playwright-core')
 
-// electron-builder's folder for this Mac's architecture: x64 is plain `mac`.
 const built = process.arch === 'arm64' ? 'mac-arm64' : 'mac'
 const bundle = process.argv[2] ?? join(desktop, 'dist', built, 'Aries.app')
 const executable = join(bundle, 'Contents', 'MacOS', 'Aries')
@@ -37,7 +32,6 @@ try {
   if (!info.packaged || !program?.endsWith('Aries.app/Contents/Resources/service/aries-service')) {
     throw new Error('the packaged app did not run the service it carries')
   }
-  // Signed ad hoc here: it must say it cannot update, not try and fail.
   await page.waitForTimeout(1500)
   const update = await page.evaluate(() => window.aries.updates.state())
   console.log(`updates: ${JSON.stringify(update)}`)

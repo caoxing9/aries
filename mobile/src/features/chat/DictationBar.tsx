@@ -1,8 +1,3 @@
-// Dictation as a composer shows it (`dictation.ts`): the microphone in the
-// pill; while one speaks, the pill is the recording (✕ to forget it, the
-// voice as bars moving left, how long, ✓ to keep it), and what was said so
-// far stands over it, the piece being said grey.
-
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, type ScrollViewInstance, Text, View } from 'react-native'
 import { spaced } from '@aries/core/dictation'
@@ -11,20 +6,13 @@ import { t } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
 import { cancelDictation, finishDictation, startDictation, useCanDictate, useDictation } from './dictation'
 
-/** A bar and the gap after it. */
 const STEP = 5
-/** Under this it is a dot: the room, not the voice. */
 const QUIET = 0.18
 const TALLEST = 28
 
-/** Whether composer `chatKey` is being dictated into. */
 export const useDictating = (chatKey: string | undefined): boolean =>
   useDictation((s) => !!chatKey && s.key === chatKey)
 
-/**
- * The pill's microphone: starts dictating into composer `chatKey`. Nothing
- * where the build has none, or the computer's Aries does not dictate.
- */
 export function MicButton({ chatKey }: { chatKey: string }) {
   if (!useCanDictate()) return null
   return (
@@ -40,7 +28,6 @@ export function MicButton({ chatKey }: { chatKey: string }) {
   )
 }
 
-/** The voice as it is heard: as many of the last twentieths of a second as fit, the latest at the right, the oldest fading. */
 function Bars() {
   const levels = useDictation((s) => s.levels)
   const c = useColors()
@@ -77,7 +64,6 @@ function Bars() {
   )
 }
 
-/** How long it has listened, as 0:07. */
 function Elapsed() {
   const since = useDictation((s) => s.since)
   const [seconds, setSeconds] = useState(0)
@@ -95,7 +81,6 @@ function Elapsed() {
   )
 }
 
-/** The pill while one dictates: ✕, the bars, how long, ✓. As tall as the pill on one line. */
 export function DictationBar({ height }: { height: number }) {
   const phase = useDictation((s) => s.phase)
   return (
@@ -128,12 +113,6 @@ export function DictationBar({ height }: { height: number }) {
   )
 }
 
-/**
- * What was said so far, over the pill: the piece being said grey, the latest
- * words kept in sight. It floats over the conversation from the pill's top
- * (its parent's), taking no room of its own: the conversation stays where it
- * is, and is touched through it.
- */
 export function DictationWords() {
   const said = useDictation((s) => s.said)
   const partial = useDictation((s) => s.partial)

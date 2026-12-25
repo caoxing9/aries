@@ -28,7 +28,6 @@ describe('diff', () => {
     expect(lines).toContain('+line 601 edited')
     expect(lines).toContain('+inserted A')
 
-    // Legacy persisted edit detail without unifiedDiff or precomputed counts
     const detail = { type: 'edit', filePath: '/w/big.ts', oldString: oldText, newString: newText }
     expect(editCountsOf(detail, 'edit')).toEqual([3, 1])
     const entries = diffEntriesOf(detail)

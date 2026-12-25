@@ -1,9 +1,3 @@
-// A file of a workspace, shown as what it is: text in monospace (its first
-// 200 KB), Markdown as the document it writes, a picture drawn, a PDF, a
-// video or a sound in a web view from a copy fetched whole; anything else
-// by its name. Its download (into Files › Aries) and its share sheet are
-// in the header.
-
 import { Image } from 'expo-image'
 import type { File } from 'expo-file-system'
 import { Stack } from 'expo-router'
@@ -21,11 +15,8 @@ import { dirOf, fetchBytes, kindOf, nameOf, readText } from './api'
 import { cacheCopy, download, share } from './save'
 import { WorkingMark } from '@/components/WorkingMark'
 
-/** Text shown at most: a longer file shows its start (it downloads whole). */
 const SHOWN_BYTES = 200_000
-/** The largest file previewed; a larger one downloads. */
 const PREVIEW_MAX_BYTES = 64 * 1024 * 1024
-/** Text is drawn in pieces of about this many characters, each a text of its own. */
 const PIECE = 16_000
 
 type State =
@@ -34,7 +25,6 @@ type State =
   | { kind: 'image' | 'page'; file: File }
   | { kind: 'none'; why: string; error?: boolean }
 
-/** The text in pieces at line ends, each about `PIECE` long. */
 function pieces(text: string): string[] {
   const out: string[] = []
   let at = 0
@@ -50,7 +40,6 @@ function pieces(text: string): string[] {
   return out
 }
 
-/** The first `max` bytes' worth of `text` (UTF-8). */
 function cut(text: string, max: number): { text: string; cut: boolean } {
   if (text.length * 3 <= max) return { text, cut: false }
   let bytes = 0
@@ -62,10 +51,6 @@ function cut(text: string, max: number): { text: string; cut: boolean } {
   return { text, cut: false }
 }
 
-/**
- * A workspace's file (`workspaceId`, `path` within it), or a conversation's artifact anywhere on the computer
- * (`artifactOf` the conversation, `dir` its folder, `path` its name).
- */
 export default function FileScreen({
   workspaceId,
   path,
@@ -121,7 +106,6 @@ export default function FileScreen({
         }
       }
       if (size !== undefined && size > PREVIEW_MAX_BYTES) return { kind: 'none', why: t('Too large to preview here') }
-      // Android's web view draws no PDF (it would show a blank page): it says so, by Download and Share.
       if (Platform.OS === 'android' && path.toLowerCase().endsWith('.pdf'))
         return { kind: 'none', why: t("This file can't be shown here") }
       const bytes = await fetchBytes(cwd, path, onProgress, by, controller.signal)

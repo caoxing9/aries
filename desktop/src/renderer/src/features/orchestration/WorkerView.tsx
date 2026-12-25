@@ -1,7 +1,3 @@
-// Interactive view for an Aries-managed supervised worker (reviewer, `/btw` side chat,
-// or delegated worktree worker). Shown side-by-side inside the right Explorer workspace
-// (`embedded`) on normal screens, with a full-pane fallback on narrow screens.
-
 import {
   AlertTriangle,
   ArrowLeft,
@@ -283,9 +279,7 @@ export function WorkerView({
 }: {
   parentId: string
   workerId: string
-  /** True when mounted inside the right-hand Explorer workspace beside the main conversation. */
   embedded?: boolean
-  /** Compact inline sibling switcher rendered on the right of the header bar. */
   siblingNav?: ReactNode
 }) {
   useZh()
@@ -300,7 +294,6 @@ export function WorkerView({
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
-    // `openWorkerView` already kicks off `loadTimeline`; only fetch if missing (e.g. direct mount).
     if (!useApp.getState().timelines[workerId]) void loadTimeline(workerId)
   }, [workerId])
 
@@ -400,7 +393,6 @@ export function WorkerView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="worker-view" data-embedded={embedded || undefined}>
-      {/* Sleek 1-line header (expands to a single quiet action strip ONLY when actionable) */}
       <div className="flex shrink-0 flex-col border-b bg-card/30">
         <div className={cn('flex h-10 items-center gap-1.5', embedded ? 'px-3' : 'px-5')}>
           {!embedded && (
@@ -518,7 +510,6 @@ export function WorkerView({
           </span>
         </div>
 
-        {/* Single quiet action strip shown ONLY when there are changes to apply, a retry, or a reply to quote */}
         {showActionBar && (
           <div
             className={cn(
@@ -622,14 +613,12 @@ export function WorkerView({
         )}
       </div>
 
-      {/* Live streaming timeline */}
       <TimelineActionsContext.Provider value={actions}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <Timeline agentId={worker.id} timeline={timeline} running={running} />
         </div>
       </TimelineActionsContext.Provider>
 
-      {/* Non-git isolated-dir produced artifacts preview & copy bar */}
       {isIsolatedDir && artifacts.length > 0 && (
         <WorkerArtifactsStrip
           worker={worker}
@@ -639,7 +628,6 @@ export function WorkerView({
         />
       )}
 
-      {/* Bottom permissions + OpenCode/T3/Emdash-style 32px status bar (expands composer on demand) */}
       <div
         className={cn(
           'mx-auto w-full',
@@ -650,7 +638,6 @@ export function WorkerView({
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
         )}
         {showFollowUpComposer ? (
-          // The main composer's card: one line until there is more to say.
           <div
             data-testid="worker-composer"
             className="flex cursor-text items-end gap-1 rounded-(--composer-radius) border border-border bg-card p-2 shadow-sm"
@@ -660,7 +647,6 @@ export function WorkerView({
               inputRef.current?.focus()
             }}
           >
-            {/* Sized by CSS, not measured: the panel is still sliding open when this mounts. */}
             <textarea
               ref={inputRef}
               rows={1}

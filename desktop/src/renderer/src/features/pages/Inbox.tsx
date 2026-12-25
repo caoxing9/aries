@@ -1,8 +1,3 @@
-// Pull requests, the inbox: the pull requests that involve the user, from
-// this computer's `gh`, in a list with its filters, the one picked beside it
-// with its summary, code and checks, its actions (merge, draft, close) and
-// "Fix with agent" when its checks fail. After monocode's GitHub inbox.
-
 import { ArrowLeft, Check, CheckCheck, GitPullRequest, ListFilter, RotateCw, Search } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo } from 'react'
 import { Spinner } from '@/components/blocks'
@@ -192,7 +187,6 @@ function InboxPage() {
   const answered = STATES.some((st) => data[`inbox:${st}`])
   const anyUnseen = shown.some((i) => unseen(seen, i))
 
-  // The first shows at once, as the list comes.
   useEffect(() => {
     if (shown.length && !(selected && shown.some((i) => i.repo === selected[0] && i.number === selected[1]))) {
       markSeen([shown[0]])
@@ -285,7 +279,6 @@ function InboxPage() {
   )
 }
 
-/** One pull request as a page of its own (`Screen::PullRequest`): Back, then it. */
 function PullRequestPage({ params }: { params?: Record<string, string> }) {
   const repo = params?.repo ?? ''
   const number = Number(params?.number ?? 0)

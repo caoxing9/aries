@@ -1,8 +1,3 @@
-// Settings › Dictation: what writes what is said into a composer (a model on
-// the computer, or the cloud service set up there), and the computer's
-// models, each downloaded there when asked for. The cloud service's address
-// and key, and the terms to expect, are set in Aries on the computer.
-
 import { useCallback, useEffect, useState } from 'react'
 import type { SpeechEngine, SpeechModel, SpeechModelId, SpeechStatus } from '@aries/core/dictation'
 import { fileSize } from '@aries/core/text'
@@ -46,7 +41,6 @@ export function DictationSection() {
   useEffect(() => {
     if (open && canDictate) void load()
   }, [open, load])
-  // While one downloads, how far it is.
   const busy = !!status?.models?.some((m) => m.state === 'downloading' || m.state === 'unpacking')
   useEffect(() => {
     if (!busy) return
@@ -61,7 +55,6 @@ export function DictationSection() {
       .then(setStatus, (e: Error) => notify(tf('Could not download the model: {}', e.message), 'error'))
   const choose = (next: SpeechEngine) => {
     setDictationEngine(next)
-    // Chosen, and downloaded at once if it is not there.
     const model = status?.models?.find((m) => m.id === next)
     if (model && (model.state === 'absent' || model.state === 'failed')) void ask('speech/download', model.id)
   }

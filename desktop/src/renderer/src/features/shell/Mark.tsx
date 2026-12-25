@@ -1,11 +1,3 @@
-// Aries's mark: the app icon's magic circle (assets/app-icon/gen_icon.py,
-// the same geometry), drawn here so it is sharp at every size and can move.
-// Still, it is the icon. Loading (`animate`), the circle is cast: the outer
-// rings turn one way, the runes the other, the star is drawn in its one
-// stroke, held, and let go, again. Reduced motion shows it still. With
-// another icon picked (Settings › App icon) it is that icon's mark, on its
-// backdrop: WorkingMark's drawing of it.
-
 import { type CSSProperties, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AppIconId } from '@aries/core/appIcons'
 import * as small from '@aries/core/mark'
@@ -21,7 +13,6 @@ const pol = (r: number, deg: number): [number, number] => {
 }
 const circle = (r: number) => `M${C - r},${C} a${r},${r} 0 1,1 ${2 * r},0 a${r},${r} 0 1,1 ${-2 * r},0`
 const points = Array.from({ length: 8 }, (_, i) => pol(300, -90 + i * 45))
-/** {8/3}: from the top, every third of eight points, in one stroke. */
 const STAR =
   'M' + Array.from({ length: 9 }, (_, i) => points[(i * 3) % 8].map((v) => v.toFixed(1)).join(',')).join(' L')
 const OCTAGON =
@@ -41,7 +32,6 @@ export function Mark({ size = 72, animate = false }: { size?: number; animate?: 
   return <EmberMark size={size} animate={animate} />
 }
 
-/** Another icon's mark, as the icon: its backdrop, its drawing on it. */
 function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; animate: boolean }) {
   const [c0, c1, c2] = small.markLook(icon).tile
   return (
@@ -68,7 +58,6 @@ function IconMark({ icon, size, animate }: { icon: AppIconId; size: number; anim
 }
 
 function EmberMark({ size, animate }: { size: number; animate: boolean }) {
-  // Ids of its own: two marks on a page must not share gradients.
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const neon = `url(#${id}-neon)`
   return (
@@ -104,7 +93,6 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
         </defs>
         <rect width="1024" height="1024" fill={`url(#${id}-bg)`} />
         <circle cx={C} cy={C} r="330" fill="#e2683f" opacity=".22" filter={`url(#${id}-b90)`} />
-        {/* The glow: the rings still, the star drawn with the line it lights. */}
         <g fill="none" stroke={neon} strokeLinejoin="round">
           <path d={RINGS} strokeWidth="26" opacity=".45" filter={`url(#${id}-b18)`} />
           <g opacity=".45">
@@ -155,19 +143,6 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
   )
 }
 
-/**
- * The mark made small, for waiting: an agent at work (the live line under a
- * running conversation) and whatever the app loads. The Dock icon's own
- * (Settings › App icon): the magic circle, the rings turning, the runes
- * between them the other way, the star cast in its one stroke, held, let go,
- * again; for the slime icons the circle as goo, wobbling, dripping; for Inky
- * the pet, hopping; for the lotus its rings of petals, growing from the heart; for the suspenders
- * whoever wears them, from behind, typed out in a console's characters, dancing. In the icon's
- * colours: its neon's deeper stops on a light ground, its neon on a dark one. A colour in `className`
- * paints it the circle in that colour. Sized by `className` (16px by
- * default), its lines thicker the smaller it is. Still where motion is
- * reduced. Its paths and timings are `@aries/core/mark`'s, as the phone's.
- */
 export function WorkingMark({
   className,
   label,
@@ -177,11 +152,8 @@ export function WorkingMark({
 }: {
   className?: string
   label?: string
-  /** Whose mark (the icon in use by default). */
   icon?: AppIconId
-  /** The ground it is drawn on, when not the window's (the icon's own backdrop). */
   ground?: 'dark' | 'light'
-  /** Not moving: the icon as it is. */
   still?: boolean
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
@@ -194,7 +166,6 @@ export function WorkingMark({
     if (w) setPx(w)
   }, [className])
   const classes = cn('mark-working size-4 shrink-0 overflow-visible text-primary', className)
-  // Its own colours only in the accent's place; given a colour, the circle in it.
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
   const motif = themed ? look.motif : 'circle'
@@ -209,7 +180,6 @@ export function WorkingMark({
       '--mark-runes': p.runes,
     })
   } else if (themed && look.light) {
-    // styles.css takes the dark ones on a dark ground.
     lookAttr = 'icon'
     Object.assign(style, {
       '--look-0': look.light.lines[0],
@@ -238,7 +208,6 @@ export function WorkingMark({
       aria-hidden={label ? undefined : true}
     >
       <defs>
-        {/* The accent, or the icon's colours (styles.css sets --mark-0..2; on a dark ground its neon). */}
         <linearGradient id={`${id}-paint`} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" style={{ stopColor: 'var(--mark-0, currentColor)' }} />
           <stop offset=".5" style={{ stopColor: 'var(--mark-1, currentColor)' }} />
@@ -306,7 +275,6 @@ function CircleDrawing({ id, paint, m }: { id: string; paint: string; m: number 
   )
 }
 
-/** The circle as goo (Slime, Jelly): fat, glossy, wobbling, the star cast in it, drips stretching and letting go. */
 function GooDrawing({ paint, m }: { paint: string; m: number }) {
   const GW = small.GOO_WIDTHS
   const cycle = small.GOO_TIMING.drip
@@ -343,7 +311,6 @@ function GooDrawing({ paint, m }: { paint: string; m: number }) {
   )
 }
 
-/** Inky: the pet as dark glass jelly, hopping in place, its shadow shrinking under it, the sparks twinkling. */
 function JellyDrawing({ id, m }: { id: string; m: number }) {
   const c = small.MARK_VIEW / 2
   return (
@@ -402,7 +369,6 @@ function JellyDrawing({ id, m }: { id: string; m: number }) {
   )
 }
 
-/** Whether less motion is asked for: by the system, or of the page (`html[data-motion]`). */
 const lessMotion: MediaQueryList =
   typeof window === 'undefined'
     ? ({ matches: true, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList)
@@ -413,10 +379,6 @@ const subscribeMotion = (onChange: () => void) => {
 }
 const motionReduced = () => lessMotion.matches || document.documentElement.dataset.motion === 'reduced'
 
-/**
- * The typed dance's clock: one timer for all the marks, a step every frame of the GIF, so they dance
- * together; running only while some mark is watching it.
- */
 const typing = (() => {
   const listeners = new Set<() => void>()
   let timer: ReturnType<typeof setInterval> | undefined
@@ -441,16 +403,6 @@ const typing = (() => {
 })()
 const typingStill = () => () => {}
 
-/**
- * The suspenders' mark, typed out: whoever wears them in a console's characters, from behind (the hair
- * '@', the top the code it runs, the Y of the straps in bold slashes, the legs' own slants, the shoes
- * '=', a ball by them), dancing the trainee clip's green-screen loop a frame at a time, as the GIF does:
- * on one leg; down wide, the hair whipped; the deep squat, the top thrown right and left, the right strap
- * slipping off; up, the hair whipped again; down once more and a hop back onto one leg (@aries/core's
- * markAscii, from mark's danceAt). Still (or where less motion is asked for) it stands, typed out. Each
- * row is stretched across the square, so it is the same in any monospace font. Small (under
- * ASCII_TYPED_MIN, a character well under a pixel and only a faint grey), each cell is a block instead.
- */
 function SwayDrawing({ dark, still, px }: { dark: boolean; still: boolean; px: number }) {
   const reduced = useSyncExternalStore(subscribeMotion, motionReduced)
   const moving = !still && !reduced
@@ -500,21 +452,14 @@ function SwayDrawing({ dark, still, px }: { dark: boolean; still: boolean; px: n
   )
 }
 
-/** Whether the window is dark (the lotus is drawn in ink on a light one). */
 const subscribeDark = (onChange: () => void) => {
   darkQuery.addEventListener('change', onChange)
   return () => darkQuery.removeEventListener('change', onChange)
 }
 
-/** The growing's two easings: out past its place and settling (lotusRingAt's overshoot), and back in. */
 const LOTUS_OUT = `cubic-bezier(0.3333, ${((small.LOTUS_OVERSHOOT + 3) / 3).toFixed(4)}, 0.6667, 1)`
 const LOTUS_BACK = 'cubic-bezier(0.65, 0, 0.35, 1)'
 
-/**
- * The growing as CSS, from @aries/core/mark's times: each ring's petals sliding out from under the ring
- * inside it (`…-slide`), the ring leaning into place and showing (`…-lean`), the light behind growing
- * with them (`…-light`). Only where motion is not reduced; still, everything is in its place.
- */
 function lotusCss(tier: 'small' | 'full'): string {
   const flower = small.LOTUS[tier]
   const times = small.lotusTimes(flower.growing)
@@ -553,7 +498,6 @@ function lotusCss(tier: 'small' | 'full'): string {
   return `@media (prefers-reduced-motion:no-preference){${css}}`
 }
 
-/** The growing's CSS, in the page once (its keyframes are worked out from the shared times, not written by hand). */
 let lotusStyled = false
 function useLotusStyles() {
   useLayoutEffect(() => {
@@ -566,12 +510,6 @@ function useLotusStyles() {
   }, [])
 }
 
-/**
- * The lotus, growing: the coral heart stays; each ring of petals slides out from under the ring inside
- * it, a step after it, the light behind growing with them; held; then drawn back under, the outermost
- * first; again (@aries/core/mark's lotusRingAt, lotusLightAt). The heart beats. Still, it is full grown.
- * Drawn small (under LOTUS_SMALL_BELOW px) it is fewer, larger petals, without the finer light.
- */
 function LotusDrawing({ id, px, dark }: { id: string; px: number; dark: boolean }) {
   useLotusStyles()
   const c = small.MARK_VIEW / 2
@@ -640,7 +578,6 @@ function LotusDrawing({ id, px, dark }: { id: string; px: number; dark: boolean 
   )
 }
 
-/** How wide the light inside a petal's rim is (of its half-width), and how strong, from the widest in. */
 const LOTUS_LIT = [
   [0.8, 0.08],
   [0.56, 0.1],
@@ -648,12 +585,6 @@ const LOTUS_LIT = [
   [0.18, 0.17],
 ] as const
 
-/**
- * One ring's petal, for its petals to use: its shape (`-d`), what is under its sheens (`-u`: its dark
- * contour, its pearl) and what is over them (`-o`: the gold at its middle, a milky veil, the shade of the
- * ring lying over its root, its crease, the light at its tip, the light inside its rim and a soft gloss
- * (frosted glass), its edge). The glass ring keeps only a sheen and a pale rim; the heart's are coral.
- */
 function LotusPetalArt({
   id,
   ring,

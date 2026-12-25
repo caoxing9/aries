@@ -1,4 +1,3 @@
-// The Agents settings' rules.
 import { describe, expect, it } from 'vitest'
 import type { Provider } from '@aries/core/model'
 import {
@@ -76,7 +75,6 @@ describe('agents', () => {
     expect(defaultDir('antigravity', 'work')).toBe('~/.aries/providers/antigravity/work')
     expect(sameFolder(cfg, 'claude', '/h/.claude-work/')).toBe('a')
     expect(sameFolder(cfg, 'codex', '/h/.claude-work')).toBeNull()
-    // Grok Build's other accounts: a `GROK_HOME` of their own beside `~/.grok`.
     expect(accountIdAndDir('grok', 'Work', ['grok'], null, '/h')).toEqual(['work', '~/.grok-work'])
     const grok = { providers: { g: { extends: 'grok', env: { GROK_HOME: '/h/.grok-work' } } } }
     expect(accountIdAndDir('grok', 'Work', [], grok, '/h')).toEqual(['work', '~/.grok-work-2'])
@@ -191,7 +189,6 @@ describe('agents', () => {
     expect(dshEndpointPatch('dsh', ' https://gw.example/v1/ ', ' sk-1 ')).toEqual({
       providers: { dsh: { env: { DEEPSEEK_BASE_URL: 'https://gw.example/v1', DEEPSEEK_API_KEY: 'sk-1' } } },
     })
-    // No endpoint is DeepSeek's own; no key typed keeps the one saved.
     expect(dshEndpointPatch('dsh', '', '')).toEqual({ providers: { dsh: { env: { DEEPSEEK_BASE_URL: null } } } })
     const config = { providers: { dsh: { env: { DEEPSEEK_API_KEY: 'sk', DEEPSEEK_BASE_URL: 'https://gw.example' } } } }
     expect(dshEndpointOf(config, 'dsh')).toEqual({ baseUrl: 'https://gw.example', hasKey: true })
@@ -298,7 +295,6 @@ describe('look', () => {
     const graphite = themeCss({ preset: 'graphite', background: null, accent: null })
     expect(graphite.css).toContain('--background:#ffffff')
     expect(graphite.css).toContain('--primary:#339cff')
-    // A dark background of one's own: dark.
     expect(themeCss({ preset: '', background: '#101418', accent: null }).scheme).toBe('dark')
     expect(themeCss({ preset: '', background: '#f7f5ef', accent: null }).scheme).toBe('light')
   })

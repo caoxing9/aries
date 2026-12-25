@@ -1,8 +1,3 @@
-// Genuine background processes outside the turn (shell commands & schedules):
-// one line at the conversation's end, and tapped, a sheet with each process.
-// All child agents (supervised workers & provider-native sub-agents / Swarm)
-// surface together in the top `CollabHeaderBar` and `/collab` overview sheet.
-
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
@@ -16,10 +11,8 @@ import { stopBackground, useChat } from './store'
 const NO_SUBS: Subagent[] = []
 const NO_WORK: BackgroundItem[] = []
 
-/** When the phone first saw each piece of background work: how long it has run, when the service does not say. */
 const firstSeen = new Map<string, number>()
 
-/** The agent's background processes (commands & schedules), worded in the app's language; `null` when none. */
 function useWork(agentId: string) {
   useZh()
   const background = useChat((s) => s.background[agentId] ?? NO_WORK)
@@ -33,7 +26,6 @@ function stopAll(agentId: string, pieces: WorkPiece[]): void {
   for (const p of pieces) if (p.stopToken) stopBackground(agentId, p.id, p.stopToken)
 }
 
-/** The line at the conversation's end; tapped, the sheet. By id alone: the conversation's stream never re-renders it. */
 export const BackgroundWorkLine = memo(function BackgroundWorkLine({ agentId }: { agentId: string }) {
   const work = useWork(agentId)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
@@ -79,7 +71,6 @@ export const BackgroundWorkLine = memo(function BackgroundWorkLine({ agentId }: 
   )
 })
 
-/** The sheet: each piece of the work, its command, Open sub-agent and Stop. */
 export function BackgroundWorkSheet({ agentId }: { agentId: string }) {
   const work = useWork(agentId)
   if (!work) {

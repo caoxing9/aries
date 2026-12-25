@@ -1,8 +1,3 @@
-// Phones, other computers and spaces, for the main process: the bridge
-// this Mac's phones reach it through (started with the app), the host the page talks to (this Mac, another space, another
-// computer through a proxy), and what the renderer asks of them
-// (`window.aries.hosts`).
-
 import { homedir } from 'node:os'
 import { app, BrowserWindow, ipcMain, Notification, powerMonitor } from 'electron'
 import QRCode from 'qrcode'
@@ -53,13 +48,10 @@ import { forgetComputer, startBorrow } from '../borrow'
 import { P2pDialer } from './p2p'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
-/** Tests and screenshots: the bridge kept to this machine, nothing said to the LAN or the system. */
 const isolated = !!process.env.ARIES_E2E
 
 let bridge: Bridge | null = null
-/** The proxies in front of other computers, by their address: the one in use, and those whose conversations the sidebar lists beside it. */
 const proxies = new Map<string, RemoteProxy>()
-/** This Mac reaching other computers peer to peer: made on first use. */
 let dialer: P2pDialer | null | undefined
 
 function p2pDialer(): P2pDialer | null {
@@ -70,14 +62,11 @@ function p2pDialer(): P2pDialer | null {
   return dialer
 }
 
-/** Reaching another computer away from its LAN: peer to peer first (unset), or its relay. */
 export const connectPrefer = (): PathPreference => (readPrefs().connectPrefer === 'relay' ? 'relay' : 'p2p')
 
-/** Set now: a session with another computer starts again at once, the way preferred first. */
 function setConnectPrefer(value: PathPreference): void {
   writePrefs({ connectPrefer: value })
   if (!proxies.size) return
-  // The page's clients reconnect; the endpoints asked then are new proxies.
   for (const url of [...proxies.keys()]) stopProxy(url)
   send({ type: 'hosts' })
 }
@@ -100,9 +89,7 @@ function proxyOf(h: HostProfile): RemoteProxy {
 }
 let pending: PairRequest | null = null
 let pairingNearby: AbortController | null = null
-/** When each device last left, so a phone back from sleep is not announced again. */
 const left = new Map<string, number>()
-/** The device of each connection now, to know who left. */
 const connNames = new Map<number, string>()
 const QUIET_MS = 600_000
 
@@ -110,20 +97,17 @@ function send(event: HostsEvent): void {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('hosts:event', event)
 }
 
-/** A short form of a folder under the home folder. */
 const short = (path: string): string => {
   const home = homedir()
   return path.startsWith(home) ? `~${path.slice(home.length)}` : path
 }
 
-/** A space's name by its service home; `null`: the first. */
 function spaceName(home: string | null): string | null {
   if (!home) return null
   const h = spaces().find((s) => spaceHomeOf(s.url) === home)
   return h ? hostLabel(h) : home
 }
 
-/** The address of a host without its secrets. */
 function detailOf(h: HostProfile): string {
   const home = spaceHomeOf(h.url)
   if (home !== null) return [short(home), portOf(home) ? `port ${portOf(home)}` : null].filter(Boolean).join(' · ')
@@ -146,14 +130,9 @@ function detailOf(h: HostProfile): string {
   return [h.url.replace(/(token|password|lanKey|offer)=[^&#/\s]*/g, '$1=***'), how].filter(Boolean).join(' · ')
 }
 
-// -------------------------------------------------------------- endpoint
-
-/** Where the page's client connects: the host in use. Asked again on every reconnect. */
 export const hostEndpoint = (): Promise<EndpointResult> => endpointOf(currentHost())
 
-/** Where host `h` is reached: this Mac's service (`null`), another space's, or the proxy in front of another computer. */
 async function endpointOf(h: HostProfile | null): Promise<EndpointResult> {
-  // "Run agents on this Mac" off: this Mac's services are not started.
   if ((!h || spaceHomeOf(h.url) !== null) && !localService())
     return { ok: false, error: 'Agents do not run on this Mac: Settings › Connections' }
   if (!h) return endpoint()
@@ -168,14 +147,12 @@ async function endpointOf(h: HostProfile | null): Promise<EndpointResult> {
   }
 }
 
-/** Where the sidebar reaches a host beside the one in use (`null`: this Mac's first space). */
 async function endpointById(id: string | null): Promise<EndpointResult> {
   if (id === null) return endpointOf(null)
   const h = loadHosts().hosts.find((x) => x.id === id)
   return h ? endpointOf(h) : { ok: false, error: 'This host was removed' }
 }
 
-/** The service home the page is connected to when it is this Mac's (the first space's or another); `null`: another computer. */
 export function currentLocalHome(): string | null {
   const h = currentHost()
   if (!h) return serviceHome()
@@ -184,12 +161,10 @@ export function currentLocalHome(): string | null {
 
 function switchTo(id: string | null): void {
   setCurrent(id)
-  // The proxy of the one left stays: its conversations are listed beside the new one's.
   send({ type: 'hosts' })
   send({ type: 'switched', current: currentHost()?.id ?? null })
 }
 
-/** A computer added, or opened again: switched to, or, one paired for its agents, there to choose. */
 function cameWith(h: HostProfile): void {
   if (agentsOnly(h)) send({ type: 'hosts' })
   else switchTo(h.id)
@@ -243,8 +218,6 @@ function state(): HostsState {
   }
 }
 
-// ---------------------------------------------------------------- bridge
-
 function devices(): DevicesState {
   if (!bridge) return { bridge: false, connections: [], paired: [] }
   return {
@@ -280,7 +253,6 @@ function onBridgeEvent(e: BridgeEvent): void {
         use: e.use,
       }
       send({ type: 'pairRequest', request: pending })
-      // This Mac may be in another app's hands: the system says it too.
       notifySystem(
         'Pairing request',
         e.use === 'agents'
@@ -319,7 +291,6 @@ async function pairing(spaceId: string | null, use: PairUse = 'all') {
   const home = space ? spaceHomeOf(space.url) : null
   const name = space ? `${deviceName()} · ${hostLabel(space)}` : null
   const link = use === 'agents' ? await bridge.agentsLink(home, name) : await bridge.pairingLink(home, name)
-  // A phone has no folder to have them work on.
   const qrSvg =
     link && use === 'all'
       ? await QRCode.toString(link, {
@@ -331,8 +302,6 @@ async function pairing(spaceId: string | null, use: PairUse = 'all') {
       : null
   return { link, qrSvg, lanAddr: (await bridge.addrs())?.split(',')[0] ?? null, relay: relayEndpoint() }
 }
-
-// ---------------------------------------------------------------- nearby
 
 async function nearby(): Promise<NearbyComputer[]> {
   if (isolated) return []
@@ -397,9 +366,6 @@ async function pairNearby(c: NearbyComputer, use: PairUse): Promise<void> {
   }
 }
 
-// ----------------------------------------------------------------- start
-
-/** Starts the bridge and every space's service; registers what the renderer asks. */
 export function startHosts(): void {
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R) =>
     ipcMain.handle(channel, (_event, ...args) => fn(...(args as A)))
@@ -408,7 +374,6 @@ export function startHosts(): void {
   handle('hosts:endpoint', endpointById)
   handle('hosts:switch', (id: string | null) => switchTo(id))
   handle('hosts:add', (name: string, url: string, password: string, byHand?: boolean) => {
-    // A link saved already (opened again): that host, not a second one.
     const saved = loadHosts().hosts.find((h) => h.url === String(url ?? '').trim())
     cameWith(saved ?? addHost(String(name ?? ''), String(url ?? ''), String(password ?? ''), byHand === true))
   })
@@ -423,7 +388,6 @@ export function startHosts(): void {
   handle('hosts:remove', (id: string) => {
     const wasCurrent = currentHost()?.id === id
     const gone = removeHost(id)
-    // A space's service stops with it; its folder, with its conversations, stays.
     const home = gone ? spaceHomeOf(gone.url) : null
     if (gone) {
       forgetComputer(gone.id)
@@ -452,12 +416,10 @@ export function startHosts(): void {
   handle('hosts:pairing', (space: string | null, use?: PairUse) => pairing(space, use === 'agents' ? 'agents' : 'all'))
   handle('hosts:answerPairing', (id: number, allow: boolean, spaceId: string | null) => {
     if (pending?.id === id) pending = null
-    // Asked in every window, answered in one.
     send({ type: 'pairEnded', id })
     if (!bridge) return
     if (!allow) return bridge.answerPairing(id, null)
     const space = spaceId ? spaces().find((s) => s.id === spaceId) : undefined
-    // The bridge's own place at the relay: away from home the device still comes through the bridge.
     bridge.answerPairing(id, {
       relay: bridge.relayOffer(),
       space: space ? spaceHomeOf(space.url) : null,
@@ -491,7 +453,6 @@ export function startHosts(): void {
     for (const p of proxies.values()) p.stop()
     dialer?.stop()
   })
-  // Awake again (maybe on another network): peer to peer made anew, on fresh sockets.
   powerMonitor.on('resume', () => dialer?.networkChanged())
   if (localService()) startBridge()
   startBorrow({
@@ -504,11 +465,6 @@ export function startHosts(): void {
   })
 }
 
-/**
- * Whether this Mac runs agents of its own (`localService`):
- * off, it starts no service and no bridge, and only connects to other
- * computers.
- */
 export const localService = (): boolean => readPrefs().localService !== false
 
 function setLocalService(on: boolean): void {
@@ -541,12 +497,10 @@ function startBridge(): void {
     console.warn(`the LAN bridge could not start: ${error.message}`)
     bridge = null
   })
-  // Every space's service runs while the app does, for the devices that reach them.
   for (const s of spaces()) {
     const home = spaceHomeOf(s.url)
     if (home) void daemon('start', home).catch(() => {})
   }
 }
 
-/** The bridge, for tests of the app (`e2e/hosts.mjs` asks the main process through it). */
 export const currentBridge = (): Bridge | null => bridge

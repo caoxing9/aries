@@ -1,12 +1,3 @@
-// Instructions written as they read:
-// an automation's prompt is Markdown, edited in place as Notion's pages
-// are. A heading is a heading while it is typed (`## ` at a line's start
-// makes one, `- ` a list, a backtick pair a piece of code), and the marks
-// that make them step aside once the caret leaves their line: there is no
-// other view of it to switch to. What is kept is still the Markdown typed,
-// letter for letter: nothing an agent reads is changed by having been
-// opened here.
-
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
@@ -25,7 +16,6 @@ import { tags } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 
-/** How each kind of text looks: a heading larger and heavier, code in the code font on a tinted ground. */
 const look = HighlightStyle.define([
   { tag: tags.heading1, fontSize: '22px', lineHeight: '32px', fontWeight: '600' },
   { tag: tags.heading2, fontSize: '18px', lineHeight: '28px', fontWeight: '600' },
@@ -103,10 +93,8 @@ const hide = Decoration.replace({})
 const inlineCode = Decoration.mark({ class: 'md-inline-code' })
 const listMark = Decoration.mark({ class: 'md-list-mark' })
 
-/** The structure as it reads: marks hidden off the caret's lines, blocks styled as what they are. */
 function decorate(view: EditorView): DecorationSet {
   const { state } = view
-  // The lines the caret is on show their marks, to be edited; none while the editor is not focused.
   const caretLines = new Set<number>()
   if (view.hasFocus) {
     for (const r of state.selection.ranges) {
@@ -132,7 +120,6 @@ function decorate(view: EditorView): DecorationSet {
         }
         if (name === 'HeaderMark') {
           if (onCaret(node.from)) return
-          // The `## ` with the space after it.
           const after = state.doc.sliceString(node.to, node.to + 1) === ' ' ? node.to + 1 : node.to
           if (state.doc.lineAt(node.from).text.trimStart().startsWith('#')) ranges.push(hide.range(node.from, after))
           return
@@ -210,11 +197,6 @@ const livePreview = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 )
 
-/**
- * The editor of `value`, as tall as what is written between `least` and
- * `most` pixels, scrolling past that. `value` is read when it is made (and
- * again when `resetKey` changes); every change after is handed to `onChange`.
- */
 export function MarkdownEditor({
   value,
   onChange,
@@ -238,8 +220,6 @@ export function MarkdownEditor({
   const view = useRef<EditorView | null>(null)
   const changed = useRef(onChange)
   changed.current = onChange
-  // Made again for another automation; the text typed here is its own.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `value` is read once per `resetKey`.
   useEffect(() => {
     if (!host.current) return
     const v = new EditorView({
@@ -268,7 +248,6 @@ export function MarkdownEditor({
       view.current = null
     }
   }, [resetKey])
-  // A change from outside (a template picked): shown, unless it is what is there.
   useEffect(() => {
     const v = view.current
     if (v && v.state.doc.toString() !== value && !v.hasFocus)
@@ -283,7 +262,6 @@ export function MarkdownEditor({
       )}
       style={{ minHeight: least, maxHeight: most }}
       onMouseDown={(e) => {
-        // A press below the last line puts the caret at the end, as a page does.
         if (e.target === host.current && view.current) {
           e.preventDefault()
           view.current.focus()

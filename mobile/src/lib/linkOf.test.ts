@@ -15,7 +15,6 @@ describe('the link as the screen shows it', () => {
       'destructive',
     ])
     expect(linkOf(open, true, false, 280)).toMatchObject({ phase: 'open', tone: 'warning', latencyMs: 280 })
-    // Not measured yet: green, no number.
     expect(linkOf(open, true, false, null)).toMatchObject({ tone: 'success', breathing: false })
     expect(linkOf(open, true, false, null).latencyMs).toBeUndefined()
   })
@@ -32,7 +31,6 @@ describe('the link as the screen shows it', () => {
       tone: 'off',
       breathing: false,
     })
-    // Just lost: still looks connected, not breathing yet.
     expect(linkOf({ status: 'connecting', attempt: 0 }, true, false)).toMatchObject({
       phase: 'settling',
       breathing: false,

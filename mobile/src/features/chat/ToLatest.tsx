@@ -1,6 +1,3 @@
-// The round button over the composer that takes a conversation back to its
-// latest message, shown once it is scrolled back from it.
-
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
 import * as Haptics from '@/lib/haptics'
 import { memo } from 'react'
@@ -29,7 +26,6 @@ export const ToLatest = memo(function ToLatest({ shown, onPress }: { shown: bool
     </Pressable>
   )
   return (
-    // Keep outer container mounted so Animated.View's `exiting` FadeOut actually plays.
     <View pointerEvents="box-none" className="absolute inset-x-0 items-center" style={{ top: -SIZE - 10 }}>
       {shown && (
         <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)}>

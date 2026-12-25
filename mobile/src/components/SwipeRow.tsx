@@ -1,12 +1,3 @@
-// A list row with the actions behind it, as Mail's: swiped right, the one on
-// its leading edge (pin); swiped left, those on its trailing edge (archive).
-// A press on an action runs it and closes the row. Swiped on past half the
-// row, the outermost action stretches across, a tick says it is armed, and
-// letting go runs it, no press needed; back short of there, it is not.
-// Driven entirely with GPU transforms (no per-frame `width` layout animations).
-// On Android, where a list row's actions are a long press away (swiping is
-// Mail's, not Android's), a long press opens them, and `more`, as a popup menu.
-
 import * as Haptics from '@/lib/haptics'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Dimensions, Pressable, Text, View } from 'react-native'
@@ -27,7 +18,6 @@ export { rowLongPress } from './RowMenu'
 export interface SwipeAction {
   label: string
   icon: Pick<IconProps, 'sf' | 'md'>
-  /** A background class (`bg-primary`, `bg-destructive`…). */
   tone: string
   run: () => void
 }
@@ -35,10 +25,8 @@ export interface SwipeAction {
 const WIDTH = 78
 const OVERSCROLL_PAD = 120
 
-/** The row open now: opening another closes it, as in Mail. */
 let openRow: SwipeableMethods | null = null
 
-/** 1 when let go now would run the leading action, -1 the trailing one, else 0. */
 type Armed = SharedValue<number>
 
 function armTick() {
@@ -81,7 +69,6 @@ function Actions({
 }) {
   const sign = side === 'leading' ? 1 : -1
   const rest = actions.length * WIDTH
-  // The one at the edge of the screen is the one a long swipe runs.
   const outer = side === 'leading' ? 0 : actions.length - 1
   const outerAction = actions[outer]
   const lift = useSharedValue(0)
@@ -100,13 +87,11 @@ function Actions({
     },
   )
 
-  // Past where the actions rest, the outer one takes up what the row uncovers.
   const extra = () => {
     'worklet'
     return Math.max(0, sign * translation.value - rest)
   }
 
-  // GPU-only backdrop fill sized to >= measured row width: translated into the uncovered gap without animating `width`.
   const outerBackdrop = useAnimatedStyle(() => {
     const ext = Math.max(0, sign * translation.value - rest)
     const offset = sign === 1 ? -(backdropWidth - WIDTH) + ext : backdropWidth - WIDTH - ext
@@ -116,25 +101,21 @@ function Actions({
     }
   }, [backdropWidth, sign, rest])
 
-  // Any inner action slides smoothly outward with the row's edge.
   const innerSlide = useAnimatedStyle(() => ({
     transform: [{ translateX: sign * extra() }],
   }))
 
-  // Armed, the outermost action's icon springs from the screen edge to the row's.
   const face = useAnimatedStyle(() => ({
     transform: [{ translateX: sign * lift.value * extra() }],
   }))
 
   return (
     <View style={{ width: rest }}>
-      {/* Outer action's full-stretch GPU backdrop */}
       <Animated.View
         pointerEvents="none"
         className={`absolute top-0 bottom-0 ${outerAction.tone}`}
         style={[side === 'leading' ? { left: 0 } : { right: 0 }, { width: backdropWidth }, outerBackdrop]}
       />
-      {/* Outer action's tap target & icon */}
       <Animated.View
         className="absolute top-0 bottom-0"
         style={[side === 'leading' ? { left: 0 } : { right: 0 }, { width: WIDTH }, face]}
@@ -148,7 +129,6 @@ function Actions({
           <Face a={outerAction} />
         </Pressable>
       </Animated.View>
-      {/* Inner actions (when > 1 action on a side) */}
       {actions.map((a, i) => {
         if (i === outer) return null
         const edgeOffset = side === 'leading' ? { left: i * WIDTH } : { right: (actions.length - 1 - i) * WIDTH }
@@ -181,7 +161,6 @@ export function SwipeRow({
 }: {
   leading?: SwipeAction[]
   trailing?: SwipeAction[]
-  /** On Android's long-press menu only, between the leading actions and the trailing ones. */
   more?: RowMenuItem[]
   children: ReactNode
 }) {

@@ -46,7 +46,6 @@ describe('keepPictures write ordering and error safety', () => {
   it('publishes file URIs into usePictures only after file.write resolves', async () => {
     const done = keepPictures('msg-1', [{ mime: 'image/png', data: 'AAAA' }])
     expect(pendingWrites).toHaveLength(1)
-    // Must NOT publish before the async disk write finishes.
     expect(usePictures.getState().byMessage['msg-1']).toBeUndefined()
 
     pendingWrites[0].resolve()

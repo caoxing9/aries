@@ -1,15 +1,3 @@
-// A new conversation's draft: where it runs (the workspace, and the
-// computer when more than one is paired: small chips over the composer,
-// each opening its choices), then the composer: the message, the agent and
-// model it runs on (with its thinking level and mode) and Send. Sent, the
-// message shows at once while the agent starts; then the conversation
-// takes this screen's place (failed, the draft is as it was). In a git
-// project it can start in a new worktree instead, from the remote's main
-// branch unless another is picked: so it does when opened with nowhere
-// given (`newWorktree`). With no
-// project on the computer yet, it runs in a folder of its own, made in
-// Documents/Aries as it is sent.
-
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -80,17 +68,11 @@ export function Draft({
 }: {
   workspace?: Workspace
   project?: Project
-  /** No project yet: a new folder in Documents/Aries, named from the message. */
   fresh?: boolean
-  /** It starts as a new worktree of the place's project, when that is a git one. */
   newWorktree?: boolean
-  /** The whole list of workspaces, to choose another. */
   onChangePlace: () => void
-  /** One of the recent workspaces, picked from the row's menu. */
   onPickWorkspace: (workspaceId: string) => void
 }) {
-  // The draft and what is in it wait under `NEW_DRAFT`, kept while another workspace is chosen; a fork's
-  // conversation, under the workspace's own key.
   const contextKey = workspace ? `new:${workspace.id}` : `new:${project?.id ?? ''}`
   const hasContent = useCanSend(NEW_DRAFT, contextKey)
   useZh()
@@ -102,21 +84,17 @@ export function Draft({
   const touched = useDraftChoice((s) => s.touched)
   const [busy, setBusy] = useState(false)
   const [caret, setCaret] = useState(0)
-  // What was sent, shown while the agent starts.
   const [pending, setPending] = useState<string | null>(null)
   const many = useHosts((s) => s.hosts.length > 1)
   useEffect(loadLastChoice, [])
-  // Each draft starts from the last choice, picked again by hand on the sheet.
   useEffect(() => {
     useDraftChoice.setState({ choice: initialChoice(providers, last), touched: false })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the draft opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  // The agents come after the screen (or the last choice is read late): chosen then.
   useEffect(() => {
     if (!touched && providers.length) useDraftChoice.setState({ choice: initialChoice(providers, last) })
   }, [providers, last, touched])
 
-  // A new worktree of the workspace's project (or the project's), from `base`, else the remote's main branch.
   const repo = useApp((s) => (workspace ? s.projects[workspace.projectId] : project))
   const isGit = repo?.kind === 'git'
   const [worktree, setWorktree] = useState(!!newWorktree)
@@ -133,7 +111,6 @@ export function Draft({
       live = false
     }
   }, [repoRoot])
-  // Another project: its own branches, its own main one.
   useEffect(() => {
     setBase(undefined)
   }, [repo?.id])
@@ -180,7 +157,6 @@ export function Draft({
     }
     setBusy(true)
     rememberChoice(selected)
-    // A conversation mentioned a moment ago: its words are on their way, and go with the message.
     await conversationsComing(NEW_DRAFT)
     const first = firstMessage(NEW_DRAFT, contextKey, direct?.prompt)
     if (!first) {
@@ -247,8 +223,6 @@ export function Draft({
           style={{ paddingBottom: restingBottom(insets.bottom) }}
         >
           <View className="gap-2">
-            {/* One row, from the biggest place to the smallest (the computer, the workspace, the branch); what
-                doesn't fit scrolls sideways instead of wrapping. It starts 16 in, at the pill's edge under it. */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -259,7 +233,6 @@ export function Draft({
               <WorkspaceChip
                 current={asWorktree ? undefined : workspace?.id}
                 icon={!asWorktree && workspace?.branch ? 'branch' : 'folder'}
-                // A new worktree: the project's name here, where it branches from beside it.
                 value={asWorktree ? repo.name : placeName}
                 onPick={(id) => {
                   setWorktree(false)
@@ -326,7 +299,6 @@ export function Draft({
   )
 }
 
-/** A conversation in a new folder in Documents/Aries, added as a project first; the agent's id, or null. */
 async function inNewFolder(input: Parameters<typeof createInProject>[1]): Promise<string | null> {
   const s = session()
   if (!s) return null
@@ -341,7 +313,6 @@ async function inNewFolder(input: Parameters<typeof createInProject>[1]): Promis
   }
 }
 
-/** Where it runs, large in the middle: it fades as the keyboard comes up and the composer rises over it. */
 function Hero({ children }: { children: React.ReactNode }) {
   const { progress } = useReanimatedKeyboardAnimation()
   const style = useAnimatedStyle(() => ({
@@ -355,7 +326,6 @@ function Hero({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** A small chip that says a choice and opens its options: an icon, the value, a chevron. */
 function PlaceChip({ icon, value, label }: { icon: 'computer' | 'folder' | 'branch'; value: string; label: string }) {
   return (
     <View
@@ -378,7 +348,6 @@ function PlaceChip({ icon, value, label }: { icon: 'computer' | 'folder' | 'bran
   )
 }
 
-/** What was sent, where the conversation will be, while its agent starts. */
 function Sent({ text }: { text: string }) {
   return (
     <View className="flex-1 justify-end gap-3 px-4 pb-6">
@@ -395,10 +364,6 @@ function Sent({ text }: { text: string }) {
   )
 }
 
-/**
- * The workspace it starts in: the recent ones in the row's menu, a new
- * worktree of this project (a git one), then all of them (the list).
- */
 function WorkspaceChip({
   current,
   icon,
@@ -441,7 +406,6 @@ function WorkspaceChip({
           },
         ]
       : []),
-    // None yet (a first conversation, in a new folder): a folder of the computer's instead.
     recent.length
       ? { id: '__more', title: t('All workspaces…'), image: 'list.bullet' }
       : { id: '__more', title: t('Choose folder…'), image: 'folder.badge.plus' },
@@ -464,10 +428,8 @@ function WorkspaceChip({
   )
 }
 
-/** How many branches the menu lists: the main one and those near it come first, so the rest can wait. */
 const BRANCHES_SHOWN = 40
 
-/** The branch a new worktree starts from: the remote's main one unless another is picked from its menu. */
 function BranchChip({
   from,
   branches,
@@ -496,13 +458,11 @@ function BranchChip({
         if (!nativeEvent.event.startsWith('__')) onPick(nativeEvent.event)
       }}
     >
-      {/* The branch alone: its icon says it is a new worktree, and so does the title over the composer. */}
       <PlaceChip icon="branch" value={from ?? t('Loading…')} label={tf('Worktree from {}', from ?? '…')} />
     </MenuView>
   )
 }
 
-/** The computer it runs on, when more than one is paired; another chosen, the session moves there. */
 function ComputerChip() {
   const hosts = useHosts((s) => s.hosts)
   const current = useHosts((s) => s.current)
@@ -518,7 +478,6 @@ function ComputerChip() {
       title={t('Computer')}
       actions={actions}
       onPressAction={({ nativeEvent }) => {
-        // The workspaces are the other computer's then: one is chosen again there.
         if (nativeEvent.event !== current) switchHost(nativeEvent.event)
       }}
     >
@@ -527,7 +486,6 @@ function ComputerChip() {
   )
 }
 
-/** The agent's model and thinking level, read out by the model chip. */
 function modelChip(providers: Provider[], choice: NewAgentChoice): string {
   const provider = providers.find((p) => p.id === choice.provider)
   if (!provider) return ''

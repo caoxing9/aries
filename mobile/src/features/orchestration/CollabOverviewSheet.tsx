@@ -1,8 +1,3 @@
-// Half-sheet Unified Sub-agents Overview (`/collab?agentId=...`):
-// Display-first mobile counterpart to Desktop's SessionInspector. Consolidates
-// supervised orchestration workers AND provider-native sub-agents / Swarm
-// workers into one list, plus pause/circuit-breaker recovery and Shared Notes.
-
 import { router } from 'expo-router'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
@@ -118,7 +113,6 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 28) }}
       contentContainerClassName="gap-5 px-4 pt-5"
     >
-      {/* Header */}
       <View className="flex-row items-center justify-between gap-3">
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="text-lg font-bold text-foreground" numberOfLines={1}>
@@ -149,7 +143,6 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
         </Pressable>
       </View>
 
-      {/* Paused / Circuit-breaker banner */}
       {squad.paused && (
         <View className="gap-2.5 rounded-2xl border border-destructive/30 bg-card p-3.5">
           <View className="flex-row items-start gap-2.5">
@@ -204,7 +197,6 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
         </View>
       )}
 
-      {/* Active child agents (workers + native sub-agents / Swarm) */}
       {activeChildren.length > 0 && (
         <View className="gap-2">
           <View className="flex-row items-center gap-2 px-1">
@@ -236,7 +228,6 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
         </View>
       )}
 
-      {/* Settled child agents (workers + native sub-agents / Swarm) */}
       {settledChildren.length > 0 && (
         <View className="gap-2">
           <View className="flex-row items-center gap-2 px-1">
@@ -270,7 +261,6 @@ export function CollabOverviewSheet({ agentId }: { agentId: string }) {
         </View>
       )}
 
-      {/* Shared notes (read-only + swipe to remove) */}
       {boardItems.length > 0 && (
         <View className="gap-2">
           <View className="flex-row items-center justify-between px-1">

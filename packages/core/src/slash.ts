@@ -1,11 +1,3 @@
-// Claude Code's own slash commands in Aries.
-// An agent runs headless: the commands that print something (`/compact`,
-// `/context`, `/cost`, the user's own commands and skills) go to it as they
-// are; the ones that open Claude Code's interactive screens (`/model`,
-// `/mcp`, `/permissions`…) are Aries's to do: its own screens where it has
-// them, else a terminal running `claude` with the command; the few with no
-// place here leave the suggestions.
-
 export type Native =
   | { kind: 'model' }
   | { kind: 'permissions' }
@@ -22,7 +14,6 @@ export type Native =
   | { kind: 'review-with'; prompt?: string }
   | { kind: 'terminal'; command: string }
 
-/** Built-in Aries orchestration slash commands surfaced in `/` autocomplete across every provider. */
 export const ORCHESTRATION_SLASH_COMMANDS: ReadonlyArray<{
   name: string
   description: string
@@ -37,10 +28,8 @@ export const ORCHESTRATION_SLASH_COMMANDS: ReadonlyArray<{
   },
 ]
 
-/** Claude Code's command that shows a plan's banked limit resets and uses one. */
 export const LIMIT_RESET = 'limit-reset'
 
-/** The commands that open Claude Code's own screens, done in a terminal. */
 const IN_TERMINAL = [
   'agents',
   'hooks',
@@ -53,7 +42,6 @@ const IN_TERMINAL = [
   LIMIT_RESET,
 ]
 
-/** The commands with no place in Aries (its own terminal, editor and window take care of them). */
 const HIDDEN = [
   'vim',
   'terminal-setup',
@@ -69,7 +57,6 @@ const HIDDEN = [
   'review-with',
 ]
 
-/** The command a message is, alone: `/name` and nothing else but spaces. */
 function commandOf(text: string): string | null {
   const t = text.trim()
   if (!t.startsWith('/')) return null
@@ -77,7 +64,6 @@ function commandOf(text: string): string | null {
   return name && /^[A-Za-z0-9:-]+$/.test(name) ? name : null
 }
 
-/** Whether `provider` is a Claude Code provider (or omitted for backward compatibility). */
 function isClaude(provider?: string): boolean {
   if (!provider) return true
   const p = provider.toLowerCase()
@@ -90,12 +76,10 @@ function isClaude(provider?: string): boolean {
   )
 }
 
-/** Whether `provider` is an Antigravity provider. */
 function isAntigravity(provider?: string): boolean {
   return !!provider && provider.toLowerCase().startsWith('antigravity')
 }
 
-/** What Aries does for message `text` when it is one of the commands it takes; null: it goes to the agent. */
 export function native(text: string, provider?: string): Native | null {
   const trimmed = text.trim()
   const btw = /^\/btw(?:\s+([\s\S]+))?$/i.exec(trimmed)
@@ -137,15 +121,12 @@ export function native(text: string, provider?: string): Native | null {
   }
 }
 
-/** Whether command `name` (without its slash) leaves the suggestions. */
 export const hidden = (name: string): boolean => HIDDEN.includes(name.toLowerCase())
 
-/** What the suggestion of command `name` says it does here (English; shown through `t`). */
 export function hint(name: string, provider?: string): string | null {
   const n = native(`/${name}`, provider)
   if (!n) return null
   return n.kind === 'terminal' ? 'Opens a terminal running claude' : 'Opens in Aries'
 }
 
-/** The line typed into a workspace terminal for `command`. */
 export const terminalLine = (command: string): string => `claude /${command}\r`

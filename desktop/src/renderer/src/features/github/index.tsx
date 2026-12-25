@@ -1,8 +1,3 @@
-// GitHub PR integration for the workspace: the right Explorer's PR panel
-// (the folder's own pull requests as a list, one of them in compact detail
-// beside the conversation) and the full-width PR pane (opened as a workspace
-// tab when promoted or on narrow windows).
-
 import { GitPullRequest, RotateCw, User } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Spinner } from '@/components/blocks'
@@ -79,7 +74,6 @@ function PrRow({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
   )
 }
 
-/** The pull requests of the GitHub repository this workspace's folder pushes to. */
 function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentId?: string }) {
   const root = workspace.directory
   const [state, setState] = useState<(typeof STATE_TABS)[number][0]>('open')
@@ -180,11 +174,6 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
   )
 }
 
-/**
- * The right Explorer's PR panel: the folder's pull requests, or one of them in
- * compact detail beside the conversation (Back returns to the list), with
- * one-click promote to tab.
- */
 export function PullRequestPanel({ workspace }: { workspace: Workspace }) {
   const pr = useInbox((st) => st.panelPr)
   const hasHistory = useInbox((st) => st.panelHistory.length > 0)
@@ -215,7 +204,6 @@ export function PullRequestPanel({ workspace }: { workspace: Workspace }) {
   )
 }
 
-/** Full-width PR detail shown in a workspace tab (with Split diff and optional dock-back to side panel). */
 export function PullRequestPane({ workspace, pane }: { workspace: Workspace; pane: Extract<Pane, { kind: 'pr' }> }) {
   const activeAgentId = useApp((st) =>
     st.view.kind === 'workspace' && st.view.workspaceId === workspace.id && st.drafting !== workspace.id

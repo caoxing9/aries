@@ -1,4 +1,3 @@
-// Electron's `<webview>` (the browser beside the conversation), for JSX.
 import type { DetailedHTMLProps, HTMLAttributes } from 'react'
 
 declare module 'react' {

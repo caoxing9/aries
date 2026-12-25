@@ -20,7 +20,6 @@ import { WorkingMark } from '../shell/Mark'
 
 export { nowDoing } from '@aries/core/tools'
 
-/** What the running turn is thinking: its last thought. */
 function turnThought(items: Item[]): string {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
@@ -30,12 +29,6 @@ function turnThought(items: Item[]): string {
   return ''
 }
 
-/**
- * While the agent works, at the end of the conversation: Aries's mark being cast, what it is at,
- * and (when a bottom placement owns the clock — Single Clock Owner) how long the turn has run,
- * aligned on the same edge where the settled duration will land; pressed, what it is thinking,
- * whole, under it.
- */
 export function LiveRow({
   agent,
   items,
@@ -45,7 +38,6 @@ export function LiveRow({
   agent: Agent
   items: Item[]
   inline?: boolean
-  /** Active turn-duration placement: bottom placements own the live clock on their matching edge. */
   placement?: TurnDurationPlacement
 }) {
   const showClock = isBottomTurnDuration(placement)
@@ -72,7 +64,6 @@ export function LiveRow({
   const secs = Math.max(0, Math.floor((now - began) / 1000))
   const word = !doing.word ? t('Working') : doing.detail.trim() ? `${doing.word} ${doing.detail.trim()}` : doing.word
   return (
-    // Inline (in a reply's footer row): matches the footer's height, so settling takes its place without a jump.
     <div className={inline ? 'min-h-7 min-w-0 flex-1' : 'pt-2 pb-1'} data-find-skip="" data-testid="live-row">
       <div className="flex min-h-7 w-full items-center gap-2">
         <button

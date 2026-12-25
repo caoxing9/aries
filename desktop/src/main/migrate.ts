@@ -1,48 +1,20 @@
-// Aries was called Sophon before 0.2.110. The first time it opens after
-// that, it moves what it kept under the old name, once:
-//
-// - the app itself, `Sophon.app` → `Aries.app` beside it (an update
-//   replaces the bundle where it is, under the name it had), as it quits:
-//   it cannot open again from the new name (Electron's relaunch looks for
-//   the bundle where it was);
-// - its page's data, `Application Support/dev.sophon.desktop` →
-//   `dev.aries.desktop`;
-// - `~/.sophon` → `~/.aries`, its services stopped first: then the paths
-//   written in its files, the git worktrees of its conversations, Claude
-//   Code's records of them (kept by folder), the agents' labels, the
-//   plugins' manifests and the Antigravity sign-ins follow.
-//
-// Not what a run names folders of its own for (ARIES_USER_DATA: the page's;
-// ARIES_SERVICE_HOME, ARIES_DATA_DIR: the rest), nor under the e2e harness.
-// Every step can run again: a move cut short (`moving`, in the new folder)
-// is finished at the next start.
-// To be deleted once no one runs a version before 0.2.110.
-
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 const OLD = 'sophon'
 const NEW = 'aries'
-/** Left in the new folder until every step after the move has run. */
 const MOVING = 'moving'
 
 export interface Places {
-  /** The person's home folder. */
   home: string
-  /** `~/Library/Application Support`; null: the page's data is not moved. */
   appData: string | null
-  /** Whether `~/.sophon` is moved. */
   data: boolean
-  /** A packaged app (its page's data folder has no `.dev`). */
   packaged: boolean
-  /** Stops the service of an old home, if it runs. */
   stop: (serviceHome: string) => void
-  /** Runs git (`git -C <dir> worktree repair`). */
   git: (args: string[]) => void
 }
 
-/** Moves the page's data and `~/.sophon`; what it did, for the log. */
 export function moveEarlierData(p: Places): string[] {
   const done: string[] = []
   if (p.appData) {
@@ -68,8 +40,6 @@ export function moveEarlierData(p: Places): string[] {
   if (!existsSync(join(newData, MOVING))) return done
 
   const homes = serviceHomes(newData)
-  // Paths in the files (state, timelines, hosts, plugins' records): the
-  // folder as it was, ending in `/` so `~/.sophon-beta` stays as it is.
   const from = `${oldData}/`
   const to = `${newData}/`
   let files = 0
@@ -98,8 +68,6 @@ export function moveEarlierData(p: Places): string[] {
     for (const stale of [`${OLD}.pid`]) rmSync(join(home, stale), { force: true })
   }
 
-  // Claude Code keeps a conversation by its folder's path, each character
-  // not a letter or digit a `-`: the worktrees moved, so do their records.
   const encode = (path: string): string => path.replace(/[^a-zA-Z0-9]/g, '-')
   const prefixes = homes.map(
     (home) => [encode(join(home.replace(to, from), 'worktrees')) + '-', encode(join(home, 'worktrees')) + '-'] as const,
@@ -117,8 +85,6 @@ export function moveEarlierData(p: Places): string[] {
     }
   }
 
-  // Antigravity: the earliest built-in sign-in (`~/.sophon-antigravity`),
-  // and the marks each sign-in keeps under Aries' name.
   const builtIn = join(newData, 'providers', 'antigravity', 'default')
   const earliest = join(p.home, `.${OLD}-antigravity`)
   if (existsSync(earliest) && !existsSync(builtIn)) {
@@ -134,7 +100,6 @@ export function moveEarlierData(p: Places): string[] {
     }
   }
 
-  // The app's own log goes on under its name.
   for (const log of [`${OLD}.log`, `${OLD}.log.1`]) {
     const old = join(newData, log)
     if (isFile(old)) renameSync(old, join(newData, log.replace(OLD, NEW)))
@@ -144,10 +109,6 @@ export function moveEarlierData(p: Places): string[] {
   return done
 }
 
-/**
- * `Sophon.app` → `Aries.app`, beside it: the bundle's new path, or null
- * when it is not that (or cannot be).
- */
 export function renameBundle(executable: string): string | null {
   const bundle = dirname(dirname(dirname(executable)))
   if (basename(bundle) !== 'Sophon.app') return null
@@ -161,12 +122,10 @@ export function renameBundle(executable: string): string | null {
   }
 }
 
-/** The service homes in a data folder: `service`, and each space's. */
 function serviceHomes(data: string): string[] {
   return [join(data, 'service'), ...children(join(data, 'spaces'))].filter((home) => existsSync(home))
 }
 
-/** Every `.json` and `.jsonl` file in `dir`, but in the folders that hold others' (code, pictures, sign-ins). */
 function jsonFiles(dir: string): string[] {
   const skip = new Set([
     'worktrees',
@@ -189,12 +148,10 @@ function jsonFiles(dir: string): string[] {
   return out
 }
 
-/** Claude Code's folders: its default, and each provider's `CLAUDE_CONFIG_DIR`. */
 function claudeDirs(home: string, homes: string[]): string[] {
   return [...new Set([join(home, '.claude'), ...providerDirs(homes, 'CLAUDE_CONFIG_DIR')])]
 }
 
-/** The folders the providers' settings name in `variable`, in every service home. */
 function providerDirs(homes: string[], variable: string): string[] {
   const dirs: string[] = []
   for (const home of homes) {
@@ -240,7 +197,6 @@ function isFile(path: string): boolean {
   }
 }
 
-/** What runs the moves for this app, with its service program and git. */
 export function gitRunner(args: string[]): void {
   spawnSync('git', args, { stdio: 'ignore', timeout: 20_000 })
 }

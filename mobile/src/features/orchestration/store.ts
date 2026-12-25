@@ -1,7 +1,3 @@
-// Mobile orchestration store & RPC actions: lightweight `@model` direct
-// dispatch, worker follow-up, stop, diff/artifacts preview, selective
-// apply/copy, cleanup, read/delete Shared Notes, and collaboration resume.
-
 import { create } from 'zustand'
 import {
   type AttentionDecision,
@@ -130,7 +126,6 @@ export interface MentionDispatchResult {
   failedTargets: DirectModelTarget[]
 }
 
-/** Zero-modal direct dispatch for leading `@provider` / `@provider:model` mentions in the mobile composer. */
 export async function dispatchMentionedModels(
   parent: Agent,
   targets: readonly DirectModelTarget[],
@@ -161,7 +156,6 @@ export async function dispatchMentionedModels(
   return { created, failedTargets }
 }
 
-/** Sends a follow-up message directly to a supervised worker (`agent.worker.send.request`). */
 export async function sendToWorker(workerId: string, text: string): Promise<boolean> {
   const s = session()
   const trimmed = text.trim()
@@ -175,7 +169,6 @@ export async function sendToWorker(workerId: string, text: string): Promise<bool
   }
 }
 
-/** Stops a running supervised worker (`agent.worker.cancel.request`). */
 export async function stopWorker(workerId: string): Promise<boolean> {
   const s = session()
   if (!s) return false
@@ -190,7 +183,6 @@ export async function stopWorker(workerId: string): Promise<boolean> {
 
 const applyingWorkers = new Set<string>()
 
-/** Applies a worktree worker's diff OR copies an isolated-dir worker's files into its parent workspace. */
 export async function applyWorkerChanges(
   worker: Agent,
   opts: { removeWorktree?: boolean; paths?: string[]; overwrite?: boolean } = {},
@@ -228,7 +220,6 @@ export async function applyWorkerChanges(
   }
 }
 
-/** Safely cleans up a worker's worktree/run-dir and archives the worker (`agent.worker.cleanup.request`). */
 export async function cleanupWorker(workerId: string, force = false): Promise<boolean> {
   const s = session()
   if (!s) return false
@@ -265,12 +256,10 @@ async function dismissProblemOne(agentId: string, silent: boolean): Promise<{ ok
   }
 }
 
-/** Dismisses a problem notification (failed, interrupted, paused, or circuit-broken) without waking the agent. */
 export async function dismissProblem(agentId: string): Promise<boolean> {
   return (await dismissProblemOne(agentId, false)).ok
 }
 
-/** Dismisses all listed problem notifications without triggering agent wakeups. */
 export async function dismissAllProblems(agentIds: string[]): Promise<number> {
   const unique = [...new Set(agentIds)]
   if (unique.length === 0) return 0
@@ -285,7 +274,6 @@ export async function dismissAllProblems(agentIds: string[]): Promise<number> {
   return cleared
 }
 
-/** Resumes paused collaboration or clears a tripped circuit breaker (`agent.inbox.resume.request`). */
 export async function resumeCollaboration(agentId: string): Promise<boolean> {
   const s = session()
   if (!s || resumingAgents.has(agentId) || dismissingAgents.has(agentId)) return false
@@ -302,7 +290,6 @@ export async function resumeCollaboration(agentId: string): Promise<boolean> {
   }
 }
 
-/** Fetches the full file-level unified diff for a git worktree worker (`agent.worker.diff.request`). */
 export async function fetchWorkerDiff(workerId: string): Promise<WorkerDiffPayload> {
   const s = session()
   if (!s) throw new Error(t('Not connected'))
@@ -321,7 +308,6 @@ export async function fetchWorkerDiff(workerId: string): Promise<WorkerDiffPaylo
   }
 }
 
-/** Fetches produced artifacts (and optional file preview) for an `isolated-dir` worker. */
 export async function fetchWorkerArtifacts(workerId: string, path?: string): Promise<WorkerArtifactsPayload> {
   const s = session()
   if (!s) throw new Error(t('Not connected'))
@@ -367,7 +353,6 @@ export async function fetchWorkerArtifacts(workerId: string, path?: string): Pro
   }
 }
 
-/** Reads a Shared Collaboration Board item (`agent.board.read.request`). */
 export async function readBoardItem(boardId: string, itemId: string): Promise<BoardItemReadPayload> {
   const s = session()
   if (!s) throw new Error(t('Not connected'))
@@ -385,7 +370,6 @@ export async function readBoardItem(boardId: string, itemId: string): Promise<Bo
   }
 }
 
-/** Deletes a single Shared Note and its backing file on disk. */
 export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
   const s = session()
   if (!s) {
@@ -408,7 +392,6 @@ export async function deleteBoardItem(boardId: string, itemId: string): Promise<
   }
 }
 
-/** Clears every Shared Note on `boardId`. */
 export async function clearBoard(boardId: string): Promise<boolean> {
   const s = session()
   if (!s) {
@@ -430,7 +413,6 @@ export async function clearBoard(boardId: string): Promise<boolean> {
   }
 }
 
-/** Returns the latest non-empty assistant reply text for `agentId` from the loaded timeline. */
 export function lastAssistantReply(agentId: string): string {
   const items = session()?.store.getState().timelines[agentId]?.items ?? []
   for (let i = items.length - 1; i >= 0; i--) {
@@ -440,7 +422,6 @@ export function lastAssistantReply(agentId: string): string {
   return ''
 }
 
-/** Feeds a worker's reply into the parent conversation's composer draft so the user can review & send. */
 export function sendWorkerReplyToMain(parentId: string, worker: Agent, reply: string): boolean {
   const clean = reply.trim()
   if (!clean) {

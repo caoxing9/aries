@@ -25,15 +25,12 @@ import {
 import { darkQuery, terminalTheme } from './xtermTheme'
 import { WorkingMark } from '@/features/shell/Mark'
 
-/** Typing goes somewhere else already (the message box): the terminal does not take it. */
 function typingElsewhere(host: HTMLElement): boolean {
   const el = document.activeElement as HTMLElement | null
-  // Another terminal of the panel (its xterm's textarea): the one shown now takes over.
   if (!el || el === document.body || host.contains(el) || el.closest('[data-panel="terminal"]')) return false
   return el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable
 }
 
-/** One terminal's screen: an xterm attached to the service's terminal while shown. */
 function Screen({ id, active }: { id: string; active: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<{ term: Terminal; fit: () => void } | null>(null)
@@ -43,7 +40,6 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     const el = host.current
     if (!el) return
     const t = new Terminal({
-      // 13 pt in the code font, 18 pt lines, a block cursor; a prompt's Nerd Font icons from the bundled symbols.
       fontFamily: 'Menlo, "SF Mono", ui-monospace, Monaco, "Symbols Nerd Font Mono", monospace',
       fontSize: 13,
       lineHeight: 18 / 13,
@@ -58,7 +54,6 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     t.loadAddon(fitAddon)
     t.loadAddon(new WebLinksAddon((_event, uri) => void window.aries.openExternal(uri)))
     t.open(el)
-    // ⌘K clears the screen, as in Terminal.app.
     t.attachCustomKeyEventHandler((e) => {
       if (e.type === 'keydown' && e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k') {
         t.clear()
@@ -67,7 +62,6 @@ function Screen({ id, active }: { id: string; active: boolean }) {
       return true
     })
     const fit = () => {
-      // Not laid out (the panel closing): nothing to measure.
       if (!el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) return
       try {
         fitAddon.fit()
@@ -84,9 +78,6 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     sendResize(id, t.cols, t.rows)
     const input = t.onData((data) => sendInput(id, data))
     const resized = t.onResize(({ cols, rows }) => sendResize(id, cols, rows))
-    // Fitted once the size settles, not on every frame of a drag: each new
-    // size tells the shell, which draws its prompt again each time (a
-    // column of prompts left behind in the scrollback).
     let frame = 0
     let settle: ReturnType<typeof setTimeout> | undefined
     const observer = new ResizeObserver(() => {
@@ -117,7 +108,6 @@ function Screen({ id, active }: { id: string; active: boolean }) {
   useEffect(() => {
     if (!active || !term.current || !host.current) return
     term.current.fit()
-    // Summoned by its key: the keyboard comes here, even from the composer; else only when free.
     if (focusAsked) askTerminalFocus(false)
     if (focusAsked || !typingElsewhere(host.current)) term.current.term.focus()
   }, [active, focusAsked])
@@ -133,7 +123,6 @@ function Screen({ id, active }: { id: string; active: boolean }) {
   )
 }
 
-/** A terminal in the panel's strip: its title, and × to end it. */
 function Tab({
   cwd,
   terminal,
@@ -214,7 +203,6 @@ function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
   )
 }
 
-/** The bottom panel: the workspace's terminals as tabs, one screen shown. */
 export function TerminalPanel({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
   const list = useTerminals((s) => s.lists[cwd])
@@ -226,10 +214,8 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
   useEffect(() => {
     opened.current = false
     return watchTerminals(workspace)
-    // The workspace's directory is what its terminals are under.
   }, [cwd, workspace.id])
 
-  // Opening the panel on a workspace with no terminal starts one.
   useEffect(() => {
     if (!list || opened.current) return
     opened.current = true
@@ -237,7 +223,6 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
   }, [list, error, workspace])
 
   const close = (id: string) => {
-    // The last one closed: the panel goes too.
     if (list?.length === 1) useLayout.setState({ bottom: null })
     killTerminal(cwd, id)
   }

@@ -1,7 +1,3 @@
-// Chats: every conversation, of all the computers paired or of one
-// (features/chats/ChatList); a search over their titles and workspaces. On a wide window the list is the
-// sidebar beside this tab, which then says what to do.
-
 import { router, Stack } from 'expo-router'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { HostChip } from '@/components/HostChip'
@@ -26,13 +22,10 @@ export default function Chats() {
   if (mode !== 'phone') return <EmptyDetail />
 
   return (
-    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling, and a pull
-    // past its top opens the search.
     <>
       <Stack.Screen
         options={{
           title: t('Chats'),
-          // iOS: the computer, Needs you bell (badged when non-empty), then a new conversation.
           unstable_headerRightItems: () =>
             hostFirst(
               [
@@ -52,9 +45,6 @@ export default function Chats() {
               true,
             ),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions badge={attentionCount} />,
-          // No search field taking room under the title: on iOS a pull on the list opens the search over it, on
-          // Android (whose lists do not pull past their top) the magnifier in the bar opens the same one, not the
-          // bar's own search field, which draws in the system's colours rather than the app's.
         }}
       />
       <ChatList query="" contentInsetAdjustmentBehavior="automatic" {...pull} />
@@ -65,7 +55,6 @@ export default function Chats() {
 function AndroidActions({ badge }: { badge: number }) {
   return (
     <View className="flex-row items-center gap-2">
-      {/* Narrower than the chip's own most: beside three buttons it left the title no room on a phone. */}
       <View className="max-w-[128px]">
         <HostChip chats />
       </View>

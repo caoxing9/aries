@@ -1,6 +1,3 @@
-// The app's state and everything that changes it. One connection to the
-// service; the lists come from it and stay live through its events.
-
 import { create } from 'zustand'
 import { AppClient } from '@/lib/appClient'
 import { type ConnState, loopback } from '@/lib/client'
@@ -38,18 +35,14 @@ import { share } from './share'
 
 type Json = Record<string, unknown>
 
-/** Maximum number of inactive, non-running conversation timelines retained in renderer memory. */
 const MAX_CACHED_TIMELINES = 30
 
 export interface Timeline {
   items: Item[]
   hasOlder: boolean
   startCursor?: Cursor
-  // Where the rows end in the service's stream: live events at or before it are already in them.
   endCursor?: Cursor
-  /** The last message and task list, when they are before the rows loaded. */
   earlier?: Earlier
-  /** Rows were missed between these: the next refresh takes the latest ones whole. */
   gap?: boolean
   loading: boolean
   loadingOlder: boolean
@@ -58,10 +51,8 @@ export interface Timeline {
 
 export type View =
   | { kind: 'home' }
-  /** The New workspace screen; `scoped`, a new conversation in its project already (the project's + and ⌘T). */
   | { kind: 'new'; projectId?: string; scoped?: boolean }
   | { kind: 'workspace'; workspaceId: string; agentId?: string }
-  /** A page registered in `lib/registry.ts` (History, Settings, …). */
   | { kind: 'page'; page: string; params?: Record<string, string> }
 
 export interface Notice {
@@ -70,25 +61,19 @@ export interface Notice {
   tone: 'info' | 'error'
 }
 
-/** What an agent not started yet runs on. */
 export interface NewAgentChoice {
   provider: string
   model?: string
   modeId?: string
   thinkingId?: string
-  /** Its switches and choices (`featureValues`), by feature id. */
   features?: Record<string, unknown>
-  /** Extra directories the agent may access (`additionalDirectories`). */
   additionalDirectories?: string[]
 }
 
 export interface NewAgent extends NewAgentChoice {
   prompt: string
-  /** Pictures sent with the first message (`{data, mimeType, name}`). */
   images?: Json[]
-  /** Files on the service (`file.upload.response`'s `file`), a fork's context among them. */
   attachments?: Json[]
-  /** The first message's id, to know it again in the conversation. */
   messageId?: string
 }
 
@@ -101,19 +86,12 @@ interface State {
   providers: Provider[]
   timelines: Record<string, Timeline>
   view: View
-  /** The workspace whose new-agent draft is shown in place of a conversation. */
   drafting: string | null
-  /** What is typed and not sent, by agent id (or `new:<workspace>`, `new`). */
   drafts: Record<string, string>
-  /** The last choice of provider and model: the next new agent starts with it. */
   lastChoice: NewAgentChoice | null
-  /** The lists have come since the last (re)connect. */
   loaded: boolean
-  /** Workspace labels' colours, by name (`workspace.label.list`). */
   labelColors: Record<string, string>
-  /** The sidebar's groups the user made (a customer, a matter), in order: the service's, every client's. */
   sidebarGroups: UserGroup[]
-  /** Where a page was opened from: its Back goes there. */
   returnTo: { view: View; drafting: string | null } | null
 }
 
@@ -144,7 +122,6 @@ function loadChoice(): NewAgentChoice | null {
   }
 }
 
-/** A new conversation's composer (`new`, `new:<workspace>`), not one's that is there: each window has its own. */
 export const isNewComposer = (key: string): boolean => key === 'new' || key.startsWith('new:')
 
 share('app', useApp, { keys: ['drafts'], own: isNewComposer })
@@ -163,24 +140,14 @@ const get = useApp.getState
 
 export const client = new AppClient(
   loopback(() => window.aries.endpoint()),
-  // A session lost within ten seconds of opening backs off when it happens
-  // again (another computer's service that drops each one it takes, through
-  // the relay), instead of being opened anew four times a second.
   { stableMs: 10_000 },
 )
 
-// ---------------------------------------------------------------------------
-// Notices
-
-/** A notice over the main surface for 8 seconds (`store/notice.ts`), with an action (Undo) when it has one. */
 export function notify(message: string, tone: Notice['tone'] = 'info', action?: NoticeAction): void {
   showNotice(message, tone, action)
 }
 
 export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
-
-// ---------------------------------------------------------------------------
-// Records
 
 const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.fromEntries(list.map((x) => [x.id, x]))
 
@@ -189,7 +156,6 @@ export function upsertAgent(agent: Agent): void {
   if (!prev || prev.status !== agent.status) flushPendingStreams(agent.id)
   set((s) => {
     const agents = { ...s.agents, [agent.id]: agent }
-    // Evict cached timeline of archived supervised workers (when not currently pinned) to bound memory.
     if (agent.archived && isSupervisedWorker(agent) && pinnedWatchId !== agent.id && s.timelines[agent.id]) {
       timelineOrder.delete(agent.id)
       const { [agent.id]: _evicted, ...timelines } = s.timelines
@@ -245,9 +211,6 @@ export function loadBoards(): void {
 
 const timelineOrder = new Set<string>()
 const pendingStreams = new Map<string, Timeline>()
-// Opening, reconnecting, and provider replacement can all refresh one
-// conversation at once. Long timelines make an older request slow enough to
-// finish after the newer one, so only the latest tail request may commit.
 const timelineTailRequests = new Map<string, number>()
 const timelineTailEvents = new Map<string, { request: number; events: TimelineTailEvent[] }>()
 let nextTimelineTailRequest = 0
@@ -259,7 +222,6 @@ function touchTimelineOrder(agentId: string): void {
   timelineOrder.add(agentId)
 }
 
-/** Evicts oldest inactive, non-running timelines beyond `max` entries. */
 export function evictTimelines(
   timelines: Record<string, Timeline>,
   agents: Record<string, Agent>,
@@ -313,7 +275,6 @@ function cancelStreamFlush(): void {
   }
 }
 
-/** Commits queued streaming timeline deltas immediately (all agents, or a single agent). */
 export function flushPendingStreams(onlyAgentId?: string): void {
   if (onlyAgentId !== undefined) {
     const queued = pendingStreams.get(onlyAgentId)
@@ -376,24 +337,16 @@ export const openAgentId = (): string | undefined => {
   return view.kind === 'workspace' ? view.agentId : undefined
 }
 
-/** A workspace's agents, oldest first: its tabs. */
 export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
   return Object.values(agents)
     .filter((a) => a.workspaceId === workspaceId && !a.archived && !isSupervisedWorker(a))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-// ---------------------------------------------------------------------------
-// Extension points: what a feature module listens to without touching this file.
-
 type EventHandler = (payload: Json, type: string) => void
 const eventHandlers = new Map<string, Set<EventHandler>>()
 const connectedHandlers = new Set<() => void>()
 
-/**
- * Called with every service event of `type` (`'*'` for all of them), after
- * this store has applied it. Returns the unsubscribe.
- */
 export function onServiceEvent(type: string, handler: EventHandler): () => void {
   const set = eventHandlers.get(type) ?? new Set()
   set.add(handler)
@@ -401,7 +354,6 @@ export function onServiceEvent(type: string, handler: EventHandler): () => void 
   return () => set.delete(handler)
 }
 
-/** Called on every (re)connect, once the service is there: load what you keep. */
 export function onConnected(handler: () => void): () => void {
   connectedHandlers.add(handler)
   if (client.state.status === 'open') handler()
@@ -420,9 +372,6 @@ function emit(type: string, payload: Json): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Connection
-
 let started = false
 
 export function startClient(): void {
@@ -439,7 +388,6 @@ export function startClient(): void {
   client.start()
 }
 
-/** Everything as it is now: on every (re)connect. */
 async function sync(): Promise<void> {
   for (const handler of connectedHandlers) {
     try {
@@ -478,7 +426,6 @@ async function sync(): Promise<void> {
       const loaded = agentsOf(p)
       set({ agents: byId(loaded) })
       syncTimelineSubscription()
-      // Quietly fetch tail timelines of already-running supervised workers so live activity tooltips work immediately.
       for (const a of loaded) {
         if (!a.archived && isSupervisedWorker(a) && isRunning(a) && !get().timelines[a.id]) {
           void fetchTimelineTail(a.id)
@@ -488,14 +435,12 @@ async function sync(): Promise<void> {
     client.request('get_providers_snapshot_request').then(setProviders),
   ])
     .catch(failed('Could not load'))
-    // What came is shown: Home opens what was open last, or the new conversation.
     .finally(() => client.state.status === 'open' && set({ loaded: true }))
   loadLabels()
   loadBoards()
   loadSidebarGroups()
 }
 
-/** The sidebar's groups, from the service. One from before them has none, quietly. */
 export function loadSidebarGroups(): void {
   client
     .request('sidebar.group.list.request')
@@ -503,7 +448,6 @@ export function loadSidebarGroups(): void {
     .catch(() => {})
 }
 
-/** The sidebar's groups set (made, renamed, moved, taken away): shown at once, kept by the service. */
 export function saveSidebarGroups(groups: UserGroup[]): void {
   set({ sidebarGroups: groups })
   client
@@ -515,7 +459,6 @@ export function saveSidebarGroups(groups: UserGroup[]): void {
     })
 }
 
-/** A conversation put in a group, or (`null`) in none. */
 export function setAgentGroup(agentId: string, groupId: string | null): void {
   const agent = get().agents[agentId]
   if (agent) {
@@ -527,7 +470,6 @@ export function setAgentGroup(agentId: string, groupId: string | null): void {
     .catch(failed('Could not move the conversation'))
 }
 
-/** The workspace labels' colours. A service from before them says so, quietly. */
 export function loadLabels(): void {
   client
     .request('workspace.label.list.request')
@@ -643,14 +585,12 @@ function onEvent(type: string, payload: Json): void {
           }
           return
         }
-        // A finished turn: the service's own record replaces the rows the deltas built.
         case 'turn_completed':
         case 'turn_failed':
         case 'turn_canceled':
           flushPendingStreams(agentId)
           if (openAgentId() === agentId || watchedAgentIds.has(agentId)) {
             void loadTimeline(agentId, { quiet: true })
-            // Finished in front of you: nothing unread.
             if (openAgentId() === agentId && document.hasFocus()) clearAttention(agentId)
           }
           refetchAgent(agentId)
@@ -679,14 +619,10 @@ function onEvent(type: string, payload: Json): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Timelines
-
 const watchedAgentIds = new Set<string>()
 let pinnedWatchId: string | null = null
 let lastSubscribedKey = ''
 
-/** Keeps an auxiliary agent (e.g. the worker open in the right pane) subscribed alongside the active conversation. */
 export function setPinnedWatchAgent(agentId: string | null): void {
   if (pinnedWatchId === agentId) return
   pinnedWatchId = agentId
@@ -713,11 +649,9 @@ function syncTimelineSubscription(extraId?: string): void {
   })
 }
 
-/** A page of a conversation, the long outputs in it cut (`wholeTool` has one whole). */
 const askTimeline = (agentId: string, body: Json) =>
   client.request('fetch_agent_timeline_request', { agentId, ...body, brief: true, projection: 'projected' })
 
-/** Brings a conversation's rows up to date; throws when they did not come. */
 async function refresh(agentId: string): Promise<void> {
   const request = ++nextTimelineTailRequest
   const stale = () => timelineTailRequests.get(agentId) !== request
@@ -729,7 +663,6 @@ async function refresh(agentId: string): Promise<void> {
       current: () => pendingStreams.get(agentId) ?? get().timelines[agentId],
       events: () => timelineTailEvents.get(agentId)?.events ?? [],
       stale,
-      // Rows sent from here that the record does not have yet stay.
       keepUnconfirmed,
     })
     if (!fresh || stale()) return
@@ -749,10 +682,8 @@ async function refresh(agentId: string): Promise<void> {
   }
 }
 
-/** A running worker's latest rows, for its live line: best-effort. */
 const fetchTimelineTail = (agentId: string): Promise<void> => refresh(agentId).catch(() => {})
 
-/** A rewind to before `messageId` done: the message and what followed it gone from the screen at once. */
 export function cutTimeline(agentId: string, messageId: string): void {
   patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
 }
@@ -767,7 +698,6 @@ export async function loadTimeline(agentId: string, { quiet = false } = {}): Pro
   }
 }
 
-/** The last user message sent from here when the record does not have it yet. */
 function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
   const last = shown[shown.length - 1]
   if (last?.kind !== 'user' || !last.messageId) return record
@@ -794,16 +724,12 @@ export async function loadOlder(agentId: string): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Navigation
-
 export function showHome(): void {
   set({ view: { kind: 'home' }, drafting: null })
 }
 
 export function showPage(page: string, params?: Record<string, string>): void {
   const { view, drafting, returnTo } = useApp.getState()
-  // From one page to another, Back still goes to where the first was opened from.
   set({
     view: { kind: 'page', page, params },
     drafting: null,
@@ -811,7 +737,6 @@ export function showPage(page: string, params?: Record<string, string>): void {
   })
 }
 
-/** A page's Back: to where it was opened from (the home screen, if nothing). */
 export function goBack(): void {
   const { returnTo } = useApp.getState()
   set({ view: returnTo?.view ?? { kind: 'home' }, drafting: returnTo?.drafting ?? null, returnTo: null })
@@ -821,7 +746,6 @@ export function showNewWorkspace(projectId?: string): void {
   set({ view: { kind: 'new', projectId }, drafting: null })
 }
 
-/** A new conversation in project `projectId`, at once: a blank chat whose first message makes it (the project's + and ⌘T). */
 export function newChatIn(projectId: string): void {
   for (const listener of newChatListeners) listener(projectId)
   set({ view: { kind: 'new', projectId, scoped: true }, drafting: null })
@@ -829,13 +753,11 @@ export function newChatIn(projectId: string): void {
 
 const newChatListeners = new Set<(projectId: string) => void>()
 
-/** Told when a project's new conversation opens (the sidebar unfolds the project). */
 export function onNewChat(listener: (projectId: string) => void): () => void {
   newChatListeners.add(listener)
   return () => newChatListeners.delete(listener)
 }
 
-/** ⌘T: a new conversation in the open conversation's project, else the New workspace screen. */
 export function newChatHere(): void {
   const { view, workspaces } = get()
   const projectId =
@@ -851,7 +773,6 @@ export function newChatHere(): void {
 export function openWorkspace(workspaceId: string): void {
   const state = get()
   const agents = agentsOfWorkspace(state.agents, workspaceId)
-  // The one last spoken to.
   const agent = [...agents].sort((a, b) =>
     (b.lastUserMessageAt || b.updatedAt).localeCompare(a.lastUserMessageAt || a.updatedAt),
   )[0]
@@ -862,7 +783,6 @@ export function openWorkspace(workspaceId: string): void {
   }
 }
 
-/** The agent, and its workspace, seen: no dot left for them. */
 export function clearAttention(agentId: string): void {
   const agent = get().agents[agentId]
   client.request('clear_agent_attention', { agentId }).catch(() => {})
@@ -884,21 +804,15 @@ export function draftAgent(workspaceId: string): void {
   set({ view: { kind: 'workspace', workspaceId }, drafting: workspaceId })
 }
 
-// ---------------------------------------------------------------------------
-// Agents
-
-/** What else a message may carry: pictures, files, how it joins a turn under way. */
 export interface SendExtra {
   images?: Json[]
   attachments?: Json[]
-  /** `steer` (into the turn) or `interrupt` (stops it first); none while idle. */
   activeTurnBehavior?: string
   messageId?: string
 }
 
 export async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
   const messageId = extra.messageId ?? crypto.randomUUID()
-  // Archived, and opened as it was: a message brings it back first.
   const archived = get().agents[agentId]
   if (archived?.archived) {
     try {
@@ -934,12 +848,10 @@ export function stopAgent(agentId: string): void {
   client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
 }
 
-/** A conversation that waits for its usage limit to lift stays stopped (`Agent.continueAt`). */
 export function cancelContinue(agentId: string): void {
   client.request('agent.continue.cancel.request', { agentId }).catch(failed('Could not turn it off'))
 }
 
-/** Wakes a pending host-level network recovery timer immediately; returns true if one was waiting. */
 export async function retryRecovery(agentId: string): Promise<boolean> {
   try {
     const res = (await client.request('retry_agent_request', { agentId })) as { woken?: boolean } | null
@@ -959,15 +871,11 @@ export function answerPermission(
   if (options.actionId) response.selectedActionId = options.actionId
   if (options.updatedInput) response.updatedInput = options.updatedInput
   if (!allow) response.message = 'Dismissed by user'
-  // The permission's own id goes in `requestId`; the service answers with
-  // `agent_permission_resolved`, not a response.
   client.send('agent_permission_response', { agentId, requestId: permissionId, response })
-  // Shown answered at once; the service's record follows.
   const agent = get().agents[agentId]
   if (agent) upsertAgent({ ...agent, pending: agent.pending.filter((p) => p.id !== permissionId) })
 }
 
-/** Someone started on an answer to a question that would go on without one: it waits for them now. */
 export function snoozePermission(agentId: string, permissionId: string): void {
   const agent = get().agents[agentId]
   const pending = agent?.pending.find((p) => p.id === permissionId)
@@ -999,7 +907,6 @@ export function renameAgent(agentId: string, name: string): void {
     .catch(failed('Could not rename'))
 }
 
-/** Pins a conversation on its own: under "Pinned", not under its workspace. */
 export function pinAgent(agentId: string, pinned: boolean): void {
   const agent = get().agents[agentId]
   if (agent) upsertAgent({ ...agent, pinned })
@@ -1008,7 +915,6 @@ export function pinAgent(agentId: string, pinned: boolean): void {
     .catch(failed('Could not pin'))
 }
 
-/** Mutes a conversation: it notifies only of a question, an approval or a failure. */
 export function muteAgent(agentId: string, muted: boolean): void {
   const agent = get().agents[agentId]
   if (agent) upsertAgent({ ...agent, muted })
@@ -1017,22 +923,13 @@ export function muteAgent(agentId: string, muted: boolean): void {
     .catch(failed('Could not change its notifications'))
 }
 
-// ---------------------------------------------------------------------------
-// After an archive: the row beside it
-
 type SidebarRow = { kind: 'conversation'; agentId: string } | { kind: 'workspace'; workspaceId: string }
 
-/** The sidebar's rows as it lists them now, top to bottom (the sidebar hands it in). */
 let sidebarRows: () => SidebarRow[] = () => []
 export function setSidebarRows(rows: () => SidebarRow[]): void {
   sidebarRows = rows
 }
 
-/**
- * When the row open goes (archived), as Claude's: the row under it opens,
- * else the one above; `gone` says which rows go with it. False when there
- * is none (or the open one is not a row).
- */
 function openBeside(gone: (row: SidebarRow) => boolean): boolean {
   const view = get().view
   if (view.kind !== 'workspace') return false
@@ -1059,7 +956,6 @@ export function archiveAgent(agentId: string): void {
     const workspaceId = view.workspaceId
     const others = agentsOfWorkspace(agents, workspaceId).some((a) => a.id !== agentId)
     const ownRow = sidebarRows().some((r) => r.kind === 'workspace' && r.workspaceId === workspaceId)
-    // Its workspace's other conversations stay where they are (one row); else the row beside it.
     if (others && ownRow) openWorkspace(workspaceId)
     else if (
       !openBeside((r) => (r.kind === 'conversation' ? r.agentId === agentId : r.workspaceId === workspaceId && !others))
@@ -1095,7 +991,6 @@ export function setAgentAdditionalDirectories(agentId: string, additionalDirecto
     .catch(failed('Could not update additional folders'))
 }
 
-/** A new agent in an existing workspace. */
 export async function createAgent(workspaceId: string, input: NewAgent): Promise<boolean> {
   const workspace = get().workspaces[workspaceId]
   if (!workspace) return false
@@ -1118,11 +1013,6 @@ export async function createAgent(workspaceId: string, input: NewAgent): Promise
   }
 }
 
-/**
- * A new conversation opens with its first message already in it, as it was
- * shown while the agent was being made: not empty, with a spinner, until
- * the record comes (it keeps the row until the record has it).
- */
 function seedFirstMessage(agentId: string, input: NewAgent): void {
   if (get().timelines[agentId]?.items.length || !input.prompt.trim()) return
   patchTimeline(agentId, () => ({
@@ -1134,11 +1024,9 @@ export interface NewWorkspace extends NewAgent {
   project: Project
   worktree: boolean
   branchName?: string
-  /** The branch a worktree starts from; none, the default branch. */
   baseBranch?: string
 }
 
-/** Opens the workspace made (`workspace.create.response`), its first message in it. */
 export function openMade(payload: Json, input: NewAgent): void {
   const workspace = workspaceOf(payload.workspace)
   if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
@@ -1152,7 +1040,6 @@ export function openMade(payload: Json, input: NewAgent): void {
   }
 }
 
-/** A workspace and its first agent, in one request. */
 export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
   const path = input.project.rootPath
   const source: Json = input.worktree
@@ -1177,9 +1064,6 @@ export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
     return false
   }
 }
-
-// ---------------------------------------------------------------------------
-// Projects and workspaces
 
 export async function addProject(): Promise<void> {
   const cwd = await window.aries.pickFolder()
@@ -1206,7 +1090,6 @@ export function pinWorkspace(workspaceId: string, pinned: boolean): void {
   client.request('workspace.pin.set.request', { workspaceId, pinned }).catch(failed('Could not pin'))
 }
 
-/** Archives a workspace (the one open: the row beside it opens, else home), with Undo on the notice. */
 export function archiveWorkspace(workspaceId: string): void {
   const { view, agents } = get()
   if (view.kind === 'workspace' && view.workspaceId === workspaceId) {
@@ -1223,12 +1106,10 @@ export function archiveWorkspace(workspaceId: string): void {
   })
 }
 
-/** Its row shows a dot again, as an unread one does. */
 export function markUnread(workspaceId: string): void {
   client.request('workspace.mark_unread.request', { workspaceId }).catch(failed('Could not mark it unread'))
 }
 
-/** Restores a workspace's files when its folder went missing. */
 export function recoverWorkspace(workspaceId: string): void {
   client
     .request('workspace.recovery.restore.request', { workspaceId }, 120_000)
@@ -1239,7 +1120,6 @@ export function recoverWorkspace(workspaceId: string): void {
     .catch(failed('Could not recover'))
 }
 
-/** Gives a workspace label `name` (made with `color` if it is new), or takes it away. */
 export function setLabel(workspaceId: string, name: string, color: string, assigned: boolean): void {
   set((s) => {
     const w = s.workspaces[workspaceId]

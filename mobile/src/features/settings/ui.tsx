@@ -1,8 +1,3 @@
-// An inset grouped list, as iOS Settings draws one: a section's caption,
-// its card of rows (hairlines between them, indented past the inset), a
-// note under it; the rows' controls: a switch, a choice from a native menu,
-// a segmented control, a stepper.
-
 import { MenuView } from '@react-native-menu/menu'
 import { Children, Fragment, isValidElement, type ReactNode } from 'react'
 import { Platform, Pressable, Switch, Text, View } from 'react-native'
@@ -29,7 +24,6 @@ export function Section({ title, footer, children }: { title?: string; footer?: 
 
 type Glyph = Pick<IconProps, 'sf' | 'md'>
 
-/** A row: its title and a hint under it, what goes on its right; pressed, `onPress`. */
 export function Row({
   title,
   hint,
@@ -69,7 +63,6 @@ export function Row({
   )
 }
 
-/** A row with a switch. */
 export function SwitchRow({
   title,
   hint,
@@ -91,7 +84,6 @@ export function SwitchRow({
         onValueChange={onChange}
         disabled={disabled}
         trackColor={{ true: typeof primary === 'string' ? primary : undefined }}
-        // Android tints an on switch's thumb with the theme's accent, not the track's colour: white on it instead.
         thumbColor={Platform.OS === 'android' && value ? '#ffffff' : undefined}
         accessibilityLabel={title}
       />
@@ -102,15 +94,9 @@ export function SwitchRow({
 export interface Choice<T extends string> {
   id: T
   label: string
-  /** A line under it in the menu. */
   subtitle?: string
 }
 
-/**
- * A row whose value is one of `choices`, picked from the system's menu. The menu hangs from the value on the
- * right, as iOS Settings' pull-down buttons do, not from the middle of the row over its title; the whole row
- * opens it.
- */
 export function ChoiceRow<T extends string>({
   title,
   hint,
@@ -147,9 +133,6 @@ export function ChoiceRow<T extends string>({
       <Icon sf="chevron.up.chevron.down" md="unfold-more" size={13} color="muted-foreground" />
     </View>
   )
-  // Android: the menu wraps the whole row. Its native view takes touches only inside its own bounds (the hit
-  // slop iOS's relies on goes through a parent view, which a flattened row may not have), so past the value
-  // most of the row would do nothing. Anchored right, its popup still hangs from the value.
   if (Platform.OS === 'android')
     return (
       <MenuView isAnchoredToRight actions={actions} onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}>
@@ -163,7 +146,6 @@ export function ChoiceRow<T extends string>({
       <MenuView
         isAnchoredToRight
         preferredMenuElementOrder="fixed"
-        // The row's whole width, its height: the value is where the menu shows, not all it takes to open it.
         hitSlop={{ top: 20, bottom: 20, left: 600, right: 16 }}
         actions={actions}
         onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
@@ -174,7 +156,6 @@ export function ChoiceRow<T extends string>({
   )
 }
 
-/** A small segmented control. */
 export function Segmented<T extends string>({
   value,
   choices,
@@ -209,7 +190,6 @@ export function Segmented<T extends string>({
   )
 }
 
-/** − value +, as iOS's stepper; the value pressed, `onReset`. */
 export function Stepper({
   value,
   onMinus,
@@ -259,7 +239,6 @@ export function Stepper({
   )
 }
 
-/** A small status dot. */
 export function Dot({ tone }: { tone: 'success' | 'warning' | 'destructive' | 'muted' | 'faint' }) {
   const bg =
     tone === 'success'
@@ -274,7 +253,6 @@ export function Dot({ tone }: { tone: 'success' | 'warning' | 'destructive' | 'm
   return <View className={`size-2 rounded-full ${bg}`} />
 }
 
-/** A small button inside a row ("Clear", "Rename"). */
 export function RowButton({
   label,
   onPress,

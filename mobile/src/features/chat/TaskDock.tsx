@@ -1,7 +1,3 @@
-// The conversation's single active (incomplete) task list pinned above the
-// phone composer: a compact one-line progress bar that expands on tap so the
-// checklist never duplicates across turns or scrolls out of reach.
-
 import { memo, useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { activeTodos, type Earlier, type Item, type TodoLine } from '@aries/core/timeline'
@@ -9,7 +5,6 @@ import { Icon } from '@/components/Icon'
 import { useApp } from '@/lib/app'
 import { tf, useZh } from '@/lib/i18n'
 
-/** `activeTodos` once per timeline snapshot: every store commit runs the selector, only a new `items` scans. */
 const todosOf = new WeakMap<Item[], TodoLine[] | null>()
 
 function cachedActiveTodos(items: Item[] | undefined, earlier: Earlier | undefined): TodoLine[] | null {
@@ -21,10 +16,6 @@ function cachedActiveTodos(items: Item[] | undefined, earlier: Earlier | undefin
   return todos
 }
 
-/**
- * Reads the conversation's own active checklist: the todo item's `lines`, the same array
- * until the list itself changes, so a streamed reply never re-renders the dock.
- */
 export const TaskDock = memo(function TaskDock({ agentId, running }: { agentId: string; running: boolean }) {
   useZh()
   const todos = useApp((s) => cachedActiveTodos(s.timelines[agentId]?.items, s.timelines[agentId]?.earlier))

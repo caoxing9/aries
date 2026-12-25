@@ -1,8 +1,3 @@
-// The pages' dialogs, the palette and the pull requests, screenshotted in
-// English and Chinese (`e2e/shots/parity-dialogs-<lang>-*`):
-// add project, a project's menu, rename and settings, import projects,
-// an update, ⌘K. (Feedback and labels are the frame's; where links open, the timeline's.)
-//   pnpm run build && node e2e/parity-pages-dialogs.mjs [en|zh]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -12,7 +7,6 @@ const langs = process.argv[2] ? [process.argv[2]] : ['en', 'zh']
 for (const lang of langs) {
   const zh = lang === 'zh'
   const tr = (en, cn) => (zh ? cn : en)
-  // No GitHub account of the person running it.
   const t = await launch({ env: { ARIES_LANG: lang, GH_TOKEN: '', GITHUB_TOKEN: '', GH_CONFIG_DIR: '/nonexistent' } })
   const { page } = t
   const aside = page.locator('aside')
@@ -57,7 +51,6 @@ for (const lang of langs) {
     await esc()
 
     step('add project')
-    // From the new conversation page (the projects' + opens it, as Claude's): the project chip's New project folder….
     await page.keyboard.press('Meta+n')
     await page.getByTestId('project-picker').click()
     await page.getByRole('menuitem', { name: tr('New project folder…', '新建项目文件夹…') }).click()
@@ -113,7 +106,6 @@ for (const lang of langs) {
       })
     writeFileSync(join(kept, `${id}.jsonl`), `${line('user', { role: 'user', content: 'Refactor the parser' }, 1)}\n`)
     await page.keyboard.press('Meta+n')
-    // On the new workspace page, from the project chip under the composer.
     await page.getByTestId('project-picker').click()
     await page.getByRole('menuitem', { name: tr('Import projects', '导入项目') }).click()
     await dialog

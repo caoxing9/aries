@@ -1,9 +1,3 @@
-// Artifacts: everything the agents made, on every project, in one list (as
-// Magpie's Artifacts page): the pages, pictures, videos and documents their
-// conversations wrote or named that are on this computer now, newest first.
-// Pressing one shows it large; its menu opens it, shows it in the Finder or
-// goes to the conversation that made it.
-
 import {
   AppWindow,
   Check,
@@ -41,19 +35,15 @@ import { create } from 'zustand'
 type Json = Record<string, unknown>
 
 interface State {
-  /** Everything made, newest first; `null` until the first answer. */
   list: Artifact[] | null
   failed: boolean
-  /** The tab: `media` (pages, pictures, videos) or a kind. */
   kind: string
-  /** The agent (provider id) that made them. */
   provider: string | null
   query: string
 }
 
 const useArtifacts = create<State>(() => ({ list: null, failed: false, kind: MEDIA, provider: null, query: '' }))
 
-/** Asks the service for what every conversation made. */
 export function loadAllArtifacts(): void {
   client
     .request('agent.artifacts.request', { scope: 'all' })
@@ -66,7 +56,6 @@ export function loadAllArtifacts(): void {
     .catch(() => useArtifacts.setState((s) => ({ list: s.list ?? [], failed: true })))
 }
 
-/** The kinds a list can be narrowed to, in order, with their words. */
 const KINDS: [string, string][] = [
   ['page', 'Pages'],
   ['image', 'Images'],
@@ -101,7 +90,6 @@ function ArtifactsPage() {
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const providers = useApp((s) => s.providers)
-  // `onConnected` fires immediately when already connected, and again on reconnect.
   useEffect(() => onConnected(loadAllArtifacts), [])
   const rows = useMemo(
     () =>
@@ -294,7 +282,6 @@ function ArtifactsPage() {
           </SectionCard>
         )}
       </div>
-      {/* The viewer is the conversation's header item: on this page nothing else mounts it. */}
       <ArtifactsViewer />
     </TitledPage>
   )

@@ -71,7 +71,6 @@ describe('organizing the sidebar', () => {
       { id: 'g1', name: 'Acme' },
       { id: 'g2', name: 'Empty' },
     ]
-    // a3 is in w1, a5 in w2: one customer across two folders. a1's group is gone.
     const shown = [
       agent('a1', { group: 'gone' }),
       agent('a2', { provider: 'codex' }),

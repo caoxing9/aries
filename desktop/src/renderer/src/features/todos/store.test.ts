@@ -35,7 +35,6 @@ describe('todos/store', () => {
     const b = stubItem({ id: 'b', revision: 1, updatedAt: 200 })
     const prev = [a, b]
 
-    // Identical data returns the exact same array and item references.
     const same = reconcileTodoItems(prev, [
       stubItem({ id: 'a', revision: 2, updatedAt: 100 }),
       stubItem({ id: 'b', revision: 1, updatedAt: 200 }),
@@ -44,7 +43,6 @@ describe('todos/store', () => {
     expect(same[0]).toBe(a)
     expect(same[1]).toBe(b)
 
-    // Updating one item replaces only that item, keeping the other reference stable.
     const next = reconcileTodoItems(prev, [
       stubItem({ id: 'a', revision: 2, updatedAt: 100 }),
       stubItem({ id: 'b', revision: 2, updatedAt: 300, title: 'Updated' }),
@@ -67,7 +65,6 @@ describe('todos/store', () => {
     expect(useTodos.getState().loaded).toBe(true)
     expect(useTodos.getState().loading).toBe(false)
 
-    // Subsequent background refresh must not flip loading back to true.
     const p2 = loadTodos()
     expect(useTodos.getState().loading).toBe(false)
     resolveReq({ enabled: true, items: [stubItem({ id: 'a' })] })
@@ -144,7 +141,6 @@ describe('todos/sound', () => {
       addEventListener: vi.fn(),
     })
 
-    // Repeated checks hit localStorage only once.
     expect(isTodoSoundEnabled()).toBe(true)
     expect(isTodoSoundEnabled()).toBe(true)
     expect(getItem).toHaveBeenCalledTimes(1)
@@ -152,15 +148,12 @@ describe('todos/sound', () => {
     playTodoSound('tick')
     expect(suspend).not.toHaveBeenCalled()
 
-    // After idle timeout, AudioContext suspends so CoreAudio isn't kept awake.
     vi.advanceTimersByTime(2500)
     expect(suspend).toHaveBeenCalledTimes(1)
 
-    // Next sound cleanly resumes the suspended AudioContext.
     playTodoSound('tick')
     expect(resume).toHaveBeenCalledTimes(1)
 
-    // Turning sound off updates cache and suspends immediately.
     setTodoSoundEnabled(false)
     expect(isTodoSoundEnabled()).toBe(false)
     expect(getItem).toHaveBeenCalledTimes(1)

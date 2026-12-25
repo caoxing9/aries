@@ -1,9 +1,3 @@
-// GitHub pull requests state and navigation: the inbox cache, individual PR
-// view/checks/diff cache (stale-while-revalidate), the right explorer's
-// dynamic PR panel with PR-to-PR back history, and opening PR links from
-// anywhere in the app. Pure state (no React UI imports), so Markdown and
-// timeline components can import it without circular dependencies.
-
 import { create } from 'zustand'
 import type { PullRequestRef, PullRequestTab } from '@aries/core/github'
 import { notify, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
@@ -19,7 +13,6 @@ type Json = Record<string, unknown>
 export const PR_PANEL = 'pull-request'
 
 export interface Filters {
-  /** Open, draft, merged, closed. */
   status: [boolean, boolean, boolean, boolean]
   hidden: string[]
   time: 'all' | 'day' | 'week' | 'month'
@@ -70,15 +63,10 @@ export type Answer = { ok: true; value: Json } | { ok: false; error: string }
 export interface OpenPrTarget {
   repo: string
   number: number
-  /** Original clicked URL (preserves `#issuecomment-…` anchors / query params for browser fallback). */
   url?: string
-  /** Initial tab inferred from `/files` or `/checks` in the URL. */
   tab?: PullRequestTab
-  /** Active conversation id when opened from chat, so Ask / Fix with agent fills its composer. */
   agentId?: string
-  /** Active workspace id when opened from a workspace (including a draft conversation). */
   workspaceId?: string
-  /** Monotonic stamp so re-clicking the same PR (e.g. with `/files`) still updates tab and refreshes. */
   openedAt: number
 }
 
@@ -88,13 +76,9 @@ interface InboxState {
   filters: Filters
   selected: [string, number] | null
   limits: Record<string, number>
-  /** `repo#number` → its `updatedAt` when last seen: one updated since is new again. */
   seen: Record<string, string>
-  /** The right explorer's list shows only the pull requests the user opened. */
   mine: boolean
-  /** The pull request currently shown in the right explorer panel. */
   panelPr: OpenPrTarget | null
-  /** Previous PRs viewed in the right explorer panel (for PR-to-PR back navigation). */
   panelHistory: OpenPrTarget[]
 }
 
@@ -143,7 +127,6 @@ export const keyOf = (op: GithubOp): string =>
       ? repoKey(op.root, op.state, op.mine)
       : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`
 
-/** A project folder's own pull requests, in one state (`open`, `merged`, `closed`, `all`); `mine`: the user's of them. */
 export const repoKey = (root: string, state: string, mine = false): string =>
   `repo:${root}#${state}${mine ? ':mine' : ''}`
 export const viewKey = (repo: string, number: number): string => `view:${repo}#${number}`
@@ -151,9 +134,7 @@ export const checksKey = (repo: string, number: number): string => `checks:${rep
 export const diffKey = (repo: string, number: number): string => `diff:${repo}#${number}`
 
 interface FetchOptions {
-  /** Preserve an already-loaded `ok` entry if this refresh fails. */
   keepOnError?: boolean
-  /** Show an error toast when a refresh fails while keeping cached data. */
   notifyOnError?: boolean
 }
 
@@ -235,10 +216,6 @@ export function markSeen(items: InboxItem[]): void {
   })
 }
 
-/**
- * Fetches (or silently refreshes) a PR's metadata and checks.
- * Uses stale-while-revalidate so cached PRs render immediately and update in place.
- */
 export function refreshPullRequest(
   repo: string,
   number: number,
@@ -251,7 +228,6 @@ export function refreshPullRequest(
   }
 }
 
-/** Loads a PR's diff on demand (or forces a refresh when `force` is true). */
 export function loadPullRequestDiff(repo: string, number: number, force = false): void {
   const key = diffKey(repo, number)
   if (!force && get().data[key]?.ok) return
@@ -266,7 +242,6 @@ export function select(repo: string, number: number): void {
 }
 
 export function act(repo: string, number: number, action: string): void {
-  // What its checks and the inbox say may change with it, once it is done.
   void fetchOp({ op: 'act', repo, number, action }).then((ok) => {
     if (!ok) return
     void fetchOp({ op: 'checks', repo, number }, { keepOnError: true })
@@ -278,7 +253,6 @@ export function commentOnPr(repo: string, number: number, body: string): Promise
   return fetchOp({ op: 'comment', repo, number, body })
 }
 
-/** The project folder here of `repo`, as the inbox found it. */
 export function localRoot(repo: string): string | undefined {
   for (const state of STATES) {
     const a = get().data[`inbox:${state}`]
@@ -290,11 +264,6 @@ export function localRoot(repo: string): string | undefined {
   return undefined
 }
 
-/**
- * "Fix with agent" and "Ask": when opened from an active conversation, inserts
- * the prompt into that conversation's composer and focuses it; otherwise starts
- * a new conversation in the repository's local project (if known).
- */
 export function sendPrPromptToAgent(
   prompt: string,
   repo: string,
@@ -332,7 +301,6 @@ export function sendPrPromptToAgent(
   showNewWorkspace(project?.id)
 }
 
-/** Opens pull request `repo#number` on a page of its own; `agent`: the conversation it was opened from. */
 export function openPullRequest(
   repo: string,
   number: number,
@@ -352,14 +320,6 @@ export function openPullRequest(
 const samePr = (a: { repo: string; number: number } | null | undefined, b: { repo: string; number: number }): boolean =>
   !!a && a.repo.toLowerCase() === b.repo.toLowerCase() && a.number === b.number
 
-/**
- * Opens a GitHub pull request link inside Aries, picking the best container for
- * the current view:
- * - In Inbox: selects it directly when visible in the list, else opens the standalone PR page.
- * - In a workspace: opens in the right Explorer PR panel beside the chat (or updates an active PR tab;
- *   falls back to a workspace tab when the window is too narrow for the Explorer).
- * - Elsewhere (Settings, Release Notes, Home, standalone PR page): opens the standalone PR page.
- */
 export function openPullRequestInApp(ref: PullRequestRef, opts: { agentId?: string; workspaceId?: string } = {}): void {
   const app = useApp.getState()
   const { view, workspaces, drafting } = app
@@ -394,7 +354,6 @@ export function openPullRequestInApp(ref: PullRequestRef, opts: { agentId?: stri
       openedAt,
     }
 
-    // If a PR tab is already open in the workspace main area, navigate it in place.
     if (cwd && usePanes.getState().shown[cwd]?.kind === 'pr') {
       showPane(cwd, { kind: 'pr', repo: ref.repo, number: ref.number, url: ref.url, tab: ref.tab, openedAt })
       refreshPullRequest(ref.repo, ref.number, { diff: hasDiff })
@@ -430,7 +389,6 @@ export function openPullRequestInApp(ref: PullRequestRef, opts: { agentId?: stri
   refreshPullRequest(ref.repo, ref.number, { diff: hasDiff })
 }
 
-/** Promotes the right Explorer's PR panel into a full-width workspace tab. */
 export function promotePrToTab(cwd: string, activeTab?: PullRequestTab): void {
   const pr = get().panelPr
   if (!pr) return
@@ -445,7 +403,6 @@ export function promotePrToTab(cwd: string, activeTab?: PullRequestTab): void {
   closeExplorerTab(PR_PANEL)
 }
 
-/** Moves a workspace PR tab back into the right Explorer panel beside the conversation. */
 export function dockPrToPanel(
   pr: { repo: string; number: number; url?: string; tab?: PullRequestTab },
   cwd: string,
@@ -466,18 +423,15 @@ export function dockPrToPanel(
   closePane(cwd)
 }
 
-/** Refreshes the pull requests of the GitHub repository project folder `root` pushes to. */
 export function refreshRepoPrs(root: string, state: string, mine = false): void {
   void fetchOp({ op: 'repo', root, state, limit: INBOX_PAGE, mine }, { keepOnError: true })
 }
 
-/** Whether the right Explorer lists only the user's own pull requests; kept for every folder and the next launch. */
 export function setMine(mine: boolean): void {
   set({ mine })
   write(MINE, mine)
 }
 
-/** Shows pull request `repo#number` in the right Explorer panel, picked from its list. */
 export function showPrInPanel(
   pr: { repo: string; number: number; url?: string },
   opts: { agentId?: string; workspaceId?: string } = {},
@@ -486,12 +440,10 @@ export function showPrInPanel(
   refreshPullRequest(pr.repo, pr.number)
 }
 
-/** Back from a PR in the right Explorer panel to the folder's list. */
 export function closePrInPanel(): void {
   set({ panelPr: null, panelHistory: [] })
 }
 
-/** Navigates back to the previous PR viewed in the right Explorer panel. */
 export function popPrHistory(): void {
   const history = get().panelHistory
   if (!history.length) return
@@ -503,7 +455,6 @@ export function popPrHistory(): void {
   refreshPullRequest(prev.repo, prev.number)
 }
 
-/** Whether a pull request in the inbox changed since it was seen (the sidebar's More dot). */
 export function useInboxUnseen(): boolean {
   return useInbox((st) => inboxItems(st).some((i) => unseen(st.seen, i)))
 }

@@ -37,7 +37,7 @@ function stubItem(partial: Partial<TodoItem>): TodoItem {
 
 describe('todos/lib', () => {
   it('buckets scheduled timestamps logarithmically from days to multi-year', () => {
-    const now = new Date(2026, 11, 16, 10, 0, 0).getTime() // 2026-12-16
+    const now = new Date(2026, 11, 16, 10, 0, 0).getTime()
     expect(horizonBucketFor(now + 2 * DAY, now)).toBe('this_week')
     expect(horizonBucketFor(now + 10 * DAY, now)).toBe('next_week')
     expect(horizonBucketFor(now + 30 * DAY, now)).toBe('next_month')

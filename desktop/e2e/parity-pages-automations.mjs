@@ -1,9 +1,3 @@
-// The automations page, screen by screen, in English and in Chinese: the ones to begin from, the editor new and from a
-// template (each way it repeats, a command and its try), the trigger list,
-// one made (its settings, its runs, paused), one started by an
-// integration's trigger with what it asks, one a plugin brings, and the one
-// that comes with Aries on the GitHub integration's new issues.
-//   pnpm run build && node e2e/parity-pages-automations.mjs
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launch } from './harness.mjs'

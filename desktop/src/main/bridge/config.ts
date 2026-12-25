@@ -1,19 +1,12 @@
-// What the bridge reads of the services on this Mac: where a space's
-// service listens and the
-// credential it takes from this machine, and the relay the first space is
-// set to use (`daemon.relay` in its `config.json`).
-
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstSpaceHome, isObject, readJson } from './files'
 
 export interface LocalEndpoint {
   url: string
-  /** Only offered to the address `aries.pid` names, as the service's CLI does. */
   credential: string | null
 }
 
-/** The service of the space in `home` on this machine. */
 export function discoverIn(home: string): LocalEndpoint {
   const pid = readJson(join(home, 'aries.pid'))
   const pidListen =
@@ -40,13 +33,11 @@ function relayConfig(): { endpoint?: unknown; useTls?: unknown } | null {
   return isObject(v) && isObject(v.daemon) && isObject(v.daemon.relay) ? v.daemon.relay : null
 }
 
-/** The relay the first space is set to use (`host:port`); `null`: none. */
 export function relayEndpoint(): string | null {
   const e = relayConfig()?.endpoint
   return typeof e === 'string' && e ? e : null
 }
 
-/** The relay and whether it is reached over TLS (when it does not say: port 443). */
 export function relayTarget(): { endpoint: string; tls: boolean } | null {
   const endpoint = relayEndpoint()
   if (!endpoint) return null
@@ -54,10 +45,6 @@ export function relayTarget(): { endpoint: string; tls: boolean } | null {
   return { endpoint, tls: typeof tls === 'boolean' ? tls : endpoint.endsWith(':443') }
 }
 
-/**
- * Sets the relay (`host:port`, TLS when the port is 443; empty: none),
- * keeping the rest of the file.
- */
 export function setRelayEndpoint(input: string): void {
   const path = join(firstSpaceHome(), 'config.json')
   let v: Record<string, unknown> = {}

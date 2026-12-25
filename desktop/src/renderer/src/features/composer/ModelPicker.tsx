@@ -1,13 +1,3 @@
-// The composer's model picker, after T3 Code's: a rail of the starred models and of each agent, a search over
-// all of them, the models of the one picked (starred, numbered ⌘1…⌘9, the
-// earlier ones under "Show more"), the model's reasoning levels beside
-// them, and a footer with its speed and other switches. The access mode
-// is its own chip beside it.
-//
-// The rail is the harness: in an open conversation a model of its own
-// agent switches in place, one of another agent continues the
-// conversation there (a fork); a draft takes any.
-
 import {
   Bot,
   Check,
@@ -56,9 +46,7 @@ import {
 } from './controls'
 import { Mark } from './marks'
 
-/** Asks the picker on screen to open (`/model`). */
 export const OPEN_MODEL_PICKER = 'aries:open-model-picker'
-/** Asks the access mode's menu on screen to open (`/permissions`). */
 export const OPEN_MODE_MENU = 'aries:open-mode-menu'
 
 interface Row {
@@ -66,9 +54,7 @@ interface Row {
   agent: string
   model: string
   name: string
-  /** Through a gateway (Magpie): a `provider/model` id. */
   gateway: boolean
-  /** A subscription signed in to another client. */
   subscription: boolean
 }
 
@@ -76,7 +62,6 @@ const keyOf = (r: Row) => `${r.provider}:${r.model}`
 const ALIASES = ['opus', 'sonnet', 'haiku', 'fable', 'default']
 const SUBS = ['claude', 'codex', 'copilot', 'devin', 'grok', 'cursor', 'gemini', 'antigravity', 'qoder']
 
-/** The models `p` runs itself: the agent's own list first, then the service's extras. */
 function rowsOf(p: Provider, local: ReturnType<typeof useLocal.getState>['models']): Row[] {
   const row = (id: string, name: string, description = ''): Row => {
     const prefix = id.includes('/') ? id.slice(0, id.indexOf('/')) : null
@@ -99,7 +84,6 @@ function rowsOf(p: Provider, local: ReturnType<typeof useLocal.getState>['models
   return rows.filter((r) => (p.id !== 'claude' || !r.model.includes('/')) && !forbiddenModel(r.model, r.name))
 }
 
-/** A Claude model's family and version, from its label: `Opus 4.8 1M` is (`opus`, [4, 8]). */
 function familyVersion(label: string): [string, number[]] | null {
   const [first, second] = label.split(/\s+/)
   const f = first?.toLowerCase()
@@ -114,7 +98,6 @@ const older = (a: number[], b: number[]) => {
   return false
 }
 
-/** Each family's models older than its newest (Claude Code's own list has the newest). */
 function olderRows(rows: Row[], selected: string): Set<string> {
   const newest = new Map<string, number[]>()
   for (const r of rows) {
@@ -132,7 +115,6 @@ function olderRows(rows: Row[], selected: string): Set<string> {
   )
 }
 
-/** The picker's chip: the agent's mark, the model, its reasoning (and ⚡ when fast). */
 export function ModelPicker({ target }: { target: ControlTarget }) {
   const c = target.controls
   const [open, setOpen] = useState(false)
@@ -153,7 +135,6 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
     window.addEventListener(OPEN_MODEL_PICKER, onOpen)
     return () => window.removeEventListener(OPEN_MODEL_PICKER, onOpen)
   }, [])
-  // However it opened: a provider switcher may have rewritten the agents' configs since, or new models come out.
   useEffect(() => {
     if (open) freshenModels()
   }, [open])
@@ -170,7 +151,6 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
           )}
         >
           <Mark provider={c.provider} size={18} />
-          {/* Under a narrow composer, the agent's mark alone. */}
           <span className="max-w-56 truncate @max-[420px]/controls:hidden">{name}</span>
           {(thinking || fast) && (
             <span className="flex shrink-0 items-center gap-1 @max-[420px]/controls:hidden">
@@ -206,7 +186,6 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
   const [query, setQuery] = useState('')
   const searching = !!query.trim()
   const search = useRef<HTMLInputElement>(null)
-  // The search has the keys as the panel opens.
   useEffect(() => {
     const timer = setTimeout(() => search.current?.focus(), 30)
     return () => clearTimeout(timer)
@@ -331,8 +310,6 @@ function List({
     let rows: Row[] = []
     for (const p of providers.filter(providerAvailable)) {
       let own = rowsOf(p, local)
-      // The conversation's own model stays listed even when the agent no
-      // longer reports it (Grok Build's list before it is asked again).
       if (p.id === c.provider && c.model && !own.some((r) => r.model === c.model))
         own.push({
           provider: p.id,
@@ -402,7 +379,6 @@ function List({
   const shown = showOlder ? [...view.rows, ...view.earlier] : view.rows
   const numbered = shown.slice(0, 9)
 
-  // ⌘1…⌘9 pick while it is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return
@@ -610,7 +586,6 @@ function Footer({ target }: { target: ControlTarget }) {
   const c = target.controls
   const provider = useProviders().find((p) => p.id === c.provider)
   const local = useLocal((s) => s.models)
-  // A speed choice shows only the speeds this model has, and not at all where it has none.
   const speeds = speedOptions(provider, c.model, local)
   return (
     <div className="flex min-h-[45px] flex-wrap items-center gap-2 border-t border-border/70 bg-foreground/[0.025] px-3 py-2">
@@ -682,10 +657,8 @@ function Footer({ target }: { target: ControlTarget }) {
   )
 }
 
-/** `0.171.0` from a version line (`codex-cli 0.171.0`). */
 const versionOf = (text: string | undefined): string | null => /(\d+(?:\.\d+)+)/.exec(text ?? '')?.[1] ?? null
 
-/** Whether version `a` is newer than `b`, by their numbers. */
 export function newerVersion(a: string, b: string): boolean {
   const x = a.split('.').map(Number)
   const y = b.split('.').map(Number)
@@ -694,7 +667,6 @@ export function newerVersion(a: string, b: string): boolean {
   return false
 }
 
-/** Codex older than its model list: what a refused model means. */
 function CodexBehind() {
   const catalog = versionOf(useLocal((s) => s.codexCatalog) ?? undefined)
   const diagnostic = usePages((s) => s.diagnostics.codex)
@@ -726,7 +698,6 @@ const modeIcon = (id: string) => {
   return Lock
 }
 
-/** The access mode beside the model: its glyph and name (full access in the warning colour), opening its choices upward. */
 export function AccessMode({ target }: { target: ControlTarget }) {
   const c = target.controls
   const [open, setOpen] = useState(false)
@@ -752,7 +723,6 @@ export function AccessMode({ target }: { target: ControlTarget }) {
           )}
         >
           <Icon className="size-3.5" />
-          {/* Under a narrow composer, the mode's mark alone. */}
           <span className="truncate @max-[420px]/controls:hidden">{t(current.label)}</span>
         </button>
       </DropdownMenuTrigger>

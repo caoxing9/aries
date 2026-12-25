@@ -1,9 +1,3 @@
-// Claude Code sessions open somewhere else on this Mac. Claude Code runs
-// a background session (`claude --bg`) until it is stopped and refuses to
-// resume one that runs there: a conversation imported from one cannot be
-// sent to meanwhile. `claude agents --json` lists the live sessions, and
-// `claude stop <id>` ends one (its conversation is kept).
-
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -33,7 +27,6 @@ function run(args: string[]): Promise<{ ok: boolean; out: string; err: string }>
 }
 
 ipcMain.handle('claude:backgroundSessions', async () => {
-  // The test harness runs on a throwaway home: nothing of this Mac's is looked at.
   if (process.env.ARIES_E2E) return []
   const { ok, out } = await run(['agents', '--json'])
   if (!ok) return []

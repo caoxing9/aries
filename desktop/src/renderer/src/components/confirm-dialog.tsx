@@ -11,7 +11,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { buttonVariants } from '@/components/ui/button'
 
-/** Asks before something that cannot be taken back (delete, remove, merge…). */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -31,7 +30,6 @@ export function ConfirmDialog({
   cancel?: ReactNode
   destructive?: boolean
   onConfirm: () => void
-  /** More under the description (a list of what will go, an option). */
   children?: ReactNode
 }) {
   return (

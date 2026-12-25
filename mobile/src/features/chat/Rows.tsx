@@ -1,9 +1,3 @@
-// A conversation's rows on the phone, as the Mac app draws them
-// (desktop/src/renderer/src/features/timeline): the person's bubble, the
-// reply's Markdown, thinking, a tool call, a turn's work folded into a
-// line, the files it changed or made, its task list, errors and notices,
-// and the live line while the agent works.
-
 import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
@@ -125,7 +119,6 @@ export function ToolGlyph({ kind, name = '', size = 14 }: { kind: string; name?:
   return <Icon {...g} size={size} color="faint" />
 }
 
-/** An edit's lines gained and lost. */
 export function Lines({ added, removed }: { added: number; removed: number }) {
   if (added + removed === 0) return null
   return (
@@ -136,7 +129,6 @@ export function Lines({ added, removed }: { added: number; removed: number }) {
   )
 }
 
-/** A menu of `options` (iOS's action sheet; an alert's buttons on Android). */
 export function choose(
   title: string | undefined,
   options: { label: string; destructive?: boolean; run: () => void }[],
@@ -153,10 +145,6 @@ export function choose(
   chooseOnAndroid(title, options)
 }
 
-/**
- * Android's alert holds three buttons and drops the others without a word: two options a page, the third
- * button More (the next page) or, on the last, Cancel. Tapping outside puts it away as Cancel would.
- */
 function chooseOnAndroid(title: string | undefined, options: { label: string; run: () => void }[]): void {
   const last = options.length <= 2
   const page = last ? options : options.slice(0, 2)
@@ -187,10 +175,6 @@ function deliveryStatusStyle(status?: DeliveryStatus): { label: string; bg: stri
   return null
 }
 
-/**
- * A delivered worker's latest reply, a line or two: the only part of the card that reads
- * that worker's timeline, so no other conversation's stream reaches the card.
- */
 function DeliveryExcerpt({ workerId }: { workerId: string }) {
   const items = useApp((s) => s.timelines[workerId]?.items)
   const excerpt = useMemo(() => {
@@ -217,9 +201,6 @@ function OrchestrationDeliveryRow({
   parentAgent: Agent
 }) {
   const providers = useApp((s) => s.providers)
-  // The parent's direct supervised children, archived ones included (so an archived same-label
-  // predecessor keeps a historical card unmatched): one cached O(N) index per `agents` snapshot,
-  // reference-stable across timeline commits and other conversations' updates.
   const workers = useApp((s) => cachedDeliveryCandidates(s.agents, parentAgent.id))
   const [expanded, setExpanded] = useState(false)
 
@@ -527,7 +508,6 @@ function SentNotesMobile({ notes }: { notes: readonly Note[] }) {
   )
 }
 
-/** Under a turn the usage limit stopped: when it goes on by itself, and a way not to. */
 function ContinuesAt({ agentId }: { agentId: string }) {
   const at = useApp((s) => s.agents[agentId]?.continueAt)
   if (!at) return null
@@ -553,26 +533,19 @@ function UserBubble({
   agent: Agent
   onAttach: (text: string) => void
 }) {
-  // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
   const [shown, setShown] = useState<string | null>(null)
   const [notes, afterNotes] = splitNotes(item.text)
   const [quotes, afterQuotes] = splitQuotes(afterNotes)
-  // Another conversation's words, sent after the message for the agent to read, are not shown: its name stands in
-  // the message as a chip.
   const contextAt = afterQuotes.indexOf(CONTEXT_MARK)
   const plainText = contextAt >= 0 ? afterQuotes.slice(0, contextAt).trimEnd() : afterQuotes
   const referred = referredNames(afterQuotes)
-  // Pictures alone: their names were sent as the words, the pictures say it.
   const words = pictures.length && onlyPictureNames(plainText, item.images ?? []) ? '' : plainText
-  // The pictures and files its words name stand in them as chips, as the composer had them; the pictures it does
-  // not name, over it.
   const parts = sentSegments(words)
   const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
   const above = pictures.slice(named)
   let picture = 0
   const scale = useTextScale()
-  // The system's context menu: the bubble lifts out of the conversation with its actions under it, as Messages does.
   const actions: Record<string, () => void> = {
     copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
     attach: () => onAttach(item.text),
@@ -635,9 +608,6 @@ function UserBubble({
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
           <View className="rounded-[18px] bg-bubble px-4 py-2.5">
-            {/* The lines as far apart as the reply's (`Markdown`'s body), a chip among them not pressing on
-                its neighbours. Room under the last line for a chip's lower edge (it sits 4pt low, centred on
-                the words), which the text's own bounds would clip; given back so the bubble keeps its size. */}
             <Text
               className="text-foreground"
               style={{
@@ -653,7 +623,6 @@ function UserBubble({
                     'text' in part ? (
                       splitConversationMentions(part.text, referred).map((c, k, pieces) => {
                         if ('text' in c) return c.text
-                        // As an attachment's chip: a zero-width space before one opening a line carries its height.
                         const prev = k > 0 ? pieces[k - 1] : j > 0 ? undefined : parts[i - 1]
                         const opens =
                           (k === 0 && j === 0 && !prev) || (!!prev && 'text' in prev && prev.text.endsWith('\n'))
@@ -685,9 +654,6 @@ function UserBubble({
                   )
                 }
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
-                // iOS takes a paragraph's line height from its first character: a chip opening one (a view, without
-                // the text's style) would leave its lines at the font's own, closer than 24. A zero-width space
-                // before it carries the style.
                 const prev = parts[i - 1]
                 const opens = !prev || ('text' in prev && prev.text.endsWith('\n'))
                 return [
@@ -709,10 +675,6 @@ function UserBubble({
   )
 }
 
-/**
- * Another conversation a sent message refers to, as the Mac's bubble shows it: a chip with its name; pressed, that
- * conversation (the latest by that name, while it is here).
- */
 export function SentConversationChip({ name, scale }: { name: string; scale: number }) {
   const agentId = useApp((s) => cachedLatestAgentIdByTitle(s.agents, name))
   const chip = (
@@ -746,7 +708,6 @@ export function SentConversationChip({ name, scale }: { name: string; scale: num
   )
 }
 
-/** An attachment named in a sent (or queued) message, in its words: its thumbnail (a file's glyph) and its name; a picture's opens large. */
 export function SentChip({
   name,
   thumb,
@@ -799,7 +760,6 @@ export function SentChip({
 
 const TRACE_SHOWN = 60
 
-/** Accessible native sheet showing a settled turn's timing, step counts, and chronological trace. */
 function TurnTraceModal({
   visible,
   onClose,
@@ -912,12 +872,6 @@ function TurnTraceModal({
   )
 }
 
-/**
- * A reply. Its text is the system's to select: a long press there brings
- * iOS's own menu (Copy, Copy as Markdown, Look Up) and, in that same menu,
- * attaching what is selected as context (plus inspecting turn duration/trace);
- * nothing of ours opens over it.
- */
 function Reply({
   text,
   streaming,
@@ -938,8 +892,6 @@ function Reply({
   onAttach: (text: string) => void
 }) {
   const [traceOpen, setTraceOpen] = useState(false)
-  // The text streams in: read when Attach is pressed, so the menu (and the native view's
-  // `contextMenuItems`) stays the same object for every chunk while still updating on language change.
   const textRef = useRef(text)
   textRef.current = text
   const attachLabel = t('Attach as context')
@@ -991,10 +943,6 @@ function Reply({
   )
 }
 
-/**
- * Standalone turn timing row on mobile: top of turn (owning the live clock in `top-*` placements,
- * settling in place with zero jump) or bottom fallback when a settled turn has no final reply.
- */
 function TurnMetaLine({
   clockScope,
   runHint,
@@ -1190,7 +1138,6 @@ function TodoCard({ item }: { item: Extract<Item, { kind: 'todo' }> }) {
   )
 }
 
-/** Three dots going one after another, in the accent. */
 export function Dots() {
   return (
     <View className="flex-row items-center gap-[3px]">
@@ -1206,7 +1153,6 @@ function Dot({ delay }: { delay: number }) {
   const active = useAppActive()
   const still = useReducedMotion()
   useEffect(() => {
-    // Backgrounded or with reduced motion: no endless loop running unseen (or unwanted).
     if (!active || still) {
       cancelAnimation(o)
       if (still) o.value = 0.6
@@ -1229,7 +1175,6 @@ function Dot({ delay }: { delay: number }) {
   return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
 }
 
-/** While the agent works: Aries's mark being cast, what it is at, and (when a bottom placement owns the clock) how long the turn has run on its matching edge. */
 function LiveLine({
   agent,
   clockScope,
@@ -1246,7 +1191,6 @@ function LiveLine({
   const showClock = isBottomTurnDuration(placement)
   const clockRight = placement === 'bottom-right'
   const [, tick] = useState(0)
-  // The shared 1 s clock (stopped while the app is in the background), not an interval of its own.
   useEffect(() => {
     if (!showClock) return
     return subscribeTick(() => tick((n) => n + 1))
@@ -1278,7 +1222,6 @@ function LiveLine({
   )
 }
 
-/** The files a turn changed or made: folded to its title and line totals, a tap opens the list. */
 function FilesCard({
   title,
   files,
@@ -1288,7 +1231,6 @@ function FilesCard({
   title: string
   files: { path: string; added?: number; removed?: number }[]
   icon: Pick<IconProps, 'sf' | 'md'>
-  /** The conversation the files are of: each opens on its page (a picture drawn, a video played). */
   openFrom?: Agent
 }) {
   const [open, setOpen] = useState(false)
@@ -1358,7 +1300,6 @@ function FilesCard({
   )
 }
 
-/** A file the turn made for the user (`ArtifactMetadata.UserFacing`); pressed, it opens on its page. */
 function ArtifactCard({ artifact: a, agent }: { artifact: ArtifactItem; agent: Agent }) {
   const workspaceDir = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
   const name = a.path.split('/').pop() || a.path
@@ -1467,9 +1408,7 @@ interface RowViewProps {
   agent: Agent
   onToggle: (id: string) => void
   onAttach: (text: string) => void
-  /** A sub-agent's conversation: its rows open its own calls. */
   subId?: string
-  /** Where turn timing renders (`bottom-left` default). */
   turnDuration?: TurnDurationPlacement
 }
 
@@ -1638,7 +1577,6 @@ export const RowView = memo(function RowView({
       const summaryWords = describe(summarize(slice)).trim()
       const hasThought = slice.some((i) => i.kind === 'reasoning' && i.text.trim())
       const words = summaryWords || (hasThought ? (row.group.live ? t('Thinking…') : t('Thought')) : '')
-      // A turn's work that has nothing to say yet: the live line under it already says the agent is at it.
       if (!words) return null
       return (
         <Pressable

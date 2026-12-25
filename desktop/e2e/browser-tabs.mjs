@@ -1,8 +1,3 @@
-// The browser beside the conversation, opened in several tabs: "+" →
-// Browser opens another, each tab keeps its own page and is named by it, a
-// page's link to a new window opens a tab of its own, and closing a tab
-// leaves the others.
-//   pnpm run build && node e2e/browser-tabs.mjs
 import { createServer } from 'node:http'
 import { launch } from './harness.mjs'
 
@@ -24,7 +19,6 @@ const { page } = t
 const step = (name) => console.log(`browser-tabs: ${name}`)
 const explorer = page.getByTestId('explorer')
 const tabNamed = (name) => explorer.getByRole('button', { name: 'Browser' }).filter({ hasText: name })
-/** The pages loaded in the browser tabs, in the tabs' order: each webview's tab and URL. */
 const loaded = () =>
   page.evaluate(() =>
     [...document.querySelectorAll('webview[data-browser-tab]')].map((w) => ({
@@ -36,7 +30,6 @@ const newBrowserTab = async () => {
   await explorer.getByRole('button', { name: 'Open a panel' }).click()
   await page.getByRole('menuitem', { name: 'Browser' }).click()
 }
-/** Types `url` into the address bar of the browser tab shown. */
 const go = async (url) => {
   const address = page.locator('[data-panel="browser"]:not(.invisible)').getByLabel('Search or type a URL')
   await address.fill(url)

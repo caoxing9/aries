@@ -1,9 +1,5 @@
-// Several computers' sessions read as one: their lists by computer, for a
-// screen that shows every computer's conversations at once.
-
 import type { Session, SessionState } from './session'
 
-/** What a list of conversations is made from, of one computer. */
 export type SessionLists = Pick<SessionState, 'projects' | 'workspaces' | 'agents' | 'sidebarGroups'>
 
 export interface Listed {
@@ -13,11 +9,6 @@ export interface Listed {
 
 const FIELDS = ['projects', 'workspaces', 'agents', 'sidebarGroups'] as const
 
-/**
- * The lists of `sessions` (by computer) as a store React reads
- * (`useSyncExternalStore`): the same object until one of the lists changes,
- * a computer's entry the same until one of its own does.
- */
 export function listsOf(sessions: Record<string, Session>): {
   get: () => Record<string, Listed>
   subscribe: (changed: () => void) => () => void

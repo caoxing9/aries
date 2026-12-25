@@ -1,10 +1,3 @@
-// A conversation the plan's usage limit stops halfway goes on by itself once
-// the limit lifts, as Claude Code's does in a terminal left open: it says when
-// under the error, and can be told not to; Settings › Chat turns it off.
-// Claude Code itself runs, signed in to a plan (a made-up token), against a
-// stand-in that answers as Anthropic does at the limit. Screenshots to
-// e2e/shots/continue-after-limit-*.png.
-//   npm run build && node e2e/continue-after-limit.mjs
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer, request as send } from 'node:http'
@@ -21,7 +14,6 @@ const zh = process.env.ARIES_LANG === 'zh'
 const word = (en, cn) => (zh ? cn : en)
 const shot = (name) => t.shot(`continue-after-limit-${name}`)
 
-// Before the mock: so many requests let through, then the limit, until it lifts.
 const config = join(t.serviceHome, 'config.json')
 const mock = new URL(JSON.parse(readFileSync(config, 'utf8')).providers.claude.env.ANTHROPIC_BASE_URL)
 const limit = { after: Infinity, lifts: 0, refused: 0 }
@@ -82,7 +74,6 @@ try {
     throw new Error(`Timed out: ${what}`)
   }
 
-  // It runs a command, and the limit refuses what comes after.
   Object.assign(limit, { after: 1, lifts: Math.floor(Date.now() / 1000) + 25 })
   const made = await t.request('workspace.create.request', {
     source: { kind: 'directory', path: t.project },
@@ -97,18 +88,15 @@ try {
   const away = Date.parse(stopped.continueAt) / 1000 - limit.lifts
   assert.equal(away, 15, 'a little past when the limit lifts')
   await page.getByText(/hit your 5-hour limit/).waitFor()
-  // Its row in the sidebar too: a clock, saying when, held over; not the mark of a failure.
   const row = page.locator('aside [data-testid$="-row"]').filter({ hasText: 'What is in this folder?' }).first()
   const clock = row.locator('[role="img"][data-status="waiting"]')
   await clock.waitFor({ state: 'attached', timeout: 10_000 })
   assert.equal(await row.getAttribute('data-status'), 'waiting')
   assert.match(await clock.getAttribute('title'), word(/^Continues by itself at \d/, /^\d.* 自动继续$/))
-  // The pointer away from the row, whose buttons take the mark's place under it.
   await page.mouse.move(700, 500)
   await shot('waits')
   console.log('  ok  stopped halfway by the limit, it says when it goes on, in its sidebar row too')
 
-  // Nothing pressed.
   await page
     .getByText(word('Usage limit lifted · continued by itself', '用量限制已解除 · 已自动继续'))
     .waitFor({ timeout: 90_000 })
@@ -120,9 +108,6 @@ try {
   await shot('went-on')
   console.log('  ok  the limit lifted, it went on by itself and finished')
 
-  // An hour away, and told not to. Meanwhile on another page: a notification
-  // says when it goes on, Search and its tab show it waiting, and Needs you
-  // does not count it a failure.
   Object.assign(limit, { after: 0, lifts: Math.floor(Date.now() / 1000) + 3600 })
   const footer = page.getByTestId('sidebar-footer')
   await footer.getByRole('button', { name: word('Usage', '用量'), exact: true }).click()
@@ -158,7 +143,6 @@ try {
   await page.getByRole('button', { name: word('Retry', '重试'), exact: true }).waitFor()
   console.log('  ok  told not to, it stays stopped, with its button')
 
-  // Turned off for all.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu', 'settings.open'))
   await page
     .getByRole('button', { name: word('Chat', '对话'), exact: true })

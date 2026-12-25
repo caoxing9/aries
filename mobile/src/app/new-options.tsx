@@ -1,6 +1,3 @@
-// A new conversation's run settings, a row each: the agent, its model (a
-// model its list lacks, by its ID), the model's thinking level, the mode.
-
 import { useEffect } from 'react'
 import { ScrollView } from 'react-native'
 import { providerAvailable } from '@aries/core/model'
@@ -41,7 +38,6 @@ export default function NewOptions() {
     settings.push({
       key: 'model',
       title: t('Model'),
-      // The computer listed none: Claude Code's own names, the model in use (see `pickableModels`).
       options: pickableModels(provider, choice.model).map((m) => ({
         id: m.id,
         label: m.label,

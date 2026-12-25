@@ -1,12 +1,3 @@
-// The projects, each a folding group. The Projects tab lists every
-// conversation in them newest first, one row each, its workspace's name
-// under its title when the project has more than one; a workspace with no
-// conversation yet is a row that starts one, a worktree with none not shown
-// (one left behind). A new conversation picks a workspace to start in: there
-// a workspace's row has its branch or folder, how many agents it has and
-// when it was last active. A project with no workspace yet offers a new
-// conversation in its own folder.
-
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { router } from 'expo-router'
@@ -32,7 +23,6 @@ const NO_WORKERS: Agent[] = []
 type Item =
   | { kind: 'workspace'; workspace: Workspace }
   | { kind: 'start'; project: Project }
-  /** `workspace`: the one it runs in, under its title, when its project has more than one. */
   | { kind: 'conversation'; agent: Agent; workspace?: Workspace }
 
 const itemKey = (item: Item) => {
@@ -72,16 +62,11 @@ export function ProjectList({
   query: string
   header?: React.ReactElement
   onWorkspace: (w: Workspace) => void
-  /** A project with no workspace: a new conversation in its folder. */
   onProject: (p: Project) => void
   bottomInset?: number
-  /** Under a navigation bar: the system insets the list past it. */
   underBar?: boolean
-  /** Each workspace's conversations as rows of their own (the Projects tab), not one row per workspace. */
   conversations?: boolean
-  /** A conversation's row pressed: opened over the list unless the caller goes there another way. */
   onConversation?: (agentId: string) => void
-  /** The screen's pull-to-search (`usePullToSearch`), when the list has one. */
   scroll?: ReturnType<typeof usePullToSearch>
 }) {
   useZh()
@@ -92,15 +77,12 @@ export function ProjectList({
   useEffect(loadFolded, [])
   const searching = !!query.trim()
   const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
-  // Each workspace's conversations counted in one pass (as `agentsOfWorkspace` counts them), not a scan of
-  // every agent for each workspace row.
   const workspaceCounts = useMemo(() => countWorkspaceAgents(agents), [agents])
 
   const sections = useMemo<Section[]>(
     () =>
       projectGroups({ projects, workspaces, agents }, conversations ? '' : query).flatMap(
         ({ project, workspaces: list }) => {
-          // A search shows what it found, folded or not.
           const isFolded = !searching && folded.includes(project.id)
           let items: Item[]
           let count = list.length
@@ -110,7 +92,6 @@ export function ProjectList({
             const q = query.trim().toLowerCase()
             const has = (f: string | undefined) => !!f && f.toLowerCase().includes(q)
             const projectHit = !q || has(project.name) || has(project.rootPath)
-            // Those shown: a worktree with no conversation is one left behind (the phone starts none empty).
             const shownList = list.filter((w) => w.kind !== 'worktree' || workspaceConversations(agents, w.id).length)
             const several = shownList.length > 1
             items = []
@@ -123,19 +104,15 @@ export function ProjectList({
               const shown = workspaceHit ? all : all.filter((a) => has(conversationTitle(a)))
               count += shown.length
               if (!all.length) {
-                // A workspace with no conversation (the project's own folder, its conversations all in
-                // worktrees) is a row only when a search names it: else "0 agents", there for nothing.
                 if (q && workspaceHit) empty.push({ kind: 'workspace', workspace: w })
                 continue
               }
               found.push(...shown.map((agent) => ({ agent, workspace: several ? w : undefined })))
             }
-            // The project's conversations newest first, whichever workspace each is in; then those with none found.
             found.sort((a, b) => newestFirst(a.agent, b.agent))
             items = [...found.map((f): Item => ({ kind: 'conversation', ...f })), ...empty]
             if (!items.length) {
               if (q) return []
-              // Only worktrees left behind: the project starts a conversation, as one with no workspace.
               items = [{ kind: 'start', project }]
             }
           }
@@ -236,7 +213,6 @@ export function ProjectList({
   )
 }
 
-/** How many conversations each workspace has, as `agentsOfWorkspace` has them (live, top-level), in O(N). */
 function countWorkspaceAgents(agents: Record<string, Agent>): Map<string, number> {
   const counts = new Map<string, number>()
   for (const a of Object.values(agents)) {
@@ -246,10 +222,6 @@ function countWorkspaceAgents(agents: Record<string, Agent>): Map<string, number
   return counts
 }
 
-/**
- * The empty list's words: connecting, or nothing there. The only part that reads the link (its state,
- * its round trip), so the link's updates never re-render a list that has projects in it.
- */
 function ProjectListEmpty({ searching }: { searching: boolean }) {
   const link = useLink()
   const loaded = useApp((s) => s.loaded)
@@ -276,7 +248,6 @@ function ProjectListEmpty({ searching }: { searching: boolean }) {
   )
 }
 
-/** A group's header: its chevron, name and count; pressed, it folds. */
 function GroupHeader({ section }: { section: Section }) {
   return (
     <Pressable
@@ -305,7 +276,6 @@ const TONE: Record<RowStatus, { fill: string; color: string }> = {
   idle: { fill: 'bg-muted-foreground/10', color: 'muted-foreground' },
 }
 
-/** Grouped rows' corners and dividers, as iOS's inset lists. */
 const cardRow = (first: boolean, last: boolean) =>
   `mx-4 bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`
 
@@ -357,10 +327,6 @@ const WorkspaceRow = memo(function WorkspaceRow({
   )
 })
 
-/**
- * A conversation, one row the whole of which opens it (as Claude's list): its title, under it the workspace it
- * runs in (when its project has more than one) and how long ago; at the right, what it is doing.
- */
 const ConversationRow = memo(function ConversationRow({
   agentId,
   title,

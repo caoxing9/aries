@@ -1,7 +1,3 @@
-// The app's pages, each driven in the real app against a service of its
-// own: Search, the palette and shortcuts, projects (new folder, settings,
-// rename), automations, plugins, settings, usage, archive and import.
-//   pnpm run build && node e2e/pages.mjs
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -11,8 +7,6 @@ const { page } = t
 const aside = page.locator('aside')
 const main = page.locator('main')
 const step = (name) => console.log(`pages: ${name}`)
-// The sidebar: Search is the palette (the Search page is the palette's "Search"),
-// Plugins is under the foot's "…".
 const nav = async (name) => {
   if (name === 'Search') {
     await t.app.evaluate(({ BrowserWindow }) =>
@@ -96,13 +90,11 @@ try {
   await main.getByRole('heading', { name: 'Plugins' }).waitFor()
   await main.getByText(/Add a plugin/).waitFor({ timeout: 30_000 })
   await t.shot('pages-10-plugins')
-  // Integrations, a page of its own.
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('Integrations')
   await page.keyboard.press('Enter')
   await main.getByText(/Add an integration/).waitFor()
   await t.shot('pages-11-integrations')
-  // An integration of its own, in a folder, added by its path.
   const acme = join(t.home, 'acme')
   mkdirSync(join(acme, '.aries-plugin'), { recursive: true })
   writeFileSync(
@@ -166,7 +158,6 @@ try {
     throw new Error(`config: ${JSON.stringify(config.config)}`)
   if (!config.config?.providers?.claude?.env?.ANTHROPIC_BASE_URL) throw new Error('the patch lost the providers')
   await main.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
-  // The window's own colours, not Playwright's stand-in for them.
   await page.emulateMedia({ colorScheme: null })
   const theme = main.getByRole('tablist', { name: 'Theme' })
   await theme.getByRole('tab', { name: 'Dark' }).click()
@@ -206,14 +197,12 @@ try {
   await page.getByTestId('sidebar-footer').getByRole('button', { name: 'Archive' }).click()
   await main.getByTestId('history-row').first().waitFor()
   await t.shot('pages-17-archive')
-  // Opened as it is, still archived, on the Archive page.
   await main.getByRole('option').first().click()
   const viewing = main.getByTestId('archive-viewing')
   await viewing.waitFor()
   const looked = await t.request('fetch_agent_request', { agentId })
   if (!looked.agent.archivedAt) throw new Error('opening it restored it')
   await t.shot('pages-17b-archive-open')
-  // A message brings it back, and it opens where it lives.
   const reply = viewing.getByRole('textbox').last()
   await reply.fill('One more thing')
   await reply.press('Enter')
@@ -222,7 +211,6 @@ try {
   if (restored.agent.archivedAt) throw new Error('the conversation was not restored')
 
   step('import')
-  // Two sessions Claude Code kept in another folder, not in Aries yet.
   const old = join(t.home, 'old-proj')
   const kept = join(t.home, '.claude', 'projects', '-old-proj')
   mkdirSync(old, { recursive: true })
@@ -250,7 +238,6 @@ try {
   await page.keyboard.press('Enter')
   await main.getByText('Refactor the config parser').waitFor({ timeout: 30_000 })
   await t.shot('pages-18-import-sessions')
-  // Many at once: a folder's tick takes every session in it; a press on a row, that one.
   const bar = main.getByTestId('import-bar')
   const folder = main.getByTestId('import-folder').filter({ hasText: 'old-proj' })
   await folder.getByRole('checkbox').first().click()
@@ -260,7 +247,6 @@ try {
   await bar.getByText('1 session selected').waitFor()
   await bar.getByRole('button', { name: 'Clear' }).click()
   await bar.getByText('1 session selected').waitFor({ state: 'detached' })
-  // Folded away, a folder is its row; a search shows what it finds all the same.
   await folder.getByRole('button', { expanded: true }).click()
   await folder.getByText('Refactor the config parser').waitFor({ state: 'detached' })
   await t.shot('pages-18c-import-folder-folded')
@@ -271,7 +257,6 @@ try {
   await folder.getByText('Why does the build fail on CI?').waitFor()
   await main.getByRole('radio', { name: 'Projects' }).click()
   await main.getByText(/1 folder ·/).waitFor({ timeout: 60_000 })
-  // Nothing is ticked that was not ticked by hand.
   if (await main.getByRole('checkbox', { checked: true }).count()) throw new Error('a project is ticked to begin with')
   if (!(await main.getByRole('button', { name: 'Import', exact: true }).isDisabled()))
     throw new Error('Import is on with no project ticked')
@@ -284,7 +269,6 @@ try {
   await session.getByRole('button', { name: 'Import' }).click()
   await page.getByText('On it.').waitFor({ timeout: 30_000 })
   await t.shot('pages-19b-imported')
-  // The other, ticked and imported from the bar; Back goes to where the page was opened from.
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('Import sessions')
   await page.keyboard.press('Enter')
@@ -309,13 +293,11 @@ try {
   await main.getByTestId('history-bar').getByRole('button', { name: 'Delete permanently' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete permanently' }).click()
   await archived.waitFor({ state: 'detached' })
-  // Claude Code's own session of it stays: one to import again.
   const again = await t.request('fetch_recent_provider_sessions_request', { limit: 50 })
   if (!again.entries.some((e) => e.providerHandleId === '22222222-2222-4222-8222-222222222222'))
     throw new Error('the deleted conversation is not importable')
 
   step('projects')
-  // From the new conversation page (⌘N): the project chip's New project folder….
   await page.keyboard.press('Meta+n')
   await page.getByTestId('new-workspace').waitFor()
   await page.getByTestId('project-picker').click()

@@ -1,7 +1,3 @@
-// The window's layout for the screens: the native report (modules/aries-layout)
-// and the window's size, turned into `Layout` (lib/layout.ts); and the
-// sidebar's state, which outlives a fold.
-
 import * as SecureStore from 'expo-secure-store'
 import { createContext, use, useEffect, useState, type ReactNode } from 'react'
 import { Platform, StyleSheet, useWindowDimensions } from 'react-native'
@@ -27,7 +23,6 @@ const Context = createContext<WindowLayout>({
 export function LayoutProvider({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions()
   const [metrics, setMetrics] = useState<LayoutMetrics | null>(null)
-  // Pairing (no computer yet) is one screen, whatever the window.
   const paired = useHosts((s) => s.current !== null)
   const preferredWidth = useSidebar((s) => s.width)
   useEffect(loadSidebar, [])
@@ -51,12 +46,6 @@ export function useLayout(): WindowLayout {
   return use(Context)
 }
 
-/**
- * The sidebar. `hidden`: put away beside the conversation (split), the conversation the window's
- * width until it is shown again. `open`: floating over it (overlay), until a conversation is picked.
- * `width`: as last dragged, null for the window's own. `hidden` and `width` are kept across launches
- * (as Lody keeps its sidebar's).
- */
 export const useSidebar = create<{ hidden: boolean; open: boolean; width: number | null }>(() => ({
   hidden: false,
   open: false,
@@ -83,7 +72,6 @@ function saveSidebar() {
   SecureStore.setItemAsync(KEY, JSON.stringify({ hidden, width })).catch(() => {})
 }
 
-/** Shows or puts away the sidebar, as the layout has it. */
 export function toggleSidebar(mode: Layout['mode']) {
   if (mode === 'overlay') useSidebar.setState((s) => ({ open: !s.open }))
   else {
@@ -92,7 +80,6 @@ export function toggleSidebar(mode: Layout['mode']) {
   }
 }
 
-/** The sidebar's width as dragged to; null: the window's own again. */
 export function setSidebarWidth(width: number | null) {
   useSidebar.setState({ width: width === null ? null : Math.round(width) })
   saveSidebar()

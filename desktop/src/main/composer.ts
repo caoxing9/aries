@@ -1,16 +1,3 @@
-// What the composer asks of the system:
-//
-// - The models each agent keeps on this computer (`shared/models.ts`).
-// - Dictation: macOS's own, started in the focused field (`startDictation:`
-//   to the first responder, as Edit › Start Dictation does); the Web
-//   Speech API has no recognizer in Electron.
-// - A Terminal window running a command (`claude /hooks`…): a `.command`
-//   file opened.
-// - `/mcp`: Claude Code's MCP servers for a project, asked of it as a
-//   conversation there runs it, and signing in to one: through the Agent
-//   SDK when it is at hand (a global install), else with Claude Code's own
-//   `/mcp` in a Terminal window.
-
 import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -64,9 +51,7 @@ export function localModels(provider: string): LocalModel[] | null {
         }
         if (!newest || at > newest[0]) newest = [at, text]
       }
-    } catch {
-      // No catalog yet.
-    }
+    } catch {}
     return withConfigured(configured, newest ? parseClaude(newest[1]) : null, another)
   }
   if (provider === 'codex') {
@@ -91,7 +76,6 @@ function claudeProgram(): string | null {
   return dirs.map((d) => join(d, 'claude')).find((p) => existsSync(p)) ?? null
 }
 
-/** The Agent SDK installed globally, if anywhere. */
 function agentSdk(): string | null {
   const home = homedir()
   const roots = [
@@ -103,7 +87,6 @@ function agentSdk(): string | null {
   return roots.map((r) => join(r, '@anthropic-ai', 'claude-agent-sdk', 'sdk.mjs')).find((p) => existsSync(p)) ?? null
 }
 
-/** Opens a Terminal window running `command`. */
 export function runInTerminal(command: string): void {
   const path = join(tmpdir(), 'aries-sign-in.command')
   const script = `#!/bin/bash\nclear\necho '${command.replace(/'/g, '')}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Aries.'\n`
@@ -112,7 +95,6 @@ export function runInTerminal(command: string): void {
   void shell.openPath(path)
 }
 
-/** The command a Terminal window runs for `claude /<command>` in the project `dir`. */
 export const terminalCommand = (dir: string, command: string): string =>
   `cd '${dir.replace(/'/g, "'\\''")}' && claude /${command}`
 
@@ -150,7 +132,6 @@ try {
 } catch (e) { say({ error: String(e && e.message || e) }); quit(1); }
 `
 
-/** Runs the SDK script with Electron's own Node: each line it prints, as JSON, to `line`. */
 function runScript(
   sdk: string,
   claude: string,
@@ -174,9 +155,7 @@ function runScript(
         buffer = buffer.slice(at + 1)
         try {
           line(JSON.parse(text) as Record<string, unknown>)
-        } catch {
-          // Not a line of ours.
-        }
+        } catch {}
         at = buffer.indexOf('\n')
       }
     })
@@ -188,16 +167,9 @@ function runScript(
 export const validServer = (name: string): boolean =>
   !!name && name.length <= 120 && /^[\p{L}\p{N} ._:\-@/]+$/u.test(name)
 
-/**
- * The servers a conversation in `cwd` has: Claude Code run as the service
- * runs it, asked before any message (nothing goes to a model, no session is
- * kept). Not `claude mcp list`, which answers for a terminal: there a
- * `.mcp.json`'s servers wait to be approved, which a conversation's do not.
- */
 function askServers(claude: string, cwd: string): Promise<McpServer[]> {
   return new Promise((resolve, reject) => {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
-    // The agents' own environment: with the Finder's `PATH`, a server run by `npx` would fail here only.
     const child = spawn(claude, args, {
       cwd,
       env: serviceEnv(claude),
@@ -213,14 +185,12 @@ function askServers(claude: string, cwd: string): Promise<McpServer[]> {
       clearTimeout(limit)
       clearTimeout(again)
       child.kill()
-      // Some still connecting when the time is up: said as they are.
       if (latest) resolve(latest)
       else reject(new Error(error || 'Claude Code did not say which MCP servers it has'))
     }
     const limit = setTimeout(() => end('Claude Code did not answer in time'), 30_000)
     child.on('error', (e) => end(e.message))
     child.on('close', () => end(stderr.trim()))
-    // It may stop before it has read what it is asked: `close` says so.
     child.stdin.on('error', () => {})
     child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
     createInterface({ input: child.stdout }).on('line', (line) => {
@@ -285,7 +255,6 @@ export function registerComposer(): void {
     return codexCatalogClient(read(codexCatalogPath(read(join(dir, 'config.toml')), dir, homedir())))
   })
   ipcMain.handle('composer:dictate', (_e, stop: unknown) => {
-    // macOS's dictation, into the field that has the keys (Edit › Start Dictation).
     if (process.platform !== 'darwin') return false
     Menu.sendActionToFirstResponder(stop === true ? 'stopDictation:' : 'startDictation:')
     return true

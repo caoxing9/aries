@@ -1,11 +1,3 @@
-// A sidebar worth looking at, for the frame's parity screenshots: three
-// projects (two git repositories and a plain folder), a workspace with two
-// conversations (two rows), a worktree, a pinned workspace and one that
-// waits for a permission. `request` is the harness's (a request straight to
-// the service); `home` the throwaway HOME the projects go in.
-//   import { seedFrame } from './seed-frame.mjs'
-//   await seedFrame(t.request, t.home)
-
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -56,7 +48,6 @@ export async function seedFrame(request, home) {
   const create = (source, cwd, prompt) =>
     request('workspace.create.request', { idempotencyKey: crypto.randomUUID(), source, agent: agent(cwd, prompt) })
 
-  // proj-a: its own folder with two conversations, and a worktree.
   const first = await create({ kind: 'directory', path: a }, a, 'Read the readme and explain the project')
   const workspaceA = first.workspace.id
   const second = await request('create_agent_request', {
@@ -68,7 +59,6 @@ export async function seedFrame(request, home) {
     a,
     'List the files of the login flow',
   )
-  // billing-api: one conversation, pinned; and one waiting for a permission.
   const billing = await create({ kind: 'directory', path: b }, b, 'Read the readme of the billing service')
   await idle(request, [first.agent.id, second.agent.id, tree.agent.id, billing.agent.id])
   await request('workspace.pin.set.request', { workspaceId: billing.workspace.id, pinned: true })

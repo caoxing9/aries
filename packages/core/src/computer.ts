@@ -1,23 +1,12 @@
-// Computer use: a call to Cua Driver (the `cua-driver` MCP server the
-// service gives every session while computer use is on) or to OpenSkydive
-// (`openskydive`, for web pages where the user chose it), as the
-// conversation shows it: what it did, and in which app.
-
 import { t } from './i18n'
 
 type Json = Record<string, unknown>
 
-/**
- * The driver's tool a call made, by the names each CLI gives it: Claude Code's
- * plugin server (`mcp__plugin_aries-computer_cua-driver__click`) or a server
- * of the user's own (`mcp__cua-driver__click`), Codex's `cua-driver.click`.
- */
 export function computerTool(name: string): string | null {
   const m = /(?:^|__|_)(?:cua-driver|openskydive)(?:__|\.)([a-z_]+)$/.exec(name)
   return m ? m[1] : null
 }
 
-/** The app a call acts in, as its input names it. */
 export function computerApp(input: unknown): string {
   if (!input || typeof input !== 'object') return ''
   const at = input as Json
@@ -28,7 +17,6 @@ export function computerApp(input: unknown): string {
   return ''
 }
 
-/** What a call of the driver does, as a verb for its row. */
 export function computerVerb(tool: string): string {
   switch (tool) {
     case 'click':

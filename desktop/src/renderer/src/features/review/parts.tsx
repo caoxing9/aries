@@ -1,10 +1,7 @@
-// Small pieces the review's views share.
-
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { WorkingMark } from '../shell/Mark'
 
-/** `+12 −3` in the code font, green and red. */
 export function Stat({
   additions,
   deletions,
@@ -22,7 +19,6 @@ export function Stat({
   )
 }
 
-/** An empty page's message, centered: a glyph on a soft disc, a title and a line under it. */
 export function EmptyState({
   icon,
   title,
@@ -46,12 +42,10 @@ export function EmptyState({
   )
 }
 
-/** A page still loading: a spinner where its content will be. */
 export function Spinner({ className }: { className?: string }) {
   return <WorkingMark className={cn('size-7', className)} label="Loading" />
 }
 
-/** Two choices side by side, the one picked raised. */
 export function Segmented<T extends string>({
   value,
   options,

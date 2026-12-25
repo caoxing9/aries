@@ -1,18 +1,4 @@
 #!/usr/bin/env node
-// An App Store provisioning profile for one bundle id, made with the App
-// Store Connect API when there is none: the bundle id registered if it is
-// new, and a profile for it with the signing certificate whose serial
-// number is given, the capabilities named turned on first (a profile has
-// the entitlements its bundle id's capabilities give). The release uses it
-// for the app (`dev.aries.app`, with PUSH_NOTIFICATIONS) and the Live
-// Activity's extension (`dev.aries.app.LiveActivity`), so a new id needs no
-// trip to the developer portal.
-//
-//   ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_P8="$(cat AuthKey.p8)" \
-//     node asc-profile.mjs <bundle id> <name> <certificate serial (hex)> <out.mobileprovision> [capability…]
-//
-// The key needs the Admin or App Manager role (with access to certificates,
-// identifiers and profiles). Exits non-zero, saying why, when it cannot.
 
 import { writeFileSync } from 'node:fs'
 import { api, hasKey } from './asc.mjs'
@@ -25,12 +11,10 @@ if (!identifier || !name || !serial || !out || !hasKey) {
 
 const sameSerial = (a, b) => a.replace(/^0+/, '').toLowerCase() === b.replace(/^0+/, '').toLowerCase()
 
-// The certificate, by the serial number of the one the build signs with.
 const certificates = await api('GET', 'certificates?limit=200')
 const certificate = certificates.data.find((c) => sameSerial(c.attributes.serialNumber ?? '', serial))
 if (!certificate) throw new Error(`no certificate with serial ${serial} in this team`)
 
-// The bundle id, registered when new.
 const found = await api('GET', `bundleIds?filter[identifier]=${encodeURIComponent(identifier)}&limit=200`)
 let bundle = found.data.find((b) => b.attributes.identifier === identifier)
 if (!bundle) {
@@ -42,8 +26,6 @@ if (!bundle) {
   ).data
 }
 
-// Its capabilities, turned on when off (which makes its profiles invalid,
-// so a new one is made below).
 if (capabilities.length) {
   const on = await api('GET', `bundleIds/${bundle.id}/bundleIdCapabilities`)
   for (const capabilityType of capabilities) {
@@ -59,7 +41,6 @@ if (capabilities.length) {
   }
 }
 
-// An App Store profile of it with that certificate, made when there is none.
 const profiles = await api('GET', `bundleIds/${bundle.id}/profiles?limit=200`)
 let profile = profiles.data.find(
   (p) => p.attributes.profileType === 'IOS_APP_STORE' && p.attributes.profileState === 'ACTIVE',

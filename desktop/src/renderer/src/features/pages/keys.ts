@@ -1,13 +1,8 @@
-// Shortcuts as macOS writes them (`⇧⌘T`, `⌘,`, `⌃``), read so a key press
-// can be matched against them: a command registered with its shortcut is
-// run by it.
-
 export interface Chord {
   meta: boolean
   ctrl: boolean
   shift: boolean
   alt: boolean
-  /** Lowercase (`t`, `,`, `1`, `enter`). */
   key: string
 }
 
@@ -24,7 +19,6 @@ const NAMED: Record<string, string> = {
   '↓': 'arrowdown',
 }
 
-/** `⇧⌘T` as a chord; null when it is not one (a range like `⌘1–9`). */
 export function parseShortcut(label: string): Chord | null {
   const chord: Chord = { meta: false, ctrl: false, shift: false, alt: false, key: '' }
   let rest = label.trim()
@@ -42,7 +36,6 @@ export function parseShortcut(label: string): Chord | null {
   return chord
 }
 
-/** The key a press means, whatever ⇧ or ⌥ made of it (`code` for letters and digits). */
 function keyOf(e: Pick<KeyboardEvent, 'key' | 'code'>): string {
   if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase()
   if (/^Digit\d$/.test(e.code)) return e.code.slice(5)
@@ -66,7 +59,6 @@ export function matches(
   )
 }
 
-/** ⌘1 … ⌘9 alone: which, else null. */
 export function digitOf(
   e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>,
 ): number | null {
@@ -75,11 +67,6 @@ export function digitOf(
   return /^[1-9]$/.test(k) ? Number(k) : null
 }
 
-/**
- * A press as a shortcut's label (`⌥Space`, `⌃⇧D`, `F5`), for one recorded in
- * Settings (the dictation key); `null` for a modifier alone, or a plain key
- * with no modifier that is not a function key.
- */
 export function chordLabel(
   e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>,
 ): string | null {

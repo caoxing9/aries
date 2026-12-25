@@ -1,10 +1,5 @@
-// A recording made ready for the service (`speech.ts`): at 16 kHz, as
-// 16-bit samples in base64, and how loud it is.
-
-/** The rate the service's models hear at. */
 export const RATE = 16_000
 
-/** `samples` at `rate`, made 16 kHz (linearly: speech has little above 8 kHz). */
 export function resample(samples: Float32Array, rate: number): Float32Array {
   if (rate === RATE) return samples
   const ratio = rate / RATE
@@ -27,10 +22,6 @@ export function pcm16(samples: Float32Array): Uint8Array {
   return new Uint8Array(out.buffer)
 }
 
-/**
- * How loud `samples` are, 0 (silence) to 1 (a raised voice), for showing:
- * the room's hum stays near nothing, and a quiet word and a loud one differ.
- */
 export function loudness(samples: Float32Array): number {
   if (!samples.length) return 0
   let squares = 0

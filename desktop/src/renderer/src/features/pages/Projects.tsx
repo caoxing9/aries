@@ -1,7 +1,3 @@
-// Projects: adding one (an existing folder, or a new one made for it), and
-// each project's menu in the sidebar: settings (its `aries.json`), rename,
-// show in Finder, remove from Aries.
-
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Settings2, Trash2 } from 'lucide-react'
 import { type FormEvent, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -40,7 +36,6 @@ export function renameProject(projectId: string, name: string): void {
 }
 
 export function removeProject(projectId: string): void {
-  // Gone from the list at once; the service's `project.update` agrees.
   useApp.setState((s) => {
     const { [projectId]: _gone, ...projects } = s.projects
     return { projects }
@@ -48,7 +43,6 @@ export function removeProject(projectId: string): void {
   client.request('project.remove.request', { projectId }).catch(failed(t('Could not remove the project')))
 }
 
-/** A new folder in `parent`, as a project; its New workspace page opens. */
 export async function createProjectFolder(parent: string, name: string): Promise<boolean> {
   try {
     const payload = await client.request('project.create_directory.request', { parentPath: parent, name })
@@ -64,9 +58,6 @@ export async function createProjectFolder(parent: string, name: string): Promise
   }
 }
 
-// ---------------------------------------------------------------------------
-
-/** The menu on a project's row in the sidebar: its settings, a new name, and leaving Aries. */
 export function ProjectMenu({ project, className }: { project: Project; className?: string }) {
   return (
     <DropdownMenu>
@@ -103,7 +94,6 @@ export function ProjectMenu({ project, className }: { project: Project; classNam
   )
 }
 
-/** The home folder on this Mac: where the service keeps its home (`~/.aries/service`), else as the projects' paths show it. */
 async function localHome(): Promise<string> {
   const e = await window.aries.endpoint().catch(() => null)
   const kept = e?.ok ? /^(.+)\/\.aries\/service\/?$/.exec(e.endpoint.home)?.[1] : undefined
@@ -115,7 +105,6 @@ async function localHome(): Promise<string> {
   return '/'
 }
 
-/** Add project: an existing folder (this Mac's through the system's dialog, another computer's browsed here), or a new one. */
 function AddProjectDialog() {
   const tab = usePages((s) => s.addProject)
   const [mode, setMode] = useState<'open' | 'create'>('open')
@@ -231,7 +220,6 @@ function AddProjectDialog() {
   )
 }
 
-/** A project's settings: its `aries.json`, edited as JSON and saved only if no one changed it meanwhile. */
 function ProjectSettingsDialog() {
   const project = usePages((s) => s.projectSettings)
   const [text, setText] = useState<string | null>(null)
@@ -334,7 +322,6 @@ function errorText(p: Json): string {
   return t('The service could not do it')
 }
 
-/** The project dialogs, mounted once. */
 export function ProjectDialogs() {
   return (
     <>

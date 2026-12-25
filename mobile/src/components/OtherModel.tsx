@@ -1,7 +1,3 @@
-// A model the list lacks, by its ID: what the agent's CLI takes
-// (`claude-opus-5-5`, `gpt-5.5`), for a computer that lists none (an API
-// key, a gateway, a CLI without its catalog cache).
-
 import * as Haptics from '@/lib/haptics'
 import { useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'

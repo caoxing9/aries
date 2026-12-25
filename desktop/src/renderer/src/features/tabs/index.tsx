@@ -1,14 +1,3 @@
-// A workspace's tabs beside its conversation: the
-// strip (`TabStrip`, shown while a file or a diff is open) and what shows
-// in place of the conversation (`WorkspacePane`). The workspace view puts
-// them in:
-//
-//   {useHasTabs(workspace) && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} onCloseFile={…} />}
-//   {useWorkspacePane(workspace) ?? <the conversation />}
-//
-// `useWorkspaceTitle` says what its header names: the workspace while a
-// file or diff shows, else the conversation.
-
 import {} from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { t, tf } from '@/i18n'
@@ -25,10 +14,8 @@ import { usePanes } from './store'
 export { closePane, openCwd, showPane, usePanes } from './store'
 export { useHasTabs }
 
-// The editor (CodeMirror) stays out of the app's first load.
 const FilePane = lazy(() => import('../terminal/FilePane').then((m) => ({ default: m.FilePane })))
 
-/** The strip, asking before a file with unsaved changes is closed. */
 export function TabStrip(props: { workspace: Workspace; agentId?: string; drafting: boolean }) {
   const cwd = props.workspace.directory
   const [closing, setClosing] = useState<string | null>(null)
@@ -51,7 +38,6 @@ export function TabStrip(props: { workspace: Workspace; agentId?: string; drafti
   )
 }
 
-/** The file, diff, or PR shown in place of the conversation; `null` while the conversation shows. */
 export function useWorkspacePane(workspace: Workspace | undefined): ReactNode | null {
   const pane = usePanes((s) => (workspace ? s.shown[workspace.directory] : undefined))
   if (!pane || !workspace) return null

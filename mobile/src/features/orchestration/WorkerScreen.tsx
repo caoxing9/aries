@@ -1,9 +1,3 @@
-// Supervised Worker inspection & acceptance screen on mobile:
-// Compact 1-line metadata strip, single contextual primary CTA (Stop / Preview
-// diff & apply / Artifacts / Send to main), native `⋯` More menu for secondary
-// actions (Archive, etc.), live timeline, pending permission card, and quick
-// follow-up input.
-
 import type { SFSymbol } from 'expo-symbols'
 import * as Haptics from '@/lib/haptics'
 import { router, Stack, useFocusEffect } from 'expo-router'
@@ -49,11 +43,6 @@ import {
 const NO_ITEMS: Item[] = []
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
-/**
- * Isolated worker timeline list: the only part of WorkerScreen that subscribes to
- * `s.timelines[workerId]`, so 32 ms streaming deltas never re-render the screen root
- * or rebuild native `<Stack.Screen>` header menus.
- */
 const WorkerTimeline = memo(function WorkerTimeline({
   worker,
   onAttach,
@@ -104,8 +93,6 @@ const WorkerTimeline = memo(function WorkerTimeline({
       </View>
     )
   }
-  // The messages never came (the request timed out, the link dropped) and none are kept:
-  // say so and offer another try, in place of a blank page under a "running" line.
   if (timeline?.error && items.length === 0) {
     return (
       <View className="flex-1 items-center justify-center gap-3 px-8">
@@ -146,8 +133,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   const activeSession = useActive((a) => a.session)
   const worker = useApp((s) => s.agents[workerId])
   const providers = useApp((s) => s.providers)
-  // Primitive boolean selector: flips once when the first assistant text arrives,
-  // so 32 ms streaming deltas never re-render the screen root or native header menu.
   const hasReply = useApp((s) => {
     const items = s.timelines[workerId]?.items
     if (!items) return false
@@ -179,7 +164,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
     return activeSession.watchTimeline(workerId)
   }, [activeSession, workerId])
 
-  // A full load, not the quiet refresh of `openAgent`: it shows the spinner and drops the old failure.
   const handleRetryTimeline = useCallback(() => {
     void activeSession?.loadTimeline(workerId)
   }, [activeSession, workerId])
@@ -320,9 +304,7 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
           headerRight:
             Platform.OS === 'ios' || menuActions.length === 0
               ? undefined
-              : // Android's own popup menu, anchored at the button: an alert holds three buttons at most, and
-                // with Cancel these actions can be five.
-                () => (
+              : () => (
                   <MenuView
                     actions={menuActions.map((a, i) => ({
                       id: String(i),
@@ -339,7 +321,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
         }}
       />
 
-      {/* Compact metadata strip + single contextual primary CTA */}
       <View className="gap-2 border-b border-border bg-card/60 px-4 py-2.5">
         <View className="flex-row items-center gap-2">
           <ProviderMark family={fam} provider={worker.provider} size={15} />
@@ -374,12 +355,10 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
         )}
       </View>
 
-      {/* Live timeline */}
       <View className="flex-1">
         <WorkerTimeline worker={worker} onAttach={handleAttach} onRetry={handleRetryTimeline} />
       </View>
 
-      {/* Pending permission + compact steering input */}
       <KeyboardStickyView offset={{ closed: 0, opened: Math.max(insets.bottom - 6, 0) }}>
         {worker.pending[0] && (
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
@@ -510,13 +489,8 @@ function PrimaryActionButton({
   )
 }
 
-/**
- * The room a modal's own header leaves above it. iOS shows these as page sheets, below the status bar; on
- * Android a modal is edge to edge (React Native's always is now), its top under the status bar's icons.
- */
 const modalTop = (top: number): number => (Platform.OS === 'android' ? top : 0)
 
-/** Git worktree visual diff modal reusing mobile's `DiffView` with per-file selection & selective Apply. */
 function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => void }) {
   useZh()
   const insets = useSafeAreaInsets()
@@ -627,7 +601,6 @@ function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => vo
                 <Text className="text-xs text-warning">{t('Diff truncated to first 200 files')}</Text>
               </View>
             )}
-            {/* Per-file selection strip */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -698,7 +671,6 @@ function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => vo
   )
 }
 
-/** Non-git `isolated-dir` artifacts browser + inline text preview + selective Copy modal. */
 function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () => void }) {
   useZh()
   const c = useColors()

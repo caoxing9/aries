@@ -33,7 +33,6 @@ describe('↑ and ↓ in the composer', () => {
 
   it('bring the draft back with its mentions', () => {
     let s = apply(state('See '), insertMentionSpec(4, 4, 'src/main.rs', false))
-    // Only from the start of the text: elsewhere it is a line up.
     expect(press(s, 'up')).toBeNull()
     s = apply(s, { selection: { anchor: 0 } })
     s = press(s, 'up')!

@@ -1,10 +1,3 @@
-// Search (⌘K), as Claude's: one box over the app that finds conversations,
-// projects, automations and actions by a few letters, narrowed to one kind
-// by the tabs under it (← → move between them). Nothing typed, it shows the
-// recent conversations and the palette's own actions; Tab starts a new
-// conversation with what was typed. The commands other features register
-// that have no line of their own are found by name too, under Actions.
-
 import { CalendarClock, CornerDownLeft, Folder, MessageSquare, Zap, X } from 'lucide-react'
 import { Dialog as D } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
@@ -25,11 +18,8 @@ type Tab = 'all' | Kind
 interface Entry {
   key: string
   kind: Kind
-  /** English: rendered with `t`. */
   label: string
-  /** A title of the user's own (a conversation's, a project's): shown as it is. */
   own?: boolean
-  /** Where it is (its project, its folder), after the name. */
   detail?: string
   status?: string
   shortcut?: string
@@ -37,10 +27,6 @@ interface Entry {
   run: () => void
 }
 
-/**
- * The palette's own lines, in its order: the registry's command that does
- * it (the first of `ids` registered and offered now), and the name it shows.
- */
 export const PALETTE_ORDER: {
   ids: string[]
   label: string
@@ -104,14 +90,11 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'automation', label: 'Automations' },
   { id: 'action', label: 'Actions' },
 ]
-/** How many recent conversations All shows before anything is typed. */
 const RECENTS = 8
-/** The palette's own command: not a line of itself. */
 const LEFT_OUT = new Set(['palette.open'])
 
 const offered = (c: CommandDef | undefined): c is CommandDef => !!c && (!c.when || c.when())
 
-/** Everything the palette finds, by kind; `actions` are its own lines, `moreActions` found by name only. */
 function useEntries(open: boolean, searching: boolean) {
   const commands = useRegistry((s) => s.commands)
   const pages = useRegistry((s) => s.pages)
@@ -134,7 +117,6 @@ function useEntries(open: boolean, searching: boolean) {
         moreActions: none,
       }
 
-    // A workspace, by its conversation's title, and its other conversations.
     const conversations: Entry[] = findable.map((f) => ({
       key: `${f.kind}:${f.id}`,
       kind: 'conversation' as const,
@@ -146,7 +128,6 @@ function useEntries(open: boolean, searching: boolean) {
       run: () => openFound(f),
     }))
 
-    // Archived conversations: found by name only, and opening one restores it.
     const archived: Entry[] = archivedFindable.map((f) => ({
       key: `archived:${f.id}`,
       kind: 'conversation' as const,
@@ -250,8 +231,6 @@ function Palette() {
     }
   }, [open])
 
-  // Nothing typed: under All the recent conversations and the actions, under a kind all of it.
-  // Typed: the best of the kind (of everything, under All) first.
   const { flat, groups } = useMemo(() => {
     const pool: Record<Tab, Entry[]> = {
       all: [...conversations, ...projects, ...automations, ...actions, ...moreActions],
@@ -264,7 +243,6 @@ function Palette() {
     if (query.trim()) {
       const find = (list: Entry[]) => rank(list, query, (e) => [shown(e), e.label, detailOf(e), ...e.keywords])
       groups = [{ items: find(pool[tab]).slice(0, 80) }]
-      // Archived conversations after the rest, under their own heading.
       if (tab === 'all' || tab === 'conversation')
         groups.push({ title: 'Archived', items: find(archived).slice(0, ARCHIVED_SHOWN) })
     } else if (tab === 'all')
@@ -281,7 +259,6 @@ function Palette() {
 
   const pick = (e: Entry) => {
     openPalette(false)
-    // After the dialog has gone, so focus lands where the command puts it.
     setTimeout(e.run)
   }
   const { active, setActive, onKeyDown, listRef } = useListNav(flat, pick)
@@ -291,7 +268,6 @@ function Palette() {
     setTab(TABS[(at + by + TABS.length) % TABS.length].id)
     setActive(0)
   }
-  /** Tab: a new conversation, what was typed in its box. */
   const compose = () => {
     const text = query.trim()
     openPalette(false)
@@ -305,7 +281,6 @@ function Palette() {
     if (e.nativeEvent.isComposing) return
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
     if (plain && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      // Between the tabs when the caret has nowhere further to go that way.
       const input = e.currentTarget
       const atEdge =
         input.selectionStart === input.selectionEnd &&

@@ -1,6 +1,3 @@
-// Living Aries Ember companion: subtle breathing halo, cursor-tracking eyes,
-// playful ember sparks on action/poke, and peaceful sleeping state when clear.
-
 import { useEffect, useId, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 

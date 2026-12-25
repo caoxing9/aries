@@ -1,10 +1,3 @@
-// The message box of a composer: what is typed, with its pictures, files
-// `@` paths and other conversations as chips in the text where they were put, as the Mac's
-// composer has them. Drawn natively (modules/aries-composer); the draft and
-// its chips are the chat store's (`drafts`, `chips`). A chip tapped opens
-// what it stands for: a picture full screen, an `@` file or folder in the
-// workspace's files, a conversation (an uploaded file has nothing here to open yet).
-
 import { File, Paths } from 'expo-file-system'
 import { router } from 'expo-router'
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react'
@@ -27,13 +20,11 @@ import { type ChipSpec, NativeComposer, type NativeComposerRef } from '../../mod
 const NO_KEYS: string[] = []
 const NO_LIST: Attachment[] = []
 
-/** A chip's name, its middle cut when long (as the Mac's). */
 export function chipName(name: string): string {
   const chars = Array.from(name)
   return chars.length <= 24 ? name : `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
 }
 
-/** A picture kept as base64 alone (pasted, or a queued message's) written out once, for its thumbnail. */
 const written = new Map<string, string>()
 function thumbOf(a: Extract<Attachment, { kind: 'image' }>): string | undefined {
   if (!a.uri.startsWith('data:')) return a.uri
@@ -96,9 +87,7 @@ export const ChipInput = forwardRef<
     insetX?: number
     insetY?: number
     autoFocus?: boolean
-    /** Where the caret is, as it moves. */
     onCaret?: (at: number) => void
-    /** The workspace an `@` chip's path is in, and its folder: tapped, the chip opens there. */
     workspaceId?: string
     cwd?: string
   }
@@ -110,13 +99,11 @@ export const ChipInput = forwardRef<
   const keys = useChat((s) => s.chips[chatKey] ?? NO_KEYS)
   const caret = useChat((s) => s.carets[chatKey])
   const attachments = useChat((s) => s.attachments[chatKey] ?? NO_LIST)
-  // The names of the conversations its chips stand for, one a chip (as text: the same names, no new render).
   const names = useApp((s) =>
     JSON.stringify(keys.map((k) => (k.startsWith('c:') ? (s.agents[k.slice(2)]?.title ?? '') : ''))),
   )
   const c = useColors()
   const native = useRef<NativeComposerRef>(null)
-  // The native box's edits, counted: what is sent back older than its last edit, it leaves alone.
   const count = useRef(0)
   const [height, setHeight] = useState(minHeight)
   const [picture, setPicture] = useState<string | null>(null)
@@ -132,7 +119,6 @@ export const ChipInput = forwardRef<
     return keys.map((k, i) => specOf(k, byId, titles[i]))
   }, [keys, attachments, names])
 
-  // The keyboard goes down first: it would stay over the picture, and over the screen pushed.
   const open = (key: string) => {
     const chip = chipOf(key)
     if (chip?.kind === 'conversation') {
@@ -158,7 +144,7 @@ export const ChipInput = forwardRef<
   return (
     <>
       <NativeComposer
-        // @ts-expect-error The native view's functions, on its ref.
+        // @ts-expect-error
         ref={native}
         style={{ height: Math.min(Math.max(height, minHeight), maxHeight) }}
         content={JSON.stringify({ text, chips, count: count.current, caret })}

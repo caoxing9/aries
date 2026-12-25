@@ -1,10 +1,3 @@
-// What a conversation made, as the Mac's Artifacts page has it
-// (`agent.artifacts.request`): the files its record says it wrote or named
-// that are on the computer, newest first, by day; or those of every
-// conversation of its project. A file opens on its page (`/file`): one in
-// the conversation's workspace as the workspace's, one elsewhere as the
-// conversation's artifact, which the service reads for it.
-
 import { Stack } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
@@ -24,7 +17,6 @@ interface Artifact {
   name: string
   folder: string
   size: number
-  /** Unix ms. */
   modified: number
 }
 

@@ -19,12 +19,9 @@ import { FileContextMenu } from './Cards'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 import { remarkNormalizePullRequestAutolinks } from './markdownLinks'
 
-// One highlighter for the app, loaded on first use; a language is loaded
-// the first time a block in it is shown.
 let highlighter: Promise<HighlighterGeneric<BundledLanguage, BundledTheme>> | null = null
 const loaded = new Set<string>()
 
-/** Settings › Appearance › Customize › Code block colours: each a light and a dark Shiki theme, and the block's own background when it has one. */
 const CODE_THEMES = {
   github: {
     light: 'github-light-default',
@@ -140,8 +137,6 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       clearTimeout(timer)
     }
   }, [code, lang, theme])
-  // A block: a panel of its own, a copy
-  // button at its corner under the pointer.
   return (
     <div
       className={cn(
@@ -158,7 +153,6 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       {html ? (
         <div
           className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-[1.6] [&_pre]:!bg-transparent"
-          // Shiki's output: the code escaped, in spans.
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
@@ -170,10 +164,8 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   )
 }
 
-/** Inside a link: a path in it is the link's words, not a chip. */
 const InLink = createContext(false)
 
-/** A file a reply names, as a chip a line high: its kind (a picture by itself) and name; a press shows it in the right panel, ⌘-press in its own app. */
 export function FileChip({ path }: { path: string }) {
   const file = fileOf(path)
   const name = nameOf(file)
@@ -205,7 +197,6 @@ export function FileChip({ path }: { path: string }) {
             {ext ? ext.toUpperCase().slice(0, 4) : 'FILE'}
           </span>
         )}
-        {/* The name sets the chip's baseline, so it sits on the sentence's line whatever the font (a middle alignment drifts with it). */}
         <span className="self-baseline truncate text-[14px] leading-[18px] font-medium text-foreground">{name}</span>
       </button>
     </FileContextMenu>
@@ -263,7 +254,6 @@ function PrGlyph({ state, draft, className }: { state?: string; draft?: boolean;
   }
 }
 
-/** A GitHub PR link rendered as a compact inline chip (as `FileChip`); press opens PR detail, ⌘/Ctrl-press opens browser. */
 export function PullRequestChip({
   pr,
   agentId,
@@ -346,22 +336,14 @@ function PullRequestLink({ pr, children }: { pr: PullRequestRef; children: React
   )
 }
 
-/** The folder a relative link in a reply is read from: the open conversation's, else its workspace's. */
 function linkBase(): string | undefined {
   const { view, agents, workspaces } = useApp.getState()
   if (view.kind !== 'workspace') return undefined
   return (view.agentId && agents[view.agentId]?.cwd) || workspaces[view.workspaceId]?.directory || undefined
 }
 
-/** A link's address as written, but for unsafe schemes (react-markdown's own rule); a `file://` one kept, it opens here. */
 const keepFileUrls = (url: string): string => (/^file:\/\//i.test(url) ? url : defaultUrlTransform(url))
 
-/**
- * A press on a reply's link: a file's shows in the right panel as its chip
- * does (⌘: in its own app, a page in the default browser); a GitHub PR link opens in-app PR detail (⌘/Ctrl: default browser);
- * another web page's where links open (⌘: the default browser);
- * another (`mailto:`…) in its app. A heading's (`#…`) opens nothing.
- */
 export function pressLink(href: string, cmd: boolean): void {
   const url = href.trim()
   const path = fileOfLink(url, linkBase())
@@ -385,7 +367,6 @@ const components: Components = {
   code: ({ className, children }) => {
     const text = String(children ?? '')
     const lang = /language-([\w+#.-]+)/.exec(className ?? '')?.[1]
-    // A fenced block (it has a language, or runs over lines); else inline.
     if (lang || text.includes('\n')) return <CodeBlock code={text.replace(/\n$/, '')} lang={lang} />
     return <InlineCode>{children}</InlineCode>
   },
@@ -412,7 +393,6 @@ const components: Components = {
       <table className="md-table w-full border-collapse text-[13px]">{children}</table>
     </div>
   ),
-  // Lines between the columns as well as the rows, none on the outer edge (the frame's).
   th: ({ children }) => (
     <th className="border-r border-b bg-muted/50 px-3 py-1.5 text-left font-medium last:border-r-0">{children}</th>
   ),
@@ -421,7 +401,6 @@ const components: Components = {
   ),
 }
 
-/** An assistant's text, as Markdown. Memoized: a streaming row re-renders only itself. */
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
   return (
     <div

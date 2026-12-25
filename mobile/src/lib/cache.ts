@@ -1,19 +1,11 @@
-// What the phone last saw of each computer, kept on it: shown at once on
-// the next launch (or away from the computer), then brought up to date
-// when the connection comes. The lists, and the last page of the
-// conversations opened lately.
-
 import { Directory, File, Paths } from 'expo-file-system'
 import type { SessionState, Timeline } from '@aries/core/session'
 
-/** How many conversations' last pages are kept, the latest opened. */
 const TIMELINES = 12
-/** Of each, the newest rows. */
 const ROWS = 120
 
 const dir = () => new Directory(Paths.cache, 'aries')
 
-/** A short stable name for a host's file. */
 function nameOf(hostId: string): string {
   let h = 2166136261
   for (let i = 0; i < hostId.length; i++) h = Math.imul(h ^ hostId.charCodeAt(i), 16777619)
@@ -25,7 +17,6 @@ type Kept = Pick<SessionState, 'projects' | 'workspaces' | 'agents' | 'providers
   timelines: Record<string, Timeline>
 }
 
-/** What was kept of `hostId`, if anything. */
 export function readCache(hostId: string): Partial<SessionState> | undefined {
   try {
     const file = new File(dir(), nameOf(hostId))
@@ -43,7 +34,6 @@ export function readCache(hostId: string): Partial<SessionState> | undefined {
   }
 }
 
-/** Keeps `state` for `hostId`; `recent`, the conversations opened lately, newest first. */
 export function writeCache(hostId: string, state: SessionState, recent: string[]): void {
   try {
     const d = dir()
@@ -55,7 +45,6 @@ export function writeCache(hostId: string, state: SessionState, recent: string[]
         timelines[id] = {
           items: t.items.slice(-ROWS),
           hasOlder: t.hasOlder || t.items.length > ROWS,
-          // Where they stand in the stream, so only what came since is asked for: known of all the rows, not of a part.
           ...(t.items.length <= ROWS && !t.gap
             ? { startCursor: t.startCursor, endCursor: t.endCursor, earlier: t.earlier }
             : {}),
@@ -77,7 +66,6 @@ export function writeCache(hostId: string, state: SessionState, recent: string[]
   } catch {}
 }
 
-/** Forgets everything kept (Settings › Storage). */
 export function clearCache(): void {
   try {
     const d = dir()

@@ -1,7 +1,3 @@
-// "Copy diagnostics": what to paste into a bug report. The app's and the
-// system's versions, which service program runs and from where, and the
-// end of the service's log, with keys and tokens blanked.
-
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { arch, homedir, release } from 'node:os'

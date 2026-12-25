@@ -1,10 +1,12 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "react"],
+  "jsPlugins": ["./scripts/oxlint/no-comments.mjs"],
   "categories": {
     "correctness": "error"
   },
   "rules": {
+    "aries/no-comments": "error",
     "unicorn/no-useless-spread": "off",
     "react/set-state-in-effect": "off",
     "react/purity": "off",
@@ -15,5 +17,12 @@
     "react/static-components": "off",
     "react-hooks/exhaustive-deps": "warn"
   },
-  "ignorePatterns": ["**/node_modules/**", "**/out/**", "**/dist/**", "**/target/**", "desktop/e2e/shots/**"]
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/out/**",
+    "**/dist/**",
+    "**/target/**",
+    "desktop/e2e/shots/**",
+    "mobile/uniwind-types.d.ts"
+  ]
 }

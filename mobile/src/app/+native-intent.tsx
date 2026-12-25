@@ -1,10 +1,3 @@
-// Links that open the app: a pairing link (`aries://pair?…`, the QR code
-// scanned with the system camera, or tapped) pairs the computer, or
-// switches to it when it is paired already; then the home screen. A Live
-// Activity's (`aries://chat/<agent>?host=<computer's id at the gateway>`)
-// opens that conversation on its computer. A usage widget's
-// (`aries://usage?host=<computer's id here>`) opens Usage on that computer.
-
 import { parsePairingLink } from '@aries/bridge/links'
 import { addHost, loadHosts, useHosts } from '@/lib/hosts'
 import { notify } from '@/lib/notice'

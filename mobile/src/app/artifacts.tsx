@@ -1,5 +1,3 @@
-// What a conversation made (`features/chat/Artifacts`): param `agentId`.
-
 import { useLocalSearchParams } from 'expo-router'
 import { ArtifactsScreen } from '@/features/chat/Artifacts'
 

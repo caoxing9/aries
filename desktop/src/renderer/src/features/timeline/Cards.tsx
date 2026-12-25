@@ -113,11 +113,6 @@ function KindIcon({ name, size = 14 }: { name: string; size?: number }) {
   return <Icon style={{ width: size, height: size, color: tone }} className="shrink-0" />
 }
 
-/**
- * A turn's work done, one line (the quiet display's, as DSH Go's): what it
- * did said as a sentence ("Ran 3 commands, edited 2 files, 1 failed"),
- * the lines its edits added and took out; pressed, its steps show under it.
- */
 export function WorkLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
   const [tl] = workTally(items, group.start, group.end)
   const [summary, added, removed] = workSummary(items, group.start, group.end)
@@ -158,7 +153,6 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
   )
 }
 
-/** A run of calls, one line, as Claude's apps write it: what they did ("Ran 6 commands"), the lines they changed, how many failed; pressed, the calls under it. */
 export function GroupLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
   const [summary, added, removed] = workSummary(items, group.start, group.end)
   return (
@@ -187,7 +181,6 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
   )
 }
 
-/** Seconds the running turn (`items[start..end]`) has run, on the shared 1s clock (monotonic across deltas). */
 function useRunning(agentId: string, items: Item[], start: number, end: number, on: boolean, runHint?: string): number {
   const [, tick] = useState(0)
   useEffect(() => {
@@ -207,10 +200,6 @@ function useRunning(agentId: string, items: Item[], start: number, end: number, 
   return Math.max(0, Math.floor((now - started) / 1000))
 }
 
-/**
- * Pure thinking disclosure for thinking-only turns in quiet mode:
- * "Thinking…" while live, "Thought >" once done. Never carries a clock (Single Clock Owner).
- */
 export function ThinkingLine({
   agentId,
   id,
@@ -246,7 +235,6 @@ export function ThinkingLine({
   )
 }
 
-/** How many files a turn's card lists before "N more". */
 const CHANGES_SHOWN = 5
 
 function Counts({ added, removed }: { added: number; removed: number }) {
@@ -258,11 +246,6 @@ function Counts({ added, removed }: { added: number; removed: number }) {
   )
 }
 
-/**
- * What a finished turn changed, under its reply: folded, one line saying how
- * many files and lines; opened, each file with the lines it gained and lost
- * (the first few), and the rest a press away in the changes panel.
- */
 export function ChangesCard({ items, start, end }: { items: Item[]; start: number; end: number }) {
   const list = workChanges(items.slice(start, end))
   const [open, setOpen] = useState(false)
@@ -340,7 +323,6 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
   )
 }
 
-/** What a made file's menu offers: preview it here, open it, show it in the Finder, copy its path. */
 function FileMenuItems({
   path,
   Item: MenuItem,
@@ -401,13 +383,11 @@ function FileMenu({ path }: { path: string }) {
   )
 }
 
-/** A file a preview can show: a picture, a web page. */
 const showsItself = (path: string) => {
   const name = nameOf(path)
   return fileKind(name).icon === 'image' || ['html', 'htm'].includes(extOf(name))
 }
 
-/** A made file as a small card (Claude's): its kind in a badge, its name, its size; a press opens it, its menu on a right click. */
 function FileCard({ path }: { path: string }) {
   const name = nameOf(path)
   const ext = extOf(name).toUpperCase()
@@ -445,7 +425,6 @@ function FileCard({ path }: { path: string }) {
   )
 }
 
-/** Anything naming a file (a reply's chip or link): its menu on a right click, as a made file's card has. */
 export function FileContextMenu({ path, children }: { path: string; children: React.ReactNode }) {
   return (
     <ContextMenu>
@@ -461,13 +440,9 @@ export function FileContextMenu({ path, children }: { path: string; children: Re
   )
 }
 
-/** How large a made file shows: a page or an icon fills this box on its card; a picture fits inside it, never larger than itself. */
 const PREVIEW_W = 320
 const PREVIEW_H = 160
 
-/** A made picture, bare in the conversation: the whole of it within PREVIEW_W × PREVIEW_H (never cropped, stretched or
- *  blown up), no card and no name around it. Pressed, it shows large over everything; held over, Open and "⋯" show on
- *  its corner, and its name in a tip. */
 function MadeImage({ path }: { path: string }) {
   const name = nameOf(path)
   const [shown, setShown] = useState(false)
@@ -500,8 +475,6 @@ function MadeImage({ path }: { path: string }) {
   )
 }
 
-/** One made file that shows itself: a picture bare; a page or other file large on a card over its name, kind and
- *  folder, Open and "⋯". */
 function MadePreview({ path }: { path: string }) {
   const name = nameOf(path)
   const { word, icon } = fileKind(name)
@@ -521,7 +494,6 @@ function MadePreview({ path }: { path: string }) {
         style={{ height: PREVIEW_H }}
       >
         {ext === 'html' || ext === 'htm' ? (
-          // The page itself, still: no scripts, nothing to press in it.
           <iframe
             title={name}
             src={fileUrl(path)}
@@ -553,10 +525,8 @@ function MadePreview({ path }: { path: string }) {
   )
 }
 
-/** How many made files show large before "All N files". */
 const MADE_SHOWN = 4
 
-/** The files a turn made, as Claude's: one that shows itself large on a card of its own, any other a small card in a wrapping row. */
 export function MadeCards({ paths }: { paths: string[] }) {
   const [all, setAll] = useState(false)
   const pathsKey = paths.join('\0')
@@ -565,8 +535,6 @@ export function MadeCards({ paths }: { paths: string[] }) {
     if (local.length) statPaths(local)
   }, [pathsKey])
   const stats = useTimelineUi((s) => s.stats)
-  // Which files a turn made is a guess from its calls and its reply (a name both say): only those on the computer are
-  // cards, once looked at; a name the reply only mentions, or a file gone since, is none ("That file is not there").
   const there = paths.filter((p) => stats[p]?.exists === true && !stats[p].dir)
   const large = there.filter((p) => showsItself(p))
   const small = there.filter((p) => !large.includes(p))
@@ -581,7 +549,6 @@ export function MadeCards({ paths }: { paths: string[] }) {
           ))}
         </div>
       )}
-      {/* Pictures side by side, wrapping; a page or other file on a card of its own. */}
       {(() => {
         const list = large.slice(0, shown)
         const pics = list.filter((p) => fileKind(nameOf(p)).icon === 'image')
@@ -616,7 +583,6 @@ export function MadeCards({ paths }: { paths: string[] }) {
   )
 }
 
-/** User-facing artifacts (`ArtifactMetadata`) produced in a turn, with open and feedback-reply actions. */
 export function ArtifactCards({ items }: { items: ArtifactItem[] }) {
   const ctx = useContext(TimelineActionsContext)
   if (!items.length) return null
@@ -668,7 +634,6 @@ export function ArtifactCards({ items }: { items: ArtifactItem[] }) {
   )
 }
 
-/** The agent's task list, as Claude Code shows it: done ticked in a filled circle, the one under way turning while the agent works. */
 export function TodoCard({ lines, running }: { lines: TodoLine[]; running: boolean }) {
   return (
     <div className="my-1 flex flex-col gap-0.5 rounded-xl border px-3 py-2">
@@ -699,10 +664,8 @@ export function TodoCard({ lines, running }: { lines: TodoLine[]; running: boole
   )
 }
 
-/** How many steps the turn's trace lists before "N more". */
 const TRACE_SHOWN = 60
 
-/** The trace of a turn (`TurnMeta`): how long, its steps, each step in turn. */
 function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
   const began = turnStartedAt(items, meta.start, meta.end) ?? NaN
   const [tl] = workTally(items, meta.body, meta.end)
@@ -801,7 +764,6 @@ function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
   )
 }
 
-/** Clickable turn timing & trace trigger (`用时 14s · 3 步 ▾`); opens TurnTrace popover. */
 export function TurnMetaButton({
   items,
   meta,
@@ -817,11 +779,8 @@ export function TurnMetaButton({
   align?: 'start' | 'end'
   flushLeft?: boolean
   flushRight?: boolean
-  /** Brief duration only (e.g. `<1s`, `3s`), shown on hover for trivial plain-text replies. */
   compact?: boolean
-  /** Shows `Trace ▾` without duration (used on hover when turnDuration === 'off'). */
   traceOnly?: boolean
-  /** Visible only while hovering or focusing the parent `.group/reply` (or while popover is open). */
   hoverOnly?: boolean
 }) {
   const label = traceOnly
@@ -860,10 +819,6 @@ export function TurnMetaButton({
   )
 }
 
-/**
- * Standalone turn timing row: at top of turn (`top-left`/`top-right`, owning the live clock and
- * settling in place with zero jump) or at bottom of turn when there is no final assistant reply.
- */
 export function TurnMetaRow({
   agentId,
   runHint,

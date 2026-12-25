@@ -1,13 +1,3 @@
-// How the app looks, from Settings › Appearance: a colour theme (a preset, or
-// a background and an accent of one's own) as the page's colour variables,
-// compact (Tailwind's spacing unit, smaller), how wide the conversation
-// goes (`--content-width`, for the conversation and the composer), one's
-// own messages' colour (`--bubble`) and a table's lines. And the settings
-// file, the look's source (its keys: `toFile`), read as the app starts,
-// written as they change and followed as it is saved by hand. The
-// fonts and the text size themselves are the frame's
-// (`features/shell/frame.ts`).
-
 import { isMainWindow } from '@/lib/window'
 import { type ColorTheme, defaultSettings, type Settings, updateSettings, useSettings } from '@/store/settings'
 import { fontName, fontSizeOf } from '../shell/frame'
@@ -18,7 +8,6 @@ interface Tone {
   accent: number
 }
 
-/** The colour themes: (key, name, swatch, light, dark). Ivory & Clay (`''`) is the stylesheet's own. */
 export const THEME_PRESETS: [string, string, number, Tone, Tone][] = [
   [
     '',
@@ -80,20 +69,17 @@ export const THEME_PRESETS: [string, string, number, Tone, Tone][] = [
 
 export const presetOf = (key: string) => THEME_PRESETS.find((p) => p[0] === key) ?? THEME_PRESETS[0]
 
-/** Solid backgrounds and accents to pick from at a press. */
 export const BACKGROUNDS = [0xffffff, 0xf7f5ef, 0xeef1f5, 0xe9efe6, 0x2b2b2b, 0x1e1e1e, 0x101418, 0x000000]
 export const ACCENTS = [0xc96442, 0x339cff, 0x7c5cff, 0x10a37f, 0xe5484d, 0xf59e0b, 0x000000]
 
 export const hexOf = (c: number): string => `#${c.toString(16).padStart(6, '0')}`
 
-/** `#rrggbb` (or `rrggbb`, `#rgb`) as a number. */
 export function parseHex(text: string): number | null {
   let h = text.trim().replace(/^#/, '')
   if (h.length === 3) h = [...h].map((c) => c + c).join('')
   return /^[0-9a-f]{6}$/i.test(h) ? Number.parseInt(h, 16) : null
 }
 
-/** `a` moved `amount` of the way to `b`, channel by channel. */
 export function mix(a: number, b: number, amount: number): number {
   const t = Math.min(1, Math.max(0, amount))
   let out = 0
@@ -105,7 +91,6 @@ export function mix(a: number, b: number, amount: number): number {
   return out
 }
 
-/** WCAG's relative luminance, 0 (black) to 1 (white). */
 export function luminance(c: number): number {
   const lin = (v: number) => {
     const s = v / 255
@@ -114,7 +99,6 @@ export function luminance(c: number): number {
   return 0.2126 * lin((c >> 16) & 0xff) + 0.7152 * lin((c >> 8) & 0xff) + 0.0722 * lin(c & 0xff)
 }
 
-/** `accent`, or `fg` when it would barely show on `bg`. */
 function readableAccent(accent: number, bg: number, fg: number): number {
   const [a, b] = [luminance(accent), luminance(bg)]
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 1.8 ? fg : accent
@@ -122,7 +106,6 @@ function readableAccent(accent: number, bg: number, fg: number): number {
 
 const onColor = (c: number): number => (luminance(c) > 0.45 ? 0x1a1a1a : 0xffffff)
 
-/** One appearance's colours, as the page's variables (shadcn's names). */
 function variables(t: Tone, dark: boolean, accentOverride: number | null): Record<string, string> {
   const toward = (amount: number) => mix(t.bg, t.fg, amount)
   const sidebar = dark ? mix(t.bg, 0x000000, 0.18) : toward(0.035)
@@ -159,11 +142,6 @@ const block = (selector: string, vars: Record<string, string>) =>
     .map(([k, v]) => `--${k}:${v};`)
     .join('')}}`
 
-/**
- * The stylesheet a theme makes: nothing for Ivory & Clay with its own
- * accent (the stylesheet's); a background of one's own sets the
- * appearance its lightness asks for.
- */
 export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'dark' | null } {
   const bg = theme.background ? parseHex(theme.background) : null
   const accent = theme.accent ? parseHex(theme.accent) : null
@@ -181,7 +159,6 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
   if (!theme.preset && accent === null) return { css: '', scheme: null }
   const p = presetOf(theme.preset)
   if (!theme.preset) {
-    // Ivory & Clay's hand-made colours with another accent.
     const [l, d] = [readableAccent(accent!, p[3].bg, p[3].fg), readableAccent(accent!, p[4].bg, p[4].fg)]
     const acc = (c: number) => ({
       primary: hexOf(c),
@@ -205,14 +182,11 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
   }
 }
 
-/** Standard, the conversation's column with its rail's gutter (`.rail-gutter`). */
 const STANDARD = '868px'
 
-/** Wide's share of the room as set, in percent: 50 to 100, by fives. */
 export const widePercentOf = (p: number): number =>
   Math.round(Math.min(100, Math.max(50, Number.isFinite(p) ? p : 80)) / 5) * 5
 
-/** How wide the column goes: wide is a share of the room, never narrower than standard. */
 function widthOf(s: Settings): string {
   if (s.contentWidth === 'full') return '100%'
   if (s.contentWidth === 'wide') return `max(${STANDARD}, ${widePercentOf(s.contentWidthPercent)}%)`
@@ -229,19 +203,16 @@ function styleElement(id: string): HTMLStyleElement {
   return el
 }
 
-/** Draws the page as the settings say. */
 export function applyLook(s: Settings): void {
   if (typeof document === 'undefined') return
   const theme = themeCss(s.colorTheme)
   styleElement('aries-theme').textContent = theme.css
-  // A background of one's own decides light or dark while it is there.
   window.aries?.setAppearance?.(theme.scheme ?? s.appearance)
   const root = document.documentElement
   root.style.setProperty('--spacing', s.compact ? 'calc(0.25rem * 0.82)' : '')
   if (!s.compact) root.style.removeProperty('--spacing')
   root.style.setProperty('--content-width', widthOf(s))
   root.dataset.compact = s.compact ? 'true' : 'false'
-  // One's own messages: a colour of one's own, the text on it light or dark as it asks.
   const bubble = s.bubbleColor ? parseHex(s.bubbleColor) : null
   if (bubble === null) {
     root.style.removeProperty('--bubble')
@@ -275,11 +246,9 @@ export function applyLook(s: Settings): void {
     timestamps: String(s.timestamps),
     motion: s.motion,
   })
-  // The sidebar's material (macOS only), or the theme's sidebar colour solid.
   root.classList.toggle('vibrant', window.aries?.platform === 'darwin' && s.vibrancy)
 }
 
-/** A number setting within its bounds, else its default. */
 const numberIn = (v: number, min: number, max: number, d: number): number =>
   Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d
 
@@ -287,7 +256,6 @@ const LEADINGS = { tight: 1.45, normal: 1.6, loose: 1.85 } as const
 const PARAGRAPHS = { small: 0.6, normal: 1, large: 1.5 } as const
 const COMPOSER_RADII = { round: '16px', soft: '10px', square: '4px' } as const
 
-/** The sidebar against the conversation: the theme's own (`soft`), the same colour, or a step darker. */
 const TONES: Record<Settings['sidebarTone'], string> = {
   soft: '',
   same: ':root,html.vibrant{--sidebar:var(--background);--sidebar-accent:color-mix(in oklab, var(--foreground) 7%, var(--background));}',
@@ -296,18 +264,8 @@ const TONES: Record<Settings['sidebarTone'], string> = {
     'html.vibrant{--sidebar:color-mix(in oklab, color-mix(in oklab, var(--foreground) 12%, var(--background)) 70%, transparent);}',
 }
 
-/** The appearance the window takes: a background of one's own decides it. */
 export const appearanceFor = (s: Settings): Settings['appearance'] => themeCss(s.colorTheme).scheme ?? s.appearance
 
-// ---------------------------------------------------------------------------
-// The settings file's keys (`~/.aries/settings.json`), the look's source:
-// what Settings changes is written there, an edit there by hand shows at
-// once, and a key taken out goes back to its default.
-
-/**
- * The settings the file holds by their own name, each a choice among
- * values, a number within bounds, a switch or a colour.
- */
 type Kind = { of: readonly string[] } | { min: number; max: number } | 'bool' | 'color' | 'font'
 const SIMPLE = {
   appearance: { of: ['system', 'light', 'dark'] },
@@ -340,7 +298,6 @@ const SIMPLE = {
 type SimpleKey = keyof typeof SIMPLE
 const SIMPLE_KEYS = Object.keys(SIMPLE) as SimpleKey[]
 
-/** The settings the file holds. */
 const FILE_SETTINGS = [
   ...SIMPLE_KEYS,
   'colorTheme',
@@ -368,7 +325,6 @@ const presetKey = (v: unknown): string | undefined => {
   return THEME_PRESETS.some((p) => p[0] === k) ? k : undefined
 }
 
-/** A value of the file as `kind` says, or `undefined` when it makes no sense. */
 function read(kind: Kind, v: unknown): unknown {
   if (kind === 'bool') return typeof v === 'boolean' ? v : undefined
   if (kind === 'color') return color(v)
@@ -377,10 +333,6 @@ function read(kind: Kind, v: unknown): unknown {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(kind.max, Math.max(kind.min, v)) : undefined
 }
 
-/**
- * The settings the file's keys say: those it has and makes sense of (an odd
- * value is passed over); `whole`, the rest at their defaults too.
- */
 export function fromFile(v: Record<string, unknown>, whole = false): Partial<Settings> {
   const out: Record<string, unknown> = whole ? defaults() : {}
   for (const k of SIMPLE_KEYS) {
@@ -404,7 +356,6 @@ export function fromFile(v: Record<string, unknown>, whole = false): Partial<Set
   return out as Partial<Settings>
 }
 
-/** The file's keys for the settings: a default as `null` (left out of the file). */
 export function toFile(s: Settings): Record<string, unknown> {
   const or = (k: keyof typeof DEFAULTS) => (s[k] === DEFAULTS[k] || s[k] === '' ? null : s[k])
   return {
@@ -418,10 +369,8 @@ export function toFile(s: Settings): Record<string, unknown> {
   }
 }
 
-/** All the file's settings back at their defaults (Customize › Reset). */
 export const resetLook = (): void => updateSettings(defaults())
 
-/** Of `patch`, what differs from now (so the file's own news is not written back to it). */
 function changes(patch: Partial<Settings>): Partial<Settings> {
   const now = useSettings.getState() as unknown as Record<string, unknown>
   return Object.fromEntries(
@@ -439,10 +388,7 @@ function startLook(): void {
     queueMicrotask(() => applyLook(useSettings.getState()))
     if (fileRead) void window.aries.settings?.writeFile(toFile(s))
   })
-  // The file is the main window's to read and write: another's settings are the main one's too.
   if (!isMainWindow) return
-  // What the file says, read as the app starts, wins; then the file is
-  // written whole, the settings it did not have included.
   void window.aries.settings
     ?.file()
     .then((v) => {
@@ -454,7 +400,6 @@ function startLook(): void {
       fileRead = true
       void window.aries.settings?.writeFile(toFile(useSettings.getState()))
     })
-  // Saved by hand: as it says, a key taken out back to its default.
   window.aries.settings?.onFileChanged?.((v) => {
     const patch = changes(fromFile(v, true))
     if (Object.keys(patch).length) updateSettings(patch)

@@ -60,7 +60,6 @@ const ICONS: Record<string, typeof Wrench> = {
   computer: Monitor,
 }
 
-/** A call's glyph: the desktop's plain line icons, as Claude's. */
 export function ToolGlyph({ kind, name = '', size = 22 }: { kind: string; name?: string; size?: number }) {
   const Icon = ICONS[kind] ?? (name.toLowerCase().includes('todo') ? ListTodo : Wrench)
   return (
@@ -75,14 +74,12 @@ export function ToolGlyph({ kind, name = '', size = 22 }: { kind: string; name?:
 
 export { hasBody, toolVerb } from '@aries/core/tools'
 
-/** Long outputs are cut here: the agent has the whole of it. */
 const MAX_CHARS = 20_000
 const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
 
 const str = (d: Json, k: string): string | undefined =>
   typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined
 
-/** A part of a call's detail on a panel of its own: its title and a copy button over what it holds, scrolling past `maxH`. */
 function Panel({
   title,
   copy,
@@ -178,7 +175,6 @@ const Label = ({ children }: { children: React.ReactNode }) => (
   <div className="mt-0.5 text-[11px] font-semibold text-muted-foreground">{children}</div>
 )
 
-/** A sub-agent's call: its conversation(s) a press away, when tracked on this agent. */
 function SubAgentLink({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
   const subs = useConversation((s) => (ctx ? s.subagents[ctx.agentId] : undefined))
@@ -270,7 +266,6 @@ function ArtifactCallout({
   )
 }
 
-/** A call's detail: its long output, cut when the conversation was loaded, asked for whole now that it is open. */
 export function ToolBody({ tool }: { tool: Tool }) {
   const agentId = useContext(TimelineActionsContext)?.agentId
   const [whole, setWhole] = useState<{ of: Tool['detail']; tool: Tool } | null>(null)
@@ -288,7 +283,7 @@ export function ToolBody({ tool }: { tool: Tool }) {
       gone = true
     }
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `tool.detail` is what is asked for
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, [tool.detail, cut, agentId])
   if (!cut) return <ToolDetail tool={tool} />
   if (whole?.of === tool.detail) return <ToolDetail tool={whole.tool} />
@@ -314,7 +309,6 @@ export function ToolBody({ tool }: { tool: Tool }) {
   )
 }
 
-/** Laid out by what the call was. */
 function ToolDetail({ tool }: { tool: Tool }) {
   const d = tool.detail
   const parts: React.ReactNode[] = []
@@ -437,7 +431,6 @@ function ToolDetail({ tool }: { tool: Tool }) {
   return <div className="flex min-w-0 flex-col gap-2">{parts}</div>
 }
 
-/** An edit's lines gained and lost. */
 export function Lines({ added, removed, className }: { added: number; removed: number; className?: string }) {
   if (added + removed === 0) return null
   return (
@@ -448,11 +441,6 @@ export function Lines({ added, removed, className }: { added: number; removed: n
   )
 }
 
-/**
- * Quiet, Grok-minimal single-line row for provider-native sub-agent / Swarm tool calls,
- * visually identical to `OrchestrationDeliveryRow` so every sub-agent speaks one calm
- * language and opens directly in the right-hand Explorer panel.
- */
 function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
   const subs = useConversation((s) => (ctx ? s.subagents[ctx.agentId] : undefined))
@@ -523,7 +511,6 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
 
 const WORKFLOW_ORIGIN = { nativeKind: 'workflow' as const, badge: 'Workflow' }
 
-/** Quiet single-line row for provider-native `run_workflow` scripts, aligned with sub-agent rows. */
 function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; expandable: boolean }) {
   const running = tool.status === 'running'
   const failed = tool.status === 'failed'
@@ -591,10 +578,6 @@ function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; ex
   )
 }
 
-/**
- * A tool call: its glyph, verb, what it is about and its state. Pressed,
- * it opens in place (its command and output, its diff, what it found).
- */
 export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
   const hasTrackedSub = useConversation((s) => {
@@ -606,7 +589,6 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   })
   const open = useTimelineUi((s) => !!s.openTools[tool.callId])
   const expandable = hasBody(tool)
-  // A call seen going and then done: its tick shows, holds and fades.
   const [flash, setFlash] = useState(false)
   const was = useRef<{ id: string; running: boolean } | null>(null)
   useEffect(() => {
@@ -647,7 +629,6 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   const [added, removed] = tool.detailType === 'edit' || tool.detailType === 'write' ? linesOf(tool) : [0, 0]
   return (
     <div data-find-skip="">
-      {/* A row that takes presses, not a <button>: the file's link in it stays a link. */}
       <div
         role="button"
         tabIndex={0}
@@ -677,7 +658,6 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         {target && <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />}
         {isFile && tool.summary ? (
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">
-            {/* The file opens in the Files panel; the rest of the row opens the detail. */}
             <span
               role="link"
               aria-label={tool.summary.split('/').pop()}
@@ -708,7 +688,6 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         ) : (
           <Lines added={added} removed={removed} />
         )}
-        {/* Last, so the chevrons make one column whatever stands before them. */}
         {expandable && (
           <ChevronDown
             className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}

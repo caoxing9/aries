@@ -1,7 +1,3 @@
-// A checkout's git state as the service answers it: status, pull request,
-// commits, scripts. Read leniently, as `lib/model.ts` reads records.
-// Pure: tested in `git.test.ts`.
-
 type Json = Record<string, unknown>
 
 const str = (o: Json | undefined, k: string): string | undefined =>
@@ -17,11 +13,9 @@ export interface GitStatus {
   isGit: boolean
   branch?: string
   dirty: boolean
-  /** `origin/main`: what the branch merges into. */
   baseRef?: string
   ahead: number
   behind: number
-  /** Whether the branch has an upstream to be ahead or behind of. */
   tracking: boolean
   hasRemote: boolean
 }
@@ -44,7 +38,6 @@ export function gitStatusOf(p: Json): GitStatus {
 
 export interface Check {
   name: string
-  /** `success` | `failure` | `pending` | … as GitHub says it. */
   status: string
 }
 
@@ -52,7 +45,6 @@ export interface PullRequest {
   number?: number
   url: string
   title: string
-  /** `OPEN` | `CLOSED` | `MERGED` */
   state: string
   merged: boolean
   draft: boolean
@@ -63,7 +55,6 @@ export interface PullRequest {
   checks: Check[]
 }
 
-/** `null` when the branch has none. */
 export function pullRequestOf(p: Json): PullRequest | null {
   const st = obj(p, 'status')
   if (!st) return null
@@ -74,7 +65,6 @@ export function pullRequestOf(p: Json): PullRequest | null {
       const cj = c as Json
       const name = str(cj, 'name') ?? str(cj, 'context')
       if (!name) return null
-      // `gh`'s rollup says `conclusion` once a run is done, `status` while it runs.
       return { name, status: (str(cj, 'conclusion') || str(cj, 'status') || str(cj, 'state') || '').toLowerCase() }
     })
     .filter((c): c is Check => !!c)
@@ -118,7 +108,6 @@ export function checkTone(status: string): CheckTone {
   return 'pending'
 }
 
-/** All the checks at once: failing if one fails, pending while one runs, else passing. */
 export function checksSummary(
   checks: Check[],
 ): { tone: CheckTone; passed: number; failed: number; pending: number } | null {
@@ -137,14 +126,12 @@ export function checksSummary(
 
 export interface Script {
   name: string
-  /** A long-running service (with health and a URL), not a one-off script. */
   service: boolean
   running: boolean
   healthy?: boolean
   url?: string
 }
 
-/** A workspace record's `scripts` (from `paseo.json`). */
 export function scriptsOf(record: unknown): Script[] {
   const list = (record as Json | null)?.scripts
   if (!Array.isArray(list)) return []
@@ -166,11 +153,6 @@ export function scriptsOf(record: unknown): Script[] {
     .filter((s): s is Script => !!s)
 }
 
-/**
- * The branches to offer for switching to: local ones, and remote ones
- * with no local branch of their name (switching to one makes it);
- * `origin/HEAD` and the bare remote name left out.
- */
 export function branchChoices(refs: string[], remotes = ['origin', 'upstream']): string[] {
   const isRemote = (r: string) => remotes.some((m) => r.startsWith(`${m}/`))
   const local = new Set(refs.filter((r) => !isRemote(r)))

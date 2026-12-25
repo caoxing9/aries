@@ -1,8 +1,3 @@
-// One file's diff, in one column or old beside new, with syntax colours.
-// Given `onComment`, a + beside a line (dragged over more lines, or a
-// selection of lines) opens a comment under them; the comments made show
-// where they were left.
-
 import { FileWarning, Pencil, Plus, TextQuote, Trash2 } from 'lucide-react'
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -38,9 +33,6 @@ interface Anchor {
 const inRange = (r: LineRange | null, a: Anchor | undefined) =>
   !!r && !!a && r.side === a.side && a.line >= r.start && a.line <= r.end
 
-// The changed lines on
-// a wash of their colour, a bar of it between the numbers and the code,
-// the words that changed a shade deeper; no + or − signs.
 const rowTone: Record<LineKind, string> = {
   add: 'bg-[color-mix(in_oklab,var(--success)_12%,var(--background))]',
   remove: 'bg-[color-mix(in_oklab,var(--destructive)_11%,var(--background))]',
@@ -57,11 +49,6 @@ const wordTone: Record<LineKind, string> = {
   context: '',
 }
 
-/**
- * What a quote of a selection takes: its words; over removed lines and added
- * ones at once, those whole lines as a diff (`-` and `+` before them), so
- * which is the old text and which the new stays plain.
- */
 function selectedWords(rows: HTMLElement[], words: string): string {
   const kinds = new Set(rows.map((r) => r.dataset.kind))
   if (!kinds.has('add') || !kinds.has('remove')) return words
@@ -78,12 +65,10 @@ function selectedWords(rows: HTMLElement[], words: string): string {
 const PILL =
   'flex h-7 items-center gap-1.5 rounded-full border bg-popover px-2.5 text-[12px] font-medium shadow-md hover:bg-accent'
 
-/** "Line 4", "Lines 9–11". */
 export function linesLabel(r: { start: number; end: number }): string {
   return r.start === r.end ? tf('Line {}', r.start) : tf('Lines {}–{}', r.start, r.end)
 }
 
-/** A line's text in its colours, the changed words marked. */
 function Code({ content, tokens, marks, kind }: { content: string; tokens?: Token[]; marks?: Span[]; kind: LineKind }) {
   if (!content) return <>{'\u200b'}</>
   const pieces: Token[] = tokens ?? [{ content }]
@@ -98,7 +83,6 @@ function Code({ content, tokens, marks, kind }: { content: string; tokens?: Toke
       </>
     )
   }
-  // The tokens cut where a marked span starts or ends.
   const out: ReactNode[] = []
   let at = 0
   let key = 0
@@ -110,7 +94,6 @@ function Code({ content, tokens, marks, kind }: { content: string; tokens?: Toke
       const next = inside ? inside[1] : Math.min(...marks.map(([f]) => (f > pos ? f : Number.POSITIVE_INFINITY)))
       const to = Math.min(tok.content.length, next - at)
       const text = tok.content.slice(from, to)
-      // A <mark>, not a span: the code's spans have no background of their own.
       out.push(
         inside ? (
           <mark key={key++} style={tok.style} className={cn('rounded-[2px] text-inherit', wordTone[kind])}>
@@ -129,7 +112,6 @@ function Code({ content, tokens, marks, kind }: { content: string; tokens?: Toke
   return <>{out}</>
 }
 
-/** A file's diff could not be shown as lines: why, centered in its place. */
 export function DiffNotice({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center justify-center gap-2 px-4 py-6 font-sans text-[12.5px] text-muted-foreground">
@@ -139,7 +121,6 @@ export function DiffNotice({ icon, children }: { icon?: ReactNode; children: Rea
   )
 }
 
-/** A comment kept for the review, under its lines. */
 function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: () => void }) {
   return (
     <div className="mx-3 my-2 flex max-w-[640px] items-start gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
@@ -169,7 +150,6 @@ function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: (
   )
 }
 
-/** A comment being written under its lines. */
 function CommentDraft({
   range,
   onSave,
@@ -222,7 +202,6 @@ function CommentDraft({
   )
 }
 
-/** The + beside a line: pressed, a comment on it; dragged, on the lines it passes. */
 function AddButton({ onStart, className }: { onStart: () => void; className?: string }) {
   return (
     <button
@@ -258,10 +237,8 @@ export function DiffView({
   layout: 'unified' | 'split'
   comments?: LineComment[]
   onComment?: (range: LineRange, text: string) => void
-  /** Words selected over lines, quoted in the conversation's composer. */
   onQuote?: (range: LineRange, words: string) => void
   onRemoveComment?: (id: string) => void
-  /** Long lines wrap (the explorer's page) or run on (a tab, its split clipping each side). */
   wrap?: boolean
 }) {
   const tokens = useTokens(file)
@@ -273,7 +250,6 @@ export function DiffView({
   const commentable = !!onComment
   const selectable = commentable || !!onQuote
 
-  // A drag over the gutter ends where the pointer is let go.
   useEffect(() => {
     if (!drag) return
     const up = () => {
@@ -284,7 +260,6 @@ export function DiffView({
     return () => window.removeEventListener('pointerup', up)
   }, [drag])
 
-  // The "Comment" button goes with the selection it was for.
   useEffect(() => {
     if (!pill) return
     const onChange = () => {
@@ -307,7 +282,6 @@ export function DiffView({
     if (drag && a && a.side === drag.side) setDrag({ ...drag, to: a.line })
   }
 
-  // Text selected over lines: "Quote" and "Comment" buttons where it ends.
   const onMouseUp = () => {
     if (!selectable || drag) return
     const sel = window.getSelection()
@@ -342,7 +316,6 @@ export function DiffView({
   const unified = useMemo(() => (layout === 'unified' ? unifiedRows(file) : []), [file, layout])
   const split = useMemo(() => (layout === 'split' ? splitRows(file) : []), [file, layout])
 
-  // Comments under the line they end on; one whose line is gone, at the end.
   const placed = new Set<string>()
   const commentsAt = (anchors: (Anchor | undefined)[]): ReactNode => {
     const here = comments.filter((c) => anchors.some((a) => a && a.side === c.side && a.line === c.end))
@@ -395,7 +368,6 @@ export function DiffView({
     wrap ? 'break-words whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-hidden whitespace-pre',
   )
 
-  // Between hunks, and before the first: a band where the lines not shown are.
   const hunkRow = (h: HunkHeader) => <div key={`h${h.hunk}`} className="h-5 bg-muted/70" aria-hidden />
 
   const renderUnified = (r: UnifiedRow, i: number) => {
@@ -409,7 +381,6 @@ export function DiffView({
           : undefined
     const on = inRange(marked, anchor)
     return (
-      // Keyed by the line, so a comment being written stays as the changes update.
       <Fragment key={anchor ? `u:${anchor.side}:${anchor.line}` : i}>
         <div
           data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
@@ -435,7 +406,6 @@ export function DiffView({
 
   const cellAnchor = (cell: SplitCell | undefined, pair: SplitRow, left: boolean): Anchor | undefined => {
     if (!cell) return undefined
-    // A context line is commented on as the new file has it.
     if (cell.kind === 'context')
       return left ? (pair.new ? { side: 'new', line: pair.new.line } : undefined) : { side: 'new', line: cell.line }
     return { side: cell.kind === 'remove' ? 'old' : 'new', line: cell.line }

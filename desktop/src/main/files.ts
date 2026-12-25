@@ -1,6 +1,3 @@
-// Saving a workspace file's copy on this Mac: the renderer has its bytes
-// (from the service), the main process asks where and writes them.
-
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'

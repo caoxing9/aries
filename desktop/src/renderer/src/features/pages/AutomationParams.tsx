@@ -1,9 +1,3 @@
-// What an automation says for what its trigger and its plugin's automation
-// ask: a switch, some of a list, or words to type.
-// What it says is kept in the editor's drafts, under whose the parameter
-// is (`trigger/<name>`, `automation/<name>`), and goes with the automation
-// when it is saved.
-
 import { Check, Copy, Download, ExternalLink, ListFilter, RotateCw, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -19,7 +13,6 @@ const picked = (value: string): string[] =>
     .map((v) => v.trim())
     .filter(Boolean)
 
-/** The rows of some of a plugin's parameters, for the automation in the editor. */
 export function ParamRows({
   plugin,
   params,
@@ -135,7 +128,6 @@ function ParamRow({
   )
 }
 
-/** Picking some of a parameter's choices: those its manifest gives, and those the host lists when asked. */
 function ChoicesDialog({
   plugin,
   param,
@@ -174,7 +166,6 @@ function ChoicesDialog({
   const choices = useMemo(() => {
     const all: PluginChoice[] = [...param.options]
     for (const c of Array.isArray(listed) ? listed : []) if (!all.some((k) => k.value === c.value)) all.push(c)
-    // What is picked already and no longer listed stays to untick.
     for (const v of picked(param.value))
       if (!all.some((k) => k.value === v)) all.unshift({ value: v, label: v, hint: '' })
     const needle = query.trim().toLowerCase()
@@ -272,8 +263,6 @@ const emptyGuideEntry = (): ParamGuideEntry => ({
   seq: 0,
 })
 
-// Module-level store preserves in-flight install/remove actions across switch off/on
-// remounts and prevents overlapping host mutations for the same parameter.
 let connectionGeneration = 0
 const guideEntries = new Map<string, ParamGuideEntry>()
 const guideListeners = new Map<string, Set<() => void>>()
@@ -375,7 +364,6 @@ async function runParamAction(
     updateGuideEntry(key, { actionError: error instanceof Error ? error.message : String(error) })
   }
   if (connectionGeneration !== gen) return
-  // Refresh status before clearing `action` so mounted or remounted guides swap atomically.
   if (checkable) {
     await refreshParamCheck(key, req, { showSpinner: false, clearError: false })
   }
@@ -384,7 +372,6 @@ async function runParamAction(
   }
 }
 
-/** Live readiness check, explicit install/remove controls, and copyable guidance rendered beneath an enabled switch parameter. */
 function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
   const ofKind = param.of.kind
   const ofId = param.of.kind === 'own' ? '' : param.of.id
@@ -411,8 +398,6 @@ function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
   useEffect(() => {
     if (!param.checkable) return
     const cur = getGuideEntry(cacheKey)
-    // If an install/remove action is already running (e.g. switch toggled off/on mid-action),
-    // wait for it to finish and refresh rather than starting a competing check.
     if (cur.action !== null) return
     void refreshParamCheck(cacheKey, requestTarget(), { showSpinner: !cur.result, clearError: true })
   }, [cacheKey, param.checkable, requestTarget, gen])

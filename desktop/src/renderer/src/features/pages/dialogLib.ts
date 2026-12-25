@@ -1,10 +1,6 @@
-// What the pages' dialogs work out, apart from how they look: the projects
-// to import grouped by repository, and a time written long.
-
 import { isZh } from '@/i18n'
 import type { ImportProject } from './records'
 
-/** By repository (every clone and worktree of one origin together), and the folders that are none. */
 export function importGroups(projects: ImportProject[]): {
   groups: [string, ImportProject[]][]
   other: ImportProject[]
@@ -24,7 +20,6 @@ export function importGroups(projects: ImportProject[]): {
   return { groups: groups.map(([, label, of]) => [label, of]), other }
 }
 
-/** `3 hours ago`: a time written long. */
 export function agoLong(iso: string, now = Date.now()): string {
   const at = Date.parse(iso)
   if (!Number.isFinite(at)) return ''

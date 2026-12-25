@@ -1,13 +1,3 @@
-// The README's and the site's shots of the island at the notch, light and
-// dark: the island's page (the built `out/renderer/island.html`,
-// `npm run build` first) in Chrome, its bridge stood in for with made-up
-// conversations, over a drawn MacBook screen top (wallpaper, menu bar, notch)
-// with the app's own window (`window-conversation-<mode>.png` in the same
-// directory, from `readme-shots.mjs`) under it. Nothing of the real screen
-// is taken.
-//
-//   node e2e/readme-island.mjs [out dir]   # island-<mode>.png
-
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,7 +5,6 @@ import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WALLPAPER, WINDOW_CSS, windowHtml } from './readme-stage.mjs'
 
-/** The screen's top in `mode`: what the menu bar is written in is dark on a light wallpaper. */
 const stage = (mode) => `<!doctype html>
 <html><head><meta charset="utf-8"><style>
 html{color-scheme:${mode}}html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,sans-serif}

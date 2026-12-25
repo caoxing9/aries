@@ -1,9 +1,3 @@
-// Settings › MCP: the servers Claude and Codex keep in their own files, in a
-// throwaway HOME, listed with who has them; one only Claude has shared with
-// the rest (but not to Codex or Grok, which have no SSE); one added for some agents,
-// its secret a ${NAME}; one changed; one removed; the one magpie wrote shown
-// as magpie's and left alone.
-//   pnpm run build && node e2e/mcp.mjs
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -46,7 +40,6 @@ try {
   check(await row('linear').getByText('Differs').isVisible(), 'one Codex has otherwise said to differ')
   await shot('mcp')
 
-  // Shared: Gemini gets it, Codex and Grok (no SSE) do not.
   await row('events').hover()
   await row('events').getByRole('button', { name: 'Share it' }).click()
   await page.getByText('Every agent has events now').waitFor()
@@ -55,7 +48,6 @@ try {
   check(!codex().includes('events') && !grok().includes('events'), 'not into Codex’s or Grok’s, which have no SSE')
   check(existsSync(join(serviceHome, 'mcp-backup')), 'its file copied aside first')
 
-  // Added, its secret a reference.
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   const form = page.getByRole('dialog')
   await form.getByPlaceholder('github', { exact: true }).fill('github')
@@ -72,7 +64,6 @@ try {
   check(codex().startsWith('# mine\nmodel = "gpt-5"\n'), 'the rest of Codex’s file as it was')
   check(claude().numStartups === 7, 'the rest of Claude’s too')
 
-  // Changed: the masked secret kept, Grok no more.
   await row('linear').click()
   await form.getByRole('checkbox').nth(0).waitFor()
   check((await form.locator('input[value="••••••"]').count()) === 1, 'its secret masked')
@@ -83,13 +74,11 @@ try {
   check(claude().mcpServers.linear.headers.Authorization === 'Bearer lin_123', 'its secret kept as it was')
   check(codex().includes('https://mcp.linear.app/v2/mcp'), 'in Codex too')
 
-  // Magpie's: only looked at.
   await row('magpie-artifacts').click()
   await form.getByText('Kept by Magpie: change it there').first().waitFor()
   check((await form.getByRole('button', { name: 'Save' }).count()) === 0, 'magpie’s cannot be changed here')
   await page.keyboard.press('Escape')
 
-  // Removed from every agent.
   await row('events').hover()
   await row('events')
     .getByRole('button', { name: /Actions for/ })

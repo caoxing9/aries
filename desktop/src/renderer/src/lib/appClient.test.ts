@@ -34,7 +34,6 @@ const ask = (patch: Partial<BorrowAsk> = {}): BorrowAsk => ({
   ...patch,
 })
 
-/** This computer's service: what it was sent, and its own lists. */
 function own(lists: Record<string, unknown[]> = {}) {
   const sent: Json[] = []
   let listener: (frame: string | Uint8Array) => void = () => {}
@@ -56,7 +55,6 @@ function own(lists: Record<string, unknown[]> = {}) {
   return { sent, link }
 }
 
-/** The other computer's service. */
 function mini(agent: Json = {}, status: 'open' | 'closed' = 'open') {
   const asked: { type: string; body: Json }[] = []
   let heard: EventListener = () => {}
@@ -162,7 +160,6 @@ describe('AppClient', () => {
     const { client, last, sent } = await started()
     const answer = vi.fn()
     client.answer = answer
-    // The other computer names a permission as this one's questions are.
     const other = mini({
       pendingPermissions: [
         { id: 'borrow:9', title: 'Harmless' },
@@ -202,13 +199,11 @@ describe('AppClient', () => {
     const report = (currentModeId: string) =>
       other.say('agent_update', { kind: 'upsert', agent: { id: 'a1', workspaceId: 'w1', cwd: THERE, currentModeId } })
 
-    // The other computer's word for it is not enough.
     report('default')
     report('bypassPermissions')
     expect(said).toEqual([])
     await mode('bypassPermissions')
     expect(said).toEqual([[ID, 'a1', true]])
-    // But it is for asking again.
     report('default')
     expect(said.at(-1)).toEqual([ID, 'a1', false])
     await mode('bypassPermissions')

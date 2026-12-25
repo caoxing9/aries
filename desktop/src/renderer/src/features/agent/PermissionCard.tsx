@@ -30,7 +30,6 @@ export interface PermissionSource {
 
 const BIG = 'h-[34px] px-3.5 text-[14px]'
 
-/** A card over the composer: its glyph and title, then what it asks; with `onToggle`, the title folds it down to that one row. */
 function Card({
   icon,
   title,
@@ -86,7 +85,6 @@ function Card({
   )
 }
 
-/** The host's answers to it, in the language shown: the first that allows is the primary one. */
 function Actions({ agentId, permission }: { agentId: string; permission: Permission }) {
   if (!permission.actions.length)
     return (
@@ -117,7 +115,6 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
   )
 }
 
-/** One answer to a question, a row as wide as the card: its label and description; a round mark for one of several, a square for any. */
 function Option({
   label,
   detail,
@@ -164,7 +161,6 @@ function Option({
   )
 }
 
-/** Seconds left before a question goes on without an answer, in its last minute; sleeps until the final 60s window and stops at 0. */
 function useAutoResolveLeft(permission: Permission): number | undefined {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -206,7 +202,6 @@ function useAutoResolveLeft(permission: Permission): number | undefined {
   return autoResolveSecondsLeft(permission, now)
 }
 
-/** Isolated countdown readout so ticking once per second doesn't re-render the full Questions form. */
 function AutoResolveCountdown({ permission }: { permission: Permission }) {
   const left = useAutoResolveLeft(permission)
   if (left === undefined) return null
@@ -220,7 +215,6 @@ function AutoResolveCountdown({ permission }: { permission: Permission }) {
   )
 }
 
-/** A form for an agent's questions: options as choices (one or several), an "Other" answer, and Submit / Dismiss. */
 function Questions({
   agentId,
   permission,
@@ -247,9 +241,7 @@ function Questions({
     }),
   )
   const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
-  // Folded away to read the conversation behind it; still waiting, and what's picked so far stays.
   const [collapsed, setCollapsed] = useState(false)
-  // One the agent can go on without counts down in its last minute; starting on an answer stops that.
   const touch = () => snoozePermission(agentId, permission.id)
 
   const pick = (q: number, label: string, multi: boolean) => {
@@ -347,7 +339,6 @@ function detailStr(d: Record<string, unknown>, key: string): string | undefined 
   return typeof d[key] === 'string' && d[key] ? (d[key] as string) : undefined
 }
 
-/** Structured preview of what a tool permission will do (command, file write, edit diff). */
 function PermissionPreview({ permission }: { permission: Permission }) {
   const d = permission.detail
   if (!d) return null
@@ -470,7 +461,6 @@ function PermissionPreview({ permission }: { permission: Permission }) {
   }
 }
 
-/** The first thing the agent waits on you for, over the composer: a question form, a plan to approve, or a tool to allow. */
 export function PermissionCard({
   agentId,
   permission,

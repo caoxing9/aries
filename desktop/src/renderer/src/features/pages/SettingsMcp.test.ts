@@ -1,5 +1,3 @@
-// The MCP page's reckoning: a command line as words and back, what an agent cannot have, and
-// which agents a server could still be given to.
 import { describe, expect, it } from 'vitest'
 import { joinCommand, type McpEntry, type McpServerDef, missing, splitCommand, whyNot } from './SettingsMcp'
 

@@ -1,8 +1,3 @@
-// The message box at a conversation's foot: what is typed with what it
-// carries (pictures, files, `@` paths) as chips in the text, as the Mac's
-// composer has them; what a `/` or an `@` lists as it is typed (Suggestions), the agent's model,
-// and send / stop. Over it, the messages queued for the turn's end.
-
 import { MenuView } from '@react-native-menu/menu'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
@@ -60,13 +55,8 @@ import { newConversationPlace } from '@/features/projects/newPlace'
 import { dispatchMentionedModels } from '@/features/orchestration/store'
 
 const NO_LIST: never[] = []
-/** Android's round ripple under a small icon button (these have no pressed look of their own; iOS ignores it). */
 const ICON_RIPPLE = { borderless: true, radius: 16 } as const
 
-/**
- * Pictures from the library or the camera, as the service takes them (base64);
- * videos from the library, uploaded to the computer as files are.
- */
 async function pickMedia(key: string, camera: boolean): Promise<void> {
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: camera ? ['images'] : ['images', 'videos'],
@@ -100,7 +90,6 @@ async function pickMedia(key: string, camera: boolean): Promise<void> {
   }
 }
 
-/** Files from the Files app, uploaded to the computer. */
 async function pickFiles(key: string): Promise<void> {
   const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
   if (result.canceled) return
@@ -114,13 +103,11 @@ async function pickFiles(key: string): Promise<void> {
   }
 }
 
-/** A message left: a light tap, and its sound. */
 export function sent(): void {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   playSound('sent')
 }
 
-/** Whether draft `key` has anything to send: words, a chip, or a fork's conversation. */
 export const useCanSend = (key: string, contextKey?: string) =>
   useChat(
     (s) =>
@@ -130,7 +117,6 @@ export const useCanSend = (key: string, contextKey?: string) =>
       (!!contextKey && (s.attachments[contextKey]?.length ?? 0) > 0),
   )
 
-/** What stands beside the draft rather than in it: a fork's conversation, given to the new agent to read. */
 export function Chips({ chatKey, className }: { chatKey: string; className?: string }) {
   const all = useChat((s) => s.attachments[chatKey] ?? NO_LIST)
   const list = useMemo(() => all.filter((a) => a.kind === 'file' && a.context), [all])
@@ -178,7 +164,6 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
   )
 }
 
-/** The messages queued for the turn's end, each to edit, steer now or take back. */
 function Queue({ agent }: { agent: Agent }) {
   const queue = useChat((s) => s.queues[agent.id] ?? NO_LIST)
   const [shown, setShown] = useState<string | null>(null)
@@ -227,11 +212,6 @@ function Queue({ agent }: { agent: Agent }) {
   )
 }
 
-/**
- * A queued message on one line, as it was typed: its pictures and files the
- * chips they were in the composer (as a sent message's), a picture's opening
- * large; the pictures its words do not name, at its end.
- */
 function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => void }) {
   const pictures = useMemo(
     () => item.images.map((i) => ({ name: bracketName(i.name), uri: `data:${i.mime};base64,${i.data}` })),
@@ -254,7 +234,6 @@ function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => v
   )
   const rest = [...free].map((p) => chip(p.name, `rest-${p.name}`))
   return (
-    // A chip opening the line: a zero-width space before it carries the text's line height (as a sent bubble's).
     <Text
       className="flex-1 text-sm text-muted-foreground"
       style={{ lineHeight: 24, paddingBottom: 3, marginBottom: -3 }}
@@ -268,7 +247,6 @@ function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => v
   )
 }
 
-/** The pill's +: a picture or video from the library, a picture from the camera, or files, into composer `chatKey` (the system's menu). */
 export function AttachButton({ chatKey }: { chatKey: string }) {
   const run: Record<string, () => void> = {
     library: () => void pickMedia(chatKey, false),
@@ -297,10 +275,6 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
   )
 }
 
-/**
- * The agent's model in the pill: its mark and a chevron, opening the sheet of
- * model, thinking level and mode. `label` (what is chosen) is read out.
- */
 export function ModelChip({
   family,
   provider,
@@ -336,7 +310,6 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
       router.push({ pathname: '/agent-options', params: { agentId: agent.id } })
       return
     case 'clear':
-      // In this conversation's place, where the bar's New conversation starts.
       if (agent.workspaceId) {
         const workspaces = session()?.store.getState().workspaces
         const here = workspaces?.[agent.workspaceId]
@@ -377,9 +350,7 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
           else if (names.includes('CLAUDE.md')) name = 'CLAUDE.md'
           else if (names.includes('GEMINI.md')) name = 'GEMINI.md'
         }
-      } catch {
-        // Default to AGENTS.md when directory listing is unavailable.
-      }
+      } catch {}
       router.push({ pathname: '/file', params: { workspaceId: agent.workspaceId, path: name } })
       return
     }
@@ -390,17 +361,8 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
   }
 }
 
-/** The pill's height on one line. */
 export const FIELD = 52
 
-/**
- * A composer's row: one glass pill, the + at its start, the field, then what
- * goes at its end (the model, the microphone, send / stop), the ends kept at
- * the last line as the field grows. 16 from each side of the screen. While
- * composer `chatKey` is dictated into, the pill is the recording instead
- * (`DictationBar.tsx`), what was said so far floating over it; the field stays
- * under it (and keeps the keyboard), unseen.
- */
 export function ComposerBar({
   chatKey,
   attach,
@@ -413,7 +375,6 @@ export function ComposerBar({
   trailing: React.ReactNode
 }) {
   const dictating = useDictating(chatKey)
-  // Gone (another screen, another conversation) while dictated into: the dictation with it.
   useEffect(
     () => () => {
       if (chatKey && useDictation.getState().key === chatKey) cancelDictation()
@@ -473,17 +434,8 @@ export function SendButton({
   )
 }
 
-/**
- * The gap under a composer at rest: as Messages' field sits on iOS 26, 6
- * into the home indicator's band (28 of 34 on an iPhone 17 Pro, the same as
- * its gap at either side); 8 where there is no band.
- */
 export const restingBottom = (inset: number): number => Math.max(inset - 6, 8)
 
-/**
- * Memoized on its agent and inset: the conversation's stream (the timeline) never reaches it.
- * It follows the app's language itself, the parent no longer re-rendering it for that.
- */
 export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   useZh()
   const key = agent.id
@@ -498,7 +450,6 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
 
   const send = () => {
     if (dispatching) return
-    // A conversation mentioned a moment ago: its words are on their way, and go with the message.
     const coming = conversationsComing(key)
     if (coming) {
       setDispatching(true)

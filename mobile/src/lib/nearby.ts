@@ -1,18 +1,9 @@
-// Computers on this network, as Bonjour finds them: their bridges
-// advertise `_aries._tcp` with `pk=<the bridge's public key>`. A paired
-// computer is found again by that key, whatever its address now; one not
-// paired yet can be asked to pair (a code compared on both).
-
 import Zeroconf, { type Service } from 'react-native-zeroconf'
 import { create } from 'zustand'
 
-/** A bridge found on the LAN. */
 export interface Found {
-  /** The computer's name, as it advertises itself. */
   name: string
-  /** The bridge's public key, base64. */
   key: string
-  /** `ip:port`. */
   addr: string
 }
 
@@ -23,7 +14,6 @@ const foundOf = (s: Service): Found | null => {
   return { name: s.name, key, addr: `${ip.includes(':') ? `[${ip}]` : ip}:${s.port}` }
 }
 
-/** What the last scan found, by key. */
 export const useNearby = create<{ found: Record<string, Found>; scanning: boolean }>(() => ({
   found: {},
   scanning: false,
@@ -49,7 +39,6 @@ function instance(): Zeroconf {
   return zc
 }
 
-/** Looks on this network for the time the screen shows the list. */
 export function startScan(): () => void {
   const z = instance()
   useNearby.setState({ found: {}, scanning: true })
@@ -65,7 +54,6 @@ export function startScan(): () => void {
   }
 }
 
-/** Where the bridge whose key is `keyB64` answers on this network, if Bonjour finds it within `ms` (for `HostEnv.find`). */
 export function find(keyB64: string, ms: number): Promise<string | null> {
   const known = useNearby.getState().found[keyB64]
   if (known) return Promise.resolve(known.addr)

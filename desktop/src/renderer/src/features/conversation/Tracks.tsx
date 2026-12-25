@@ -62,12 +62,6 @@ const TODO_SHOWN = 3
 
 type Part = 'todo' | 'children'
 
-/**
- * The conversation's compact live tracks pinned above the composer:
- * - Steps (`todo`) whenever an incomplete checklist exists
- * - Unified Sub-agents (`children`) consolidating active/actionable supervised workers,
- *   provider-native sub-agents, and Antigravity Swarm workers into ONE pill & drawer
- */
 export function WorkTracks({ agent }: { agent: Agent }) {
   useZh()
   const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
@@ -235,7 +229,6 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   )
 }
 
-/** Unified interactive board for all active or actionable child agents (workers + native sub-agents + Swarm). */
 function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childrenList: UnifiedChild[] }) {
   const providers = useApp((s) => s.providers)
   return (
@@ -379,10 +372,8 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
   )
 }
 
-/** When this window first saw each piece of background work or live native sub-agent. */
 const firstSeen = new Map<string, number>()
 
-/** Ticks every second while shown (shared 1s clock). */
 function useSecondTick(on: boolean): void {
   const [, tick] = useState(0)
   useEffect(() => {
@@ -391,12 +382,10 @@ function useSecondTick(on: boolean): void {
   }, [on])
 }
 
-/** Stops every piece of `pieces` that can be stopped. */
 function stopAll(agentId: string, pieces: WorkPiece[]): void {
   for (const p of pieces) if (p.stopToken) stopBackground(agentId, p.id, p.stopToken)
 }
 
-/** One whisper-quiet live child row rendered ONLY in inline mode when a single child runs. */
 function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentProvider?: string }) {
   const worker = child.kind === 'worker' ? child.worker : undefined
   const sub = child.kind === 'native' ? child.subagent : undefined
@@ -491,18 +480,11 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
   )
 }
 
-/**
- * Conversation footer tracking:
- * 1. Live child agents (both supervised workers and provider-native sub-agents,
- *    unified into one compact live card when 1 is running; 2+ fold into WorkTracks).
- * 2. Genuine background processes (shell commands and schedules) cleanly separated from sub-agents.
- */
 export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   useZh()
   const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const background = useConversation((s) => s.background[agent.id] ?? NO_WORK)
-  // Keep background process bar strictly for commands & schedules; sub-agents use the unified LiveChildRow / WorkTracks.
   const work = useMemo(() => backgroundWork(background, NO_SUBS), [background])
   const display = useSettings((s) => s.orchestrationDisplay)
   const activeChildren = useMemo(
@@ -512,8 +494,6 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
       ),
     [agent, managedWorkers, subs],
   )
-  // In sidebar-tree mode the sidebar already owns the live sub-agent list;
-  // in inline mode show a single whisper row for 1 active child (2+ collapse into the composer WorkTracks pill).
   const inlineLiveChildren = display === 'inline' && activeChildren.length === 1 ? activeChildren : []
   const activeNotifyingWorkers = managedWorkers.filter((w) => isRunning(w) && w.lineage?.notifyParent).length
   const pendingInbox = agent.pendingInboxCount ?? 0
@@ -641,7 +621,6 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
 const NO_SUBS: Subagent[] = []
 const NO_WORK: BackgroundItem[] = []
 
-/** A todo list as Claude Code shows it: three at most when folded (under way first, then to do, then done), the rest one line. */
 function TodoRows({
   lines,
   running,
@@ -748,11 +727,6 @@ function TrackTab({
   )
 }
 
-/**
- * Over the composer of a conversation whose Claude Code session runs in
- * the background on this Mac: messages from here fail while it does, so
- * it is said before one is sent, with a way to close it there.
- */
 export function ElsewhereBar({ agent }: { agent: Agent }) {
   const elsewhere = useConversation((s) => !!agent.sessionId && s.elsewhere.includes(agent.sessionId))
   const [asking, setAsking] = useState(false)
@@ -785,7 +759,6 @@ export function ElsewhereBar({ agent }: { agent: Agent }) {
   )
 }
 
-/** To the end of the conversation, as Claude's: one disc, centred just above the composer, whenever the list is more than a screen from its end. */
 export function JumpToEnd({ shown, onClick }: { shown: boolean; onClick: () => void }) {
   return (
     <button

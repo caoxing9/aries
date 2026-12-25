@@ -1,7 +1,3 @@
-// The sidebar with other computers paired: each computer's lists under its
-// name (`hosts/others.ts` keeps those of the ones not in use), or, in one
-// list, every computer's conversations by when they last moved.
-
 import { Archive, ChevronDown, Folder, FolderOpen, Laptop, Monitor, Pin, PinOff } from 'lucide-react'
 import { memo, type ReactNode, useMemo, useState, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
@@ -36,7 +32,6 @@ import { useHosts } from './hosts/store'
 import { closeWorkerView, ProviderStack } from './orchestration'
 import { continuesAt, ConversationRow, MenuRow, MuteRow, Row, RowButton, SectionHeading } from './Sidebar'
 
-/** The computers listed; one or none, the sidebar is as it was with this Mac alone. */
 export function useComputers(): Computer[] {
   const state = useHosts((s) => s.state)
   return useMemo(() => computersOf(state, lastSpace(state)), [state])
@@ -46,13 +41,8 @@ const useSession = (c: Computer): Session | undefined => useOthers((s) => s.sess
 
 const nameOf = (c: Computer): string => c.name ?? t('This Mac')
 
-// ---------------------------------------------------------------------------
-// A computer's name, over its lists
-
-/** How it is reached now: nothing while it is there, else the loader or a dot. */
 function Reach({ conn }: { conn: SessionState['conn'] }) {
   if (conn.status === 'open') return null
-  // Tried again after failing, it is still away: a loader each time would never rest.
   const away = conn.status === 'closed' || !!conn.error
   return away ? (
     <span
@@ -110,10 +100,6 @@ export function ComputerSection({ computer, children }: { computer: Computer; ch
   )
 }
 
-// ---------------------------------------------------------------------------
-// The lists of a computer not in use
-
-/** What the sidebar's lists are made from, of one computer not in use. */
 function useOtherLists(session: Session): Lists {
   const projects = useStore(session.store, (s) => s.projects)
   const workspaces = useStore(session.store, (s) => s.workspaces)
@@ -137,7 +123,6 @@ function ListsOf({ computer, session }: { computer: Computer; session: Session }
   const shown = useMemo(() => {
     if (organize.mode === 'project') {
       const lists = projectLists(all, organize)
-      // A project with nothing in it is not listed: a new conversation is started on the computer in use.
       const groups = groupsOf(lists).filter(
         (g) => !g.project || g.workspaces.some((w) => workspaceEntry(w, lists.agents).kind !== 'none'),
       )
@@ -182,7 +167,6 @@ function ListsOf({ computer, session }: { computer: Computer; session: Session }
   )
 }
 
-/** Its pinned, or one of its projects with what is in it. */
 function OtherGroup({
   group,
   lists,
@@ -280,7 +264,6 @@ function OtherWorkspace({
   )
 }
 
-/** A conversation (or a workspace with none) of a computer not in use: pressed, that computer is switched to and it opens. */
 const OtherRow = memo(function OtherRow({
   computer,
   session,
@@ -291,7 +274,6 @@ const OtherRow = memo(function OtherRow({
   computer: Computer
   session: Session
   agent?: Agent
-  /** The workspace whose row it is. */
   workspace?: Workspace
   extra?: ReactNode
 }) {
@@ -352,16 +334,12 @@ const OtherRow = memo(function OtherRow({
   )
 })
 
-// ---------------------------------------------------------------------------
-// In one list
-
 interface Placed {
   agent: Agent
   computer: Computer
   session?: Session
 }
 
-/** Every computer's conversations in one list, the last to move first; another computer's say which it is on. */
 export function RecentsOfAll({ computers, heading }: { computers: Computer[]; heading: ReactNode }) {
   const organize = useLayout((l) => l.organize)
   const pinnedFolded = useLayout((l) => l.collapsed.includes('pinned'))
@@ -415,7 +393,6 @@ export function RecentsOfAll({ computers, heading }: { computers: Computer[]; he
   )
 }
 
-/** The lists of every computer not in use, as they change. */
 function useOthersLists(): Record<string, Listed> {
   const sessions = useOthers((s) => s.sessions)
   const read = useMemo(() => listsOf(sessions), [sessions])

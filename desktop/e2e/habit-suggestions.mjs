@@ -1,8 +1,3 @@
-// The next-step suggestions over the composer: new ones come in on a wave,
-// which leaves; hover tells the whole prompt with no wave; one dismissed
-// leaves the other unnumbered; one pressed is put in the draft at once.
-// Screenshots to e2e/shots/habit-suggestions-*.png.
-//   pnpm run build && node e2e/habit-suggestions.mjs
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,7 +17,6 @@ try {
   const { agentId } = await startConversation(request, t.project, 'Say something', 'bypassPermissions')
   await settle(request, agentId)
 
-  // As if the service had learnt them: written to its record while it is stopped. The app starts it again.
   const pid = JSON.parse(readFileSync(join(t.serviceHome, 'aries.pid'), 'utf8')).pid
   process.kill(pid)
   for (let i = 0; i < 100 && existsSync(join(t.serviceHome, 'aries.pid')); i++) await sleep(50)
@@ -38,7 +32,6 @@ try {
   const bar = page.getByTestId('habit-suggestions')
   await bar.waitFor()
   await page.locator('[data-testid="habit-suggestions"][data-rolling]').waitFor()
-  /** The dots drawn, and how far the lowest is over the bar's foot. */
   const sea = () =>
     bar.locator('canvas').evaluate((c) => {
       const { data } = c.getContext('2d').getImageData(0, 0, c.width || 1, c.height || 1)
@@ -62,7 +55,6 @@ try {
   assert.equal((await sea()).dots, 0)
   assert.equal(Math.round((await bar.boundingBox()).height), 30)
 
-  // Hovered: the whole prompt, and no wave.
   const first = page.getByRole('button', { name: 'Use suggestion “Sync to main”' })
   await first.hover()
   await sleep(700)
@@ -70,7 +62,6 @@ try {
   assert.equal((await sea()).dots, 0)
   await t.shot('habit-suggestions-hover')
 
-  // Gone to another page and back: there at once, with no other wave.
   await page.keyboard.press('Meta+,')
   await bar.waitFor({ state: 'detached' })
   await page.keyboard.press('Escape')
@@ -79,7 +70,6 @@ try {
   await bar.waitFor()
   assert.equal(await bar.getAttribute('data-rolling'), null)
 
-  // Dismissed: the other stays, with no number.
   await page.getByRole('button', { name: 'Use suggestion “Run the tests”' }).hover()
   await page.getByRole('button', { name: 'Dismiss suggestion' }).last().click()
   await page.getByRole('button', { name: 'Use suggestion “Run the tests”' }).waitFor({ state: 'detached' })

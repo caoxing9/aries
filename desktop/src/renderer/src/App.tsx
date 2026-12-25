@@ -1,9 +1,3 @@
-// The desktop shell: the sidebar
-// flush with the window (the traffic lights on it), its edge dragging its
-// width (far enough in, it folds away), the main surface beside it with its
-// notices, the sidebar toggle over the title bar, and "Press ⌘Q again to
-// quit" over the middle of the window.
-
 import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -33,12 +27,6 @@ function Page({ id, params }: { id: string; params?: Record<string, string> }) {
   return <Component params={params} />
 }
 
-/**
- * The main surface with no workspace open. Loading (the first connection,
- * then the lists), the mark is cast, after a moment (a quick start shows
- * nothing); not connected, or nothing to open, the mark and the one way
- * forward; the lists in with workspaces, empty until the one open last opens.
- */
 function Home() {
   const phase = useApp((s) =>
     (s.conn.status === 'connecting' && s.conn.attempt === 0) || (s.conn.status === 'open' && !s.loaded)
@@ -95,13 +83,10 @@ export function App() {
   useEffect(startClient, [])
   useShortcuts()
   return (
-    // `--titlebar-inset`: what a header at the window's top-left leaves for
-    // the traffic lights and the toggle beside them when the sidebar is hidden.
     <div className="h-full" style={{ '--titlebar-inset': `${titlebarInset}px` } as React.CSSProperties}>
       <ResizablePanelGroup orientation="horizontal" className="h-full" onLayoutChanged={settlePanes}>
         {!sidebarHidden && (
           <>
-            {/* Its width kept as the window resizes; dragged 60px past its least, it folds away. */}
             <OpenPane
               id="sidebar-pane"
               size={sidebarWidth}
@@ -120,7 +105,6 @@ export function App() {
           </>
         )}
         <ResizablePanel id="main-pane" minSize={420}>
-          {/* Opaque: the window is translucent only where the sidebar is. */}
           <main className="relative flex h-full min-w-0 flex-1 flex-col bg-background">
             <div className="min-h-0 flex-1">
               {view.kind === 'workspace' ? (

@@ -1,9 +1,3 @@
-// Compact top sub-agent status pill docked under the conversation navbar
-// whenever a thread has supervised workers, provider-native sub-agents (including
-// Swarm), Shared Notes, paused collaboration, or queued inbox results. Zero
-// visual overhead on plain single-agent chats. Tapping opens the unified
-// half-sheet overview (`/collab`).
-
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
@@ -23,10 +17,6 @@ import { cachedSupervisedWorkers, resumeCollaboration, summarizeSquadFromWorkers
 const MAX_LIVE_WATCH = 4
 const NO_SUBS: Subagent[] = []
 
-/**
- * The running summary's words: the only part of the pill that reads the featured worker's
- * timeline, so its stream (and the main conversation's) never re-renders the rest of the bar.
- */
 function LivePrimaryText({ worker, lead }: { worker: Agent; lead: string }) {
   useZh()
   const items = useApp((s) => s.timelines[worker.id]?.items)
@@ -38,7 +28,6 @@ function LivePrimaryText({ worker, lead }: { worker: Agent; lead: string }) {
   )
 }
 
-/** The featured worker's running time: its 1 s tick re-renders this text alone. */
 function FeaturedElapsed({ worker }: { worker: Agent }) {
   const elapsed = useElapsed(isRunning(worker), worker.lastUserMessageAt || worker.createdAt, worker.id)
   if (!elapsed) return null
@@ -56,7 +45,6 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
   onHeight,
 }: {
   agent: Agent
-  /** On iOS transparent headers, floats directly below the navigation bar; on Android renders in flow. */
   topOffset?: number
   horizontalInset?: number
   onHeight?: (height: number) => void
@@ -77,8 +65,6 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
     if (!visible) onHeight?.(0)
   }, [visible, onHeight])
 
-  // Quietly subscribe to running workers' timelines (without clearing attention) so
-  // live step summaries appear right in the status capsule and overview sheet.
   const runningIdsKey = squad.workers
     .filter(isRunning)
     .slice(0, MAX_LIVE_WATCH)

@@ -1,12 +1,3 @@
-// Another computer's agent on a folder of this one: a second Aries (a "Mac
-// mini", with a home, a service and a sign-in of its own) paired with this
-// one only for its agents: never one to switch to, nothing of it seen here,
-// and nothing of this one's conversation listed there; its agent chosen under a new conversation's box here; it reads and
-// edits this computer's project, the conversation being in that project here,
-// is refused what is outside, runs a command there without asking, and one
-// with the network or secrets only once allowed in the conversation, or in Bypass; nothing of the project is left over there;
-// taken back in Settings, it can do no more.
-//   pnpm run build && node e2e/borrow.mjs [en|zh]
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -40,7 +31,6 @@ function check(ok, what) {
   console.log(`  ok  ${what}`)
 }
 
-// What is that computer's own, none of which the agent may be told.
 const mini = await launch({
   env: { ARIES_LANG: lang },
   files: {
@@ -70,7 +60,6 @@ try {
   await page.evaluate((h) => window.aries.hosts.switchTo(h), id)
   check((await page.evaluate(() => window.aries.hosts.state())).current === null, 'nor switched to when told')
 
-  // Its agent, for this folder.
   await page.keyboard.press('Meta+t')
   await page.getByTestId('new-workspace').waitFor()
   await page.getByTestId('project-picker').getByText('proj-a').waitFor()
@@ -80,7 +69,6 @@ try {
   await page.getByRole('menuitem', { name: 'Mac mini' }).click()
   await page.getByTestId('agents-of').getByText(words.of).waitFor()
   check(true, 'the other computer’s agent is chosen under the box')
-  // Not auto mode: it asks a classifier the mock cannot answer.
   await page.locator('main').getByRole('button', { name: words.mode, exact: true }).first().click()
   await page.getByRole('menuitem', { name: words.ask }).click()
   const box = page.getByTestId('new-workspace').locator('.cm-content')
@@ -88,7 +76,6 @@ try {
   await page.keyboard.type(`Work on my folder, see @${join(mini.home, 'notes.txt')} for more`)
   await page.keyboard.press('Enter')
 
-  // The conversation is this computer's: in its project, nothing switched to.
   const ask = page.getByTestId('permission-card')
   await ask.waitFor({ timeout: 60_000 })
   check(
@@ -119,7 +106,6 @@ try {
   await page.locator('main').getByText('Local tools: none.').first().waitFor()
   await page.locator('main').getByText('Told of that computer: nothing.').first().waitFor()
   check(true, 'the agent has nothing of the computer it runs on, nor a file there named in the message')
-  // The whole reply in: what came of the last step is its last line.
   await page
     .locator('main')
     .getByText(/The user did not allow it/)
@@ -132,7 +118,6 @@ try {
   await page.waitForTimeout(500)
   await t.shot(`borrow-${lang}-3-done`)
 
-  // Set to skip asking, here: the same again runs with no question.
   await page.locator('main').getByRole('button', { name: words.mode, exact: true }).first().click()
   await page.getByRole('menuitem', { name: words.bypass }).click()
   await page.locator('main .cm-content').first().click()
@@ -144,7 +129,6 @@ try {
   }
   check(existsSync(join(t.project, 'refused.txt')), 'set to skip asking, its commands run unasked')
 
-  // Trusted fully, a new conversation of its agent starts in Bypass; this computer's own does not.
   const modeOf = page.getByTestId('new-workspace').getByRole('button', { name: words.mode, exact: true })
   const whose = async (name) => {
     await page.getByTestId('agents-of').click()
@@ -162,12 +146,10 @@ try {
   check(!words.bypass.test(await whose(words.here)), 'and this computer’s own agent does not')
   await page.evaluate((h) => window.aries.hosts.trust(h, false), id)
 
-  // Over there: not listed, by the app nor by its service.
   check((await mini.page.getByText('Work on my folder').count()) === 0, 'the other computer does not list it')
   const theirs = await mini.request('fetch_agents_request')
   check(theirs.entries.length === 0, 'nor does its service, to its own')
 
-  // What the connection from here may ask of that computer.
   const asked = await page.evaluate(
     async ({ host, home }) => {
       const { endpoint } = await window.aries.hosts.endpoint(host)
@@ -209,7 +191,6 @@ try {
   const [place] = readdirSync(places)
   check(readdirSync(join(places, place, 'proj-a')).length === 0, 'nothing of the project is kept over there')
 
-  // Taken back.
   await page.keyboard.press('Meta+,')
   await page
     .getByText(lang === 'zh' ? '连接' : 'Connections', { exact: true })
@@ -223,7 +204,6 @@ try {
   await back.waitFor({ state: 'detached' })
   check((await page.evaluate(() => window.aries.borrow.list())).length === 0, 'taken back in Settings')
 
-  // The two kinds of pairing, chosen on either side.
   const kind = page.getByRole('button', { name: lang === 'zh' ? '配对…' : 'Pair…' }).last()
   await kind.scrollIntoViewIfNeeded()
   await kind.click()

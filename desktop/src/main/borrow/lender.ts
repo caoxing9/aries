@@ -1,20 +1,3 @@
-// Folders of this computer that agents of other computers work on: each made
-// by starting a conversation there with a folder here (`open`), and served
-// over a connection of its own to that computer's service while the app is
-// open. The service passes each tool call on (`borrow.call`,
-// crates/aries-service/src/borrow.rs); it is done here, in the folder, or
-// refused, and answered with `borrow/result`.
-//
-// A command kept to the folder runs without asking, as its files are changed.
-// The user is asked before one that has the network, or their git sign-in,
-// and before a file that holds secrets by its name is read, by a command or
-// not, unless they set the conversation to skip that (its mode, Bypass).
-//
-// A computer the user trusts fully may have commands run as they would run
-// them (`runFree`): one that asks for it (`outside`) once they allow it, and
-// every one in Bypass. All that is decided here, by what was chosen in this
-// app, whatever the other computer says.
-
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import WebSocket from 'ws'
@@ -28,20 +11,13 @@ import { run, runFree, runRemote } from './sandbox'
 type Json = Record<string, unknown>
 
 export interface LenderOptions {
-  /** The file the folders are kept in. */
   file: string
-  /** Where computer `host` is reached. */
   endpoint: (host: string) => Promise<EndpointResult>
-  /** What computer `host` is called; `null`: it is no longer one of ours. */
   nameOf: (host: string) => string | null
-  /** Whether the user trusts computer `host` with all of this one. */
   trusted: (host: string) => boolean
-  /** Asks the user; `signal`: no longer waited for. */
   ask: (ask: Omit<BorrowAsk, 'id'>, signal: AbortSignal) => Promise<BorrowAnswer>
-  /** The user's variables, for commands. */
   env: () => NodeJS.ProcessEnv
   changed?: () => void
-  /** The longest wait before a computer that is away is tried again. */
   retryMs?: number
 }
 
@@ -49,11 +25,9 @@ interface Lent {
   id: string
   host: string
   folder: string
-  /** As the app named it. */
   path: string
   at: number
   used: number
-  /** Its conversations the user set, in this app, to ask nothing. */
   unasked: string[]
 }
 
@@ -69,7 +43,6 @@ const OUTSIDE_HINT = 'With outside: true a command runs as the user, not kept to
 export class Lender {
   private lent: Lent[]
   private readonly links = new Map<string, Link>()
-  /** The conversations whose commands may read secrets without asking, until the app quits. */
   private readonly trusted = new Set<string>()
 
   constructor(private readonly options: LenderOptions) {
@@ -84,7 +57,6 @@ export class Lender {
     })
   }
 
-  /** Serves the folders kept from before. */
   start(): void {
     for (const host of new Set(this.lent.map((l) => l.host)))
       this.link(host)
@@ -97,7 +69,6 @@ export class Lender {
     this.links.clear()
   }
 
-  /** Makes a place on computer `host` for a conversation on `path` here; where it runs there. */
   async open(host: string, path: string): Promise<string> {
     const folder = await Folder.at(path)
     const link = this.link(host)
@@ -116,7 +87,6 @@ export class Lender {
     return cwd
   }
 
-  /** Takes a folder back: its conversation can no longer use it. */
   close(id: string): void {
     const gone = this.lent.find((l) => l.id === id)
     if (!gone) return
@@ -132,7 +102,6 @@ export class Lender {
         .catch(() => {})
   }
 
-  /** The user set conversation `agentId` on folder `id` to ask nothing, or to ask again. */
   setUnasked(id: string, agentId: string, unasked: boolean): void {
     const lent = this.lent.find((l) => l.id === id)
     if (!lent || !agentId || lent.unasked.includes(agentId) === unasked) return
@@ -140,7 +109,6 @@ export class Lender {
     this.save()
   }
 
-  /** Computer `host` is no longer one of ours: nor are its agents. */
   forget(host: string): void {
     for (const l of this.lent.filter((x) => x.host === host)) this.close(l.id)
   }
@@ -182,9 +150,7 @@ export class Lender {
     return link
   }
 
-  /** What an agent of computer `host` asked for, done. */
   private async call(host: string, call: Json, signal: AbortSignal): Promise<string> {
-    // A computer's calls are for the folders it was given, not another's.
     const lent = this.lent.find((l) => l.id === call.id && l.host === host)
     if (!lent) throw new Refused('This folder is no longer shared with this conversation')
     if (Date.now() - lent.used > 60_000) {
@@ -209,7 +175,6 @@ export class Lender {
         return folder.search(args, signal)
       case 'folder_read': {
         const path = await folder.resolve(args.path)
-        // By either name, when it is reached through a link.
         if (!unasked && (isSecret(path) || isSecret(String(args.path ?? '')))) {
           const what = {
             kind: 'read' as const,
@@ -244,12 +209,10 @@ export class Lender {
             const what = { ...asked, kind: 'command' as const, text: command, cwd: folder.show(cwd), ...all }
             if ((await this.options.ask(what, signal)) === 'no') throw new Refused(NO)
           }
-          // Taken back, trusted no longer, or given up, while the user was asked.
           if (signal.aborted || !this.lent.includes(lent) || !this.options.trusted(host)) throw new Refused('Stopped')
           return runFree(command, how)
         }
         const remote = await remoteCommand(command, folder.root, env)
-        // The network, and the user's sign-in, are asked for each time.
         const secrets = !remote && (args.secrets === true || (!network && this.trusted.has(lent.id)))
         if (!unasked && (remote || network || (secrets && !this.trusted.has(lent.id)))) {
           const answer = await this.options.ask(
@@ -268,7 +231,6 @@ export class Lender {
           if (answer === 'no') throw new Refused(NO)
           if (answer === 'always' && secrets && !network) this.trusted.add(lent.id)
         }
-        // Taken back, or given up, while the user was asked.
         if (signal.aborted || !this.lent.includes(lent)) throw new Refused('Stopped')
         if (remote) return runRemote(remote, how)
         const said = await run({ ...how, command, network, secrets })
@@ -289,7 +251,6 @@ export class Lender {
   }
 }
 
-/** A connection to one computer's service, kept while it has folders of ours. */
 class Link {
   private ws: WebSocket | null = null
   private opening: Promise<WebSocket> | null = null
@@ -319,12 +280,10 @@ class Link {
     this.ended()
   }
 
-  /** Folder `id` was taken back: what is under way in it stops. */
   taken(id: string): void {
     for (const c of this.calls.values()) if (c.folder === id) c.abort.abort()
   }
 
-  /** Says which folders are served now; one away is tried again until it answers. */
   async serve(): Promise<void> {
     if (this.ws) await this.request({ type: 'borrow/serve', ids: this.ids() })
     else await this.connect()
@@ -354,7 +313,6 @@ class Link {
     if (this.ws) return Promise.resolve(this.ws)
     this.opening ??= this.dial()
       .then(async (ws) => {
-        // Before anything else, so that no call finds its folder unserved.
         await this.ask(ws, { type: 'borrow/serve', ids: this.ids() })
         if (this.stopped || ws.readyState !== WebSocket.OPEN) throw new Error('The connection ended')
         this.ws = ws
@@ -459,7 +417,6 @@ class Link {
     try {
       said = { text: await this.call(call, abort.signal) }
     } catch (error) {
-      // What went wrong on this computer, beyond a refusal, is not told in full.
       said = { error: error instanceof Refused ? error.message : 'It could not be done on the user’s computer' }
     }
     this.calls.delete(callId)

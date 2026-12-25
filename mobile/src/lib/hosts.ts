@@ -1,7 +1,3 @@
-// The computers this phone is paired with: each a pairing link (or an
-// address and its password), kept in the Keychain / Keystore, and which
-// one is in use.
-
 import * as SecureStore from 'expo-secure-store'
 import { create } from 'zustand'
 import { parsePairingLink } from '@aries/bridge/links'
@@ -9,37 +5,19 @@ import { earliestHostsFile, movedEarlier } from './earlier'
 
 export interface Host {
   id: string
-  /** As the person named it, else the computer's own name from its pairing link. */
   name: string
-  /** A pairing link (`aries://pair?…`), or an address (`host:port`, `ws://…`). */
   url: string
-  /** For an address: the service's password. */
   password?: string
-  /** The person named it: the computer's own name does not replace it. */
   named?: boolean
-  /**
-   * How its bridge is reached peer to peer, as the bridge last said
-   * (`aries_bridge_p2p`): newer than the pairing link's, which it is added
-   * to when connecting. Kept apart so that learning it does not reconnect.
-   */
   p2p?: { id: string; relay: string | null }
-  /**
-   * Its bridge's place at the relay, as the bridge last said
-   * (`aries_bridge_p2p`'s `offer`; `null`: it has none): newer than the
-   * pairing link's, put in its place when connecting. Kept apart as `p2p` is.
-   */
   relayOffer?: string | null
-  /** Whether its Aries writes what is said (`speech/*`), as it last answered: an older one does not. */
   dictates?: boolean
 }
 
 interface HostsState {
   hosts: Host[]
-  /** The host in use; none, the pairing screen. */
   current: string | null
-  /** The conversations of every computer in one list, not of the one in use alone. */
   all: boolean
-  /** Read from the Keychain yet. */
   ready: boolean
 }
 
@@ -47,11 +25,6 @@ const KEY = 'aries.hosts'
 
 export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, all: true, ready: false }))
 
-/**
- * The computers the earlier phone app (Rust, the same bundle id) had
- * paired, from its `hosts.json`: kept, so that updating to this app does
- * not ask to pair again.
- */
 async function earlierApp(): Promise<Partial<HostsState> | null> {
   try {
     const file = earliestHostsFile()
@@ -79,7 +52,6 @@ async function earlierApp(): Promise<Partial<HostsState> | null> {
   }
 }
 
-/** Reads the saved hosts (once, at launch); the first time, the earlier app's. */
 export async function loadHosts(): Promise<void> {
   try {
     await movedEarlier()
@@ -101,7 +73,6 @@ function save(): void {
   )
 }
 
-/** The computer's name a pairing link carries, else its address. */
 export function nameOf(url: string): string {
   const link = parsePairingLink(url)
   if (link?.name) return link.name
@@ -109,13 +80,11 @@ export function nameOf(url: string): string {
   return url.replace(/^wss?:\/\//, '').replace(/\/ws$/, '')
 }
 
-/** A stable id for a host: its LAN key or relay id, else its address. */
 function idOf(url: string): string {
   const link = parsePairingLink(url)
   return link?.relay?.serverId ?? link?.lan?.addrs ?? url
 }
 
-/** Adds a host (or updates the one with the same id) and uses it. */
 export function addHost(url: string, password?: string, name?: string): Host {
   const id = idOf(url)
   const named = !!name?.trim()
@@ -136,13 +105,11 @@ export function switchHost(id: string | null): void {
   save()
 }
 
-/** Every computer's conversations in one list, or those of the one in use. */
 export function showAllHosts(all: boolean): void {
   useHosts.setState({ all })
   save()
 }
 
-/** Whether the lists show every computer's conversations: asked for, and there are several. */
 export const allShown = (s: HostsState): boolean => s.all && s.hosts.length > 1
 
 export function renameHost(id: string, name: string): void {
@@ -152,7 +119,6 @@ export function renameHost(id: string, name: string): void {
   save()
 }
 
-/** The computer's own name, as its service says it, for a host the person did not name. */
 export function learnHostName(id: string, hostname: string): void {
   const host = useHosts.getState().hosts.find((h) => h.id === id)
   if (!host || host.named || !hostname || host.name === hostname) return
@@ -160,7 +126,6 @@ export function learnHostName(id: string, hostname: string): void {
   save()
 }
 
-/** How the host's bridge is reached peer to peer, as it says. */
 export function learnHostP2p(id: string, p2pId: string, relay: string | null, offer?: string | null): void {
   const host = useHosts.getState().hosts.find((h) => h.id === id)
   if (!host) return
@@ -175,7 +140,6 @@ export function learnHostP2p(id: string, p2pId: string, relay: string | null, of
   save()
 }
 
-/** Whether the host's Aries dictates, as it answered when connected to. */
 export function learnHostDictates(id: string, dictates: boolean): void {
   const host = useHosts.getState().hosts.find((h) => h.id === id)
   if (!host || !!host.dictates === dictates) return

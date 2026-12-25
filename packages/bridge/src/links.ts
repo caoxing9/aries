@@ -1,39 +1,20 @@
-// Pairing links and relay offers, read and written as phones read and
-// write them:
-//
-// - a relay offer: `https://app.paseo.sh/#offer=<base64url JSON>` (Aries's
-//   own: `aries://relay/#offer=…`) or `relay://host:port/<serverId>?key=…`;
-// - Aries's pairing link: `aries://pair?lan=…&lanKey=…&token=…[&p2p=…]
-//   [&p2pRelay=…][&name=…][&use=agents]#offer=…`: the LAN bridge first, the
-//   relay after; `use=agents`, it opens only that computer's agents, for
-//   folders of the one that has the link.
-//   Read under the names it had before too (`sophon://pair` until 0.2.110,
-//   `victor://pair` before that): phones and computers keep the link they
-//   paired with, and without its LAN part there is no token to say hello
-//   with, through the relay either.
-
 import { b64url, fromUtf8, unb64 as fromB64, utf8 } from './bytes'
 import { b64, unb64 } from './channel'
 
 export interface RelayOffer {
   serverId: string
   daemonKey: Uint8Array
-  /** `host:port`. */
   endpoint: string
   useTls: boolean
   password: string | null
 }
 
 export interface PairingLink {
-  /** The LAN bridge: its addresses (comma separated), key and token. */
   lan: { addrs: string; key: Uint8Array; token: string } | null
   relay: RelayOffer | null
-  /** What the paired computer is called (a space's `MacBook Pro · Lin`). */
   name: string | null
-  /** The bridge's iroh endpoint id, and the relay it is found through. */
   p2p: string | null
   p2pRelay: string | null
-  /** What it opens: everything there, or only its agents. */
   use: LinkUse
 }
 
@@ -46,14 +27,12 @@ function key(text: string): Uint8Array | null {
   return bytes.length === 32 ? bytes : null
 }
 
-/** `%XX` and `+` as Rust's `percent_decode` reads them (lossy UTF-8). */
 export function percentDecode(s: string): string {
   const b = utf8(s)
   const out: number[] = []
   for (let i = 0; i < b.length;) {
     if (b[i] === 0x25 && i + 2 < b.length) {
       const hex = String.fromCharCode(b[i + 1], b[i + 2])
-      // Rust's `u8::from_str_radix` takes a leading `+` too.
       if (/^\+?[0-9A-Fa-f]+$/.test(hex)) {
         out.push(Number.parseInt(hex, 16))
         i += 3
@@ -66,7 +45,6 @@ export function percentDecode(s: string): string {
   return fromUtf8(new Uint8Array(out))
 }
 
-/** Reads a relay offer: the `#offer=` URL or a `relay://` URI. */
 export function parseRelayOffer(input: string): RelayOffer | null {
   const s = input.trim()
   const at = s.indexOf('#offer=')
@@ -124,7 +102,6 @@ export function parseRelayOffer(input: string): RelayOffer | null {
   }
 }
 
-/** The relay socket the client side of a daemon's session uses. */
 export function offerUrl(offer: RelayOffer): string {
   return `${offer.useTls ? 'wss' : 'ws'}://${offer.endpoint}/ws?serverId=${offer.serverId}&role=client&v=2`
 }
@@ -167,7 +144,6 @@ export function parsePairingLink(input: string): PairingLink | null {
   }
 }
 
-/** A query value as Rust's `format_named` encodes it. */
 function enc(v: string): string {
   let out = ''
   for (const b of utf8(v)) {
@@ -177,10 +153,6 @@ function enc(v: string): string {
   return out
 }
 
-/**
- * A pairing link: the LAN bridge, the relay's fragment, the computer's
- * name, and its peer to peer id and relay (with the LAN's part only).
- */
 export function formatPairingLink(
   lan: { addrs: string; key: Uint8Array; token: string } | null,
   relayLink: string | null,
@@ -205,22 +177,12 @@ export function formatPairingLink(
   return s
 }
 
-/**
- * A pairing link with the bridge's peer to peer endpoint as the bridge
- * says it now (`aries_bridge_p2p`); `null` when `url` is not a link with a
- * LAN part, or already says just that.
- */
 export function withP2p(url: string, id: string, relay: string | null): string | null {
   const link = parsePairingLink(url)
   if (!link?.lan || (link.p2p === id && link.p2pRelay === relay)) return null
   return formatPairingLink(link.lan, url, link.name, { id, relay }, link.use)
 }
 
-/**
- * A pairing link with the bridge's place at the relay as the bridge says
- * it now (`offer`; `null`: it has none); `null` when `url` is not a link
- * with a LAN part, or already says just that.
- */
 export function withRelay(url: string, offer: string | null): string | null {
   const link = parsePairingLink(url)
   if (!link?.lan) return null
@@ -239,7 +201,6 @@ export function withRelay(url: string, offer: string | null): string | null {
   return formatPairingLink(link.lan, offer, link.name, p2p, link.use)
 }
 
-/** The relay half of a pairing link: Paseo's offer format, Aries's scheme. */
 export function formatRelayOffer(serverId: string, publicKey: Uint8Array, endpoint: string, useTls: boolean): string {
   const offer = JSON.stringify({ v: 2, serverId, daemonPublicKeyB64: b64(publicKey), relay: { endpoint, useTls } })
   return `aries://relay/#offer=${b64url(utf8(offer))}`

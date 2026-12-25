@@ -1,6 +1,3 @@
-// The editors a workspace's folder opens in: which are installed, and
-// opening a folder in one.
-
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -12,7 +9,6 @@ type Editor = Exclude<EditorId, 'finder'>
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 
-/** An editor's app on macOS; elsewhere, the command its installer puts on `PATH`. */
 const EDITORS: Record<Editor, { app: string; command: string }> = {
   cursor: { app: 'Cursor', command: 'cursor' },
   vscode: { app: 'Visual Studio Code', command: 'code' },
@@ -25,7 +21,6 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   )
 
-/** The program `command` runs; only whole folders of `PATH` count, not whatever folder the app was started in. */
 export async function onPath(command: string): Promise<string | null> {
   const names = windows ? [`${command}.exe`, `${command}.cmd`] : [command]
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
@@ -35,7 +30,6 @@ export async function onPath(command: string): Promise<string | null> {
   return null
 }
 
-/** The editors on this computer, the preferred first. */
 export async function installedEditors(): Promise<Editor[]> {
   const found = await Promise.all(
     (Object.keys(EDITORS) as Editor[]).map(async (id) => {
@@ -50,7 +44,6 @@ export async function installedEditors(): Promise<Editor[]> {
   return found.filter((id): id is Editor => id !== null)
 }
 
-/** Runs an editor's command on a folder; whether it went well. */
 export function run(program: string, folder: string): Promise<boolean> {
   return new Promise((resolve) => {
     const done = (error: Error | null) => resolve(!error)
@@ -58,10 +51,6 @@ export function run(program: string, folder: string): Promise<boolean> {
       execFile(program, [folder], { windowsHide: true }, done)
       return
     }
-    // `code.cmd` and the like run only through `cmd`, which reads `&` and
-    // `%` in a folder's name as its own: so the names are in its
-    // environment, and in quotes, where it takes them as they are. (A `\`
-    // before the closing quote would escape it: `C:\`.)
     const env = { ...process.env, ARIES_EDITOR: program, ARIES_FOLDER: folder.replace(/\\+$/, '$&$&') }
     const line = '""%ARIES_EDITOR%" "%ARIES_FOLDER%""'
     execFile(
@@ -73,7 +62,6 @@ export function run(program: string, folder: string): Promise<boolean> {
   })
 }
 
-/** Opens `folder` (an absolute path) in an editor; false when it or the editor is not there. */
 export async function openFolder(folder: string, editor: Editor): Promise<boolean> {
   if (!Object.hasOwn(EDITORS, editor) || !(await exists(folder))) return false
   const { app, command } = EDITORS[editor]

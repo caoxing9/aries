@@ -1,13 +1,7 @@
-// A WebSocket read one frame at a time: `recv` waits for the next frame
-// (or the end), so a handshake reads like the steps it is. Written against
-// the standard WebSocket interface, which the phone's React Native and the
-// `ws` package in Electron's main process both offer.
-
 import type { Frame } from './channel'
 
 export class TimeoutError extends Error {}
 
-/** What a WebSocket offers (the standard interface's part this uses). */
 export interface WebSocketLike {
   binaryType: string
   readonly readyState: number
@@ -19,7 +13,6 @@ export interface WebSocketLike {
   close(code?: number, reason?: string): void
 }
 
-/** Opens a WebSocket to `url` (the platform's, or `ws`'s). */
 export type WebSocketFactory = (url: string) => WebSocketLike
 
 const OPEN = 1
@@ -36,7 +29,6 @@ export class Socket {
   private queue: Frame[] = []
   private waiting: { resolve: (f: Frame | null) => void; timer?: ReturnType<typeof setTimeout> } | null = null
   private ended = false
-  /** Called with each frame instead of queueing it, once set. */
   private listener: ((f: Frame) => void) | null = null
   readonly closed: Promise<void>
 
@@ -63,7 +55,6 @@ export class Socket {
     })
   }
 
-  /** Opens a socket to `url` with `open`, within `ms`. */
   static connect(open: WebSocketFactory, url: string, ms: number): Promise<Socket> {
     return new Promise((resolve, reject) => {
       let ws: WebSocketLike
@@ -115,7 +106,6 @@ export class Socket {
     return this.ended
   }
 
-  /** The next frame; `null` once the socket ended. Throws `TimeoutError` after `ms`. */
   recv(ms?: number): Promise<Frame | null> {
     const next = this.queue.shift()
     if (next !== undefined) return Promise.resolve(next)
@@ -132,7 +122,6 @@ export class Socket {
     })
   }
 
-  /** From now on each frame goes to `listener` (those queued first). */
   onFrame(listener: (f: Frame) => void): void {
     this.listener = listener
     const queued = this.queue

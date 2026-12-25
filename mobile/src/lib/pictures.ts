@@ -1,16 +1,10 @@
-// The pictures of messages sent from this phone, kept on it: the service
-// keeps a message's words alone, so its bubble shows them from here.
-// Kept by message id, a small copy each, in the app's documents.
-
 import { Directory, File, Paths } from 'expo-file-system'
 import { create } from 'zustand'
 
 export const picturesDir = () => new Directory(Paths.document, 'sent-pictures')
 
-/** By message id: its pictures' files, as `file://` URIs. */
 export const usePictures = create<{ byMessage: Record<string, string[]> }>(() => ({ byMessage: {} }))
 
-/** Reads what is kept (at launch). */
 export function loadPictures(): void {
   try {
     const dir = picturesDir()
@@ -28,7 +22,6 @@ export function loadPictures(): void {
 
 let clearSeq = 0
 
-/** Keeps the pictures (base64) sent with message `messageId`, publishing URIs only after disk writes succeed. */
 export async function keepPictures(messageId: string, images: { mime: string; data: string }[]): Promise<void> {
   if (!images.length) return
   const seq = clearSeq

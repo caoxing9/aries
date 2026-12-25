@@ -1,8 +1,3 @@
-// Settings › Computer use: whether the agents may use the apps of the
-// computer the service runs on (the service's `computer.rs`, Cua Driver),
-// the driver's state, and, on this Mac, Aries's own Accessibility and
-// Screen Recording grants, which the driver acts with.
-
 import { Check, Cpu, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { ErrorLine, Spinner, Switch } from '@/components/blocks'
@@ -23,9 +18,7 @@ interface ComputerStatus {
   downloading: boolean
   error: string | null
   embedded: boolean
-  /** What web pages go through; absent from a service that cannot choose. */
   browser?: 'cua-driver' | 'openskydive'
-  /** Whether OpenSkydive is on, on the service's computer. */
   skydive?: boolean
 }
 
@@ -48,12 +41,9 @@ export function ComputerSection() {
   useEffect(() => {
     void ask('computer/status')
     checkGrants()
-    // Grants given in System Settings show when the window is back in front.
     const again = (): void => checkGrants()
     window.addEventListener('focus', again)
-    // And as soon as one comes while System Settings is in front (the drag-to-allow bar).
     const off = mine ? window.aries.computer?.onChanged?.(setGrants) : undefined
-    // OpenSkydive turned on or off below: whether web pages can go through it.
     const offSkydive = mine ? window.aries.computer?.onSkydiveChanged?.(() => void ask('computer/status')) : undefined
     return () => {
       window.removeEventListener('focus', again)
@@ -62,7 +52,6 @@ export function ComputerSection() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  // While the driver downloads, how it goes.
   useEffect(() => {
     if (!status?.downloading) return
     const timer = window.setInterval(() => void ask('computer/status'), 1500)
@@ -80,8 +69,6 @@ export function ComputerSection() {
   }
   const enabled = status?.enabled ?? false
   const showGrants = enabled && mine && grants?.mac && status?.embedded
-  // Under OpenSkydive's own switch, which it needs on; that switch is only on
-  // this Mac, so for another computer it stays with the driver.
   const browserRow = status && enabled && status.embedded && status.browser && (
     <SRow
       id="computer-browser"
@@ -203,7 +190,6 @@ const KEY_PAGES: Record<'gemini' | 'openai', string> = {
   openai: 'https://platform.openai.com/api-keys',
 }
 
-/** Servers to pick from for the local and the custom model; any other address can be typed. */
 const SERVERS: Record<'local' | 'custom', { label: string; url: string; keys?: string; example?: string }[]> = {
   local: [
     { label: 'Ollama', url: 'http://localhost:11434/v1' },
@@ -234,14 +220,6 @@ const LOCAL_SERVER = SERVERS.local[0].url
 const LOCAL_MODEL = 'qwen3-vl:30b'
 const trimServer = (url: string): string => url.trim().replace(/\/+$/, '')
 
-/**
- * OpenSkydive, the voice capsule (⌃⌥Space, or the sidebar's star). Aries
- * does not carry it: turning it on downloads it. Then the live model it
- * talks to, its key and whether it answers aloud. OpenSkydive keeps them
- * itself (its defaults, the login keychain); here they are read and set
- * through `openskydive config`. `browserRow`: whether the agents' web pages go
- * through it, shown right under its switch.
- */
 function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
   const computer = window.aries.computer
   const [status, setStatus] = useState<SkydiveStatus | null>(null)
@@ -275,8 +253,6 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
     if (on) apply(computer?.skydiveConfig?.())
     else setConfig(null)
   }, [computer, on])
-  // A copy from before servers and models could be chosen: the newest one,
-  // once, as soon as these settings show it.
   const [updated, setUpdated] = useState(false)
   const update = (): void => {
     setUpdated(true)
@@ -289,7 +265,6 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
       })
       .catch((e: Error) => setError(e.message))
   }
-  // (Before Codex could be chosen counts as too old as well.)
   const old = !!config && !config.providers?.includes('codex')
   useEffect(() => {
     if (old && !updated && computer?.skydiveUpdate) update()
@@ -329,7 +304,6 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
   }
   const provider = config.provider
   const keyed = provider === 'gemini' || provider === 'openai' || provider === 'custom' ? provider : null
-  // An OpenSkydive from before `custom` has neither the server settings nor a model list.
   const servers = !!config.providers
   const turnBased = servers && (provider === 'local' || provider === 'custom') ? provider : null
   const saveKey = (value: string): void => {
@@ -468,7 +442,6 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
             provider={turnBased}
             model={config.models[turnBased] ?? ''}
             example={turnBased === 'local' ? LOCAL_MODEL : (preset?.example ?? 'anthropic/claude-sonnet-4.5')}
-            // Asked again when the server or its key changes.
             ask={`${server}|${keyed ? !!config.keys[keyed] : ''}`}
             onSave={(id) => apply(computer?.skydiveSet?.(`model.${turnBased}`, id))}
           />
@@ -486,7 +459,6 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
   )
 }
 
-/** Where the local or the custom model runs: a known server picked, or any address typed. */
 function SkydiveServer({
   provider,
   server,
@@ -547,10 +519,6 @@ function SkydiveServer({
   )
 }
 
-/**
- * The model on that server: picked from what it offers when it answers,
- * else typed.
- */
 function SkydiveModel({
   provider,
   model,
@@ -569,7 +537,6 @@ function SkydiveModel({
   const [problem, setProblem] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [draft, setDraft] = useState(model)
-  // An id the server's list leaves out (an alias), typed instead.
   const [typing, setTyping] = useState(false)
   useEffect(() => setDraft(model), [model])
   const load = (): void => {

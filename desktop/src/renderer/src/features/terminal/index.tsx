@@ -1,8 +1,3 @@
-// Terminals, files and the editor: the terminal
-// panel under the workspace (⌘J, ⌃`), the explorer's Files page (⇧⌘F), a
-// file opened from it as a tab of the workspace (⌘S saves it, ⌘W closes
-// it), their commands and keys.
-
 import { Folder, SquareTerminal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 import type { Workspace } from '@aries/core/model'
@@ -15,7 +10,6 @@ import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, use
 import { askTerminalFocus, createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
 import { WorkingMark } from '@/features/shell/Mark'
 
-/** A panel loaded when first opened: xterm and CodeMirror stay out of the app's first load. */
 function later(load: () => Promise<ComponentType<{ workspace: Workspace }>>): ComponentType<{ workspace: Workspace }> {
   const Panel = lazy(() => load().then((component) => ({ default: component })))
   return function LaterPanel(props) {
@@ -63,7 +57,6 @@ const openWorkspace = () => {
 
 const inWorkspace = () => !!openWorkspace()
 
-/** ⌘J, ⌃`: the panel shown takes the keyboard (put away, it no longer asks). */
 const toggleTerminal = () => {
   togglePanel(TERMINAL_PANEL, 'bottom')
   askTerminalFocus(useLayout.getState().bottom === TERMINAL_PANEL)
@@ -106,7 +99,6 @@ registerCommands([
   },
 ])
 
-/** ⌘W: the artifact shown large, the terminal the keyboard is in, else the file or diff shown, else the explorer's tab, else the empty explorer itself. False when there is none: the window closes. */
 function closeShown(): boolean {
   const workspace = openWorkspace()
   if (!workspace) return false
@@ -126,14 +118,12 @@ function closeShown(): boolean {
   const pane = usePanes.getState().shown[cwd]
   if (!pane) return closeExplorerShown()
   const file = shownFile(cwd)
-  // Unsaved: the tab's own × asks first; ⌘W leaves it be.
   if (file && isDirty(useFiles.getState().files[fileKey(cwd, file)])) return false
   if (file) closeFile(cwd, file)
   else closePane(cwd)
   return true
 }
 
-/** The explorer's tab shown, when the explorer is on screen; with no tab (its launcher), the explorer is put away. */
 function closeExplorerShown(): boolean {
   const { explorerOpen, explorerTab } = useLayout.getState()
   if (!explorerOpen || window.innerWidth < EXPLORER_FITS) return false
@@ -142,7 +132,6 @@ function closeExplorerShown(): boolean {
   return true
 }
 
-// Caught before anything focused (a terminal, the editor) takes the key.
 window.addEventListener(
   'keydown',
   (e) => {

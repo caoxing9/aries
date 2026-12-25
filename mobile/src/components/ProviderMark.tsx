@@ -1,8 +1,3 @@
-// An agent's mark, as the Mac's model picker shows it: Claude's, Codex's (OpenAI's),
-// Gemini's, Antigravity's, Grok's, DeepSeek's; a chip for any other. The SVGs are the
-// desktop app's (desktop/src/renderer/src/features/composer/marks), their
-// comments and titles left out.
-
 import { memo } from 'react'
 import { Text, View } from 'react-native'
 import { SvgXml } from 'react-native-svg'
@@ -31,7 +26,6 @@ export const ProviderMark = memo(function ProviderMark({
   badge = true,
 }: {
   family: string
-  /** Concrete provider id (e.g. `antigravity`, `bo`) for unified multi-account corner alias badges. */
   provider?: string
   size?: number
   badge?: boolean

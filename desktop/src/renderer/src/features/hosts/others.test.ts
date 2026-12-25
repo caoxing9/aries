@@ -42,7 +42,6 @@ describe('computersOf', () => {
     const spaces = [host(null, 'My space'), host('lin', 'Lin')]
     expect(seen(state({ spaces, current: 'lin' }))).toEqual(['lin*', 'mini'])
     expect(seen(state({ spaces, current: 'mini' }), 'lin')).toEqual(['lin', 'mini*'])
-    // Removed since.
     expect(seen(state({ current: 'mini' }), 'lin')).toEqual(['mac', 'mini*'])
   })
 

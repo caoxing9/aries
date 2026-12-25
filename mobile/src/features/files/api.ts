@@ -1,9 +1,3 @@
-// A workspace's files as the service lists and reads them
-// (`file_explorer_request`): a folder's entries; a file's text (at most
-// 2 MB); a file's bytes, whole, sent as binary frames under the request's
-// id (a PDF, a picture, a video, a download). As the Mac app's
-// `features/terminal/files.ts` and `frames.ts`.
-
 import type { ServiceClient } from '@aries/core/client'
 import { uuid } from '@aries/core/session'
 import { t } from '@/lib/i18n'
@@ -20,7 +14,6 @@ export interface Entry {
   size: number
 }
 
-/** Left out: Finder's own files. */
 const HIDDEN = new Set(['.DS_Store', 'Thumbs.db'])
 
 function client(): ServiceClient {
@@ -47,7 +40,6 @@ function entryOf(v: unknown): Entry | null {
   }
 }
 
-/** Folder `dir`'s entries: folders first, then by name as Finder sorts them. */
 export async function listDir(cwd: string, dir: string): Promise<Entry[]> {
   const p = await client().request('file_explorer_request', { cwd, path: dir, mode: 'list' })
   const raw = (p.directory as Json | undefined)?.entries
@@ -61,18 +53,12 @@ export async function listDir(cwd: string, dir: string): Promise<Entry[]> {
 }
 
 export interface TextFile {
-  /** `null`: not text (binary, or another encoding). */
   text: string | null
   size: number
 }
 
-/**
- * `by`: a conversation whose artifact the file is (`cwd` its folder, `path` its name), for a file that may be in no
- * workspace: the service reads it when it is among what that conversation made.
- */
 const asked = (by?: string): Json => (by ? { artifactOf: by } : {})
 
-/** The file's text, read up to 2 MB. */
 export async function readText(cwd: string, path: string, by?: string): Promise<TextFile> {
   const p = await client().request('file_explorer_request', {
     cwd,
@@ -87,9 +73,6 @@ export async function readText(cwd: string, path: string, by?: string): Promise<
     size: typeof f.size === 'number' ? f.size : 0,
   }
 }
-
-// ---------------------------------------------------------------------------
-// Kinds
 
 const IMAGES: Record<string, string> = {
   png: 'image/png',
@@ -128,11 +111,6 @@ const extOf = (path: string): string => {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
 
-/**
- * How a file is shown: `image` (drawn; an SVG in a web view), `page` (a PDF,
- * a video or a sound, in a web view), `markdown`, or `text` (read as text,
- * shown when it is).
- */
 export type Kind = 'image' | 'svg' | 'page' | 'markdown' | 'text'
 
 export function kindOf(path: string): Kind {
@@ -146,13 +124,8 @@ export function kindOf(path: string): Kind {
 
 export const mimeOf = (path: string): string => IMAGES[extOf(path)] ?? MEDIA[extOf(path)] ?? 'application/octet-stream'
 
-// ---------------------------------------------------------------------------
-// Bytes, as binary frames: `[op][id length][id][body]`, begin (0x10, its
-// metadata), a chunk (0x11), end (0x12).
-
 const isFileFrame = (b: Uint8Array): boolean => b.length >= 2 && b[0] >= 0x10 && b[0] <= 0x12
 
-/** An id's bytes (ASCII: a UUID) as text. */
 function ascii(b: Uint8Array): string {
   let s = ''
   for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i])
@@ -171,7 +144,6 @@ interface Pending {
 }
 
 const pending = new Map<string, Pending>()
-/** Past this long without a frame, a download has failed. */
 const SILENCE_MS = 60_000
 
 function abortError(): Error {
@@ -230,14 +202,12 @@ function take(bytes: Uint8Array): void {
   }
 }
 
-/** The clients listened to, once each. */
 const heard = new WeakSet<ServiceClient>()
 
 function listen(c: ServiceClient): void {
   if (heard.has(c)) return
   heard.add(c)
   c.onBinary(take)
-  // A download the service refused is answered with an error, not frames.
   c.onEvent((type, p) => {
     if (type === 'rpc_error' && typeof p.requestId === 'string' && pending.has(p.requestId)) {
       fail(p.requestId, new Error(typeof p.error === 'string' ? p.error : t('The file could not be read')))
@@ -249,7 +219,6 @@ function listen(c: ServiceClient): void {
   })
 }
 
-/** The file's bytes, whole (up to 64 MB). */
 export function fetchBytes(
   cwd: string,
   path: string,

@@ -1,17 +1,10 @@
-// The Agents settings' rules: which agent an entry extends, whether it is on,
-// whether Aries added it, its colour; another account's id and folder and
-// its config patch; an endpoint's patch; the models a provider offers and
-// their order; versions.
-
 import type { Provider } from '@aries/core/model'
 import type { LocalModel } from '../../../../shared/models'
 
 type Json = Record<string, unknown>
 
 export const ARIES_MARK = 'Added by Aries'
-/** Providers the service has built in: their entries are never removed. */
 export const BUILTIN = ['claude', 'codex', 'antigravity', 'grok', 'dsh', 'copilot', 'opencode', 'pi', 'omp']
-/** Families whose own model ids are `provider/model`. */
 const SLASHED_FAMILIES = ['opencode', 'pi', 'omp']
 const SUBSCRIPTION_PREFIXES = [
   'claude',
@@ -33,35 +26,29 @@ export const entryOf = (config: Json | null, id: string): Json | undefined => {
   return e && typeof e === 'object' ? (e as Json) : undefined
 }
 
-/** The built-in provider an entry extends (itself when built in). */
 export const familyOf = (config: Json | null, id: string): string => s(entryOf(config, id)?.extends) ?? id
 
-/** Whether the provider is on: the config's word, else the snapshot's. */
 export function enabledOf(config: Json | null, p: Provider): boolean {
   const on = entryOf(config, p.id)?.enabled
   return typeof on === 'boolean' ? on : p.enabled
 }
 
-/** An instance Aries added: Aries may remove it. */
 export function createdByAries(config: Json | null, id: string): boolean {
   const e = entryOf(config, id)
   return !BUILTIN.includes(id) && !!e && e.extends !== undefined && e.description === ARIES_MARK
 }
 
-/** Claude Code on the user's own account: it must run natively. */
 export function nativeClaude(id: string, config: Json | null): boolean {
   if (id === 'claude') return true
   const e = entryOf(config, id)
   return !!e && e.extends === 'claude' && o(e.env).ANTHROPIC_BASE_URL === undefined
 }
 
-/** Whether some of its models come through a gateway: a `provider/model` id, or "via magpie". */
 export function throughGateway(p: Provider, family: string): boolean {
   const slashes = !SLASHED_FAMILIES.includes(family)
   return p.models.some((m) => (slashes && m.id.includes('/')) || m.description.toLowerCase().includes('via magpie'))
 }
 
-/** The colours an agent can be marked with: `#rrggbb` and its name. */
 export const AGENT_ACCENTS: [string, string][] = [
   ['#2563eb', 'Blue'],
   ['#0d9488', 'Teal'],
@@ -139,9 +126,6 @@ export function orchestrationTargetPatch(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Adding
-
 export type Base = 'claude' | 'codex' | 'antigravity' | 'grok' | 'gemini'
 
 export const BASE_LABEL: Record<Base, string> = {
@@ -152,7 +136,6 @@ export const BASE_LABEL: Record<Base, string> = {
   gemini: 'Gemini CLI',
 }
 
-/** The variable that points the CLI at its own config folder. */
 export const HOME_VAR: Record<Base, string> = {
   claude: 'CLAUDE_CONFIG_DIR',
   codex: 'CODEX_HOME',
@@ -176,7 +159,6 @@ export function defaultDir(base: Base, slug: string): string {
   }
 }
 
-/** The name of the account already on `dir`: adding it again would be the same account twice. */
 export function sameFolder(config: Json | null, base: Base, dir: string): string | null {
   const want = dir.replace(/\/+$/, '')
   for (const [id, e] of Object.entries(o(o(config).providers))) {
@@ -187,7 +169,6 @@ export function sameFolder(config: Json | null, base: Base, dir: string): string
   return null
 }
 
-/** How an Antigravity account signs in. */
 export type AgyAuth = 'oauth-personal' | 'oauth-business' | 'gemini-api-key' | 'agent-platform'
 export const AGY_AUTHS: AgyAuth[] = ['oauth-personal', 'oauth-business', 'gemini-api-key', 'agent-platform']
 export const agyBrowser = (a: AgyAuth): boolean => a === 'oauth-personal' || a === 'oauth-business'
@@ -217,7 +198,6 @@ export function agyPatch(
   return { providers: { [id]: provider } }
 }
 
-/** A provider id from a name: lowercase letters, digits and hyphens, a letter first, and not one taken. */
 export function newId(name: string, fallback: string, taken: string[]): string {
   let slug = ''
   for (const c of name.trim().toLowerCase()) {
@@ -231,7 +211,6 @@ export function newId(name: string, fallback: string, taken: string[]): string {
   for (let n = 2; ; n++) if (free(`${slug}-${n}`)) return `${slug}-${n}`
 }
 
-/** `~/x` on the host whose home is `home`; a full path as is; `null` when it cannot be made absolute. */
 export function absoluteDir(dir: string, home: string | null): string | null {
   const d = dir.trim()
   if (d.startsWith('/')) return d.replace(/\/+$/, '') || null
@@ -241,7 +220,6 @@ export function absoluteDir(dir: string, home: string | null): string | null {
   return rest && h ? `${h}/${rest}` : null
 }
 
-/** The new account's id and suggested folder, not colliding with any provider or folder in use. */
 export function accountIdAndDir(
   base: Base,
   name: string,
@@ -279,7 +257,6 @@ export const accountPatch = (id: string, base: Base, label: string, dir: string)
 
 export const shellQuote = (v: string): string => (/^[A-Za-z0-9/._\-~+]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`)
 
-/** The command that signs the account in, run on the host. */
 export function loginCommand(base: Base, dir: string): string {
   const d = shellQuote(dir)
   switch (base) {
@@ -304,7 +281,6 @@ export function loginCommand(base: Base, dir: string): string {
   }
 }
 
-/** An endpoint that takes an API key, as Paseo documents them. */
 export interface Preset {
   id: string
   label: string
@@ -312,13 +288,10 @@ export interface Preset {
   baseUrl: string
   models: [string, string][]
   extraEnv: [string, string][]
-  /** The endpoint serves Claude Code's own web search. */
   webSearch?: boolean
 }
 
 export const PRESETS: Preset[] = [
-  // As DeepSeek documents Claude Code on its endpoint: the 1M window, Flash
-  // for the small and the subagents' model, its web search served natively.
   {
     id: 'deepseek',
     label: 'DeepSeek',
@@ -372,18 +345,15 @@ export interface KeyInstance {
   models: [string, string][]
   extraEnv: [string, string][]
   claudeDir: string | null
-  /** The endpoint serves Claude Code's own web search: it is left on. */
   webSearch?: boolean
 }
 
-/** Model ids typed as a list: commas, spaces or lines between them. */
 export function parseModels(text: string): [string, string][] {
   const out: [string, string][] = []
   for (const id of text.split(/[\s,]+/).filter(Boolean)) if (!out.some(([m]) => m === id)) out.push([id, id])
   return out
 }
 
-/** The list with `id` put in, or taken out when it is there. */
 export function toggleModel(text: string, id: string): string {
   const ids = parseModels(text).map(([m]) => m)
   return (ids.includes(id) ? ids.filter((m) => m !== id) : [...ids, id]).join(', ')
@@ -391,11 +361,6 @@ export function toggleModel(text: string, id: string): string {
 
 const plainModel = (id: string): string => id.replace(/\[1m\]$/, '')
 
-/**
- * A preset given other models than its own (a proxy lists them under its own
- * ids): its own entry for an id it knows, and none of the settings that name
- * a model the list does not have.
- */
 export function presetWithModels(p: Preset, ids: [string, string][]): Pick<KeyInstance, 'models' | 'extraEnv'> {
   if (!ids.length) return { models: p.models, extraEnv: p.extraEnv }
   const models = ids.map(
@@ -432,11 +397,8 @@ export function keyInstancePatch(id: string, k: KeyInstance): Json {
   return { providers: { [id]: provider } }
 }
 
-// DeepSeek Harness: its endpoint and key, as the variables its CLI reads.
-
 export const DSH_BASE_URL = 'https://api.deepseek.com'
 
-/** The endpoint set for it (empty: DeepSeek's own) and whether a key is. */
 export function dshEndpointOf(config: Json | null, id: string): { baseUrl: string; hasKey: boolean } {
   const env = o(entryOf(config, id)?.env)
   return { baseUrl: s(env.DEEPSEEK_BASE_URL)?.trim() ?? '', hasKey: !!s(env.DEEPSEEK_API_KEY)?.trim() }
@@ -450,14 +412,12 @@ export function dshEndpointProblem(baseUrl: string, key: string, hasKey: boolean
   return null
 }
 
-/** Sets the endpoint (none: DeepSeek's own) and, when one is typed, the key. */
 export function dshEndpointPatch(id: string, baseUrl: string, key: string): Json {
   const env: Json = { DEEPSEEK_BASE_URL: baseUrl.trim().replace(/\/+$/, '') || null }
   if (key.trim()) env.DEEPSEEK_API_KEY = key.trim()
   return { providers: { [id]: { env } } }
 }
 
-/** The host's home, from Claude Code's config folder (`/Users/me/.claude`). */
 export function homeFromConfigDir(dir: string): string | null {
   const d = dir.replace(/\/+$/, '')
   if (!d.endsWith('/.claude')) return null
@@ -465,10 +425,6 @@ export function homeFromConfigDir(dir: string): string | null {
   return home || null
 }
 
-// ---------------------------------------------------------------------------
-// Models
-
-/** Not allowed: a Claude model through a subscription. */
 export function forbiddenModel(id: string, label: string): boolean {
   const slash = id.indexOf('/')
   if (slash < 0) return false
@@ -488,12 +444,6 @@ export interface OfferedModel {
   defaultLevel?: string
 }
 
-/**
- * The models a provider offers, as the model picker offers them:
- * the agent's own list when it keeps one on this Mac (`local`), with
- * its levels, then the service's extras (not its bare aliases); else the service's.
- * Claude Code's own models only, never a Claude model through a subscription.
- */
 export function offeredModels(p: Provider, local?: LocalModel[] | null): OfferedModel[] {
   const service = (m: Provider['models'][number]): OfferedModel => ({
     id: m.id,
@@ -519,7 +469,6 @@ export function offeredModels(p: Provider, local?: LocalModel[] | null): Offered
   return list.filter((m) => (p.id !== 'claude' || !m.id.includes('/')) && !forbiddenModel(m.id, m.name))
 }
 
-/** Favorites first (when grouped), then the order set, then as they came. */
 export function sortProviderModels<T>(
   items: T[],
   idOf: (t: T) => string,
@@ -541,7 +490,6 @@ export function sortProviderModels<T>(
     .map((x) => x.item)
 }
 
-/** For Settings' list: favorites, then shown, then hidden, each in the order set. */
 export function groupProviderModels<T>(
   items: T[],
   idOf: (t: T) => string,
@@ -560,10 +508,6 @@ export function groupProviderModels<T>(
     .map((x) => x.item)
 }
 
-// ---------------------------------------------------------------------------
-// Versions
-
-/** The version alone, out of what a CLI says (`2.1.321 (Claude Code)`, `codex-cli 0.163.0`, `1.5.25,4542227695927296`). */
 export function versionOf(text: string): string | null {
   return (
     text.split(/[\s()v,-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
@@ -572,7 +516,6 @@ export function versionOf(text: string): string | null {
 
 const PRERELEASE = /^(\d+(?:\.\d+)+)-((?:alpha|beta|rc|pre|preview|next|canary|dev|nightly)[0-9A-Za-z.]*)/i
 
-/** The version with its pre-release (`0.3.0-rc.3`), which `versionOf` leaves out: what an update is weighed against. */
 export function fullVersionOf(text: string): string | null {
   const version = versionOf(text)
   if (!version) return null
@@ -584,7 +527,6 @@ export function fullVersionOf(text: string): string | null {
   return version
 }
 
-/** Whether `latest` is past `installed`, a pre-release coming before its release (`0.3.0-rc.3` < `0.3.0`). */
 export function newer(installed: string, latest: string): boolean {
   const parts = (v: string): [number[], string[] | null] => {
     const dash = v.indexOf('-')
@@ -612,6 +554,5 @@ export function newer(installed: string, latest: string): boolean {
   return false
 }
 
-/** The CLIs the service installs itself, on its host, each with its own installer. */
 export const installable = (family: string): boolean =>
   ['claude', 'codex', 'gemini', 'grok', 'antigravity', 'dsh'].includes(family)

@@ -1,5 +1,3 @@
-// A tool call opened: what it was and what came of it.
-
 import { useLocalSearchParams } from 'expo-router'
 import { ScrollView, Text, View } from 'react-native'
 import { targetShown } from '@aries/core/fold'

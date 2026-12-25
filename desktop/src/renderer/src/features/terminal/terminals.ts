@@ -1,8 +1,3 @@
-// The workspace terminals the service runs: each workspace's list (live
-// through `terminals_changed`), and the screens attached here. Attaching
-// gives a slot, then the whole screen as it stands (a replay), then output
-// as it comes; after a reconnect every screen is attached again.
-
 import { create } from 'zustand'
 import type { Workspace } from '@aries/core/model'
 import { tf } from '@/i18n'
@@ -15,20 +10,15 @@ export const TERMINAL_PANEL = 'terminal'
 
 export interface TerminalInfo {
   id: string
-  /** Its name, as the service gives it (`Terminal`); the tab shows the shell's title once it has one. */
   label: string
   title?: string
 }
 
 interface Terminals {
-  /** By workspace directory, in the order they were opened; absent until loaded. */
   lists: Record<string, TerminalInfo[] | undefined>
-  /** The tab shown, by workspace directory. */
   active: Record<string, string | undefined>
-  /** A terminal being opened, by workspace directory. */
   creating: Record<string, boolean>
   errors: Record<string, string | undefined>
-  /** The keyboard asked for (⌘J, ⌃`): the terminal shown next takes it, even from the composer. */
   focusAsked: boolean
 }
 
@@ -43,10 +33,8 @@ export const useTerminals = create<Terminals>(() => ({
 const set = useTerminals.setState
 const get = useTerminals.getState
 
-/** Workspaces whose lists are followed, by directory: their ids. */
 const watched = new Map<string, string>()
 
-/** Merges the service's list into ours: known ones keep their place and name. */
 function setList(cwd: string, raw: unknown): void {
   const incoming = (Array.isArray(raw) ? raw : []).map((t) => t as Json).filter((t) => typeof t.id === 'string')
   set((s) => {
@@ -62,12 +50,10 @@ function setList(cwd: string, raw: unknown): void {
         known.title = title
         continue
       }
-      // Named by the service's name ("Terminal"), the shell's title once it gives one.
       next.push({ id, label: typeof t.name === 'string' && t.name ? t.name : 'Terminal', title })
     }
     let active = s.active[cwd]
     if (!active || !ids.has(active)) {
-      // The neighbour of the one that went, else the last.
       const gone = previous.findIndex((t) => t.id === active)
       active = next[Math.min(Math.max(gone, 0), next.length - 1)]?.id ?? next[next.length - 1]?.id
     }
@@ -75,7 +61,6 @@ function setList(cwd: string, raw: unknown): void {
   })
 }
 
-/** Follows a workspace's terminals while its panel is open. */
 export function watchTerminals(workspace: Workspace): () => void {
   watched.set(workspace.directory, workspace.id)
   void loadList(workspace.directory, workspace.id)
@@ -104,7 +89,6 @@ export async function createTerminal(workspace: Workspace): Promise<void> {
   try {
     const p = await client.request('create_terminal_request', { cwd, workspaceId: workspace.id })
     const id = (p.terminal as Json | undefined)?.id
-    // The list comes with `terminals_changed`; it may come after the reply.
     if (typeof id === 'string') {
       if (!get().lists[cwd]?.some((t) => t.id === id))
         setList(cwd, [...(get().lists[cwd] ?? []).map((t) => ({ id: t.id })), { id }])
@@ -118,7 +102,6 @@ export async function createTerminal(workspace: Workspace): Promise<void> {
 }
 
 export function killTerminal(cwd: string, id: string): void {
-  // Gone from the tabs at once; the service's list follows.
   setList(
     cwd,
     (get().lists[cwd] ?? []).filter((t) => t.id !== id).map((t) => ({ id: t.id, title: t.title })),
@@ -126,7 +109,6 @@ export function killTerminal(cwd: string, id: string): void {
   client.request('kill_terminal_request', { terminalId: id }).catch(() => {})
 }
 
-/** The terminal shown next takes the keyboard (or, `false`, no longer will). */
 export function askTerminalFocus(asked = true): void {
   set({ focusAsked: asked })
 }
@@ -135,10 +117,6 @@ export function showTerminal(cwd: string, id: string): void {
   set((s) => ({ active: { ...s.active, [cwd]: id } }))
 }
 
-// ---------------------------------------------------------------------------
-// Screens
-
-/** Where an attached terminal's output goes: its xterm. */
 export interface Screen {
   write(data: string, reset: boolean): void
 }
@@ -152,11 +130,8 @@ async function subscribe(id: string): Promise<void> {
       terminalId: id,
       restore: { mode: 'full-snapshot', scrollbackLines: 2000 },
     })
-    // The replay is the next frame: the slot is known before it comes.
     if (typeof p.slot === 'number' && screens.has(id)) frames.attach(p.slot, id)
-  } catch {
-    // Ended meanwhile: its tab goes with the list.
-  }
+  } catch {}
 }
 
 export function attachScreen(id: string, screen: Screen): () => void {
@@ -174,7 +149,6 @@ export function sendInput(id: string, data: string): void {
   client.send('terminal_input', { terminalId: id, message: { type: 'input', data } })
 }
 
-/** The size this screen shows; the shell is told (`claim`: this one wins). */
 export function sendResize(id: string, cols: number, rows: number): void {
   client.send('terminal_input', { terminalId: id, message: { type: 'resize', rows, cols, intent: 'claim' } })
 }

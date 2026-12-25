@@ -1,10 +1,3 @@
-// The site's pictures without a wallpaper: the app's window (and a phone's
-// screen) alone, for pages that draw their own ground. From the captures of
-// `desktop/e2e/readme-shots.mjs`, written as WebP into ../screenshots/app
-// (`cwebp` on PATH).
-//
-//   node docs/docs/pictures.mjs [shots dir]
-
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,7 +11,6 @@ const out = join(docs, 'screenshots', 'app')
 mkdirSync(out, { recursive: true })
 const scratch = mkdtempSync(join(tmpdir(), 'aries-pictures-'))
 
-// What the sidebar's material is with nothing behind it.
 const SIDEBAR = { light: '#f3f2f3', dark: '#262629' }
 const GROUND = { light: '#e9e9ee', dark: '#232328' }
 const EDGE = { light: '#00000014', dark: '#ffffff1f' }
@@ -78,7 +70,6 @@ for (const mode of ['light', 'dark']) {
       Math.round((s.height / s.width) * width),
     )
   }
-  // The Add host sheet, on its own ground.
   const sheet = join(shots, `sheet-nearby-${mode}.png`)
   if (existsSync(sheet)) {
     const s = size(sheet)
@@ -90,11 +81,9 @@ for (const mode of ['light', 'dark']) {
       Math.round(s.height / 2 + 96),
     )
   }
-  // The island at the notch, cut from the top of its screen.
   const island = join(shots, `island-${mode}.png`)
   if (existsSync(island))
     await draw(`notch-${mode}`, `<img src="${data(island)}" style="width:1680px;margin-left:-500px">`, 684, 400)
-  // The phone's screens, their corners clear.
   for (const scene of ['conversation', 'review', 'orchestration', 'nearby', 'palette']) {
     const src = join(shots, `phone-${scene}-${mode}.png`)
     if (existsSync(src))

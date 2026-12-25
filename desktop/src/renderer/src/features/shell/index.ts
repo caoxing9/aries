@@ -1,7 +1,3 @@
-// The app as a Mac app: the menu bar's commands, system notifications and
-// the Dock's badge, the appearance, `aries://` links, and the translucent
-// sidebar. The main process's half is in `src/main/`.
-
 import './serviceUpgrade'
 import './frame'
 import { alertsBetween, notificationText, placeName, waitingCount } from '@aries/core/attention'
@@ -87,7 +83,6 @@ registerCommands([
   },
 ])
 
-/** A menu item chosen: the registry's command with its id, when it applies now. */
 export function runCommand(id: string): boolean {
   const command = useRegistry.getState().commands.find((c) => c.id === id)
   if (!command || (command.when && !command.when())) return false
@@ -95,7 +90,6 @@ export function runCommand(id: string): boolean {
   return true
 }
 
-/** `aries://agent/<id>` and `aries://workspace/<id>` open what they name; other links are other features'. */
 function openLink(url: string): void {
   let parsed: URL
   try {
@@ -118,13 +112,11 @@ if (bridge?.onMenu) {
     if (useApp.getState().agents[agentId]) openAgent(agentId)
   })
 
-  // The sidebar shows the window's material through: on macOS only, where there is one.
   if (bridge.platform === 'darwin') document.documentElement.classList.add('vibrant')
 
   watchPresence()
   if (isMainWindow) startAppWide(bridge)
   else
-    // The Window menu and Mission Control tell the windows apart by it.
     useApp.subscribe((state, before) => {
       if (state.view === before.view && state.agents === before.agents) return
       const id = openAgentId()
@@ -135,20 +127,13 @@ if (bridge?.onMenu) {
   startShell()
 }
 
-/** What is done once for the whole app, by the main window: the Dock's icon and badge, the notifications. */
 function startAppWide(bridge: AriesBridge): void {
-  // The window, the menus and `prefers-color-scheme`: `applyLook` (pages/look) sets them,
-  // so a background of one's own and the Theme setting never pull against each other.
-  // The Dock's icon too (the main process shows the one kept before this page loads).
   bridge.setAppIcon?.(useSettings.getState().appIcon)
   useSettings.subscribe((settings, before) => {
     if (settings.appIcon !== before.appIcon) bridge.setAppIcon?.(settings.appIcon)
   })
 
-  // Notifications when an agent finishes or asks for something, unless it
-  // is the one in front of you; the Dock's badge counts those that ask.
   let badge = 0
-  // In focus mode, the badge counts the project in focus only (`@/store/focus`).
   const setBadge = () => {
     const waiting = waitingCount(agentsInFocus(useApp.getState().agents))
     if (waiting !== badge) {
@@ -162,8 +147,6 @@ function startAppWide(bridge: AriesBridge): void {
     setBadge()
     const settings = useSettings.getState()
     for (const alert of alertsBetween(before.agents, state.agents)) {
-      // Settings › General › Notifications: a finished turn never, only while away, or always; approvals;
-      // questions and errors (a turn the usage limit stopped among them).
       const approval = alert.kind === 'needs-you' && alert.permission.kind !== 'question'
       const wanted =
         alert.kind === 'finished'
@@ -172,12 +155,7 @@ function startAppWide(bridge: AriesBridge): void {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
-      // Focus mode: the other projects' wait, counted in the sidebar, for its recap.
       if (!inFocus(alert.agent)) continue
-      // Unless it is the conversation someone is looking at, in any window
-      // (a finished turn: unless always): one finished in another tab, or
-      // while no one is here (the window left in front), says so. One the
-      // usage limit stopped says when it goes on, under its last turn.
       const onScreen = seenNow(alert.agent.id)
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && onScreen) continue
       if ((approval || alert.kind === 'limited') && onScreen) continue
@@ -187,7 +165,6 @@ function startAppWide(bridge: AriesBridge): void {
         ...notificationText(alert, name),
         agentId: alert.agent.id,
         tag: alert.agent.id,
-        // With the system's sound only when Settings › Notifications › Sound chooses it (the 8-bit one is `../island`'s).
         silent: !systemSoundHeard(settings.alertSound),
       })
     }

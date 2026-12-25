@@ -11,7 +11,6 @@ import type { BorrowBridge } from '../shared/borrow'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 import type { IslandAsk } from '../shared/island'
 
-/** A listener on a channel the main process sends to; returns the unsubscribe. */
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T) => listener(value)
   ipcRenderer.on(channel, handler)
@@ -20,10 +19,6 @@ function on<T>(channel: string, listener: (value: T) => void): () => void {
   }
 }
 
-// `aries://` links. Main holds those that come before this page loads and
-// hands them over when asked; those that come before anyone listens wait
-// here, and go to every listener that subscribes in the first seconds (the
-// features listening at start-up), then are let go.
 const linkListeners = new Set<(url: string) => void>()
 let early: string[] = []
 let earlyUntil = 0
@@ -39,7 +34,6 @@ const call =
   (...args: unknown[]) =>
     ipcRenderer.invoke(channel, ...args)
 
-/** Phones, other computers and spaces (`src/main/bridge`). */
 const hosts = {
   state: call('hosts:state'),
   endpoint: call('hosts:endpoint'),
@@ -71,7 +65,6 @@ const hosts = {
   onEvent: (listener: (event: HostsEvent) => void) => on<HostsEvent>('hosts:event', listener),
 } as HostsBridge
 
-/** What Settings asks of the main process (`src/main/settings.ts`). */
 const settings = {
   fonts: call('settings:fonts'),
   file: call('settings:file'),
@@ -90,7 +83,6 @@ const settings = {
   cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 
-/** Agents of other computers on folders of this one (`src/main/borrow`). */
 const borrow = {
   open: call('borrow:open'),
   list: call('borrow:list'),

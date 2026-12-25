@@ -1,7 +1,3 @@
-// Orchestration UI state and actions: structured handoff dialog, interactive
-// supervised worker view, one-click review, read-only `/btw` side
-// chats, worktree apply/cleanup, and collaboration resume.
-
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
 import { globalAttentionSummary } from '@aries/core/attention'
@@ -40,7 +36,6 @@ import { addQuote } from '../timeline/store'
 
 export const WORKERS_PANEL_ID = 'workers'
 
-/** True when the window is wide enough to dock child conversations in the right Explorer pane. */
 export const canDockWorkerRight = (): boolean => typeof window !== 'undefined' && window.innerWidth >= EXPLORER_FITS
 
 export type HandoffMode = 'in_place' | 'new_conversation'
@@ -163,10 +158,6 @@ interface OrchestrationState {
   workerDiffDialog: WorkerDiffDialogState | null
   boardPreview: BoardPreviewState | null
   compareDialog: WorkersCompareDialogState | null
-  /**
-   * The subtask trees the user folded or unfolded by hand in the sidebar, by parent conversation.
-   * Kept here, not in the row: a row is unmounted while its folder is folded.
-   */
   treeExpanded: Record<string, boolean>
 }
 
@@ -188,7 +179,6 @@ let handoffPrepareSeq = 0
 const applyingWorkers = new Set<string>()
 const resumingAgents = new Set<string>()
 
-/** Resolves a user-configured default target (`reviewDefault` / `sideChatDefault`) if currently available. */
 export function configuredOrchestrationTarget(
   key: 'reviewDefault' | 'sideChatDefault',
   config = usePages.getState().config,
@@ -201,7 +191,6 @@ export function configuredOrchestrationTarget(
   return { provider: p.id, model: chosen.model ?? providerDefaultModel(p)?.id }
 }
 
-/** Picks a default target provider (preferring an auto-routable, signed-in different provider from `current`). */
 export function defaultOtherProvider(currentProvider: string): { provider: string; model?: string } | null {
   const ready = useApp.getState().providers.filter(providerAvailable)
   const routable = ready.filter((p) => p.allowAutoRoute !== false)
@@ -216,7 +205,6 @@ export function defaultOtherProvider(currentProvider: string): { provider: strin
   return { provider: picked.id, model: def?.id }
 }
 
-/** Mirrors service `provider::mode_rank` so UI permission previews match backend defaults 1:1. */
 export function modeRank(family: string, modeId?: string, provider?: Provider): number {
   if (!modeId) return 1
   const declared = provider?.capabilities?.modeRanks?.[modeId]
@@ -236,7 +224,6 @@ export function modeRank(family: string, modeId?: string, provider?: Provider): 
   return 1
 }
 
-/** Highest mode of `provider` whose permission rank is at most `maxRank`. */
 export function modeForRank(provider: Provider | undefined, maxRank: number): string | undefined {
   if (!provider?.modes.length) return undefined
   const fam = providerFamily(provider.id, [provider])
@@ -250,7 +237,6 @@ export function modeForRank(provider: Provider | undefined, maxRank: number): st
   return best?.id ?? provider.defaultMode ?? provider.modes[0]?.id
 }
 
-/** Default permission mode for an isolated worktree worker spawned from `parent`. */
 export function defaultWorktreeMode(
   parent: Agent,
   target: Provider | undefined,
@@ -263,7 +249,6 @@ export function defaultWorktreeMode(
   return modeForRank(target, Math.max(parentRank, 2))
 }
 
-/** Inherited target permission mode when handing off from `source` to `target`. */
 export function defaultHandoffMode(
   source: Agent,
   target: Provider | undefined,
@@ -283,7 +268,6 @@ export function defaultHandoffMode(
   return target.defaultMode ?? target.modes[0]?.id
 }
 
-/** Opens the structured handoff dialog, optionally pre-filled with `prefillBrief`. */
 export function openHandoffDialog(
   agent: Agent,
   targetProvider?: string,
@@ -414,7 +398,6 @@ export function openWorkerView(parentId: string, workerId: string): void {
   dockRightChildPanel()
 }
 
-/** Opens a provider-native sub-agent (or Swarm worker) in the same right-hand Explorer panel as supervised workers. */
 export function openSubagentView(parentId: string, subagentId: string): void {
   if (get().openWorker) {
     set({ openWorker: null })
@@ -424,13 +407,11 @@ export function openSubagentView(parentId: string, subagentId: string): void {
   dockRightChildPanel()
 }
 
-/** Unified entrypoint to inspect any child agent (supervised worker or provider-native sub-agent). */
 export function openChildView(ref: ChildRef): void {
   if (ref.kind === 'worker') openWorkerView(ref.parentId, ref.id)
   else openSubagentView(ref.parentId, ref.id)
 }
 
-/** Folds or unfolds a parent's subtask tree in the sidebar by hand; `null` leaves it to the default again. */
 export function setTreeExpanded(parentId: string, expanded: boolean | null): void {
   const { [parentId]: was, ...rest } = get().treeExpanded
   if (expanded === (was ?? null)) return
@@ -449,7 +430,6 @@ export function closeWorkerView(reloadParent = false): void {
   if (reloadParent && (prev || prevSub)) void loadTimeline((prev?.parentId ?? prevSub?.parentId)!, { quiet: true })
 }
 
-// Keep `openWorker` & `openSub` in sync if the user closes the right-hand Sub-agent tab with its × button.
 useLayout.subscribe((layout, prev) => {
   if (
     prev.explorerTabs.includes(WORKERS_PANEL_ID) &&
@@ -521,7 +501,6 @@ export function closeWorkersCompare(): void {
   set({ compareDialog: null })
 }
 
-/** Parses `agent.orchestration.route.response` payload cleanly. */
 export function parseRoutePreview(payload: Record<string, unknown>): RoutePreview | null {
   const provider = typeof payload.provider === 'string' ? payload.provider : ''
   if (!provider) return null
@@ -555,7 +534,6 @@ export function parseRoutePreview(payload: Record<string, unknown>): RoutePrevie
   }
 }
 
-/** Dry-run Meta-Router preview via `agent.orchestration.route.request`. */
 export async function previewRoute(agent: Agent, route: RouteSpec): Promise<RoutePreview> {
   const payload = await client.request(
     'agent.orchestration.route.request',
@@ -571,7 +549,6 @@ export async function previewRoute(agent: Agent, route: RouteSpec): Promise<Rout
   return parsed
 }
 
-/** Builds 1 or N `agent.worker.spawn.request` payloads (assigning a shared `wakeGroupId` for multi-target fan-out). */
 export function planDelegateSpawns(opts: {
   parent: Agent
   prompt: string
@@ -637,7 +614,6 @@ export function planDelegateSpawns(opts: {
   }))
 }
 
-/** Picks up to `maxCols` default workers for the side-by-side Compare dialog (preferring the latest parallel cohort). */
 export function pickDefaultCompareWorkers(workers: readonly Agent[], maxCols = 3): string[] {
   if (workers.length <= maxCols) return workers.map((w) => w.id)
   const latest = workers[workers.length - 1]
@@ -649,7 +625,6 @@ export function pickDefaultCompareWorkers(workers: readonly Agent[], maxCols = 3
   return workers.slice(-maxCols).map((w) => w.id)
 }
 
-/** Toggles a worker inside the Compare selection while keeping between 1 and `maxCols` columns active. */
 export function toggleCompareWorker(selected: readonly string[], workerId: string, maxCols = 3): string[] {
   if (selected.includes(workerId)) {
     if (selected.length <= 1) return [...selected]
@@ -659,7 +634,6 @@ export function toggleCompareWorker(selected: readonly string[], workerId: strin
   return [...selected.slice(1), workerId]
 }
 
-/** Spawns 1 or more supervised workers (explicit multi-target fan-out OR Meta-Router auto-route). */
 export async function spawnDelegatedWorkers(
   parent: Agent,
   opts: {
@@ -670,7 +644,6 @@ export async function spawnDelegatedWorkers(
     context?: WorkerContextSpec
     targets?: readonly DelegateTargetChoice[]
     route?: RouteSpec
-    /** Whether to immediately dock/open the worker view beside the main conversation (defaults to true). */
     openView?: boolean
   },
 ): Promise<Agent[]> {
@@ -724,14 +697,6 @@ export interface MentionDispatchResult {
   failedTargets: DirectModelTarget[]
 }
 
-/**
- * Zero-modal direct dispatch for leading `@provider` / `@provider:model`
- * mentions in the main composer (e.g. `@Codex:gpt-5.4 审查 auth.ts` or
- * `@Codex @Gemini 对比方案`).
- * Infers safe isolation (`readonly` for review/Q&A, `isolated` for writes),
- * carries a compact conversation brief, and auto-returns results to the main
- * chat without jarringly hijacking the viewport.
- */
 export async function dispatchMentionedModels(
   parent: Agent,
   targets: readonly DirectModelTarget[],
@@ -761,7 +726,6 @@ export async function dispatchMentionedModels(
   return { created, failedTargets }
 }
 
-/** Updates a text/markdown Shared Note in place (e.g. correcting an off-track AI conclusion). */
 export async function updateBoardItem(
   boardId: string,
   itemId: string,
@@ -794,7 +758,6 @@ export async function updateBoardItem(
   }
 }
 
-/** Deletes a single Shared Note (and removes its backing file on disk so future workers stop reading it). */
 export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
   try {
     const payload = await client.request('agent.board.delete.request', { boardId, itemId }, 30_000)
@@ -811,7 +774,6 @@ export async function deleteBoardItem(boardId: string, itemId: string): Promise<
   }
 }
 
-/** Clears every Shared Note on `boardId` (deleting backing files on disk). */
 export async function clearBoard(boardId: string): Promise<boolean> {
   try {
     const payload = await client.request('agent.board.delete.request', { boardId, clearAll: true }, 30_000)
@@ -828,7 +790,6 @@ export async function clearBoard(boardId: string): Promise<boolean> {
   }
 }
 
-/** Quotes a Shared Note into the root conversation's composer as an editable quote strip. */
 export function quoteBoardItemToParent(boardId: string, item: BoardItem, content: string): void {
   const clean = content.trim()
   if (!clean) return
@@ -921,7 +882,6 @@ export async function spawnReviewWorker(
   }
 }
 
-/** Spawns a read-only `/btw` side chat in the same workspace without touching files or main context. */
 export async function spawnSideChat(
   parent: Agent,
   prompt: string,
@@ -965,7 +925,6 @@ export async function spawnSideChat(
   }
 }
 
-/** Applies a worktree worker's diff or copies an isolated-dir worker's files into its parent's workspace. */
 export async function applyWorkerChanges(
   worker: Agent,
   removeWorktree?: boolean,
@@ -1006,7 +965,6 @@ export async function applyWorkerChanges(
   }
 }
 
-/** Safely cleans up a worker worktree and archives the worker. */
 export async function cleanupWorker(workerId: string, force = false): Promise<boolean> {
   try {
     await client.request('agent.worker.cleanup.request', { workerId, force }, 60_000)
@@ -1021,20 +979,17 @@ export async function cleanupWorker(workerId: string, force = false): Promise<bo
 
 const reconcilingParents = new Set<string>()
 
-/** Silently reconciles worktree workers against the parent repo so manually applied or merged worktrees settle automatically. */
 export async function reconcileWorkers(parentAgentId: string): Promise<void> {
   if (!parentAgentId || reconcilingParents.has(parentAgentId)) return
   reconcilingParents.add(parentAgentId)
   try {
     await client.request('agent.worker.reconcile.request', { parentAgentId }, 20_000)
   } catch {
-    // Non-fatal background check.
   } finally {
     reconcilingParents.delete(parentAgentId)
   }
 }
 
-/** One-click reclamation of all settled/applied worktrees under a parent conversation. */
 export async function cleanupSettledWorkers(parentAgentId: string): Promise<number> {
   try {
     const res = await client.request('agent.worker.cleanup_settled.request', { parentAgentId }, 60_000)
@@ -1073,12 +1028,10 @@ async function dismissProblemOne(agentId: string, silent: boolean): Promise<{ ok
   }
 }
 
-/** Dismisses a problem notification (failed, interrupted, paused, or circuit-broken) without waking the agent. */
 export async function dismissProblem(agentId: string): Promise<boolean> {
   return (await dismissProblemOne(agentId, false)).ok
 }
 
-/** Dismisses all listed problem notifications without triggering agent wakeups. */
 export async function dismissAllProblems(agentIds: string[]): Promise<number> {
   const unique = [...new Set(agentIds)]
   if (unique.length === 0) return 0
@@ -1093,7 +1046,6 @@ export async function dismissAllProblems(agentIds: string[]): Promise<number> {
   return cleared
 }
 
-/** Resumes collaboration / clears circuit breaker and flushes waiting inbox deliveries. */
 export async function resumeCollaboration(agentId: string): Promise<boolean> {
   if (resumingAgents.has(agentId) || dismissingAgents.has(agentId)) return false
   resumingAgents.add(agentId)
@@ -1109,7 +1061,6 @@ export async function resumeCollaboration(agentId: string): Promise<boolean> {
   }
 }
 
-/** Sends a worker's findings (review, side-chat, or subtask output) back to the parent composer as an editable quote strip. */
 export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string, closeAfter = false): void {
   const clean = words.trim()
   if (!clean) {
@@ -1135,7 +1086,6 @@ export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, word
   notify(t('Added to main composer'))
 }
 
-/** Helper to read the latest assistant reply text of `agentId` from timeline state. */
 export function lastAssistantReply(agentId: string): string {
   const items = useApp.getState().timelines[agentId]?.items ?? []
   for (let i = items.length - 1; i >= 0; i--) {
@@ -1147,7 +1097,6 @@ export function lastAssistantReply(agentId: string): string {
 
 export { globalAttentionSummary }
 
-/** Sends a follow-up message directly to a supervised worker (`agent.worker.send.request`). */
 export async function sendToWorker(workerId: string, text: string): Promise<boolean> {
   const trimmed = text.trim()
   if (!trimmed) return false

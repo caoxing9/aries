@@ -1,12 +1,3 @@
-// The New workspace screen, laid out as Claude's new session: the project in
-// a card in the middle (with sessions to import), the composer at the foot
-// and, under it, where the agent works (this computer, the folder, a
-// worktree or not) beside its model and mode. One request makes the
-// workspace and starts its first agent. A project's + and ⌘T open it with
-// that project chosen, as Claude's do. Scoped to a project already (its + and ⌘T), it is a blank
-// conversation in that project: the project named above it, the composer
-// at the foot.
-
 import { openImportProjects } from './pages/dialogStore'
 import { openAddProject } from './pages/store'
 import { dispatchMentionedModels } from './orchestration'
@@ -70,7 +61,6 @@ import { ProvidersOf } from './composer/providers'
 import { setNewScreenProject, useFocus } from '@/store/focus'
 import { refreshStatus, searchBranches, useReview } from './review/store'
 
-/** The projects in the sidebar's order: the first is the one a new workspace starts in. */
 function useProjectList(): Project[] {
   const projects = useApp((s) => s.projects)
   const workspaces = useApp((s) => s.workspaces)
@@ -86,7 +76,6 @@ function useProjectList(): Project[] {
   )
 }
 
-/** A folder chosen in the system's dialog, as a project (added when it is not one yet). */
 async function chooseFolder(): Promise<Project | null> {
   const cwd = await window.aries.pickFolder()
   if (!cwd) return null
@@ -103,7 +92,6 @@ async function chooseFolder(): Promise<Project | null> {
   }
 }
 
-/** A hint under the composer: what is under way, what the choice makes, or what went wrong. */
 function Hint({ text, error }: { text?: string | null; error?: string | null }) {
   return <ComposerHint message={error ?? text} error={!!error} />
 }
@@ -115,16 +103,13 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const lastChoice = useApp((s) => s.lastChoice)
 
   const [project, setProject] = useState(projectId ?? list[0]?.id)
-  // Worktree or not, as the last new conversation had it (Claude's keeps it too).
   const [worktree, setWorktreeState] = useState(() => localStorage.getItem(WORKTREE_KEY) === '1')
   const setWorktree = (on: boolean) => {
     setWorktreeState(on)
     localStorage.setItem(WORKTREE_KEY, on ? '1' : '0')
   }
-  // The branch a worktree starts from, if one was picked; else the repository's main branch.
   const [base, setBase] = useState<string | undefined>(undefined)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
-  // Another computer's agent, on this folder here (`hosts/borrow`); its own choice of model, from what is there.
   const [agentsOf, setAgentsOf] = useState<string | null>(null)
   const lenders = useLenders()
   const lender = lenders.some((h) => h.id === agentsOf) ? agentsOf : null
@@ -137,13 +122,11 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Sent and on its way: the conversation shows at once, its message in it, while the workspace is made.
   const [sending, setSending] = useState<{ text: string; messageId: string } | null>(null)
 
   useEffect(() => {
     if (projectId) setProject(projectId)
   }, [projectId])
-  // Focus mode: the project in focus is the one a new conversation goes in; and focus entered here takes this one.
   const focus = useFocus((s) => s.projectId)
   useEffect(() => {
     if (focus && projects[focus]) setProject(focus)
@@ -160,7 +143,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   }, [providers, lastChoice, choice.provider])
 
   const chosen = project ? projects[project] : undefined
-  // No project yet: the conversation gets a folder of its own in Documents/Aries, made as it is sent.
   const fresh = !chosen && list.length === 0
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
@@ -172,7 +154,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     setBase(undefined)
   }
 
-  // To another computer's agent: the words, and the conversations mentioned with theirs. It makes no files here to attach.
   const submitThere = async (host: string, out: Outgoing): Promise<boolean> => {
     if (!chosen) {
       setError(t('Choose a project first: the conversation runs in its folder'))
@@ -205,8 +186,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     return ok
   }
 
-  // The message as the composer makes it: one of Claude Code's interactive
-  // commands is Aries's to do; the conversations mentioned go with their words.
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (lender) return submitThere(lender, out)
     const command = out.attachments.length
@@ -280,7 +259,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (ok) {
       setDraft('new', '')
       clearAttachments('new')
-      // What was typed meanwhile goes on in the conversation's own box.
       const typed = useApp.getState().drafts[STARTING_KEY]
       const view = useApp.getState().view
       if (typed?.trim() && view.kind === 'workspace' && view.agentId) setDraft(view.agentId, typed)
@@ -290,7 +268,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         if (created) void dispatchMentionedModels(created, extraTargets, first.prompt)
       }
     } else {
-      // Not made: the page as it was, the message still in the box.
       setSending(null)
     }
     return ok
@@ -350,8 +327,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     </DropdownMenu>
   )
 
-  // Under the composer, as Claude's: where the agent works (this computer, the folder, a worktree or not).
-  // A worktree starts from the folder's branch, or the one picked in the folder's menu (Branch ›).
   const where = (
     <div className="flex min-w-0 flex-1 items-center gap-0.5" data-testid="new-workspace-where">
       <HostChip />
@@ -400,7 +375,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       <DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />
     )
 
-  // The model and mode as they were chosen, under the box of the conversation being made (not to be changed now).
   if (sending) {
     return (
       <Starting
@@ -416,7 +390,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       <div className="drag flex h-10 shrink-0 items-center pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
         <span className="text-[13px] text-muted-foreground">{t('New conversation')}</span>
       </div>
-      {/* In the middle, as Claude's: the project it starts in, the others near at hand, and sessions to bring in. */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-8">
         <h1 className="sr-only">{t('What should we work on?')}</h1>
         <div className="w-full max-w-[360px] overflow-hidden rounded-xl border bg-card" data-testid="start-projects">
@@ -479,14 +452,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
 
 const WORKTREE_KEY = 'aries.newWorkspace.worktree'
 
-/** The draft of the box shown while a new conversation is being made. */
 const STARTING_KEY = 'new:starting'
 
-/**
- * A new conversation while its workspace is made (a worktree takes some
- * seconds): laid out as the conversation it becomes, the message sent in
- * it and the box at the foot, so sending goes straight to it.
- */
 function Starting({ text, messageId, controls }: { text: string; messageId: string; controls: ReactNode }) {
   const timeline = useMemo(
     () => ({
@@ -497,7 +464,6 @@ function Starting({ text, messageId, controls }: { text: string; messageId: stri
     }),
     [text, messageId],
   )
-  // The explorer beside it, as the workspace will have it, so the conversation does not move when it comes.
   const explorer = useLayout((l) => (l.explorerOpen ? l.rightWidth : 0))
   const fits = useFitsExplorer()
   const title = text
@@ -531,17 +497,6 @@ function Starting({ text, messageId, controls }: { text: string; messageId: stri
   )
 }
 
-/**
- * The repository's main branch, the one a new worktree starts from unless
- * another is picked (most work begins there, as in Claude's): the branch
- * the remote's HEAD names (`origin/main`), not the local `main`, which is
- * behind by whatever was merged since it was last pulled (the service
- * fetches the remote one as it makes the worktree); else `main` or
- * `master`; else the one the folder is on. Unknown until git has answered
- * (the folder's own branch is used meanwhile). Each is looked up by name:
- * the full list stops at 200, and a repository with many branches (every
- * worktree adds one) has `main` and `origin/main` past that.
- */
 function useMainBranch(cwd?: string): string | undefined {
   const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
   const [all, setAll] = useState<{ cwd: string; list: string[] } | null>(null)
@@ -558,18 +513,12 @@ function useMainBranch(cwd?: string): string | undefined {
   }, [cwd])
   const list = all && all.cwd === cwd ? all.list : null
   if (!cwd) return undefined
-  // `origin/HEAD` names a branch that is there: no list needed to trust it.
   const remote = status?.baseRef
   if (remote) return remote
   if (!list || !status) return undefined
   return ['main', 'master'].find((b) => list.includes(b)) ?? status.branch
 }
 
-/**
- * The folder's branches, as Claude's (Branch ›): the one a worktree
- * starts from, the main branch unless another is picked, ticked; the main
- * branch first, its local copy next; searched as typed.
- */
 function BranchMenu({
   cwd,
   base,
@@ -583,7 +532,6 @@ function BranchMenu({
 }) {
   const current = useReview((s) => s.status[cwd]?.branch)
   const remote = useReview((s) => s.status[cwd]?.baseRef)
-  // `main` beside `origin/main`: the local copy of the remote's main branch.
   const local = main && main === remote ? main.replace(/^[^/]+\//, '') : undefined
   const [query, setQuery] = useState('')
   const [branches, setBranches] = useState<string[] | null>(null)
@@ -601,8 +549,6 @@ function BranchMenu({
     }
   }, [cwd, query])
   const shown = base ?? current
-  // The main branch first, its local copy, then the one the folder is on, then the rest as git lists them.
-  // Those three are put in when the search would show them but git's list stopped before them.
   const q = query.trim()
   const pinned = [main, local, current].filter((b): b is string => !!b && b.includes(q))
   const listed = branches && [...new Set([...pinned, ...branches])].sort((a, b) => rank(a) - rank(b))
@@ -620,8 +566,6 @@ function BranchMenu({
       <DropdownMenuSubContent
         className="w-72 p-0"
         onPointerEnter={() => field.current?.focus()}
-        // What is typed goes to the search wherever the focus is in the list (the pointer over a branch takes it):
-        // the menu's own jump-to-an-item by its first letter is not wanted here.
         onKeyDown={(e) => {
           if (e.target === field.current || e.metaKey || e.ctrlKey || e.altKey) return
           if (e.key.length === 1 || e.key === 'Backspace') {
@@ -634,11 +578,9 @@ function BranchMenu({
         <input
           ref={field}
           autoFocus
-          // The pointer on it: the typing goes to it (the menu keeps the focus on its row otherwise).
           onPointerMove={() => document.activeElement !== field.current && field.current?.focus()}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          // The menu's own keys (typing to jump to an item) are not this field's.
           onKeyDown={(e) => {
             if (e.key !== 'Escape' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') e.stopPropagation()
           }}
@@ -665,11 +607,9 @@ function BranchMenu({
   )
 }
 
-/** The chips under the composer: quiet until pointed at. */
 const CHIP =
   'flex h-7 min-w-0 max-w-[220px] shrink items-center gap-1.5 rounded-full px-2 text-[13px] text-foreground/85 outline-none hover:bg-accent data-[state=open]:bg-accent'
 
-/** This computer, or the space or computer the app is connected to; another chosen from the menu. */
 function HostChip() {
   const state = useHosts((s) => s.state)
   const all = [...(state?.spaces ?? []), ...(state?.hosts ?? [])]
@@ -736,7 +676,6 @@ function StartRow({
   )
 }
 
-/** "Import 121 sessions": the agents' sessions not in Aries yet, as Claude offers its CLI's. */
 function ImportCard() {
   const [count, setCount] = useState<number | null>(null)
   const conn = useApp((s) => s.conn.status)

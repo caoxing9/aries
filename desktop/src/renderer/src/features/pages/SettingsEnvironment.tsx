@@ -1,10 +1,3 @@
-// Settings › Environment: what every agent gets, whatever its provider
-// (the service's `vars.rs`), kept apart as GitHub keeps them: secrets,
-// typed here or a 1Password reference (`op://vault/item/field`) the service
-// reads when an agent starts, never sent back here, only said to be set;
-// and variables, shown as they are. Agents are told the names, never the
-// values. Names are one set across both.
-
 import { Bot, Check, ExternalLink, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Variable } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Confirm, Empty, ErrorLine, SearchField, Spinner } from '@/components/blocks'
@@ -21,20 +14,15 @@ export interface EnvVar {
   name: string
   secret: boolean
   source: 'value' | '1password'
-  /** Null for a secret typed here: the service never says it. */
   value: string | null
   set: boolean
-  /** The 1Password account a reference was picked from; none, the default. */
   account?: string | null
-  /** The 1Password Environment it is a secret of (`op-env://…`), by name. */
   environment?: string | null
-  /** Why an agent's start could not read it from 1Password lately (not asked again for a while). */
   readError?: string | null
 }
 
 type Keep = 'restart' | '1d' | '7d' | '30d'
 
-/** A service account set to read 1Password with: the vaults it reads. Its token never comes here. */
 interface ServiceAccount {
   vaults: string[]
 }
@@ -42,9 +30,7 @@ interface ServiceAccount {
 interface EnvState {
   vars: EnvVar[]
   onePasswordAccount: string | null
-  /** How long values read from 1Password are used before it is asked again. */
   onePasswordKeep: Keep
-  /** Set: 1Password is read with it, never through the app. */
   onePasswordServiceAccount: ServiceAccount | null
 }
 
@@ -54,10 +40,8 @@ type Kind = 'secrets' | 'variables'
 
 const isReference = (value: string): boolean => value.startsWith('op://') || value.startsWith('op-env://')
 
-/** A 1Password reference is a secret, whatever it was saved as. */
 export const kindOf = (v: EnvVar): Kind => (v.secret || v.source === '1password' ? 'secrets' : 'variables')
 
-/** Found by its name, or by what its row shows of its value: a secret's is never here to search. */
 export const matches = (v: EnvVar, query: string): boolean => {
   const q = query.trim().toLowerCase()
   return !q || [v.name, v.value, v.environment].some((text) => text?.toLowerCase().includes(q))
@@ -81,7 +65,6 @@ const keepLabel = (keep: Keep): string =>
     '30d': t('30 days'),
   })[keep]
 
-/** How long one 1Password unlock lasts: values read are kept (in the Keychain) and used without asking again. */
 function OnePasswordKeepRow({
   keep,
   serviceAccount,
@@ -141,19 +124,7 @@ function describe(v: EnvVar): string {
 
 const EMPTY_FIELD = 'This field is empty in 1Password'
 
-function VarRow({
-  v,
-  from,
-  onEdit,
-  onRemove,
-}: {
-  v: EnvVar
-  /** The 1Password account it is read from, when there are several to tell apart. */
-  from?: string
-  onEdit: () => void
-  onRemove: () => void
-}) {
-  // A read that failed when an agent started shows as a failed check: checking reads it again.
+function VarRow({ v, from, onEdit, onRemove }: { v: EnvVar; from?: string; onEdit: () => void; onRemove: () => void }) {
   const [check, setCheck] = useState<'checking' | { ok: boolean; error?: string } | null>(
     v.readError ? { ok: false, error: v.readError } : null,
   )
@@ -209,7 +180,6 @@ function VarRow({
   )
 }
 
-/** The form to add a secret or a variable, or to change `editing`. */
 function VarForm({
   kind,
   editing,
@@ -225,10 +195,8 @@ function VarForm({
 }) {
   const secret = kind === 'secrets'
   const [name, setName] = useState(editing?.name ?? '')
-  // A secret typed here is not sent back: left empty, it stays as it is.
   const keepsSecret = !!editing && editing.secret && editing.source === 'value'
   const [value, setValue] = useState(keepsSecret ? '' : (editing?.value ?? ''))
-  // Picked from 1Password: the account it was in, read from there.
   const [account, setAccount] = useState<string | null>(editing?.account ?? null)
   const [saving, setSaving] = useState(false)
   const [picking, setPicking] = useState(false)
@@ -275,7 +243,6 @@ function VarForm({
           value={value}
           onChange={(e) => {
             setValue(e.target.value)
-            // Typed by hand: read from the default account.
             setAccount(e.target.value === editing?.value ? (editing.account ?? null) : null)
           }}
           type={secret && !reference ? 'password' : 'text'}
@@ -331,11 +298,6 @@ function VarForm({
   )
 }
 
-/**
- * The 1Password accounts op is signed in to, as far as op says without an
- * unlock, with the names 1Password told the picker when it was unlocked
- * there (the service keeps them); and the default one.
- */
 function useOpAccounts(account: string | null | undefined, refresh: number) {
   const [accounts, setAccounts] = useState<OpAccount[] | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -354,22 +316,14 @@ function useOpAccounts(account: string | null | undefined, refresh: number) {
 
 type ReadWith = 'app' | 'serviceAccount'
 
-/** 1Password's own guide to making a service account. */
 const SERVICE_ACCOUNT_GUIDE = 'https://developer.1password.com/docs/service-accounts/get-started'
 
-/**
- * How Aries reads 1Password: through the app, unlocked when it asks; or
- * with a service account made for agents, which never asks and reads only
- * the vault it was given, the way 1Password advises for programs. Its
- * token goes to the service (and the Keychain) and is never shown again.
- */
 function OnePasswordReadRows({
   serviceAccount,
   asked,
   onSaved,
 }: {
   serviceAccount: ServiceAccount | null
-  /** Counts the picker's advice taken: the form opened and brought into view. */
   asked: number
   onSaved: (s: EnvState) => void
 }) {
@@ -500,11 +454,6 @@ function OnePasswordReadRows({
   )
 }
 
-/**
- * How 1Password is read, the default account (references typed by hand
- * are read from it, and the picker opens on it; none with a service
- * account), and how long what is read is kept.
- */
 function OnePasswordAccountCard({
   account,
   keep,
@@ -585,7 +534,6 @@ function OnePasswordAccountCard({
   )
 }
 
-/** Under an empty list: what an agent's own settings give, to bring over. */
 function ImportOffer({ label, count, onClick }: { label: string; count: number; onClick: () => void }) {
   return (
     <span className="mt-3 flex justify-center">
@@ -597,7 +545,6 @@ function ImportOffer({ label, count, onClick }: { label: string; count: number; 
   )
 }
 
-/** The 1Password CLI here: its version, and installed or brought up to date with a click. */
 function OnePasswordCliCard({ refresh }: { refresh: number }) {
   const [status, setStatus] = useState<OpStatus | null>(null)
   const [updating, setUpdating] = useState(false)
@@ -652,10 +599,8 @@ export function EnvironmentSection() {
   const [removing, setRemoving] = useState<EnvVar | null>(null)
   const [importing, setImporting] = useState(false)
   const [fromAgents, setFromAgents] = useState(false)
-  // What the agents' own settings give that is not set here yet: offered to bring over.
   const [agents, setAgents] = useState<AgentSource[]>([])
   const [pickerClosed, setPickerClosed] = useState(0)
-  // The picker's advice taken: the service account form opened.
   const [askedForServiceAccount, setAskedForServiceAccount] = useState(0)
   const { accounts, selected } = useOpAccounts(state?.onePasswordAccount, pickerClosed)
   const load = (): void => {
@@ -671,7 +616,6 @@ export function EnvironmentSection() {
   }
   useEffect(load, [])
   useEffect(loadAgents, [])
-  // One added goes last: the list scrolls to it.
   const list = useRef<HTMLDivElement>(null)
   const known = useRef<number | undefined>(undefined)
   const total = state?.vars.length
@@ -683,7 +627,6 @@ export function EnvironmentSection() {
   const saved = (next: EnvState): void => {
     setState(next)
     setEditing(null)
-    // The picker may have learned an account's name.
     setPickerClosed((n) => n + 1)
   }
   if (error) return <ErrorLine message={error} onRetry={load} />
@@ -697,9 +640,7 @@ export function EnvironmentSection() {
     )
   const taken = state.vars.map((v) => v.name)
   const ofKind = state.vars.filter((v) => kindOf(v) === kind)
-  // The one being changed stays, whatever is searched: its form is not lost.
   const shown = ofKind.filter((v) => matches(v, query) || (editing !== 'new' && editing?.name === v.name))
-  // While searching, each tab counts what it has of it.
   const count = (k: Kind): number => state.vars.filter((v) => kindOf(v) === k && matches(v, query)).length
   const tab = (k: Kind, label: string) => (
     <span className="flex items-center gap-1.5">
@@ -708,17 +649,14 @@ export function EnvironmentSection() {
     </span>
   )
   const secrets = kind === 'secrets'
-  // What is added shows: no search left to hide it.
   const add = (open: () => void): void => {
     setQuery('')
     open()
   }
-  // Found in an agent's settings and not set here: the first agent's, to name it.
   const unset = agents
     .map((a) => ({ a, n: a.vars.filter((v) => !v.set && !v.refused && !taken.includes(v.name)).length }))
     .filter(({ n }) => n > 0)
   const offer = unset[0]
-  // Which account a reference is read from, once there are two to tell apart.
   const readFrom = (v: EnvVar): string | undefined => {
     if (v.source !== '1password' || !accounts || accounts.length < 2) return undefined
     const id = v.account ?? selected
@@ -795,7 +733,6 @@ export function EnvironmentSection() {
                 )}
               </div>
             ))}
-          {/* Under the list, not in it: adding is in reach however long it is. */}
           <div className={ofKind.length > 0 ? 'border-t' : undefined}>
             {editing === 'new' ? (
               <VarForm kind={kind} editing={null} taken={taken} onSaved={saved} onCancel={() => setEditing(null)} />
@@ -834,7 +771,6 @@ export function EnvironmentSection() {
         </p>
       </SSection>
       <SSection title="1Password">
-        {/* The picker may have updated it. */}
         <OnePasswordCliCard refresh={pickerClosed} />
         <OnePasswordAccountCard
           account={state.onePasswordAccount}
@@ -850,7 +786,6 @@ export function EnvironmentSection() {
         open={importing}
         onOpenChange={(open) => {
           setImporting(open)
-          // The account may have been chosen there.
           if (!open) {
             load()
             setPickerClosed((n) => n + 1)

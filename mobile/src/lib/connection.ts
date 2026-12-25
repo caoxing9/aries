@@ -1,8 +1,3 @@
-// Reaching the computer in use from the phone: its LAN bridge when it is
-// on this network, else the bridge peer to peer (modules/aries-p2p), else
-// its place at the relay (`@aries/bridge/host`), or an address with its
-// password; then the service's hello, as a phone says it.
-
 import NetInfo from '@react-native-community/netinfo'
 import Constants from 'expo-constants'
 import * as Device from 'expo-device'
@@ -18,10 +13,8 @@ import { type Host, learnHostP2p, useHosts } from './hosts'
 import { find } from './nearby'
 import { movedEarlier } from './earlier'
 
-/** This device's name, as the computer lists it. */
 export const deviceName = (): string => Device.deviceName ?? Device.modelName ?? 'Phone'
 
-/** Whether a WebSocket to `addr` opens within `ms`: the bridge answers there. */
 function reachable(addr: string, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false
@@ -42,16 +35,10 @@ function reachable(addr: string, ms: number): Promise<boolean> {
   })
 }
 
-/** When peer to peer last failed for each computer: the relay first for a while after. */
 const p2pFailed = new Map<string, number>()
 const P2P_REST_MS = 600_000
 const resting = (id: string): boolean => Date.now() - (p2pFailed.get(id) ?? -Infinity) < P2P_REST_MS
 
-/**
- * Another network, or the app back from the background: peer to peer is
- * worth trying again, its endpoint made anew on fresh sockets (sessions over
- * the old one end, and are made again).
- */
 export function p2pAgain(): void {
   p2pFailed.clear()
   p2p?.networkChanged()
@@ -67,7 +54,6 @@ export const env: HostEnv = {
         p2p: async (id: string, relay: string | null, ms: number) => `127.0.0.1:${await p2p!.forward(id, relay, ms)}`,
         p2pResting: resting,
         p2pWarm: (relay: string | null) => p2p!.warm(relay),
-        // From the first failure: one while resting does not lengthen the rest.
         p2pFailed: (id: string) => {
           if (!resting(id)) p2pFailed.set(id, Date.now())
         },
@@ -78,7 +64,6 @@ export const env: HostEnv = {
 const CLIENT_ID = 'aries.clientId'
 let clientId: string | null = null
 
-/** This install's id, as the service knows it across reconnects. */
 async function ownClientId(): Promise<string> {
   if (clientId) return clientId
   await movedEarlier()
@@ -87,7 +72,6 @@ async function ownClientId(): Promise<string> {
   return clientId
 }
 
-/** What this client says it understands (the service sends accordingly). */
 const CAPABILITIES = {
   project_updates: true,
   provider_subagents: true,
@@ -102,11 +86,9 @@ const CAPABILITIES = {
   background_agents: true,
 }
 
-/** Opens a session with `host`: the LAN first unless on cellular, then peer to peer, then the relay. */
 export function opener(host: Host): Opener {
   return async () => {
     const net = await NetInfo.fetch().catch(() => null)
-    // As saved now: what its bridge said of peer to peer since.
     const now = useHosts.getState().hosts.find((h) => h.id === host.id) ?? host
     const paired = (now.p2p && withP2p(now.url, now.p2p.id, now.p2p.relay)) || now.url
     const url = (now.relayOffer !== undefined && withRelay(paired, now.relayOffer)) || paired

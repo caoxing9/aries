@@ -1,10 +1,3 @@
-// The app's side of push notifications (`docs/push.md`,
-// `crates/aries-push`): who wants
-// them is kept in `push.json` in the data folder as phones register over
-// the bridge, and each space's share of it is written into that space's
-// service home (`push.json` there), whose service sends them whether the
-// app is open or not.
-
 import { join } from 'node:path'
 import { b64, unb64 } from '@aries/bridge/channel'
 import { dataPath, isObject, readJson, removeFile, sameJson, simpleUuid, str, writePrivate } from './files'
@@ -14,11 +7,9 @@ export interface Events {
   permission: boolean
   attention: boolean
   usage: boolean
-  /** A subtask's finished turn: only when the device asks for it. */
   workers: boolean
 }
 
-/** What a device wants to hear of; one that names none (an older app) hears of all but a subtask's finished turn. */
 export function eventsFrom(v: unknown): Events {
   const on = (k: string) => {
     const x = isObject(v) ? v[k] : undefined
@@ -33,7 +24,6 @@ export function eventsFrom(v: unknown): Events {
   }
 }
 
-/** A phone's Live Activity tokens (hex): what starts one by push, and the one of this computer showing now. */
 export interface ActivityTokens {
   start: string
   live: string
@@ -41,25 +31,19 @@ export interface ActivityTokens {
 
 const hexToken = (v: unknown): string => (typeof v === 'string' && /^[0-9a-fA-F]{1,400}$/.test(v) ? v : '')
 
-/** What a device said of its Live Activity; empty when it said nothing (an older app). */
 export function activityFrom(v: unknown): ActivityTokens {
   const o = isObject(v) ? v : {}
   return { start: hexToken(o.start), live: hexToken(o.live) }
 }
 
-/** A device that wants notifications: its APNs token and how it reads. */
 export interface Wants {
   token: string
   env: string
-  /** The app's bundle id (its APNs topic); empty: an older app's, the gateway's own. */
   app: string
   lang: string
-  /** Its Home Screen icon (`@aries/core/appIcons`' id): its Live Activity is drawn in its colours; empty: an older app's. */
   icon: string
   hide: boolean
-  /** The pairing token it authenticated with: kept while that token is good. */
   pairing: string
-  /** The space it reaches (its service's home); `null`: the first. */
   space: string | null
   events: Events
   activity: ActivityTokens
@@ -101,18 +85,12 @@ const wantsJson = (w: Wants) => ({
   activity: { start: w.activity.start, live: w.activity.live },
 })
 
-/** FNV-1a, 64 bits: a short, steady name for a path. */
 function fnv(text: string): bigint {
   let h = 0xcbf29ce484222325n
   for (const b of Buffer.from(text, 'utf8')) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
   return h
 }
 
-/**
- * The app's record (`push.json` in the data folder): this computer's id at
- * the gateway, the gateways' keys as first seen, and the devices that want
- * notifications by the id each made for itself (in the order they came).
- */
 export class PushRecord {
   id = ''
   gateways: [string, string][] = []
@@ -144,7 +122,6 @@ export class PushRecord {
     }
   }
 
-  /** The record at `path`, with an id made now when it has none. */
   static load(path: string = recordPath()): PushRecord {
     const r = PushRecord.fromJson(readJson(path))
     if (!r.id) {
@@ -158,12 +135,6 @@ export class PushRecord {
     writePrivate(path, this.toJson())
   }
 
-  /**
-   * What `device` said it wants: an empty token takes it off the list.
-   * Another id with the same APNs token is the same install under an id it
-   * made again (its Keychain lost): it goes, or the phone hears everything
-   * twice and its Live Activity is started each second. Whether anything changed.
-   */
   register(device: string, wants: Wants): boolean {
     const before = JSON.stringify(this.devices)
     this.devices = this.devices.filter(([id, w]) => id !== device && (!wants.token || w.token !== wants.token))
@@ -171,14 +142,12 @@ export class PushRecord {
     return before !== JSON.stringify(this.devices)
   }
 
-  /** `device` forgot this computer: off the list, when it registered with `pairing`. */
   forget(device: string, pairing: string): boolean {
     const before = this.devices.length
     this.devices = this.devices.filter(([id, w]) => !(id === device && w.pairing === pairing))
     return before !== this.devices.length
   }
 
-  /** Only the devices whose pairing token is one of `good` stay. */
   keepOnly(good: string[]): boolean {
     const before = this.devices.length
     this.devices = this.devices.filter(([, w]) => good.includes(w.pairing))
@@ -189,14 +158,12 @@ export class PushRecord {
     return this.devices.filter(([, w]) => w.space === space).map(([, w]) => w)
   }
 
-  /** The spaces some device wants notifications from (`null`: the first). */
   spaces(): (string | null)[] {
     const out: (string | null)[] = []
     for (const [, w] of this.devices) if (!out.includes(w.space)) out.push(w.space)
     return out
   }
 
-  /** The id at the gateway of the service of `space`: the computer's own for the first. */
   spaceId(space: string | null): string {
     return space === null ? this.id : `${this.id}-${fnv(space).toString(16).padStart(16, '0')}`
   }
@@ -204,7 +171,6 @@ export class PushRecord {
 
 export const recordPath = (): string => dataPath('push.json')
 
-/** Changes the record and keeps it; whether `change` said anything changed. */
 export function updateRecord(change: (r: PushRecord) => boolean): boolean {
   const r = PushRecord.load()
   const changed = change(r)
@@ -212,16 +178,12 @@ export function updateRecord(change: (r: PushRecord) => boolean): boolean {
   return changed
 }
 
-/** What the app tells a space's service: `push.json` in its home. */
 export interface ServiceFile {
   id: string
-  /** `host:port` of the relay whose server is the gateway; empty: none. */
   gateway: string
   tls: boolean
   devices: Wants[]
-  /** The bridge's secret key: what an action sealed to the computer opens with. */
   secret: Uint8Array | null
-  /** The pairing tokens good now. */
   tokens: string[]
 }
 
@@ -234,7 +196,6 @@ const serviceFileJson = (f: ServiceFile) => ({
   tokens: f.tokens,
 })
 
-/** Writes it when it says something new, or takes it away when nobody is left. */
 export function storeServiceFile(home: string, file: ServiceFile): boolean {
   const path = join(home, 'push.json')
   if (file.devices.length === 0) return removeFile(path)
@@ -244,7 +205,6 @@ export function storeServiceFile(home: string, file: ServiceFile): boolean {
   return true
 }
 
-/** The devices a service saw forget this computer: (device, pairing token). */
 export function forgotten(home: string): [string, string][] {
   const v = readJson(join(home, 'push-forgotten.json'))
   if (!Array.isArray(v)) return []
@@ -257,7 +217,6 @@ export function forgotten(home: string): [string, string][] {
 
 export const clearForgotten = (home: string): void => void removeFile(join(home, 'push-forgotten.json'))
 
-/** The gateway of a relay, unless it is Paseo's (which has none). */
 export function gatewayUrl(endpoint: string, tls: boolean, query: string): string | null {
   const e = endpoint.trim()
   if (!e || e.startsWith('relay.paseo.sh')) return null
@@ -266,13 +225,6 @@ export function gatewayUrl(endpoint: string, tls: boolean, query: string): strin
 
 export { open, seal } from '@aries/bridge/seal'
 
-/**
- * Writes each space's share of the record for its service. First, the
- * devices a service saw forget this computer come off the record; they
- * are returned with their pairing tokens, for the bridge to revoke.
- * `homeOf(null)` is the first space's home; `written` carries the homes
- * written last time between calls (one left with nobody is cleared).
- */
 export function syncServices(
   secret: Uint8Array | null,
   tokens: string[],

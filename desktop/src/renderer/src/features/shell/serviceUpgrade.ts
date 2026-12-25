@@ -1,16 +1,9 @@
-// The service outlives the app: after an update that carries a newer one,
-// the old one goes on answering. Once nothing of it runs an agent and
-// nothing has changed for a while, it is stopped and the carried one
-// started (the reconnect starts it). Once a run.
-
 import type { Agent } from '@aries/core/model'
 import { isMainWindow } from '@/lib/window'
 import { client, notify, onConnected, useApp } from '@/store/app'
 
-/** How long the service stays still before it is replaced: a message sent as a turn ends is a turn a moment later. */
 export const QUIET_MS = 30_000
 
-/** Whether version `a` is newer than `b`, number by number (what follows `-` or `+` is left out). */
 export function newerVersion(a: string, b: string): boolean {
   const numbers = (v: string) =>
     v
@@ -27,7 +20,6 @@ export function newerVersion(a: string, b: string): boolean {
   return false
 }
 
-/** Whether the running service should give way to the carried one now. */
 export function upgradeDue(
   running: string,
   carried: string | null,
@@ -52,7 +44,6 @@ function look(): void {
     if (conn.status !== 'open') return
     const carried = await window.aries.carriedServiceVersion?.()
     if (!upgradeDue(conn.version, carried ?? null, Object.values(useApp.getState().agents), Date.now())) {
-      // Still older but busy: looked at again in a while.
       if (carried && newerVersion(carried, conn.version)) look()
       return
     }
@@ -67,5 +58,4 @@ function look(): void {
   }, QUIET_MS)
 }
 
-// Looked at once connected; the wait starts again if a turn begins.
 if (isMainWindow) onConnected(look)

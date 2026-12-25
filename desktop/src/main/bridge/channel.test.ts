@@ -18,7 +18,6 @@ describe('the channel', () => {
     const bridge = respond(privateKey, hs.hello)
     const phone = hs.finish(bridge.ready)!
     expect(phone.sender.protected).toBe(true)
-    // Both ends show one code.
     expect(phone.sender.pairingCode()).toMatch(/^\d{3} \d{3}$/)
     expect(phone.sender.pairingCode()).toBe(bridge.sender.pairingCode())
 
@@ -30,7 +29,6 @@ describe('the channel', () => {
     const back = bridge.sender.seal(Uint8Array.of(1, 2, 3))
     expect(back).toBeInstanceOf(Uint8Array)
     expect(phone.receiver.open(back)).toEqual(Uint8Array.of(1, 2, 3))
-    // A repeated ready is not a record.
     expect(phone.receiver.open(bridge.ready)).toBeNull()
   })
 
@@ -49,7 +47,6 @@ describe('the channel', () => {
     const hs = new Handshake(publicKey, { deflate: true })
     const bridge = respond(privateKey, hs.hello, { deflate: true })
     const phone = hs.finish(bridge.ready)!
-    // A timeline's worth of JSON, larger than one chunk once sealed plain.
     const rows = Array.from({ length: 4000 }, (_, i) => ({
       id: `item-${i}`,
       kind: i % 3 ? 'assistant' : 'tool',
@@ -60,18 +57,15 @@ describe('the channel', () => {
     expect(sealed).toBeInstanceOf(Uint8Array)
     expect((sealed as Uint8Array).length).toBeLessThan(long.length / 3)
     expect(phone.receiver.open(sealed)).toBe(long)
-    // The other way too, and again (each record is deflated on its own).
     expect(bridge.receiver.open(phone.sender.seal(long))).toBe(long)
     expect(phone.receiver.open(bridge.sender.seal(long))).toBe(long)
 
-    // A short one is sealed as it is, binary all the same: no base64.
     const short = JSON.stringify({ type: 'ping' })
     const small = phone.sender.seal(short)
     expect(small).toBeInstanceOf(Uint8Array)
     expect((small as Uint8Array).length).toBe(2 + 6 + short.length + 16)
     expect(bridge.receiver.open(small)).toBe(short)
 
-    // Text nothing can be saved in goes as it is, never larger than it was.
     let seed = 7
     const noise = Array.from({ length: 6000 }, () =>
       String.fromCharCode(33 + ((seed = (seed * 1103515245 + 12345) >>> 0) % 94)),
@@ -80,7 +74,6 @@ describe('the channel', () => {
     expect(plain.length).toBeLessThanOrEqual(2 + 6 + noise.length + 16)
     expect(bridge.receiver.open(plain)).toBe(noise)
 
-    // Binary is left alone.
     const bytes = new Uint8Array(5000).fill(9)
     const packed = bridge.sender.seal(bytes) as Uint8Array
     expect(packed.length).toBe(2 + 6 + bytes.length + 16)
@@ -91,7 +84,6 @@ describe('the channel', () => {
     const [privateKey, publicKey] = generateKey()
     const long = JSON.stringify({ words: 'the same words again and again. '.repeat(200) })
     const pairs: [boolean, boolean][] = [
-      // A phone not updated yet with this bridge; this phone with a bridge not updated; the LAN.
       [false, true],
       [true, false],
       [false, false],
@@ -118,7 +110,6 @@ describe('the channel', () => {
     expect(inflate(million, 1_000_000)).toHaveLength(1_000_000)
     expect(() => inflate(million, 999_999)).toThrow(/limit/)
     expect(() => inflate(Uint8Array.of(0xff, 0xff, 0xff, 0xff), 100)).toThrow()
-    // Cut short: not the whole of it.
     expect(() => inflate(million.subarray(0, million.length - 4), 1_000_000)).toThrow()
   })
 

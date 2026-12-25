@@ -1,8 +1,3 @@
-// Archive: the conversations put away, found by when they were last spoken
-// to or by project, and by agent. One opens here as it is, still archived;
-// a message sent to it brings it back (`sendMessage`). Those no longer wanted
-// are deleted for good, one or many at a time.
-
 import { Archive, ArchiveRestore, ChevronLeft, Clock, Folder, GitBranch, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
@@ -34,14 +29,12 @@ type Group = 'time' | 'project'
 
 interface HistoryState {
   agents: Agent[] | null
-  /** Where each ran, archived workspaces too: their project and branch. */
   workspaces: Record<string, Workspace>
   error?: string
   loading: boolean
   group: Group
 }
 
-/** When it was last spoken to (else changed): what the list is ordered by. */
 const lastAt = (a: Agent): string => a.lastUserMessageAt || a.updatedAt
 
 const useHistory = create<HistoryState>(() => ({ agents: null, workspaces: {}, loading: false, group: 'time' }))
@@ -69,7 +62,6 @@ export async function loadHistory(): Promise<void> {
   }
 }
 
-// A conversation archived or restored elsewhere: the list follows, once things settle.
 let reload: ReturnType<typeof setTimeout> | undefined
 onServiceEvent('agent_update', () => {
   const view = useApp.getState().view
@@ -78,10 +70,6 @@ onServiceEvent('agent_update', () => {
   reload = setTimeout(() => void loadHistory(), 600)
 })
 
-/**
- * The archived conversations, for the searches that reach into them: loaded
- * (and refreshed) whenever `enabled` turns on, and kept by the Archive list.
- */
 export function useArchivedAgents(enabled: boolean): Agent[] {
   const agents = useHistory((s) => s.agents)
   useEffect(() => {
@@ -90,7 +78,6 @@ export function useArchivedAgents(enabled: boolean): Agent[] {
   return useMemo(() => (agents ?? []).filter((a) => a.archived), [agents])
 }
 
-/** Opens a conversation: an archived one on the Archive page, as it is, still archived. */
 export function openFromHistory(agent: Agent): void {
   if (!agent.archived) {
     if (!useApp.getState().agents[agent.id]) upsertAgent(agent)
@@ -101,17 +88,12 @@ export function openFromHistory(agent: Agent): void {
   showPage('history', { agent: agent.id })
 }
 
-/**
- * Deletes archived conversations: Aries's own record of each, for good. What
- * their CLIs keep of them is theirs, and can be imported again.
- */
 async function deleteArchived(agents: Agent[]): Promise<boolean> {
   const ids = agents.map((a) => a.id)
   try {
     await client.request('delete_agents_request', { agentIds: ids }, 60_000)
   } catch (error) {
     failed(t('Could not delete'))(error)
-    // One of them restored meanwhile, say: the list shows which.
     void loadHistory()
     return false
   }
@@ -120,7 +102,6 @@ async function deleteArchived(agents: Agent[]): Promise<boolean> {
   return true
 }
 
-/** Which of the time groups a day falls in, newest first. */
 function timeGroup(iso: string, now = new Date()): string {
   const at = new Date(iso)
   if (!Number.isFinite(at.getTime())) return 'Earlier'
@@ -132,13 +113,11 @@ function timeGroup(iso: string, now = new Date()): string {
   return 'Earlier'
 }
 
-/** A row's time: "3h" today and this week, else the date. */
 function when(iso: string): string {
   const s = ago(iso)
   return s === 'now' ? t('now') : s
 }
 
-/** An icon with its name on hover. */
 function Tip({ label, children }: { label: string; children: React.ReactElement }) {
   return (
     <Tooltip>
@@ -148,14 +127,12 @@ function Tip({ label, children }: { label: string; children: React.ReactElement 
   )
 }
 
-/** An archived conversation, open as it is: a message sent to it brings it back, and it opens where it lives. */
 function Viewing({ agentId }: { agentId: string }) {
   const agent = useApp((s) => s.agents[agentId])
   const providers = useApp((s) => s.providers)
   useEffect(() => {
     void loadTimeline(agentId)
   }, [agentId])
-  // Brought back (a message sent): on to where it lives.
   useEffect(() => {
     if (agent && !agent.archived) openAgent(agent.id)
   }, [agent])
@@ -200,7 +177,6 @@ function ArchiveList() {
   const providers = useApp((s) => s.providers)
   const [query, setQuery] = useState('')
   const [only, setOnly] = useState<Set<string>>(new Set())
-  // What is asked about stays written in the dialog while it closes.
   const [asking, setAsking] = useState<{ open: boolean; agents: Agent[] }>({ open: false, agents: [] })
 
   useEffect(() => {
@@ -222,7 +198,6 @@ function ArchiveList() {
   )
 
   const archived = useMemo(() => (agents ?? []).filter((a) => a.archived), [agents])
-  // The agents there are archived conversations of, most first.
   const families = useMemo(() => {
     const counts = new Map<string, number>()
     for (const a of archived) counts.set(familyOf(a), (counts.get(familyOf(a)) ?? 0) + 1)
@@ -238,7 +213,6 @@ function ArchiveList() {
       ),
     [archived, only, familyOf, query, projectOf, branchOf],
   )
-  // In groups, newest first: by day, or by project (the one spoken to last first).
   const groups = useMemo(() => {
     const list = query.trim() ? shown : [...shown].sort((a, b) => lastAt(b).localeCompare(lastAt(a)))
     const by = new Map<string, Agent[]>()
@@ -388,7 +362,6 @@ function ArchiveList() {
                       on ? 'bg-primary/8' : at === active ? 'bg-accent' : 'hover:bg-accent/60',
                     )}
                   >
-                    {/* The agent's mark; on hover (or while some are ticked) the box that ticks it. */}
                     <span className="relative flex size-4 shrink-0 items-center justify-center pl-3 box-content">
                       <span className={cn('flex', ticking ? 'invisible' : 'group-hover:invisible')}>
                         <ProviderMark family={familyOf(a)} size={16} />

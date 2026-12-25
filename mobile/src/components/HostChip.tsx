@@ -1,7 +1,3 @@
-// The computer in use, how it is reached and how well (`LinkDot`); pressed,
-// the sheet that switches computers. On iOS 26 a Liquid Glass capsule of its
-// own, apart from the bar's buttons; elsewhere a fill of its own.
-
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
 import { router } from 'expo-router'
 import { Platform, Pressable, Text } from 'react-native'
@@ -13,10 +9,6 @@ import { LinkDot } from './LinkDot'
 
 const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable()
 
-/**
- * `ownGlass`: off the bar's shared glass (iOS 26), on a capsule of its own the height of the bar's.
- * `chats`: over the conversations, which may be every computer's: it says so, and its sheet offers it.
- */
 export function HostChip({ ownGlass = false, chats = false }: { ownGlass?: boolean; chats?: boolean }) {
   useZh()
   const link = useLink()

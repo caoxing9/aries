@@ -1,6 +1,3 @@
-// A tool call as the conversation names it: its verb ("Run", "Read file"…)
-// and whether it has anything to show beyond its row.
-
 import { computerTool, computerVerb } from './computer'
 import { targetShown } from './fold'
 import { t } from './i18n'
@@ -9,7 +6,6 @@ import type { Item } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
-/** What a call does, as a verb for its row: a tool of no kind known by its own name. */
 export function toolVerb(kind: string, name: string): string {
   switch (kind) {
     case 'shell':
@@ -38,7 +34,6 @@ export function toolVerb(kind: string, name: string): string {
   }
 }
 
-/** Whether a call has anything to show beyond its row. */
 export function hasBody(tool: Tool): boolean {
   return (
     tool.error !== undefined ||
@@ -46,7 +41,6 @@ export function hasBody(tool: Tool): boolean {
   )
 }
 
-/** What the agent does now, as its live line says it: its step's kind, a word for it and its detail. */
 export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: string; detail: string } {
   const p = agent.pending[0]
   if (p)
@@ -55,14 +49,10 @@ export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: str
       word: p.kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval'),
       detail: p.title,
     }
-  // Prefer any still-running tool in the current turn over an interim reply or
-  // earlier thought (e.g. a background command or parallel call that outlives
-  // a progress update).
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
     if (it.kind === 'user') break
     if (it.kind === 'tool' && it.status === 'running') {
-      // Shown as it begins to be written: its input still coming.
       const what = it.summary.trim()
         ? targetShown(it.detailType, it.summary)
         : it.detailType === 'unknown'
@@ -89,11 +79,6 @@ const itemTimeMs = (it: Item): number | undefined => {
   return Number.isFinite(ms) ? ms : undefined
 }
 
-/**
- * When the running turn began (ms): its opening human message's timestamp, ignoring
- * orchestration callback deliveries. Falls back to the earliest timestamp in the
- * current partial turn when the opening prompt lies before the loaded page.
- */
 export function turnBegan(items: Item[]): number | undefined {
   let turnStart = 0
   for (let i = items.length - 1; i >= 0; i--) {

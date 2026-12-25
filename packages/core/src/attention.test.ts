@@ -47,10 +47,8 @@ describe('alertsBetween', () => {
     const running = agent({ status: 'running' })
     expect(alertsBetween({ a1: running }, { a1: agent({ status: 'idle' }) })).toMatchObject([{ kind: 'finished' }])
     expect(alertsBetween({ a1: running }, { a1: agent({ status: 'error' }) })).toMatchObject([{ kind: 'failed' }])
-    // The usage limit stopped it, and it goes on by itself: not a failure.
     const waits = agent({ status: 'error', continueAt: '2026-12-17T07:00:00Z' })
     expect(alertsBetween({ a1: running }, { a1: waits })).toMatchObject([{ kind: 'limited' }])
-    // Still running, or idle to idle: nothing.
     expect(alertsBetween({ a1: running }, { a1: agent({ status: 'running' }) })).toEqual([])
     expect(alertsBetween({ a1: agent() }, { a1: agent({ title: 'Renamed' }) })).toEqual([])
   })
@@ -73,7 +71,6 @@ describe('alertsBetween', () => {
       { kind: 'needs-you', permission: { id: 'p1' } },
     ])
     expect(alertsBetween({ a1: asked }, { a1: { ...asked } })).toEqual([])
-    // A second request while the first waits.
     const twice = agent({ status: 'running', pending: [permission(), permission({ id: 'p2', kind: 'question' })] })
     expect(alertsBetween({ a1: asked }, { a1: twice })).toMatchObject([{ kind: 'needs-you', permission: { id: 'p2' } }])
   })
@@ -107,7 +104,6 @@ describe('notificationText', () => {
   })
 
   it('says when one the usage limit stopped goes on', () => {
-    // Today at 15:00, whatever day the tests run on: a fixed date reads "Yesterday" the day after.
     const at = new Date()
     at.setHours(15, 0, 0, 0)
     const waits = agent({ status: 'error', continueAt: at.toISOString() })
@@ -368,7 +364,6 @@ describe('globalAttentionSummary', () => {
       true,
     )
     expect(isWorkerActionableForApply(mention, { ...parent, status: 'error' })).toBe(true)
-    // A parent the usage limit stopped goes on by itself: its workers are not left to the user.
     expect(isWorkerActionableForApply(agentManagedWt, { ...parent, status: 'error' })).toBe(true)
     expect(
       isWorkerActionableForApply(agentManagedWt, { ...parent, status: 'error', continueAt: '2026-12-17T07:00:00Z' }),
@@ -522,8 +517,6 @@ describe('globalAttentionSummary', () => {
       'w-cb-queued': workerWithInbox,
       'promoted-cb': promotedChatBreaker,
     })
-    // Read torn-down scheduled run is excluded; unread torn-down scheduled/worker
-    // runs still appear in Problems as errored turns (not paused).
     expect(summary.problems.map((a) => a.id).sort()).toEqual([
       'auto-cb-queued',
       'auto-cb-unread',

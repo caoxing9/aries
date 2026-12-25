@@ -1,5 +1,3 @@
-// A workspace's uncommitted changes (`features/changes`).
-
 import { useLocalSearchParams } from 'expo-router'
 import ChangesScreen from '@/features/changes/ChangesScreen'
 

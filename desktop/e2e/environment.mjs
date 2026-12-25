@@ -1,8 +1,3 @@
-// Settings › Environment: a variable, a secret and a 1Password reference
-// set from the page, each kept under its own tab, as GitHub does; a reference checked against a stand-in
-// `op`; the secret never comes back to the page or any client, and keeps
-// its value when renamed.
-//   pnpm run build && node e2e/environment.mjs
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -14,20 +9,14 @@ const check = (ok, what) => {
   console.log(`  ok  ${what}`)
 }
 
-// The service's own folder leads its PATH: a stand-in `op` there is found
-// before any real one, so no real 1Password is ever asked.
 const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-bin-'))
 const built = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'target', 'debug', 'aries-service')
-// Updating the CLI runs a stand-in that makes the stand-in \`op\` newer:
-// 2.41.1 knows no Environments, 2.43.0 does.
 writeFileSync(
   join(bin, 'aries-service'),
   `#!/bin/sh\nexec env ARIES_OP_UPDATE='${join(bin, 'op-update')}' '${built}' "$@"\n`,
 )
 writeFileSync(join(bin, 'version'), '2.41.1')
 writeFileSync(join(bin, 'op-update'), `#!/bin/sh\necho 2.43.0 > '${join(bin, 'version')}'\n`)
-// Two accounts; the second has a "Teable Ops" item whose fields are named
-// as variables, beside a login. Values are said only to `read` and `inject`.
 writeFileSync(
   join(bin, 'op'),
   `#!/bin/sh
@@ -129,7 +118,6 @@ try {
   const config = JSON.stringify(await request('get_daemon_config_request'))
   check(!config.includes('s3cr3t-value'), 'nor is it in the config clients read')
 
-  // Renamed, left blank: the secret keeps its value.
   await row('API_TOKEN').getByRole('button', { name: 'Edit' }).click()
   await page.getByLabel('Name', { exact: true }).fill('API_TOKEN_2')
   await vars.getByRole('button', { name: 'Save', exact: true }).click()
@@ -140,7 +128,6 @@ try {
     'a renamed secret keeps its value',
   )
 
-  // A name the system or a sign-in owns is refused with why.
   await vars.getByRole('button', { name: 'New secret' }).click()
   await page.getByLabel('Name', { exact: true }).fill('ANTHROPIC_API_KEY')
   await page.getByLabel('Value', { exact: true }).fill('x')
@@ -150,9 +137,6 @@ try {
   await shot('environment-refused')
   await vars.getByRole('button', { name: 'Cancel' }).click()
 
-  // Added from 1Password: the account asked for (op has two), items found
-  // by search (a tag finds one too) and ticked together, their fields
-  // asked of op at once, those named as variables ticked and added together.
   await vars.getByRole('button', { name: 'Add from 1Password' }).click()
   const picker = page.getByRole('dialog')
   await picker.getByText('Which 1Password account are the secrets in?').waitFor()
@@ -196,8 +180,6 @@ try {
   )
   check(await row('POSTHOG_PERSONAL_API_KEY').getByText('me@team.example ·').isVisible(), 'and says which it is')
 
-  // An Environment: the CLI here too old for them, updated with a click,
-  // then the Environment opened and its secrets added together.
   await page.locator('#setting-env-1password-cli').getByText('Version 2.41.1').waitFor()
   check(true, "the CLI's version is shown")
   await vars.getByRole('button', { name: 'Add from 1Password' }).click()
@@ -227,7 +209,6 @@ try {
   await page.locator('#setting-env-1password-cli').getByText('Version 2.43.0').waitFor()
   check(true, 'the CLI shown updated')
 
-  // Picked for one variable: the form gets the reference and a name.
   await vars.getByRole('button', { name: 'New secret' }).click()
   await vars.getByRole('button', { name: 'Pick…' }).click()
   await picker.getByRole('button', { name: /GitHub/ }).click()
@@ -241,7 +222,6 @@ try {
   await row('GITHUB_PASSWORD').waitFor()
   check(stored().find((v) => v.name === 'GITHUB_PASSWORD')?.account === 'A2', 'a picked secret keeps its account')
 
-  // Another default: a secret picked before is still read from its own.
   await page.getByRole('button', { name: 'Default 1Password account' }).click()
   await page.getByRole('menuitem', { name: /me@example\.com/ }).click()
   await page.locator('#setting-env-1password-account').getByText('me@example.com').waitFor()
@@ -260,8 +240,6 @@ try {
   )
   await shot('environment-picked')
 
-  // A long list: it scrolls in its card, adding stays in reach, and a search
-  // finds by name or shown value, in both tabs, never by a secret's value.
   for (let n = 1; n <= 12; n++) await request('env/set', { name: `MANY_${n}_KEY`, value: `hidden-${n}`, secret: true })
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'General' }).click()
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Environment' }).click()

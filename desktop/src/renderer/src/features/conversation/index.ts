@@ -1,9 +1,3 @@
-// The conversation area: attachments, slash commands and @ mentions in the
-// composer, how a message goes while the agent works, message actions
-// (rewind, edit, fork, quote), sub-agents and background work, find in the
-// conversation and its outline. What it adds to the palette, and the look
-// at Claude Code's background sessions, start here.
-
 import './conversation.css'
 import { registerCommands } from '@/lib/registry'
 import { openAgentId, useApp } from '@/store/app'

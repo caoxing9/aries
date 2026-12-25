@@ -1,6 +1,3 @@
-// The Usage tab's pieces: the session logs' tiles, the tokens a day, the
-// models; each provider's plan limits with their trend and resets.
-
 import { useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
 import Svg, { Polyline } from 'react-native-svg'
@@ -56,9 +53,6 @@ function Placeholder({ height }: { height: number }) {
   return <View className="mx-4 rounded-xl bg-card opacity-60" style={{ height }} />
 }
 
-// ---------------------------------------------------------------------------
-// The computer's session logs
-
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <View className="flex-1 gap-0.5 rounded-xl bg-card px-4 py-3">
@@ -105,7 +99,6 @@ function TotalsGrid({ totals }: { totals: Totals }) {
   )
 }
 
-/** A bar a day, its tokens; a bar pressed says its day. */
 function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
   const n = stats.days.length
   const [picked, setPicked] = useState(n - 1)
@@ -150,7 +143,6 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
   )
 }
 
-/** A model a row: its cost at the end, its tokens under its name. */
 function ModelsCard({ stats }: { stats: Stats }) {
   if (!stats.models.length) return <Muted>{t('No sessions in this range')}</Muted>
   return (
@@ -187,7 +179,6 @@ export function HistorySection() {
   const unavailable = useUsage((s) => s.reportUnavailable)
   const stats = report?.[range]
   return (
-    // No title: the page is the computer's usage; a refresh shows as the page's own pull.
     <View className="mb-8 gap-3">
       <View className="mx-4">
         <Segmented<Range>
@@ -225,9 +216,6 @@ export function HistorySection() {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Plan limits
-
 type BarTone = 'bg-destructive' | 'bg-warning' | 'bg-success' | 'bg-secondary'
 
 const TREND_VAR: Record<BarTone, string> = {
@@ -243,7 +231,6 @@ const TREND_FALLBACK: Record<BarTone, string> = {
   'bg-secondary': '#888888',
 }
 
-/** The window's readings over its span, drawn as a single SVG polyline. */
 function Trend({
   points,
   resets,
@@ -461,7 +448,6 @@ function SmallButton({ label, onPress }: { label: string; onPress: () => void })
   )
 }
 
-/** Spending a reset credit cannot be undone: said, and asked first. */
 function confirmReset(provider: string, option: ResetOption): void {
   const name = providerName(provider)
   Alert.alert(
@@ -565,7 +551,6 @@ function AccountSection({
             })}
         </View>
       )}
-      {/* Claude Code's own account: its banked resets are Claude Code's to show and use, on the computer. */}
       {usage.id === 'claude' && (
         <View className="border-t border-border pt-3">
           <ResetLine
@@ -665,7 +650,6 @@ export function LimitsSection() {
   const error = useUsage((s) => s.limitsError)
   const loading = useUsage((s) => s.loadingLimits)
   const agents = useApp((s) => s.providers)
-  // Exclude explicitly disabled agents while preserving plugin-contributed quota entries.
   const groups = useMemo(() => {
     if (!limits) return null
     const list = agents.length

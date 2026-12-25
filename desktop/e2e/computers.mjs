@@ -1,9 +1,3 @@
-// Two computers at once: a second Aries (a "Mac mini", with a home, a
-// service and a bridge of its own) paired with this one; both computers'
-// conversations in the sidebar, by project and in one list; one of the
-// other's pressed opens there, this Mac's staying listed; and back; the
-// other one gone, it says so and its conversations stay.
-//   pnpm run build && node e2e/computers.mjs [en|zh]
 import { launch } from './harness.mjs'
 
 const lang = process.argv[2] === 'zh' ? 'zh' : 'en'
@@ -13,7 +7,6 @@ function check(ok, what) {
   console.log(`  ok  ${what}`)
 }
 
-/** A conversation started in the app's project. */
 const converse = (t, prompt) =>
   t.request('workspace.create.request', {
     idempotencyKey: crypto.randomUUID(),
@@ -37,7 +30,6 @@ try {
   await sidebar.getByText('Plan the garden').waitFor()
   check((await page.getByTestId('computer-section').count()) === 0, 'with one computer, the sidebar is as it was')
 
-  // Paired, as Add host… does; then back on this Mac.
   let link = null
   for (let i = 0; !link && i < 50; i++) {
     link = (await mini.page.evaluate(() => window.aries.hosts.pairing(null))).link
@@ -61,7 +53,6 @@ try {
   await page.waitForTimeout(800)
   await t.shot(`computers-${lang}-1-this-mac`)
 
-  // One started over there appears here by itself.
   await converse(mini, 'Prune the hedge')
   await there.getByText('Prune the hedge').waitFor()
   check(true, 'a conversation started on the other is listed as it starts')
@@ -78,7 +69,6 @@ try {
   await page.waitForTimeout(800)
   await t.shot(`computers-${lang}-2-other`)
 
-  // In one list, both.
   await page.evaluate(() => {
     const l = JSON.parse(localStorage.getItem('aries.layout') ?? '{}')
     localStorage.setItem(

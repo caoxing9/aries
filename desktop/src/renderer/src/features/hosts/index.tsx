@@ -1,8 +1,3 @@
-// Phones and hosts: a command for each host, and the pairing request a
-// phone makes, shown wherever the app is (a root of its own over the window,
-// so no screen has to hold it). Pairing, devices, spaces and other computers
-// are in Settings › Connections.
-
 import { createRoot } from 'react-dom/client'
 import { t } from '@/i18n'
 import { registerCommands } from '@/lib/registry'
@@ -21,7 +16,6 @@ registerCommands([
   },
 ])
 
-// Switching to each host from the palette, as the list of hosts changes.
 useHosts.subscribe((s, before) => {
   if (s.state === before.state || !s.state) return
   const all = [...s.state.spaces, ...s.state.hosts]
@@ -41,10 +35,6 @@ useHosts.subscribe((s, before) => {
   )
 })
 
-/**
- * A pairing link opened (scanned on another Mac, clicked in a message):
- * that computer is connected to, saved first when it is new.
- */
 function openPairingLink(url: string): void {
   if (!/^(aries|victor):\/\/(pair|relay)/.test(url)) return
   void window.aries.hosts.add('', url, '').then(() => notify(t('Paired')))

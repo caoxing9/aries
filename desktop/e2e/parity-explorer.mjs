@@ -1,7 +1,3 @@
-// The explorer's Changes and Files pages, the diff and file tabs, line
-// comments, ⌘P, the terminal panel and git's sheets; in English, then in
-// Chinese.
-//   pnpm run build && node e2e/parity-explorer.mjs
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
@@ -46,7 +42,6 @@ const CHANGED = APP.replace(
 async function run(lang) {
   const zh = lang === 'zh'
   const L = (en, cn) => (zh ? cn : en)
-  // What opens an editor (`open` on macOS, the editor's command elsewhere): a stand-in that notes what it was given.
   const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-bin-'))
   for (const name of ['open', 'code']) {
     writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$@" > '${bin}/opened'\n`)
@@ -83,7 +78,6 @@ async function run(lang) {
     write('notes.md', '# Notes\n\n- The port comes from `PORT` now.\n- Requests time out sooner.\n')
 
     step('the workspace')
-    // The conversation's row in the sidebar, or else its workspace's.
     const convo = page.locator('aside').getByText('Read the readme.').first()
     await page.waitForTimeout(1500)
     if (await convo.isVisible()) await convo.click()
@@ -156,7 +150,6 @@ async function run(lang) {
       name: REVEAL[process.platform] ?? L('Show in file manager', '在文件管理器中显示'),
       exact: true,
     })
-    // What would open there, kept instead.
     await t.app.evaluate(({ shell }) => {
       globalThis.revealed = []
       shell.showItemInFolder = (path) => void globalThis.revealed.push(path)
@@ -234,7 +227,6 @@ async function run(lang) {
     await shot('12b-file-diff')
 
     step('git sheets')
-    // Through the palette, its words whichever language it shows them in.
     const command = async (en, cn) => {
       await page.keyboard.press('Meta+k')
       await page.keyboard.type('git')

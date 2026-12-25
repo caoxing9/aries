@@ -1,10 +1,3 @@
-// The hosts this app connects to: `hosts.json` in the data folder,
-// `{current, hosts: [{id, name, url, password}]}`. `current` is the one in use; none, this
-// Mac's first space. A host's `url` is an address (`ws://…`, `host:port`), a
-// pairing link (`aries://pair?…`), or another space on this Mac
-// (`space:<its service home>`): switching spaces is
-// switching hosts.
-
 import { existsSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -16,7 +9,6 @@ export interface HostProfile {
   name: string
   url: string
   password: string | null
-  /** Paired for its agents, and trusted with this whole computer: their commands may run as the user (`../borrow`). */
   trusted?: boolean
 }
 
@@ -55,20 +47,14 @@ export function saveHosts(file: HostsFile): void {
   })
 }
 
-/** The folder of a `space:` address. */
 export const spaceHomeOf = (url: string): string | null =>
   url.startsWith('space:') ? url.slice('space:'.length) : null
 
-/** A pasted address rather than a name. */
 const isAddress = (text: string): boolean => {
   const t = text.trim()
   return t.includes('://') || t.includes('#offer=') || t.includes('token=')
 }
 
-/**
- * What a host is called: its name, or, while it has none of its own, the
- * address's host, never a pairing link's keys and token.
- */
 export function hostLabel(h: HostProfile): string {
   if (h.name.trim() && !isAddress(h.name)) return h.name.trim()
   const url = h.url.trim()
@@ -87,21 +73,13 @@ export function hostLabel(h: HostProfile): string {
   return host || 'Remote host'
 }
 
-/** How a host is reached, for its row. */
 export function hostKind(h: HostProfile): 'space' | 'paired' | 'address' {
   if (spaceHomeOf(h.url) !== null) return 'space'
   return parsePairingLink(h.url) ? 'paired' : 'address'
 }
 
-/** A computer paired only for its agents, which work on folders here: never the one in use. */
 export const agentsOnly = (h: HostProfile): boolean => parsePairingLink(h.url)?.use === 'agents'
 
-/**
- * Adds a host (a pairing link that names its computer names it here) and
- * makes it the one in use, if it can be. `byHand`: the user paired with it
- * in the app, which says that one paired for its agents is trusted fully;
- * one from a link opened elsewhere is not, as a click is all that took.
- */
 export function addHost(name: string, url: string, password: string, byHand = false): HostProfile {
   const file = loadHosts()
   const named = parsePairingLink(url)?.name
@@ -127,7 +105,6 @@ export function renameHost(id: string, name: string): void {
   }
 }
 
-/** Trusts a computer paired for its agents with all of this one, or no longer. */
 export function trustHost(id: string, trusted: boolean): void {
   const file = loadHosts()
   const h = file.hosts.find((x) => x.id === id && agentsOnly(x))
@@ -139,7 +116,6 @@ export function trustHost(id: string, trusted: boolean): void {
 export const isTrusted = (id: string): boolean =>
   loadHosts().hosts.some((h) => h.id === id && agentsOnly(h) && h.trusted)
 
-/** Removes a host; the one in use going, this Mac is in use again. */
 export function removeHost(id: string): HostProfile | null {
   const file = loadHosts()
   const gone = file.hosts.find((h) => h.id === id) ?? null
@@ -160,12 +136,8 @@ export function currentHost(): HostProfile | null {
   return file.hosts.find((h) => h.id === file.current) ?? null
 }
 
-// --------------------------------------------------------------- spaces
-
-/** The other spaces on this Mac: saved hosts at `space:` addresses. */
 export const spaces = (): HostProfile[] => loadHosts().hosts.filter((h) => spaceHomeOf(h.url) !== null)
 
-/** The port a service in `home` is set to listen on. */
 export function portOf(home: string): number | null {
   const v = readJson(join(home, 'config.json'))
   const listen = isObject(v) && isObject(v.daemon) ? str(v.daemon.listen) : undefined
@@ -173,7 +145,6 @@ export function portOf(home: string): number | null {
   return Number.isInteger(port) ? port : null
 }
 
-/** Whether the service of the space in `home` runs: the process its `aries.pid` names is alive. */
 export function running(home: string): boolean {
   const v = readJson(join(home, 'aries.pid'))
   const pid = isObject(v) && typeof v.pid === 'number' ? v.pid : 0
@@ -186,7 +157,6 @@ export function running(home: string): boolean {
   }
 }
 
-/** `name` as a folder name: its ASCII letters and digits, else a fresh id. */
 export function slug(name: string): string {
   const s = [...name]
     .map((c) => (/[A-Za-z0-9]/.test(c) ? c.toLowerCase() : '-'))
@@ -206,7 +176,6 @@ const portFree = (port: number): Promise<boolean> =>
     server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
   })
 
-/** The first port from 6768 no space has and nothing listens on. */
 async function freePort(): Promise<number | null> {
   let taken: number[] = []
   try {
@@ -216,10 +185,6 @@ async function freePort(): Promise<number | null> {
   return null
 }
 
-/**
- * Makes a space's folder: the first space's settings (agents, relay) with a
- * port of its own. Its service is started by whoever calls.
- */
 export async function makeSpaceHome(name: string): Promise<string> {
   let home = join(spacesRoot(), slug(name))
   while (existsSync(home)) home = join(spacesRoot(), `${slug(name)}-${simpleUuid().slice(0, 4)}`)
@@ -233,16 +198,12 @@ export async function makeSpaceHome(name: string): Promise<string> {
   return home
 }
 
-// ------------------------------------------------------------- settings
-
-/** What the first space is called when renamed (`mySpaceName` in `settings.json`). */
 export function mySpaceName(): string | null {
   const v = readJson(dataPath('settings.json'))
   const name = isObject(v) ? str(v.mySpaceName) : undefined
   return name?.trim() ? name : null
 }
 
-/** Renames the first space (empty: its default name back), keeping the rest of the file. */
 export function setMySpaceName(name: string): void {
   const v = readJson(dataPath('settings.json'))
   const settings: Record<string, unknown> = isObject(v) ? v : {}

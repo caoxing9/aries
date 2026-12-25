@@ -1,6 +1,3 @@
-// An app updated with a newer service than the one still running: once all
-// is still, it stops the running one and connects to the one it carries.
-// The carried one is a wrapper that says it is 9.9.9 and runs the build.
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -22,7 +19,6 @@ try {
   const before = JSON.parse(readFileSync(join(t.serviceHome, 'aries.pid'), 'utf8')).pid
   await page.getByText(/Updating the service to 9\.9\.9/).waitFor({ timeout: 60_000 })
   console.log('upgrade: the app said it updates the service')
-  // Connected again, to a service started afresh.
   let after = before
   for (let i = 0; i < 60 && after === before; i++) {
     await page.waitForTimeout(500)

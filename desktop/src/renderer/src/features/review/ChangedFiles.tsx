@@ -1,7 +1,3 @@
-// ⌘P: the files the
-// open workspace changed, found by name or path; the one chosen opens as
-// its diff.
-
 import { Command } from 'cmdk'
 import { FileDiff } from 'lucide-react'
 import { useEffect } from 'react'
@@ -20,7 +16,6 @@ export const openChangedFiles = (): void => useChangedFiles.setState({ open: tru
 function List({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
   const files = useReview((s) => s.changes[cwd]?.files)
-  // Live while it is open, as the Changes page's.
   useEffect(() => watchChanges(cwd), [cwd])
   const close = () => useChangedFiles.setState({ open: false })
   return (
@@ -67,7 +62,6 @@ function List({ workspace }: { workspace: Workspace }) {
   )
 }
 
-/** The dialog, mounted with the workspace's header items. */
 export function ChangedFiles({ workspace }: { workspace: Workspace }) {
   const open = useChangedFiles((s) => s.open)
   return (

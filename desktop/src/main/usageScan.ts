@@ -1,15 +1,3 @@
-// This computer's session logs, read for the Usage page, and a shared
-// space's monthly cap: what its conversations cost this calendar month,
-// measured every five minutes; past its cap, the devices that reach the
-// space through this Mac's bridge cannot send messages or start
-// conversations there (`bridge.ts` asks `spaceOver`). No Electron here: the
-// bridge, which the interop tests run in Node, asks it too; `usage.ts` hands
-// it to the page.
-//
-// Only new and changed log files are read again: each file's place is kept
-// with what was read of it. The prices come from models.dev's list, fetched
-// at most once a day into `~/.aries/model-prices.json`.
-
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
@@ -37,7 +25,6 @@ const LOOK_BACK = 31 * 86_400
 interface FileState {
   size: number
   modified: number
-  /** Bytes read so far (whole lines only). */
   consumed: number
   codex: CodexState
   entries: Entry[]
@@ -85,17 +72,9 @@ async function walk(
   }
 }
 
-// Read this much at a time: a session log can be larger than the longest
-// string Node can make (about 512 MiB).
 const CHUNK = 8 << 20
-// A line longer than this is a tool's output, never a turn's usage: skipped.
 const LONGEST_LINE = 64 << 20
 
-/**
- * Hands each whole line of the file between `from` and `to` to `line`, a
- * chunk at a time; the place after the last whole line handed (or
- * skipped), from which to read next time.
- */
 export async function readLines(
   path: string,
   from: number,
@@ -108,7 +87,6 @@ export async function readLines(
   let consumed = from
   try {
     const buf = Buffer.alloc(chunk)
-    // The start of a line not ended yet, and whether it is one too long to keep.
     let carry = Buffer.alloc(0)
     let skipping = false
     let at = from
@@ -136,7 +114,6 @@ export async function readLines(
         continue
       }
       const text = Buffer.concat([carry, part.subarray(start, end + 1)]).toString('utf8')
-      // Copied: `buf` is read into again.
       carry = Buffer.from(part.subarray(end + 1))
       consumed = base + end + 1
       for (const l of text.split('\n')) if (l && l.length <= longest) line(l)
@@ -147,7 +124,6 @@ export async function readLines(
   return consumed
 }
 
-/** Reads what was added to the file since last time, up to its last whole line. */
 async function readNew(path: string, source: Source, state: FileState, oldest: number): Promise<void> {
   if (state.size <= state.consumed) return
   state.consumed = await readLines(path, state.consumed, state.size, (line) => {
@@ -158,7 +134,6 @@ async function readNew(path: string, source: Source, state: FileState, oldest: n
 
 let scanning: Promise<void> | null = null
 
-/** Reads the logs as they are now (only what changed). */
 async function scanLogs(): Promise<void> {
   if (scanning) return scanning
   scanning = (async () => {
@@ -183,8 +158,6 @@ async function scanLogs(): Promise<void> {
         state = { size: 0, modified: 0, consumed: 0, codex: codexState(), entries: [] }
       state.size = size
       state.modified = modified
-      // One log that cannot be read leaves the others counted; it is read
-      // from its start next time.
       try {
         await readNew(path, source, state, since)
       } catch (error) {
@@ -202,7 +175,6 @@ async function scanLogs(): Promise<void> {
   }
 }
 
-/** The report the Usage page shows, as JSON (`reportToJson`). */
 export async function localUsage(): Promise<Record<string, unknown>> {
   await scanLogs()
   const report = aggregate(
@@ -214,8 +186,6 @@ export async function localUsage(): Promise<Record<string, unknown>> {
   report.files = cache.size
   return reportToJson(report)
 }
-
-// ---------------------------------------------------------------- prices
 
 const PRICES = 'https://models.dev/api.json'
 const FRESH = 24 * 3600
@@ -238,7 +208,6 @@ async function fetchPrices(): Promise<void> {
     const response = await fetch(PRICES, { signal: AbortSignal.timeout(15_000) })
     if (!response.ok) return
     const prices = parsePriceList(await response.text())
-    // A page that is not the list keeps what there was.
     if (prices.size < 50) return
     const rows = Object.fromEntries([...prices].map(([id, p]) => [id, [p.input, p.output, p.cacheWrite, p.cacheRead]]))
     mkdirSync(dataPath(''), { recursive: true })
@@ -247,9 +216,7 @@ async function fetchPrices(): Promise<void> {
   } catch {}
 }
 
-/** The fetched prices: from the file kept, and from models.dev when that is a day old (the first fetch is waited for). */
 async function refreshPrices(): Promise<void> {
-  // Tests count with the table alone, and never reach the network.
   if (process.env.ARIES_E2E) return
   const kept = keptPrices()
   if (kept) {
@@ -262,21 +229,15 @@ async function refreshPrices(): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------- a space's cap
-
 export interface Spend {
-  /** USD this calendar month. */
   spent: number
-  /** USD a month. */
   cap: number
 }
 
 let measured = new Map<string, Spend>()
 
-/** Every capped space's month, as last measured. */
 export const measuredSpends = (): Record<string, Spend> => Object.fromEntries(measured)
 
-/** The caps (USD a month) by space home (`~/.aries/space-limits.json`). */
 export function spaceCaps(): Record<string, number> {
   const v = readJson(dataPath('space-limits.json'))
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
@@ -294,7 +255,6 @@ export async function setSpaceCap(home: string, cap: number | null): Promise<voi
   await measureSpaces()
 }
 
-/** The sessions of space `home`'s conversations, as its agent records name them. */
 async function sessionIds(home: string): Promise<string[]> {
   const out = new Set<string>()
   const stack = [join(home, 'agents')]
@@ -322,7 +282,6 @@ async function sessionIds(home: string): Promise<string[]> {
   return [...out]
 }
 
-/** Measures every capped space's month. */
 export async function measureSpaces(): Promise<void> {
   const caps = spaceCaps()
   if (!Object.keys(caps).length) {
@@ -341,18 +300,13 @@ export async function measureSpaces(): Promise<void> {
   measured = next
 }
 
-/** The month so far of capped space `home`, as last measured. */
 export const spaceSpend = (home: string): Spend | undefined => measured.get(home)
 
-/** Whether shared space `home` (`null`: this Mac's first, never capped) is past its cap. */
 export function spaceOver(home: string | null): boolean {
   const s = home ? measured.get(home) : undefined
   return !!s && s.spent >= s.cap
 }
 
-// ---------------------------------------------------------------- a command in Terminal
-
-/** Runs `command` in a Terminal window on this Mac (a sign-in, Claude Code's `/limit-reset`). */
 export function runInTerminal(command: string): void {
   if (process.platform !== 'darwin' || typeof command !== 'string' || !command.trim()) return
   const path = join(tmpdir(), 'aries-sign-in.command')

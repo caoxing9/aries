@@ -1,8 +1,3 @@
-// Settings › Skills: skills kept by one agent or another, in a throwaway
-// HOME, listed with who has them, found by search and by agent; one shared
-// from its details (with another version in Codex's), one from its row; the global ones linked for Claude
-// and Antigravity, the other version kept aside.
-//   pnpm run build && node e2e/skills.mjs
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
@@ -23,7 +18,6 @@ const { page, home, serviceHome, errors, close, shot } = await launch({
     '.gemini/config/settings.json': '{}',
     '.claude/skills/notes/SKILL.md': skill('Keep notes'),
     '.codex/skills/draw/SKILL.md': skill('Draw diagrams'),
-    // A repository of skills, in two of the usual folders.
     'repo/skills/pdf/SKILL.md': skill('Fill PDF forms'),
     'repo/skills/pdf/fill.py': 'print(1)\n',
     'repo/.claude/skills/review/SKILL.md': skill('Review a change'),
@@ -51,7 +45,6 @@ try {
   check(await teable.locator('[title="Gemini does not have it"]').isVisible(), 'Gemini does not')
   await shot('skills-before')
 
-  // Found by search, and by the agents that have them.
   await page.getByPlaceholder('Search skills').fill('hatch')
   check((await page.locator('[data-skill]').count()) === 1, 'found by search')
   await page.getByPlaceholder('Search skills').fill('')
@@ -64,7 +57,6 @@ try {
   await page.getByRole('button', { name: 'Gemini' }).click()
   await page.getByRole('menuitemradio', { name: 'All agents' }).click()
 
-  // Shared from its details, picking the version.
   await teable.click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText('~/.codex/skills/teable-prod-query').waitFor()
@@ -84,7 +76,6 @@ try {
     'and kept aside, not deleted',
   )
 
-  // Shared from the row, on hover.
   await row('hatch-pet').hover()
   await shot('skills-hover')
   await row('hatch-pet').getByRole('button', { name: 'Share it' }).click()
@@ -92,13 +83,10 @@ try {
   await row('hatch-pet').getByText('Not shared').waitFor({ state: 'detached' })
   check(existsSync(join(home, '.agents/skills/hatch-pet/SKILL.md')), 'one version: shared as it is')
   check(isLink(join(home, '.claude/skills/hatch-pet')), 'Claude has it now')
-  // The ones left are told of, and can be the only ones shown.
   await page.getByText('2 skills are not shared with every agent').waitFor()
   await page.getByRole('button', { name: 'Show only these' }).click()
   check((await page.locator('[data-skill]').count()) === 2, 'only those not shared shown')
   await page.getByRole('button', { name: 'Show all' }).click()
-  // Several shared at once.
-  // Picked by their checkbox, seen on hover; once one is, a click picks.
   const listTop = async () => (await row('apple-design').boundingBox()).y
   const before = await listTop()
   await row('notes').hover()
@@ -125,7 +113,6 @@ try {
   )
   check((await page.getByText(/not shared with every agent/).count()) === 0, 'all shared: nothing more said')
 
-  // Several removed: moved to the backup, links gone.
   await row('notes').hover()
   await page.getByRole('checkbox', { name: 'Select notes' }).click()
   await row('draw').click()
@@ -141,7 +128,6 @@ try {
     'and kept in the backup',
   )
 
-  // Added from a folder: the skills found in it picked from.
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('menuitem', { name: /From GitHub or a folder/ }).click()
   await dialog.getByLabel('Where from').fill(join(home, 'repo'))
@@ -153,7 +139,6 @@ try {
   check(existsSync(join(home, '.agents/skills/pdf/fill.py')), 'a skill from a folder is copied in whole')
   check(isLink(join(home, '.claude/skills/review')), 'and every agent has it')
 
-  // A new one, started global.
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('menuitem', { name: /New skill/ }).click()
   await dialog.getByPlaceholder('release-notes').fill('Release Notes')

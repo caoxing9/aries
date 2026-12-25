@@ -1,9 +1,3 @@
-// Bytes without Node: base64, UTF-8, randomness and joining, the same on
-// the Mac (Electron's main process) and the phone (Hermes, where `Buffer`
-// and `node:crypto` are not there).
-
-// What the platforms give, typed here: the package is checked with no DOM
-// or Node types, so that it uses nothing else of theirs.
 const platform = globalThis as unknown as {
   crypto: { getRandomValues(bytes: Uint8Array): Uint8Array }
   TextEncoder: new () => { encode(s: string): Uint8Array }
@@ -12,14 +6,12 @@ const platform = globalThis as unknown as {
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const INDEX = new Map([...ALPHABET].map((c, i) => [c, i]))
 
-/** `n` random bytes, from the platform's cryptographic source (`crypto.getRandomValues`). */
 export function randomBytes(n: number): Uint8Array {
   const out = new Uint8Array(n)
   platform.crypto.getRandomValues(out)
   return out
 }
 
-/** Standard base64, padded. */
 export function b64(bytes: Uint8Array): string {
   let out = ''
   for (let i = 0; i < bytes.length; i += 3) {
@@ -33,14 +25,9 @@ export function b64(bytes: Uint8Array): string {
   return out
 }
 
-/** URL-safe base64 without padding. */
 export const b64url = (bytes: Uint8Array): string =>
   b64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 
-/**
- * Base64 (standard or URL-safe, padded or not) to bytes; what is not of
- * the alphabet is skipped, as Node's decoder does.
- */
 export function unb64(text: string): Uint8Array {
   const out: number[] = []
   let acc = 0
@@ -62,10 +49,8 @@ export function unb64(text: string): Uint8Array {
 
 const encoder = new platform.TextEncoder()
 
-/** A string as UTF-8. */
 export const utf8 = (s: string): Uint8Array => encoder.encode(s)
 
-/** UTF-8 to a string; `strict`: throws on bytes that are not UTF-8, else puts U+FFFD for them. */
 export function fromUtf8(bytes: Uint8Array, strict = false): string {
   let out = ''
   for (let i = 0; i < bytes.length;) {
@@ -111,7 +96,6 @@ export function fromUtf8(bytes: Uint8Array, strict = false): string {
   return out
 }
 
-/** The parts, one after another. */
 export function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
   let at = 0

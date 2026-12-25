@@ -1,14 +1,3 @@
-// Workspace & session "Summary" (摘要) floating inspector card:
-// - Floats in the top-right corner of the conversation pane without touching
-//   or opening the right-hand Explorer workspace.
-// - Pinned mode (wide conversation pane): conversation content smoothly yields
-//   right-side room so the card never covers messages; ignores outside clicks
-//   and Escape, closing only via the header trigger button.
-// - Overlay mode (narrow conversation pane): floats above content with stronger
-//   elevation and dismisses on outside pointer-down (still ignoring Escape).
-// Split into a lightweight trigger (subscribing only to primitive badge/open
-// state) and a lazily mounted card body so header updates stay cheap.
-
 import {
   AlertTriangle,
   Check,
@@ -103,7 +92,6 @@ const EDITOR_LABELS: Record<PreferredEditor, string> = {
   zed: 'Zed',
 }
 
-// Module-level cache so detectedEditors IPC runs at most once per renderer session.
 let editorsCache: PreferredEditor[] | null = null
 let editorsPromise: Promise<PreferredEditor[]> | null = null
 function loadDetectedEditors(): Promise<PreferredEditor[]> {
@@ -126,7 +114,6 @@ function useHostLabel(): string {
   return named?.name || (conn.status === 'open' && conn.hostname ? conn.hostname : t('This Mac'))
 }
 
-/** Framed list glyph matching the minimalist top-right inspector trigger. */
 function InspectorGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -167,7 +154,6 @@ function runScript(workspaceId: string, name: string, start: boolean) {
     .catch(failed(start ? tf('Could not start {}', name) : tf('Could not stop {}', name)))
 }
 
-/** One supervised child worker row inside the Summary card's Session relationships block. */
 function InspectorWorkerRow({
   parentId,
   parent,
@@ -186,7 +172,6 @@ function InspectorWorkerRow({
   const interruptedRun = outcome === 'interrupted'
   const activeRun = running && !waiting
   const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
-  // Primitive string selector: only re-renders when the 1-line activity summary actually changes.
   const activity = useApp((s) =>
     activeRun || waiting || interruptedRun ? workerActivitySummary(w, s.timelines[w.id]?.items) : '',
   )
@@ -371,7 +356,6 @@ function InspectorWorkerRow({
   )
 }
 
-/** One provider-native sub-agent (or Swarm worker) row styled identically to `InspectorWorkerRow`. */
 function InspectorNativeSubagentRow({
   parentId,
   parentProvider: _parentProvider,
@@ -477,7 +461,6 @@ function SessionInspectorBody({
 }: {
   workspace: Workspace
   agent?: Agent
-  /** Called on navigation/dialog actions when rendered as a temporary narrow overlay. */
   onOverlayNavigate?: () => void
 }) {
   const [editors, setEditors] = useState<PreferredEditor[]>(() => editorsCache ?? ['cursor', 'vscode', 'zed'])
@@ -546,8 +529,6 @@ function SessionInspectorBody({
     if (cwd) refreshGit(cwd)
   }, [cwd])
 
-  // Reconcile any idle worktree workers against the parent repo when Summary opens so
-  // manually applied or merged worktrees settle automatically without stale Apply buttons.
   const unsettledWtCount = useMemo(
     () =>
       workers.filter(
@@ -570,7 +551,6 @@ function SessionInspectorBody({
   }, [agent?.id])
 
   const cleanableCount = useMemo(() => workers.filter(hasCleanableWorkerWorktree).length, [workers])
-  // Active or problematic phases surface first; settled historical phases read in chronological order.
   const workerPhases = useMemo(() => {
     const phases = groupWorkersByPhase(workers, agent)
     return [...phases].sort((a, b) => {
@@ -640,7 +620,6 @@ function SessionInspectorBody({
 
   return (
     <>
-      {/* 1. Environment, Editor & Configured Project Scripts */}
       <div
         className={cn(
           'flex flex-col gap-0.5 px-2.5 py-2',
@@ -735,7 +714,6 @@ function SessionInspectorBody({
         ))}
       </div>
 
-      {/* 2. Git Branch, PR & Changes */}
       {showGitSection && (
         <div className={cn('flex flex-col gap-1 px-2.5 py-2', showRelationships && 'border-b border-border/70')}>
           {branch && (
@@ -829,7 +807,6 @@ function SessionInspectorBody({
         </div>
       )}
 
-      {/* 3. Unified Sub-agents & Session Relationships */}
       {showRelationships && agent && (
         <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
           <div className="flex items-center justify-between">
@@ -870,7 +847,6 @@ function SessionInspectorBody({
             </div>
           </div>
 
-          {/* Upstream parent conversation (Clean Handoff or Fork) */}
           {parentAgent && !parentAgent.archived && (
             <button
               type="button"
@@ -889,7 +865,6 @@ function SessionInspectorBody({
             </button>
           )}
 
-          {/* In-place handoff model trail */}
           {trail.length > 1 && (
             <div className="flex items-center gap-2 rounded-lg bg-muted/45 px-2 py-1.5 text-[12px]">
               <ProviderStack agent={agent} size={13} ringClass="ring-muted" />
@@ -899,7 +874,6 @@ function SessionInspectorBody({
             </div>
           )}
 
-          {/* Main-conversation orchestration status banner (paused / waiting / queued) */}
           {paused && (
             <div
               className="flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/8 px-2 py-1.5 text-[11.5px]"
@@ -992,7 +966,6 @@ function SessionInspectorBody({
             </div>
           )}
 
-          {/* Unified child agents list (supervised workers + provider-native sub-agents / Swarm): capped at 6 */}
           {(workers.length > 0 || subs.length > 0) && (
             <div className="-mx-1.5 flex flex-col gap-1" data-testid="inspector-workers">
               {cleanableCount > 0 && (
@@ -1019,7 +992,6 @@ function SessionInspectorBody({
                 const INITIAL_CAP = 6
                 const prioritySubs = subs.filter((s) => s.status === 'running' || s.status === 'failed')
                 const calmSubs = subs.filter((s) => s.status !== 'running' && s.status !== 'failed')
-                // Priority items (waiting / running / failed / interrupted / actionable) are NEVER hidden behind "Show N more".
                 const totalPriority =
                   workers.filter((w) => workerUrgencyRank(w, agent) < 5).length + prioritySubs.length
                 let calmBudget = showAllWorkers ? Number.POSITIVE_INFINITY : Math.max(0, INITIAL_CAP - totalPriority)
@@ -1146,7 +1118,6 @@ function SessionInspectorBody({
             </div>
           )}
 
-          {/* Shared Notes (maintained by AI in background; shown lazily only when items exist) */}
           {board && boardItems.length > 0 && (
             <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2" data-testid="inspector-board">
               <div className="flex items-center justify-between gap-2">
@@ -1252,7 +1223,6 @@ function SessionInspectorBody({
   )
 }
 
-/** Lightweight header button toggling the floating Summary card. */
 export function SessionInspectorTrigger({
   agent,
   open,
@@ -1267,7 +1237,6 @@ export function SessionInspectorTrigger({
   useZh()
   const agentId = agent?.id
 
-  // Primitive summary selectors: trigger only re-renders when badge tone or counts flip.
   const workerSummary = useApp((s): string => {
     if (!agentId) return ''
     const self = s.agents[agentId]
@@ -1343,11 +1312,6 @@ export function SessionInspectorTrigger({
   )
 }
 
-/**
- * Floating Summary card anchored inside the conversation pane's top-right corner.
- * - `pinned`: stays open beside yielding conversation content; only closes via the trigger (or auto-hide on narrow).
- * - `overlay`: floats above narrow content with elevated shadow; dismisses on outside click (never on Escape).
- */
 export function SessionInspectorCard({
   workspace,
   agent,
@@ -1372,8 +1336,6 @@ export function SessionInspectorCard({
       if (cardRef.current?.contains(target)) return
       if (triggerRef?.current?.contains(target)) return
       const el = target instanceof Element ? target : target.parentElement
-      // Keep open while interacting with Summary-owned portals (editor menu, review popover)
-      // or dragging pane split handles to give the card room to promote into pinned mode.
       if (el?.closest('[data-summary-portal="true"], [data-slot="resizable-handle"], [role="separator"]')) return
       onDismissOutside()
     }

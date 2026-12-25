@@ -1,7 +1,3 @@
-// A run's settings as rows, one a setting: its name, then what is picked
-// in a field; a tap opens the setting's choices under it, one open at a
-// time, so the whole sheet stays in view (after Lody's 运行设置).
-
 import * as Haptics from '@/lib/haptics'
 import { type ReactNode, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -18,10 +14,8 @@ export interface Setting {
   title: string
   options: SettingOption[]
   current?: string
-  /** What the field shows when `current` is none of `options` (a model typed by its ID). */
   value?: string
   onPick: (id: string) => void
-  /** Under the choices, given what closes them: a model the list lacks, by its ID. */
   footer?: (close: () => void) => ReactNode
 }
 
@@ -55,7 +49,6 @@ function Row({
 }) {
   const picked = s.options.find((o) => o.id === s.current)
   const value = picked?.label ?? s.value ?? s.current ?? ''
-  // One choice and nothing to type: nothing to pick, the row only says what it is.
   const fixed = s.options.length < 2 && !s.footer
   return (
     <View className="gap-2">

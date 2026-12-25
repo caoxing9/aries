@@ -5,9 +5,6 @@ import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { cycle, matchOffsets } from '@aries/core/conversation'
 
-// The matches are painted with the CSS Custom Highlight API: ranges over
-// the conversation's text nodes, nothing in the DOM changed, so Markdown,
-// code blocks and selection stay as they are.
 const ALL = 'aries-find'
 const CURRENT = 'aries-find-current'
 
@@ -38,11 +35,6 @@ function clear(): void {
   highlights()?.delete(CURRENT)
 }
 
-/**
- * Find in the conversation (⌘F): every match over what is loaded
- * highlighted, Enter and Shift+Enter (or the arrows) to go from one to the
- * next, Esc to close.
- */
 export function FindBar({
   open,
   onClose,
@@ -52,7 +44,6 @@ export function FindBar({
   open: boolean
   onClose: () => void
   scroller: RefObject<HTMLDivElement | null>
-  /** Changes when the conversation does: the matches are found again. */
   version: unknown
 }) {
   const input = useRef<HTMLInputElement>(null)
@@ -77,9 +68,6 @@ export function FindBar({
 
   useEffect(() => () => clear(), [])
 
-  // Found again as the query or the conversation changes; the current one
-  // stays the nearest to where it was. Streaming updates debounce so every token
-  // doesn't synchronously walk the full DOM.
   useLayoutEffect(() => {
     const root = scroller.current
     if (!open || !root || !query.trim()) {

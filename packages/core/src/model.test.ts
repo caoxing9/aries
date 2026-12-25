@@ -176,7 +176,6 @@ describe('agentOf', () => {
     expect(bubbledPendingOf(map, 'p1')).toMatchObject([
       { agent: { id: 'w1' }, permission: { id: 'perm-1' }, fromWorker: true },
     ])
-    // Excluding the worker currently visible in the docked right pane prevents duplicate cards.
     expect(bubbledPendingOf(map, 'p1', 'w1')).toEqual([])
     expect(providerTrailOf(parent)).toEqual([
       { provider: 'claude', model: 'claude-opus-4-6' },
@@ -220,7 +219,6 @@ describe('agentOf', () => {
       lineage: { parentAgentId: 'pr1', rootAgentId: 'r1', role: 'worker', visibility: 'supervised', depth: 2 },
       pendingPermissions: [{ id: 'perm-pr-child', kind: 'tool', name: 'bash', actions: [] }],
     })!
-    // Synthetic cycle between c1 <-> g2 must terminate cleanly.
     const cyclic = agentOf({
       id: 'cyc',
       parentAgentId: 'g1',

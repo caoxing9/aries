@@ -1,22 +1,12 @@
-// The conversation's words, read: a reply cut where its quotes are, the
-// file paths a reply names, the notes sent ahead of a message, and the
-// short forms of times, sizes and kinds the rows show. Pure, tested on its
-// own.
-
 import { isZh, t, tf } from './i18n'
 import type { Agent } from './model'
 import type { Compaction, Item } from './timeline'
 
-// ---------------------------------------------------------------------------
-// Quotes in a reply
-
 export interface QuotePiece {
   markdown: string
-  /** A quote's words without its marks, to copy. */
   quoted?: string
 }
 
-/** `text` cut where its quotes begin and end (runs of lines that start with `>`, outside code blocks). */
 export function quotePieces(text: string): QuotePiece[] {
   const pieces: QuotePiece[] = []
   let fence: { char: string; len: number } | null = null
@@ -36,7 +26,6 @@ export function quotePieces(text: string): QuotePiece[] {
     const lead = line.length - line.trimStart().length
     const trimmed = line.trimStart()
     if (fence) {
-      // CommonMark closing fence: < 4 leading spaces, same char repeated >= opening length, optional trailing spaces only.
       if (lead < 4) {
         const m = /^(`{3,}|~{3,})[ \t]*\r?$/.exec(trimmed)
         if (m && m[1][0] === fence.char && m[1].length >= fence.len) fence = null
@@ -59,10 +48,6 @@ export function quotePieces(text: string): QuotePiece[] {
     .filter((p) => p.markdown.trim())
 }
 
-// ---------------------------------------------------------------------------
-// Files a reply names
-
-/** An absolute path (or one under the home folder): `/a/b`, `~/a`. */
 export function isPath(s: string): boolean {
   const p = s.trim()
   return (
@@ -73,7 +58,6 @@ export function isPath(s: string): boolean {
   )
 }
 
-/** The file of `path:12` or `path:12:4`: the path. */
 export function fileOf(path: string): string {
   let file = path.trim()
   for (let i = 0; i < 2; i++) {
@@ -92,7 +76,6 @@ const decode = (s: string): string => {
   }
 }
 
-/** `a/./b/../c` as `a/c`. */
 function normalize(path: string): string {
   const out: string[] = []
   for (const part of path.split('/')) {
@@ -103,18 +86,12 @@ function normalize(path: string): string {
   return out.join('/')
 }
 
-/**
- * The file a reply's link points to (`#L12` read as `:12`): a path, a
- * `file://` URL, or, given the folder the agent works in, a relative one
- * (`report.html`, `./out/a.png`). Null for a web page, an anchor, another scheme.
- */
 export function fileOfLink(url: string, base?: string): string | null {
   let path = url.trim()
   const file = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(path)
   if (file) {
     path = normalize(decode(file[1]))
   } else if (base && path && !/^[a-z][a-z0-9+.-]*:|^[#?/~]/i.test(path)) {
-    // Decode percent-escapes BEFORE normalizing so `%2e%2e` segments are collapsed.
     path = normalize(`${base.replace(/\/+$/, '')}/${decode(path)}`)
   } else {
     path = decode(path)
@@ -127,7 +104,6 @@ export function fileOfLink(url: string, base?: string): string | null {
   return isPath(path) ? path : null
 }
 
-/** Where a file is, short: `~` for the home folder. */
 export function folderOf(file: string): string {
   const trimmed = file.replace(/\/+$/, '')
   const i = trimmed.lastIndexOf('/')
@@ -138,7 +114,6 @@ export function folderOf(file: string): string {
 
 export const nameOf = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? path
 
-/** A file's extension, lower case ('' for none). */
 export function extOf(name: string): string {
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
@@ -147,7 +122,6 @@ export function extOf(name: string): string {
 export const isPicture = (ext: string): boolean =>
   ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'bmp', 'tiff', 'svg'].includes(ext)
 
-/** A kind of file's colour, as the apps that make it use: [light, dark]. */
 export function colorOf(ext: string): [string, string] {
   if (['ppt', 'pptx', 'key'].includes(ext)) return ['#c4501f', '#f08a5d']
   if (['doc', 'docx', 'pages', 'rtf'].includes(ext)) return ['#2b5fb8', '#7aa7f0']
@@ -160,12 +134,10 @@ export function colorOf(ext: string): [string, string] {
   return ['#4a5260', '#a0a8b8']
 }
 
-/** A local file's address for the page: `aries-file://local/<path>`. */
 export function fileUrl(path: string): string {
   return `aries-file://local${path.split('/').map(encodeURIComponent).join('/')}`
 }
 
-/** A file's kind, as its card says it: its icon's name, a tone and a word ("Spreadsheet · XLSX"). */
 export function fileKind(name: string): { icon: string; tone: string; word: string } {
   const ext = extOf(name)
   let icon = 'file'
@@ -189,7 +161,6 @@ export function fileKind(name: string): { icon: string; tone: string; word: stri
   return { icon, tone, word }
 }
 
-/** A long name cut in its middle, its start and its extension kept. */
 export function middleCut(name: string, max: number): string {
   const chars = Array.from(name)
   if (chars.length <= max) return name
@@ -198,7 +169,6 @@ export function middleCut(name: string, max: number): string {
   return `${chars.slice(0, head).join('')}…${chars.slice(chars.length - tail).join('')}`
 }
 
-/** A size as Finder says it: 1.5 kB, 480.1 kB, 2.3 MB. */
 export function fileSize(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`
   if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} kB`
@@ -206,27 +176,21 @@ export function fileSize(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`
 }
 
-/** The two last parts of a file's folder: `proj/src`. */
 export function shortDir(path: string): string {
   const i = path.lastIndexOf('/')
   if (i < 0) return ''
   return path.slice(0, i).split('/').slice(-2).join('/')
 }
 
-// ---------------------------------------------------------------------------
-// Notes sent ahead of a message
-
 export interface Note {
   quote: string
   comment: string
-  /** Its card let go with words typed: waits in the composer, not sent. */
   draft: boolean
 }
 
 const HEAD = 'Notes on your reply:\n\n'
 const END = '\n\n(End of notes)'
 
-/** `message` with `notes` ahead of it (drafts stay behind). */
 export function withNotes(notes: Note[], message: string): string {
   const sent = notes.filter((n) => !n.draft)
   if (!sent.length) return message
@@ -243,7 +207,6 @@ export function withNotes(notes: Note[], message: string): string {
   return `${HEAD}${blocks.join('\n\n')}${END}${body ? `\n\n${body}` : ''}`
 }
 
-/** A sent message's notes and the rest of it. */
 export function splitNotes(text: string): [Note[], string] {
   if (!text.startsWith(HEAD)) return [[], text]
   const rest = text.slice(HEAD.length)
@@ -263,26 +226,17 @@ export function splitNotes(text: string): [Note[], string] {
   return [notes, rest.slice(end + END.length).replace(/^\n+/, '')]
 }
 
-// ---------------------------------------------------------------------------
-// Quoted context blocks (worker / review / side-chat / board excerpts sent as plain text)
-
 export interface QuotedContext {
-  /** Human-readable source label, e.g. worker label or board item title. */
   source: string
-  /** Optional provider id for visual attribution (`codex`, `claude`, `antigravity`, `parker`, ...). */
   provider?: string
-  /** Optional cleaned model id for visual attribution (`gpt-6.2-sol`, `gemini-4-neon`, ...). */
   model?: string
-  /** Optional origin role (`worker` | `reviewer` | `side` | `board`). */
   kind?: string
-  /** Editable plain-text excerpt actually sent to the model. */
   text: string
 }
 
 const QUOTE_HEAD = 'Referenced context:\n\n'
 const QUOTE_END = '\n\n(End of referenced context)'
 
-/** Serializes editable quoted contexts ahead of `message` as clean LLM-friendly plain Markdown text. */
 export function withQuotes(quotes: readonly QuotedContext[], message: string): string {
   const valid = quotes.filter((q) => q.text.trim())
   if (!valid.length) return message
@@ -308,7 +262,6 @@ export function withQuotes(quotes: readonly QuotedContext[], message: string): s
   return `${QUOTE_HEAD}${blocks.join('\n\n')}${QUOTE_END}${body ? `\n\n${body}` : ''}`
 }
 
-/** Extracts visual `QuotedContext` items from a plain-text message serialized by `withQuotes`. */
 export function splitQuotes(text: string): [QuotedContext[], string] {
   if (!text.startsWith(QUOTE_HEAD)) return [[], text]
   const rest = text.slice(QUOTE_HEAD.length)
@@ -373,7 +326,6 @@ export function splitQuotes(text: string): [QuotedContext[], string] {
   return [quotes, rest.slice(end + QUOTE_END.length).replace(/^\n+/, '')]
 }
 
-/** A message as its words: without notes or quoted-context blocks ahead of it. */
 export const bodyOf = (text: string): string => {
   const [, afterNotes] = splitNotes(text)
   const [, afterQuotes] = splitQuotes(afterNotes)
@@ -381,10 +333,8 @@ export const bodyOf = (text: string): string => {
   return finalBody
 }
 
-/** Where another conversation's words begin in a message that refers to it. */
 export const CONTEXT_MARK = '\n\n--- The conversation "'
 
-/** Another conversation's words, for a message that mentions it: the last of its messages in `items`, and where its record is. */
 export function conversationContext(a: Agent, items: readonly Item[]): string {
   const lines = items
     .filter(
@@ -414,7 +364,6 @@ export function conversationContext(a: Agent, items: readonly Item[]): string {
   return `${out}---`
 }
 
-/** The conversations a sent message refers to, by the names their words after it carry (`--- The conversation "…"`). */
 export function referredNames(text: string): Set<string> {
   const names = new Set<string>()
   const at = text.indexOf(CONTEXT_MARK)
@@ -423,7 +372,6 @@ export function referredNames(text: string): Set<string> {
   return names
 }
 
-/** A message's words with each `《name》` of a conversation it refers to (`names`) cut out, for a chip. */
 export function splitConversationMentions(
   text: string,
   names: ReadonlySet<string>,
@@ -441,17 +389,12 @@ export function splitConversationMentions(
   return out
 }
 
-/** A user message as shown and copied: its words, without notes or another conversation's words. */
 export function messageWords(text: string): string {
   const body = bodyOf(text)
   const at = body.indexOf(CONTEXT_MARK)
   return at >= 0 ? body.slice(0, at).trimEnd() : body
 }
 
-// ---------------------------------------------------------------------------
-// Times and other short words
-
-/** When a message was sent, short: "8:38" today, "11/20 8:38" this year, else "2024/11/20". */
 export function sentAt(iso: string | undefined, now = new Date()): string {
   if (!iso) return ''
   const at = new Date(iso)
@@ -464,7 +407,6 @@ export function sentAt(iso: string | undefined, now = new Date()): string {
 
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-/** A centered timeline timestamp divider: "16:30" today, "昨天 16:30" / "Yesterday 16:30", "11月20日 16:30" / "Nov 20, 16:30", or with year. */
 export function chatTime(iso: string | undefined, now = new Date(), zh = isZh()): string {
   if (!iso) return ''
   const at = new Date(iso)
@@ -484,7 +426,6 @@ export function chatTime(iso: string | undefined, now = new Date(), zh = isZh())
     : `${MONTHS_EN[at.getMonth()]} ${at.getDate()}, ${at.getFullYear()} ${hhmm}`
 }
 
-/** Compact elapsed duration for a finished turn: "<1s", "12s", "46m 11s", "1h 5m". */
 export function elapsed(secs: number): string {
   if (secs < 1) return '<1s'
   if (secs < 60) return `${secs}s`
@@ -498,30 +439,25 @@ export function elapsed(secs: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`
 }
 
-/** Compact live elapsed duration (ticks from 0s): "0s", "12s", "1m 15s", "1h 5m". */
 export function elapsedLive(secs: number): string {
   const s = Math.max(0, Math.floor(secs))
   return s < 1 ? '0s' : elapsed(s)
 }
 
-/** Compact elapsed duration from milliseconds: "0s", "14s", "1m 15s", "2m", "1h 2m". */
 export function formatElapsedMs(ms: number): string {
   return elapsedLive(Math.max(0, Math.floor(ms / 1000)))
 }
 
-/** Total duration of a finished turn: "用时 46m 11s" / "Took 46m 11s". */
 export function tookLabel(secs: number, zh = isZh()): string {
   const dur = elapsed(secs)
   return zh ? `用时 ${dur}` : `Took ${dur}`
 }
 
-/** A running turn's duration label, counting ("工作中 12s"): it becomes "用时 12s" in place when the turn ends. */
 export function workingLabel(secs: number, zh = isZh()): string {
   const dur = elapsedLive(secs)
   return zh ? `工作中 ${dur}` : `Working ${dur}`
 }
 
-/** How long a running turn or background job has run, unified with compact elapsed format ("0s", "41s", "2m 41s"). */
 export function runTime(secs: number): string {
   return elapsedLive(secs)
 }
@@ -549,7 +485,6 @@ export function compactionLabels(item: Compaction) {
   return { title, trigger, change, tokens }
 }
 
-/** What a retry row says while waiting (host network recovery or provider retry) and once settled. */
 export function retryWords(item: Extract<Item, { kind: 'retry' }>, waiting: boolean): string {
   const why = (item.status !== undefined ? `${item.status} ${item.error}` : item.error).trim()
   const secs = Math.max(1, Math.ceil(item.delayMs / 1000))
@@ -582,7 +517,6 @@ export function retryWords(item: Extract<Item, { kind: 'retry' }>, waiting: bool
   return why ? tf('Request retried {} times ({})', item.attempt, why) : tf('Request retried {} times', item.attempt)
 }
 
-/** A line of a thought: its first (or, while it is thought, its latest), short. */
 export function gist(text: string, latest: boolean, max = 160): string {
   const lines = text
     .split('\n')

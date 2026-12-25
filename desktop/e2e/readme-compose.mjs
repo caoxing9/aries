@@ -1,10 +1,3 @@
-// The README's and the site's pictures: each Mac shot (`readme-shots.mjs`,
-// `readme-island.mjs`) with the iPhone's of the same scene in front of it, in
-// a drawn iPhone, written as WebP into docs/screenshots (`cwebp` on PATH),
-// and the site's link preview (docs/og.jpg) cut from its first picture.
-//
-//   node e2e/readme-compose.mjs [shots dir]
-
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -17,14 +10,10 @@ const docs = join(desktop, '..', 'docs', 'screenshots')
 const require = createRequire(join(desktop, 'package.json'))
 const { chromium } = require('playwright-core')
 
-// What goes in front of what: the Mac's shot, the phone's, and where the
-// phone stands (its height and its right and bottom edges, as parts of the
-// Mac shot's height and width).
 const SCENES = []
 for (const mode of ['light', 'dark'])
   for (const scene of ['conversation', 'palette', 'review', 'orchestration', 'nearby', 'island'])
     SCENES.push({ name: `${scene}-${mode}`, mac: `${scene}-${mode}.png`, phone: `phone-${scene}-${mode}.png`, mode })
-// What the phone has no page for: the Mac's alone.
 for (const mode of ['light', 'dark'])
   for (const scene of ['borrow', 'memory', 'skills', 'mcp', 'secrets', 'voice'])
     SCENES.push({ name: `${scene}-${mode}`, mac: `${scene}-${mode}.png`, phone: null, mode })
@@ -58,7 +47,6 @@ for (const s of SCENES) {
   const m = size(mac)
   const p = size(phone)
   const l = LAYOUT[s.name.replace(/-(light|dark)$/, '')] ?? LAYOUT.default
-  // The phone's screen, its height a part of the Mac shot's; the frame around it.
   const h = Math.round(m.height * l.height)
   const w = Math.round((h * p.width) / p.height)
   const bezel = Math.round(h * 0.016)

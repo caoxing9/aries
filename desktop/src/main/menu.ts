@@ -1,30 +1,3 @@
-// The menu bar: Aries, File, Edit, View, Window, Help. The system's own
-// items use their roles; the app's actions are sent to the renderer as a
-// `menu` message with a command id, and the renderer runs the registry
-// command with that id (`lib/registry.ts`, `features/shell/commands.ts`).
-// It goes to the window in front; with none, the main one comes forward.
-//
-// The ids sent, and their shortcuts:
-//
-//   settings.open       ⌘,     Aries › Settings…
-//   workspace.new       ⌘N     File › New Workspace
-//   conversation.new    ⌘T     File › New Conversation
-//   project.add         ⇧⌘O    File › Add Project…
-//   palette.open        ⌘K     View › Command Palette…
-//   sidebar.toggle      ⌘B     View › Toggle Sidebar
-//   navigate.back       ⌘[     View › Back
-//   navigate.forward    ⌘]     View › Forward
-//   text.reset          ⌘0     View › Actual Size (the text size back to 14)
-//   text.larger         ⌘+ ⌘=  View › Zoom In (the text size, a point up)
-//   text.smaller        ⌘-     View › Zoom Out (a point down)
-//   diagnostics.copy           Help › Copy Diagnostics
-//   feedback.open              Help › Report an Issue…
-//   app.quit            ⌘Q     Aries › Quit Aries (asks twice: the page shows the hint)
-//
-// On macOS a shortcut reaches the page first: a feature that handles the
-// same keys itself (and calls `preventDefault`) keeps them, and the menu's
-// item is not run twice.
-
 import { join } from 'node:path'
 import { app, Menu, type MenuItemConstructorOptions, shell } from 'electron'
 import type { UpdateState } from '../shared/bridge'
@@ -35,7 +8,6 @@ import { focusedWindow, mainWindow, sendToWindow, showMainWindow } from './windo
 
 const REPOSITORY = 'https://github.com/caoxing9/aries'
 
-/** An item that asks the renderer to run the command `id`. */
 function command(
   id: string,
   label: string,
@@ -51,7 +23,6 @@ function command(
   }
 }
 
-/** "Check for Updates…", or what is downloading; with an update ready, "Restart to Update" above it. */
 function updateItems(): MenuItemConstructorOptions[] {
   const state = updateState()
   const downloading = (version: string): MenuItemConstructorOptions => ({
@@ -93,9 +64,7 @@ function template(): MenuItemConstructorOptions[] {
               {
                 label: tf('Quit {}', name),
                 accelerator: 'CmdOrCtrl+Q',
-                // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Aries".
                 click: () => {
-                  // Not with the window put away: nothing would show the hint.
                   const window = focusedWindow() ?? mainWindow()
                   if (window?.isVisible()) sendToWindow(window, 'menu', 'app.quit')
                   else app.quit()
@@ -151,11 +120,8 @@ function template(): MenuItemConstructorOptions[] {
         command('navigate.back', 'Back', 'CmdOrCtrl+['),
         command('navigate.forward', 'Forward', 'CmdOrCtrl+]'),
         { type: 'separator' },
-        // The text size (Settings › Appearance), not Chromium's page zoom:
-        // the setting is kept, and the title bar follows it.
         command('text.reset', 'Actual Size', 'CmdOrCtrl+0'),
         command('text.larger', 'Zoom In', 'CmdOrCtrl+Plus'),
-        // ⌘= as well, the key + is on without Shift.
         command('text.larger', 'Zoom In', 'CmdOrCtrl+=', {
           id: 'text.larger.equal',
           visible: false,
@@ -164,7 +130,6 @@ function template(): MenuItemConstructorOptions[] {
         command('text.smaller', 'Zoom Out', 'CmdOrCtrl+-'),
         { type: 'separator' },
         { role: 'togglefullscreen', label: t('Toggle Full Screen') },
-        // Reload and the inspector: in development, or on demand.
         ...(!app.isPackaged || process.env.ARIES_DEVTOOLS
           ? ([
               { type: 'separator' },
@@ -207,9 +172,7 @@ function template(): MenuItemConstructorOptions[] {
 export function setUpMenu(): void {
   const build = () => Menu.setApplicationMenu(Menu.buildFromTemplate(template()))
   build()
-  // In the page's language, built again when it changes.
   onLanguage(build)
-  // "Check for Updates…" becomes "Restart to Update" and back, with the version it is at.
   const shown = (state: UpdateState) =>
     [
       state.status,

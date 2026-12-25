@@ -1,11 +1,3 @@
-// The composer: one line of
-// a card, solid with a hairline round it: attach (+), the text with its
-// chips inline, dictation, and while the agent works the way a message
-// goes (or the stop square when nothing is typed). No send button: Return
-// sends. Under the card, at the right, the agent's model and access mode
-// (and in a conversation, at the left, where it works and, at the right,
-// its context). The slash-command and `@` list stands over it.
-
 import { type EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { CircleAlert, Info, Mic, Plus } from 'lucide-react'
@@ -46,26 +38,17 @@ export function Composer({
 }: {
   ctx: SuggestContext
   placeholder: string
-  /** The message, as the document makes it: true when it went (the composer is cleared then). */
   onSubmit: (out: Outgoing) => boolean | Promise<boolean>
-  /** While the agent works: this message, this way (the send-as menu, ⇧⌘Return). */
   onSubmitAs?: (out: Outgoing, behavior: SendBehavior | 'inverted') => boolean | Promise<boolean>
   onStop?: () => void
-  /** Escape with no suggestions open: true when taken. */
   onEscape?: () => boolean
-  /** ⌃Return: the first queued message sent now; false with none queued. */
   onSendQueued?: () => boolean
   running?: boolean
   busy?: boolean
-  /** What the agent guesses comes next: offered in the empty composer, Tab takes it. */
   suggestion?: string
-  /** Under the card at the right: the model and the access mode (and the context). */
   controls?: ReactNode
-  /** Under the card at the left: where the agent works. */
   left?: ReactNode
-  /** Over the card (the bar of a session open elsewhere). */
   above?: ReactNode
-  /** Inside the card, over the text (the notes on replies waiting for this message). */
   inside?: ReactNode
   autoFocus?: boolean
 }) {
@@ -91,9 +74,6 @@ export function Composer({
       ? (suggestion ?? '')
       : placeholder
 
-  // Once the text wraps, the buttons go under it, so its lines have the
-  // card's width (in a narrow window the row's buttons left a column empty);
-  // back in one row when it is emptied, not on each wrap, or it would flicker.
   const [stacked, setStacked] = useState(false)
   useEffect(() => {
     if (textEmpty) setStacked(false)
@@ -128,7 +108,6 @@ export function Composer({
     return outgoing(view.state, conversationLabel)
   }
 
-  /** Gone: kept for ↑, and the composer cleared. */
   const send = (o: Outgoing, by: (o: Outgoing) => boolean | Promise<boolean>) => {
     const keep = toLog(key, o)
     void Promise.resolve(by(o)).then((went) => {
@@ -138,7 +117,6 @@ export function Composer({
     })
   }
 
-  // What the editor's keys call, read fresh each time.
   const latest = useRef({
     submit: () => {},
     submitOther: () => {},
@@ -161,7 +139,6 @@ export function Composer({
       send(o, (m) => onSubmitAs(m, 'inverted'))
     },
     sendQueued: () => onSendQueued?.() ?? false,
-    // A recording stopped without its words, before what Esc does here.
     escape: () => cancelDictation() || (onEscape?.() ?? false),
     menu: suggest.menu,
     editModelChip: suggest.editModelChip,
@@ -173,7 +150,6 @@ export function Composer({
     },
   }
 
-  // The editor, made once; each key's state swapped in.
   useLayoutEffect(() => {
     const view = new EditorView({
       parent: host.current ?? undefined,
@@ -184,7 +160,6 @@ export function Composer({
       view.destroy()
       viewRef.current = null
     }
-    // The key's state is set by the effect below.
   }, [])
 
   useLayoutEffect(() => {
@@ -225,17 +200,14 @@ export function Composer({
     }
   }, [key])
 
-  // Where a folder dropped is named from.
   useEffect(() => {
     if (useComposerUi.getState().shown === key) useComposerUi.setState({ shownCwd: ctx.cwd ?? null })
   }, [key, ctx.cwd])
 
-  // A change of the draft from elsewhere (the queue taken back, a message given back) replaces the text.
   useEffect(() => {
     const view = viewRef.current
     const change = view ? draftChangeSpec(view.state, draft) : null
     if (view && change) view.dispatch(change)
-    // Also one changed while another conversation was on screen (in another window).
   }, [draft, key])
 
   useEffect(() => {
@@ -257,7 +229,6 @@ export function Composer({
           'rounded-(--composer-radius) border bg-card px-2 py-2 shadow-sm transition-colors',
           dropping ? 'border-primary' : 'border-border',
         )}
-        // A press on the card that nothing else takes is a press on the text.
         onMouseDown={(e) => {
           if (
             (e.target as HTMLElement).closest(
@@ -320,8 +291,6 @@ export function Composer({
             aria-label={dictating ? t('Stop dictating') : t('Dictate')}
             title={dictating ? t('Stop dictating') : t('Dictate')}
             disabled={transcribing}
-            // The text keeps the keys: macOS's dictation ends when it loses
-            // them, and the press that should stop it would start it again.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => dictate(key)}
             className={cn(
@@ -331,7 +300,6 @@ export function Composer({
                 : 'text-muted-foreground hover:bg-accent/70',
             )}
           >
-            {/* Filled while it listens. */}
             <Mic className={cn('size-4', dictating && '[&>rect]:fill-current')} />
           </button>
           {running && !empty && onSubmitAs && (
@@ -357,7 +325,6 @@ export function Composer({
         </div>
       </div>
       {(left || controls) && (
-        // One line; narrow, the model and the mode keep only their marks (`@max-[420px]/controls` in their buttons).
         <div
           className="@container/controls flex items-center justify-end gap-0.5 px-2 pt-1"
           data-testid="composer-controls"
@@ -370,7 +337,6 @@ export function Composer({
   )
 }
 
-/** A line under a composer: an error, or where it starts. */
 export function ComposerHint({ message, error = false }: { message?: string | null; error?: boolean }) {
   if (!message) return null
   return (

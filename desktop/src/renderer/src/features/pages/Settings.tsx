@@ -1,11 +1,3 @@
-// Settings (⌘,): grouped navigation and live search down the left (after T3 Code),
-// with focused single-purpose sections on the right.
-// Preferences: General, Appearance, Chat (composer, subtasks, defaults, system prompt, text generation).
-// AI & Agents: Providers (`SettingsAgents.tsx`), Orchestration, Environment (`SettingsEnvironment.tsx`),
-// Skills (`SettingsSkills.tsx`), MCP (`SettingsMcp.tsx`).
-// Code: Worktrees (archive & cleanup rules).
-// System: Connections (`SettingsConnections.tsx`), Maintenance (storage, host service, diagnostics).
-
 import {
   ArrowRight,
   Bot,
@@ -405,7 +397,6 @@ function resolveTab(raw?: string): Tab | null {
   return TABS.some((x) => x.id === raw) ? (raw as Tab) : null
 }
 
-/** The section shown, kept while the app runs: settings open where they were left. */
 let shown: Tab = 'general'
 
 function SettingsPage({ params }: { params?: Record<string, string> }) {
@@ -439,7 +430,6 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
     },
     [],
   )
-  // The service's settings, read again each time the page opens.
   useEffect(() => {
     void loadConfig()
   }, [])
@@ -455,8 +445,6 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
   }, [needle])
   return (
     <div className="flex h-full flex-col">
-      {/* The page's name sits in the title bar row itself, beside the traffic
-          lights' toggle when the sidebar is away, so no empty band tops it. */}
       <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-[14px] font-semibold">
         {t('Settings')}
       </div>
@@ -576,14 +564,6 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// General
-
-/**
- * Awake with the lid closed: off, only while plugged in, or always; and, once on, while agents run or the
- * whole time. Turned on, the system asks for the admin password once (what lets the app hold off lid
- * sleep); refused, it stays off.
- */
 function LidRow() {
   const mode = useSettings((s) => s.lidAwake ?? 'off')
   const when = useSettings((s) => s.lidWhen ?? 'always')
@@ -864,7 +844,6 @@ function Chat() {
   )
 }
 
-/** Follow-ups ("待办"): off by default; stored on the service (`/todo/enabled`) so MCP & prompt stay zero-overhead when off. */
 function FollowUpsRow() {
   const config = usePages((s) => s.config)
   const on = configAt(config, '/todo/enabled') === true
@@ -895,7 +874,6 @@ function FollowUpsRow() {
   )
 }
 
-/** Of the computer's service, which goes on with the conversation also with no app open (`limits.rs`). */
 function ContinueAfterLimitRow() {
   const config = usePages((s) => s.config)
   const on = !config || configAt(config, '/continueAfterLimit') !== false
@@ -1023,7 +1001,6 @@ function General() {
             >
               <Switch
                 checked={notchOn}
-                // Turned back to what this Mac does by itself, it follows the notch again (a lid closed or opened).
                 onCheckedChange={(on) => updateSettings({ notchIsland: on === hasNotch ? 'auto' : on ? 'on' : 'off' })}
                 aria-label={t('Show agents at the notch')}
               />
@@ -1133,11 +1110,6 @@ function General() {
   )
 }
 
-/**
- * Dictation's shortcut, recorded as Raycast's are: a press on the field,
- * then the combination. Fn (the default) is macOS's own dictation key; any
- * other starts the composer's dictation, and stops it pressed again.
- */
 function DictationCard() {
   const key = useSettings((s) => s.dictationKey)
   const [recording, setRecording] = useState(false)
@@ -1293,7 +1265,6 @@ function Notifications() {
                 checked: s.alertSound === a,
                 onSelect: () => {
                   updateSettings({ alertSound: a })
-                  // Chosen: what it sounds like.
                   if (chiptuneHeard(a)) playTune('done')
                 },
               })),
@@ -1305,15 +1276,12 @@ function Notifications() {
   )
 }
 
-/** The running version, a check for a newer one now, and how often Aries looks by itself. */
 function Updates() {
   const every = useSettings((s) => s.updateEvery)
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
   const [checked, setChecked] = useState<string | null>(null)
-  // A check with an update ready: the state says nothing while it looks.
   const [looking, setLooking] = useState(false)
-  // A check asked for here: the update it finds opens its dialog once downloaded.
   const asked = useRef(false)
   useEffect(() => {
     const u = window.aries?.updates
@@ -1326,7 +1294,6 @@ function Updates() {
         if (before?.status === 'checking' && next.status === 'error') setChecked(next.message)
         return next
       })
-      // A newer one found with one ready opens once it is ready itself.
       const fetching = next.status === 'ready' && !!next.fetching
       if (next.status === 'ready' && !fetching && asked.current) openUpdate()
       if (next.status !== 'checking' && next.status !== 'downloading' && !fetching) asked.current = false
@@ -1340,11 +1307,9 @@ function Updates() {
     } finally {
       setLooking(false)
     }
-    // With one ready and nothing newer: nothing to open later.
     const now = await window.aries.updates.state()
     if (now.status === 'ready' && !now.fetching) asked.current = false
   }
-  // Only where the app can update itself (signed, not run from the disk image).
   if (!state || state.status === 'unsupported') return null
   const checking = state.status === 'checking' || looking
   const fetching = state.status === 'ready' ? state.fetching : undefined
@@ -1380,7 +1345,6 @@ function Updates() {
                 {tf('Update to {}', state.version)}
               </Button>
             )}
-            {/* With one ready too: a newer one, found, downloads in its place. */}
             <Button
               size="sm"
               variant="outline"
@@ -1410,9 +1374,6 @@ function Updates() {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Appearance
-
 function Appearance() {
   const s = useSettings()
   const [fonts, setFonts] = useState<'ui' | 'mono' | null>(null)
@@ -1428,7 +1389,6 @@ function Appearance() {
               label={t('Theme')}
               value={appearanceFor(s)}
               onChange={(appearance) => {
-                // A background of one's own decides light or dark, so one that says otherwise goes.
                 const scheme = themeCss(theme).scheme
                 updateSettings(
                   scheme && scheme !== appearance
@@ -1454,7 +1414,6 @@ function Appearance() {
               choices={BACKGROUNDS}
               value={theme.background}
               onChange={(background) => {
-                // ...and the Theme switch shows the side it chose.
                 const scheme = themeCss({ ...theme, background }).scheme
                 updateSettings({ colorTheme: { ...theme, background }, ...(scheme ? { appearance: scheme } : {}) })
               }}
@@ -1568,7 +1527,6 @@ function Appearance() {
   )
 }
 
-/** The text size, a point at a time; the number itself back to 14. */
 function TextSizeControl() {
   const size = useSettings((s) => s.fontSize)
   return (
@@ -1601,7 +1559,6 @@ function TextSizeControl() {
   )
 }
 
-/** Wide's share of the room, 50–100% by fives. */
 function WidePercentControl() {
   const percent = widePercentOf(useSettings((s) => s.contentWidthPercent))
   return (
@@ -1625,10 +1582,8 @@ function WidePercentControl() {
   )
 }
 
-/** Colours for one's own messages, light and dark. */
 const BUBBLES = [0xf2f2f2, 0xf0eee6, 0xe8eef8, 0xe6f2ea, 0xefe9fb, 0x2f2f2f, 0x1f3a5f]
 
-/** What the preview shows: a message of one's own, and a reply with a list, a table and code. */
 const PREVIEW_ASK = 'How does the new width setting work?'
 const PREVIEW_REPLY = [
   'Wide takes a **share of the room** beside the sidebar, and never goes narrower than Standard.',
@@ -1650,12 +1605,6 @@ const PREVIEW_REPLY = [
 
 type CustomizeTab = 'colors' | 'text' | 'messages' | 'layout' | 'effects'
 
-/**
- * Customize: every look setting, in five tabs on the left, and on the right
- * a piece of a conversation drawn as the page draws it, so each pick shows
- * as it is made. The settings apply at once (and go to the settings file);
- * Reset puts them all back.
- */
 function CustomizeDialog({ onClose }: { onClose: () => void }) {
   const s = useSettings()
   const sidebarWidth = useLayout((l) => l.sidebarWidth)
@@ -1678,7 +1627,6 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
       {control}
     </div>
   )
-  /** A choice among a few, as a segmented control. */
   const seg = <K extends keyof Settings>(key: K, options: [Settings[K] & string, string][]) => (
     <Seg<Settings[K] & string>
       label={key}
@@ -1760,7 +1708,6 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                         choices={BACKGROUNDS}
                         value={theme.background}
                         onChange={(background) => {
-                          // ...and the Theme switch shows the side it chose.
                           const scheme = themeCss({ ...theme, background }).scheme
                           updateSettings({
                             colorTheme: { ...theme, background },
@@ -2060,7 +2007,6 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** A number on a slider, its value beside it. */
 function Slider({
   value,
   min,
@@ -2098,7 +2044,6 @@ function Slider({
   )
 }
 
-/** A theme's look in small: its light background and its dark one side by side, its accent over both. */
 function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
   const p = presetOf(preset)
   return (
@@ -2122,7 +2067,6 @@ function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
   )
 }
 
-// The Dock's icons, 512 across (`assets/app-icon/build.sh`), by their id.
 const APP_ICON_IMAGES = Object.fromEntries(
   Object.entries(
     import.meta.glob<string>('../../../../../resources/app-icons/*.png', {
@@ -2132,7 +2076,6 @@ const APP_ICON_IMAGES = Object.fromEntries(
   ).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -'.png'.length), url]),
 ) as Record<AppIconId, string>
 
-/** The magic circle in each of its colours, the one in the Dock ringed. */
 function AppIconPicker({ current, onPick }: { current: AppIconId; onPick: (id: AppIconId) => void }) {
   return (
     <div role="radiogroup" aria-label={t('App icon')} className="flex flex-wrap gap-3">
@@ -2193,11 +2136,6 @@ function ThemePicker({ current, onPick }: { current: string; onPick: (preset: st
   )
 }
 
-/**
- * A colour to pick: swatches, and a last one for a colour of one's own
- * that opens a hex field (applied on Return); one's own in use shows its
- * field, and a reset.
- */
 function ColorControl({
   choices,
   value,
@@ -2270,7 +2208,6 @@ function ColorControl({
   )
 }
 
-/** The installed fonts to pick from (the code font: the fixed-width ones), a search, and one typed as is. */
 function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: boolean; onClose: () => void }) {
   const s = useSettings()
   const current = read ? s.readFont : mono ? s.monoFontFamily : s.fontFamily
@@ -2334,7 +2271,6 @@ function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: bo
   )
 }
 
-/** The font families installed here, the fixed-width ones for code. */
 async function installedFonts(mono: boolean): Promise<string[]> {
   let all = await (window.aries.settings?.fonts() ?? Promise.resolve([])).catch(() => [])
   if (!all.length) all = await fontFamilies().catch(() => [])
@@ -2343,16 +2279,12 @@ async function installedFonts(mono: boolean): Promise<string[]> {
 
 let measure: CanvasRenderingContext2D | null = null
 
-/** Whether a family draws `i` and `W` the same width. */
 function isFixedWidth(family: string): boolean {
   measure ??= document.createElement('canvas').getContext('2d')
   if (!measure) return false
   measure.font = `16px "${family}", serif`
   return Math.abs(measure.measureText('iiiii').width - measure.measureText('WWWWW').width) < 0.5
 }
-
-// ---------------------------------------------------------------------------
-// Worktrees: automatic archiving and cleanup rules
 
 type ArchivedWorktreeCleanup = 'off' | 'immediate' | '7d' | '30d'
 
@@ -2489,7 +2421,6 @@ function HostServiceCard() {
   )
 }
 
-/** Restarts the service: running agents stop, and resume if resume on startup is on. */
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('Restart service')} onOpenChange={(o) => !o && onClose()}>
@@ -2518,9 +2449,6 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
     </Sheet>
   )
 }
-
-// ---------------------------------------------------------------------------
-// Maintenance
 
 const size = (bytes: number): string =>
   bytes >= 1_073_741_824
@@ -2688,8 +2616,6 @@ function Maintenance() {
     </>
   )
 }
-
-// ---------------------------------------------------------------------------
 
 export const openSettings = (tab?: Tab): void => showPage('settings', tab ? { tab } : undefined)
 

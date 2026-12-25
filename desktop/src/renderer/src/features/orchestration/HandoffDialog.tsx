@@ -1,8 +1,3 @@
-// Structured cross-provider handoff dialog with progressive disclosure:
-// Switch providers in place or start a clean conversation in 1 click; the
-// AI-prepared handoff brief stays neatly tucked behind a toggle unless the
-// user wants to inspect or edit it (or pre-filled a plan from a reply).
-
 import { ArrowRight, ChevronDown, FileText, GitFork, Loader2, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -80,7 +75,6 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
         </DialogHeader>
 
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-1">
-          {/* Mode toggle: seamless in-place segment vs clean new conversation */}
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -118,7 +112,6 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
             </button>
           </div>
 
-          {/* Target provider, model & permission pickers */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {providers.map((p) => (
@@ -173,7 +166,6 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
             </div>
           </div>
 
-          {/* Optional immediate first message */}
           <div className="flex flex-col gap-1.5">
             <label htmlFor="handoff-prompt" className="text-[12.5px] font-medium text-muted-foreground">
               {t('Next instruction (optional)')}
@@ -198,7 +190,6 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
             />
           </div>
 
-          {/* Collapsible AI-prepared handoff brief (expanded only if pre-filled or clicked) */}
           <div className="flex flex-col overflow-hidden rounded-xl border bg-muted/20">
             <button
               type="button"

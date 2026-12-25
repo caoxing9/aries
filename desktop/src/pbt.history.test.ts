@@ -1,6 +1,3 @@
-// Property-based test suite for Aries Desktop bug-fix history (P43–P64 + S15).
-// Deterministic Mulberry32 PRNG, zero external dependencies.
-
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -74,18 +71,13 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
     const cjkChars = ['帮', '看', '写', '，', '。', '：']
     for (let i = 0; i < 200; i++) {
       const q = rng.str('abcdefghijklmnopqrstuvwxyz0123456789-_', 0, 12)
-      // At start of message
       expect(triggerOf(`/${q}`)).toEqual({ kind: 'slash', query: q, start: true })
-      // After space
       const prefix = rng.str('abc 123', 1, 10)
       expect(triggerOf(`${prefix} /${q}`)).toEqual({ kind: 'slash', query: q })
-      // Straight after CJK character
       const cjk = rng.pick(cjkChars)
       expect(triggerOf(`${cjk}/${q}`)).toEqual({ kind: 'slash', query: q })
-      // ASCII word before slash (file path) MUST return null
       const ascii = rng.str('abcdefghijklmnopqrstuvwxyz0123456789', 1, 8)
       expect(triggerOf(`${ascii}/${q}`)).toBeNull()
-      // slashSpec preserves text strictly before '/'
       const before = `${prefix} /${q}`
       const spec = slashSpec(before.length, q, '/skill ')
       const st = EditorState.create({ doc: before }).update(spec).state
@@ -113,12 +105,10 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
         const op = rng.int(0, 5)
         const len = state.doc.length
         if (op === 0) {
-          // Insert text at random position (including right at chip boundaries!)
           const chips = chipsOf(state)
           const pos = chips.length && rng.bool(0.6) ? rng.pick([chips[0].from, chips[0].to]) : rng.int(0, len)
           const txt = rng.str('abc ', 1, 5)
           const tr = state.update({ changes: { from: pos, to: pos, insert: txt } })
-          // Typing at exact edge of a chip must NEVER mark that chip deleted
           if (chips.length && (pos === chips[0].from || pos === chips[0].to)) {
             const gone = deletedChips(tr)
             const affected = gone.flatMap((e) => e.value).some((g) => g.from === chips[0].from && g.to === chips[0].to)
@@ -126,12 +116,10 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
           }
           state = tr.state
         } else if (op === 1 && len > 0) {
-          // Delete random range
           const a = rng.int(0, len - 1)
           const b = rng.int(a + 1, Math.min(len, a + 4))
           state = state.update({ changes: { from: a, to: b } }).state
         } else if (op === 2) {
-          // Insert attachment chip
           const at = rng.int(0, len)
           const data: Extract<ChipData, { kind: 'attachment' }> = {
             kind: 'attachment',
@@ -142,17 +130,14 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
           }
           state = state.update(insertChipsSpec(state, [data], at)).state
         } else if (op === 3) {
-          // Insert mention chip
           const at = rng.int(0, len)
           state = state.update(insertMentionSpec(at, at, `src/f${chipSeq++}.ts`, false)).state
         } else if (op === 4) {
-          // Duplicate addChips at existing chip range must be deduplicated cleanly
           const chips = chipsOf(state)
           if (chips.length > 0) {
             state = state.update({ effects: addChips.of([chips[0], chips[0]]) }).state
           }
         } else {
-          // Undo or redo via minimal command dispatch
           const cmd = rng.bool() ? undo : redo
           cmd({
             state,
@@ -199,7 +184,6 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
         kind: 'npm',
         name: `@scope/${tok}`,
       })
-      // Token with shell metacharacters / spaces rejected
       expect(installOf(`/opt/homebrew/Caskroom/${tok};rm/1.0/bin/x`)).toBeNull()
     }
     expect(installOf('/Users/me/.local/share/claude/versions/2.0.0')).toEqual({ kind: 'claude-native' })
@@ -221,7 +205,6 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
         const timeout = 1000
         failWhenStalled(req, () => fails++, timeout)
 
-        // Request finish/close MUST NOT disarm timeout
         req.emit('finish')
         req.emit('close')
 

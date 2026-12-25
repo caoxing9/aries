@@ -1,12 +1,3 @@
-// Phones and hosts from end to end, in the app: its bridge, with a phone
-// that is the earlier phone app's Rust code (`e2e/interop`, `pnpm run interop`
-// builds it) on the LAN and through a local relay; a pairing request
-// allowed, the device renamed; another computer (a second service behind a Rust bridge) added
-// from the host line's menu, connected to and back; a new space. All from
-// Settings › Connections and the host line's menu.
-//   pnpm run build && node e2e/hosts.mjs
-// Everything in throwaway homes, on loopback: no real relay, no Bonjour.
-
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -63,7 +54,6 @@ const freePort = () =>
     })
   })
 
-/** Settings scrolled to `text` (its section's label), or to the top. */
 const scroll = (page, text) =>
   text
     ? page
@@ -92,7 +82,6 @@ const otherHome = join(t.home, 'other-mac', 'service')
 const stopLater = []
 try {
   await t.request('project.add.request', { cwd: t.project })
-  // The host line's menu: Pair a device… opens Settings › Connections and its pairing dialog.
   const main = page.locator('main')
   const dialog = page.getByRole('dialog')
   await page.getByTestId('host-line').click()
@@ -102,13 +91,11 @@ try {
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 
-  // Phones away from home: through a relay (a local one), set in Settings › Connections.
   await main.getByPlaceholder('relay.example.com:443').fill(`127.0.0.1:${relayPort}`)
   await main.getByRole('button', { name: 'Save', exact: true }).click()
   await until(
     async () => (await page.evaluate(() => window.aries.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`,
   )
-  // Pair a device's: the page's other one pairs with a computer whose Claude is used here.
   await main.getByRole('button', { name: 'Pair…', exact: true }).first().click()
   await dialog.getByText('Anywhere · relay').waitFor()
   await dialog.locator('[data-testid=pairing-qr] svg').waitFor()
@@ -117,7 +104,6 @@ try {
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 
-  // A phone on the LAN, with the QR's link: it lists this Mac's projects.
   const { link } = await page.evaluate(() => window.aries.hosts.pairing(null))
   if (!link.includes('#offer=')) throw new Error(`the link has no relay: ${link}`)
   const lan = run(INTEROP, ['phone', link, 'lan', 'Lin’s iPhone'], { INTEROP_STAY_MS: '8000' })
@@ -128,7 +114,6 @@ try {
     .getByText(/Connected now, over the LAN/)
     .first()
     .waitFor()
-  // And one away from home, through the relay.
   const away = run(INTEROP, ['phone', link, 'relay', 'Studio iPad'], { INTEROP_STAY_MS: '8000' })
   await away.next('projects')
   await main
@@ -139,7 +124,6 @@ try {
   await page.waitForTimeout(300)
   await t.shot('hosts-2-connected')
 
-  // A phone nearby asks to pair: the code on both, allowed here.
   const { port } = JSON.parse(readFileSync(join(t.home, '.aries', 'bridge.json'), 'utf8'))
   const key = JSON.parse(readFileSync(join(t.home, '.aries', 'bridge.json'), 'utf8')).public
   const asking = run(INTEROP, ['pair', `127.0.0.1:${port}`, key, 'Ada’s iPhone'])
@@ -151,7 +135,6 @@ try {
   const { answer } = await asking.next('answer')
   if (answer.type !== 'aries_pair_ok') throw new Error(`not paired: ${JSON.stringify(answer)}`)
   await until(async () => (await main.getByText('Ada’s iPhone').count()) > 0)
-  // Named here: the list and the bridge's file have the new name.
   await main.getByText('Devices', { exact: true }).first().waitFor()
   const paired = main.getByText('Ada’s iPhone', { exact: true })
   await paired.locator('xpath=ancestor::*[.//button][1]').getByRole('button', { name: 'Rename', exact: true }).click()
@@ -162,13 +145,11 @@ try {
   await main.getByText('Kitchen phone', { exact: true }).waitFor()
   if (!readFileSync(join(t.home, '.aries', 'bridge.json'), 'utf8').includes('"Kitchen phone"'))
     throw new Error('the new name is not kept')
-  // The two phones gone, the one paired stays listed.
   await main.getByText(/Connected now, through the relay/).waitFor({ state: 'detached', timeout: 20_000 })
   await scroll(page, 'Devices')
   await page.waitForTimeout(300)
   await t.shot('hosts-4-devices')
 
-  // Another computer: a service of its own behind a Rust bridge (`aries-interop bridge`).
   mkdirSync(otherHome, { recursive: true })
   const projB = join(t.home, 'proj-b')
   mkdirSync(projB, { recursive: true })
@@ -201,7 +182,6 @@ try {
   const mac = run(INTEROP, ['bridge', otherUrl, otherCred])
   const { link: macLink } = await mac.next('bridge')
 
-  // Added from the host line's menu (Add host…).
   await page.getByTestId('host-line').click()
   await page.getByRole('menuitem', { name: 'Add host…' }).click()
   await dialog.getByPlaceholder('Name, e.g. Studio Mac').fill('Studio Mac')
@@ -210,7 +190,6 @@ try {
   await t.shot('hosts-5-add')
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.locator('aside').getByText('proj-b').first().waitFor({ timeout: 30_000 })
-  // Settings › Connections names it, and offers its service's update (this Mac's comes with Aries).
   await page.keyboard.press('Meta+,')
   await main.getByRole('button', { name: 'Connections', exact: true }).click()
   await main.getByText('Studio Mac', { exact: true }).first().waitFor()
@@ -219,19 +198,16 @@ try {
   await page.waitForTimeout(500)
   await t.shot('hosts-6-other-computer')
 
-  // Back to this Mac: its first space, switched to in Spaces.
   await scroll(page, 'Spaces')
   await main.getByRole('button', { name: 'Switch', exact: true }).first().click()
   await page.locator('aside').getByText('proj-a').first().waitFor({ timeout: 30_000 })
 
-  // The only space renamed from the host line's menu: its name heads the line from then on.
   await page.getByTestId('host-line').click()
   await page.getByRole('menuitem', { name: 'Rename this space…' }).click()
   await dialog.getByRole('textbox').fill('Desk')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await page.getByTestId('host-line').getByText('Desk', { exact: true }).waitFor({ timeout: 10_000 })
 
-  // A space of its own: made, in use, then back to the first.
   await main.getByRole('button', { name: 'New space…', exact: true }).click()
   await dialog.getByPlaceholder('Name, e.g. Lin').fill('Lin')
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
@@ -239,18 +215,15 @@ try {
     .getByText(/port 67\d\d · Running/)
     .first()
     .waitFor({ timeout: 30_000 })
-  // Named in its row and, once switched to, atop the page's host card.
   await main.getByText('Lin', { exact: true }).first().waitFor({ timeout: 30_000 })
   for (const d of readdirSync(join(t.home, '.aries', 'spaces'))) stopLater.push(join(t.home, '.aries', 'spaces', d))
   await scroll(page, 'Spaces')
   await page.waitForTimeout(800)
   await t.shot('hosts-7-spaces')
-  // In the new space now: this Mac's projects are its first space's.
   await until(async () => (await page.locator('aside').getByText('proj-a').count()) === 0, 30_000)
   await main.getByRole('button', { name: 'Switch', exact: true }).first().click()
   await page.locator('aside').getByText('proj-a').first().waitFor({ timeout: 30_000 })
 
-  // The space in use renamed from the host line's menu: this Mac's first space, beside Lin.
   await page.getByTestId('host-line').click()
   await page.getByRole('menuitem', { name: 'Rename this space…' }).waitFor()
   await t.shot('hosts-8-space-menu')

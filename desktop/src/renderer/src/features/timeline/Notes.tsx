@@ -1,9 +1,3 @@
-// Notes on a reply: words chosen in a
-// reply offer "Note" over them; pressed, a card opens there with the words
-// quoted and a field for what to say about them. The notes wait over the
-// composer as an "N notes" chip, go ahead of the next message
-// (`withNotes`), and show as the same chip on the message sent.
-
 import { MessageSquare, Pencil, X } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
@@ -15,7 +9,6 @@ import type { Note } from '@aries/core/text'
 const countLabel = (n: number) => (n === 1 ? t('1 note') : tf('{} notes', n))
 const draftsLabel = (n: number) => (n === 1 ? t('1 draft') : tf('{} drafts', n))
 
-/** The chip that stands for notes: "2 notes · 1 draft". */
 function Chip({
   notes,
   drafts,
@@ -64,7 +57,6 @@ const Quote = ({ text, lines = 2, size = 'sm' }: { text: string; lines?: number;
   </div>
 )
 
-/** One note as a list shows it: its words quoted, the comment under them; a draft's dashed. */
 function NoteRow({ note, onRemove }: { note: Note; onRemove?: () => void }) {
   return (
     <div
@@ -107,7 +99,6 @@ function NoteRow({ note, onRemove }: { note: Note; onRemove?: () => void }) {
   )
 }
 
-/** A draft written on again: Return makes it a note, Escape drops it, let go it stays a draft. */
 function DraftEditor({ agentId, index, note, done }: { agentId: string; index: number; note: Note; done: () => void }) {
   const [typed, setTyped] = useState(note.comment)
   const settled = useRef(false)
@@ -147,7 +138,6 @@ function DraftEditor({ agentId, index, note, done }: { agentId: string; index: n
 
 const NO_NOTES: Note[] = []
 
-/** The notes waiting for the next message, over the composer: a chip, and pressed, their list. */
 export function ComposerNotes({ agentId }: { agentId: string }) {
   const notes = useTimelineUi((s) => s.notes[agentId] ?? NO_NOTES)
   const [open, setOpen] = useState(false)
@@ -191,7 +181,6 @@ export function ComposerNotes({ agentId }: { agentId: string }) {
   )
 }
 
-/** A sent message's notes: the chip over its bubble, pressed, their list. */
 export function SentNotes({ notes }: { notes: Note[] }) {
   const [open, setOpen] = useState(false)
   return (
@@ -208,7 +197,6 @@ export function SentNotes({ notes }: { notes: Note[] }) {
   )
 }
 
-/** Where chosen words stand in their reply: the top of their first line, the bottom of their last, their middle across. */
 interface Anchor {
   top: number
   bottom: number
@@ -219,12 +207,6 @@ const GAP = 6
 const CARD_W = 440
 const CARD_H = 124
 
-/**
- * The words chosen in `root` now, and where (`null`: none, or not in it). In
- * a conversation, at least some of them a reply's: from one reply into the
- * next, the lines of steps between them chosen with them (their words are
- * not the selection's, `select-none`).
- */
 export function chosenIn(root: HTMLElement): { words: string; at: Anchor } | null {
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null
@@ -242,11 +224,6 @@ export function chosenIn(root: HTMLElement): { words: string; at: Anchor } | nul
   }
 }
 
-/**
- * Over a reply: "Note" over the words chosen in it, and the card a press
- * on it opens there. Return in the card makes a note; Escape drops it;
- * let go with words typed, it stays a draft in the composer.
- */
 export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<HTMLDivElement | null> }) {
   const [offer, setOffer] = useState<{ words: string; at: Anchor } | null>(null)
   const [card, setCard] = useState<{ words: string; at: Anchor } | null>(null)
@@ -257,7 +234,6 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
     if (!el) return
     let upTimer: ReturnType<typeof setTimeout> | null = null
     let clearTimer: ReturnType<typeof setTimeout> | null = null
-    // Once the drag that chose them ends, not at each word.
     const up = () => {
       if (upTimer) clearTimeout(upTimer)
       upTimer = setTimeout(() => {
@@ -332,12 +308,9 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                // Focus moves mid-keydown, so without this the Return's
-                // default action lands in the message box as a new line.
                 e.preventDefault()
                 addNote(agentId, { quote: card.words, comment: typed.trim(), draft: false })
                 close()
-                // Back to the message box: Return there sends the note.
                 viewOf(agentId)?.focus()
               } else if (e.key === 'Escape') {
                 e.stopPropagation()

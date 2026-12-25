@@ -371,7 +371,6 @@ describe('joinLive', () => {
     ...(seq === undefined ? {} : { seq, epoch }),
     event: { type: 'timeline', item: { type: 'assistant_message', text } },
   })
-  // As the clients do: each event joined unless the rows already hold it.
   type Shown = { items: Item[]; endCursor?: Cursor }
   const stream = (rows: Shown, events: Json[]) =>
     events.reduce<Shown>((shown, event) => {
@@ -387,7 +386,6 @@ describe('joinLive', () => {
   })
 
   it('leaves out the deltas a page loaded mid-turn already has', () => {
-    // ` wor` and `ld` were still queued for this client when the page was taken.
     const shown = stream(page, [say(3, ' wor'), say(4, 'ld'), say(5, '!')])
     expect(shown.items[1]).toMatchObject({ kind: 'assistant', text: 'Hello world!' })
     expect(shown.endCursor).toEqual({ epoch: 'a', seq: 5 })
@@ -468,7 +466,6 @@ describe('session-scoped todo projection', () => {
       },
     ]
     expect(activeTodos(items)).toEqual([step('step 1', true), step('step 2', true), step('step 3', false, 'step 3')])
-    // Docked view: zero incomplete cards inline; undocked view: only the latest incomplete card inline.
     expect([...visibleInlineTodos(items, true)]).toEqual([])
     expect([...visibleInlineTodos(items, false)]).toEqual([4])
 
@@ -478,7 +475,6 @@ describe('session-scoped todo projection', () => {
     ]
     expect(isTodoComplete(finished[5].kind === 'todo' ? finished[5].lines : [])).toBe(true)
     expect(activeTodos(finished)).toBeNull()
-    // Once completed, the settled milestone archives inline once (old incomplete card stays hidden).
     expect([...visibleInlineTodos(finished, true)]).toEqual([5])
     expect([...visibleInlineTodos(finished, false)]).toEqual([5])
   })
@@ -503,7 +499,6 @@ describe('session-scoped todo projection', () => {
   })
 })
 
-/** A stand-in for the service's rows: made of the stream as it makes them, paged as it pages them. */
 function service() {
   const rows: { start: number; end: number; item: Json }[] = []
   let seq = 0
@@ -552,7 +547,6 @@ describe('refreshTail', () => {
   const said = (t: TimelineTailState) =>
     t.items.map((i) => (i.kind === 'tool' ? `${i.callId}:${i.status}` : 'text' in i ? i.text : i.kind))
 
-  /** Refreshes `shown`; `during` is what happens before the answer to each ask is here. */
   async function refresh(
     from: ReturnType<typeof service>,
     shown?: TimelineTailState,
@@ -587,7 +581,6 @@ describe('refreshTail', () => {
     expect(first.items).toHaveLength(10)
     expect(first.hasOlder).toBe(true)
 
-    // Nothing new: the same rows, the very same array.
     expect((await refresh(from, first)).items).toBe(first.items)
 
     from.push(say('king'))
@@ -596,7 +589,6 @@ describe('refreshTail', () => {
     from.push(user(20))
     const next = await refresh(from, first)
     expect(from.asks.map((a) => a.direction)).toEqual(['tail', 'after', 'after'])
-    // The call that ended before the rows loaded is not put among them.
     expect(said(next)).toEqual([...said(first).slice(0, -2), 'late:completed', 'Working', 'm20'])
     expect(next.startCursor).toEqual(first.startCursor)
   })
@@ -649,7 +641,6 @@ describe('refreshTail', () => {
       ...Array.from({ length: 12 }, (_, n) => `m${n}`),
     ])
     expect(all.hasOlder).toBe(false)
-    // Loaded anew meanwhile: these no longer go before it.
     expect(withOlder({ ...shown, startCursor: { epoch: 'e', seq: 9 } }, first, from.page(olderAsk(first)))).toBeNull()
   })
 

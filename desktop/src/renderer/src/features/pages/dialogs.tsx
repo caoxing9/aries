@@ -1,9 +1,3 @@
-// The pages' dialogs: shadcn's dialog around a column as wide as each says (a
-// title, what it holds, Cancel and its own button at the foot). An update's
-// changes, importing projects, renaming a project, and another computer's
-// folders. (Reporting an issue and a workspace's labels are the frame's,
-// `features/shell`; where links open, the timeline's.)
-
 import {
   ArrowUpRight,
   ChevronDown,
@@ -41,10 +35,6 @@ import { renameProject } from './Projects'
 import { agoLong, importGroups } from './dialogLib'
 import { type ImportProject, importDefaults, importProjectsOf } from './records'
 
-// ---------------------------------------------------------------------------
-// The frame
-
-/** A dialog: its title, then what it holds, `width` wide (420 unless it says). */
 export function Sheet({
   open = true,
   onOpenChange = (o) => !o && closeDialog(),
@@ -76,7 +66,6 @@ export function Sheet({
   )
 }
 
-/** Cancel, then the dialog's own button, at its foot. */
 export function Actions({ children, onCancel = closeDialog }: { children?: ReactNode; onCancel?: () => void }) {
   return (
     <div className="flex justify-end gap-2">
@@ -92,13 +81,11 @@ const Hint = ({ children, className }: { children: ReactNode; className?: string
   <p className={cn('text-[13px] leading-[18px] text-muted-foreground', className)}>{children}</p>
 )
 
-/** Whether the computer connected to is this Mac (a space of it), not another one. */
 export function onThisMac(): boolean {
   const s = useHosts.getState().state
   return !s || !s.current || s.spaces.some((x) => x.id === s.current)
 }
 
-/** The connected computer's home folder, as its projects' paths show it, or `/`. */
 export function hostHome(): string {
   for (const p of Object.values(useApp.getState().projects)) {
     const m = /^\/(Users|home)\/[^/]+/.exec(p.rootPath)
@@ -107,10 +94,6 @@ export function hostHome(): string {
   return '/'
 }
 
-// ---------------------------------------------------------------------------
-// An update
-
-/** A change's kind, from its title's conventional-commit type: its label and its tag's color. */
 const KINDS: Record<string, { label: string; className: string }> = {
   feat: { label: 'Added', className: 'bg-primary/12 text-primary' },
   fix: { label: 'Fixed', className: 'bg-success/12 text-success' },
@@ -119,7 +102,6 @@ const KINDS: Record<string, { label: string; className: string }> = {
 }
 const OTHER_KIND = { label: 'Improved', className: 'bg-foreground/[0.07] text-muted-foreground' }
 
-/** `fix(desktop): a row's hover` as its kind and `A row's hover`. */
 function changeOf(title: string): { kind: { label: string; className: string }; text: string } {
   const m = /^(\w+)(?:\([^)]*\))?!?:\s*(.+)$/.exec(title)
   if (!m) return { kind: OTHER_KIND, text: title }
@@ -137,7 +119,6 @@ function releaseDate(iso: string | undefined, zh: boolean): string {
 
 const RELEASES_PAGE = 'https://github.com/caoxing9/aries/releases'
 
-/** One release: its version and date over a hairline, then each change with its kind. */
 function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean }) {
   return (
     <section className="flex flex-col gap-2.5">
@@ -188,12 +169,10 @@ function UpdateDialog() {
   const [state, setState] = useState<Awaited<ReturnType<typeof window.aries.updates.state>> | null>(null)
   const [current, setCurrent] = useState('')
   const [installing, setInstalling] = useState(false)
-  // The releases since this one, from GitHub; `null` when they could not be read (the feed's notes then), `undefined` while loading.
   const [releases, setReleases] = useState<ReleaseNotes[] | null | undefined>(undefined)
   useEffect(() => {
     void window.aries.updates.state().then(setState)
     void window.aries.appInfo().then((a) => setCurrent(a.version))
-    // A release newer than the downloaded one, looked for now: once fetched, this shows it instead.
     void window.aries.updates.check()
     return window.aries.updates.onState(setState)
   }, [])
@@ -234,7 +213,6 @@ function UpdateDialog() {
         showCloseButton={false}
         className="flex max-h-[80vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
         style={{ width: 'min(540px, 92vw)' }}
-        // Its own button takes the focus (Return restarts), not the first link.
         onOpenAutoFocus={(e) => {
           e.preventDefault()
           ;(e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-update-primary]')?.focus()
@@ -305,9 +283,6 @@ function UpdateDialog() {
     </Dialog>
   )
 }
-
-// ---------------------------------------------------------------------------
-// Import projects
 
 function SourceMark({ source }: { source: string }) {
   return (
@@ -574,10 +549,6 @@ function ImportProjectsDialog() {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Rename
-
-/** One line of text to change, Return or Save takes it. */
 export function RenameSheet({
   title,
   current,
@@ -614,14 +585,6 @@ export function RenameSheet({
   )
 }
 
-// ---------------------------------------------------------------------------
-// Another computer's folders
-
-/**
- * The folders of the connected computer when it is not this Mac, browsed
- * from its home folder: a press goes into one, the arrow goes up, and the
- * button takes the folder shown (`confirm` names it: "Add “{}”").
- */
 export function HostFolders({ confirm, onPick }: { confirm: string; onPick: (path: string) => void }) {
   const [cwd, setCwd] = useState(hostHome)
   const [folders, setFolders] = useState<string[] | null>(null)
@@ -689,9 +652,6 @@ export function HostFolders({ confirm, onPick }: { confirm: string; onPick: (pat
   )
 }
 
-// ---------------------------------------------------------------------------
-
-/** The dialog open now, mounted once over the app. */
 export function PageDialogs() {
   const dialog = useDialog((s) => s.dialog)
   if (!dialog) return null

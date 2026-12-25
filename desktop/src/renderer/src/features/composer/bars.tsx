@@ -1,8 +1,3 @@
-// What stands around the message box:
-// the queue over it, the send-as menu and the stop square in it, under it
-// where the agent works and its context, a plan near its limit over it, a
-// session open elsewhere, and a chip's preview.
-
 import {
   ArrowUp,
   Check,
@@ -36,11 +31,6 @@ import { chipName, segments } from './doc'
 
 const NO_QUEUE: Queued[] = []
 
-/**
- * An attachment's chip in a sent or queued line: a thumbnail or a file's
- * glyph, and its name. A picture's shows the picture under the pointer and,
- * pressed, full size (`onOpen`).
- */
 export function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpen?: () => void }) {
   const chip = (
     <span
@@ -73,7 +63,6 @@ function RowButton({
   children,
 }: {
   label: string
-  /** Its shortcut, after the label in the tooltip. */
   keys?: string
   onClick: () => void
   children: React.ReactNode
@@ -95,11 +84,6 @@ function RowButton({
   )
 }
 
-/**
- * The messages queued for the agent, each to edit, steer or take back: one
- * card over the composer, what becomes of them said once; two or more fold
- * to the one sent next.
- */
 export function QueueTrack({ agent }: { agent: Agent }) {
   const queue = useConversation((s) => s.queues[agent.id] ?? NO_QUEUE)
   const held = useConversation((s) => !!s.held[agent.id])
@@ -115,8 +99,6 @@ export function QueueTrack({ agent }: { agent: Agent }) {
       ? tf('Queued · {}, sent one by one as each turn ends', queue.length)
       : t('Queued · sent when this turn ends')
   return (
-    // 6px round the head's highlight on every side (14 − 6 = its 8px corners),
-    // its icon in line with the messages' text under it.
     <div className="mb-2 rounded-[14px] border bg-card px-3 pt-1.5 pb-1" data-testid="queue">
       {many ? (
         <button
@@ -132,7 +114,6 @@ export function QueueTrack({ agent }: { agent: Agent }) {
           />
         </button>
       ) : (
-        // One message: nothing to open, so not a button.
         <div className="flex h-6 items-center gap-1.5">
           <History className="size-3 shrink-0 text-muted-foreground/70" />
           <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
@@ -151,7 +132,6 @@ export function QueueTrack({ agent }: { agent: Agent }) {
         })
         return (
           <div key={m.id} className="flex min-h-8 items-center gap-0.5">
-            {/* One line, cut at its end; inline, so the spaces round a chip stay. */}
             <div className="min-w-0 flex-1 truncate text-[13px] leading-8 text-foreground">
               {line}
               {thumbs.map(([name, thumb]) => (
@@ -185,7 +165,6 @@ const WORDS: Record<SendBehavior, [string, string]> = {
   queue: ['Queue', 'After this turn ends'],
 }
 
-/** While the agent works and there is a message: how it goes, this once, the setting's way checked. */
 export function SendAs({ onSend }: { onSend: (behavior: SendBehavior) => void }) {
   const now = useSettings((s) => s.sendBehavior)
   useZh()
@@ -216,7 +195,6 @@ export function SendAs({ onSend }: { onSend: (behavior: SendBehavior) => void })
   )
 }
 
-/** A count of tokens, short, as the language writes it: `6.1万` / `100万`, `61K` / `1M`. */
 export function tokens(n: number, zh = isZh()): string {
   if (zh && n >= 10_000) {
     const w = n / 10_000
@@ -227,10 +205,8 @@ export function tokens(n: number, zh = isZh()): string {
   return String(n)
 }
 
-/** Amber from 80%, red from 90%. */
 const tone = (pct: number) => (pct >= 90 ? 'text-destructive' : pct >= 80 ? 'text-warning' : 'text-muted-foreground')
 
-/** A 14-point ring filled to `pct`, in the text colour. */
 export function Ring({ pct, className }: { pct: number; className?: string }) {
   const r = 6
   const c = 2 * Math.PI * r
@@ -253,7 +229,6 @@ export function Ring({ pct, className }: { pct: number; className?: string }) {
   )
 }
 
-/** The agent's context beside its controls: a ring and its percentage; under the pointer a card with the tokens. */
 export function ContextMeter({ agent }: { agent: Agent }) {
   useZh()
   if (!agent.contextUsed || !agent.contextMax) return null
@@ -298,18 +273,12 @@ export function ContextMeter({ agent }: { agent: Agent }) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// A plan near its limit
-
 export const useLimits = create_()
 
 function create_() {
-  // A small store of the providers' plan readings, refreshed now and then.
   let list: ProviderUsage[] = []
   const listeners = new Set<() => void>()
   const tell = () => listeners.forEach((l) => l())
-  // At the next reset of a window read: drawn again (a window past its reset shows nothing of the one before, see
-  // `limitWindow`) and read again, not at the next 10 minutes.
   let atReset: ReturnType<typeof setTimeout> | undefined
   const untilNextReset = () => {
     clearTimeout(atReset)
@@ -338,7 +307,6 @@ function create_() {
   let started = false
   return {
     get: () => list,
-    /** Asks again now (the usage pill's Refresh). */
     refresh: () => void load(),
     subscribe(l: () => void) {
       if (!started) {
@@ -356,7 +324,6 @@ export { limitWindow }
 
 const heard = new Set<string>()
 
-/** Over the composer, as Claude Code's: once the agent's plan is near a limit, which and when it starts again. */
 export function LimitBanner({ provider, model }: { provider: string; model?: string }) {
   const [, tick] = useState(0)
   useZh()
@@ -414,17 +381,12 @@ export function LimitBanner({ provider, model }: { provider: string; model?: str
   )
 }
 
-// ---------------------------------------------------------------------------
-// A chip's preview
-
-/** A size for people: bytes, KB or MB. */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** A picture fills the window over a dim; a file shows a card with its type, size and state, and Remove. */
 export function ChipPreview() {
   const preview = useComposerUi((s) => s.preview)
   const a = useConversation((s) => (preview ? s.attachments[preview.key]?.find((x) => x.id === preview.id) : undefined))

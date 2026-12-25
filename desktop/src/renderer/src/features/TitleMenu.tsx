@@ -1,10 +1,3 @@
-// The open conversation's title, as Claude's: pressed, where it works (the
-// computer, the folder, the branch). They don't change once a
-// conversation starts, so, as in
-// Claude's, the composer keeps only what each message can change (the
-// model, the effort, the access mode, the context), and the changes made
-// show in the header, at its right.
-
 import {
   AppWindow,
   Archive,
@@ -40,7 +33,6 @@ import { fork } from './conversation/store'
 import { openSideChatDialog } from './orchestration'
 import { useHosts } from './hosts/store'
 
-/** The computer it works on: the host's name, as the hosts list has it, or the service's. */
 function useHostName(): string {
   const conn = useApp((s) => s.conn)
   const hosts = useHosts((s) => s.state)
@@ -77,7 +69,6 @@ function Row({
   )
 }
 
-/** A menu row with its letter at the right: pressed while the menu is open, it runs (as Claude's). */
 function Lettered({
   icon,
   label,
@@ -100,12 +91,6 @@ function Lettered({
   )
 }
 
-/**
- * The open conversation's title, as Claude's: pressed, it turns into a field
- * to rename it in place (Return keeps it, Escape leaves it); the chevron
- * beside it opens what can be done with the conversation (where it works,
- * rename, fork, archive; each with its letter).
- */
 export function TitleMenu({ title, workspace, agent }: { title: string; workspace: Workspace; agent?: Agent }) {
   useZh()
   const host = useHostName()
@@ -115,7 +100,6 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState(title)
   const field = useRef<HTMLInputElement>(null)
-  // Pressed in the menu, the field opens once the menu has closed (it takes the focus back otherwise).
   const renameNext = useRef(false)
   const startRename = () => {
     if (!agent) return
@@ -125,7 +109,6 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
   useEffect(() => {
     if (editing) field.current?.select()
   }, [editing])
-  // Another conversation: no field left open on it.
   useEffect(() => setEditing(false), [agent?.id])
   const save = () => {
     setEditing(false)

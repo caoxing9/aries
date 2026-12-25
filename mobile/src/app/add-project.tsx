@@ -1,7 +1,3 @@
-// Adding a project from the phone: the computer's folders, browsed from its
-// home folder (a tap goes in, the arrow goes up) or found by name, and the
-// folder shown added as a project.
-
 import { Stack, router } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native'
@@ -30,7 +26,6 @@ export default function AddProject() {
     void hostHome().then(setCwd)
   }, [])
 
-  // The folder shown: its folders.
   useEffect(() => {
     if (!cwd) return
     let live = true
@@ -44,7 +39,6 @@ export default function AddProject() {
     }
   }, [cwd])
 
-  // What is typed: a path (`/…`, `~/…`), else a name in the folder shown.
   const searching = !!query.trim()
   useEffect(() => {
     const q = query.trim()
@@ -152,7 +146,6 @@ export default function AddProject() {
   )
 }
 
-/** A folder as a row of the card; a tap goes into it. */
 function FolderRow({
   path,
   first,

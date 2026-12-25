@@ -1,7 +1,3 @@
-// A file of the workspace shown as what it is, not as text: a PDF in Chromium's viewer, a video or a sound in its
-// player. Images are the files panel's own (`ImagePreview`).
-
-/** The preview a file gets past an image's, by its extension: its type, or `undefined` for text and kinds not drawn here. */
 export function previewType(path: string): string | undefined {
   const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
   switch (ext) {
@@ -31,7 +27,6 @@ export function previewType(path: string): string | undefined {
   }
 }
 
-/** The file at `url` (its bytes, fetched whole) as its kind shows it. */
 export function FilePreview({ url, type, name }: { url: string; type: string; name: string }) {
   if (type === 'application/pdf')
     return (

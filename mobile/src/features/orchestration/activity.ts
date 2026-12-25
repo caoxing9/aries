@@ -1,6 +1,3 @@
-// Live activity & shared 1-second elapsed timer utilities for running supervised
-// orchestration workers on mobile (aligned with desktop's activity.ts).
-
 import { useEffect, useRef, useState } from 'react'
 import { workerActivitySummary as baseWorkerActivitySummary } from '@aries/core/activity'
 import type { Agent } from '@aries/core/model'
@@ -8,9 +5,6 @@ import { formatElapsedMs } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { useActive } from '@/lib/app'
 
-// Single shared 1-second ticker so many concurrent running workers never spawn N intervals.
-// It only runs while the app is in front: backgrounded it stops, and coming back it ticks
-// once at once (so every clock catches up) and resumes.
 let tickTimer: ReturnType<typeof setInterval> | null = null
 const tickListeners = new Set<() => void>()
 let tickForeground = true
@@ -60,14 +54,8 @@ export function subscribeTick(cb: () => void): () => void {
   }
 }
 
-/** Formats elapsed milliseconds compactly: `0s`, `4s`, `42s`, `1m 12s`. */
 export const formatElapsed = formatElapsedMs
 
-/**
- * Subscribes to the shared 1s clock while `active` is true and returns compact elapsed text.
- * Anchors cleanly to `sinceIso` (e.g. `lastUserMessageAt || createdAt`) and re-anchors whenever
- * `anchorKey` or `sinceIso` changes (e.g. featured worker switching or starting a follow-up turn).
- */
 export function useElapsed(active: boolean, sinceIso?: string, anchorKey?: string): string {
   const [, bump] = useState(0)
   const startRef = useRef<number | null>(null)
@@ -94,7 +82,6 @@ export function useElapsed(active: boolean, sinceIso?: string, anchorKey?: strin
   return formatElapsed(Math.max(0, Date.now() - startRef.current))
 }
 
-/** Extracts a crisp 1-line human-readable description of what a worker is doing right now. */
 export function workerActivitySummary(worker: Agent, items?: readonly Item[]): string {
   return baseWorkerActivitySummary(worker, items, {
     maxLine: 68,

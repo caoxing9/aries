@@ -12,7 +12,6 @@ import {
 } from './markAscii'
 import { MARK_VIEW } from './mark'
 
-/** Where a part is in a frame: each cell of it, its row and column. */
 const cells = (frame: AsciiFrame, part: string) =>
   frame.parts.flatMap((row, r) => row.flatMap((p, c) => (p === part ? [[r, c] as const] : [])))
 
@@ -26,7 +25,6 @@ describe('the suspenders typed out', () => {
         expect(line).toHaveLength(ASCII_GRID.cols)
         expect(frame.parts[r]).toHaveLength(ASCII_GRID.cols)
         expect(frame.runs[r].map((run) => run.text).join('')).toBe(line)
-        // A blank where nothing is, and only there.
         frame.parts[r].forEach((part, c) => expect(line[c] === ' ').toBe(part === ' '))
       })
     }
@@ -48,17 +46,14 @@ describe('the suspenders typed out', () => {
     expect(Math.max(...hair.map(([r]) => r))).toBeLessThan(Math.max(...top.map(([r]) => r)))
     expect(hair.some(([r, c]) => rest.text[r][c] === '@')).toBe(true)
     expect(top.some(([r, c]) => ASCII_CODE.includes(rest.text[r][c]) && /[a-z]/.test(rest.text[r][c]))).toBe(true)
-    // The straps: going down to the middle from each side, then straight down.
     const strap = cells(rest, 'strap').map(([r, c]) => rest.text[r][c])
     for (const ch of ['\\', '/', '|']) expect(strap).toContain(ch)
     expect(cells(rest, 'ball').some(([r, c]) => rest.text[r][c] === 'O')).toBe(true)
-    // The top's code goes on a step a frame.
     const at = (i: number) => cells(asciiDanceAt(i), 'top').map(([r, c]) => asciiDanceAt(i).text[r][c])
     expect(at(30).join('')).not.toBe(at(31).join(''))
   })
 
   it('dances: on one leg to begin with, both feet down wide, the strap hanging after the squat', () => {
-    // The lowest shoes: on one leg only the left is down; standing wide, both are.
     const lowest = (frame: AsciiFrame) => {
       const shoes = cells(frame, 'shoe')
       const r = Math.max(...shoes.map(([row]) => row))
@@ -69,7 +64,6 @@ describe('the suspenders typed out', () => {
     const wide = lowest(asciiDanceAt(9))
     expect(wide.some((c) => c < middle)).toBe(true)
     expect(wide.some((c) => c > middle)).toBe(true)
-    // Slipped off, the right strap hangs: what of the straps is right of the stem is lower down the back.
     const right = (frame: AsciiFrame) => {
       const strap = cells(frame, 'strap')
       const stem = Math.min(...strap.filter(([r]) => r === Math.max(...strap.map(([q]) => q))).map(([, c]) => c))

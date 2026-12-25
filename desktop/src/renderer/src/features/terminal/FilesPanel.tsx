@@ -1,7 +1,3 @@
-// The explorer's Files page:
-// the workspace's tree, read again each time the page opens. A file opens
-// as a tab of the workspace (`FilePane`), not in here.
-
 import { useEffect } from 'react'
 import type { Workspace } from '@aries/core/model'
 import { FileTree } from './FileTree'

@@ -1,9 +1,3 @@
-// A shared space's monthly spending cap and its dialog: USD a calendar
-// month, at API list prices;
-// past it, the devices the space is shared with cannot send messages or
-// start conversations there until the next month (the bridge refuses them,
-// `src/main/usageScan.ts`). Reading stays, and this Mac is not limited.
-
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
@@ -24,7 +18,6 @@ export async function refreshSpaceLimits(): Promise<void> {
   } catch {}
 }
 
-/** Keeps the caps and the spends fresh while a page shows them (the spend is measured every five minutes). */
 export function useSpaceLimitsLive(): SpaceLimits {
   useEffect(() => {
     void refreshSpaceLimits()
@@ -34,7 +27,6 @@ export function useSpaceLimitsLive(): SpaceLimits {
   return useSpaceLimits()
 }
 
-/** What a space's row says of its month: `$12.30 of $50 this month`, `limit reached`, or its cap alone. */
 export function capWords(limits: SpaceLimits, home: string | undefined): string[] {
   if (!home) return []
   const s = limits.spends[home]

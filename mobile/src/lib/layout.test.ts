@@ -32,7 +32,6 @@ describe('deriveLayout', () => {
     const l = deriveLayout({ width: 834, height: 1194, isPad: true, metrics: null })
     expect(l).toEqual({ mode: 'split', sidebarWidth: 280, gap: 0, atFold: false, minWidth: 240, maxWidth: 420 })
     expect(deriveLayout({ width: 1194, height: 834, isPad: true, metrics: null }).sidebarWidth).toBe(380)
-    // Slide Over, a third of Split View: a phone's.
     expect(deriveLayout({ width: 320, height: 1194, isPad: true, metrics: null }).mode).toBe('phone')
     expect(deriveLayout({ width: 507, height: 834, isPad: true, metrics: null }).mode).toBe('phone')
   })
@@ -95,7 +94,6 @@ describe('a dragged sidebar', () => {
     expect(at(300)).toBe(300)
     expect(at(100)).toBe(240)
     expect(at(900)).toBe(420)
-    // A narrower window keeps the conversation its least.
     expect(at(420, 700)).toBe(380)
   })
 

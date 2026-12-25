@@ -1,12 +1,7 @@
-// The GitHub pages' pieces: a segmented control, a chip, a person (their
-// picture and login), a message, and a pull request's state mark.
-
 import { Image } from 'expo-image'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { t } from '@/lib/i18n'
 
-// The chosen segment stands a little off the track. Android draws no shadow from iOS's shadow props: its
-// own elevation, the lowest step.
 const LIFT =
   Platform.OS === 'android'
     ? { elevation: 1 }
@@ -92,7 +87,6 @@ export function Message({ text, tone }: { text: string; tone?: Tone }) {
   )
 }
 
-/** A pull request's state: its icon, tone and word. */
 export function stateMark(state: string, draft: boolean): { sf: string; md: string; tone: Tone; word: string } {
   switch (state.toLowerCase()) {
     case 'merged':

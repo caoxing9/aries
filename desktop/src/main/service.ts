@@ -1,10 +1,3 @@
-// Finding and starting `aries-service`, and reading where it listens.
-//
-// `daemon start` spawns the service in the background (once per home) and
-// returns when it is up; it then
-// writes `aries.pid` (its address) and `local-credential` (the token a
-// client says hello with) into its home.
-
 import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -15,28 +8,18 @@ import type { EndpointResult } from '../shared/bridge'
 
 const run = promisify(execFile)
 
-/** The service's home: `ARIES_SERVICE_HOME`, else `~/.aries/service`. */
 export function serviceHome(): string {
   return process.env.ARIES_SERVICE_HOME || join(homedir(), '.aries', 'service')
 }
 
-/** A program's file name: `.exe` on Windows. */
 const exe = (name: string): string => (process.platform === 'win32' ? `${name}.exe` : name)
 
-/**
- * The service program: `ARIES_SERVICE_BIN`; inside a packaged app, the one
- * it carries; in development, the workspace's `target/` build; else the
- * first on `PATH`.
- */
 export function serviceProgram(): string | null {
   const candidates = [
     process.env.ARIES_SERVICE_BIN,
     process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, exe('aries-service')),
-    // `Resources/service/`, beside the plugins that come with it
-    // (`scripts/stage-service.sh`).
     app.isPackaged ? join(process.resourcesPath, 'service', exe('aries-service')) : undefined,
     app.isPackaged ? join(process.resourcesPath, exe('aries-service')) : undefined,
-    // `desktop/` sits in the Cargo workspace.
     join(app.getAppPath(), '..', 'target', 'debug', exe('aries-service')),
     join(app.getAppPath(), '..', 'target', 'release', exe('aries-service')),
     ...(process.env.PATH ?? '')
@@ -47,11 +30,6 @@ export function serviceProgram(): string | null {
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
 
-/**
- * The peer to peer endpoint's program (`aries-p2p`, crates/aries-p2p):
- * beside the service, as `scripts/stage-service.sh` puts it, or the
- * workspace's build; `null` when there is none (no peer to peer).
- */
 export function p2pProgram(): string | null {
   const candidates = [
     process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, exe('aries-p2p')),
@@ -64,12 +42,6 @@ export function p2pProgram(): string | null {
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
 
-/**
- * The `PATH` the service runs with. An app opened from the Finder has only
- * the system's, and the service looks for `claude`, `codex` and `node` on
- * what it is given: so the program's own folder, the login shell's `PATH`,
- * this process's, and the usual install folders.
- */
 let shellPath: string[] | undefined
 function servicePath(program: string): string {
   if (shellPath === undefined) {
@@ -102,11 +74,6 @@ function servicePath(program: string): string {
 
 const unixDirs = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
-/**
- * Where Windows' installers put the agents' CLIs and their tools: npm's
- * global folder, Codex's and Antigravity's PowerShell installers, Grok
- * Build's, Node and Git.
- */
 function windowsDirs(home: string): string[] {
   const { APPDATA, LOCALAPPDATA, ProgramFiles } = process.env
   return [
@@ -119,7 +86,6 @@ function windowsDirs(home: string): string[] {
   ].filter((dir): dir is string => !!dir)
 }
 
-/** `PATH` of `env`, under whatever case Windows gave its name (`Path`). */
 function pathOf(env: NodeJS.ProcessEnv): string {
   const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH')
   return (key && env[key]) || ''
@@ -133,24 +99,15 @@ function realpathSafe(path: string): string {
   }
 }
 
-/**
- * The environment the service starts with, and so its agents: without what a
- * parent agent session leaves behind (its gateway and token would become
- * every new agent's).
- */
 export function serviceEnv(program: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_AGENT_|CODEX_)/.test(key) && key !== 'CODEX_HOME') continue
     if (['CLAUDECODE', 'CLAUDE_EFFORT', 'CLAUDE_PID', 'ELECTRON_RUN_AS_NODE'].includes(key)) continue
-    // One `PATH`: on Windows it may be `Path`, and two of them in a
-    // child's environment would leave which one it reads to chance.
     if (key.toUpperCase() === 'PATH') continue
     env[key] = value
   }
   env.PATH = servicePath(program)
-  // The user's folder, which the service and the tools it runs read from
-  // `HOME`; Windows sets only `USERPROFILE`.
   if (process.platform === 'win32' && !env.HOME) env.HOME = homedir()
   return env
 }
@@ -166,7 +123,6 @@ function readEndpoint(home: string): { url: string; token: string } | null {
   }
 }
 
-/** `daemon stop` for `home`, waited for (an old home, before it moves: `migrate.ts`). */
 export function stopNow(home: string): void {
   const program = serviceProgram()
   if (program)
@@ -178,15 +134,12 @@ export function stopNow(home: string): void {
     })
 }
 
-/** The start under way, by home. */
 const starting = new Map<string, Promise<void>>()
 
-/** `daemon start` for the home: a no-op when its service already runs. */
 async function start(home: string): Promise<void> {
   return daemon('start', home)
 }
 
-/** `daemon start` or `daemon stop` for the service of `home`. */
 export async function daemon(command: 'start' | 'stop', home: string): Promise<void> {
   const program = serviceProgram()
   if (!program) throw new Error('aries-service was not found. Build it with `cargo build -p aries-service`.')
@@ -207,15 +160,10 @@ export async function daemon(command: 'start' | 'stop', home: string): Promise<v
   }
 }
 
-/**
- * Where the service listens, starting it first. Asked again on every
- * reconnect: a restarted service has a new port and a new token.
- */
 export async function endpoint(): Promise<EndpointResult> {
   return endpointIn(serviceHome())
 }
 
-/** Where the service of `home` (a space's) listens, starting it first. */
 export async function endpointIn(home: string): Promise<EndpointResult> {
   try {
     let pending = starting.get(home)

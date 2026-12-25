@@ -1,9 +1,3 @@
-// Pull requests on GitHub, through this computer's `gh` (its own sign-in:
-// Aries keeps no token): the
-// inbox of those that involve the user, one pull request, its diff, its
-// checks, an action (merge, squash, rebase, draft, ready, close, reopen) and
-// a comment. Each answer is the JSON the page's views read.
-
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -17,7 +11,6 @@ type Json = Record<string, unknown>
 const MAX_DIFF_BYTES = 2 * 1024 * 1024
 const ACTIONS = ['merge', 'squash', 'rebase', 'draft', 'ready', 'close', 'reopen']
 
-/** `owner/name`, as GitHub writes them. */
 export function validRepo(repo: unknown): repo is string {
   if (typeof repo !== 'string') return false
   const parts = repo.split('/')
@@ -25,7 +18,6 @@ export function validRepo(repo: unknown): repo is string {
   return parts.length === 2 && ok(parts[0]) && ok(parts[1])
 }
 
-/** `owner/name` of a GitHub remote (`git@github.com:o/n.git`, `https://github.com/o/n`). */
 export function repoOfRemote(remote: string): string | null {
   const m = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)(.+)$/.exec(remote.trim())
   if (!m) return null
@@ -33,7 +25,6 @@ export function repoOfRemote(remote: string): string | null {
   return validRepo(repo) ? repo : null
 }
 
-/** Where `gh` is: an app opened from the Finder has only the system's PATH. */
 function ghPath(): string | null {
   const home = homedir()
   const dirs = [
@@ -112,7 +103,6 @@ const arr = (v: unknown, k: string): unknown[] => {
 const names = (labels: unknown[]): string[] => labels.map((l) => s(l, 'name')).filter(Boolean)
 const login = (x: unknown): string => s((x as Json | null)?.author, 'login')
 
-/** A pull request's conversation: its comments and its reviews (those that say something, or decide), oldest first. */
 export function discussion(v: unknown): Json[] {
   const out: Json[] = arr(v, 'comments').map((c) => ({
     author: login(c),
@@ -128,7 +118,6 @@ export function discussion(v: unknown): Json[] {
   return out.sort((a, b) => String(a.at).localeCompare(String(b.at)))
 }
 
-/** A row of `statusCheckRollup` (a check run or a commit status): its name, workflow, how it went and its page. */
 export function checkJson(c: unknown): Json {
   const ended = s(c, 'conclusion').toUpperCase()
   const state = s(c, 'state').toUpperCase()
@@ -179,7 +168,6 @@ async function view(repo: string, number: number): Promise<Json> {
   }
 }
 
-/** Whether a pull request as read shows `action` done. */
 export function shows(action: string, v: Json): boolean {
   const state = String(v.state ?? '').toUpperCase()
   switch (action) {
@@ -200,13 +188,8 @@ export function shows(action: string, v: Json): boolean {
   }
 }
 
-/** Waits between reads of a pull request just acted on. */
 export const SETTLE_WAITS = [600, 1000, 1500, 2000, 3000]
 
-/**
- * The pull request after `action`: GitHub's reads lag its writes, so a merge
- * just done can still read open. Read again until it shows, a few times.
- */
 async function settledView(repo: string, number: number, action: string): Promise<Json> {
   let v = await view(repo, number)
   for (const wait of SETTLE_WAITS) {
@@ -217,7 +200,6 @@ async function settledView(repo: string, number: number, action: string): Promis
   return v
 }
 
-/** Does `op` with this computer's `gh`. */
 export async function runGithub(op: GithubOp): Promise<Json> {
   if (op.op !== 'inbox' && op.op !== 'repo') {
     if (!validRepo(op.repo)) throw new Error('Not a repository')
@@ -302,9 +284,7 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         repo,
         '--state',
         state,
-        // Asked of GitHub, not picked from the list: one's own may be older than the newest `limit`.
         ...(op.mine === true ? ['--author', '@me'] : []),
-        // Merged ones are closed too, to `gh`: they would fill the list.
         ...(state === 'closed' ? ['--search', '-is:merged'] : []),
         '--limit',
         limit,
@@ -331,7 +311,6 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         ]
       })
       items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      // `mine` again: how a phone knows this computer's Aries asked for them alone.
       return { items, local: { [repo]: op.root }, ...(op.mine === true ? { mine: true } : {}) }
     }
     case 'view':
@@ -341,7 +320,6 @@ export async function runGithub(op: GithubOp): Promise<Json> {
       const truncated = Buffer.byteLength(patch) > MAX_DIFF_BYTES
       if (truncated) {
         patch = Buffer.from(patch).subarray(0, MAX_DIFF_BYTES).toString()
-        // At a file's start, so no file shows half.
         const cut = patch.lastIndexOf('\ndiff --git ')
         if (cut > 0) patch = patch.slice(0, cut + 1)
       }

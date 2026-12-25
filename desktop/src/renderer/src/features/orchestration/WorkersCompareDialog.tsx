@@ -1,8 +1,3 @@
-// Universal side-by-side comparison modal for 2–3 supervised workers under a
-// parent conversation: renders provider/model/routeReason metadata, rendered
-// Markdown replies, produced artifacts or git diff stats (+ clickable diff
-// preview), and 1-click Send to main / Publish / Apply / Copy actions.
-
 import {
   AlertTriangle,
   Check,
@@ -115,7 +110,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
       className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card/60"
       data-testid={`compare-column-${worker.id}`}
     >
-      {/* Column header */}
       <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/25 px-4 py-3">
         <div className="flex items-center gap-2">
           {activeRun ? <Spark size={13} /> : <StatusDot status={dot} />}
@@ -184,7 +178,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
         </div>
       </div>
 
-      {/* Scrollable reply body */}
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
         {latestReply ? (
           <Markdown text={latestReply} className="text-[13px] leading-relaxed" />
@@ -203,7 +196,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
         )}
       </div>
 
-      {/* Diff / Artifact summary strip */}
       {(hasDiff || artifacts.length > 0) && (
         <div className="flex shrink-0 flex-col gap-1.5 border-t bg-muted/20 px-4 py-2.5 text-[12px]">
           {hasDiff && diff && (
@@ -249,7 +241,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
         </div>
       )}
 
-      {/* Column footer 1-click actions */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-card/80 px-3 py-2.5">
         <Button
           size="sm"
@@ -308,14 +299,12 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
     return pickDefaultCompareWorkers(workers, 3)
   })
 
-  // Keep selectedIds synced if a worker gets archived while the dialog is open.
   const visibleWorkers = useMemo(() => {
     const map = new Map(workers.map((w) => [w.id, w]))
     const picked = selectedIds.map((id) => map.get(id)).filter((w): w is Agent => !!w)
     return picked.length > 0 ? picked : workers.slice(0, 3)
   }, [selectedIds, workers])
 
-  // Lazily load timelines for every displayed comparison column.
   const visibleKey = visibleWorkers.map((w) => w.id).join('\0')
   useEffect(() => {
     const ids = visibleKey ? visibleKey.split('\0') : []
@@ -352,7 +341,6 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
           <DialogCloseButton className="ml-auto -mr-1.5" />
         </DialogHeader>
 
-        {/* Worker selector pill bar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/20 px-5 py-2.5">
           {workers.map((w) => {
             const active = visibleWorkers.some((v) => v.id === w.id)
@@ -380,7 +368,6 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
           })}
         </div>
 
-        {/* Multi-column comparison grid */}
         <div className={cn('grid min-h-0 flex-1 gap-4 overflow-hidden p-4', gridCols)}>
           {visibleWorkers.map((w) => (
             <CompareColumn key={w.id} parent={parent} worker={w} />

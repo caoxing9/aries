@@ -1,19 +1,7 @@
-// When a schedule runs, picked without writing cron: every so often, every
-// day at a time, or on days of the week at a time. What is sent to the
-// service is still a cron expression (`0 9 * * 1-5`), with the time zone of
-// this device: the service reads an expression without one as UTC. Its words
-// are in English or Chinese, as the UI's language is (`zh` to ask for one).
-
 import { isZh } from '@/i18n'
 
 export type Time = [hour: number, minute: number]
 
-/**
- * "Every `minutes`", as the service takes it: a cron step where the clock
- * divides evenly by it (every 15 minutes, every 6 hours), on the quarter or
- * the hour; otherwise a plain interval (`every:<ms>`), counted from when
- * the schedule is made.
- */
 export function every(minutes: number): string {
   const m = Math.max(1, Math.floor(minutes))
   if (m < 60 && 60 % m === 0) return `*/${m} * * * *`
@@ -22,7 +10,6 @@ export function every(minutes: number): string {
   return `every:${m * 60_000}`
 }
 
-/** An interval of milliseconds in words. */
 export function intervalWords(ms: number, zh = isZh()): string {
   const [n, unit, cn] =
     ms >= 86_400_000 && ms % 86_400_000 === 0
@@ -34,7 +21,6 @@ export function intervalWords(ms: number, zh = isZh()): string {
   return n === 1 ? `Every ${unit}` : `Every ${n} ${unit}s`
 }
 
-/** A time of day as typed: `9`, `9:30`, `09.30`, `930`, `9：30`. */
 export function parseTime(typed: string): Time | null {
   const t = typed.trim()
   const digits = (s: string): number | null => (/^\d{1,2}$/.test(s) ? Number(s) : null)
@@ -48,7 +34,6 @@ export function parseTime(typed: string): Time | null {
     return null
     // oxlint-disable-next-line no-control-regex
   } else if (t.length >= 3 && /^[\x00-\x7f]+$/.test(t)) {
-    // `930`: the last two digits are the minutes.
     hour = digits(t.slice(0, -2))
     minute = digits(t.slice(-2))
   } else {
@@ -61,10 +46,8 @@ export function parseTime(typed: string): Time | null {
 
 export const formatTime = ([h, m]: Time): string => `${h}:${String(m).padStart(2, '0')}`
 
-/** Every day at a time. */
 export const daily = ([hour, minute]: Time): string => `${minute} ${hour} * * *`
 
-/** On `days` (0 is Sunday) at a time; none of them is no schedule, all of them is every day. */
 export function weekly(days: number[], time: Time): string | null {
   const list = [...new Set(days.map((d) => d % 7))].sort((a, b) => a - b)
   if (list.length === 0) return null
@@ -73,12 +56,9 @@ export function weekly(days: number[], time: Time): string | null {
   return `${time[1]} ${time[0]} * * ${list.join(',')}`
 }
 
-/** What the form shows for an expression: how it repeats and with what. */
 export type Picked =
-  /** Every `count` of a unit of minutes (1, 60 or 1440). */
   | { kind: 'every'; count: number; unit: 1 | 60 | 1440 }
   | { kind: 'daily'; time: Time }
-  /** Days (0 is Sunday) and a time. */
   | { kind: 'weekly'; days: number[]; time: Time }
   | { kind: 'custom'; expression: string }
 
@@ -89,7 +69,6 @@ const step = (s: string): number | null => {
 }
 const number = (s: string, below: number): number | null => (/^\d+$/.test(s) && Number(s) < below ? Number(s) : null)
 
-/** An expression (`0 9 * * 1-5`, `every:<ms>`) as the form's choices; one the form does not write is `custom`. */
 export function picked(expression: string): Picked {
   const everyOf = (minutes: number): Picked => {
     const unit = ([1440, 60] as const).find((u) => minutes >= u && minutes % u === 0) ?? 1
@@ -117,7 +96,6 @@ export function picked(expression: string): Picked {
   return days ? { kind: 'weekly', days, time: [h, m] } : custom
 }
 
-/** The days a cron day-of-week field names (0 is Sunday), in order. */
 function daysOf(field: string): number[] | null {
   const days: number[] = []
   for (const part of field.split(',')) {
@@ -139,10 +117,8 @@ function daysOf(field: string): number[] | null {
 export const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const DAY_NAMES_ZH = ['日', '一', '二', '三', '四', '五', '六']
 
-/** A day's short name (0 is Sunday). */
 export const dayName = (day: number, zh = isZh()): string => (zh ? DAY_NAMES_ZH : DAY_NAMES)[((day % 7) + 7) % 7]
 
-/** A cron expression in words; `cron …` when it is not one of the shapes this file writes. */
 export function describe(expression: string, zh = isZh()): string {
   return words(expression, zh) ?? `cron ${expression.trim()}`
 }
@@ -172,20 +148,17 @@ function words(expression: string, zh: boolean): string | null {
   if (key === '0,1,2,3,4,5,6') return zh ? `每天 ${time}` : `Every day at ${time}`
   if (key === '1,2,3,4,5') return zh ? `工作日 ${time}` : `Weekdays at ${time}`
   if (key === '0,6') return zh ? `周末 ${time}` : `Weekends at ${time}`
-  // Monday first, Sunday last, as the form shows them.
   const ordered = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
   const names = ordered.map((d) => dayName(d, zh))
   return zh ? `每周${names.join('、')} ${time}` : `${names.join(', ')} at ${time}`
 }
 
-/** The cadence as the service takes it: `every:<ms>` an interval, else cron in this device's zone. */
 export function cadenceJson(expression: string, timezone?: string): Record<string, unknown> {
   const interval = /^every:(\d+)$/.exec(expression.trim())
   if (interval) return { type: 'every', everyMs: Number(interval[1]) }
   return { type: 'cron', expression: expression.trim(), ...(timezone ? { timezone } : {}) }
 }
 
-/** Whether an expression is something the service can run: five cron fields or an interval. */
 export function valid(expression: string): boolean {
   const e = expression.trim()
   if (/^every:\d+$/.test(e)) return Number(e.slice(6)) >= 60_000

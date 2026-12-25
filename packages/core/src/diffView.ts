@@ -1,6 +1,3 @@
-// Checkout changed files (`subscribe_checkout_diff_response`, `checkout_diff_update`),
-// unified patch parsing (`gh pr diff`), and shared helpers for Desktop and Mobile.
-
 type Json = Record<string, unknown>
 
 export type LineKind = 'add' | 'remove' | 'context'
@@ -25,14 +22,12 @@ export interface DiffFile {
   isDeleted: boolean
   additions: number
   deletions: number
-  /** `ok`, or why there are no lines: `too_large` | `binary`. */
   status: string
   hunks: DiffHunk[]
 }
 
 export interface DiffSet {
   files: DiffFile[]
-  /** More files than the service lists. */
   tooLarge: boolean
   error?: string
 }
@@ -72,7 +67,6 @@ export function diffFileOf(v: unknown): DiffFile | null {
   }
 }
 
-/** The service's answer about an error: a string, or `{message}`. */
 export function errorOf(payload: Json): string | undefined {
   const e = payload.error
   if (typeof e === 'string') return e
@@ -95,7 +89,6 @@ export function totals(files: DiffFile[]): { additions: number; deletions: numbe
   })
 }
 
-/** A file's letter in the list: Added, Deleted, Renamed, Modified. */
 export function badgeOf(f: DiffFile): 'A' | 'D' | 'R' | 'M' {
   if (f.isNew) return 'A'
   if (f.isDeleted) return 'D'
@@ -108,10 +101,8 @@ export function splitPath(path: string): { name: string; dir: string } {
   return i < 0 ? { name: path, dir: '' } : { name: path.slice(i + 1), dir: path.slice(0, i) }
 }
 
-/** `@@ -12,7 +12,9 @@` */
 export const hunkLabel = (h: DiffHunk): string => `@@ -${h.oldStart},${h.oldCount} +${h.newStart},${h.newCount} @@`
 
-/** A unified diff (`gh pr diff`) as files. */
 export function parsePatch(patch: string): DiffFile[] {
   const files: DiffFile[] = []
   let file: DiffFile | null = null

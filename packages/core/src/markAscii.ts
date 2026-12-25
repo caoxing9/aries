@@ -1,11 +1,3 @@
-// The suspenders, typed out: whoever wears them drawn in a console's characters, a screen of text a frame
-// as the dance goes (`asciiDance`). Each pose of the drawn mark (mark.ts's `dancePose`) is laid on a grid of
-// character cells over its square; what each cell shows is whatever of the figure covers most of it:
-// the hair '@', the top the code it runs (sing();dance();rap();basketball();, going on a step a frame),
-// the trousers each leg's own slant, the shoes '=', the button 'o', the ball 'O'. The straps and the
-// arms are lines, and the edge of each shape, too: each cell the character its line goes as there
-// ('|', '/', '\', '-', '_', the hair's sides '(' and ')'). The frames step as the GIF does, 25 a second.
-
 import {
   DANCE_FRAMES,
   dancePose,
@@ -19,17 +11,12 @@ import {
   type SwayPose,
 } from './mark'
 
-/** What a cell shows of the figure; ' ' nothing. */
 export type AsciiPart = ' ' | 'hair' | 'neck' | 'top' | 'strap' | 'button' | 'arm' | 'pants' | 'shoe' | 'ball'
 
-/** The grid: so many cells across and down the square, each about as wide as a monospace character is to its line. */
 export const ASCII_GRID = { cols: 44, rows: 26 } as const
-/** What the top is written with, going on a step each frame. */
 export const ASCII_CODE = 'sing();dance();rap();basketball();'
-/** How long a frame is shown (ms): the GIF's own. */
 export const ASCII_FRAME = SWAY_TIMING.dance / DANCE_FRAMES
 
-/** Each part's colour, for a dark ground and a light one; the straps stand out from the top, as the icon's Y. */
 export const ASCII_INK: Record<'dark' | 'light', Record<Exclude<AsciiPart, ' '>, string>> = {
   dark: {
     hair: '#c9c9cf',
@@ -55,16 +42,8 @@ export const ASCII_INK: Record<'dark' | 'light', Record<Exclude<AsciiPart, ' '>,
   },
 }
 
-/**
- * Below this size (px) a cell is well under a pixel, a character in it only a faint grey: the frame is
- * drawn as blocks (`asciiBlocks`), each cell of the figure filled whole, in `ASCII_BLOCK_INK`.
- */
 export const ASCII_TYPED_MIN = 64
 
-/**
- * Each part's colour as blocks: the same figure, its top and trousers apart as solid shapes and the
- * straps' Y on the top, so it reads as a figure at the size of a line of text.
- */
 export const ASCII_BLOCK_INK: Record<'dark' | 'light', Record<Exclude<AsciiPart, ' '>, string>> = {
   dark: {
     hair: '#ececf0',
@@ -91,14 +70,12 @@ export const ASCII_BLOCK_INK: Record<'dark' | 'light', Record<Exclude<AsciiPart,
 }
 
 type Pt = [number, number]
-/** A shape: closed polygons (any of them holding a point holds it), or lines drawn `width` wide. */
 interface Shape {
   part: Exclude<AsciiPart, ' '>
   polys: Pt[][]
   lines: Pt[][]
   width: number
   halfW2: number
-  /** What it covers at most: left, top, right, bottom. */
   box: [number, number, number, number]
 }
 
@@ -107,7 +84,6 @@ const REST_BALL_CY = swayRest(1).ball.cy
 const CIRCLE_COS = Array.from({ length: 20 }, (_, i) => Math.cos((i * Math.PI) / 10))
 const CIRCLE_SIN = Array.from({ length: 20 }, (_, i) => Math.sin((i * Math.PI) / 10))
 
-/** A path's lines, its curves cut into short straight steps; one list of points for each `M`. */
 function flatten(d: string, map: (p: Pt) => Pt = (p) => p): Pt[][] {
   const out: Pt[][] = []
   let cur: Pt[] = []
@@ -157,7 +133,6 @@ function flatten(d: string, map: (p: Pt) => Pt = (p) => p): Pt[][] {
   return out
 }
 
-/** A circle, as a polygon. */
 const circle = (cx: number, cy: number, r: number): Pt[] =>
   Array.from({ length: 20 }, (_, i) => [cx + r * CIRCLE_COS[i], cy + r * CIRCLE_SIN[i]])
 
@@ -173,7 +148,6 @@ function inside(poly: Pt[], x: number, y: number): boolean {
   return hit
 }
 
-/** The nearest of a shape's edges to (x, y): how far, and the way it goes. */
 function nearest(shape: Shape, x: number, y: number): { d: number; dx: number; dy: number } {
   let bestD2 = Infinity
   let bestDx = 1
@@ -242,7 +216,6 @@ function holds(shape: Shape, x: number, y: number): boolean {
   return false
 }
 
-/** The figure's shapes, the topmost first. */
 function shapesOf(pose: SwayPose, ballCy: number): Shape[] {
   const W = SWAY_WIDTHS
   const turn = (pose.hair.turn * Math.PI) / 180
@@ -286,7 +259,6 @@ function shapesOf(pose: SwayPose, ballCy: number): Shape[] {
     shape('hair', hairPolys),
     shape('button', [circle(pose.button.cx, pose.button.cy, W.button * 1.6)]),
     shape('strap', flatten(pose.strap)),
-    // The top drawn with its round edge: its outline, as wide again as half that edge.
     shape('top', torso, torso, W.edge),
     shape('neck', flatten(pose.neck)),
     shape('arm', [], flatten(pose.armL).concat(flatten(pose.armR)), W.arm),
@@ -296,7 +268,6 @@ function shapesOf(pose: SwayPose, ballCy: number): Shape[] {
   ]
 }
 
-/** The character a line going (dx, dy) on the screen is drawn with, in cells `w` wide and `h` tall. */
 function slant(dx: number, dy: number, w: number, h: number): string {
   let a = (Math.atan2(dy / h, dx / w) * 180) / Math.PI
   a = ((a % 180) + 180) % 180
@@ -306,26 +277,22 @@ function slant(dx: number, dy: number, w: number, h: number): string {
   return '/'
 }
 
-/** A stretch of a row all of one part, for a renderer that colours them. */
 export interface AsciiRun {
   text: string
   part: AsciiPart
 }
-/** One frame: the grid's rows, each its characters, the part each one is of and the two as runs. */
 export interface AsciiFrame {
   text: string[]
   parts: AsciiPart[][]
   runs: AsciiRun[][]
 }
 
-/** The figure `pose` typed out, its top's code gone on `tick` steps. */
 export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows: number } = ASCII_GRID): AsciiFrame {
   const { cols, rows } = grid
   const w = MARK_VIEW / cols
   const h = MARK_VIEW / rows
   const ballCy = REST_BALL_CY
   const shapes = shapesOf(pose, ballCy)
-  // The legs' slants: from the middle of each hip to its hem's.
   const pts = [...pose.pants.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((q): Pt => [Number(q[1]), Number(q[2])])
   const [wl, wr, , hemOutR, inR, , fork, , inL, hemOutL] = pts
   const legL = slant(
@@ -349,10 +316,8 @@ export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows:
     let line = ''
     const row: AsciiPart[] = []
     for (let c = 0; c < cols; c++) {
-      // What covers each of a few points across the cell: the topmost shape there.
       counts.fill(0)
       let total = 0
-      // How low in the cell what covers it is, on the whole (0 its top row of points, S - 1 its bottom).
       let low = 0
       for (let i = 0; i < S; i++) {
         const x = (c + (i + 0.5) / S) * w
@@ -385,10 +350,8 @@ export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows:
       const top = shapes[topIdx]
       const x = (c + 0.5) * w
       const y = (r + 0.5) * h
-      // Whole: nothing of the ground in the cell, so it is inside the figure rather than on its edge.
       const whole = total === S * S
       let ch: string
-      // An edge going across: along the cell's foot where the shape is below it, else through its middle.
       const below = low / total > (S - 1) / 2
       const edge = () => {
         const e = nearest(top, x, y)
@@ -407,7 +370,6 @@ export function asciiFrame(pose: SwayPose, tick = 0, grid: { cols: number; rows:
           ch = 'o'
           break
         case 'ball': {
-          // Round: its top . - - . and its foot ' - - ', its sides ( and ).
           const off = Math.abs(x - SWAY_BALL.cx) > SWAY_BALL.r * 0.5
           if (whole) ch = 'O'
           else if (y < ballCy - SWAY_BALL.r * 0.4) ch = off ? '.' : '-'
@@ -453,36 +415,27 @@ function runsOf(line: string, parts: AsciiPart[]): AsciiRun[] {
   return runs
 }
 
-/** The dance typed out: a frame for each of the GIF's, at line weight `m`. */
 export const asciiDance = (m = 1, grid: { cols: number; rows: number } = ASCII_GRID): AsciiFrame[] =>
   Array.from({ length: DANCE_FRAMES }, (_, i) => asciiFrame(dancePose(i / DANCE_FRAMES, m), i, grid))
 
 const typed: AsciiFrame[] = []
 let still: AsciiFrame | null = null
-/** The dance's frame `i` (any whole number, going round), typed out once and kept. */
 export function asciiDanceAt(i: number): AsciiFrame {
   const k = ((Math.floor(i) % DANCE_FRAMES) + DANCE_FRAMES) % DANCE_FRAMES
   typed[k] ??= asciiFrame(dancePose(k / DANCE_FRAMES, 1), k)
   return typed[k]
 }
-/** Standing still, typed out (kept). */
 export function asciiRest(): AsciiFrame {
   still ??= asciiFrame(swayRest(1))
   return still
 }
-/** Which frame of the dance it is at `ms` (a clock all the marks share, so they dance together). */
 export const asciiTick = (ms: number) => Math.floor(ms / ASCII_FRAME)
 
-/** A part of a frame as blocks: every cell of it, as one path over the square (`MARK_VIEW` across). */
 export interface AsciiBlock {
   part: Exclude<AsciiPart, ' '>
   d: string
 }
 const blocked = new WeakMap<AsciiFrame, AsciiBlock[]>()
-/**
- * The frame as blocks: for each part a path, each row's run of it a rectangle. One path a part, so the
- * cells side by side meet without a seam between them.
- */
 export function asciiBlocks(frame: AsciiFrame): AsciiBlock[] {
   const kept = blocked.get(frame)
   if (kept) return kept

@@ -1,9 +1,3 @@
-// Compact layered provider mark(s) for a conversation row or summary card:
-// - Single model: crisp Mark with a Tooltip naming the active provider & model.
-// - In-place handoff chain: tightly overlapped circular badges (50% overlap,
-//   capped at 3 visible badges / max 34px width) with a structured Tooltip
-//   displaying the full chronological handoff history.
-
 import { ArrowRight } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
@@ -23,7 +17,6 @@ export function ProviderStack({
 }: {
   agent: Agent
   size?: number
-  /** Ring color matching the surface underneath so stacked badges cut out cleanly. */
   ringClass?: string
   className?: string
 }) {

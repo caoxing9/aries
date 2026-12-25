@@ -1,13 +1,5 @@
-// Conversations for the timeline's screens, made straight through the
-// service (as another client would): a finished turn of every kind of
-// step (`Tour the timeline`, from `mock-anthropic.mjs`), and turns waiting
-// on a permission, a question and a plan. Used by `parity-timeline.mjs`,
-// and on its own to seed a service home
-// (`node e2e/timeline-seed.mjs <service home> <project>`).
-
 import { readFileSync } from 'node:fs'
 
-/** A client of the service at `serviceHome`: `request(type, body)`. */
 export function serviceClient(serviceHome) {
   return async function request(type, body = {}, timeout = 60_000) {
     const pid = JSON.parse(readFileSync(`${serviceHome}/aries.pid`, 'utf8'))
@@ -36,7 +28,6 @@ export function serviceClient(serviceHome) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** Waits until the agent is idle (`pending`: or waiting on the user). */
 export async function settle(request, agentId, { pending = false, timeout = 120_000 } = {}) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
@@ -48,7 +39,6 @@ export async function settle(request, agentId, { pending = false, timeout = 120_
   throw new Error(`agent ${agentId} did not settle`)
 }
 
-/** A workspace in `project` and its first agent, given `prompt`. */
 export async function startConversation(request, project, prompt, modeId) {
   const config = { provider: 'claude', cwd: project, ...(modeId ? { modeId } : {}) }
   const payload = await request(
@@ -63,7 +53,6 @@ export async function startConversation(request, project, prompt, modeId) {
   return { workspaceId: payload.workspace?.id, agentId: payload.agent?.id }
 }
 
-/** The tour, finished; then conversations waiting on a permission, a question and a plan. */
 export async function seed(request, project, { waiting = true } = {}) {
   await request('project.add.request', { cwd: project })
   const tour = await startConversation(request, project, 'Tour the timeline', 'bypassPermissions')

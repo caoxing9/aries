@@ -1,8 +1,3 @@
-// The workspace's tab strip: shown while there is something beside the conversation to
-// switch to, a file or a diff. The conversations themselves are rows of the
-// sidebar; the one last open has a tab here to come back to. Then the open
-// files, the diff, a new chat being written, and "+" for a new chat.
-
 import { FileDiff, FileText, GitPullRequest, Plus, SquarePen, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { t } from '@/i18n'
@@ -25,7 +20,6 @@ function agentStatus(agent: Agent): string {
   return agent.requiresAttention ? 'done' : ''
 }
 
-/** The conversation last open in each workspace, the one its tab leads back to. */
 const lastOpen: Record<string, string> = {}
 
 function Shell({
@@ -122,7 +116,6 @@ function PrTab({ pane, onClose }: { pane: Extract<Pane, { kind: 'pr' }>; onClose
   )
 }
 
-/** Whether the strip shows: a file open, or a file, diff, or PR shown. */
 export function useHasTabs(workspace: Workspace | undefined): boolean {
   const cwd = workspace?.directory ?? ''
   const files = useFiles((s) => (s.tabs[cwd] ?? NONE).length)
@@ -139,7 +132,6 @@ export function TabStrip({
   workspace: Workspace
   agentId?: string
   drafting: boolean
-  /** A file's tab closed: the caller asks first when it has unsaved changes. */
   onCloseFile?: (path: string) => void
 }) {
   const cwd = workspace.directory
@@ -148,7 +140,6 @@ export function TabStrip({
   const agents = useApp((s) => s.agents)
   if (agentId && !drafting) lastOpen[workspace.id] = agentId
   const list = agentsOfWorkspace(agents, workspace.id)
-  // None open yet in this window: the workspace's newest.
   const agent = (lastOpen[workspace.id] && agents[lastOpen[workspace.id]]) || list[list.length - 1]
   const onAgent = !pane && !drafting && !!agent && agent.id === agentId
   const close = (path: string) => (onCloseFile ? onCloseFile(path) : closeFile(cwd, path))

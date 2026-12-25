@@ -1,7 +1,3 @@
-// A WebSocket read one frame at a time, as the Rust side reads its
-// streams: `recv` waits for the next frame (or the end), so a handshake
-// reads like the steps it is.
-
 import WebSocket from 'ws'
 import type { Frame } from '@aries/bridge/channel'
 
@@ -11,7 +7,6 @@ export class Socket {
   private queue: Frame[] = []
   private waiting: { resolve: (f: Frame | null) => void; timer?: ReturnType<typeof setTimeout> } | null = null
   private ended = false
-  /** Called with each frame instead of queueing it, once set. */
   private listener: ((f: Frame) => void) | null = null
   readonly closed: Promise<void>
 
@@ -38,7 +33,6 @@ export class Socket {
     })
   }
 
-  /** Opens a socket to `url`, within `ms`. */
   static connect(url: string, ms: number, options: WebSocket.ClientOptions = {}): Promise<Socket> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url, { handshakeTimeout: ms, perMessageDeflate: false, ...options })
@@ -82,7 +76,6 @@ export class Socket {
     return this.ended
   }
 
-  /** The next frame; `null` once the socket ended. Throws `TimeoutError` after `ms`. */
   recv(ms?: number): Promise<Frame | null> {
     const next = this.queue.shift()
     if (next !== undefined) return Promise.resolve(next)
@@ -99,7 +92,6 @@ export class Socket {
     })
   }
 
-  /** From now on each frame goes to `listener` (those queued first). */
   onFrame(listener: (f: Frame) => void): void {
     this.listener = listener
     const queued = this.queue
@@ -119,7 +111,6 @@ export class Socket {
         this.ws.terminate()
       }
     }
-    // A peer that never answers the close is let go of.
     setTimeout(() => this.ws.terminate(), 3000).unref?.()
   }
 }

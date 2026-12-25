@@ -1,6 +1,3 @@
-// One conversation from end to end: a workspace in the test project, a turn
-// that runs a tool after asking for permission, the Markdown reply.
-//   pnpm run build && node e2e/smoke.mjs
 import { launch } from './harness.mjs'
 
 const t = await launch()
@@ -10,7 +7,6 @@ try {
   await page.getByText('proj-a').first().waitFor()
   await t.shot('smoke-1-home')
 
-  // The mode that asks before each tool.
   await page.locator('main').getByRole('button', { name: 'Mode', exact: true }).first().click()
   await page.getByRole('menuitem', { name: /Always Ask/ }).click()
   const box = page.getByPlaceholder('What should the agent do?')

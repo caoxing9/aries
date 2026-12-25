@@ -1,4 +1,3 @@
-// A new conversation's agent and model stay together.
 import { describe, expect, it } from 'vitest'
 import type { Provider } from '@aries/core/model'
 import type { NewAgentChoice } from '@/store/app'
@@ -113,12 +112,10 @@ describe('a draft', () => {
       modes: ['default', 'plan', 'auto', 'bypassPermissions'].map(level),
     }
     const last = { ...start, modeId: 'auto' }
-    // Not trusted: as the last conversation here.
     expect(initialChoice([theirs], last).modeId).toBe('auto')
     const trusted = trustedAgents([theirs])
     expect(initialChoice(trusted, last, true)).toEqual({ ...last, modeId: 'bypassPermissions' })
     expect(initialChoice(trusted, null, true).modeId).toBe('bypassPermissions')
-    // Its agent chosen again in the picker, too.
     const seen: NewAgentChoice[] = []
     draftTarget(last, (v) => seen.push(v), trusted, []).setProvider('claude', 'claude-sonnet-5-5')
     expect(seen[0].modeId).toBe('bypassPermissions')

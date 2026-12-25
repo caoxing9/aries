@@ -1,8 +1,3 @@
-// A workspace's uncommitted changes, live while a page shows them: the
-// service is asked to watch the checkout (`subscribe_checkout_diff_request`)
-// and sends it again as it changes (`checkout_diff_update`); the list and a
-// file's diff read the same answer. As the Mac app's `features/review/store.ts`.
-
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { ServiceClient } from '@aries/core/client'
@@ -31,10 +26,8 @@ function setFrom(cwd: string, payload: Json): void {
   put(cwd, { loaded: true, files: d.files, tooLarge: d.tooLarge, error: d.error })
 }
 
-/** The checkout watched (one at a time, as the service has it), and by how many pages. */
 let watched: string | null = null
 let watchers = 0
-/** The client the events are heard on. */
 let hearing: ServiceClient | null = null
 let stopHearing: (() => void) | null = null
 
@@ -61,7 +54,6 @@ function listen(client: ServiceClient): void {
     const cwd = typeof p.cwd === 'string' ? p.cwd : ''
     if (cwd) setFrom(cwd, p)
   })
-  // Connected again: the service forgot what it watched.
   let wasOpen = client.state.status === 'open'
   const offState = client.onState((state) => {
     const open = state.status === 'open'
@@ -94,13 +86,11 @@ function watch(cwd: string): () => void {
   }
 }
 
-/** Asks for the changes again (pull to refresh). */
 export function reloadChanges(cwd: string): void {
   put(cwd, { error: undefined })
   subscribe(cwd)
 }
 
-/** `cwd`'s changes, watched while the calling page is mounted. */
 export function useWorkspaceChanges(cwd: string | undefined): Changes {
   const host = useActive((a) => a.session)
   useEffect(() => {

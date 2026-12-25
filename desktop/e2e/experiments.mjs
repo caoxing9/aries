@@ -1,5 +1,3 @@
-// Open the standalone page in a throwaway profile and change a setting
-// from a second client while the page is visible. No model requests.
 import assert from 'node:assert/strict'
 import { launch } from './harness.mjs'
 
@@ -57,7 +55,6 @@ try {
   await page
     .getByRole('switch', { name: zh ? '启用习惯感知建议' : 'Enable habit suggestions', checked: false })
     .waitFor()
-  // Habit suggestions come with any of these that is on (Antigravity's where its CLI is installed).
   const disabled = Object.fromEntries([...families, 'antigravity', 'gemini'].map((id) => [id, { enabled: false }]))
   await request('set_daemon_config_request', { config: { providers: disabled } })
   await page

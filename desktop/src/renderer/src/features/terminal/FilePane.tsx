@@ -1,9 +1,3 @@
-// A file tab: its path, a
-// download and Save over the file in the code editor, saved back through the
-// service (refused when the file changed on disk meanwhile). A picture, a
-// PDF, a video or a sound shows as what it is; anything else that is not
-// text offers its download.
-
 import { CircleAlert, Download, File, FileText, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -15,13 +9,11 @@ import { downloadFile, editFile, fileKey, isDirty, type OpenFile, reloadFile, sa
 import { nameOf } from './paths'
 import { WorkingMark } from '@/features/shell/Mark'
 
-/** Opens the workspace's file in the app the system picks for it (this Mac's files). */
 async function openInItsApp(cwd: string, path: string) {
   const error = await window.aries.files.open(`${cwd.replace(/\/+$/, '')}/${path}`)
   if (error) notify(t(error), 'error')
 }
 
-/** Shown by its name only: why, its download, and its own app. */
 function Fallback({ icon, why, cwd, path }: { icon: ReactNode; why: string; cwd: string; path: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
@@ -40,7 +32,6 @@ function Fallback({ icon, why, cwd, path }: { icon: ReactNode; why: string; cwd:
   )
 }
 
-/** A small image (an icon) is shown larger, in whole steps, its pixels kept sharp. */
 function scaleOf(size: { w: number; h: number } | null): number {
   if (!size) return 1
   const longest = Math.max(size.w, size.h)
@@ -77,7 +68,6 @@ function Body({ cwd, path, file }: { cwd: string; path: string; file: OpenFile }
   if (file.status === 'error')
     return <Fallback icon={<CircleAlert />} why={file.error ?? t('Could not open it')} cwd={cwd} path={path} />
   if (file.kind === 'image') return <ImagePreview file={file} />
-  // A PDF, a video, a sound: shown as the conversation's previews show them.
   const type = previewType(path)
   if ((file.kind === 'pdf' || file.kind === 'media') && type && file.imageUrl) {
     return <FilePreview url={file.imageUrl} type={type} name={nameOf(path)} />
@@ -121,7 +111,6 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
         >
           <Download className="size-4" />
         </Button>
-        {/* Only what can be edited here has a Save. */}
         {file.kind === 'text' && (
           <Button
             size="sm"

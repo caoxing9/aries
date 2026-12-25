@@ -1,9 +1,3 @@
-// A conversation in a window of its own: opened from its row's menu, with a
-// ⌘-click on the row and from its title's menu; the window it came from stays
-// as it was. The two have the conversation's draft, its queue, the settings
-// and the sidebar's arrangement in common, not where they are; what is done
-// once for the app (notifications, the queue's sending) is done once.
-//   pnpm run build && node e2e/windows.mjs [en|zh]
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 
@@ -20,7 +14,6 @@ async function pass(lang) {
   const shot = (p, name) => p.screenshot({ path: `e2e/shots/windows-${lang}-${name}.png` })
   const main = (fn, arg) => app.evaluate(fn, arg)
 
-  /** The window `open` opens, its conversation on screen. */
   const opened = async (open) => {
     const [other] = await Promise.all([app.waitForEvent('window'), open()])
     other.on('pageerror', (e) => t.errors.push(e.message))
@@ -42,7 +35,6 @@ async function pass(lang) {
     }
     check(false, `${what} (${JSON.stringify(last)})`)
   }
-  /** The menu bar's item `id`, chosen with `p`'s window in front. */
   const menu = async (p, id) => {
     const window = await app.browserWindow(p)
     await window.evaluate((w, id) => {
@@ -61,7 +53,6 @@ async function pass(lang) {
     const row = (p, name) => p.getByTestId('sidebar').locator('[data-testid$="-row"]').filter({ hasText: name }).first()
     await row(page, FIRST).waitFor()
 
-    // Something typed in the conversation, then another one open in the main window.
     await row(page, FIRST).getByRole('button').first().click()
     await until('the conversation open in the main window', async () => (await title(page)) === FIRST)
     await composer(page).fill('A thought half')
@@ -70,7 +61,6 @@ async function pass(lang) {
     const mainLayout = await page.evaluate(() => localStorage.getItem('aries.layout'))
     const lastOpen = await page.evaluate(() => localStorage.getItem('aries.lastOpen'))
 
-    // Its row's menu: the item before Archive.
     await row(page, FIRST).hover()
     await row(page, FIRST)
       .getByRole('button', { name: T('More', '更多') })
@@ -93,7 +83,6 @@ async function pass(lang) {
     await shot(own, '3-title-menu')
     await own.keyboard.press('Escape')
 
-    // Typed on there: the main window has it too.
     await composer(own).click()
     await own.keyboard.press('Meta+ArrowDown')
     await own.keyboard.type(' finished in the other window', { delay: 5 })
@@ -104,7 +93,6 @@ async function pass(lang) {
     )
     check((await typed(own)) === 'A thought half finished in the other window', 'and nothing typed was lost')
 
-    // Sent from the new window while the main one is on another conversation: its composer is empty too.
     await row(page, OTHER).getByRole('button').first().click()
     await until('the main window elsewhere', async () => (await title(page)) === OTHER)
     const told = () =>
@@ -120,11 +108,9 @@ async function pass(lang) {
     const status = async (id) => (await t.request('fetch_agent_request', { agentId: id })).agent.status
     await until('the turn ended', async () => (await status(agents.first)) === 'idle', 90_000)
 
-    // In front of someone there: no notification, though the main window is elsewhere.
     await page.waitForTimeout(800)
     check((await told()) === toldBefore, 'a turn that ends in front of someone in that window is not notified')
 
-    // A ⌘-click on a row, and the title's menu by its letter.
     const second = await opened(() =>
       row(page, OTHER)
         .getByRole('button')
@@ -145,12 +131,10 @@ async function pass(lang) {
       'closed, they are gone, the main window as it was',
     )
 
-    // The menu bar's commands: the window in front.
     await menu(own, 'sidebar.toggle')
     await own.getByTestId('sidebar').waitFor()
     check(await page.getByTestId('sidebar').isVisible(), 'the menu bar’s commands go to the window in front')
 
-    // How the sidebar is arranged and the settings, both windows'; where each is, its own.
     const organize = own
       .getByTestId('sidebar')
       .getByRole('button', { name: T('Organize sidebar', '整理侧边栏') })
@@ -185,7 +169,6 @@ async function pass(lang) {
       'nor the conversation it shows',
     )
 
-    // A message queued there, and the window closed: the main one sends it, once.
     await t.request('set_agent_mode_request', { agentId: agents.first, modeId: 'bypassPermissions' })
     await composer(own).fill('List the files slowly.')
     await composer(own).press('Enter')

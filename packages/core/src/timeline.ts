@@ -1,5 +1,3 @@
-// An agent's conversation, row by row, and how live events join it.
-
 import { computerApp, computerTool } from './computer'
 
 type Json = Record<string, unknown>
@@ -7,27 +5,18 @@ type Json = Record<string, unknown>
 export interface TodoLine {
   done: boolean
   text: string
-  /** Its wording while it is the one under way ("Running the tests"). */
   doing?: string
 }
 
-/** Whether a task list has items and every item is completed. */
 export function isTodoComplete(lines: TodoLine[]): boolean {
   return lines.length > 0 && lines.every((l) => l.done)
 }
 
-/** The last message and the last task list when they are before the rows loaded. */
 export interface Earlier {
   user?: Extract<Item, { kind: 'user' }>
   todo?: Extract<Item, { kind: 'todo' }>
 }
 
-/**
- * The conversation's single active (incomplete) task list: the latest `todo` item
- * when it still has unfinished entries, else `null`. All underlying providers
- * maintain a single session-scoped checklist, so this projection is authoritative
- * across turns, interruptions, and continuations.
- */
 export function activeTodos(items: Item[] | undefined, earlier?: Earlier): TodoLine[] | null {
   if (!items) return null
   const active = (lines: TodoLine[]) => (lines.length > 0 && !isTodoComplete(lines) ? lines : null)
@@ -42,14 +31,6 @@ function todoSignature(lines: TodoLine[]): string {
   return lines.map((l) => l.text.trim()).join('\0')
 }
 
-/**
- * Indices of `todo` items that should render inline in the timeline:
- * - Completed checklists render once as settled milestone cards (deduplicating
- *   consecutive identical completed snapshots across turns).
- * - Incomplete checklists never render inline when `docked` is true (the single
- *   active checklist lives pinned above the composer); in undocked views (e.g.
- *   read-only sub-agent logs), only the latest incomplete checklist renders.
- */
 export function visibleInlineTodos(items: Item[], docked: boolean): Set<number> {
   const visible = new Set<number>()
   let lastTodoIdx = -1
@@ -117,17 +98,14 @@ export interface Compaction {
 }
 
 export type Item =
-  /** `images`: the names of the pictures it was sent with; their bytes are asked for (`messagePictures`). */
   | {
       kind: 'user'
       text: string
       messageId?: string
       at?: string
       images?: string[]
-      /** Who said it, when not the owner: `orchestration`, or `limit` (Aries, the usage limit lifted: `continueAt`). */
       source?: string
       orchestration?: OrchestrationDeliveryMeta
-      /** `source: 'peer'`: the other conversation whose agent wrote it. */
       from?: { agentId: string; title: string; provider?: string }
     }
   | { kind: 'assistant'; text: string; at?: string }
@@ -136,9 +114,7 @@ export type Item =
       kind: 'tool'
       callId: string
       name: string
-      /** The detail's type: `shell`, `read`, `edit`, `write`, `search`, `fetch`, `sub_agent`, … */
       detailType: string
-      /** `running` | `completed` | `failed` | … */
       status: string
       summary: string
       detail: Json
@@ -156,11 +132,8 @@ export type Item =
       status?: number
       error: string
       delayMs: number
-      /** `'aries'` for host-level network recovery, or provider family (`'claude'`, `'codex'`, `'gemini'`). */
       source?: string
-      /** True while host recovery is waiting for network connectivity before dispatching the next attempt. */
       waitingForNetwork?: boolean
-      /** True once host recovery has dispatched the resume/retry attempt and is waiting on the provider. */
       resuming?: boolean
     }
   | {
@@ -197,7 +170,6 @@ function compactionOf(value: Json): Compaction {
   }
 }
 
-/** `API retry 3/10 · 529 overloaded_error · 12000 ms` (status `-` when none). */
 function retryOf(message: string): Item | null {
   const m = /^API retry (\d+)\/(\d+) · (\S+)(?: (.*?))? · (\d+) ms$/.exec(message)
   if (!m) return null
@@ -212,7 +184,6 @@ function retryOf(message: string): Item | null {
   }
 }
 
-/** The session Claude Code names when it refuses to resume one running in the background. */
 function runningElsewhere(message: string): string | null {
   if (!message.trimStart().startsWith('[System Error]')) return null
   const after = message.split('That session is running in the background (')[1]
@@ -244,7 +215,6 @@ export function summarizeTool(detail: Json): string {
   }
 }
 
-/** A timeline item from the wire; `null` for kinds this client does not show. */
 export function itemOf(v: unknown): Item | null {
   if (!v || typeof v !== 'object') return null
   const text = str(v, 'text') ?? ''
@@ -290,7 +260,6 @@ export function itemOf(v: unknown): Item | null {
       const error = (v as Json).error
       const at = str(v, 'at')
       const name = str(v, 'name') ?? ''
-      // Computer use: shown by what it did, in which app.
       const computer = computerTool(name) !== null
       return {
         kind: 'tool',
@@ -369,19 +338,11 @@ export function itemOf(v: unknown): Item | null {
   }
 }
 
-/**
- * The rows before the message sent as `messageId`: what a rewind of the
- * conversation to before it leaves. Shown at once, so the message is gone
- * from the screen before the record is fetched again (and is not taken then
- * for one sent from here that the record does not have yet). The rows as
- * they are when it is not among them.
- */
 export function cutBefore(items: Item[], messageId: string): Item[] {
   const at = items.findIndex((i) => i.kind === 'user' && i.messageId === messageId)
   return at < 0 ? items : items.slice(0, at)
 }
 
-/** Whether the service's own row of a message says more than the one shown since it was sent from here (its pictures' names…). */
 const saysMore = (row: Item, incoming: Extract<Item, { kind: 'user' }>): boolean =>
   row.kind === 'user' &&
   incoming.messageId !== undefined &&
@@ -466,16 +427,8 @@ function applyLiveInPlace(out: Item[], incoming: Item): boolean {
   return true
 }
 
-/**
- * Joins a live item onto the rows, as the service's own client does:
- * assistant and reasoning text come as deltas appended to the row being
- * written; a tool call replaces its earlier state by `callId`; a user
- * message already shown (sent from here) is not added twice. Returns a new
- * array; the rows it does not touch are the same objects.
- */
 export function applyLive(items: Item[], incoming: Item): Item[] {
   const last = items[items.length - 1]
-  // Fast no-op checks before allocating a shallow copy.
   if (incoming.kind === 'assistant' && last?.kind !== 'assistant' && !incoming.text.trim()) return items
   if (incoming.kind === 'user') {
     const start = Math.max(0, items.length - 4)
@@ -496,12 +449,6 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
   return out
 }
 
-// Joins a live item at its place in the stream (the event's `epoch` and `seq`). `null` when the rows already
-// hold it: the service sends a page ahead of the events still queued for this client, so a page loaded
-// mid-turn is followed by deltas it already has, and joining them again would show their text twice.
-//
-// `gap`: something between the rows and this event was not told here (the conversation was not watched
-// meanwhile), so what came after `endCursor` is no longer all that is missing.
 export function joinLive(
   rows: { items: Item[]; endCursor?: Cursor },
   item: Item,
@@ -515,7 +462,6 @@ export function joinLive(
   return { items: applyLive(rows.items, item), endCursor: at ?? end, ...(next ? {} : { gap: true as const }) }
 }
 
-/** A page of the service's rows, each compaction, retry run and turn's task list as its one row. */
 export function settled(rows: Item[]): Item[] {
   const items: Item[] = []
   let turnTodoIdx = -1
@@ -567,11 +513,9 @@ export interface TimelineTailState {
   startCursor?: Cursor
   endCursor?: Cursor
   earlier?: Earlier
-  /** Rows between these were missed (`joinLive`): only the latest page mends them. */
   gap?: boolean
 }
 
-/** Reconciles a fetched tail with rows streamed while that fetch was in flight. */
 export function mergeTimelineTail(
   current: TimelineTailState,
   page: TimelinePage,
@@ -720,13 +664,6 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
   return workers.length ? { workers } : undefined
 }
 
-/**
- * Extracts structured delivered worker summaries from an orchestration user message:
- * - Prefers durable `item.orchestration.workers` metadata when present.
- * - Falls back to a safe tail-anchored parser for legacy timelines (preserving
- *   parentheses inside worker labels and stripping internal gateway prefixes from
- *   legacy `Coalesced results from N workers` bullets).
- */
 export function parseOrchestrationDelivery(
   item: Pick<Extract<Item, { kind: 'user' }>, 'text' | 'orchestration'>,
 ): OrchestrationDeliveryWorker[] {
@@ -738,7 +675,6 @@ export function parseOrchestrationDelivery(
   if (!lines.length) return []
   const first = lines[0]
 
-  // Single worker: `Worker result: <label (may contain parens)> (<provider>, <status>)`
   const single = /^Worker result:\s*(.+)\s+\(([^(),]+),\s*(completed|interrupted|failed|canceled)\)\s*$/i.exec(first)
   if (single) {
     return [
@@ -751,7 +687,6 @@ export function parseOrchestrationDelivery(
     ]
   }
 
-  // Coalesced batch: `Coalesced results from N workers` followed by `- <label> (<who>) · <status>`
   if (/^Coalesced results from \d+ workers$/i.test(first)) {
     const out: OrchestrationDeliveryWorker[] = []
     for (const line of lines.slice(1)) {
@@ -776,7 +711,6 @@ export function parseOrchestrationDelivery(
   return [{ workerId: '', label: first, provider: '', status: 'completed' }]
 }
 
-/** A `fetch_agent_timeline_response`'s rows and where they begin and end. */
 export function pageOf(payload: Json): TimelinePage {
   const entries = Array.isArray(payload.entries) ? (payload.entries as Json[]) : []
   const epoch = str(payload, 'epoch')
@@ -804,31 +738,17 @@ function earlierOf(v: Json): Earlier {
   return { ...(user?.kind === 'user' ? { user } : {}), ...(todo?.kind === 'todo' ? { todo } : {}) }
 }
 
-// ---------------------------------------------------------------------------
-// Loading: the last few rows when a conversation opens, what changed since
-// when it was open before, older rows only as it is scrolled up to them.
-
-/** How many rows a conversation opens with. */
 export const FIRST_ROWS = 10
-/** How many older rows come at a time. */
 export const OLDER_ROWS = 40
-/** The most the service gives at once. */
 const MOST_ROWS = 200
 
 type Ask = (body: Json) => Promise<Json>
 const same = (a?: Cursor, b?: Cursor): boolean => a?.epoch === b?.epoch && a?.seq === b?.seq
 
-/**
- * `base` with the rows of `payload`, those that changed since its
- * `endCursor`. `null` when they do not say how to get there from it: the
- * service started its stream anew, too much changed, or a row that changed
- * is not the one shown.
- */
 function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | null {
   const { startCursor: from, endCursor: to } = base
   const end = pageOf(payload).endCursor
   if (!from || !to || !end || payload.reset !== false || payload.hasNewer === true) return null
-  // Behind what is shown: the service lost the end of a reply (it was stopped midway).
   if (end.epoch !== to.epoch || end.seq < to.seq) return null
   let items = base.items
   let earlier = base.earlier
@@ -840,10 +760,8 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
     if (start > to.seq) {
       items = applyLive(items, item)
     } else if (start < from.seq) {
-      // Of the rows not loaded, which will come as they then are.
       if (item.kind === 'todo') earlier = { ...earlier, todo: item }
     } else if (item.kind === 'assistant' || item.kind === 'reasoning') {
-      // Text grows only at the end; after it, only a message sent from here can stand.
       let at = items.length - 1
       while (items[at]?.kind === 'user') at--
       const shown = items[at]
@@ -859,12 +777,6 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
   return { items, hasOlder: base.hasOlder, startCursor: from, endCursor: end, earlier, gap: false }
 }
 
-/**
- * Brings a conversation up to date: asks only for what changed since `kept`
- * where that can be told, else for its latest rows (as many as are shown).
- * `current`: the rows as they now are, `events` what was streamed since this
- * began. `null` once `stale` says a later refresh took over.
- */
 export async function refreshTail(from: {
   ask: Ask
   current: () => TimelineTailState | undefined
@@ -877,7 +789,6 @@ export async function refreshTail(from: {
     const payload = await from.ask({ direction: 'after', cursor: kept.endCursor, limit: MOST_ROWS })
     if (from.stale()) return null
     const now = from.current()
-    // Streamed to meanwhile, the rows are joined where they stood, and the events again after them.
     const base = now && same(now.endCursor, kept.endCursor) ? now : kept
     const joined = now && same(now.startCursor, kept.startCursor) ? joinSince(base, payload) : null
     if (now && joined) {
@@ -896,7 +807,6 @@ export async function refreshTail(from: {
   if (from.stale()) return null
   const page = pageOf(payload)
   const now = from.current() ?? { items: [] }
-  // Rows with some missing between them are not to be kept over the service's.
   const current = now.gap ? { ...now, endCursor: undefined } : now
   const merged = mergeTimelineTail(current, page, from.events(), from.keepUnconfirmed)
   const retained = merged.items === now.items
@@ -913,17 +823,12 @@ export async function refreshTail(from: {
   }
 }
 
-/** What to ask for the rows before those of `timeline`. */
 export const olderAsk = (timeline: TimelineTailState): Json => ({
   direction: 'before',
   cursor: timeline.startCursor,
   limit: OLDER_ROWS,
 })
 
-/**
- * `current` with the older rows asked for with `olderAsk(asked)`; `null` when
- * they no longer go before it (it was loaded anew, or taken back, meanwhile).
- */
 export function withOlder(
   current: TimelineTailState,
   asked: TimelineTailState,
@@ -931,7 +836,6 @@ export function withOlder(
 ): Pick<TimelineTailState, 'items' | 'hasOlder' | 'startCursor'> | null {
   if (payload.reset === true || !same(current.startCursor, asked.startCursor)) return null
   const page = pageOf(payload)
-  // A call that went on after the page began stands at its end too: its own place is here.
   const calls = new Set(page.items.flatMap((i) => (i.kind === 'tool' && i.callId ? [i.callId] : [])))
   const rest = calls.size ? current.items.filter((i) => i.kind !== 'tool' || !calls.has(i.callId)) : current.items
   return {

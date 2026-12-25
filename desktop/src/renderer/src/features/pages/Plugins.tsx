@@ -1,16 +1,3 @@
-// Integrations and plugins, a page each. An integration is a service Aries
-// is connected to: its card says how it stands and takes it the steps to
-// connected (what it asks to be told, its sign-in), and names what it watches
-// for. A plugin is what someone made of integrations to hand on: its card
-// says which it counts on and the automations it brings. One more of either
-// is installed at the foot of its page: from a git address, a folder,
-// settings someone sent, or a file someone handed on (read and shown before
-// any of it is installed). Each can be saved as a file to hand on.
-//
-// The dialogs: removing one, saving one as a file, adding a file someone
-// handed on, and picking some of a parameter's choices (exported for the
-// automation editor too).
-
 import {
   CalendarClock,
   Check,
@@ -60,13 +47,9 @@ interface PluginsState {
   list: Plugin[] | null
   away: { id: string; name: string; kind: Kind }[]
   error?: string
-  /** Those whose setup is underway. */
   busy: Record<string, boolean>
-  /** Why the last setup of each failed. */
   setupFailed: Record<string, string>
-  /** Those whose settings are open on the page. */
   open: Record<string, boolean>
-  /** The one being added (`add`), updated or the like, by id. */
   working: Record<string, boolean>
 }
 
@@ -79,7 +62,6 @@ export const usePlugins = create<PluginsState>(() => ({
   working: {},
 }))
 
-/** The automation a file someone handed on came with: the automations page opens it, filled in, for its project to be picked. */
 export const useHandedAutomation = create<{ automation: Json | null }>(() => ({ automation: null }))
 export const takeHandedAutomation = (): Json | null => {
   const a = useHandedAutomation.getState().automation
@@ -87,10 +69,8 @@ export const takeHandedAutomation = (): Json | null => {
   return a
 }
 
-/** A file someone handed on, read and waiting for an answer. */
 const useTakeIn = create<{ file: HandedFile | null }>(() => ({ file: null }))
 
-/** Every answer about plugins says which are installed now, and may carry a file made, a file read or a file installed. */
 function take(payload: Json): void {
   if (Array.isArray(payload.plugins)) {
     usePlugins.setState({
@@ -132,7 +112,6 @@ function take(payload: Json): void {
   }
 }
 
-/** A plugin request; the list as it is afterwards. A git one may take as long as the network does. */
 async function ask(type: string, body: Json, error: string, timeout = 120_000): Promise<boolean> {
   try {
     take(await client.request(type, body, timeout))
@@ -172,7 +151,6 @@ onConnected(() => {
 const setParams = (id: string, values: Record<string, string>) =>
   ask('plugin/set', { pluginId: id, values }, t("Could not save the plugin's settings"))
 
-/** Runs the plugin's setup on the host: its browser opens there. */
 async function setUp(id: string): Promise<void> {
   usePlugins.setState((s) => {
     const { [id]: _f, ...rest } = s.setupFailed
@@ -190,7 +168,6 @@ async function setUp(id: string): Promise<void> {
   }
 }
 
-/** What was typed where one is added: a line of settings someone handed on, else where to install one from. */
 async function addOrImport(typed: string): Promise<boolean> {
   const text = typed.trim()
   if (!text) return false
@@ -201,7 +178,6 @@ async function addOrImport(typed: string): Promise<boolean> {
   )
 }
 
-/** A file someone handed on, chosen on this device: read by the service and shown before any of it is installed. */
 function readHandedFile(file: globalThis.File | undefined): void {
   if (!file) return
   if (file.size > 8 * 1024 * 1024) {
@@ -216,15 +192,11 @@ function readHandedFile(file: globalThis.File | undefined): void {
   })
 }
 
-// ---------------------------------------------------------------------------
-
-/** How it stands, as its card says first: the words and their tone. */
 function standing(p: Plugin): { label: string; tone: Tone } {
   const s = pluginStanding(p)
   return { label: t(s.label), tone: s.tone }
 }
 
-/** What a card is marked with: its picture, else its first letter on its colour, else the sign of its kind. */
 function Mark({ plugin }: { plugin: Plugin }) {
   const tile = 'flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-foreground/10'
   if (plugin.icon) return <img src={plugin.icon} alt="" className={cn(tile, 'object-cover')} />
@@ -248,7 +220,6 @@ const pickedOf = (v: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
 
-/** A chip of a value picked, pressed to take it away. */
 function Chip({ value, onRemove }: { value: string; onRemove: () => void }) {
   return (
     <button
@@ -263,17 +234,11 @@ function Chip({ value, onRemove }: { value: string; onRemove: () => void }) {
   )
 }
 
-/**
- * The fields of a plugin's own parameters, each asked for as its kind: a
- * switch and some of a list keep themselves; what was typed is kept when
- * asked (Save). A secret left empty stays as it is.
- */
 function ParamFields({ plugin }: { plugin: Plugin }) {
   const typedParams = plugin.params.filter((p) => p.kind !== 'switch' && p.kind !== 'multi')
   const initial = () => Object.fromEntries(typedParams.map((p) => [p.name, p.secret ? '' : p.value]))
   const [values, setValues] = useState<Record<string, string>>(initial)
   const said = JSON.stringify(plugin.params)
-  // The fields follow what the service says.
   useEffect(() => setValues(initial()), [said])
   const [choosing, setChoosing] = useState<PluginParam | null>(null)
   const save = () => {
@@ -369,7 +334,6 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
   )
 }
 
-/** A step of a card: its number (a check once done), what the step is, how it stands, what there is to press. */
 function Step({
   number,
   done,
@@ -440,7 +404,6 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
             {updating ? <Spinner className="size-4" /> : <RotateCw />}
           </Button>
         )}
-        {/* All of it as a file, to hand on. One a plugin brought goes in that plugin's file. */}
         {!plugin.error && !plugin.from && (
           <Button
             variant="ghost"
@@ -632,10 +595,6 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
   )
 }
 
-// ---------------------------------------------------------------------------
-// The dialogs
-
-/** A dialog: its title over a column as wide as it says. */
 function Sheet({
   title,
   width = 420,
@@ -696,7 +655,6 @@ function RemoveDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
   )
 }
 
-/** A line of a dialog to tick or not: what it is, and a word more. */
 function TickedRow({
   on,
   onPress,
@@ -735,10 +693,8 @@ function TickedRow({
   )
 }
 
-/** A list's separator in the active language. */
 const listSep = (): string => (t('Settings') === 'Settings' ? ', ' : '、')
 
-/** An integration or a plugin as a file to hand on: what goes in it is said, and chosen, before it is made. */
 function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void }) {
   const all = usePlugins((s) => s.list) ?? []
   const [made, setMade] = useState<{ id: string; name: string }[]>([])
@@ -758,7 +714,6 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
       () => {},
     )
   }, [plugin.id])
-  // What the file is about: itself, and each integration it counts on.
   const about = [
     plugin,
     ...plugin.requires.map((need) => all.find((p) => p.id === need.id)).filter((p): p is Plugin => !!p),
@@ -783,7 +738,6 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
       <p className="text-[14px] leading-5 text-muted-foreground">
         {t('One file with all of it, for someone to add on their computer: nothing to host, and no address to give')}
       </p>
-      {/* Its rows' highlights reach past the text's edge; the text stays on it. */}
       <div className="-mx-2 flex flex-col gap-0.5">
         {packed.length > 0 && <div className="px-2 py-1 text-[12px]">{tf('In the file: {}', packed.join(sep))}</div>}
         {named.length > 0 && (
@@ -864,7 +818,6 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
   )
 }
 
-/** A file someone handed on, read: what it holds, shown before any of it is installed. */
 function TakeInDialog({ file }: { file: HandedFile }) {
   const close = () => useTakeIn.setState({ file: null })
   const installs = file.packages.some((p) => p.included)
@@ -948,14 +901,8 @@ function TakeInDialog({ file }: { file: HandedFile }) {
   )
 }
 
-/** Whose a parameter is, for `plugin/options`: the plugin's own (`null`), a trigger's or an automation's. */
 export type ParamOf = { trigger: string } | { automation: string } | null
 
-/**
- * Some of the choices of a parameter: those its manifest gives and those
- * the integration or plugin lists when asked, to search and tick. `onDone`
- * gets them, commas between.
- */
 export function PluginChoicesDialog({
   plugin,
   param,
@@ -997,7 +944,6 @@ export function PluginChoicesDialog({
     if (!listed) return null
     const choices: PluginChoice[] = [...param.options]
     if ('ok' in listed) for (const c of listed.ok) if (!choices.some((k) => k.value === c.value)) choices.push(c)
-    // What is picked already and no longer listed stays to untick.
     for (const v of first.current)
       if (!choices.some((k) => k.value === v)) choices.unshift({ value: v, label: v, hint: '' })
     const needle = query.trim().toLowerCase()
@@ -1063,8 +1009,6 @@ export function PluginChoicesDialog({
     </Sheet>
   )
 }
-
-// ---------------------------------------------------------------------------
 
 function AddCard({ kind }: { kind: Kind }) {
   const [source, setSource] = useState('')
@@ -1209,7 +1153,6 @@ function PluginsList({ kind }: { kind: Kind }) {
 }
 
 function PluginsPage({ params }: { params?: Record<string, string> }) {
-  // `kind=integration`: the older way to ask for the integrations.
   return <PluginsList key={params?.kind ?? 'plugin'} kind={params?.kind === 'integration' ? 'integration' : 'plugin'} />
 }
 

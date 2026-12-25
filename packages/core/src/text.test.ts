@@ -86,7 +86,6 @@ describe('files a reply names', () => {
     expect(fileOfLink('file://localhost/Users/me/a.txt')).toBe('/Users/me/a.txt')
     for (const not of ['https://example.com/a/b', '#anchor', 'relative/a', '/single', 'mailto:a@b.c'])
       expect(fileOfLink(not)).toBeNull()
-    // Relative, in the folder the agent works in.
     expect(fileOfLink('Huri-3D%E9%A2%84%E8%A7%88-v3.html', '/Users/me/p')).toBe('/Users/me/p/Huri-3D预览-v3.html')
     expect(fileOfLink('./out/../a.png', '/Users/me/p/')).toBe('/Users/me/p/a.png')
     expect(fileOfLink('../b.md#L3', '/Users/me/p')).toBe('/Users/me/b.md:3')
@@ -161,7 +160,7 @@ describe('notes on a reply', () => {
 
 describe('chat timestamps and elapsed duration', () => {
   it('formats centered chat timestamps for today, yesterday, this year, and earlier years', () => {
-    const now = new Date(2026, 11, 2, 10, 30) // 2026-12-02 10:30 local
+    const now = new Date(2026, 11, 2, 10, 30)
     const today = new Date(2026, 11, 2, 9, 5).toISOString()
     const yesterday = new Date(2026, 11, 1, 16, 30).toISOString()
     const thisYear = new Date(2026, 10, 20, 8, 4).toISOString()
