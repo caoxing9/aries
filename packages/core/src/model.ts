@@ -1056,8 +1056,10 @@ export function workerUrgencyRank(w: Agent, parent?: Agent): number {
   return 5
 }
 
+const cmpIsoAsc = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): WorkerPhaseGroup[] {
-  const sorted = [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const sorted = [...workers].sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt))
   const groups: WorkerPhaseGroup[] = []
   const byWakeId = new Map<string, WorkerPhaseGroup>()
   const WAVE_GAP_MS = 90_000
@@ -1133,7 +1135,7 @@ export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): 
       const ra = workerUrgencyRank(a, parent)
       const rb = workerUrgencyRank(b, parent)
       if (ra !== rb) return ra - rb
-      return a.createdAt.localeCompare(b.createdAt)
+      return cmpIsoAsc(a.createdAt, b.createdAt)
     })
   }
   return groups
@@ -1208,7 +1210,7 @@ export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: str
       if (isSupervisedWorker(a)) queue.push(a.id)
     }
   }
-  if (out.length > 1) out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  if (out.length > 1) out.sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt))
   index.results.set(parentId, out)
   return out
 }

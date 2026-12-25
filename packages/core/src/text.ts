@@ -7,6 +7,14 @@ export interface QuotePiece {
   quoted?: string
 }
 
+function trimNewlines(s: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && s.charCodeAt(start) === 10) start++
+  while (end > start && s.charCodeAt(end - 1) === 10) end--
+  return start === 0 && end === s.length ? s : s.slice(start, end)
+}
+
 export function quotePieces(text: string): QuotePiece[] {
   const pieces: QuotePiece[] = []
   let fence: { char: string; len: number } | null = null
@@ -44,7 +52,7 @@ export function quotePieces(text: string): QuotePiece[] {
     push(line, lead < 4 && trimmed.startsWith('>'))
   }
   return pieces
-    .map((p) => ({ markdown: p.markdown.replace(/^\n+|\n+$/g, ''), quoted: p.quoted?.trim() }))
+    .map((p) => ({ markdown: trimNewlines(p.markdown), quoted: p.quoted?.trim() }))
     .filter((p) => p.markdown.trim())
 }
 
@@ -257,6 +265,29 @@ export interface QuotedContext {
 const QUOTE_HEAD = 'Referenced context:\n\n'
 const QUOTE_END = '\n\n(End of referenced context)'
 
+function normalizeQuoteText(s: string): string {
+  let start = 0
+  let cursor = 0
+  while (cursor < s.length) {
+    const ch = s.charCodeAt(cursor)
+    if (ch === 32 || ch === 9) {
+      cursor++
+    } else if (ch === 10) {
+      cursor++
+      start = cursor
+    } else {
+      break
+    }
+  }
+  let end = s.length
+  while (end > start) {
+    const ch = s.charCodeAt(end - 1)
+    if (ch === 32 || ch === 9 || ch === 10) end--
+    else break
+  }
+  return start === 0 && end === s.length ? s : s.slice(start, end)
+}
+
 export function withQuotes(quotes: readonly QuotedContext[], message: string): string {
   const valid = quotes.filter((q) => q.text.trim())
   if (!valid.length) return message
@@ -271,7 +302,7 @@ export function withQuotes(quotes: readonly QuotedContext[], message: string): s
     else if (mod) attrParts.push(`/${mod}`)
     if (kind) attrParts.push(`kind:${kind}`)
     const header = attrParts.length ? `### ${label} [by: ${attrParts.join('; ')}]` : `### ${label}`
-    const normalized = q.text.replace(/^(?:[ \t]*\n)+/, '').replace(/[ \t\n]+$/, '')
+    const normalized = normalizeQuoteText(q.text)
     const quoted = normalized
       .split('\n')
       .map((l) => (l.length > 0 ? `> ${l}` : '>'))
@@ -537,15 +568,37 @@ export function retryWords(item: Extract<Item, { kind: 'retry' }>, waiting: bool
   return why ? tf('Request retried {} times ({})', item.attempt, why) : tf('Request retried {} times', item.attempt)
 }
 
+function pickNonEmptyLine(text: string, latest: boolean): string {
+  if (!latest) {
+    let start = 0
+    while (start <= text.length) {
+      const nl = text.indexOf('\n', start)
+      const end = nl < 0 ? text.length : nl
+      const trimmed = text.slice(start, end).trim()
+      if (trimmed) return trimmed
+      if (nl < 0) break
+      start = nl + 1
+    }
+    return ''
+  }
+  let end = text.length
+  while (end > 0) {
+    const nl = text.lastIndexOf('\n', end - 1)
+    const start = nl < 0 ? 0 : nl + 1
+    const trimmed = text.slice(start, end).trim()
+    if (trimmed) return trimmed
+    if (nl < 0) break
+    end = nl
+  }
+  return ''
+}
+
 export function gist(text: string, latest: boolean, max = 160): string {
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-  const line = (latest ? lines[lines.length - 1] : lines[0]) ?? ''
+  const line = pickNonEmptyLine(text, latest)
+  if (!line) return ''
   const plain = line
     .replace(/[#*`_>]/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^[\]]*)\]\([^)]*\)/g, '$1')
     .trim()
   const chars = Array.from(plain)
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : plain

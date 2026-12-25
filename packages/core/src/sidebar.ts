@@ -4,11 +4,16 @@ export const CONVERSATIONS_SHOWN = 8
 
 export type RowStatus = 'idle' | 'running' | 'needs-you' | 'waiting' | 'done' | 'failed'
 
+const cmpIsoDesc = (a: string, b: string): number => (b > a ? 1 : b < a ? -1 : 0)
+
 interface SidebarIndex {
   all: Agent[]
   hiddenDefault: Set<string>
   byWorkspaceAll: Map<string, Agent[]>
   byWorkspaceDefault: Map<string, Agent[]>
+  byWorkspaceAllUpdated: Map<string, Agent[]>
+  byWorkspaceDefaultUpdated: Map<string, Agent[]>
+  shownAgentByWorkspace: Map<string, Agent | undefined>
   supervisedByParent: Map<string, Agent[]>
   firstCreatedByWorkspace: Map<string, string>
   rowStatusCache: Map<string, RowStatus>
@@ -62,16 +67,19 @@ function getSidebarIndex(agents: Record<string, Agent>): SidebarIndex {
     }
   }
   for (const list of byWorkspaceAll.values()) {
-    if (list.length > 1) list.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    if (list.length > 1) list.sort((a, b) => cmpIsoDesc(a.createdAt, b.createdAt))
   }
   for (const list of byWorkspaceDefault.values()) {
-    if (list.length > 1) list.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    if (list.length > 1) list.sort((a, b) => cmpIsoDesc(a.createdAt, b.createdAt))
   }
   idx = {
     all,
     hiddenDefault,
     byWorkspaceAll,
     byWorkspaceDefault,
+    byWorkspaceAllUpdated: new Map(),
+    byWorkspaceDefaultUpdated: new Map(),
+    shownAgentByWorkspace: new Map(),
     supervisedByParent,
     firstCreatedByWorkspace,
     rowStatusCache: new Map(),
@@ -188,7 +196,7 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
     sort === 'created'
       ? (w: Workspace) => idx.firstCreatedByWorkspace.get(w.id) ?? w.activityAt
       : (w: Workspace) => w.activityAt
-  const newest = (a: Workspace, b: Workspace) => stamp(b).localeCompare(stamp(a))
+  const newest = (a: Workspace, b: Workspace) => cmpIsoDesc(stamp(a), stamp(b))
 
   const list: Project[] = Object.values(projects)
   const seenProjects = new Set(list.map((p) => p.id))
@@ -231,7 +239,7 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
   list.sort(
     (a, b) =>
       place(a) - place(b) ||
-      (latestByProject.get(b.id) ?? '').localeCompare(latestByProject.get(a.id) ?? '') ||
+      cmpIsoDesc(latestByProject.get(a.id) ?? '', latestByProject.get(b.id) ?? '') ||
       a.name.localeCompare(b.name),
   )
 
@@ -262,16 +270,33 @@ export type Entry =
 
 const sameDir = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
 
+function workspaceListForSort(idx: SidebarIndex, workspaceId: string, includeAll: boolean, sort: SidebarSort): Agent[] {
+  const created = (includeAll ? idx.byWorkspaceAll : idx.byWorkspaceDefault).get(workspaceId)
+  if (!created || created.length === 0) return []
+  if (sort === 'created' || created.length === 1) return created
+  const updatedCache = includeAll ? idx.byWorkspaceAllUpdated : idx.byWorkspaceDefaultUpdated
+  let sorted = updatedCache.get(workspaceId)
+  if (!sorted) {
+    sorted = created.slice().sort(newestFirst('updated'))
+    updatedCache.set(workspaceId, sorted)
+  }
+  return sorted
+}
+
 export function workspaceEntry(
   w: Workspace,
   agents: Record<string, Agent>,
   open?: string,
   sort: SidebarSort = 'updated',
 ): Entry {
-  const conversations = workspaceConversations(agents, w.id, open)
-  if (sort !== 'created' && conversations.length > 1) conversations.sort(newestFirst(sort))
-  if (conversations.length && conversations.every((a) => a.pinned)) return { kind: 'none' }
-  const unpinned = conversations.filter((a) => !a.pinned)
+  const idx = getSidebarIndex(agents)
+  const conversations = workspaceListForSort(idx, w.id, open === w.id, sort)
+  const unpinned: Agent[] = []
+  for (let i = 0; i < conversations.length; i++) {
+    const a = conversations[i]
+    if (!a.pinned) unpinned.push(a)
+  }
+  if (conversations.length > 0 && unpinned.length === 0) return { kind: 'none' }
   const bare = !w.pinned && sameDir(w.directory, w.projectRoot) && unpinned.length === 0 && open !== w.id
   if (bare) return { kind: 'none' }
   if (unpinned.length > 1) return { kind: 'conversations', agents: unpinned }
@@ -308,9 +333,21 @@ export const rowPinned = (row: { agent?: Agent; workspace?: Workspace }): boolea
   !!row.agent?.pinned || !!row.workspace?.pinned
 
 export function workspaceShownAgent(w: Workspace, agents: Record<string, Agent>): Agent | undefined {
-  const all = workspaceConversations(agents, w.id)
-  const unpinned = all.filter((a) => !a.pinned)
-  return (unpinned.length ? unpinned : all).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+  const idx = getSidebarIndex(agents)
+  if (idx.shownAgentByWorkspace.has(w.id)) return idx.shownAgentByWorkspace.get(w.id)
+  const all = idx.byWorkspaceDefault.get(w.id)
+  let bestUnpinned: Agent | undefined
+  let bestAny: Agent | undefined
+  if (all) {
+    for (let i = 0; i < all.length; i++) {
+      const a = all[i]
+      if (!bestAny || a.updatedAt > bestAny.updatedAt) bestAny = a
+      if (!a.pinned && (!bestUnpinned || a.updatedAt > bestUnpinned.updatedAt)) bestUnpinned = a
+    }
+  }
+  const chosen = bestUnpinned ?? bestAny
+  idx.shownAgentByWorkspace.set(w.id, chosen)
+  return chosen
 }
 
 export function workspaceStatus(w: Workspace, agents: Record<string, Agent>): RowStatus {
@@ -362,7 +399,7 @@ export const DEFAULT_ORGANIZE: Organize = { mode: 'project', sort: 'updated', ag
 export const sortStamp = (a: Agent, sort: SidebarSort): string =>
   sort === 'created' ? a.createdAt : a.lastUserMessageAt > a.updatedAt ? a.lastUserMessageAt : a.updatedAt
 
-const newestFirst = (sort: SidebarSort) => (a: Agent, b: Agent) => sortStamp(b, sort).localeCompare(sortStamp(a, sort))
+const newestFirst = (sort: SidebarSort) => (a: Agent, b: Agent) => cmpIsoDesc(sortStamp(a, sort), sortStamp(b, sort))
 
 export const ofAgent = (a: Agent, agent: string): boolean => agent === 'all' || a.provider === agent
 
@@ -444,7 +481,7 @@ export function conversationGroups(
   }
   return [...byAgent.entries()]
     .map(([id, agents]) => ({ key: `agent:${id}`, title: providerLabel(id), agents }))
-    .sort((a, b) => sortStamp(b.agents[0], organize.sort).localeCompare(sortStamp(a.agents[0], organize.sort)))
+    .sort((a, b) => cmpIsoDesc(sortStamp(a.agents[0], organize.sort), sortStamp(b.agents[0], organize.sort)))
 }
 
 export function pinnedConversations(lists: Lists, organize: Organize): Agent[] {
@@ -453,21 +490,47 @@ export function pinnedConversations(lists: Lists, organize: Organize): Agent[] {
     .sort(newestFirst(organize.sort))
 }
 
+interface FilteredProjectEntry {
+  agents: Record<string, Agent>
+  keep: Set<string>
+  workspacesRef?: Record<string, Workspace>
+  workspaces?: Record<string, Workspace>
+}
+
+const projectListsCache = new WeakMap<Record<string, Agent>, Map<string, FilteredProjectEntry>>()
+
 export function projectLists(lists: Lists, organize: Organize): Lists {
   if (organize.agent === 'all') return { ...lists, sort: organize.sort }
-  const idx = getSidebarIndex(lists.agents)
-  const agents: Record<string, Agent> = {}
-  const keep = new Set<string>()
-  for (const a of idx.all) {
-    if (!ofAgent(a, organize.agent)) continue
-    agents[a.id] = a
-    if (a.workspaceId) keep.add(a.workspaceId)
+  let byProvider = projectListsCache.get(lists.agents)
+  if (!byProvider) {
+    byProvider = new Map()
+    projectListsCache.set(lists.agents, byProvider)
   }
-  const workspaces: Record<string, Workspace> = {}
-  for (const [id, w] of Object.entries(lists.workspaces)) {
-    if (keep.has(id) || w.pinned) workspaces[id] = w
+  let entry = byProvider.get(organize.agent)
+  if (!entry) {
+    const idx = getSidebarIndex(lists.agents)
+    const agents: Record<string, Agent> = {}
+    const keep = new Set<string>()
+    for (const a of idx.all) {
+      if (!ofAgent(a, organize.agent)) continue
+      agents[a.id] = a
+      if (a.workspaceId) keep.add(a.workspaceId)
+    }
+    entry = { agents, keep }
+    byProvider.set(organize.agent, entry)
   }
-  return { ...lists, agents, workspaces, sort: organize.sort }
+  let workspaces: Record<string, Workspace>
+  if (entry.workspacesRef === lists.workspaces && entry.workspaces) {
+    workspaces = entry.workspaces
+  } else {
+    workspaces = {}
+    for (const [id, w] of Object.entries(lists.workspaces)) {
+      if (entry.keep.has(id) || w.pinned) workspaces[id] = w
+    }
+    entry.workspacesRef = lists.workspaces
+    entry.workspaces = workspaces
+  }
+  return { ...lists, agents: entry.agents, workspaces, sort: organize.sort }
 }
 
 export function organizedEntries(
@@ -477,17 +540,18 @@ export function organizedEntries(
   providerLabel: (id: string) => string,
   userGroupList: UserGroup[] = [],
 ): SidebarEntry[] {
+  const collapsedSet = new Set(collapsed)
   const conversation = (a: Agent): SidebarEntry => ({ kind: 'conversation', agentId: a.id })
   if (organize.mode === 'project') {
     const shown = projectLists(lists, organize)
-    const all = groups(shown).filter((g) => !collapsed.includes(groupKey(g)))
+    const all = groups(shown).filter((g) => !collapsedSet.has(groupKey(g)))
     const pinned = all.filter((g) => !g.project).flatMap((g) => groupEntries(g, shown))
     const projects = all.filter((g) => g.project).flatMap((g) => groupEntries(g, shown))
     return [...pinned, ...projects]
   }
-  const pinned = collapsed.includes('pinned') ? [] : pinnedConversations(lists, organize).map(conversation)
+  const pinned = collapsedSet.has('pinned') ? [] : pinnedConversations(lists, organize).map(conversation)
   const rest = conversationGroups(lists, organize, providerLabel, userGroupList)
-    .filter((g) => !collapsed.includes(g.key))
+    .filter((g) => !collapsedSet.has(g.key))
     .flatMap((g) => g.agents.map(conversation))
   return [...pinned, ...rest]
 }

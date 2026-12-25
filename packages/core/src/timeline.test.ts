@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   activeTodos,
   applyLive,
+  applyLiveBatch,
   type Cursor,
   cutBefore,
   isTodoComplete,
   itemOf,
   type Item,
   joinLive,
+  joinLiveInPlace,
   mergeTimelineTail,
   olderAsk,
   pageOf,
@@ -651,5 +653,255 @@ describe('refreshTail', () => {
     expect(activeTodos([], page.earlier)).toHaveLength(1)
     const done = itemOf({ type: 'todo', items: [{ text: 'a', completed: true }] })!
     expect(activeTodos([done], page.earlier)).toBeNull()
+  })
+})
+
+describe('applyLiveBatch and indexed tool/compaction lookup', () => {
+  it('matches sequential applyLive across mixed events and preserves reference on empty or no-op batches', () => {
+    const base: Item[] = [
+      { kind: 'user', text: 'start', messageId: 'u0' },
+      ...Array.from({ length: 40 }, (_, i): Item => ({
+        kind: 'tool',
+        callId: `c${i}`,
+        name: 'read',
+        detailType: 'read',
+        status: 'running',
+        summary: `/f/${i}.ts`,
+        detail: { type: 'read', filePath: `/f/${i}.ts` },
+      })),
+      { kind: 'compaction', id: 'cmp-1', status: 'loading' },
+    ]
+    expect(applyLiveBatch(base, [])).toBe(base)
+    expect(applyLiveBatch(base, [{ kind: 'assistant', text: '   \n' }])).toBe(base)
+
+    const incoming: Item[] = [
+      {
+        kind: 'tool',
+        callId: 'c3',
+        name: 'read',
+        detailType: 'read',
+        status: 'completed',
+        summary: '/f/3.ts',
+        detail: {},
+      },
+      {
+        kind: 'tool',
+        callId: 'c99',
+        name: 'read',
+        detailType: 'read',
+        status: 'running',
+        summary: '/f/99.ts',
+        detail: {},
+      },
+      { kind: 'compaction', id: 'cmp-1', status: 'completed', beforeTokens: 1000, afterTokens: 200 },
+      { kind: 'compaction', id: 'cmp-2', status: 'loading' },
+      { kind: 'assistant', text: 'Hel' },
+      { kind: 'assistant', text: 'lo' },
+      {
+        kind: 'tool',
+        callId: 'c99',
+        name: 'read',
+        detailType: 'read',
+        status: 'completed',
+        summary: '/f/99.ts',
+        detail: {},
+      },
+      { kind: 'compaction', id: 'cmp-2', status: 'failed', error: 'boom' },
+    ]
+    let seq = base
+    for (const item of incoming) seq = applyLive(seq, item)
+    expect(applyLiveBatch(base, incoming)).toEqual(seq)
+  })
+
+  it('keeps branched timelines isolated across >32 indexed tool insertions', () => {
+    const base: Item[] = Array.from({ length: 20 }, (_, i): Item => ({
+      kind: 'tool',
+      callId: `base-${i}`,
+      name: 'shell',
+      detailType: 'shell',
+      status: 'completed',
+      summary: `cmd ${i}`,
+      detail: {},
+    }))
+    let branchA = base
+    let branchB = base
+    for (let i = 0; i < 45; i++) {
+      branchA = applyLive(branchA, {
+        kind: 'tool',
+        callId: `a-${i}`,
+        name: 'shell',
+        detailType: 'shell',
+        status: 'running',
+        summary: `a ${i}`,
+        detail: {},
+      })
+      branchB = applyLive(branchB, {
+        kind: 'tool',
+        callId: `b-${i}`,
+        name: 'shell',
+        detailType: 'shell',
+        status: 'running',
+        summary: `b ${i}`,
+        detail: {},
+      })
+    }
+    branchA = applyLive(branchA, {
+      kind: 'tool',
+      callId: 'a-40',
+      name: 'shell',
+      detailType: 'shell',
+      status: 'completed',
+      summary: 'a 40 done',
+      detail: {},
+    })
+    branchB = applyLive(branchB, {
+      kind: 'tool',
+      callId: 'b-40',
+      name: 'shell',
+      detailType: 'shell',
+      status: 'completed',
+      summary: 'b 40 done',
+      detail: {},
+    })
+    expect(branchA).toHaveLength(65)
+    expect(branchB).toHaveLength(65)
+    expect(branchA[60]).toMatchObject({ callId: 'a-40', status: 'completed' })
+    expect(branchB[60]).toMatchObject({ callId: 'b-40', status: 'completed' })
+  })
+
+  it('tracks index ownership by array identity so immutable outputs never leak owned indexes', async () => {
+    const makeTool = (callId: string, status: string): Item => ({
+      kind: 'tool',
+      callId,
+      name: 'shell',
+      detailType: 'shell',
+      status,
+      summary: callId,
+      detail: { type: 'shell', command: callId },
+    })
+    const makeWatched = (callId: string) => {
+      let reads = 0
+      const item: Item = {
+        kind: 'tool',
+        callId,
+        name: 'shell',
+        detailType: 'shell',
+        status: 'completed',
+        summary: callId,
+        detail: { type: 'shell', command: callId },
+      }
+      Object.defineProperty(item, 'callId', {
+        enumerable: true,
+        get() {
+          reads++
+          return callId
+        },
+      })
+      return {
+        item,
+        reads: () => reads,
+        reset: () => {
+          reads = 0
+        },
+      }
+    }
+    const baseTail = () => Array.from({ length: 19 }, (_, i) => makeTool(`base-${i}`, 'completed'))
+
+    const wSettled = makeWatched('watch-settled')
+    const settledItems = settled([wSettled.item, ...baseTail()])
+    wSettled.reset()
+    const sOut1 = applyLive(settledItems, makeTool('s-new-1', 'running'))
+    const sOut2 = applyLive(sOut1, makeTool('s-new-2', 'running'))
+    const sBranch = applyLive(settledItems, makeTool('s-branch', 'running'))
+    const sOut1Done = applyLive(sOut1, makeTool('s-new-1', 'completed'))
+    const sBranchAppend = applyLive(sBranch, makeTool('s-new-1', 'completed'))
+    expect(wSettled.reads()).toBe(0)
+    expect(settledItems).toHaveLength(20)
+    expect(sOut2).toHaveLength(22)
+    expect(sOut1Done).toHaveLength(21)
+    expect(sOut1Done[20]).toMatchObject({ callId: 's-new-1', status: 'completed' })
+    expect(sBranchAppend).toHaveLength(22)
+    expect(sBranchAppend[20]).toMatchObject({ callId: 's-branch', status: 'running' })
+    expect(sBranchAppend[21]).toMatchObject({ callId: 's-new-1', status: 'completed' })
+
+    const wBatch = makeWatched('watch-batch')
+    const batched = applyLiveBatch([wBatch.item, ...baseTail()], [makeTool('b1', 'running'), makeTool('b2', 'running')])
+    wBatch.reset()
+    const bOut1 = applyLive(batched, makeTool('b3', 'running'))
+    const bOut2 = applyLive(bOut1, makeTool('b4', 'running'))
+    const bBranch = applyLive(batched, makeTool('b-alt', 'running'))
+    const bBranchAppend = applyLive(bBranch, makeTool('b3', 'completed'))
+    expect(wBatch.reads()).toBe(0)
+    expect(batched).toHaveLength(22)
+    expect(bOut2).toHaveLength(24)
+    expect(bBranchAppend).toHaveLength(24)
+    expect(bBranchAppend[22]).toMatchObject({ callId: 'b-alt', status: 'running' })
+    expect(bBranchAppend[23]).toMatchObject({ callId: 'b3', status: 'completed' })
+
+    const wInPlace = makeWatched('watch-inplace')
+    const draft: Item[] = [wInPlace.item, ...baseTail()]
+    joinLiveInPlace(draft, { epoch: 'e', seq: 20 }, makeTool('p1', 'running'), { epoch: 'e', seq: 21 })
+    wInPlace.reset()
+    joinLiveInPlace(draft, { epoch: 'e', seq: 21 }, makeTool('p2', 'running'), { epoch: 'e', seq: 22 })
+    const j1 = joinLive({ items: draft, endCursor: { epoch: 'e', seq: 22 } }, makeTool('j1', 'running'), {
+      epoch: 'e',
+      seq: 23,
+    })!
+    const j2 = joinLive(j1, makeTool('j2', 'running'), { epoch: 'e', seq: 24 })!
+    const jBranch = joinLive({ items: draft, endCursor: { epoch: 'e', seq: 22 } }, makeTool('jb', 'running'), {
+      epoch: 'e',
+      seq: 23,
+    })!
+    joinLiveInPlace(draft, { epoch: 'e', seq: 22 }, makeTool('p3', 'running'), { epoch: 'e', seq: 23 })
+    const j1AfterDraftMut = applyLive(j1.items, makeTool('p3', 'completed'))
+    expect(wInPlace.reads()).toBe(0)
+    expect(j2.items).toHaveLength(24)
+    expect(jBranch.items).toHaveLength(23)
+    expect(j1AfterDraftMut).toHaveLength(24)
+    expect(j1AfterDraftMut[22]).toMatchObject({ callId: 'j1', status: 'running' })
+    expect(j1AfterDraftMut[23]).toMatchObject({ callId: 'p3', status: 'completed' })
+
+    const wSince = makeWatched('watch-since')
+    const sinceBase: TimelineTailState = {
+      items: settled([wSince.item, ...baseTail()]),
+      hasOlder: false,
+      startCursor: { epoch: 'e', seq: 1 },
+      endCursor: { epoch: 'e', seq: 20 },
+    }
+    const refreshed = await refreshTail({
+      ask: async () => ({
+        epoch: 'e',
+        reset: false,
+        hasNewer: false,
+        endCursor: { epoch: 'e', seq: 22 },
+        entries: [
+          {
+            seqStart: 21,
+            seqEnd: 21,
+            item: { type: 'tool_call', callId: 'since-1', name: 'shell', status: 'running', detail: {} },
+          },
+          {
+            seqStart: 22,
+            seqEnd: 22,
+            item: { type: 'tool_call', callId: 'since-2', name: 'shell', status: 'running', detail: {} },
+          },
+        ],
+      }),
+      current: () => sinceBase,
+      events: () => [],
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    const joinedItems = refreshed!.timeline.items
+    wSince.reset()
+    const a1 = applyLive(joinedItems, makeTool('after-1', 'running'))
+    const a2 = applyLive(a1, makeTool('after-2', 'running'))
+    const aBranch = applyLive(joinedItems, makeTool('after-branch', 'running'))
+    const aBranchAppend = applyLive(aBranch, makeTool('after-1', 'completed'))
+    expect(wSince.reads()).toBe(0)
+    expect(a2).toHaveLength(24)
+    expect(aBranchAppend).toHaveLength(24)
+    expect(aBranchAppend[22]).toMatchObject({ callId: 'after-branch', status: 'running' })
+    expect(aBranchAppend[23]).toMatchObject({ callId: 'after-1', status: 'completed' })
   })
 })

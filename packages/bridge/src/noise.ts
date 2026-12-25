@@ -19,23 +19,26 @@ const concat = (...parts: Uint8Array[]): Uint8Array => {
   return out
 }
 
-function nonceOf(n: bigint): Uint8Array {
-  const out = new Uint8Array(12)
-  const view = new DataView(out.buffer)
-  view.setUint32(4, Number(n & 0xffffffffn), true)
-  view.setUint32(8, Number((n >> 32n) & 0xffffffffn), true)
-  return out
-}
+const EMPTY_AD = new Uint8Array(0)
 
 export class Cipher {
+  private readonly nonceBuf = new Uint8Array(12)
+  private readonly nonceView = new DataView(this.nonceBuf.buffer)
+
   constructor(private readonly key: Uint8Array) {}
 
-  encrypt(nonce: bigint, plain: Uint8Array, ad: Uint8Array = new Uint8Array(0)): Uint8Array {
-    return chacha20poly1305(this.key, nonceOf(nonce), ad).encrypt(plain)
+  private writeNonce(n: bigint): Uint8Array {
+    this.nonceView.setUint32(4, Number(n & 0xffffffffn), true)
+    this.nonceView.setUint32(8, Number((n >> 32n) & 0xffffffffn), true)
+    return this.nonceBuf
   }
 
-  decrypt(nonce: bigint, sealed: Uint8Array, ad: Uint8Array = new Uint8Array(0)): Uint8Array {
-    return chacha20poly1305(this.key, nonceOf(nonce), ad).decrypt(sealed)
+  encrypt(nonce: bigint, plain: Uint8Array, ad: Uint8Array = EMPTY_AD): Uint8Array {
+    return chacha20poly1305(this.key, this.writeNonce(nonce), ad).encrypt(plain)
+  }
+
+  decrypt(nonce: bigint, sealed: Uint8Array, ad: Uint8Array = EMPTY_AD): Uint8Array {
+    return chacha20poly1305(this.key, this.writeNonce(nonce), ad).decrypt(sealed)
   }
 }
 
@@ -89,7 +92,7 @@ class Symmetric {
   }
 
   split(): [Cipher, Cipher] {
-    const [a, b] = hkdf2(this.ck, new Uint8Array(0))
+    const [a, b] = hkdf2(this.ck, EMPTY_AD)
     return [new Cipher(a), new Cipher(b)]
   }
 }

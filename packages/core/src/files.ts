@@ -20,14 +20,12 @@ export function entryOf(v: unknown): FileEntry | null {
   }
 }
 
+const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
 export function directoryEntriesOf(raw: unknown): FileEntry[] {
   const entries = (Array.isArray(raw) ? raw : [])
     .map(entryOf)
     .filter((e): e is FileEntry => !!e && !HIDDEN_ENTRIES.has(e.name))
-  entries.sort(
-    (a, b) =>
-      Number(b.isDir) - Number(a.isDir) ||
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  )
+  entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || NAME_COLLATOR.compare(a.name, b.name))
   return entries
 }

@@ -224,6 +224,8 @@ export const FILE_END = 0x12
 const CHUNK_BYTES = 128 * 1024
 export const UPLOAD_LIMIT = 64 * 1024 * 1024
 
+const utf8Encoder = new TextEncoder()
+
 export function fileFrames(
   requestId: string,
   name: string,
@@ -231,7 +233,7 @@ export function fileFrames(
   modifiedAt: string,
   bytes: Uint8Array,
 ): Uint8Array<ArrayBuffer>[] {
-  const id = new TextEncoder().encode(requestId)
+  const id = utf8Encoder.encode(requestId)
   const head = (op: number, extra: number): Uint8Array<ArrayBuffer> => {
     const f = new Uint8Array(2 + id.length + extra)
     f[0] = op
@@ -239,7 +241,7 @@ export function fileFrames(
     f.set(id, 2)
     return f
   }
-  const meta = new TextEncoder().encode(
+  const meta = utf8Encoder.encode(
     JSON.stringify({ mime, size: bytes.length, encoding: 'binary', modifiedAt, fileName: name }),
   )
   const begin = head(FILE_BEGIN, 2 + meta.length)

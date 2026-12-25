@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { directoryEntriesOf } from './files'
 import type { Agent, Project, Workspace } from './model'
+import { byRepository } from './pr'
 import {
   conversationTitle,
   DEFAULT_ORGANIZE,
@@ -312,5 +314,53 @@ describe('shownConversations and projectLists index reuse', () => {
     const filtered = projectLists(lists, { ...DEFAULT_ORGANIZE, agent: 'codex' })
     expect(Object.keys(filtered.agents)).toEqual(['a2'])
     expect(Object.keys(filtered.workspaces)).toEqual(['w1'])
+
+    const filteredAgain = projectLists(lists, { ...DEFAULT_ORGANIZE, agent: 'codex' })
+    expect(filteredAgain.agents).toBe(filtered.agents)
+    expect(filteredAgain.workspaces).toBe(filtered.workspaces)
+
+    const tieAgents = by(
+      agent({ id: 'older', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z' }),
+      agent({ id: 'newer', createdAt: '2026-01-02T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z' }),
+    )
+    expect(workspaceShownAgent(wNormal, tieAgents)?.id).toBe('newer')
+
+    const entries = directoryEntriesOf([
+      { name: 'file10.ts', path: './file10.ts', kind: 'file', size: 1 },
+      { name: 'file2.ts', path: './file2.ts', kind: 'file', size: 1 },
+      { name: 'dirB', path: './dirB', kind: 'directory', size: 0 },
+      { name: 'dirA', path: './dirA', kind: 'directory', size: 0 },
+    ])
+    expect(entries.map((e) => e.name)).toEqual(['dirA', 'dirB', 'file2.ts', 'file10.ts'])
+
+    const groupedPrs = byRepository({ 'Org/Local': '/p/local' }, [
+      {
+        repo: 'org/remote',
+        number: 1,
+        title: 'r1',
+        url: '',
+        draft: false,
+        author: 'a',
+        updatedAt: '2026-02-01T00:00:00Z',
+        createdAt: '2026-01-01T00:00:00Z',
+        state: 'open',
+        labels: [],
+        reviewRequested: false,
+      },
+      {
+        repo: 'org/local',
+        number: 2,
+        title: 'l1',
+        url: '',
+        draft: false,
+        author: 'a',
+        updatedAt: '2026-01-02T00:00:00Z',
+        createdAt: '2026-01-01T00:00:00Z',
+        state: 'open',
+        labels: [],
+        reviewRequested: false,
+      },
+    ])
+    expect(groupedPrs.map(([repo]) => repo)).toEqual(['org/local', 'org/remote'])
   })
 })

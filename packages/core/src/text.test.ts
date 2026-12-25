@@ -13,6 +13,7 @@ import {
   elapsedLive,
   formatBytes,
   formatElapsedMs,
+  gist,
   runTime,
   fileOf,
   fileOfLink,
@@ -271,5 +272,17 @@ describe('conversation mentions', () => {
     expect(boardKindLabel('file')).toBe('File')
     expect(boardKindLabel('diff')).toBe('Diff')
     expect(boardKindLabel('memo')).toBe('Memo')
+  })
+
+  it('computes gist first/last lines accurately and avoids quadratic regex backtracking', () => {
+    expect(gist('\n\n  # First [link](https://example.com)  \n\n  Last **bold**  \n', false)).toBe('First link')
+    expect(gist('\n\n  # First [link](https://example.com)  \n\n  Last **bold**  \n', true)).toBe('Last bold')
+    expect(gist('   \n  \n  ', false)).toBe('')
+
+    const t0 = Date.now()
+    expect(quotePieces(`a${'\n'.repeat(30_000)}b`)).toHaveLength(1)
+    expect(withQuotes([{ source: 's', text: `${' '.repeat(30_000)}a` }], '')).toContain('> ')
+    expect(gist('['.repeat(30_000), false, 16)).toBe(`${'['.repeat(15)}…`)
+    expect(Date.now() - t0).toBeLessThan(100)
   })
 })

@@ -1,7 +1,13 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
-import { type Item, type OrchestrationDeliveryWorker, parseOrchestrationDelivery, visibleInlineTodos } from './timeline'
+import {
+  type Item,
+  type OrchestrationDeliveryWorker,
+  parseOrchestrationDelivery,
+  stableItemId,
+  visibleInlineTodos,
+} from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -42,7 +48,15 @@ export interface Group {
 
 export type Row =
   | { kind: 'time'; at: string; id: string }
-  | { kind: 'item'; index: number; grouped: boolean; orchNested?: boolean; turnEnd: boolean; turnMeta?: TurnMeta }
+  | {
+      kind: 'item'
+      index: number
+      grouped: boolean
+      orchNested?: boolean
+      turnEnd: boolean
+      turnMeta?: TurnMeta
+      key?: string
+    }
   | {
       kind: 'thought'
       start: number
@@ -75,7 +89,7 @@ export function rowKey(row: Row): string {
     case 'time':
       return `t:${row.id}`
     case 'item':
-      return String(row.index)
+      return row.key ?? String(row.index)
     case 'thought':
       return row.id
     case 'turn-meta':
@@ -126,7 +140,114 @@ export interface OrchRunSummary {
   failedCount: number
 }
 
+function isWhitespaceCode(code: number): boolean {
+  return (
+    code === 32 ||
+    (code >= 9 && code <= 13) ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  )
+}
+
+function stripTrailingParenGroup(label: string): string {
+  let end = label.length
+  while (end > 0 && isWhitespaceCode(label.charCodeAt(end - 1))) end--
+  if (end === 0 || label.charCodeAt(end - 1) !== 41) return label
+  for (let i = end - 2; i >= 0; i--) {
+    const code = label.charCodeAt(i)
+    if (code === 41) return label
+    if (code === 40) {
+      let cut = i
+      while (cut > 0 && isWhitespaceCode(label.charCodeAt(cut - 1))) cut--
+      return label.slice(0, cut)
+    }
+  }
+  return label
+}
+
+function baseTaskLabel(label: string): string {
+  return stripTrailingParenGroup(label).replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+interface RoleGroupTags {
+  count: number
+  any: boolean
+  onlyRole: Set<string>
+  onlyGroup: Set<string>
+  bothRole: Set<string>
+  bothGroup: Set<string>
+  bothExact: Set<string>
+}
+
+function createRoleGroupTags(): RoleGroupTags {
+  return {
+    count: 0,
+    any: false,
+    onlyRole: new Set(),
+    onlyGroup: new Set(),
+    bothRole: new Set(),
+    bothGroup: new Set(),
+    bothExact: new Set(),
+  }
+}
+
+function addRoleGroupTag(tags: RoleGroupTags, role: string, group: string): void {
+  tags.count++
+  if (!role && !group) {
+    tags.any = true
+  } else if (role && !group) {
+    tags.onlyRole.add(role)
+  } else if (!role && group) {
+    tags.onlyGroup.add(group)
+  } else {
+    tags.bothRole.add(role)
+    tags.bothGroup.add(group)
+    tags.bothExact.add(`${role}\0${group}`)
+  }
+}
+
+function matchesRoleGroupTag(tags: RoleGroupTags | null, role: string, group: string): boolean {
+  if (!tags || tags.count === 0) return false
+  if (!role && !group) return true
+  if (tags.any) return true
+  if (role && !group) return tags.onlyGroup.size > 0 || tags.onlyRole.has(role) || tags.bothRole.has(role)
+  if (!role && group) return tags.onlyRole.size > 0 || tags.onlyGroup.has(group) || tags.bothGroup.has(group)
+  return tags.onlyRole.has(role) || tags.onlyGroup.has(group) || tags.bothExact.has(`${role}\0${group}`)
+}
+
+interface WordTrieNode {
+  children: Map<string, WordTrieNode>
+  prefix: RoleGroupTags | null
+  terminal: RoleGroupTags | null
+}
+
+function createWordTrieNode(): WordTrieNode {
+  return { children: new Map(), prefix: null, terminal: null }
+}
+
+const orchSummaryCache = new WeakMap<Item, { run: Item[]; summary: OrchRunSummary }>()
+
+function sameTurnItems(cachedItems: Item[], items: Item[], start: number, end: number): boolean {
+  const len = end - start
+  if (cachedItems.length !== len) return false
+  for (let i = 0; i < len; i++) {
+    if (cachedItems[i] !== items[start + i]) return false
+  }
+  return true
+}
+
 export function summarizeOrchRun(items: Item[], start: number, end: number): OrchRunSummary {
+  if (start < end) {
+    const cached = orchSummaryCache.get(items[start])
+    if (cached && sameTurnItems(cached.run, items, start, end)) return cached.summary
+  }
   const workers: OrchestrationDeliveryWorker[] = []
   const seenKey = new Map<string, number>()
   for (let i = start; i < end; i++) {
@@ -168,41 +289,72 @@ export function summarizeOrchRun(items: Item[], start: number, end: number): Orc
       }
     }
   }
-  const baseTaskLabel = (label: string): string =>
-    label
-      .replace(/\s*\([^)]*\)\s*$/, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase()
+
   let completedCount = 0
   let interruptedCount = 0
   let recoveredInterruptedCount = 0
   let failedCount = 0
-  for (let i = 0; i < workers.length; i++) {
+  const completedIds = new Set<string>()
+  const trieRoot = createWordTrieNode()
+
+  for (let i = workers.length - 1; i >= 0; i--) {
     const w = workers[i]
-    if (w.status === 'interrupted') {
+    if (w.status === 'completed') {
+      completedCount++
+      if (w.workerId) completedIds.add(w.workerId)
+      const base = baseTaskLabel(w.label)
+      if (base.length > 0) {
+        const words = base.split(' ')
+        const role = w.role ?? ''
+        const group = w.group ?? ''
+        let node = trieRoot
+        for (let j = 0; j < words.length; j++) {
+          const word = words[j]
+          let next = node.children.get(word)
+          if (!next) {
+            next = createWordTrieNode()
+            node.children.set(word, next)
+          }
+          node = next
+          if (!node.prefix) node.prefix = createRoleGroupTags()
+          addRoleGroupTag(node.prefix, role, group)
+        }
+        if (!node.terminal) node.terminal = createRoleGroupTags()
+        addRoleGroupTag(node.terminal, role, group)
+      }
+    } else if (w.status === 'interrupted') {
       interruptedCount++
-      const wBase = baseTaskLabel(w.label)
-      const recovered = workers.slice(i + 1).some((later) => {
-        if (later.status !== 'completed') return false
-        if (w.workerId && later.workerId && later.workerId === w.workerId) return true
-        if (w.role && later.role && later.role !== w.role) return false
-        if (w.group && later.group && later.group !== w.group) return false
-        const laterBase = baseTaskLabel(later.label)
-        return (
-          wBase.length > 0 &&
-          (laterBase === wBase || laterBase.startsWith(`${wBase} `) || wBase.startsWith(`${laterBase} `))
-        )
-      })
+      let recovered = !!(w.workerId && completedIds.has(w.workerId))
+      if (!recovered && completedCount > 0) {
+        const base = baseTaskLabel(w.label)
+        if (base.length > 0) {
+          const words = base.split(' ')
+          const role = w.role ?? ''
+          const group = w.group ?? ''
+          let node: WordTrieNode | undefined = trieRoot
+          for (let j = 0; j < words.length; j++) {
+            node = node.children.get(words[j])
+            if (!node) break
+            if (j < words.length - 1) {
+              if (matchesRoleGroupTag(node.terminal, role, group)) {
+                recovered = true
+                break
+              }
+            } else if (matchesRoleGroupTag(node.prefix, role, group)) {
+              recovered = true
+              break
+            }
+          }
+        }
+      }
       if (recovered) recoveredInterruptedCount++
     } else if (w.status === 'failed') {
       failedCount++
-    } else if (w.status === 'completed') {
-      completedCount++
     }
   }
+
   const unrecoveredInterruptedCount = interruptedCount - recoveredInterruptedCount
-  return {
+  const summary: OrchRunSummary = {
     workers,
     phases,
     completedCount,
@@ -212,6 +364,56 @@ export function summarizeOrchRun(items: Item[], start: number, end: number): Orc
     unrecoveredInterruptedCount,
     failedCount,
   }
+  if (start < end) {
+    orchSummaryCache.set(items[start], { run: items.slice(start, end), summary })
+  }
+  return summary
+}
+
+interface CachedTurn {
+  start: number
+  end: number
+  isLast: boolean
+  settling: boolean
+  items: Item[]
+  todoSig: string
+  hasRunningTool: boolean
+  running: boolean
+  choices: [string, boolean | undefined][]
+  leadAt?: string
+  leadMs?: number
+  maxMs?: number
+  rows: Row[]
+}
+
+const turnFoldCache = new WeakMap<Item, Map<string, CachedTurn>>()
+
+function choicesMatch(cached: CachedTurn, choice: Record<string, boolean>): boolean {
+  const list = cached.choices
+  for (let i = 0; i < list.length; i++) {
+    if (choice[list[i][0]] !== list[i][1]) return false
+  }
+  return true
+}
+
+function cloneRow(r: Row): Row {
+  if (r.kind === 'group' || r.kind === 'work') return { ...r, group: { ...r.group } }
+  if (r.kind === 'turn-meta') return { ...r, meta: { ...r.meta } }
+  if (r.kind === 'item') return r.turnMeta ? { ...r, turnMeta: { ...r.turnMeta } } : { ...r }
+  if (r.kind === 'orch') return { ...r, deliveries: r.deliveries.slice() }
+  return { ...r }
+}
+
+function timeRowId(leadItem: Item | undefined, start: number, at: string): string {
+  const leadId = stableItemId(leadItem)
+  if (leadId) return leadId
+  if (leadItem?.kind === 'user' && leadItem.messageId) return leadItem.messageId
+  return `${start}:${at}`
+}
+
+function makeItemRow(items: Item[], index: number, grouped: boolean, turnEnd: boolean): Extract<Row, { kind: 'item' }> {
+  const key = stableItemId(items[index])
+  return key !== undefined ? { kind: 'item', index, grouped, turnEnd, key } : { kind: 'item', index, grouped, turnEnd }
 }
 
 export function foldAs(
@@ -222,47 +424,149 @@ export function foldAs(
   options?: FoldOptions,
 ): Row[] {
   const rows: Row[] = []
-  const inlineTodos = visibleInlineTodos(items, options?.dockedTodos === true)
-  const hiddenTodo = (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
+  let hasAnyTodo = false
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].kind === 'todo') {
+      hasAnyTodo = true
+      break
+    }
+  }
+  const inlineTodos = hasAnyTodo ? visibleInlineTodos(items, options?.dockedTodos === true) : null
+  const hiddenTodo = inlineTodos
+    ? (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
+    : () => false
   const placement: TurnDurationPlacement = options?.turnDuration ?? 'bottom-left'
   const settling = options?.settling === true
+  const modeKey = `${display}|${placement}`
   let start = 0
   let prevActivityMs: number | undefined
   while (start < items.length) {
     let end = start + 1
     while (end < items.length && !isHumanTurnStart(items[end])) end++
+    const isLast = end === items.length
+    const turnSettling = isLast && settling
+    const leadItem = items[start]
+    let todoSig = ''
+    if (inlineTodos) {
+      for (let i = start; i < end; i++) {
+        if (hiddenTodo(i)) todoSig += todoSig ? `,${i - start}` : String(i - start)
+      }
+    }
+    const byMode = turnFoldCache.get(leadItem)
+    const cached = byMode?.get(modeKey)
+    if (
+      cached &&
+      cached.start === start &&
+      cached.end === end &&
+      cached.isLast === isLast &&
+      cached.settling === turnSettling &&
+      cached.todoSig === todoSig &&
+      (cached.hasRunningTool || isLast ? cached.running === running : true) &&
+      sameTurnItems(cached.items, items, start, end) &&
+      choicesMatch(cached, choice)
+    ) {
+      if (cached.leadAt && cached.leadMs !== undefined) {
+        const show =
+          prevActivityMs === undefined ||
+          !sameDay(prevActivityMs, cached.leadMs) ||
+          cached.leadMs - prevActivityMs >= TIME_GAP_MS
+        if (show) {
+          rows.push({ kind: 'time', at: cached.leadAt, id: timeRowId(leadItem, start, cached.leadAt) })
+        }
+      }
+      for (let r = 0; r < cached.rows.length; r++) rows.push(cloneRow(cached.rows[r]))
+      if (cached.maxMs !== undefined && (prevActivityMs === undefined || cached.maxMs > prevActivityMs)) {
+        prevActivityMs = cached.maxMs
+      }
+      start = end
+      continue
+    }
+
     let leadAt: string | undefined
     let leadMs: number | undefined
+    let maxMs: number | undefined
+    let hasRunningTool = false
     for (let i = start; i < end; i++) {
-      const at = atOf(items[i])
+      const it = items[i]
+      if (it.kind === 'tool' && it.status === 'running') hasRunningTool = true
+      const at = atOf(it)
       const ms = msOf(at)
-      if (at && ms !== undefined) {
-        leadAt = at
-        leadMs = ms
-        break
+      if (ms !== undefined) {
+        if (leadMs === undefined && at) {
+          leadAt = at
+          leadMs = ms
+        }
+        if (maxMs === undefined || ms > maxMs) maxMs = ms
       }
     }
     if (leadAt && leadMs !== undefined) {
       const show =
         prevActivityMs === undefined || !sameDay(prevActivityMs, leadMs) || leadMs - prevActivityMs >= TIME_GAP_MS
       if (show) {
-        const lead = items[start]
-        const id = lead?.kind === 'user' && lead.messageId ? lead.messageId : `${start}:${leadAt}`
-        rows.push({ kind: 'time', at: leadAt, id })
+        rows.push({ kind: 'time', at: leadAt, id: timeRowId(leadItem, start, leadAt) })
       }
     }
-    turn(items, start, end, running, settling, choice, display, hiddenTodo, placement, rows)
-    for (let i = start; i < end; i++) {
-      const ms = msOf(atOf(items[i]))
-      if (ms !== undefined && (prevActivityMs === undefined || ms > prevActivityMs)) prevActivityMs = ms
+
+    const shouldCache = !isLast || !running
+    if (shouldCache) {
+      const recorded: [string, boolean | undefined][] = []
+      const readChoice = (id: string): boolean | undefined => {
+        const val = choice[id]
+        recorded.push([id, val])
+        return val
+      }
+      const turnRows: Row[] = []
+      turn(items, start, end, running, settling, readChoice, display, hiddenTodo, placement, turnRows)
+      for (let r = 0; r < turnRows.length; r++) rows.push(cloneRow(turnRows[r]))
+      let modeMap = byMode
+      if (!modeMap) {
+        modeMap = new Map()
+        turnFoldCache.set(leadItem, modeMap)
+      }
+      modeMap.set(modeKey, {
+        start,
+        end,
+        isLast,
+        settling: turnSettling,
+        items: items.slice(start, end),
+        todoSig,
+        hasRunningTool,
+        running,
+        choices: recorded,
+        leadAt,
+        leadMs,
+        maxMs,
+        rows: turnRows,
+      })
+    } else {
+      const readChoice = (id: string): boolean | undefined => choice[id]
+      turn(items, start, end, running, settling, readChoice, display, hiddenTodo, placement, rows)
     }
+
+    if (maxMs !== undefined && (prevActivityMs === undefined || maxMs > prevActivityMs)) prevActivityMs = maxMs
     start = end
+  }
+
+  let usedKeys: Set<string> | null = null
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
+    if (r.kind !== 'item' || r.key === undefined) continue
+    if (!usedKeys) usedKeys = new Set()
+    if (usedKeys.has(r.key)) {
+      const disambiguated = `${r.key}@${r.index}`
+      r.key = disambiguated
+      usedKeys.add(disambiguated)
+    } else {
+      usedKeys.add(r.key)
+    }
   }
   return rows
 }
 
 function stableTurnKey(prefix: string, items: Item[], start: number): string {
   const lead = items[start]
+  const stableId = stableItemId(lead)
+  if (stableId) return `${prefix}:${stableId}`
   if (lead?.kind === 'user' && lead.messageId) return `${prefix}:${lead.messageId}`
   if (lead?.kind === 'user' && lead.at) return `${prefix}:${lead.at}:${start}`
   return `${prefix}:#${start}`
@@ -325,7 +629,7 @@ export function resolveLiveTurnStart(
     return humanAtMs
   }
   const seen = fallbackAtMs !== undefined && Number.isFinite(fallbackAtMs) && fallbackAtMs <= now ? fallbackAtMs : now
-  const sent = turnKey === 'tm:mid' && runHint ? Date.parse(runHint) : NaN
+  const sent = turnKey === 'tm:mid' && runHint ? (msOf(runHint) ?? NaN) : NaN
   const candidate = sent <= seen ? sent : seen
   const sameRun =
     !!prev && prev.runHint === runHint && (prev.key === turnKey || turnKey === 'tm:mid' || prev.key === 'tm:mid')
@@ -336,13 +640,20 @@ export function resolveLiveTurnStart(
   return startedAt
 }
 
+function hasWorkInRange(items: Item[], from: number, to: number): boolean {
+  for (let i = from; i < to; i++) {
+    if (work(items[i])) return true
+  }
+  return false
+}
+
 function turn(
   items: Item[],
   start: number,
   end: number,
   running: boolean,
   settling: boolean,
-  choice: Record<string, boolean>,
+  readChoice: (id: string) => boolean | undefined,
   display: ToolDisplay,
   hiddenTodo: (idx: number) => boolean,
   placement: TurnDurationPlacement,
@@ -351,7 +662,7 @@ function turn(
   let body = start
   const hasHumanLead = isHumanTurnStart(items[start])
   if (hasHumanLead) {
-    rows.push({ kind: 'item', index: start, grouped: false, turnEnd: false })
+    rows.push(makeItemRow(items, start, false, false))
     body++
   }
   const live = running && end === items.length
@@ -377,7 +688,7 @@ function turn(
   let finalReply: number | undefined
   for (let i = end - 1; i >= replyFloor; i--) {
     if (items[i].kind === 'assistant') {
-      if (!items.slice(i + 1, end).some(work)) finalReply = i
+      if (!hasWorkInRange(items, i + 1, end)) finalReply = i
       break
     }
   }
@@ -422,14 +733,22 @@ function turn(
     const summary = summarizeOrchRun(items, body, orchEnd)
     const lead = items[start]
     const firstDel = items[deliveries[0]]
-    const id =
-      lead?.kind === 'user' && lead.messageId
+    const leadId = lead?.kind === 'user' ? stableItemId(lead) : undefined
+    const firstDelId = stableItemId(firstDel)
+    const bodyId = stableItemId(items[body])
+    const id = leadId
+      ? `orch:${leadId}`
+      : lead?.kind === 'user' && lead.messageId
         ? `orch:${lead.messageId}`
-        : firstDel?.kind === 'user' && firstDel.messageId
-          ? `orch:${firstDel.messageId}`
-          : `orch:#${body}`
+        : firstDelId
+          ? `orch:${firstDelId}`
+          : firstDel?.kind === 'user' && firstDel.messageId
+            ? `orch:${firstDel.messageId}`
+            : bodyId
+              ? `orch:${bodyId}`
+              : `orch:#${body}`
     const defaultOpen = live || finalReply === undefined
-    const open = choice[id] ?? defaultOpen
+    const open = readChoice(id) ?? defaultOpen
     rows.push({
       kind: 'orch',
       start: body,
@@ -444,9 +763,9 @@ function turn(
     if (open) {
       const before = rows.length
       if (display === 'quiet') {
-        quietRange(items, body, orchEnd, running, choice, hiddenTodo, rows)
+        quietRange(items, body, orchEnd, running, readChoice, hiddenTodo, rows)
       } else {
-        foldRange(items, body, orchEnd, running, choice, hiddenTodo, rows)
+        foldRange(items, body, orchEnd, running, readChoice, hiddenTodo, rows)
       }
       for (let i = before; i < rows.length; i++) {
         const r = rows[i]
@@ -461,21 +780,16 @@ function turn(
       for (let i = body; i < orchEnd; i++) {
         const k = items[i].kind
         if (k === 'error' || k === 'compaction' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i))) {
-          rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
+          rows.push(makeItemRow(items, i, false, false))
         }
       }
     }
     if (!live && finalReply !== undefined) {
-      rows.push({
-        kind: 'item',
-        index: finalReply,
-        grouped: false,
-        turnEnd: true,
-      })
+      rows.push(makeItemRow(items, finalReply, false, true))
       if (display === 'quiet') {
-        quietRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
+        quietRange(items, finalReply + 1, end, running, readChoice, hiddenTodo, rows)
       } else {
-        foldRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
+        foldRange(items, finalReply + 1, end, running, readChoice, hiddenTodo, rows)
       }
     }
     attachBottomMeta()
@@ -485,16 +799,28 @@ function turn(
 
   if (display === 'quiet') {
     const before = rows.length
-    quietRange(items, body, end, running, choice, hiddenTodo, rows)
-    const added = rows.slice(before)
-    const hasDisclosure = added.some((r) => r.kind === 'group' || r.kind === 'thought')
+    quietRange(items, body, end, running, readChoice, hiddenTodo, rows)
+    let hasDisclosure = false
+    for (let k = before; k < rows.length; k++) {
+      const kind = rows[k].kind
+      if (kind === 'group' || kind === 'thought') {
+        hasDisclosure = true
+        break
+      }
+    }
     if (!hasDisclosure && thoughts.length > 0) {
       const id = stableTurnKey('th', items, start)
-      const open = choice[id] ?? false
+      const open = readChoice(id) ?? false
       const extra: Row[] = [{ kind: 'thought', start: body, end, id, open, ...(live ? { live } : {}) }]
-      if (open) for (const index of thoughts) extra.push({ kind: 'item', index, grouped: true, turnEnd: false })
-      let at = rows.findIndex((r, k) => k >= before && r.kind === 'item' && r.index > thoughts[0])
-      if (at < 0) at = rows.length
+      if (open) for (const index of thoughts) extra.push(makeItemRow(items, index, true, false))
+      let at = rows.length
+      for (let k = before; k < rows.length; k++) {
+        const r = rows[k]
+        if (r.kind === 'item' && r.index > thoughts[0]) {
+          at = k
+          break
+        }
+      }
       rows.splice(at, 0, ...extra)
     }
     attachBottomMeta()
@@ -511,20 +837,22 @@ function turn(
     }
   }
   if (first < 0) {
-    foldRange(items, body, end, running, choice, hiddenTodo, rows)
+    foldRange(items, body, end, running, readChoice, hiddenTodo, rows)
     attachBottomMeta()
     return
   }
   const firstItem = items[first]
-  const id = firstItem.kind === 'tool' && firstItem.callId ? `w:${firstItem.callId}` : `w:#${first}`
+  const firstId = stableItemId(firstItem)
+  const id =
+    firstItem.kind === 'tool' && firstItem.callId ? `w:${firstItem.callId}` : firstId ? `w:${firstId}` : `w:#${first}`
   if (live || settlingTurn || broke) {
-    foldRange(items, body, end, running, choice, hiddenTodo, rows)
+    foldRange(items, body, end, running, readChoice, hiddenTodo, rows)
   } else {
-    const open = choice[id] ?? false
+    const open = readChoice(id) ?? false
     rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
     if (open) {
       for (let index = body; index < workEnd; index++) {
-        if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
       }
     } else {
       for (let i = body; i < workEnd; i++) {
@@ -537,12 +865,12 @@ function turn(
           k === 'handoff' ||
           (k === 'todo' && !hiddenTodo(i))
         )
-          rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
+          rows.push(makeItemRow(items, i, false, false))
       }
     }
     if (finalReply !== undefined) {
-      rows.push({ kind: 'item', index: finalReply, grouped: false, turnEnd: turnEnd(items, finalReply, hiddenTodo) })
-      foldRange(items, finalReply + 1, end, running, choice, hiddenTodo, rows)
+      rows.push(makeItemRow(items, finalReply, false, turnEnd(items, finalReply, hiddenTodo)))
+      foldRange(items, finalReply + 1, end, running, readChoice, hiddenTodo, rows)
     }
   }
   attachBottomMeta()
@@ -554,25 +882,50 @@ const isSubAgentTool = (i: Item | undefined) =>
   i?.kind === 'tool' && (i.detailType === 'sub_agent' || i.detailType === 'workflow')
 
 type CardKind = 'changes' | 'made' | 'artifacts'
-const turnCards = new WeakMap<Item, { run: Item[]; callId?: string; kinds: CardKind[] }>()
+
+interface TurnCardCache {
+  run: Item[]
+  callId?: string
+  kinds: CardKind[]
+  madeFiles: string[]
+  workChanges: FileChange[]
+  artifacts: ArtifactItem[]
+}
+
+const turnCards = new WeakMap<Item, TurnCardCache>()
+
+function getTurnCardCache(items: Item[], start: number, end: number): TurnCardCache {
+  const key = items[start]
+  let cached = turnCards.get(key)
+  if (!cached || !sameTurnItems(cached.run, items, start, end)) {
+    const run = start === 0 && end === items.length ? items.slice() : items.slice(start, end)
+    let callId: string | undefined
+    for (let i = 0; i < run.length; i++) {
+      const x = run[i]
+      if (isTool(x) && x.callId) {
+        callId = x.callId
+        break
+      }
+    }
+    const madeFiles = computeMade(run, 0, run.length)
+    const filteredChanges = changesExceptMade(run, 0, run.length, madeFiles)
+    const arts = computeArtifacts(run, 0, run.length)
+    const kinds: CardKind[] = []
+    if (filteredChanges.length) kinds.push('changes')
+    if (madeFiles.length) kinds.push('made')
+    if (arts.length) kinds.push('artifacts')
+    cached = { run, callId, kinds, madeFiles, workChanges: filteredChanges, artifacts: arts }
+    turnCards.set(key, cached)
+  }
+  return cached
+}
 
 function cards(items: Item[], start: number, end: number, rows: Row[]): void {
   if (start === end) return
-  const key = items[start]
-  let cached = turnCards.get(key)
-  if (!cached || cached.run.length !== end - start || !cached.run.every((item, i) => item === items[start + i])) {
-    const run = items.slice(start, end)
-    const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
-    const files = made(run)
-    const kinds: CardKind[] = []
-    if (changesExceptMade(run, files).length) kinds.push('changes')
-    if (files.length) kinds.push('made')
-    if (artifacts(run).length) kinds.push('artifacts')
-    cached = { run, callId: first?.callId, kinds }
-    turnCards.set(key, cached)
-  }
-  const id = cached.callId ? `w:${cached.callId}` : `w:#${start}`
-  for (const kind of cached.kinds) rows.push({ kind, start, end, id })
+  const cached = getTurnCardCache(items, start, end)
+  const startId = stableItemId(items[start])
+  const id = cached.callId ? `w:${cached.callId}` : startId ? `w:${startId}` : `w:#${start}`
+  for (let i = 0; i < cached.kinds.length; i++) rows.push({ kind: cached.kinds[i], start, end, id })
 }
 
 function quietRange(
@@ -580,7 +933,7 @@ function quietRange(
   from: number,
   to: number,
   running: boolean,
-  choice: Record<string, boolean>,
+  readChoice: (id: string) => boolean | undefined,
   hiddenTodo: (idx: number) => boolean,
   rows: Row[],
 ): void {
@@ -588,31 +941,45 @@ function quietRange(
   const quietRun = (idx: number) => (work(items[idx]) && !isSubAgentTool(items[idx])) || hiddenTodo(idx)
   while (i < to) {
     if (!quietRun(i)) {
-      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i, hiddenTodo) })
+      rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenTodo)))
       i++
       continue
     }
     let end = i
-    while (end < to && quietRun(end)) end++
-    const run = items.slice(i, end)
-    if (run.some(isTool)) {
-      const firstCall = run.find((x): x is Tool => isTool(x) && !!x.callId)
-      const id = firstCall?.callId ?? `#${i}`
-      const live = running && (end === items.length || run.some((x) => statusOf(x) === 'running'))
-      const open = choice[id] ?? false
+    let hasTool = false
+    let hasReasoning = false
+    let hasRunning = false
+    let firstCallId: string | undefined
+    while (end < to && quietRun(end)) {
+      const it = items[end]
+      if (isTool(it)) {
+        hasTool = true
+        if (!firstCallId && it.callId) firstCallId = it.callId
+        if (it.status === 'running') hasRunning = true
+      } else if (it.kind === 'reasoning') {
+        hasReasoning = true
+      }
+      end++
+    }
+    if (hasTool) {
+      const firstId = stableItemId(items[i])
+      const id = firstCallId ?? firstId ?? `#${i}`
+      const live = running && (end === items.length || hasRunning)
+      const open = readChoice(id) ?? false
       rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
       if (open)
         for (let index = i; index < end; index++) {
-          if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+          if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
         }
-    } else if (run.some((x) => x.kind === 'reasoning') && end < to && isSubAgentTool(items[end])) {
-      const id = `th:#${i}`
-      const open = choice[id] ?? false
+    } else if (hasReasoning && end < to && isSubAgentTool(items[end])) {
+      const firstId = stableItemId(items[i])
+      const id = firstId ? `th:${firstId}` : `th:#${i}`
+      const open = readChoice(id) ?? false
       const live = running && end === items.length
       rows.push({ kind: 'thought', start: i, end, id, open, ...(live ? { live } : {}) })
       if (open)
         for (let index = i; index < end; index++) {
-          if (items[index].kind === 'reasoning') rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+          if (items[index].kind === 'reasoning') rows.push(makeItemRow(items, index, true, false))
         }
     }
     i = end
@@ -624,7 +991,7 @@ function foldRange(
   from: number,
   to: number,
   running: boolean,
-  choice: Record<string, boolean>,
+  readChoice: (id: string) => boolean | undefined,
   hiddenTodo: (idx: number) => boolean,
   rows: Row[],
 ): void {
@@ -642,23 +1009,31 @@ function foldRange(
     }
     while (end > i && hiddenTodo(end - 1)) end--
     if (tools < GROUP_MIN) {
-      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i, hiddenTodo) })
+      rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenTodo)))
       i++
       continue
     }
-    const run = items.slice(i, end)
-    const firstCall = run.find((x): x is Tool => isTool(x) && !!x.callId)
-    const id = firstCall?.callId ?? `#${i}`
-    const live = running && (end === items.length || run.some((x) => statusOf(x) === 'running'))
-    const open = choice[id] ?? false
+    let firstCallId: string | undefined
+    let hasRunning = false
+    for (let k = i; k < end; k++) {
+      const it = items[k]
+      if (isTool(it)) {
+        if (!firstCallId && it.callId) firstCallId = it.callId
+        if (it.status === 'running') hasRunning = true
+      }
+    }
+    const firstId = stableItemId(items[i])
+    const id = firstCallId ?? firstId ?? `#${i}`
+    const live = running && (end === items.length || hasRunning)
+    const open = readChoice(id) ?? false
     rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
     if (open) {
       for (let index = i; index < end; index++) {
-        if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
       }
     } else if (live) {
       for (let index = i; index < end; index++)
-        if (statusOf(items[index]) === 'running') rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        if (statusOf(items[index]) === 'running') rows.push(makeItemRow(items, index, true, false))
     }
     i = end
   }
@@ -745,9 +1120,11 @@ export function linesOf(tool: Tool): [number, number] {
   return editCountsOf(tool.detail, tool.detailType)
 }
 
-export function changes(run: Item[]): FileChange[] {
+function computeChanges(run: Item[], start: number, end: number): FileChange[] {
   const out: FileChange[] = []
-  for (const item of run) {
+  const byPath = new Map<string, FileChange>()
+  for (let i = start; i < end; i++) {
+    const item = run[i]
     if (
       item.kind !== 'tool' ||
       !(item.detailType === 'edit' || item.detailType === 'write') ||
@@ -755,27 +1132,60 @@ export function changes(run: Item[]): FileChange[] {
       item.status === 'canceled'
     )
       continue
-    const path = (field(item.detail, 'filePath') ?? item.summary).trim()
-      ? (field(item.detail, 'filePath') ?? item.summary)
-      : ''
+    const rawPath = field(item.detail, 'filePath') ?? item.summary
+    const path = rawPath.trim() ? rawPath : ''
     if (!path) continue
     const [added, removed] = linesOf(item)
-    const had = out.find((c) => c.path === path)
+    const had = byPath.get(path)
     if (had) {
       had.added += added
       had.removed += removed
-    } else out.push({ path, added, removed })
+    } else {
+      const entry: FileChange = { path, added, removed }
+      byPath.set(path, entry)
+      out.push(entry)
+    }
   }
   return out
 }
 
-export function workChanges(run: Item[]): FileChange[] {
-  return changesExceptMade(run, made(run))
+export function changes(run: Item[]): FileChange[] {
+  return computeChanges(run, 0, run.length)
 }
 
-function changesExceptMade(run: Item[], files: string[]): FileChange[] {
-  const same = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
-  return changes(run).filter((c) => !files.some((x) => same(c.path, x)))
+export function workChanges(run: Item[]): FileChange[] {
+  if (run.length === 0) return []
+  const cached = turnCards.get(run[0])
+  if (cached && sameTurnItems(cached.run, run, 0, run.length)) return cached.workChanges.slice()
+  return changesExceptMade(run, 0, run.length, computeMade(run, 0, run.length))
+}
+
+function changesExceptMade(run: Item[], start: number, end: number, files: string[]): FileChange[] {
+  const list = computeChanges(run, start, end)
+  if (files.length === 0 || list.length === 0) return list
+  const fileSet = new Set<string>(files)
+  const fileSuffixes = new Set<string>()
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]
+    for (let pos = f.indexOf('/'); pos >= 0; pos = f.indexOf('/', pos + 1)) {
+      fileSuffixes.add(f.slice(pos + 1))
+    }
+  }
+  const out: FileChange[] = []
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]
+    const p = c.path
+    if (fileSet.has(p) || fileSuffixes.has(p)) continue
+    let matched = false
+    for (let pos = p.indexOf('/'); pos >= 0; pos = p.indexOf('/', pos + 1)) {
+      if (fileSet.has(p.slice(pos + 1))) {
+        matched = true
+        break
+      }
+    }
+    if (!matched) out.push(c)
+  }
+  return out
 }
 
 const MADE_KINDS = new Set(
@@ -804,6 +1214,7 @@ const isPathDelim = (ch: number): boolean => isUrlDelim(ch) || ch === 47 || ch =
 
 const isListDelim = (ch: number): boolean =>
   ch === 44 || ch === 59 || ch === 91 || ch === 93 || ch === 123 || ch === 124 || ch === 125
+
 function scanMadeTokens(text: string, into: Map<string, Set<string>>): void {
   if (!text || !text.includes('.')) return
   MADE_EXT_RE.lastIndex = 0
@@ -851,6 +1262,34 @@ function scanMadeTokens(text: string, into: Map<string, Set<string>>): void {
   }
 }
 
+function scanDetailStrings(value: unknown, into: Map<string, Set<string>>, depth = 0): void {
+  if (value === null || value === undefined || depth > 16) return
+  if (typeof value === 'string') {
+    scanMadeTokens(value, into)
+    return
+  }
+  if (typeof value !== 'object') return
+  const maybeJson = value as { toJSON?: unknown }
+  if (typeof maybeJson.toJSON === 'function') {
+    const serialized = (maybeJson.toJSON as () => unknown)()
+    if (serialized !== value) {
+      scanDetailStrings(serialized, into, depth + 1)
+      return
+    }
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) scanDetailStrings(value[i], into, depth + 1)
+    return
+  }
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj)
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    scanMadeTokens(k, into)
+    scanDetailStrings(obj[k], into, depth + 1)
+  }
+}
+
 const tokensByTool = new WeakMap<Tool, { summary: string; detail: Tool['detail']; byExt: Map<string, Set<string>> }>()
 
 function toolMadeTokens(item: Tool): Map<string, Set<string>> {
@@ -860,20 +1299,43 @@ function toolMadeTokens(item: Tool): Map<string, Set<string>> {
   }
   const byExt = new Map<string, Set<string>>()
   scanMadeTokens(item.summary, byExt)
-  scanMadeTokens(JSON.stringify(item.detail), byExt)
+  scanDetailStrings(item.detail, byExt)
   tokensByTool.set(item, { summary: item.summary, detail: item.detail, byExt })
   return byExt
 }
 
-function bucketContainsFile(bucket: Set<string>, file: string): boolean {
-  if (bucket.has(file)) return true
-  for (const tok of bucket) {
-    if (tok.endsWith(file)) return true
-  }
-  return false
+interface RevCharTrie {
+  children: Map<number, RevCharTrie>
 }
 
-export function made(run: Item[]): string[] {
+function buildRevTrie(bucket: Set<string>): RevCharTrie {
+  const root: RevCharTrie = { children: new Map() }
+  for (const tok of bucket) {
+    let node = root
+    for (let i = tok.length - 1; i >= 0; i--) {
+      const code = tok.charCodeAt(i)
+      let next = node.children.get(code)
+      if (!next) {
+        next = { children: new Map() }
+        node.children.set(code, next)
+      }
+      node = next
+    }
+  }
+  return root
+}
+
+function trimTrailingMadePunct(raw: string): string {
+  let end = raw.length
+  while (end > 0) {
+    const ch = raw.charCodeAt(end - 1)
+    if (ch === 46 || ch === 44 || ch === 59 || ch === 58 || ch === 33 || ch === 63) end--
+    else break
+  }
+  return end === raw.length ? raw : raw.slice(0, end)
+}
+
+function computeMade(run: Item[], start: number, end: number): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   const add = (p: string) => {
@@ -883,7 +1345,8 @@ export function made(run: Item[]): string[] {
     }
   }
   const byExt = new Map<string, Set<string>>()
-  for (const item of run) {
+  for (let i = start; i < end; i++) {
+    const item = run[i]
     if (item.kind !== 'tool') continue
     if (item.status === 'failed' || item.detailType === 'fetch' || item.detailType === 'search') continue
     const toolMap = toolMadeTokens(item)
@@ -902,7 +1365,7 @@ export function made(run: Item[]): string[] {
   }
   if (byExt.size === 0) return out
   let reply: string | undefined
-  for (let i = run.length - 1; i >= 0; i--) {
+  for (let i = end - 1; i >= start; i--) {
     const it = run[i]
     if (it.kind === 'assistant') {
       reply = it.text
@@ -910,28 +1373,57 @@ export function made(run: Item[]): string[] {
     }
   }
   if (reply === undefined) return out
+  let trieByExt: Map<string, RevCharTrie> | null = null
   for (const raw of reply.split(/[\s`()[\]<>"'*|，。；：！？、《》「」『』（）]+/)) {
-    const word = raw.replace(/[.,;:!?]+$/, '')
+    const word = trimTrailingMadePunct(raw)
     if (!madeKind(word) || word.includes('://') || word.startsWith('www.')) continue
     const ext = word.slice(word.lastIndexOf('.') + 1).toLowerCase()
     const bucket = byExt.get(ext)
     if (!bucket) continue
     const lastSlash = word.lastIndexOf('/')
     const base = lastSlash >= 0 ? word.slice(lastSlash + 1) : word
-    if (madeKind(base) && bucketContainsFile(bucket, base)) {
+    const dotInBase = base.lastIndexOf('.')
+    if (dotInBase <= 0) continue
+    if (bucket.has(base)) {
       add(word)
       continue
     }
-    const chars = Array.from(base)
-    for (let at = 1; at < chars.length; at++) {
-      const tail = chars.slice(at).join('')
-      if (madeKind(tail) && bucketContainsFile(bucket, tail)) {
-        add(tail)
-        break
+    if (!trieByExt) trieByExt = new Map()
+    let trie = trieByExt.get(ext)
+    if (!trie) {
+      trie = buildRevTrie(bucket)
+      trieByExt.set(ext, trie)
+    }
+    let node: RevCharTrie | undefined = trie
+    let bestStart = -1
+    for (let idx = base.length - 1; idx >= 0; idx--) {
+      const code = base.charCodeAt(idx)
+      node = node.children.get(code)
+      if (!node) break
+      if (idx < dotInBase) {
+        const isLowSurrogate =
+          idx > 0 &&
+          code >= 0xdc00 &&
+          code <= 0xdfff &&
+          base.charCodeAt(idx - 1) >= 0xd800 &&
+          base.charCodeAt(idx - 1) <= 0xdbff
+        if (!isLowSurrogate) bestStart = idx
       }
+    }
+    if (bestStart === 0) {
+      add(word)
+    } else if (bestStart > 0) {
+      add(base.slice(bestStart))
     }
   }
   return out
+}
+
+export function made(run: Item[]): string[] {
+  if (run.length === 0) return []
+  const cached = turnCards.get(run[0])
+  if (cached && sameTurnItems(cached.run, run, 0, run.length)) return cached.madeFiles.slice()
+  return computeMade(run, 0, run.length)
 }
 
 export interface ArtifactItem {
@@ -940,9 +1432,10 @@ export interface ArtifactItem {
   requestFeedback: boolean
 }
 
-export function artifacts(run: Item[]): ArtifactItem[] {
+function computeArtifacts(run: Item[], start: number, end: number): ArtifactItem[] {
   const byPath = new Map<string, ArtifactItem>()
-  for (const item of run) {
+  for (let i = start; i < end; i++) {
+    const item = run[i]
     if (item.kind !== 'tool' || item.status === 'failed' || item.status === 'canceled') continue
     if (item.detailType !== 'write' && item.detailType !== 'edit') continue
     const meta = item.detail.artifact as Record<string, unknown> | undefined
@@ -961,9 +1454,20 @@ export function artifacts(run: Item[]): ArtifactItem[] {
   return [...byPath.values()]
 }
 
+export function artifacts(run: Item[]): ArtifactItem[] {
+  if (run.length === 0) return []
+  const cached = turnCards.get(run[0])
+  if (cached && sameTurnItems(cached.run, run, 0, run.length)) return cached.artifacts.slice()
+  return computeArtifacts(run, 0, run.length)
+}
+
 export function turnArtifacts(items: Item[], start: number, end: number, cwd: string): ArtifactItem[] {
+  if (start >= end) return []
   const base = cwd.replace(/\/+$/, '')
-  return artifacts(items.slice(start, end)).map((a) => ({
+  const cached = turnCards.get(items[start])
+  const raw =
+    cached && sameTurnItems(cached.run, items, start, end) ? cached.artifacts : computeArtifacts(items, start, end)
+  return raw.map((a) => ({
     ...a,
     path:
       a.path.startsWith('/') || a.path.startsWith('~/') || !base ? a.path : `${base}/${a.path.replace(/^\.\//, '')}`,
@@ -1061,17 +1565,32 @@ export function describe(s: Summary): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-const msOf = (iso: string | undefined): number | undefined => {
+const TIME_CACHE_MAX = 2048
+const msCache = new Map<string, number | undefined>()
+const dayKeyCache = new Map<number, number>()
+
+function msOf(iso: string | undefined): number | undefined {
   if (!iso) return undefined
-  const ms = Date.parse(iso)
-  return Number.isFinite(ms) ? ms : undefined
+  const hit = msCache.get(iso)
+  if (hit !== undefined || msCache.has(iso)) return hit
+  const parsed = Date.parse(iso)
+  const val = Number.isFinite(parsed) ? parsed : undefined
+  if (msCache.size >= TIME_CACHE_MAX) msCache.clear()
+  msCache.set(iso, val)
+  return val
 }
 
-const sameDay = (a: number, b: number): boolean => {
-  const da = new Date(a)
-  const db = new Date(b)
-  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate()
+function dayKeyOf(ms: number): number {
+  const hit = dayKeyCache.get(ms)
+  if (hit !== undefined) return hit
+  const d = new Date(ms)
+  const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate()
+  if (dayKeyCache.size >= TIME_CACHE_MAX) dayKeyCache.clear()
+  dayKeyCache.set(ms, key)
+  return key
 }
+
+const sameDay = (a: number, b: number): boolean => dayKeyOf(a) === dayKeyOf(b)
 
 const atOf = (item: Item | undefined): string | undefined =>
   item && (item.kind === 'user' || item.kind === 'assistant' || item.kind === 'tool' || item.kind === 'handoff')
@@ -1120,8 +1639,12 @@ export function formatTurnMeta(meta: Pick<TurnMeta, 'took' | 'steps'>, zh: boole
 }
 
 export function turnMade(items: Item[], start: number, end: number, cwd: string): string[] {
-  const paths = made(items.slice(start, end)).map((p) =>
-    p.startsWith('/') || p.startsWith('~/') || !cwd ? p : `${cwd.replace(/\/+$/, '')}/${p.replace(/^\.\//, '')}`,
+  if (start >= end) return []
+  const cached = turnCards.get(items[start])
+  const raw = cached && sameTurnItems(cached.run, items, start, end) ? cached.madeFiles : computeMade(items, start, end)
+  const base = cwd.replace(/\/+$/, '')
+  const paths = raw.map((p) =>
+    p.startsWith('/') || p.startsWith('~/') || !cwd ? p : `${base}/${p.replace(/^\.\//, '')}`,
   )
   return [...new Set(paths)]
 }

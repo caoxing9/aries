@@ -122,5 +122,12 @@ describe('github pull request links', () => {
       { text: '帮我review' },
     ])
     expect(splitPullRequestLinks('no links here')).toEqual([{ text: 'no links here' }])
+
+    const t0 = Date.now()
+    const longDots = `https://github.com/a/b/pull/1${'.'.repeat(30_000)}a`
+    expect(splitPullRequestLinks(longDots)).toEqual([{ text: longDots }])
+    const longParens = `https://github.com/a/b/pull/9${')'.repeat(30_000)}`
+    expect(splitPullRequestLinks(longParens)[0]).toMatchObject({ pr: { repo: 'a/b', number: 9 } })
+    expect(Date.now() - t0).toBeLessThan(100)
   })
 })

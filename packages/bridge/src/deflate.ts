@@ -11,6 +11,8 @@ export function inflate(data: Uint8Array, max: number): Uint8Array {
     parts.push(part)
   })
   stream.push(data, true)
+  if (parts.length === 0) return new Uint8Array(0)
+  if (parts.length === 1) return parts[0]
   const out = new Uint8Array(size)
   let at = 0
   for (const part of parts) {
