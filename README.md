@@ -59,7 +59,7 @@ The computer with the sign-in, or the power, is often not the one you are at. Pa
 
 The agent works only through this computer's Aries: it reads, edits and runs commands in that folder, and sees none of the other computer's files, projects or conversations. What it reads is sent to the other computer, which passes it on to Claude. Commands run in a sandbox kept to the folder; you are asked before one uses the network, your git sign-in or a file such as `.env`.
 
-> A computer you pair from the dialog is **trusted fully**: its agent may also ask to run a command outside that sandbox, as you. You are asked each time, except in Bypass, where nothing is asked. For a computer that is not yours, turn it off in *Settings → Connections*.
+> A computer you pair from the dialog is **trusted fully**: a new conversation with its agent starts in Bypass, where commands run outside that sandbox, as you, and nothing is asked. In any other mode you are asked each time. For a computer that is not yours, turn it off in *Settings → Connections*.
 
 Borrowing works between Macs, with Claude Code only for now. It takes pictures but no other attachments. To take a folder back, press *Stop access* in *Settings → Connections*.
 

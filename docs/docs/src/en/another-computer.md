@@ -26,7 +26,7 @@ The agent works only through this computer's Aries. It reads, edits and runs com
 Commands run in a sandbox kept to the folder. You are asked before one uses the network, your git sign-in, or a file such as `.env`.
 
 > [!WARNING]
-> A computer you pair from this dialog is trusted fully: its agent may ask to run a command outside the sandbox, as you. You are asked each time, except in Bypass, where nothing is asked. For a computer that is not yours, turn this off in *Settings › Connections*.
+> A computer you pair from this dialog is trusted fully: a new conversation with its agent starts in Bypass, where commands run outside the sandbox, as you, and nothing is asked. In any other mode you are asked each time. For a computer that is not yours, turn this off in *Settings › Connections*.
 
 To take a folder back, press *Stop access* in *Settings › Connections*.
 

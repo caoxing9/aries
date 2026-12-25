@@ -255,7 +255,7 @@ export function AddHostDialog({
       {agentsOnly && (
         <p className="text-[12px] leading-[18px] text-warning">
           {t(
-            "It is trusted fully: its commands can run as you, with all your files and sign-ins. You are asked each time, and in Bypass never. For someone else's computer, turn that off in Settings → Connections",
+            "It is trusted fully: new conversations start in Bypass, where its commands run as you, with all your files and sign-ins, without asking. For someone else's computer, turn that off in Settings → Connections",
           )}
         </p>
       )}
