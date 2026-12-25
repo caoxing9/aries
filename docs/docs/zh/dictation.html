@@ -1,0 +1,148 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/dictation.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>听写 · Aries 文档</title>
+<meta name="description" content="用说的代替打字，Mac 和手机上都可以。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/dictation.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/dictation.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/dictation.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/dictation.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/dictation.html">
+<meta property="og:title" content="听写 · Aries 文档">
+<meta property="og:description" content="用说的代替打字，Mac 和手机上都可以。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../dictation.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html" aria-current="page">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>听写</h1>
+<div class="lead"><p>用说的代替打字，Mac 和手机上都可以。</p></div>
+<p><span class="shot"><img src="../../screenshots/app/voice-light.webp" alt="设置 › 听写：macOS 听写、两个可在 Mac 上运行的模型，或云端服务" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/voice-dark.webp" alt="设置 › 听写：macOS 听写、两个可在 Mac 上运行的模型，或云端服务" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p>点输入框里的麦克风，或按听写快捷键，然后说话。文字会进到输入框里，发送之前可以修改。</p>
+<h2 id="选择由谁识别">选择由谁识别<a class="anchor" href="#%E9%80%89%E6%8B%A9%E7%94%B1%E8%B0%81%E8%AF%86%E5%88%AB" aria-label="#">#</a></h2>
+<p>在「设置 › 通用」的「识别引擎」里选：</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>选项</th>
+<th>在哪运行</th>
+<th>大小</th>
+<th>适合</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macOS 听写</td>
+<td>由 macOS 处理</td>
+<td>不用下载</td>
+<td>马上开始用</td>
+</tr>
+<tr>
+<td>SenseVoice Small</td>
+<td>你的 Mac</td>
+<td>163 MB，约占 0.6 GB 内存</td>
+<td>轻便</td>
+</tr>
+<tr>
+<td>Qwen3-ASR 0.6B</td>
+<td>你的 Mac</td>
+<td>879 MB，约占 1.7 GB 内存</td>
+<td>中英夹杂，以及你列出的专有名词；慢一些</td>
+</tr>
+<tr>
+<td>云端服务</td>
+<td>你选的服务</td>
+<td>不用下载</td>
+<td>已经在付费的服务</td>
+</tr>
+</tbody>
+</table></div>
+<p>用 Mac 上的模型时，你的声音不会离开这台电脑。云端服务可以是任何提供 OpenAI 转写接口（<code>/audio/transcriptions</code>）的服务，用你自己的 key。</p>
+<h2 id="在手机上">在手机上<a class="anchor" href="#%E5%9C%A8%E6%89%8B%E6%9C%BA%E4%B8%8A" aria-label="#">#</a></h2>
+<p>手机负责录音，Mac 负责识别，用的是你在 Mac 上选的引擎。录音和其他数据一样，走同一条加密连接。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/dictation.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="notifications.html"><small>上一篇</small>通知与刘海</a>
+<a class="next" href="agents.html"><small>下一篇</small>智能体与服务商</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E9%80%89%E6%8B%A9%E7%94%B1%E8%B0%81%E8%AF%86%E5%88%AB">选择由谁识别</a></li>
+<li class="d2"><a href="#%E5%9C%A8%E6%89%8B%E6%9C%BA%E4%B8%8A">在手机上</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

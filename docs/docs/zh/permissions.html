@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/permissions.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>权限 · Aries 文档</title>
+<meta name="description" content="权限模式决定智能体做哪些事不用问你。每个对话各有各的，在输入框下方，随时可以改。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/permissions.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/permissions.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/permissions.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/permissions.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/permissions.html">
+<meta property="og:title" content="权限 · Aries 文档">
+<meta property="og:description" content="权限模式决定智能体做哪些事不用问你。每个对话各有各的，在输入框下方，随时可以改。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../permissions.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html" aria-current="page">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>权限</h1>
+<div class="lead"><p>权限模式决定智能体做哪些事不用问你。每个对话各有各的，在输入框下方，随时可以改。</p></div>
+<h2 id="模式">模式<a class="anchor" href="#%E6%A8%A1%E5%BC%8F" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每次询问</td>
+<td>编辑文件和运行命令前都会问你</td>
+</tr>
+<tr>
+<td>自动接受编辑</td>
+<td>编辑直接通过，其他操作仍会问</td>
+</tr>
+<tr>
+<td>计划模式</td>
+<td>智能体只阅读和计划，你批准计划后才动手</td>
+</tr>
+<tr>
+<td>自动</td>
+<td>由智能体自带的审查者按风险高低来决定</td>
+</tr>
+<tr>
+<td>跳过确认 / 完全访问</td>
+<td>什么都不问</td>
+</tr>
+</tbody>
+</table></div>
+<p>每个智能体有自己的一套，所以你看到的会不一样：</p>
+<ul>
+<li><strong>Codex</strong> 有「只读」「默认权限」（按你的 <code>~/.codex/config.toml</code>）「自动」和「完全访问」。</li>
+<li><strong>DeepSeek Harness</strong> 在文件沙箱里运行：只在项目内写入、只读，或没有沙箱的完全访问。</li>
+</ul>
+<aside class="callout warning"><strong>注意</strong>
+<p>选了「跳过确认」或「完全访问」，智能体就能以你的身份运行任何命令，包括删除文件。请只用在丢了也没关系的地方，比如 worktree。</p>
+</aside>
+<h2 id="回答请求">回答请求<a class="anchor" href="#%E5%9B%9E%E7%AD%94%E8%AF%B7%E6%B1%82" aria-label="#">#</a></h2>
+<p>卡片上会显示命令或改动，有三种回答：</p>
+<ul>
+<li><strong>允许</strong>：这一次通过。</li>
+<li><strong>始终允许</strong>：这一次和以后同类的都通过。</li>
+<li><strong>拒绝</strong>：不让做。智能体会继续，换别的办法。</li>
+</ul>
+<p>可以在对话里回答，也可以在 Mac 的刘海处或手机上回答。<kbd>⌘I</kbd> 列出所有对话里等你处理的事。</p>
+<h2 id="计划和提问">计划和提问<a class="anchor" href="#%E8%AE%A1%E5%88%92%E5%92%8C%E6%8F%90%E9%97%AE" aria-label="#">#</a></h2>
+<p>在计划模式下，计划会以卡片的形式出现。批准就开始动手，也可以写下要改的地方。智能体提问时会给出选项，你也可以自己写答案。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/permissions.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="conversations.html"><small>上一篇</small>对话</a>
+<a class="next" href="several-agents.html"><small>下一篇</small>多个智能体协作</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E6%A8%A1%E5%BC%8F">模式</a></li>
+<li class="d2"><a href="#%E5%9B%9E%E7%AD%94%E8%AF%B7%E6%B1%82">回答请求</a></li>
+<li class="d2"><a href="#%E8%AE%A1%E5%88%92%E5%92%8C%E6%8F%90%E9%97%AE">计划和提问</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/automations.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自动化 · Aries 文档</title>
+<meta name="description" content="到了时间，或者有事发生时，自动开一个对话，或运行一条命令。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/automations.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/automations.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/automations.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/automations.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/automations.html">
+<meta property="og:title" content="自动化 · Aries 文档">
+<meta property="og:description" content="到了时间，或者有事发生时，自动开一个对话，或运行一条命令。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../automations.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html" aria-current="page">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>自动化</h1>
+<div class="lead"><p>到了时间，或者有事发生时，自动开一个对话，或运行一条命令。</p></div>
+<h2 id="新建">新建<a class="anchor" href="#%E6%96%B0%E5%BB%BA" aria-label="#">#</a></h2>
+<p>打开侧边栏里的「自动化」，从模板开始或从空白开始，选择：</p>
+<ol>
+<li><strong>什么时候运行</strong>：每天或每周、每隔一段时间，或者集成发现了什么，例如有新的 PR。</li>
+<li><strong>做什么</strong>：用一段提示词开对话，或运行一条命令。</li>
+<li><strong>在哪里</strong>：在项目文件夹里，或每次用新的 worktree。</li>
+<li><strong>用什么</strong>：智能体、模型和权限模式。</li>
+</ol>
+<p>运行时可能没有人在旁边回答，所以请选一个能让它做完的权限模式；如果会改文件，就放在 worktree 上。</p>
+<p>可以立即运行一次、暂停，也可以查看以前的运行记录。「每天最多运行」限制一天里运行的次数。</p>
+<aside class="callout note"><strong>提示</strong>
+<p>自动化在你的 Mac 上运行，所以 Mac 要开着，并且没有休眠。</p>
+</aside>
+<h2 id="命令">命令<a class="anchor" href="#%E5%91%BD%E4%BB%A4" aria-label="#">#</a></h2>
+<p>命令用 <code>sh</code> 运行，最长 10 分钟，输出的末尾会留在记录里。适合不需要智能体的事，例如每晚备份。</p>
+<h2 id="用脚本触发">用脚本触发<a class="anchor" href="#%E7%94%A8%E8%84%9A%E6%9C%AC%E8%A7%A6%E5%8F%91" aria-label="#">#</a></h2>
+<p>在 Aries 的终端里：</p>
+<pre><code class="language-sh">aries trigger "整理新 issue" --id 4312 --var url=https://github.com/acme/app/issues/4312
+</code></pre>
+<p><code>--var</code> 填入提示词里的变量，<code>--id</code> 是这个事件的编号，同一个事件不会处理两次。</p>
+<h2 id="集成与插件">集成与插件<a class="anchor" href="#%E9%9B%86%E6%88%90%E4%B8%8E%E6%8F%92%E4%BB%B6" aria-label="#">#</a></h2>
+<p>集成把 Aries 和别的服务连起来，并带来触发器，GitHub 和飞书已经自带。插件把触发器、模板和 skills 打包，方便别人安装。</p>
+<pre><code class="language-sh">aries plugin add https://github.com/acme/aries-plugin
+aries plugin list
+aries plugin update &#x3C;id>
+aries plugin remove &#x3C;id>
+</code></pre>
+<p>想把配好的一套交给别人，在卡片上选「存为文件用于分享」，或运行 <code>aries plugin pack &#x3C;id></code>。加上 <code>--no-secrets</code> 就不带密钥。</p>
+<aside class="callout warning"><strong>注意</strong>
+<p>插件会以你的身份在 Mac 上运行脚本，请只安装信得过的。</p>
+</aside>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/automations.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="computer-use.html"><small>上一篇</small>操作电脑</a>
+<a class="next" href="usage.html"><small>下一篇</small>用量与限制</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E6%96%B0%E5%BB%BA">新建</a></li>
+<li class="d2"><a href="#%E5%91%BD%E4%BB%A4">命令</a></li>
+<li class="d2"><a href="#%E7%94%A8%E8%84%9A%E6%9C%AC%E8%A7%A6%E5%8F%91">用脚本触发</a></li>
+<li class="d2"><a href="#%E9%9B%86%E6%88%90%E4%B8%8E%E6%8F%92%E4%BB%B6">集成与插件</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

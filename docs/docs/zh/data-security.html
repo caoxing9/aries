@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/data-security.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>你的数据 · Aries 文档</title>
+<meta name="description" content="对话存在哪里，谁能连上，哪些内容会离开你的电脑。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/data-security.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/data-security.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/data-security.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/data-security.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/data-security.html">
+<meta property="og:title" content="你的数据 · Aries 文档">
+<meta property="og:description" content="对话存在哪里，谁能连上，哪些内容会离开你的电脑。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../data-security.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html" aria-current="page">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>你的数据</h1>
+<div class="lead"><p>对话存在哪里，谁能连上，哪些内容会离开你的电脑。</p></div>
+<h2 id="存在哪里">存在哪里<a class="anchor" href="#%E5%AD%98%E5%9C%A8%E5%93%AA%E9%87%8C" aria-label="#">#</a></h2>
+<p>都在运行智能体的那台 Mac 上：</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>内容</th>
+<th>位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目、对话、设置</td>
+<td><code>~/.aries/service/</code></td>
+</tr>
+<tr>
+<td>应用日志</td>
+<td><code>~/.aries/aries.log</code></td>
+</tr>
+<tr>
+<td>智能体自己的会话</td>
+<td>各自保存的地方，例如 <code>~/.claude</code> 和 <code>~/.codex</code></td>
+</tr>
+<tr>
+<td>共享的 skills</td>
+<td><code>~/.agents/skills</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>手机显示的是它所连的那台 Mac 上的内容。换一台 Mac，看到的就是那一台的对话。</p>
+<h2 id="哪些会离开电脑">哪些会离开电脑<a class="anchor" href="#%E5%93%AA%E4%BA%9B%E4%BC%9A%E7%A6%BB%E5%BC%80%E7%94%B5%E8%84%91" aria-label="#">#</a></h2>
+<ul>
+<li><strong>发给模型服务商</strong>：智能体发送的内容，和你在终端里用它时一样。</li>
+<li><strong>发到你自己的设备</strong>：对话内容，端到端加密，中间的中继看不懂。</li>
+<li><strong>发到 GitHub</strong>：检查 Aries 的新版本，以及你使用 PR 功能时。</li>
+<li><strong>你反馈问题时</strong>：你写的内容，和你选择附上的东西。</li>
+</ul>
+<p>Aries 没有账号，也不做统计分析。详见<a href="https://caoxing9.github.io/aries/privacy.html">隐私政策</a>。</p>
+<h2 id="谁能连上">谁能连上<a class="anchor" href="#%E8%B0%81%E8%83%BD%E8%BF%9E%E4%B8%8A" aria-label="#">#</a></h2>
+<p>只有你配对过的设备。每台设备有自己的密钥，「设置 › 连接」里全部列出。在那里移除一台，它会立刻断开。</p>
+<p>配对过的手机能做你在 Aries 里能做的一切，包括通过智能体运行命令。请只配对自己的设备。</p>
+<h2 id="空间">空间<a class="anchor" href="#%E7%A9%BA%E9%97%B4" aria-label="#">#</a></h2>
+<p>空间有自己的项目、对话和自动化，适合同一台 Mac 上的另一个人，或另一类工作。在「设置 › 连接」里新建，可以单独分享。</p>
+<aside class="callout note"><strong>提示</strong>
+<p>空间只是在 Aries 里把东西分开，不是用户之间的隔离：它的智能体仍然可以打开这台 Mac 上的任何文件夹。</p>
+</aside>
+<h2 id="看代码">看代码<a class="anchor" href="#%E7%9C%8B%E4%BB%A3%E7%A0%81" aria-label="#">#</a></h2>
+<p>Aries 以 Apache License 2.0 开源，服务、应用和中继的代码都<a href="https://github.com/caoxing9/aries">在 GitHub 上</a>。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/data-security.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="shortcuts.html"><small>上一篇</small>键盘快捷键</a>
+<a class="next" href="troubleshooting.html"><small>下一篇</small>常见问题</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E5%AD%98%E5%9C%A8%E5%93%AA%E9%87%8C">存在哪里</a></li>
+<li class="d2"><a href="#%E5%93%AA%E4%BA%9B%E4%BC%9A%E7%A6%BB%E5%BC%80%E7%94%B5%E8%84%91">哪些会离开电脑</a></li>
+<li class="d2"><a href="#%E8%B0%81%E8%83%BD%E8%BF%9E%E4%B8%8A">谁能连上</a></li>
+<li class="d2"><a href="#%E7%A9%BA%E9%97%B4">空间</a></li>
+<li class="d2"><a href="#%E7%9C%8B%E4%BB%A3%E7%A0%81">看代码</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

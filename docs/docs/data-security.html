@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/en/data-security.md: edit that and run it again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your data · Aries Docs</title>
+<meta name="description" content="Where conversations are kept, who can reach them, and what leaves your computer.">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/data-security.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/data-security.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/data-security.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/data-security.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/data-security.html">
+<meta property="og:title" content="Your data · Aries Docs">
+<meta property="og:description" content="Where conversations are kept, who can reach them, and what leaves your computer.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="docs.js" defer></script>
+</head>
+<body data-index="search-en.json" data-none="Nothing found" data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#text">Skip to the text</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../"><img src="../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">Docs</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../">Home</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="zh/data-security.html" lang="zh-CN" hreflang="zh-CN" data-lang="zh">中文</a>
+<button class="icon" id="theme" aria-label="Switch between light and dark" title="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../#download">Download</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="Docs">
+<h2>Get started</h2>
+<ul>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="phone.html">Your phone</a></li>
+<li><a href="another-computer.html">Another computer</a></li>
+</ul>
+<h2>Work with agents</h2>
+<ul>
+<li><a href="conversations.html">Conversations</a></li>
+<li><a href="permissions.html">Permissions</a></li>
+<li><a href="several-agents.html">Several agents, one task</a></li>
+<li><a href="review.html">Review</a></li>
+<li><a href="files-terminals.html">Files, terminals and browser</a></li>
+<li><a href="artifacts.html">Artifacts</a></li>
+</ul>
+<h2>Shared by every agent</h2>
+<ul>
+<li><a href="memory.html">Shared memory</a></li>
+<li><a href="skills-mcp.html">Skills and MCP</a></li>
+<li><a href="secrets.html">Secrets and variables</a></li>
+<li><a href="computer-use.html">Computer use</a></li>
+</ul>
+<h2>Day to day</h2>
+<ul>
+<li><a href="automations.html">Automations</a></li>
+<li><a href="usage.html">Usage and limits</a></li>
+<li><a href="notifications.html">Notifications and the notch</a></li>
+<li><a href="dictation.html">Dictation</a></li>
+</ul>
+<h2>Reference</h2>
+<ul>
+<li><a href="agents.html">Agents and providers</a></li>
+<li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+<li><a href="data-security.html" aria-current="page">Your data</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Your data</h1>
+<div class="lead"><p>Where conversations are kept, who can reach them, and what leaves your computer.</p></div>
+<h2 id="where-things-are">Where things are<a class="anchor" href="#where-things-are" aria-label="#">#</a></h2>
+<p>Everything is on the Mac that runs the agents:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Projects, conversations, settings</td>
+<td><code>~/.aries/service/</code></td>
+</tr>
+<tr>
+<td>The app's log</td>
+<td><code>~/.aries/aries.log</code></td>
+</tr>
+<tr>
+<td>The agents' own sessions</td>
+<td>Where each agent keeps them, such as <code>~/.claude</code> and <code>~/.codex</code></td>
+</tr>
+<tr>
+<td>Shared skills</td>
+<td><code>~/.agents/skills</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Your phone shows what is on the Mac it is connected to. Connect to another Mac, and you see that one's conversations.</p>
+<h2 id="what-leaves-your-computer">What leaves your computer<a class="anchor" href="#what-leaves-your-computer" aria-label="#">#</a></h2>
+<ul>
+<li><strong>To the model providers</strong>: what an agent sends, exactly as it would from a terminal.</li>
+<li><strong>To your own devices</strong>: conversations, end-to-end encrypted. A relay in between cannot read them.</li>
+<li><strong>To GitHub</strong>: a check for a new version of Aries, and pull requests when you use them.</li>
+<li><strong>When you report an issue</strong>: what you wrote and chose to attach.</li>
+</ul>
+<p>Aries has no accounts and no analytics. The <a href="https://caoxing9.github.io/aries/privacy.html">privacy policy</a> has the details.</p>
+<h2 id="who-can-connect">Who can connect<a class="anchor" href="#who-can-connect" aria-label="#">#</a></h2>
+<p>Only devices you paired. Each one has its own key, and <em>Settings › Connections</em> lists them all. Remove a device there and it is cut off at once.</p>
+<p>A paired phone can do what you can do in Aries, which includes running commands through an agent. Pair only devices that are yours.</p>
+<h2 id="spaces">Spaces<a class="anchor" href="#spaces" aria-label="#">#</a></h2>
+<p>A space has its own projects, conversations and automations, for another person or another kind of work on the same Mac. Make one under <em>Settings › Connections</em> and share it by itself.</p>
+<aside class="callout note"><strong>Note</strong>
+<p>A space keeps things apart in Aries. It is not a wall between users: its agents can still open any folder on the Mac.</p>
+</aside>
+<h2 id="read-the-code">Read the code<a class="anchor" href="#read-the-code" aria-label="#">#</a></h2>
+<p>Aries is open source under the Apache License 2.0. The service, the apps and the relay are all <a href="https://github.com/caoxing9/aries">on GitHub</a>.</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/en/data-security.md">Edit this page on GitHub</a>
+<div class="beside">
+<a class="prev" href="shortcuts.html"><small>Previous</small>Keyboard shortcuts</a>
+<a class="next" href="troubleshooting.html"><small>Next</small>Troubleshooting</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="On this page"><h2>On this page</h2>
+<ul>
+<li class="d2"><a href="#where-things-are">Where things are</a></li>
+<li class="d2"><a href="#what-leaves-your-computer">What leaves your computer</a></li>
+<li class="d2"><a href="#who-can-connect">Who can connect</a></li>
+<li class="d2"><a href="#spaces">Spaces</a></li>
+<li class="d2"><a href="#read-the-code">Read the code</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="Search">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

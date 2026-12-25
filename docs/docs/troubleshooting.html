@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/en/troubleshooting.md: edit that and run it again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting · Aries Docs</title>
+<meta name="description" content="What to try when something does not work, and how to tell us about it.">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/troubleshooting.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/troubleshooting.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/troubleshooting.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/troubleshooting.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/troubleshooting.html">
+<meta property="og:title" content="Troubleshooting · Aries Docs">
+<meta property="og:description" content="What to try when something does not work, and how to tell us about it.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="docs.js" defer></script>
+</head>
+<body data-index="search-en.json" data-none="Nothing found" data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#text">Skip to the text</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../"><img src="../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">Docs</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../">Home</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="zh/troubleshooting.html" lang="zh-CN" hreflang="zh-CN" data-lang="zh">中文</a>
+<button class="icon" id="theme" aria-label="Switch between light and dark" title="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../#download">Download</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="Docs">
+<h2>Get started</h2>
+<ul>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="phone.html">Your phone</a></li>
+<li><a href="another-computer.html">Another computer</a></li>
+</ul>
+<h2>Work with agents</h2>
+<ul>
+<li><a href="conversations.html">Conversations</a></li>
+<li><a href="permissions.html">Permissions</a></li>
+<li><a href="several-agents.html">Several agents, one task</a></li>
+<li><a href="review.html">Review</a></li>
+<li><a href="files-terminals.html">Files, terminals and browser</a></li>
+<li><a href="artifacts.html">Artifacts</a></li>
+</ul>
+<h2>Shared by every agent</h2>
+<ul>
+<li><a href="memory.html">Shared memory</a></li>
+<li><a href="skills-mcp.html">Skills and MCP</a></li>
+<li><a href="secrets.html">Secrets and variables</a></li>
+<li><a href="computer-use.html">Computer use</a></li>
+</ul>
+<h2>Day to day</h2>
+<ul>
+<li><a href="automations.html">Automations</a></li>
+<li><a href="usage.html">Usage and limits</a></li>
+<li><a href="notifications.html">Notifications and the notch</a></li>
+<li><a href="dictation.html">Dictation</a></li>
+</ul>
+<h2>Reference</h2>
+<ul>
+<li><a href="agents.html">Agents and providers</a></li>
+<li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+<li><a href="data-security.html">Your data</a></li>
+<li><a href="troubleshooting.html" aria-current="page">Troubleshooting</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Troubleshooting</h1>
+<div class="lead"><p>What to try when something does not work, and how to tell us about it.</p></div>
+<h2 id="an-agent-is-not-found">An agent is not found<a class="anchor" href="#an-agent-is-not-found" aria-label="#">#</a></h2>
+<p>Aries looks on your shell's <code>PATH</code>, in the usual install folders, and inside the Claude and Codex apps. If the command works in a terminal but Aries does not see it, restart Aries, then look at <em>Settings › Providers</em>. That page can also install the agent for you.</p>
+<h2 id="an-agent-says-it-is-not-signed-in">An agent says it is not signed in<a class="anchor" href="#an-agent-says-it-is-not-signed-in" aria-label="#">#</a></h2>
+<p>It uses the same sign-in as in the terminal. Run the agent once in a terminal (<kbd>⌘J</kbd>) and sign in there, or use the button in <em>Settings › Providers</em> where there is one.</p>
+<h2 id="the-phone-cannot-connect">The phone cannot connect<a class="anchor" href="#the-phone-cannot-connect" aria-label="#">#</a></h2>
+<ol>
+<li>Is the Mac awake, with Aries open?</li>
+<li>On the same Wi-Fi, did you allow <em>Local Network</em> for Aries on the iPhone? It is in the iPhone's <em>Settings › Privacy &#x26; Security › Local Network</em>.</li>
+<li>Some guest and office networks keep devices apart. Try mobile data: the phone then goes peer to peer.</li>
+<li>If it still fails, remove the phone in <em>Settings › Connections</em> on the Mac and pair it again.</li>
+</ol>
+<h2 id="my-conversations-are-gone">My conversations are gone<a class="anchor" href="#my-conversations-are-gone" aria-label="#">#</a></h2>
+<p>The list belongs to the computer you are connected to. Check which one that is, in the menu at the top of the sidebar or at the top right of <em>Chats</em> on the phone. Archived conversations are in the history.</p>
+<h2 id="homebrew-does-not-know-trust">Homebrew does not know <code>trust</code><a class="anchor" href="#homebrew-does-not-know-trust" aria-label="#">#</a></h2>
+<p>Run <code>brew update</code> and try again.</p>
+<h2 id="dictation-or-computer-use-does-nothing">Dictation or computer use does nothing<a class="anchor" href="#dictation-or-computer-use-does-nothing" aria-label="#">#</a></h2>
+<p>Both need permission from macOS. Look under <em>System Settings › Privacy &#x26; Security</em> for <em>Microphone</em>, <em>Accessibility</em> and <em>Screen Recording</em>, and restart Aries after a change.</p>
+<h2 id="tell-us">Tell us<a class="anchor" href="#tell-us" aria-label="#">#</a></h2>
+<p><em>Help › Report an Issue…</em> sends a report without a GitHub account. <em>Help › Copy Diagnostics</em> copies the versions and the end of the log, with keys blanked, to paste into it. You can also open an <a href="https://github.com/caoxing9/aries/issues">issue on GitHub</a>.</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/en/troubleshooting.md">Edit this page on GitHub</a>
+<div class="beside">
+<a class="prev" href="data-security.html"><small>Previous</small>Your data</a>
+<span></span>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="On this page"><h2>On this page</h2>
+<ul>
+<li class="d2"><a href="#an-agent-is-not-found">An agent is not found</a></li>
+<li class="d2"><a href="#an-agent-says-it-is-not-signed-in">An agent says it is not signed in</a></li>
+<li class="d2"><a href="#the-phone-cannot-connect">The phone cannot connect</a></li>
+<li class="d2"><a href="#my-conversations-are-gone">My conversations are gone</a></li>
+<li class="d2"><a href="#homebrew-does-not-know-trust">Homebrew does not know trust</a></li>
+<li class="d2"><a href="#dictation-or-computer-use-does-nothing">Dictation or computer use does nothing</a></li>
+<li class="d2"><a href="#tell-us">Tell us</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="Search">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

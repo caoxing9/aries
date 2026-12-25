@@ -1,0 +1,152 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/index.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aries 文档</title>
+<meta name="description" content="Aries 是一个免费、开源的应用：编程智能体在你自己的电脑上运行，你在 Mac、iPhone 和 Android 上指挥它们。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/">
+<meta property="og:title" content="Aries 文档">
+<meta property="og:description" content="Aries 是一个免费、开源的应用：编程智能体在你自己的电脑上运行，你在 Mac、iPhone 和 Android 上指挥它们。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../index.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html" aria-current="page">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>认识 Aries</h1>
+<div class="lead"><p>Aries 是一个免费、开源的应用：编程智能体在你自己的电脑上运行，你在 Mac、iPhone 和 Android 上指挥它们。</p></div>
+<p><span class="shot"><img src="../../screenshots/app/conversation-light.webp" alt="Aries 里完成的一轮：对话里有计划、改动和测试结果，右侧「更改」面板里是 diff" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/conversation-dark.webp" alt="Aries 里完成的一轮：对话里有计划、改动和测试结果，右侧「更改」面板里是 diff" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p>智能体你已经有了：Claude Code、Codex、Gemini CLI、Antigravity、Grok Build、DeepSeek Harness。Aries 用 Mac 上的一个小服务运行它们，让你在一个地方开始工作、查看进展、回答提问、审查改动。手机连的是同一个服务，在桌前开始的对话，出门后可以接着做。</p>
+<h2 id="能做什么">能做什么<a class="anchor" href="#%E8%83%BD%E5%81%9A%E4%BB%80%E4%B9%88" aria-label="#">#</a></h2>
+<ul>
+<li><strong>一个窗口，任意智能体。</strong> 每个对话都有自己的智能体、模型、思考深度和权限，可以在文件夹里工作，也可以在独立的 git worktree 上。见<a href="conversations.html">对话</a>。</li>
+<li><strong>把任务分给多个智能体。</strong> 一个对话把工作分给别家的智能体，再请其他模型审查。见<a href="several-agents.html">多个智能体协作</a>。</li>
+<li><strong>合并之前先看清楚。</strong> 读 diff、在某一行评论、把评论发回去、提交、合并 PR。见<a href="review.html">审查改动</a>。</li>
+<li><strong>离开桌面也行。</strong> 在手机上批准、回答、开始新的工作。见<a href="phone.html">手机</a>。</li>
+<li><strong>用上另一台电脑。</strong> 借它的 Claude 处理这里的文件夹，或在这里操作它的项目。见<a href="another-computer.html">另一台电脑</a>。</li>
+<li><strong>只设置一次。</strong> 记忆、skills、MCP 服务器和密钥，所有智能体共用。见<a href="memory.html">共享记忆</a>。</li>
+</ul>
+<h2 id="由哪些部分组成">由哪些部分组成<a class="anchor" href="#%E7%94%B1%E5%93%AA%E4%BA%9B%E9%83%A8%E5%88%86%E7%BB%84%E6%88%90" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>部分</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务</td>
+<td>在 Mac 上运行，启动智能体并保存对话。随应用一起安装。</td>
+</tr>
+<tr>
+<td>Mac 应用</td>
+<td>你看到的窗口：对话、更改、终端、文件和设置。</td>
+</tr>
+<tr>
+<td>手机应用</td>
+<td>在 iPhone、iPad 和 Android 上显示同样的对话，连接到你的 Mac。</td>
+</tr>
+</tbody>
+</table></div>
+<p>Aries 里的智能体，就是你在终端里运行的那个命令行程序，用它自己的登录和配置。Aries 不需要注册账号，也不提供模型：用掉的都算在你已有的套餐或 API key 上。</p>
+<h2 id="文档里的几个词">文档里的几个词<a class="anchor" href="#%E6%96%87%E6%A1%A3%E9%87%8C%E7%9A%84%E5%87%A0%E4%B8%AA%E8%AF%8D" aria-label="#">#</a></h2>
+<ul>
+<li><strong>项目</strong>：电脑上的一个文件夹，通常是 git 仓库。</li>
+<li><strong>对话</strong>：一个智能体在一个项目里的工作。历史会一直保留，随时可以接着做。</li>
+<li><strong>Worktree</strong>：同一个仓库的另一份检出，在自己的分支上，这样两个智能体不会改到同一份文件。</li>
+<li><strong>服务商</strong>：智能体的来源，例如 Claude Code 或 Codex，也可以是你添加的另一个账号或 API 接口。</li>
+<li><strong>主机</strong>：运行 Aries 的电脑。手机或另一台 Mac 可以连接多台。</li>
+</ul>
+<h2 id="下一步">下一步<a class="anchor" href="#%E4%B8%8B%E4%B8%80%E6%AD%A5" aria-label="#">#</a></h2>
+<p>先<a href="install.html">安装 Aries</a>，再跟着<a href="quick-start.html">快速上手</a>走一遍。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/index.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<span></span>
+<a class="next" href="install.html"><small>下一篇</small>安装</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E8%83%BD%E5%81%9A%E4%BB%80%E4%B9%88">能做什么</a></li>
+<li class="d2"><a href="#%E7%94%B1%E5%93%AA%E4%BA%9B%E9%83%A8%E5%88%86%E7%BB%84%E6%88%90">由哪些部分组成</a></li>
+<li class="d2"><a href="#%E6%96%87%E6%A1%A3%E9%87%8C%E7%9A%84%E5%87%A0%E4%B8%AA%E8%AF%8D">文档里的几个词</a></li>
+<li class="d2"><a href="#%E4%B8%8B%E4%B8%80%E6%AD%A5">下一步</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

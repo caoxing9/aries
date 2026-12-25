@@ -1,0 +1,182 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/conversations.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>对话 · Aries 文档</title>
+<meta name="description" content="一个对话，就是一个智能体在一个项目里工作。想同时开多少个都可以。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/conversations.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/conversations.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/conversations.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/conversations.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/conversations.html">
+<meta property="og:title" content="对话 · Aries 文档">
+<meta property="og:description" content="一个对话，就是一个智能体在一个项目里工作。想同时开多少个都可以。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../conversations.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html" aria-current="page">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>对话</h1>
+<div class="lead"><p>一个对话，就是一个智能体在一个项目里工作。想同时开多少个都可以。</p></div>
+<h2 id="开始对话">开始对话<a class="anchor" href="#%E5%BC%80%E5%A7%8B%E5%AF%B9%E8%AF%9D" aria-label="#">#</a></h2>
+<p><kbd>⌘N</kbd> 在任意项目里新建对话，<kbd>⌘T</kbd> 在当前项目里再开一个。选它在哪里工作：</p>
+<ul>
+<li><strong>在文件夹里</strong>：智能体直接改你正在用的这份文件。</li>
+<li><strong>在新的 worktree 上</strong>：智能体有自己的一份检出和一个新分支。想让几个智能体同时在一个仓库里工作又互不影响，就用这个。</li>
+</ul>
+<h2 id="写消息">写消息<a class="anchor" href="#%E5%86%99%E6%B6%88%E6%81%AF" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>按键</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><kbd>Return</kbd></td>
+<td>发送</td>
+</tr>
+<tr>
+<td><kbd>⇧Return</kbd></td>
+<td>换行</td>
+</tr>
+<tr>
+<td><kbd>↑</kbd></td>
+<td>光标在开头时，找回之前发过的消息</td>
+</tr>
+<tr>
+<td><code>@</code></td>
+<td>引用文件，或另一个对话</td>
+</tr>
+<tr>
+<td><code>/</code></td>
+<td>命令和 skills</td>
+</tr>
+</tbody>
+</table></div>
+<p>Aries 还能预测你的下一条消息，按 <kbd>Tab</kbd> 采用。在「设置 › 实验性功能 › 输入预测」里开启。</p>
+<p>图片和文件粘贴或拖到哪里，就插在哪里，所以可以写「把这个改成那个的样子」，图就放在字中间。</p>
+<h2 id="智能体工作时">智能体工作时<a class="anchor" href="#%E6%99%BA%E8%83%BD%E4%BD%93%E5%B7%A5%E4%BD%9C%E6%97%B6" aria-label="#">#</a></h2>
+<p>你可以继续写。消息怎么处理由你决定：</p>
+<ul>
+<li><strong>排队</strong>：等这一轮结束再发。<kbd>⌃Return</kbd> 立即发送排在最前面的一条。</li>
+<li><strong>引导</strong>：智能体在当前这一轮里就会考虑它。</li>
+<li><strong>打断</strong>：智能体停下来，改做这条。</li>
+</ul>
+<p>「设置 › 对话」里可以选 <kbd>Return</kbd> 用哪一种，<kbd>⇧⌘Return</kbd> 用另一种。<kbd>Esc</kbd> 停止智能体，排队的消息先不发。</p>
+<h2 id="顺便问一句">顺便问一句<a class="anchor" href="#%E9%A1%BA%E4%BE%BF%E9%97%AE%E4%B8%80%E5%8F%A5" aria-label="#">#</a></h2>
+<p>输入 <code>/btw</code> 加上问题，会打开旁聊。它了解这个对话的内容，不改任何文件，主对话也不受影响。</p>
+<h2 id="回到之前">回到之前<a class="anchor" href="#%E5%9B%9E%E5%88%B0%E4%B9%8B%E5%89%8D" aria-label="#">#</a></h2>
+<p>把鼠标移到你发过的某条消息上，会出现菜单：</p>
+<ul>
+<li><strong>回退</strong>：回到那一刻，可以只回退对话、只回退文件，或两者一起。Codex 只能回退对话。</li>
+<li><strong>分叉</strong>：从那里开始一个新对话，原来的保留。</li>
+</ul>
+<h2 id="读长对话">读长对话<a class="anchor" href="#%E8%AF%BB%E9%95%BF%E5%AF%B9%E8%AF%9D" aria-label="#">#</a></h2>
+<p>连续的步骤会收成一行，例如「运行了 3 条命令，编辑了 2 个文件」。点开能看到每一步；想实时看到所有步骤，在设置里把「工具调用」改成「完整」。<kbd>⌘F</kbd> 在对话里查找。</p>
+<p>按住 <kbd>⌘</kbd> 点侧边栏里的对话，会在单独的窗口里打开。</p>
+<h2 id="整理侧边栏">整理侧边栏<a class="anchor" href="#%E6%95%B4%E7%90%86%E4%BE%A7%E8%BE%B9%E6%A0%8F" aria-label="#">#</a></h2>
+<ul>
+<li><strong>置顶</strong>正在做的，也可以给对话加标签。</li>
+<li><strong>静音</strong>一个对话，它完成一轮时就不再提醒；提问、审批和失败仍会通知。</li>
+<li><strong>归档</strong>做完的。它会留在历史里，发一条消息就能恢复。</li>
+</ul>
+<p>永久删除只是把对话从 Aries 里移除，智能体自己保存的会话文件还在原处。</p>
+<h2 id="和终端一起用">和终端一起用<a class="anchor" href="#%E5%92%8C%E7%BB%88%E7%AB%AF%E4%B8%80%E8%B5%B7%E7%94%A8" aria-label="#">#</a></h2>
+<p>会话由智能体自己保存，所以可以来回切换：</p>
+<ul>
+<li>在终端里继续一个对话，回到 Aries 时会读到新的消息。</li>
+<li>「导入」可以把终端里的 Claude Code、Codex 和 Antigravity 会话带进 Aries。</li>
+</ul>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/conversations.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="another-computer.html"><small>上一篇</small>另一台电脑</a>
+<a class="next" href="permissions.html"><small>下一篇</small>权限</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E5%BC%80%E5%A7%8B%E5%AF%B9%E8%AF%9D">开始对话</a></li>
+<li class="d2"><a href="#%E5%86%99%E6%B6%88%E6%81%AF">写消息</a></li>
+<li class="d2"><a href="#%E6%99%BA%E8%83%BD%E4%BD%93%E5%B7%A5%E4%BD%9C%E6%97%B6">智能体工作时</a></li>
+<li class="d2"><a href="#%E9%A1%BA%E4%BE%BF%E9%97%AE%E4%B8%80%E5%8F%A5">顺便问一句</a></li>
+<li class="d2"><a href="#%E5%9B%9E%E5%88%B0%E4%B9%8B%E5%89%8D">回到之前</a></li>
+<li class="d2"><a href="#%E8%AF%BB%E9%95%BF%E5%AF%B9%E8%AF%9D">读长对话</a></li>
+<li class="d2"><a href="#%E6%95%B4%E7%90%86%E4%BE%A7%E8%BE%B9%E6%A0%8F">整理侧边栏</a></li>
+<li class="d2"><a href="#%E5%92%8C%E7%BB%88%E7%AB%AF%E4%B8%80%E8%B5%B7%E7%94%A8">和终端一起用</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

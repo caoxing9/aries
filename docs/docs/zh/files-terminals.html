@@ -1,0 +1,147 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/files-terminals.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文件、终端和浏览器 · Aries 文档</title>
+<meta name="description" content="对话之外需要的东西，不用离开这个窗口。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/files-terminals.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/files-terminals.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/files-terminals.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/files-terminals.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/files-terminals.html">
+<meta property="og:title" content="文件、终端和浏览器 · Aries 文档">
+<meta property="og:description" content="对话之外需要的东西，不用离开这个窗口。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../files-terminals.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html" aria-current="page">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>文件、终端和浏览器</h1>
+<div class="lead"><p>对话之外需要的东西，不用离开这个窗口。</p></div>
+<h2 id="终端">终端<a class="anchor" href="#%E7%BB%88%E7%AB%AF" aria-label="#">#</a></h2>
+<p><kbd>⌘J</kbd> 在项目文件夹里打开终端面板，<code>⌃` </code> 也一样，<code>⌃⇧` </code> 再开一个终端。你在 Aries 里做别的事时，终端会一直运行。</p>
+<p>项目的脚本在窗口顶部的菜单里，启动开发服务器点一下就行。</p>
+<h2 id="文件">文件<a class="anchor" href="#%E6%96%87%E4%BB%B6" aria-label="#">#</a></h2>
+<p><kbd>⇧⌘F</kbd> 打开项目的文件。文件在标签页里打开，可以直接编辑：</p>
+<ul>
+<li><kbd>⌘S</kbd> 保存。如果这期间智能体改过这个文件，会先问你，不会直接覆盖。</li>
+<li>图片、PDF、视频和音频直接显示。</li>
+<li>任何文件都能下载到你正在用的设备上，手机也可以。</li>
+</ul>
+<p>智能体回复里的文件名都是链接，点一下就能打开。</p>
+<h2 id="浏览器">浏览器<a class="anchor" href="#%E6%B5%8F%E8%A7%88%E5%99%A8" aria-label="#">#</a></h2>
+<p><kbd>⇧⌘B</kbd> 在对话旁边打开浏览器页面，看智能体正在做的应用很方便。点链接时，Aries 会问你在这里打开，还是用默认浏览器打开。</p>
+<h2 id="调整窗口">调整窗口<a class="anchor" href="#%E8%B0%83%E6%95%B4%E7%AA%97%E5%8F%A3" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>按键</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><kbd>⌘B</kbd></td>
+<td>显示或隐藏侧边栏</td>
+</tr>
+<tr>
+<td><kbd>⌥⌘F</kbd></td>
+<td>专注模式，只留下对话</td>
+</tr>
+<tr>
+<td><kbd>⌘W</kbd></td>
+<td>关闭当前的文件、diff 或终端</td>
+</tr>
+<tr>
+<td><kbd>⌘[</kbd> 和 <kbd>⌘]</kbd></td>
+<td>后退和前进</td>
+</tr>
+</tbody>
+</table></div>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/files-terminals.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="review.html"><small>上一篇</small>审查改动</a>
+<a class="next" href="artifacts.html"><small>下一篇</small>产物</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E7%BB%88%E7%AB%AF">终端</a></li>
+<li class="d2"><a href="#%E6%96%87%E4%BB%B6">文件</a></li>
+<li class="d2"><a href="#%E6%B5%8F%E8%A7%88%E5%99%A8">浏览器</a></li>
+<li class="d2"><a href="#%E8%B0%83%E6%95%B4%E7%AA%97%E5%8F%A3">调整窗口</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>
