@@ -210,6 +210,7 @@
   "Team": "团队",
   "Secrets and variables every agent gets, typed here or read from 1Password.": "所有智能体都能用的密钥和变量，可直接填写，也可从 1Password 读取。",
   "Secrets and variables": "密钥和变量",
+  "Search secrets and variables": "搜索密钥和变量",
   "Secrets": "密钥",
   "New secret": "新建密钥",
   "New variable": "新建变量",
