@@ -1465,7 +1465,7 @@ function Appearance() {
               <div className="flex flex-col gap-0.5">
                 <div className="text-[14px] text-foreground">{t('App icon')}</div>
                 <div className="text-[12px] leading-snug text-muted-foreground">
-                  {t('The magic circle in another colour in the Dock, while Aries is open')}
+                  {t('Another icon in the Dock while Aries is open; what shows while it works follows it')}
                 </div>
               </div>
               <AppIconPicker current={s.appIcon} onPick={(appIcon) => updateSettings({ appIcon })} />
@@ -2132,7 +2132,7 @@ const APP_ICON_IMAGES = Object.fromEntries(
   ).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -'.png'.length), url]),
 ) as Record<AppIconId, string>
 
-/** The magic circle in each of its colours, the one in the Dock ringed. */
+/** The icons, the one in the Dock ringed. */
 function AppIconPicker({ current, onPick }: { current: AppIconId; onPick: (id: AppIconId) => void }) {
   return (
     <div role="radiogroup" aria-label={t('App icon')} className="flex flex-wrap gap-3">

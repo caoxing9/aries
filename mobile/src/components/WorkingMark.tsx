@@ -1,6 +1,8 @@
 // Aries's mark made small, for waiting, as the Mac app's: an agent at work
 // (the live line, a running conversation's row) and whatever loads. It is
-// the Home Screen icon's own (Settings › App icon): the magic circle, its
+// the Home Screen icon's own (Settings › App icon): the horns, growing from
+// the foot in to their tips, held, gone the same way, again; for Synthwave,
+// Ember and Ivory the magic circle, its
 // rings turning, the runes between them and the dashed ring the other way,
 // the star cast in its one stroke, held, let go, again; for the slime icons
 // the circle as goo, wobbling, dripping; for Inky the pet, hopping; for the
@@ -36,6 +38,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import Svg, {
   Circle,
+  ClipPath,
   Defs,
   Ellipse,
   G,
@@ -114,7 +117,9 @@ export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: num
   const box = { width: size, height: size }
   return (
     <View style={box} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {look.motif === 'goo' ? (
+      {look.motif === 'horns' ? (
+        <HornsMark size={size} color={paint.solid} still={still} />
+      ) : look.motif === 'goo' ? (
         <GooMark size={size} paint={paint} still={still} />
       ) : look.motif === 'jelly' ? (
         <JellyMark size={size} sparks={paint.runes} still={still} />
@@ -160,7 +165,44 @@ function useGradient(paint: Paint) {
   return { id, fill, defs }
 }
 
-/** The magic circle: the app's own icon, Synthwave, Ivory. */
+/** The app's own icon: the horns, faint, and over them the same growing, a line drawn along their middles and seen
+ *  only inside them. */
+function HornsMark({ size, color, still }: { size: number; color: string; still: boolean }) {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const round = useLoop(mark.HORNS_TIMING, still, mark.HORNS_CAST.grown)
+  const line = useAnimatedProps(() => ({ strokeDashoffset: mark.hornsOffset(round.value) }))
+  const horns = mark.hornsAt(size)
+  return (
+    <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
+      <Defs>
+        <ClipPath id={`${id}-horns`}>
+          <Path d={horns} />
+        </ClipPath>
+      </Defs>
+      <Path d={horns} fill={color} fillOpacity={mark.HORNS_GHOST} />
+      <G clipPath={`url(#${id}-horns)`}>
+        <AnimatedPath
+          d={mark.HORNS_BODY}
+          fill="none"
+          stroke={color}
+          strokeWidth={mark.HORNS_BRUSH.body}
+          strokeDasharray={mark.HORNS_DASH}
+          animatedProps={line}
+        />
+        <AnimatedPath
+          d={mark.HORNS_LINE}
+          fill="none"
+          stroke={color}
+          strokeWidth={mark.HORNS_BRUSH.line}
+          strokeDasharray={mark.HORNS_DASH}
+          animatedProps={line}
+        />
+      </G>
+    </Svg>
+  )
+}
+
+/** The magic circle: Synthwave, Ember, Ivory. */
 function CircleMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {
   const { id, fill, defs } = useGradient(paint)
   const showRunes = size > 20

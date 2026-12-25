@@ -1,12 +1,18 @@
-"""Aries's icon: a magic circle of stars, drawn in neon on the night.
+"""Aries's icon: a ram's horns, white on black, and the others people pick.
 
-Two rings, between them a ring of runes that are code (`</> { } λ ⌘ 0 1`),
+The app's own (`horns`) is two strokes from one foot, swelling as they rise
+and curling in to their tips: the sign of Aries. See `horns_paths`.
+
+The one before it, and still there to pick, is a magic circle of stars drawn
+in neon on the night: two rings, between them a ring of runes that are code (`</> { } λ ⌘ 0 1`),
 inside them an eight-pointed star of one stroke ({8/3}: every third point,
 eight times), an octagon and a small ring at its heart, the centre left
 empty (the pole star's place, which the rings turn round).
 
-    gen_icon.py KIND out.svg [THEME]   THEME: synthwave (the default) or another
+    gen_icon.py KIND out.svg [THEME]   THEME: horns (the default) or another
                                        of THEMES; `gen_icon.py - - list` names them
+    gen_icon.py - - horns              the horns' paths, as packages/core/src/mark.ts
+                                       and the Live Activity's Swift have them
 
     gen_icon.py macos   out.svg   the macOS icon: the squircle, its shadow
     gen_icon.py ios     out.svg   iOS / Expo: full bleed (the system masks it)
@@ -17,6 +23,7 @@ empty (the pole star's place, which the rings turn round).
 The app draws the same circle itself (desktop/.../shell/Mark.tsx), to turn
 it while it loads; the two keep the same geometry.
 """
+import json
 import math
 import os
 import sys
@@ -24,9 +31,11 @@ import sys
 # The icon's colours: each theme the same circle in another light. `bg` is
 # the backdrop's radial gradient (centre, middle, edge), `neon` the lines'
 # diagonal gradient, `rune` the code ring's ink, `glow` the haze behind it.
-# Synthwave is the app's own; the others are the alternate icons people pick in
+# Horns is the app's own; the others are the alternate icons people pick in
 # Settings (mobile: expo-alternate-app-icons; desktop: the Dock's icon).
 THEMES = {
+    # The ram's horns, white on black: `bg` runs straight down here (`down`).
+    "horns": dict(bg=("#3a3b41", "#28292d", "#17171a"), neon=("#ffffff", "#ffffff", "#ffffff"), rune="#ffffff", glow="#ffffff", motif="horns", down=True, android=0.62),
     "ember": dict(bg=("#1d1514", "#0d0a0a", "#050404"), neon=("#ffe6d3", "#f6a073", "#e06a40"), rune="#ffd2b4", glow="#e2683f"),
     "synthwave": dict(bg=("#121838", "#090c1f", "#04050d"), neon=("#ff4fc8", "#ff6fae", "#38e1ff"), rune="#9ff0ff", glow="#ff3fb4"),
     # Slime: the circle as goo, dripping, glossy, a bubble or two in it.
@@ -412,9 +421,118 @@ def suspenders_art(theme, mono=False):
 <path d="M{jx - 42},{by - 14} A44,44 0 0,1 {jx - 8},{by - 43}" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".5"/>"""
 
 
+# The horns. One horn is a line whose bend only ever grows: nearly straight up from the foot, over, and in to its
+# tip, 345 degrees round in all. It is drawn as a band along that line, thin at the foot, full at the crown, thin
+# again at the tip; the other horn is its mirror. The two fill the 1024 square; the icon draws them smaller.
+HORNS = dict(turn=345, start=-89, half=430, foot=40, crown=166, tip=58, crown_at=0.54, steps=600)
+HORNS_IN_ICON = 0.732  # their size on the icon, of the square's
+HORNS_DROP = 22  # and how far below the middle they sit: their weight is all at the top
+
+
+def smoothstep(t):
+    t = min(1, max(0, t))
+    return t * t * (3 - 2 * t)
+
+
+def horn_line():
+    """The right horn's middle line: points from the foot to the tip, the drawing's middle at 512."""
+    H, n = HORNS, HORNS["steps"]
+    bend = [0.05 + smoothstep(((i + 0.5) / n - 0.16) / 0.46) * math.exp((i + 0.5) / n) for i in range(n)]
+    total, turned, line = sum(bend), 0, [(0, 0)]
+    for b in bend:
+        a = math.radians(H["start"] + H["turn"] * (turned + b / 2) / total)
+        turned += b
+        line.append((line[-1][0] + math.cos(a), line[-1][1] + math.sin(a)))
+    k = H["half"] / max(x for x, _ in line)
+    height = -min(y for _, y in line) * k
+    return [(C + x * k, C + height / 2 + y * k) for x, y in line]
+
+
+def through(points, at):
+    """Bezier curves through `points[i] for i in at`, along the way the line goes there."""
+    def way(i):
+        (x0, y0), (x1, y1) = points[max(0, i - 1)], points[min(len(points) - 1, i + 1)]
+        d = math.hypot(x1 - x0, y1 - y0)
+        return (x1 - x0) / d, (y1 - y0) / d
+
+    out = []
+    for i, j in zip(at, at[1:]):
+        third = sum(math.dist(points[k], points[k + 1]) for k in range(min(i, j), max(i, j))) / 3
+        (ax, ay), (bx, by), s = way(i), way(j), 1 if j > i else -1
+        (x0, y0), (x1, y1) = points[i], points[j]
+        out.append(((x0 + s * ax * third, y0 + s * ay * third), (x1 - s * bx * third, y1 - s * by * third), (x1, y1)))
+    return out
+
+
+def round_end(a, b):
+    """Half a circle from `a` to `b`, bulging to the left of the way from the one to the other."""
+    k = 0.5523
+    mx, my, hx, hy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (b[0] - a[0]) / 2, (b[1] - a[1]) / 2
+    ox, oy = hy, -hx
+    top = (mx + ox, my + oy)
+    return [
+        ((a[0] + ox * k, a[1] + oy * k), (top[0] - hx * k, top[1] - hy * k), top),
+        ((top[0] + hx * k, top[1] + hy * k), (b[0] + ox * k, b[1] + oy * k), b),
+    ]
+
+
+def path_of(start, curves, side=1, closed=True):
+    at = lambda p: f"{C + side * (p[0] - C):.1f},{p[1]:.1f}"
+    return f"M{at(start)} C" + " ".join(at(p) for curve in curves for p in curve) + (" Z" if closed else "")
+
+
+def horns_paths(thicker=1.0):
+    """The two horns' outline; the line down their middle, running a little past both ends, to be drawn along; the
+    same line as far as nineteen twentieths of the way, for a brush too wide to go on to the tip; and the whole line's length. `thicker`, for a drawing a few pixels across: the foot grows twice as much
+    as the crown, the tip not at all, to stay clear of the foot."""
+    H, line, n = HORNS, horn_line(), HORNS["steps"]
+    foot, crown, tip = H["foot"] * thicker**2, H["crown"] * thicker, H["tip"]
+    long = [0]
+    for a, b in zip(line, line[1:]):
+        long.append(long[-1] + math.dist(a, b))
+
+    def wide(t):
+        m = H["crown_at"]
+        return foot + (crown - foot) * smoothstep(t / m) if t < m else tip + (crown - tip) * (1 - smoothstep((t - m) / (1 - m)))
+
+    sides = ([], [])
+    for i, (x, y) in enumerate(line):
+        (x0, y0), (x1, y1) = line[max(0, i - 1)], line[min(n, i + 1)]
+        d, w = math.hypot(x1 - x0, y1 - y0), wide(long[i] / long[-1]) / 2
+        for side, s in zip(sides, (1, -1)):
+            side.append((x - s * (y1 - y0) / d * w, y + s * (x1 - x0) / d * w))
+    right, left = sides
+    # One outline for the two, with nothing drawn over anything (where two shapes overlap, some renderers leave a hole):
+    # from the notch between the crowns, where the horn's left side comes over the middle, out along it to the tip,
+    # back along the right side and round the foot to the middle; then the mirror of all that, backwards.
+    notch = max(i for i in range(n // 2) if left[i][0] <= C) + 1
+    along = lambda i, j, k: [round(i + (j - i) * m / k) for m in range(k + 1)]
+    out = through(left, along(notch, n, 12)) + round_end(left[-1], right[-1]) + through(right, along(n, 0, 14))
+    out.append(round_end(right[0], left[0])[0])
+    first, foot_end = (C, left[notch][1]), (C, out[-1][2][1])
+    out[-1] = (out[-1][0], (out[-1][1][0], foot_end[1]), foot_end)
+    flip = lambda p: (2 * C - p[0], p[1])
+    ends = [first] + [c[2] for c in out]
+    outline = out + [(flip(c[1]), flip(c[0]), flip(ends[i])) for i, c in reversed(list(enumerate(out)))]
+    past = lambda a, b, by: (b[0] + (b[0] - a[0]) / math.dist(a, b) * by, b[1] + (b[1] - a[1]) / math.dist(a, b) * by)
+    start, end = past(line[1], line[0], 45), past(line[-2], line[-1], 32)
+    straight = lambda a, b: [(a, b, b)]
+    middle = straight(start, line[0]) + through(line, along(0, n, 20)) + straight(line[-1], end)
+    both = lambda curves: " ".join(path_of(start, curves, side, closed=False) for side in (1, -1))
+    return path_of(first, outline), both(middle), both(middle[:20]), math.ceil(long[-1] + 45 + 32 + 2)
+
+
+def horns_art(theme, mono=False):
+    k = HORNS_IN_ICON
+    return (f'<g transform="translate({C} {C + HORNS_DROP}) scale({k}) translate({-C} {-C})">'
+            f'<path d="{horns_paths()[0]}" fill="#fff"/></g>')
+
+
 def circle_art(theme, mono=False):
-    """The magic circle, centred at (512, 512), its outer ring 350 across."""
+    """The magic circle, centred at (512, 512), its outer ring 350 across; for a theme with a motif, its drawing."""
     motif = theme.get("motif")
+    if motif == "horns":
+        return horns_art(theme, mono)
     if motif == "slime":
         return slime_art(theme, mono)
     if motif == "jelly":
@@ -442,6 +560,10 @@ def circle_art(theme, mono=False):
 
 def defs(theme):
     bg, neon = theme["bg"], theme["neon"]
+    if theme.get("down"):  # over the squircle's height on the Mac, near enough the whole square's elsewhere
+        return f"""<filter id="drop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".35"/></filter>
+<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924"><stop offset="0" stop-color="{bg[0]}"/><stop offset=".5" stop-color="{bg[1]}"/><stop offset="1" stop-color="{bg[2]}"/></linearGradient>
+<clipPath id="sq"><path d="{SQUIRCLE}"/></clipPath>"""
     return f"""<filter id="b5" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
 <filter id="b18" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
 <filter id="b90" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="90"/></filter>
@@ -466,12 +588,15 @@ def scaled(art, k):
 
 
 kind, out = sys.argv[1], sys.argv[2]
-name = sys.argv[3] if len(sys.argv) > 3 else "synthwave"
+name = sys.argv[3] if len(sys.argv) > 3 else "horns"
 if name == "list":
     print(" ".join(THEMES))
     sys.exit()
 if name == "motifs":  # the themes drawn as something else than the circle (a tinted icon of their own)
     print(" ".join(k for k, v in THEMES.items() if v.get("motif")))
+    sys.exit()
+if kind == "-" and name == "horns":
+    print(json.dumps({"full": horns_paths()[0], "small": horns_paths(1.12)[0], "line": horns_paths()[1], "body": horns_paths()[2], "length": horns_paths()[3]}))
     sys.exit()
 theme = THEMES[name]
 if kind == "macos":

@@ -3,7 +3,7 @@
 // on the Dynamic Island, the most pressing one and how many there are. The
 // computer keeps it up to date by push; a tap opens the conversation
 // (`aries://chat/<id>?host=<computer>`). Its marks are Aries's own: the app
-// icon's magic circle for an agent at work, each agent's maker's logo.
+// icon's mark (the horns) for an agent at work, each agent's maker's logo.
 
 import ActivityKit
 import SwiftUI
@@ -55,13 +55,13 @@ private func stageSymbol(_ stage: String) -> String {
   }
 }
 
-/// A stage's mark: the magic circle while it runs, otherwise its symbol.
+/// A stage's mark: the app icon's while it runs, otherwise its symbol.
 struct StageIcon: View {
   let stage: String
   var size: CGFloat = 16
   var body: some View {
     if stage == "running" {
-      MagicCircle(size: size)
+      IconMark(size: size)
     } else {
       Image(systemName: stageSymbol(stage)).foregroundStyle(stageColor(stage))
     }
@@ -90,6 +90,72 @@ extension EnvironmentValues {
   }
 }
 
+/// The Home Screen icon's mark, still: the horns for the app's own (and for a
+/// phone whose computer says none, or one this does not know), the magic
+/// circle in the icon's colours for the others.
+struct IconMark: View {
+  var size: CGFloat = 16
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.appIcon) private var icon
+  var body: some View {
+    if let icon, icon != MagicCircle.fallback, MagicCircle.looks[icon] != nil {
+      MagicCircle(size: size)
+    } else {
+      Horns()
+        .fill(MagicCircle.paint(MagicCircle.fallback, scheme))
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
+/// The app's own icon's ram's horns: `HORNS_SMALL` of `@aries/core/mark`, the
+/// outline in the 1024 square (where it starts, then three points a curve).
+/// Change them together.
+struct Horns: Shape {
+  private static let points: [CGFloat] = [
+    512.0, 238.7, 525.5, 210.4, 541.3, 183.7, 560.6, 159.6, 582.0, 133.0, 607.9, 109.7, 637.1, 91.9,
+    667.0, 73.6, 700.5, 61.0, 735.1, 55.7, 771.0, 50.2, 808.1, 52.6, 842.9, 63.0, 879.0, 73.8,
+    912.6, 93.2, 939.7, 119.4, 965.6, 144.3, 985.5, 175.4, 997.0, 209.5, 1008.2, 242.7, 1011.4, 278.6,
+    1005.6, 313.2, 999.8, 347.8, 985.0, 380.9, 962.7, 408.0, 941.9, 433.1, 914.6, 452.9, 884.0, 464.3,
+    854.6, 475.2, 822.2, 478.3, 791.3, 472.6, 760.4, 466.9, 731.1, 452.4, 708.3, 430.8, 686.6, 410.4,
+    671.0, 383.7, 663.5, 354.9, 659.5, 339.4, 668.8, 323.5, 684.3, 319.5, 699.8, 315.5, 715.6, 324.7,
+    719.6, 340.2, 726.3, 365.7, 746.3, 387.3, 771.2, 395.8, 794.9, 403.7, 822.1, 400.1, 842.9, 386.2,
+    861.7, 373.6, 874.9, 352.9, 878.1, 330.4, 881.0, 311.0, 876.4, 290.6, 865.6, 274.2, 855.7, 259.2,
+    840.8, 247.7, 823.9, 241.4, 808.2, 235.6, 790.8, 234.4, 774.2, 236.8, 755.7, 239.5, 737.9, 246.4,
+    722.0, 256.2, 702.2, 268.4, 685.2, 284.8, 670.9, 303.1, 653.4, 325.3, 639.7, 350.2, 628.3, 376.1,
+    615.4, 405.5, 605.4, 436.2, 597.0, 467.3, 588.1, 499.7, 580.9, 532.6, 574.3, 565.6, 567.5, 600.1,
+    561.4, 634.8, 556.1, 669.7, 550.8, 704.5, 546.4, 739.5, 543.1, 774.6, 539.8, 809.6, 537.7, 844.7,
+    537.1, 879.9, 536.8, 893.8, 525.4, 904.6, 512.0, 904.6, 498.6, 904.6, 487.2, 893.8, 486.9, 879.9,
+    486.3, 844.7, 484.2, 809.6, 480.9, 774.6, 477.6, 739.5, 473.2, 704.5, 467.9, 669.7, 462.6, 634.8,
+    456.5, 600.1, 449.7, 565.6, 443.1, 532.6, 435.9, 499.7, 427.0, 467.3, 418.6, 436.2, 408.6, 405.5,
+    395.7, 376.1, 384.3, 350.2, 370.6, 325.3, 353.1, 303.1, 338.8, 284.8, 321.8, 268.4, 302.0, 256.2,
+    286.1, 246.4, 268.3, 239.5, 249.8, 236.8, 233.2, 234.4, 215.8, 235.6, 200.1, 241.4, 183.2, 247.7,
+    168.3, 259.2, 158.4, 274.2, 147.6, 290.6, 143.0, 311.0, 145.9, 330.4, 149.1, 352.9, 162.3, 373.6,
+    181.1, 386.2, 201.9, 400.1, 229.1, 403.7, 252.8, 395.8, 277.7, 387.3, 297.7, 365.7, 304.4, 340.2,
+    308.4, 324.7, 324.2, 315.5, 339.7, 319.5, 355.2, 323.5, 364.5, 339.4, 360.5, 354.9, 353.0, 383.7,
+    337.4, 410.4, 315.7, 430.8, 292.9, 452.4, 263.6, 466.9, 232.7, 472.6, 201.8, 478.3, 169.4, 475.2,
+    140.0, 464.3, 109.4, 452.9, 82.1, 433.1, 61.3, 408.0, 39.0, 380.9, 24.2, 347.8, 18.4, 313.2,
+    12.6, 278.6, 15.8, 242.7, 27.0, 209.5, 38.5, 175.4, 58.4, 144.3, 84.3, 119.4, 111.4, 93.2,
+    145.0, 73.8, 181.1, 63.0, 215.9, 52.6, 253.0, 50.2, 288.9, 55.7, 323.5, 61.0, 357.0, 73.6,
+    386.9, 91.9, 416.1, 109.7, 442.0, 133.0, 463.4, 159.6, 482.7, 183.7, 498.5, 210.4, 512.0, 238.7,
+  ]
+
+  func path(in rect: CGRect) -> Path {
+    let k = rect.width / 1024
+    func at(_ i: Int) -> CGPoint {
+      CGPoint(x: rect.minX + Self.points[i] * k, y: rect.minY + Self.points[i + 1] * k)
+    }
+    var p = Path()
+    p.move(to: at(0))
+    for i in stride(from: 2, to: Self.points.count, by: 6) {
+      p.addCurve(to: at(i + 4), control1: at(i), control2: at(i + 2))
+    }
+    p.closeSubpath()
+    return p
+  }
+}
+
 /// The app icon's magic circle, still (a Live Activity draws no animation of
 /// its own): its two rings, the dashed ring, the octagon and the eight-pointed
 /// star {8/3}, as `@aries/core/mark` has them (the runes, a texture this
@@ -111,7 +177,8 @@ struct MagicCircle: View {
 
   /// Each icon's lines (top left to bottom right): on a light ground, on a
   /// dark one. `MARK_LOOKS` of `@aries/core/mark`; change them together.
-  private static let looks: [String: (light: [UInt32], dark: [UInt32])] = [
+  fileprivate static let looks: [String: (light: [UInt32], dark: [UInt32])] = [
+    "horns": ([0x17171a, 0x17171a, 0x17171a], [0xf6f6f8, 0xf6f6f8, 0xf6f6f8]),
     "ember": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
     "synthwave": ([0xff3fb4, 0xc04fe0, 0x14a9d6], [0xff4fc8, 0xff6fae, 0x38e1ff]),
     "slime": ([0x8ad83c, 0x3cb44a, 0x1f8a43], [0xeaffb0, 0x8cf04a, 0x2fbf5a]),
@@ -122,7 +189,7 @@ struct MagicCircle: View {
     "suspenders": ([0x121214, 0x6e6e73, 0xff7a1a], [0xf2f1ed, 0xa3a3a8, 0xff7a1a]),
   ]
   /// `DEFAULT_APP_ICON`: an older computer's says none.
-  private static let fallback = "synthwave"
+  fileprivate static let fallback = "horns"
 
   /// `weightAt` of `@aries/core/mark`: 2.4× at 16pt, as drawn large from 96.
   private static func weight(_ px: CGFloat) -> CGFloat {
@@ -136,13 +203,14 @@ struct MagicCircle: View {
     return 1
   }
 
-  private var paint: LinearGradient {
-    let look = Self.looks[icon ?? ""] ?? Self.looks[Self.fallback]!
+  fileprivate static func paint(_ icon: String?, _ scheme: ColorScheme) -> LinearGradient {
+    let look = looks[icon ?? ""] ?? looks[fallback]!
     let lines = scheme == .dark ? look.dark : look.light
-    return LinearGradient(colors: lines.map(Self.hex), startPoint: .topLeading, endPoint: .bottomTrailing)
+    return LinearGradient(colors: lines.map(hex), startPoint: .topLeading, endPoint: .bottomTrailing)
   }
 
   var body: some View {
+    let paint = Self.paint(icon, scheme)
     let k = size / Self.view
     let m = Self.weight(size)
     let s = Self.s
@@ -387,7 +455,7 @@ struct LockScreen: View {
     var body: some View {
       VStack(alignment: .leading, spacing: 6) {
         HStack {
-          MagicCircle(size: 18)
+          IconMark(size: 18)
           Text("Aries").font(.headline)
           if stale {
             Text(zh ? "· 可能不是最新" : "· may be out of date").font(.caption).foregroundStyle(.secondary)

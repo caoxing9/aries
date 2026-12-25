@@ -171,6 +171,7 @@ export const systemSoundHeard = (a: AlertSound) => a === 'system'
 const KEY = 'aries.settings'
 const QUIET_KEY = 'aries.quiet-as-claude'
 const SYNTHWAVE_KEY = 'aries.synthwave-default'
+const HORNS_KEY = 'aries.horns-default'
 const USAGE_ON_KEY = 'aries.usage-summary-default-on'
 
 export const defaultSettings: Settings = {
@@ -273,6 +274,14 @@ function load(): Settings {
         localStorage.setItem(KEY, JSON.stringify(saved))
       }
       localStorage.setItem(SYNTHWAVE_KEY, '1')
+    }
+    // Then the horns did: Synthwave, kept as everyone's while it was the default, goes to them, once.
+    if (localStorage.getItem(HORNS_KEY) !== '1') {
+      if (saved.appIcon === 'synthwave') {
+        delete saved.appIcon
+        localStorage.setItem(KEY, JSON.stringify(saved))
+      }
+      localStorage.setItem(HORNS_KEY, '1')
     }
     // The usage chip was off by default for a while, and every save then kept that off: it comes back, once.
     if (localStorage.getItem(USAGE_ON_KEY) !== '1') {

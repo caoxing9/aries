@@ -17,6 +17,12 @@ import {
   HALO,
   HOP_TOP,
   hopAt,
+  HORNS,
+  HORNS_CAST,
+  HORNS_LENGTH,
+  HORNS_SMALL,
+  hornsAt,
+  hornsOffset,
   INNER_R,
   JELLY_FIT,
   JELLY_FOOT,
@@ -93,8 +99,29 @@ describe("each icon's mark", () => {
     expect(MARK_LOOKS.slime.motif).toBe('goo')
     expect(MARK_LOOKS.jelly.motif).toBe('goo')
     expect(MARK_LOOKS.inky.motif).toBe('jelly')
+    expect(MARK_LOOKS.horns.motif).toBe('horns')
     expect(MARK_LOOKS.synthwave.motif).toBe('circle')
     expect(MARK_LOOKS.suspenders.motif).toBe('sway')
+  })
+
+  it('is the horns for the app’s own, inside the square', () => {
+    for (const d of [HORNS, HORNS_SMALL]) {
+      for (const v of d.match(/-?[\d.]+/g)!.map(Number)) {
+        expect(v).toBeGreaterThan(0)
+        expect(v).toBeLessThan(MARK_VIEW)
+      }
+    }
+    expect(hornsAt(16)).toBe(HORNS_SMALL)
+    expect(hornsAt(72)).toBe(HORNS)
+  })
+
+  it('grows the horns, holds them, and they go the way they came', () => {
+    // One dash as long as the line, 3 lengths a period: L and 2L away nothing shows, at 0 (and 3L) all of it.
+    expect(hornsOffset(0)).toBe(HORNS_LENGTH)
+    expect(hornsOffset(HORNS_CAST.grown)).toBe(0)
+    expect(hornsOffset(HORNS_CAST.held)).toBe(0)
+    expect(hornsOffset(HORNS_CAST.held + 1e-9)).toBeCloseTo(3 * HORNS_LENGTH, 3)
+    expect(hornsOffset(1)).toBeCloseTo(2 * HORNS_LENGTH, 3)
   })
 
   it('drips: stretches, lets a drop go, springs back, the drop gone by its end', () => {
