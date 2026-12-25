@@ -2,6 +2,10 @@
 
 手机应用显示的就是 Mac 上的对话，能做的事也一样：开始工作、回答提问、批准命令、查看 diff。
 
+![已配对的 Mac 上的对话列表](shot:phone-palette)
+![一个对话](shot:phone-conversation)
+![一处改动的 diff](shot:phone-review)
+
 ## 配对
 
 1. 在 Mac 上打开「设置 › 连接 › 配对设备」，会显示一个二维码。
@@ -11,7 +15,7 @@
 
 Android 上请用手机自带的相机扫码，或者粘贴配对链接。
 
-![「添加主机」列出同一网络里的电脑](shot:nearby)
+![「添加主机」列出同一网络里的电脑](shot:nearby+phone-nearby)
 
 > [!NOTE]
 > Mac 要保持唤醒，并且开着 Aries。设置里的「防止休眠」可以让它在智能体运行时不休眠。

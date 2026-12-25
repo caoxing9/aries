@@ -2,7 +2,7 @@
 
 一个对话可以把工作分给其他智能体，不管是哪家的，再把结果合在一起。
 
-![一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查](shot:orchestration)
+![一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查](shot:orchestration+phone-orchestration)
 
 ## 直接说就行
 

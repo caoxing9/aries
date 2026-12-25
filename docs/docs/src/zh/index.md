@@ -2,7 +2,7 @@
 
 Aries 是一个免费、开源的应用：编程智能体在你自己的电脑上运行，你在 Mac、iPhone 和 Android 上指挥它们。
 
-![Aries 里完成的一轮：对话里有计划、改动和测试结果，右侧「更改」面板里是 diff](shot:conversation)
+![Aries 里完成的一轮：对话里有计划、改动和测试结果，右侧「更改」面板里是 diff](shot:conversation+phone-conversation)
 
 智能体你已经有了：Claude Code、Codex、Gemini CLI、Antigravity、Grok Build、DeepSeek Harness。Aries 用 Mac 上的一个小服务运行它们，让你在一个地方开始工作、查看进展、回答提问、审查改动。手机连的是同一个服务，在桌前开始的对话，出门后可以接着做。
 

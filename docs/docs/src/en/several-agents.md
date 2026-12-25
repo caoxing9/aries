@@ -2,7 +2,7 @@
 
 A conversation can hand parts of its work to other agents, from any provider, and put the results together.
 
-![A conversation that split its work between Codex and Grok, then had Codex and Claude review it](shot:orchestration)
+![A conversation that split its work between Codex and Grok, then had Codex and Claude review it](shot:orchestration+phone-orchestration)
 
 ## Ask for it
 
