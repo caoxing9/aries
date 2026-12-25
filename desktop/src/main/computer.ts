@@ -15,7 +15,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import { BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
 import type { SkydiveConfig } from '../shared/bridge'
-import { showGrantDock } from './grantDock'
+import { type GrantStep, showGrantDock } from './grantDock'
 import { t } from './i18n'
 
 const PANE = 'x-apple.systempreferences:com.apple.preference.security'
@@ -44,25 +44,39 @@ function changed(): void {
     if (!window.isDestroyed()) window.webContents.send('computer:permissionsChanged', permissions())
 }
 
+/** The grants, in the order they are asked for, each with how to get to its list. */
+function grantSteps(): (GrantStep & { id: 'accessibility' | 'screenRecording' })[] {
+  return [
+    {
+      id: 'accessibility',
+      what: t('Accessibility'),
+      hint: t('Lets Aries click and type in your apps'),
+      granted: () => systemPreferences.isTrustedAccessibilityClient(false),
+      // Not macOS's own prompt: the pane, with Aries to drag into its list.
+      open: () => shell.openExternal(`${PANE}?Privacy_Accessibility`),
+    },
+    {
+      id: 'screenRecording',
+      what: t('Screen Recording'),
+      hint: t('Lets Aries see your apps’ windows'),
+      granted: () => systemPreferences.getMediaAccessStatus('screen') === 'granted',
+      open: async () => {
+        // Asking for the screen's sources is what puts Aries in the list.
+        await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => [])
+        await shell.openExternal(`${PANE}?Privacy_ScreenCapture`)
+      },
+    },
+  ]
+}
+
+// The one asked for, then the other when it is missing too: computer use needs both.
 ipcMain.handle('computer:ask', async (_event, which: unknown) => {
   if (process.platform !== 'darwin') return permissions()
-  if (which === 'accessibility') {
-    // Not macOS's own prompt: the pane, with Aries to drag into its list.
-    if (!systemPreferences.isTrustedAccessibilityClient(false)) {
-      await shell.openExternal(`${PANE}?Privacy_Accessibility`)
-      void showGrantDock(t('Accessibility'), () => systemPreferences.isTrustedAccessibilityClient(false), changed)
-    }
-  } else if (which === 'screenRecording') {
-    // Asking for the screen's sources is what puts Aries in the list.
-    await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => [])
-    if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
-      await shell.openExternal(`${PANE}?Privacy_ScreenCapture`)
-      void showGrantDock(
-        t('Screen Recording'),
-        () => systemPreferences.getMediaAccessStatus('screen') === 'granted',
-        changed,
-      )
-    }
+  const missing = grantSteps().filter((step) => !step.granted())
+  const asked = missing.find((step) => step.id === which)
+  if (asked) {
+    await asked.open()
+    void showGrantDock([asked, ...missing.filter((step) => step !== asked)], changed)
   }
   return permissions()
 })
