@@ -7,8 +7,10 @@ import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { MenuView } from '@react-native-menu/menu'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { clearLiveTurnStart, foldAs, rowKey } from '@aries/core/fold'
-import { formatModelDisplay } from '@aries/core/mentions'
+import { type Subagent } from '@aries/core/conversation'
+import { cleanModelId, formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
+import { childNameContext, formatChildName, indexUnifiedChildren, workerAsChild } from '@aries/core/subagents'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
@@ -19,13 +21,15 @@ import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
 import { useOlder } from '@/features/chat/older'
 import { RowView } from '@/features/chat/Rows'
-import { useToolDisplay, useTurnDuration } from '@/features/settings/store'
+import { useChat } from '@/features/chat/store'
+import { useSettings, useToolDisplay, useTurnDuration } from '@/features/settings/store'
 import { useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { useColors } from '@/lib/theme'
 import {
   applyWorkerChanges,
+  cachedSupervisedWorkers,
   cleanupWorker,
   fetchWorkerArtifacts,
   fetchWorkerDiff,
@@ -41,6 +45,8 @@ import {
 } from './store'
 
 const NO_ITEMS: Item[] = []
+const NO_SUBS: Subagent[] = []
+const NO_WORKERS: Agent[] = []
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
 const WorkerTimeline = memo(function WorkerTimeline({
@@ -132,7 +138,17 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   const insets = useSafeAreaInsets()
   const activeSession = useActive((a) => a.session)
   const worker = useApp((s) => s.agents[workerId])
+  const resolvedParentId = parentId || worker?.parentId || worker?.lineage?.parentAgentId || ''
+  const siblingWorkers = useApp((s) =>
+    resolvedParentId ? cachedSupervisedWorkers(s.agents, resolvedParentId) : NO_WORKERS,
+  )
+  const siblingSubs = useChat((s) => (resolvedParentId ? (s.subagents[resolvedParentId] ?? NO_SUBS) : NO_SUBS))
   const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const seq = useMemo(
+    () => (resolvedParentId ? indexUnifiedChildren(siblingWorkers, siblingSubs).get(`worker:${workerId}`) : undefined),
+    [resolvedParentId, siblingWorkers, siblingSubs, workerId],
+  )
   const hasReply = useApp((s) => {
     const items = s.timelines[workerId]?.items
     if (!items) return false
@@ -182,7 +198,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
     )
   }
 
-  const resolvedParentId = parentId || worker.parentId || worker.lineage?.parentAgentId || ''
   const fam = providerFamily(worker.provider, providers)
   const providerLabel = providers.find((p) => p.id === worker.provider)?.label ?? worker.provider
   const isolation = worker.lineage?.isolation
@@ -277,11 +292,20 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
       : '',
   ].filter(Boolean)
 
+  const displayTitle = formatChildName(
+    childNameContext(workerAsChild(resolvedParentId, worker, seq), {
+      providerLabel,
+      modelLabel: worker.model ? cleanModelId(worker.model) : undefined,
+    }),
+    nameFormat,
+    t,
+  )
+
   return (
     <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
-          title: worker.lineage?.label || worker.title,
+          title: displayTitle,
           unstable_headerRightItems: () =>
             menuActions.length > 0
               ? [

@@ -24,16 +24,23 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
 import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { type Agent, isRunning, isWorkerActionableForApply, supervisedWorkersOf } from '@aries/core/model'
 import {
+  type Agent,
+  isRunning,
+  isWorkerActionableForApply,
+  supervisedWorkersOf,
+  workerOutcome,
+} from '@aries/core/model'
+import {
+  childDistinctBadge,
   childDotStatus,
   childKey,
   childOrigin,
-  childTitle,
   isChildRunning,
   isChildWaiting,
   nativeOrigin,
   nativeSubagentSubtitle,
+  selectInlineTrayChildren,
   summarizeUnifiedChildren,
   type UnifiedChild,
   workerOrigin,
@@ -52,7 +59,12 @@ import {
   openWorkersCompare,
   resumeCollaboration,
 } from '../orchestration'
-import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import {
+  ChildDisplayTitle,
+  ChildOriginBadge,
+  ChildOriginMark,
+  useFormattedChildName,
+} from '../orchestration/ChildOrigin'
 import { subscribeTick, useElapsed, workerActivitySummary } from '../orchestration/activity'
 import { Spark } from '../shell/StatusMark'
 import { StatusDot } from '../StatusDot'
@@ -67,9 +79,10 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const managedWorkers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const todos = useApp((s) => activeTodos(s.timelines[agent.id]?.items, s.timelines[agent.id]?.earlier))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
+  const sortOrder = useSettings((s) => s.subtaskSortOrder)
   const summary = useMemo(
-    () => summarizeUnifiedChildren(agent.id, agent, managedWorkers, subs),
-    [agent, managedWorkers, subs],
+    () => summarizeUnifiedChildren(agent.id, agent, managedWorkers, subs, sortOrder),
+    [agent, managedWorkers, subs, sortOrder],
   )
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
@@ -81,18 +94,15 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   }, [agent.id])
   const running = isRunning(agent)
   const display = useSettings((s) => s.orchestrationDisplay)
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const paused = isCollaborationPaused(agent)
   const pendingInbox = agent.pendingInboxCount ?? 0
   useEffect(() => {
     if (!paused || pendingInbox === 0) setConfirmDiscard(false)
   }, [paused, pendingInbox])
 
-  const liveOrActionable = summary.liveOrActionable
-  const showChildrenTray =
-    liveOrActionable.length > 0 &&
-    display === 'inline' &&
-    (liveOrActionable.length > 1 ||
-      liveOrActionable.some((c) => c.kind === 'worker' && !isChildRunning(c) && !isChildWaiting(c)))
+  const tray = useMemo(() => selectInlineTrayChildren(summary, showCompleted), [summary, showCompleted])
+  const showChildrenTray = display === 'inline' && tray.visible
 
   const parts: Part[] = []
   if (todos) parts.push('todo')
@@ -106,11 +116,17 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const cNeeds = summary.waitingCount
   const cRunning = summary.runningCount
   const cReady = summary.actionableCount
+  const settledCompleted = Math.max(0, summary.completedCount - cReady)
   const childStats = [
     ...(cNeeds > 0 ? [tf('{} needs you', cNeeds)] : []),
     ...(cRunning > 0 ? [tf('{} active', cRunning)] : []),
     ...(cRunning > 0 && pendingInbox > 0 ? [tf('{} finished', pendingInbox)] : []),
     ...(cReady > 0 ? [tf('{} ready', cReady)] : []),
+    ...(showCompleted && summary.failedCount > 0 ? [tf('{} failed', summary.failedCount)] : []),
+    ...(showCompleted && summary.interruptedCount > 0 ? [tf('{} interrupted', summary.interruptedCount)] : []),
+    ...(showCompleted && settledCompleted > 0 && !(cRunning > 0 && pendingInbox > 0)
+      ? [tf('{} done', settledCompleted)]
+      : []),
   ].join(' · ')
 
   return (
@@ -196,7 +212,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
                 <Users className="size-3.5 shrink-0 text-muted-foreground" />
               )}
               <span className="shrink-0 font-medium text-foreground/80">
-                {cRunning > 0 || cNeeds > 0 ? t('Live activity') : tf('Sub-agents · {}', liveOrActionable.length)}
+                {cRunning > 0 || cNeeds > 0 ? t('Live activity') : tf('Sub-agents · {}', tray.children.length)}
               </span>
               {childStats && (
                 <span className={cn('min-w-0 shrink truncate', cRunning > 0 ? 'text-primary' : 'text-(--fg-faint)')}>
@@ -205,7 +221,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
               )}
             </TrackTab>
           )}
-          {open === 'children' && managedWorkers.length >= 2 && (cReady > 0 || pendingInbox > 0) && (
+          {open === 'children' && managedWorkers.length >= 2 && (showCompleted || cReady > 0 || pendingInbox > 0) && (
             <button
               type="button"
               onClick={() => openWorkersCompare(agent.id)}
@@ -222,7 +238,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
           {open === 'todo' && todos && (
             <TodoRows lines={todos} running={running} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
           )}
-          {open === 'children' && <UnifiedChildrenBoard parent={agent} childrenList={liveOrActionable} />}
+          {open === 'children' && <UnifiedChildrenBoard parent={agent} childrenList={tray.children} />}
         </div>
       )}
     </div>
@@ -231,14 +247,18 @@ export function WorkTracks({ agent }: { agent: Agent }) {
 
 function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childrenList: UnifiedChild[] }) {
   const providers = useApp((s) => s.providers)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
   return (
     <div className="flex flex-col gap-0.5" data-testid="workers-board">
       {childrenList.map((child) => {
         if (child.kind === 'native') {
           const sub = child.subagent
           const running = sub.status === 'running'
+          const failed = sub.status === 'failed'
+          const canceled = sub.status === 'canceled'
           const detail = nativeSubagentSubtitle(sub)
           const origin = nativeOrigin(sub)
+          const badge = childDistinctBadge(child, parent.provider, nameFormat)
           return (
             <div
               key={childKey(child)}
@@ -255,13 +275,21 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
                   <StatusDot status={childDotStatus(child)} />
                 )}
                 <ChildOriginMark origin={origin} size={14} />
-                <span className={cn('min-w-0 truncate font-medium', running ? 'light-sweep-text' : 'text-foreground')}>
-                  {sub.title}
-                </span>
-                <ChildOriginBadge badge={origin.badge} />
+                <ChildDisplayTitle
+                  child={child}
+                  className={cn('font-medium', running ? 'light-sweep-text' : 'text-foreground')}
+                />
+                <ChildOriginBadge badge={badge} />
                 {detail && (
                   <span className="hidden min-w-0 flex-1 truncate text-[11.5px] text-(--fg-faint) sm:inline">
                     {detail}
+                  </span>
+                )}
+                {!running && (failed || canceled) && (
+                  <span
+                    className={cn('ml-auto shrink-0 text-[11px]', failed ? 'text-(--danger)' : 'text-(--fg-faint)')}
+                  >
+                    {failed ? t('Failed') : t('Stopped')}
                   </span>
                 )}
               </button>
@@ -283,6 +311,7 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
         const w = child.worker
         const running = isRunning(w)
         const waiting = w.pending.length > 0
+        const outcome = workerOutcome(w)
         const dot = childDotStatus(child)
         const lineage = w.lineage
         const diff = lineage?.diffStat
@@ -291,6 +320,21 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
         const canApply = lineage?.isolation === 'worktree' && actionable
         const canCopy = isIsoDir && actionable
         const origin = workerOrigin(w, parent.provider)
+        const badge = childDistinctBadge(child, parent.provider, nameFormat)
+        const settledTag =
+          !running && !canApply && !canCopy
+            ? outcome === 'failed'
+              ? { label: t('Failed'), cls: 'text-(--danger)' }
+              : outcome === 'interrupted'
+                ? { label: t('Interrupted'), cls: 'text-(--warn)' }
+                : outcome === 'canceled'
+                  ? { label: t('Stopped'), cls: 'text-(--fg-faint)' }
+                  : lineage?.appliedAt
+                    ? { label: t('Applied'), cls: 'text-(--success)' }
+                    : lineage?.settledReason === 'merged'
+                      ? { label: t('Merged'), cls: 'text-(--fg-faint)' }
+                      : null
+            : null
         return (
           <div
             key={childKey(child)}
@@ -307,15 +351,11 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
                 <StatusDot status={dot} />
               )}
               <ChildOriginMark origin={origin} provider={w.provider} size={14} />
-              <span
-                className={cn(
-                  'min-w-0 truncate font-medium',
-                  running && !waiting ? 'light-sweep-text' : 'text-foreground',
-                )}
-              >
-                {childTitle(child)}
-              </span>
-              <ChildOriginBadge badge={origin.badge} />
+              <ChildDisplayTitle
+                child={child}
+                className={cn('font-medium', running && !waiting ? 'light-sweep-text' : 'text-foreground')}
+              />
+              <ChildOriginBadge badge={badge} />
               <span className="flex-1" />
               {w.model && w.provider !== parent.provider && (
                 <span className="hidden max-w-44 shrink-0 truncate text-[11.5px] text-(--fg-faint) sm:inline">
@@ -328,7 +368,7 @@ function UnifiedChildrenBoard({ parent, childrenList }: { parent: Agent; childre
                   <span className="text-(--danger)">−{diff.deletions}</span>
                 </span>
               )}
-              {lineage?.appliedAt && <span className="shrink-0 text-[11px] text-(--success)">{t('Applied')}</span>}
+              {settledTag && <span className={cn('shrink-0 text-[11px]', settledTag.cls)}>{settledTag.label}</span>}
             </button>
             <div className="flex shrink-0 items-center gap-1.5">
               {canApply && (
@@ -392,7 +432,10 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
   const running = isChildRunning(child)
   const waiting = isChildWaiting(child)
   const activeRun = running && !waiting
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const origin = childOrigin(child, parentProvider)
+  const fullLabel = useFormattedChildName({ child })
+  const badge = childDistinctBadge(child, parentProvider, nameFormat)
 
   const now = Date.now()
   if (sub && running && !firstSeen.has(`sub:${sub.id}`)) firstSeen.set(`sub:${sub.id}`, now)
@@ -428,16 +471,12 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
           )}
         </span>
         <ChildOriginMark origin={origin} provider={child.provider} size={13} />
-        <span
-          className={cn(
-            'min-w-0 truncate text-[12.5px] font-medium',
-            activeRun ? 'light-sweep-text' : 'text-foreground',
-          )}
-          title={worker?.model ? `${childTitle(child)} (${worker.model})` : undefined}
-        >
-          {childTitle(child)}
-        </span>
-        <ChildOriginBadge badge={origin.badge} />
+        <ChildDisplayTitle
+          child={child}
+          className={cn('text-[12.5px] font-medium', activeRun ? 'light-sweep-text' : 'text-foreground')}
+          title={worker?.model ? `${fullLabel} (${worker.model})` : fullLabel}
+        />
+        <ChildOriginBadge badge={badge} />
         {activity && (
           <span
             className={cn(

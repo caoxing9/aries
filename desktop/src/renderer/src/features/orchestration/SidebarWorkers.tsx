@@ -1,5 +1,5 @@
 import { Archive, Check, ChevronDown, Ellipsis, Square } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -18,11 +18,22 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { t } from '@/i18n'
 import { type Subagent } from '@aries/core/conversation'
 import { type Agent, isRunning, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
-import { conversationTitle, rowStatus } from '@aries/core/sidebar'
-import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
-import { ChildOriginMark } from './ChildOrigin'
+import { rowStatus } from '@aries/core/sidebar'
+import {
+  childKey,
+  type ChildRef,
+  isChildRunning,
+  isChildWaiting,
+  nativeAsChild,
+  nativeOrigin,
+  nativeSubagentSubtitle,
+  selectSidebarTreeChildren,
+  workerAsChild,
+} from '@aries/core/subagents'
+import { ChildDisplayTitle, ChildOriginMark, useFormattedChildName } from './ChildOrigin'
 import { cn } from '@/lib/utils'
 import { openAgent, stopAgent, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
 import { stopBackground, useConversation } from '../conversation/store'
 import { Spark, StatusMark } from '../shell/StatusMark'
@@ -30,11 +41,8 @@ import { useElapsed, workerActivitySummary } from './activity'
 import { applyWorkerChanges, cleanupWorker, openSubagentView, openWorkerView, useOrchestration } from './store'
 
 const NO_SUBS: Subagent[] = []
-
-export function workerNeedsAttentionInTree(w: Agent, parent?: Agent): boolean {
-  if (isRunning(w) || w.pending.length > 0) return true
-  return isWorkerActionableForApply(w, parent)
-}
+const TREE_ROW_HEIGHT = 28
+const TREE_PEEK_PX = 10
 
 export function SidebarTreeLeading({
   children,
@@ -118,73 +126,116 @@ export function SidebarWorkerTree({
 }) {
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === parentId ? s.openWorker : null))
   const openSub = useConversation((s) => (s.openSub?.parentId === parentId ? s.openSub : null))
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
+  const maxVisible = useSettings((s) => s.sidebarTreeMaxVisible)
+  const sortOrder = useSettings((s) => s.subtaskSortOrder)
   const parentOpen = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === parentId)
   const parent = useApp((s) => s.agents[parentId])
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState<{ top: boolean; bottom: boolean }>({ top: false, bottom: false })
 
-  type Entry =
-    | { kind: 'worker'; key: string; worker: Agent; running: boolean; waiting: boolean }
-    | { kind: 'native'; key: string; sub: Subagent; running: boolean; waiting: false }
+  const selection = useMemo(() => {
+    const selectedChild: ChildRef | null = parentOpen
+      ? openSub
+        ? { kind: 'native', parentId, id: openSub.id }
+        : openWorker
+          ? { kind: 'worker', parentId, id: openWorker.workerId }
+          : null
+      : null
+    return selectSidebarTreeChildren(parentId, parent, workers, subagents, { showCompleted, selectedChild, sortOrder })
+  }, [parentId, parent, workers, subagents, showCompleted, parentOpen, openSub, openWorker, sortOrder])
+  const { visible } = selection
+  const scrollable = visible.length > maxVisible
 
-  const visible: Entry[] = [
-    ...workers
-      .filter(
-        (w) =>
-          isRunning(w) ||
-          w.pending.length > 0 ||
-          isWorkerActionableForApply(w, parent) ||
-          (parentOpen && openWorker?.workerId === w.id),
-      )
-      .map((w): Entry => ({
-        kind: 'worker',
-        key: `w:${w.id}`,
-        worker: w,
-        running: isRunning(w) && w.pending.length === 0,
-        waiting: w.pending.length > 0,
-      })),
-    ...subagents
-      .filter((s) => s.status === 'running' || (parentOpen && openSub?.id === s.id))
-      .map((s): Entry => ({
-        kind: 'native',
-        key: `s:${s.id}`,
-        sub: s,
-        running: s.status === 'running',
-        waiting: false,
-      })),
-  ]
+  const syncFade = useCallback(() => {
+    const el = scrollRef.current
+    if (!el || !scrollable) {
+      setFade((prev) => (prev.top || prev.bottom ? { top: false, bottom: false } : prev))
+      return
+    }
+    const top = el.scrollTop > 2
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 2
+    setFade((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+  }, [scrollable])
+
+  useEffect(() => {
+    syncFade()
+  }, [syncFade, visible.length, maxVisible])
+
+  const activeChildKey = parentOpen
+    ? openSub
+      ? `native:${openSub.id}`
+      : openWorker
+        ? `worker:${openWorker.workerId}`
+        : null
+    : null
+  useEffect(() => {
+    if (!scrollable || !activeChildKey) return
+    const selectedEl = scrollRef.current?.querySelector<HTMLElement>('[data-selected="true"]')
+    selectedEl?.scrollIntoView({ block: 'nearest' })
+  }, [scrollable, activeChildKey])
+
   if (!visible.length) return null
 
   let lastRunningIdx = -1
   let lastWaitingIdx = -1
-  visible.forEach((entry, i) => {
-    if (entry.waiting) lastWaitingIdx = i
-    else if (entry.running) lastRunningIdx = i
+  visible.forEach((child, i) => {
+    if (isChildWaiting(child)) lastWaitingIdx = i
+    else if (isChildRunning(child)) lastRunningIdx = i
   })
 
+  const maskImage =
+    scrollable && (fade.top || fade.bottom)
+      ? fade.top && fade.bottom
+        ? 'linear-gradient(to bottom, transparent, black 12px, black calc(100% - 16px), transparent)'
+        : fade.bottom
+          ? 'linear-gradient(to bottom, black calc(100% - 16px), transparent)'
+          : 'linear-gradient(to bottom, transparent, black 12px, black)'
+      : undefined
+  const scrollStyle: CSSProperties | undefined = scrollable
+    ? {
+        maxHeight: maxVisible * TREE_ROW_HEIGHT + TREE_PEEK_PX + 2,
+        ...(maskImage ? { maskImage, WebkitMaskImage: maskImage } : {}),
+      }
+    : undefined
+
   return (
-    <div className="relative mx-2 mb-1.5 pl-[28px]" data-testid="sidebar-worker-tree">
-      {visible.map((entry, idx) =>
-        entry.kind === 'worker' ? (
+    <div
+      ref={scrollRef}
+      onScroll={scrollable ? syncFade : undefined}
+      style={scrollStyle}
+      className={cn(
+        'relative mx-2 -mt-[2px] mb-1.5 pt-[2px] pl-[28px]',
+        scrollable && 'overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+      )}
+      data-testid="sidebar-worker-tree"
+      data-scrollable={scrollable || undefined}
+    >
+      {visible.map((child, idx) =>
+        child.kind === 'worker' ? (
           <SidebarWorkerRow
-            key={entry.key}
+            key={childKey(child)}
             parentId={parentId}
-            worker={entry.worker}
+            worker={child.worker}
+            seq={child.seq}
             isFirst={idx === 0}
             isLast={idx === visible.length - 1}
             trunkFlowBelow={idx < lastRunningIdx}
             trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
-            selected={parentOpen && openWorker?.workerId === entry.worker.id}
+            selected={parentOpen && openWorker?.workerId === child.worker.id}
           />
         ) : (
           <SidebarNativeSubagentRow
-            key={entry.key}
+            key={childKey(child)}
             parentId={parentId}
             parentProvider={parent?.provider ?? ''}
-            sub={entry.sub}
+            sub={child.subagent}
+            seq={child.seq}
             isFirst={idx === 0}
             isLast={idx === visible.length - 1}
             trunkFlowBelow={idx < lastRunningIdx}
             trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
-            selected={parentOpen && openSub?.id === entry.sub.id}
+            selected={parentOpen && openSub?.id === child.subagent.id}
           />
         ),
       )}
@@ -302,6 +353,7 @@ function WorkerTooltipBody({ worker, label, activeRun }: { worker: Agent; label:
 function SidebarWorkerRow({
   parentId,
   worker: w,
+  seq,
   isFirst,
   isLast,
   trunkFlowBelow,
@@ -310,6 +362,7 @@ function SidebarWorkerRow({
 }: {
   parentId: string
   worker: Agent
+  seq?: number
   isFirst: boolean
   isLast: boolean
   trunkFlowBelow: boolean
@@ -327,7 +380,8 @@ function SidebarWorkerRow({
   const status = rowStatus(w)
   const lineage = w.lineage
   const diff = lineage?.diffStat
-  const label = lineage?.label || conversationTitle(w)
+  const child = workerAsChild(parentId, w, seq)
+  const label = useFormattedChildName({ child })
   const canApply = isWorkerActionableForApply(w, parent)
 
   const open = () => {
@@ -402,18 +456,17 @@ function SidebarWorkerRow({
                   >
                     <Mark provider={w.provider} size={15} />
                   </span>
-                  <span
+                  <ChildDisplayTitle
+                    child={child}
                     className={cn(
-                      'min-w-0 flex-1 truncate text-[12.5px] transition-colors',
+                      'flex-1 text-[12.5px] transition-colors',
                       activeRun
                         ? 'light-sweep-text font-medium'
                         : selected
                           ? 'font-medium text-foreground'
                           : 'text-foreground/75 group-hover:text-foreground',
                     )}
-                  >
-                    {label}
-                  </span>
+                  />
                   {!activeRun && canApply && diff ? (
                     <span className="shrink-0 font-mono text-[10.5px] leading-none tabular-nums">
                       <span className="text-success/85">+{diff.additions}</span>
@@ -486,8 +539,9 @@ function SidebarWorkerRow({
 
 function SidebarNativeSubagentRow({
   parentId,
-  parentProvider: _parentProvider,
+  parentProvider,
   sub,
+  seq,
   isFirst,
   isLast,
   trunkFlowBelow,
@@ -497,6 +551,7 @@ function SidebarNativeSubagentRow({
   parentId: string
   parentProvider: string
   sub: Subagent
+  seq?: number
   isFirst: boolean
   isLast: boolean
   trunkFlowBelow: boolean
@@ -507,6 +562,8 @@ function SidebarNativeSubagentRow({
   const failed = sub.status === 'failed'
   const detail = nativeSubagentSubtitle(sub)
   const origin = nativeOrigin(sub)
+  const child = nativeAsChild(parentId, sub, parentProvider, seq)
+  const label = useFormattedChildName({ child })
 
   const open = () => {
     const view = useApp.getState().view
@@ -549,27 +606,23 @@ function SidebarNativeSubagentRow({
                 size={14}
                 className={cn('transition-opacity', !selected && !activeRun && 'opacity-80 group-hover:opacity-100')}
               />
-              <span
+              <ChildDisplayTitle
+                child={child}
                 className={cn(
-                  'min-w-0 flex-1 truncate text-[12.5px] transition-colors',
+                  'flex-1 text-[12.5px] transition-colors',
                   activeRun
                     ? 'light-sweep-text font-medium'
                     : selected
                       ? 'font-medium text-foreground'
                       : 'text-foreground/75 group-hover:text-foreground',
                 )}
-              >
-                {sub.title}
-              </span>
+              />
             </button>
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
             <div className="flex flex-col gap-0.5">
-              <span className="font-medium">{sub.title}</span>
-              <span className="opacity-80">
-                {origin.badge ? t(origin.badge) : t('Native')}
-                {detail ? ` · ${detail}` : ''}
-              </span>
+              <span className="font-medium">{label}</span>
+              {detail && <span className="opacity-80">{detail}</span>}
             </div>
           </TooltipContent>
         </Tooltip>
@@ -584,9 +637,9 @@ function SidebarNativeSubagentRow({
             <Square className="size-2.5 fill-current" />
           </button>
         )}
-        {activeRun && (
+        {(activeRun || failed) && (
           <span className="pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-hover:max-w-0 group-hover:opacity-0">
-            <StatusMark status="running" className="mr-0.5" />
+            <StatusMark status={activeRun ? 'running' : 'failed'} className="mr-0.5" />
           </span>
         )}
       </div>

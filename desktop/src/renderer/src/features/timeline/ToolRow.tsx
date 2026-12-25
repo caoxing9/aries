@@ -23,16 +23,25 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { memo, useContext, useEffect, useRef, useState } from 'react'
+import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { t, tf } from '@/i18n'
-import { nativeOrigin, nativeSubagentSubtitle } from '@aries/core/subagents'
+import { type Agent, supervisedWorkersOf } from '@aries/core/model'
+import {
+  childDistinctBadge,
+  indexUnifiedChildren,
+  nativeAsChild,
+  nativeOrigin,
+  nativeSubagentSubtitle,
+} from '@aries/core/subagents'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { client, notify } from '@/store/app'
+import { client, notify, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { useConversation } from '../conversation/store'
-import { ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openSubagentView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { linesOf, targetShown } from '@aries/core/fold'
@@ -441,9 +450,15 @@ export function Lines({ added, removed, className }: { added: number; removed: n
   )
 }
 
+const NO_WORKERS: Agent[] = []
+
 function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
   const subs = useConversation((s) => (ctx ? s.subagents[ctx.agentId] : undefined))
+  const workers = useApp(useShallow((s) => (ctx ? supervisedWorkersOf(s.agents, ctx.agentId) : NO_WORKERS)))
+  const parentProvider = useApp((s) => (ctx ? (s.agents[ctx.agentId]?.provider ?? '') : ''))
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const seqMap = useMemo(() => indexUnifiedChildren(workers, subs ?? []), [workers, subs])
   if (!ctx || ctx.readOnly || !subs?.length) return null
   const prefix = `${tool.callId}:`
   const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
@@ -457,6 +472,8 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
         const stopped = sub.status === 'canceled'
         const detail = (failed && tool.error ? tool.error : nativeSubagentSubtitle(sub)) || tool.error || ''
         const origin = nativeOrigin(sub)
+        const child = nativeAsChild(ctx.agentId, sub, parentProvider, seqMap.get(`native:${sub.id}`))
+        const badge = childDistinctBadge(child, parentProvider, nameFormat)
         return (
           <button
             key={sub.id}
@@ -476,16 +493,14 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
               )}
             </span>
             <ChildOriginMark origin={origin} size={13} />
-            <span
+            <ChildDisplayTitle
+              child={child}
               className={cn(
-                'min-w-0 truncate text-[12.5px] font-medium',
+                'text-[12.5px] font-medium',
                 running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/80',
               )}
-              title={sub.title}
-            >
-              {sub.title}
-            </span>
-            <ChildOriginBadge badge={origin.badge} />
+            />
+            <ChildOriginBadge badge={badge} />
             {detail && (
               <span
                 className={cn(

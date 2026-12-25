@@ -2,6 +2,16 @@ import { create } from 'zustand'
 
 import { type AppIconId, DEFAULT_APP_ICON, isAppIconId } from '@aries/core/appIcons'
 import { TURN_DURATION_PLACEMENTS, type TurnDurationPlacement } from '@aries/core/fold'
+import {
+  clampSidebarTreeMaxVisible,
+  DEFAULT_SIDEBAR_TREE_MAX_VISIBLE,
+  DEFAULT_SUBTASK_NAME_FORMAT,
+  DEFAULT_SUBTASK_SORT_ORDER,
+  isSubtaskNameFormat,
+  isSubtaskSortOrder,
+  type SubtaskNameFormat,
+  type SubtaskSortOrder,
+} from '@aries/core/subagents'
 import type { Lang } from '@/i18n'
 import { share } from './share'
 
@@ -87,6 +97,10 @@ export interface Settings {
   monoFontFamily: string
   fontSize: number
   orchestrationDisplay: OrchestrationDisplay
+  showCompletedSubtasks: boolean
+  sidebarTreeMaxVisible: number
+  subtaskSortOrder: SubtaskSortOrder
+  subtaskNameFormat: SubtaskNameFormat
   preferredEditor: PreferredEditor
   hiddenUsage: string[]
   notchIsland: NotchIsland
@@ -104,6 +118,7 @@ const QUIET_KEY = 'aries.quiet-as-claude'
 const SYNTHWAVE_KEY = 'aries.synthwave-default'
 const HORNS_KEY = 'aries.horns-default'
 const USAGE_ON_KEY = 'aries.usage-summary-default-on'
+const SIDEBAR_TREE_KEY = 'aries.sidebar-tree-default'
 
 export const defaultSettings: Settings = {
   sendBehavior: 'queue',
@@ -161,7 +176,11 @@ export const defaultSettings: Settings = {
   fontFamily: '',
   monoFontFamily: '',
   fontSize: 14,
-  orchestrationDisplay: 'inline',
+  orchestrationDisplay: 'sidebar-tree',
+  showCompletedSubtasks: true,
+  sidebarTreeMaxVisible: DEFAULT_SIDEBAR_TREE_MAX_VISIBLE,
+  subtaskSortOrder: DEFAULT_SUBTASK_SORT_ORDER,
+  subtaskNameFormat: DEFAULT_SUBTASK_NAME_FORMAT,
   preferredEditor: 'cursor',
   hiddenUsage: [],
   notchIsland: 'auto',
@@ -212,6 +231,13 @@ function load(): Settings {
       }
       localStorage.setItem(USAGE_ON_KEY, '1')
     }
+    if (localStorage.getItem(SIDEBAR_TREE_KEY) !== '1') {
+      if (saved.orchestrationDisplay === 'inline') {
+        delete saved.orchestrationDisplay
+        localStorage.setItem(KEY, JSON.stringify(saved))
+      }
+      localStorage.setItem(SIDEBAR_TREE_KEY, '1')
+    }
     const island = saved.notchIsland as NotchIsland | boolean | undefined
     if (typeof island === 'boolean') saved.notchIsland = island ? 'auto' : 'off'
     const old = saved as { notifySound?: boolean; notchSound?: boolean }
@@ -233,6 +259,22 @@ function load(): Settings {
     if (saved.menuBarSide !== undefined && saved.menuBarSide !== 'left' && saved.menuBarSide !== 'right') {
       delete saved.menuBarSide
     }
+    if (
+      saved.orchestrationDisplay !== undefined &&
+      saved.orchestrationDisplay !== 'inline' &&
+      saved.orchestrationDisplay !== 'sidebar-tree'
+    ) {
+      delete saved.orchestrationDisplay
+    }
+    if (saved.sidebarTreeMaxVisible !== undefined) {
+      saved.sidebarTreeMaxVisible = clampSidebarTreeMaxVisible(saved.sidebarTreeMaxVisible)
+    }
+    if (saved.subtaskSortOrder !== undefined && !isSubtaskSortOrder(saved.subtaskSortOrder)) {
+      delete saved.subtaskSortOrder
+    }
+    if (saved.subtaskNameFormat !== undefined && !isSubtaskNameFormat(saved.subtaskNameFormat)) {
+      delete saved.subtaskNameFormat
+    }
     return { ...defaultSettings, ...saved }
   } catch {
     return defaultSettings
@@ -251,5 +293,8 @@ useSettings.subscribe((settings) => {
 
 export function updateSettings(patch: Partial<Settings>): void {
   if (patch.notifyFinished) patch = { ...patch, notifyOnFinish: patch.notifyFinished !== 'never' }
+  if (patch.sidebarTreeMaxVisible !== undefined) {
+    patch = { ...patch, sidebarTreeMaxVisible: clampSidebarTreeMaxVisible(patch.sidebarTreeMaxVisible) }
+  }
   useSettings.setState(patch)
 }

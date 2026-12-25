@@ -18,12 +18,7 @@ export {
   toggleSummary,
   useSummaryLayout,
 } from './summaryLayout'
-export {
-  SidebarTreeCollapsedCount,
-  SidebarTreeLeading,
-  SidebarWorkerTree,
-  workerNeedsAttentionInTree,
-} from './SidebarWorkers'
+export { SidebarTreeCollapsedCount, SidebarTreeLeading, SidebarWorkerTree } from './SidebarWorkers'
 export { WorkerView } from './WorkerView'
 export {
   applyWorkerChanges,

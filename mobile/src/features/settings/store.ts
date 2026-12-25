@@ -4,6 +4,13 @@ import { create } from 'zustand'
 import { PATH_PREFERENCES, type PathPreference } from '@aries/bridge/host'
 import type { SpeechEngine } from '@aries/core/dictation'
 import { TURN_DURATION_PLACEMENTS, type TurnDurationPlacement } from '@aries/core/fold'
+import {
+  DEFAULT_SUBTASK_NAME_FORMAT,
+  DEFAULT_SUBTASK_SORT_ORDER,
+  normalizeSubtaskNameFormat,
+  type SubtaskNameFormat,
+  type SubtaskSortOrder,
+} from '@aries/core/subagents'
 import { setDefaultBehavior } from '@/features/chat/store'
 import { type Lang, setLang } from '@/lib/i18n'
 import { movedEarlier } from '@/lib/earlier'
@@ -34,6 +41,9 @@ export interface Settings {
   toolDisplay: ToolDisplay
   turnDuration: TurnDurationPlacement
   sendBehavior: SendBehavior
+  showCompletedSubtasks: boolean
+  subtaskSortOrder: SubtaskSortOrder
+  subtaskNameFormat: SubtaskNameFormat
   dictationEngine: SpeechEngine
   sounds: boolean
   connectPrefer: PathPreference
@@ -52,6 +62,9 @@ const DEFAULTS: Settings = {
   toolDisplay: 'quiet',
   turnDuration: 'bottom-left',
   sendBehavior: 'queue',
+  showCompletedSubtasks: true,
+  subtaskSortOrder: DEFAULT_SUBTASK_SORT_ORDER,
+  subtaskNameFormat: DEFAULT_SUBTASK_NAME_FORMAT,
   dictationEngine: 'sense-voice',
   sounds: true,
   connectPrefer: 'p2p',
@@ -92,6 +105,9 @@ function parse(v: unknown): Settings {
     turnDuration: oneOf(o.turnDuration, TURN_DURATION_PLACEMENTS, d.turnDuration),
     quietAsClaude: true,
     sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
+    showCompletedSubtasks: bool(o.showCompletedSubtasks, d.showCompletedSubtasks),
+    subtaskSortOrder: oneOf(o.subtaskSortOrder, ['desc', 'asc'] as const, d.subtaskSortOrder),
+    subtaskNameFormat: normalizeSubtaskNameFormat(o.subtaskNameFormat),
     dictationEngine: oneOf(o.dictationEngine, ['sense-voice', 'qwen3-asr', 'cloud'] as const, d.dictationEngine),
     sounds: bool(o.sounds, d.sounds),
     connectPrefer: oneOf(o.connectPrefer, PATH_PREFERENCES, d.connectPrefer),
@@ -154,6 +170,11 @@ export const setTextSize = (points: number): void => updateSettings({ textSize: 
 export const setToolDisplay = (toolDisplay: ToolDisplay): void => updateSettings({ toolDisplay })
 export const setTurnDuration = (turnDuration: TurnDurationPlacement): void => updateSettings({ turnDuration })
 export const setSendBehavior = (sendBehavior: SendBehavior): void => updateSettings({ sendBehavior })
+export const setShowCompletedSubtasks = (showCompletedSubtasks: boolean): void =>
+  updateSettings({ showCompletedSubtasks })
+export const setSubtaskSortOrder = (subtaskSortOrder: SubtaskSortOrder): void => updateSettings({ subtaskSortOrder })
+export const setSubtaskNameFormat = (subtaskNameFormat: SubtaskNameFormat): void =>
+  updateSettings({ subtaskNameFormat })
 export const setDictationEngine = (dictationEngine: SpeechEngine): void => updateSettings({ dictationEngine })
 export const setSounds = (sounds: boolean): void => updateSettings({ sounds })
 export const setConnectPrefer = (connectPrefer: PathPreference): void => updateSettings({ connectPrefer })

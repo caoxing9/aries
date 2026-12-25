@@ -150,13 +150,15 @@ describe('WorkerView hook ordering regression', () => {
       },
     })
     const active = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: true })
+    expect(active.html).toContain('#1')
+    expect(active.html).toContain('Task · ')
     expect(active.html).toContain('Independent check')
     expect(active.html).toContain('Quote to main')
     expect(active.html).not.toContain('Forward')
     expect(active.html).not.toContain('Publish to board')
     expect(active.html).toContain('different_family')
     expect(active.hooks).toEqual(missing.hooks)
-    expect(active.hooks.filter((h) => h === 'useMemo')).toHaveLength(2)
+    expect(active.hooks.filter((h) => h === 'useMemo')).toHaveLength(3)
 
     useApp.setState({ agents: { p1: parent, w1: { ...activeWorker, status: 'running' } } })
     const running = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: true })

@@ -2,12 +2,20 @@ import { router } from 'expo-router'
 import { memo, useEffect, useMemo } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { type Subagent } from '@aries/core/conversation'
+import { cleanModelId } from '@aries/core/mentions'
 import { type Agent, isRunning } from '@aries/core/model'
-import { childTitle, nativeSubagentSubtitle, summarizeUnifiedChildren } from '@aries/core/subagents'
+import {
+  childNameContext,
+  formatChildName,
+  nativeSubagentSubtitle,
+  selectCollabHeaderChildren,
+  summarizeUnifiedChildren,
+} from '@aries/core/subagents'
 import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { WorkingMark } from '@/components/WorkingMark'
 import { useChat } from '@/features/chat/store'
+import { useSettings } from '@/features/settings/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
@@ -55,11 +63,18 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
   const boardId = agent.lineage?.rootAgentId || agent.id
   const boardCount = useApp((s) => s.boards[boardId]?.items.length ?? 0)
   const providers = useApp((s) => s.providers)
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
+  const sortOrder = useSettings((s) => s.subtaskSortOrder)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
 
   const squad = useMemo(() => summarizeSquadFromWorkers(agent, workers), [agent, workers])
-  const unified = useMemo(() => summarizeUnifiedChildren(agent.id, agent, workers, subs), [agent, workers, subs])
+  const unified = useMemo(
+    () => summarizeUnifiedChildren(agent.id, agent, workers, subs, sortOrder),
+    [agent, workers, subs, sortOrder],
+  )
+  const header = useMemo(() => selectCollabHeaderChildren(unified, showCompleted), [unified, showCompleted])
 
-  const visible = unified.totalCount > 0 || boardCount > 0 || squad.paused || squad.queuedCount > 0
+  const visible = header.children.length > 0 || boardCount > 0 || squad.paused || squad.queuedCount > 0
 
   useEffect(() => {
     if (!visible) onHeight?.(0)
@@ -81,16 +96,26 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
     }
   }, [runningIdsKey])
 
-  const featured = unified.featured
+  const featured = header.featured
   const featuredWorker = featured?.kind === 'worker' ? featured.worker : undefined
   const featuredSub = featured?.kind === 'native' ? featured.subagent : undefined
 
   if (!visible) return null
 
-  const featuredProviderLabel = featuredWorker
-    ? (providers.find((p) => p.id === featuredWorker.provider)?.label ?? featuredWorker.provider)
+  const featuredProviderLabel = featured
+    ? (providers.find((p) => p.id === featured.provider)?.label ?? featured.provider)
     : ''
-  const featuredTitle = featured ? childTitle(featured) : ''
+  const featuredModelRaw = featuredWorker?.model ?? featuredSub?.model
+  const featuredTitle = featured
+    ? formatChildName(
+        childNameContext(featured, {
+          providerLabel: featuredProviderLabel,
+          modelLabel: featuredModelRaw ? cleanModelId(featuredModelRaw) : undefined,
+        }),
+        nameFormat,
+        t,
+      )
+    : ''
 
   let primaryText: string
   let liveLead: string | null = null
@@ -116,19 +141,19 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
       primaryText =
         unified.runningCount === 1
           ? detail
-            ? `${featuredSub.title} · ${detail}`
-            : featuredSub.title
+            ? `${featuredTitle} · ${detail}`
+            : featuredTitle
           : tf('{} running', unified.runningCount)
-      if (unified.runningCount > 1 && featuredSub.title) secondaryText = featuredSub.title
+      if (unified.runningCount > 1 && featuredTitle) secondaryText = featuredTitle
     } else {
       primaryText = tf('{} running', unified.runningCount)
     }
-  } else if (unified.failedCount > 0) {
+  } else if (header.hasFailed) {
     tone = 'destructive'
     primaryText = featuredTitle || t('Failed')
     secondaryText = t('Failed')
-  } else if (unified.totalCount > 0) {
-    primaryText = tf('Sub-agents · {}', unified.totalCount)
+  } else if (header.children.length > 0) {
+    primaryText = tf('Sub-agents · {}', header.children.length)
     const parts: string[] = []
     if (squad.additions > 0 || squad.deletions > 0) parts.push(`+${squad.additions} −${squad.deletions}`)
     if (boardCount > 0) parts.push(`${t('Shared notes')} · ${boardCount}`)
@@ -160,8 +185,8 @@ export const CollabHeaderBar = memo(function CollabHeaderBar({
       >
         {squad.paused ? (
           <Icon sf="exclamationmark.triangle.fill" md="warning" size={14} color="destructive" />
-        ) : unified.participantProviders.length > 0 ? (
-          <ProviderStack providerIds={unified.participantProviders} size={15} ringClass="border-card" />
+        ) : header.participantProviders.length > 0 ? (
+          <ProviderStack providerIds={header.participantProviders} size={15} ringClass="border-card" />
         ) : (
           <Icon sf="doc.text" md="description" size={14} color="primary" />
         )}

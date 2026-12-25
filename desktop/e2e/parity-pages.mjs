@@ -100,7 +100,6 @@ async function run(lang) {
     for (const w of [
       ['Tool calls', '工具调用'],
       ['While an agent is running', '智能体运行期间'],
-      ['Subtasks display', '子智能体展示方式'],
       ['Default model', '默认模型'],
       ['Extra system prompt', '额外系统提示词'],
       ['Text generation model', '文本生成模型'],
@@ -147,8 +146,13 @@ async function run(lang) {
     await shot('add-provider-2-custom')
     await closeDialog()
 
-    await tab('Collaboration')
+    await tab('Multi-agent')
     await see(tr('Cross-provider collaboration'))
+    await see(tr('Subtasks display'))
+    await see(tr('Show completed sub-agents'))
+    await see(tr('Sidebar max visible'))
+    await see(tr('Sub-agent order'))
+    await see(tr('Sub-agent naming'))
     if (await main.getByText(tr('Default side chat'), { exact: true }).count()) {
       throw new Error('Advanced collaboration settings should be collapsed')
     }

@@ -1144,6 +1144,21 @@ if (captureMode) {
     await page.waitForTimeout(250)
 
     await page.getByText('2. 高并发实时协作').first().click()
+    await page
+      .getByRole('button', { name: '整理侧边栏' })
+      .or(page.getByRole('button', { name: 'Organize sidebar' }))
+      .first()
+      .click()
+    await page
+      .getByRole('menuitem', { name: '子智能体展示' })
+      .or(page.getByRole('menuitem', { name: 'Subtasks' }))
+      .first()
+      .hover()
+    await page
+      .getByRole('menuitem', { name: '在主对话内展示' })
+      .or(page.getByRole('menuitem', { name: 'In conversation' }))
+      .first()
+      .click()
     await page.getByTestId('work-tracks').waitFor({ timeout: 10_000 })
     await page.getByTestId('work-tracks-workers-toggle').click()
     await page.getByTestId('workers-board').waitFor({ timeout: 10_000 })

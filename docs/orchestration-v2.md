@@ -4,7 +4,7 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 
 ## North Star
 
-> The primary conversation is the single human narrative axis; multi-agent orchestration is an execution capability inside a human turn. Persistent UI space belongs only to live work and items genuinely awaiting human action. Completed orchestration work settles into phased, drill-down summaries.
+> The primary conversation is the single human narrative axis; multi-agent orchestration is an execution capability inside a human turn. Sub-agents remain discoverable after completion by default (`showCompletedSubtasks: true`) so users can always inspect what ran, while users who prefer a minimal live-only workspace can opt in to auto-hiding settled sub-agents once finished. Completed orchestration work in the timeline still settles into phased, drill-down summaries.
 
 ## 0. Execution Contract
 
@@ -130,13 +130,14 @@ UI never trusts a static `appliedAt` flag alone.
 ## 3. Desktop Surface Architecture (`desktop`)
 
 Exactly 3 orthogonal surfaces — no duplicate flat worker lists:
-1. **Left Sidebar (`Sidebar.tsx`, `SidebarWorkers.tsx`) — Pure Navigation + Live Sentinel**
-   - Default (`inline`): subagents never occupy sidebar rows; parent row carries live running/waiting indicator.
-   - Tree mode (`sidebar-tree`): mounts **only active or waiting-approval workers** (never historical completed rows). Finished workers exit the sidebar automatically.
-2. **Main Timeline (`Timeline.tsx`, `Tracks.tsx`) — Narrative + Live Activity Pill**
+1. **Left Sidebar (`Sidebar.tsx`, `SidebarWorkers.tsx`) — Pure Navigation + Sub-agent Tree**
+   - Default (`sidebar-tree`): expands each parent's tree with active/waiting/actionable sub-agents followed by settled sub-agents ordered by the user's **Sub-agent order** setting (`subtaskSortOrder`: `'asc'` default / `'desc'`). When a parent exceeds the configurable **Sidebar max visible** limit (`sidebarTreeMaxVisible`: numeric `1–15`, default `5`), the tree viewport caps cleanly and scrolls smoothly inline with hidden scrollbars and subtle edge fades. Turning off **Show completed sub-agents** (under Settings › **Multi-agent**) returns the tree to live/waiting/actionable items only so finished sub-agents auto-hide.
+   - Inline mode (`inline`): subagents never occupy sidebar rows; parent row carries live running/waiting indicator.
+   - Unified preset naming (`@aries/core/subagents`): every child agent under a parent receives a stable 1-based chronological sequence number and formats via the selected built-in `subtaskNameFormat` preset (Settings › **Multi-agent** › **Sub-agent naming**, default `#{n} {role} · {title}`), shared across Sidebar Tree, Inline bar, Summary card, Explorer panel, Timeline rows, and Mobile.
+2. **Main Timeline (`Timeline.tsx`, `Tracks.tsx`) — Narrative + Composer Sub-agent Pill**
    - Removes full-width grey delivery boxes and raw English `Coalesced results` text.
    - Orchestration runs render as compact single-line clickable rows (`32px`, provider mark, full clean title, honest status including `Interrupted`, click opens side-by-side `WorkersPanel`), updating in-place and collapsing cleanly with interim narrations once the turn settles.
-   - Above composer: replaces the flat duplicate `Workers` tab in `WorkTracks` with a single compact **Live Activity Pill** (OpenCode-style) that appears only while workers are actively running/waiting and expands into a scrollable live roster capable of tracking 20+ concurrent workers.
+   - Above composer: replaces the flat duplicate `Workers` tab in `WorkTracks` with a single compact **Sub-agent Pill** (`Live activity` while running, `Sub-agents · N` once settled) expanding into a scrollable roster capable of tracking 20+ concurrent or historical sub-agents. By default (`showCompletedSubtasks: true`), completed sub-agents stay accessible in the pill after finishing; turning the setting off hides the pill once all sub-agents settle.
 3. **Summary Card + Side-by-Side Detail (`SessionInspector.tsx`, `WorkersPanel.tsx`, `WorkerView.tsx`)**
    - `SessionInspector` ("摘要"): top section shows only live / waiting / genuinely actionable user-owned deliverables; historical collaboration is grouped by **Phase** and capped at **6 rows** with "Show more", plus a one-click **"Clean up settled worktrees"** action.
    - `WorkersPanel` + `WorkerView`: sibling tab strip scopes to the active worker's wave/phase rather than cramming all historical workers; completed/read-only subagents show a sleek **32px bottom status bar** (`model · status · elapsed · Ask follow-up · Esc`) instead of a heavy composer box.
@@ -147,4 +148,4 @@ Exactly 3 orthogonal surfaces — no duplicate flat worker lists:
 
 - Consumes the updated `packages/core` `foldAs`, `isWorkerActionableForApply`, `groupWorkersByPhase`, and `globalAttentionSummary`.
 - Notification bell and `DecisionsScreen` never false-alarm on `agent`-managed or `settled` worktrees.
-- `CollabOverviewSheet` surfaces honest `Interrupted` status and caps live timeline subscriptions to the top 6 active/recent workers; chat `Rows.tsx` renders structured compact orchestration deliveries (resolving `workerId` directly when present) and collapsible sent notes/quotes instead of raw English text.
+- `CollabOverviewSheet` surfaces honest `Interrupted` status and caps live timeline subscriptions to the top 6 active/recent workers; `CollabHeaderBar` honors the same `showCompletedSubtasks` setting (default `true`, keeping `Sub-agents · N` visible after completion unless the user turns it off to auto-hide completed sub-agents); chat `Rows.tsx` renders structured compact orchestration deliveries (resolving `workerId` directly when present) and collapsible sent notes/quotes instead of raw English text.

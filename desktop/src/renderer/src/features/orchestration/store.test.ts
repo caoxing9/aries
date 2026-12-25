@@ -3,6 +3,7 @@ import type { Agent, Provider } from '@aries/core/model'
 import { client, useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { useNotice } from '@/store/notice'
+import { defaultSettings, updateSettings, useSettings } from '@/store/settings'
 import { useConversation } from '../conversation/store'
 import {
   closeWorkerView,
@@ -534,5 +535,31 @@ describe('dismissProblem & dismissAllProblems', () => {
     expect(useOrchestration.getState().openWorker).toBeNull()
     expect(useConversation.getState().openSub).toBeNull()
     expect(useLayout.getState().explorerTabs).not.toContain(WORKERS_PANEL_ID)
+  })
+
+  it('defaults to sidebar-tree with showCompletedSubtasks, maxVisible=5 (clamped 1..15), asc order, and built-in naming format', () => {
+    expect(defaultSettings.orchestrationDisplay).toBe('sidebar-tree')
+    expect(defaultSettings.showCompletedSubtasks).toBe(true)
+    expect(defaultSettings.sidebarTreeMaxVisible).toBe(5)
+    expect(defaultSettings.subtaskSortOrder).toBe('asc')
+    expect(defaultSettings.subtaskNameFormat).toBe('#{n} {role} · {title}')
+    expect(useSettings.getState().orchestrationDisplay).toBe('sidebar-tree')
+    expect(useSettings.getState().showCompletedSubtasks).toBe(true)
+    expect(useSettings.getState().sidebarTreeMaxVisible).toBe(5)
+    expect(useSettings.getState().subtaskSortOrder).toBe('asc')
+    expect(useSettings.getState().subtaskNameFormat).toBe('#{n} {role} · {title}')
+
+    updateSettings({ showCompletedSubtasks: false, sidebarTreeMaxVisible: 25, subtaskSortOrder: 'desc' })
+    expect(useSettings.getState().showCompletedSubtasks).toBe(false)
+    expect(useSettings.getState().sidebarTreeMaxVisible).toBe(15)
+    expect(useSettings.getState().subtaskSortOrder).toBe('desc')
+    updateSettings({
+      showCompletedSubtasks: defaultSettings.showCompletedSubtasks,
+      sidebarTreeMaxVisible: defaultSettings.sidebarTreeMaxVisible,
+      subtaskSortOrder: defaultSettings.subtaskSortOrder,
+    })
+    expect(useSettings.getState().showCompletedSubtasks).toBe(true)
+    expect(useSettings.getState().sidebarTreeMaxVisible).toBe(5)
+    expect(useSettings.getState().subtaskSortOrder).toBe('asc')
   })
 })

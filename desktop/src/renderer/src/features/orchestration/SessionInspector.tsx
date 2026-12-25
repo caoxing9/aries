@@ -46,8 +46,15 @@ import {
   workerUrgencyRank,
   type Workspace,
 } from '@aries/core/model'
-import { nativeOrigin, nativeSubagentSubtitle, workerOrigin } from '@aries/core/subagents'
-import { ChildOriginBadge, ChildOriginMark } from './ChildOrigin'
+import {
+  childDistinctBadge,
+  indexUnifiedChildren,
+  nativeAsChild,
+  nativeOrigin,
+  nativeSubagentSubtitle,
+  workerAsChild,
+} from '@aries/core/subagents'
+import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from './ChildOrigin'
 import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { conversationTitle } from '@aries/core/sidebar'
 import { openFolderLabel } from '@/lib/reveal'
@@ -158,11 +165,13 @@ function InspectorWorkerRow({
   parentId,
   parent,
   worker: w,
+  seq,
   onOpen,
 }: {
   parentId: string
   parent?: Agent
   worker: Agent
+  seq?: number
   onOpen?: () => void
 }) {
   const running = isRunning(w)
@@ -184,6 +193,9 @@ function InspectorWorkerRow({
   const canCopyArtifacts = isIsoDir && actionable
   const diff = lineage?.diffStat
   const hasDiffNums = !!diff && (diff.additions > 0 || diff.deletions > 0)
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
+  const child = workerAsChild(parentId, w, seq)
+  const badge = childDistinctBadge(child, parent?.provider, nameFormat)
   const isSettledCalm = !activeRun && !waiting && !interruptedRun && !failedRun && !canApply && !canCopyArtifacts
   const statusWord = waiting
     ? t('Waiting approval')
@@ -262,15 +274,14 @@ function InspectorWorkerRow({
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span
+            <ChildDisplayTitle
+              child={child}
               className={cn(
-                'truncate text-[13px] leading-5 font-medium',
+                'text-[13px] leading-5 font-medium',
                 activeRun ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
               )}
-            >
-              {lineage?.label || conversationTitle(w)}
-            </span>
-            <ChildOriginBadge badge={workerOrigin(w, parent?.provider).badge} />
+            />
+            <ChildOriginBadge badge={badge} />
           </span>
           {activity && (
             <span
@@ -358,21 +369,26 @@ function InspectorWorkerRow({
 
 function InspectorNativeSubagentRow({
   parentId,
-  parentProvider: _parentProvider,
+  parentProvider,
   sub,
+  seq,
   onOpen,
 }: {
   parentId: string
   parentProvider: string
   sub: Subagent
+  seq?: number
   onOpen?: () => void
 }) {
   const running = sub.status === 'running'
   const failedRun = sub.status === 'failed'
   const stoppedRun = sub.status === 'canceled'
   const isSettledCalm = !running && !failedRun
+  const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const detail = nativeSubagentSubtitle(sub)
   const origin = nativeOrigin(sub)
+  const child = nativeAsChild(parentId, sub, parentProvider, seq)
+  const badge = childDistinctBadge(child, parentProvider, nameFormat)
   const subtitle = detail || (sub.swarmTitle ?? '')
   const statusWord = running ? t('Working') : failedRun ? t('Failed') : stoppedRun ? t('Stopped') : t('Completed')
 
@@ -417,15 +433,14 @@ function InspectorNativeSubagentRow({
         <ChildOriginMark origin={origin} size={13} className={cn('mt-[3.5px]', isSettledCalm && 'opacity-75')} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span
+            <ChildDisplayTitle
+              child={child}
               className={cn(
-                'truncate text-[13px] leading-5 font-medium',
+                'text-[13px] leading-5 font-medium',
                 running ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
               )}
-            >
-              {sub.title}
-            </span>
-            <ChildOriginBadge badge={origin.badge} />
+            />
+            <ChildOriginBadge badge={badge} />
           </span>
           {subtitle && (
             <span className="truncate text-[11px] text-muted-foreground" title={subtitle}>
@@ -489,6 +504,7 @@ function SessionInspectorBody({
   const boardItems = useMemo(() => (board ? [...board.items].slice(-8).reverse() : []), [board])
   const rawSubs = useConversation((s) => (agent ? (s.subagents[agent.id] ?? NO_SUBS) : NO_SUBS))
   const subs = useMemo(() => sortSubagents(rawSubs), [rawSubs])
+  const seqMap = useMemo(() => indexUnifiedChildren(workers, rawSubs), [workers, rawSubs])
   const parentAgent = agent?.lineage?.parentAgentId ? agents[agent.lineage.parentAgentId] : undefined
   const trail = useMemo(() => (agent ? providerTrailOf(agent) : []), [agent])
   const scripts = scriptsOf(workspace)
@@ -1025,6 +1041,7 @@ function SessionInspectorBody({
                         parentId={agent.id}
                         parent={agent}
                         worker={w}
+                        seq={seqMap.get(`worker:${w.id}`)}
                         onOpen={onOverlayNavigate}
                       />
                     ))
@@ -1056,6 +1073,7 @@ function SessionInspectorBody({
                               parentId={agent.id}
                               parent={agent}
                               worker={w}
+                              seq={seqMap.get(`worker:${w.id}`)}
                               onOpen={onOverlayNavigate}
                             />
                           ))}
@@ -1082,6 +1100,7 @@ function SessionInspectorBody({
                         parentId={agent.id}
                         parentProvider={agent.provider}
                         sub={sub}
+                        seq={seqMap.get(`native:${sub.id}`)}
                         onOpen={onOverlayNavigate}
                       />
                     ))}
@@ -1092,6 +1111,7 @@ function SessionInspectorBody({
                         parentId={agent.id}
                         parentProvider={agent.provider}
                         sub={sub}
+                        seq={seqMap.get(`native:${sub.id}`)}
                         onOpen={onOverlayNavigate}
                       />
                     ))}
