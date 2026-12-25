@@ -1,0 +1,170 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/agents.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能体与服务商 · Aries 文档</title>
+<meta name="description" content="Aries 能运行哪些智能体，各自需要什么，以及怎么添加另一个账号或 API。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/agents.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/agents.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/agents.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/agents.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/agents.html">
+<meta property="og:title" content="智能体与服务商 · Aries 文档">
+<meta property="og:description" content="Aries 能运行哪些智能体，各自需要什么，以及怎么添加另一个账号或 API。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../agents.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html" aria-current="page">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>智能体与服务商</h1>
+<div class="lead"><p>Aries 能运行哪些智能体，各自需要什么，以及怎么添加另一个账号或 API。</p></div>
+<h2 id="智能体">智能体<a class="anchor" href="#%E6%99%BA%E8%83%BD%E4%BD%93" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>智能体</th>
+<th>需要</th>
+<th>登录</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code</td>
+<td><code>claude</code> 命令</td>
+<td>在终端里用它自己的登录</td>
+</tr>
+<tr>
+<td>Codex</td>
+<td><code>codex</code> 命令</td>
+<td>在「设置 › 服务商」里，或用它自己的登录</td>
+</tr>
+<tr>
+<td>Gemini CLI</td>
+<td><code>gemini</code> 命令，Node.js 20 及以上</td>
+<td>它自己的登录</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td><code>agy</code> 命令，1.5.1 及以上、低于 2</td>
+<td>Google 账号，在「设置 › 服务商」里</td>
+</tr>
+<tr>
+<td>Grok Build</td>
+<td>2.x 版本的命令</td>
+<td><code>grok login</code></td>
+</tr>
+<tr>
+<td>DeepSeek Harness（预览）</td>
+<td><code>dsh</code> 命令，0.3.0-rc.3 及以上，Node.js 24</td>
+<td>API key</td>
+</tr>
+</tbody>
+</table></div>
+<p>「设置 › 服务商」会显示装了哪些，能装的可以在这里安装和更新。智能体用的是它在终端里的那套配置：<code>CLAUDE.md</code>、<code>AGENTS.md</code>、hooks 和配置文件都照常生效。</p>
+<h3 id="antigravity">Antigravity<a class="anchor" href="#antigravity" aria-label="#">#</a></h3>
+<p>点登录，浏览器会打开 Google 的页面。把页面上显示的授权码复制下来，粘贴回 Aries。</p>
+<h3 id="grok-build">Grok Build<a class="anchor" href="#grok-build" aria-label="#">#</a></h3>
+<p>安装 <a href="https://docs.grok.com/build/overview">Grok Build 2.x 命令</a>，然后运行 <code>grok login</code>。如果还在用 1.x，见它的<a href="https://docs.grok.com/build/whats-new">升级指南</a>。</p>
+<h3 id="deepseek-harness">DeepSeek Harness<a class="anchor" href="#deepseek-harness" aria-label="#">#</a></h3>
+<p>在「设置 › 服务商」里安装，或者自己安装：</p>
+<pre><code class="language-sh">npm install -g @deepseek-ai/dsh
+</code></pre>
+<p>然后在同一页填上 API key。Base URL 留空就是用 DeepSeek 官方接口。</p>
+<h2 id="添加账号或-api">添加账号或 API<a class="anchor" href="#%E6%B7%BB%E5%8A%A0%E8%B4%A6%E5%8F%B7%E6%88%96-api" aria-label="#">#</a></h2>
+<p>「设置 › 服务商 › 添加服务商」可以添加：</p>
+<ul>
+<li><strong>另一个账号</strong>，属于你已经在用的智能体，例如工作一个、个人一个。登录各自独立。</li>
+<li><strong>API 接口</strong>，让智能体用它来运行。DeepSeek、Z.AI 等有预设，填上 key 就行，DeepSeek 的模型就能跑在 Claude Code 里。</li>
+</ul>
+<p>添加之后，它会和其他服务商一起出现在模型选择器里。Aries 只用你选的那个，不会自己换。</p>
+<h2 id="模型">模型<a class="anchor" href="#%E6%A8%A1%E5%9E%8B" aria-label="#">#</a></h2>
+<p>点输入框下方的模型名字，可以换模型、思考深度或智能体，常用的可以加星标。顺序、隐藏哪些、新对话默认用哪个，都在「设置」里。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/agents.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="dictation.html"><small>上一篇</small>听写</a>
+<a class="next" href="shortcuts.html"><small>下一篇</small>键盘快捷键</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E6%99%BA%E8%83%BD%E4%BD%93">智能体</a></li>
+<li class="d3"><a href="#antigravity">Antigravity</a></li>
+<li class="d3"><a href="#grok-build">Grok Build</a></li>
+<li class="d3"><a href="#deepseek-harness">DeepSeek Harness</a></li>
+<li class="d2"><a href="#%E6%B7%BB%E5%8A%A0%E8%B4%A6%E5%8F%B7%E6%88%96-api">添加账号或 API</a></li>
+<li class="d2"><a href="#%E6%A8%A1%E5%9E%8B">模型</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

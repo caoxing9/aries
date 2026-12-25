@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/en/automations.md: edit that and run it again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automations · Aries Docs</title>
+<meta name="description" content="Have a conversation start, or a command run, at a set time or when something happens.">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/automations.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/automations.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/automations.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/automations.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/automations.html">
+<meta property="og:title" content="Automations · Aries Docs">
+<meta property="og:description" content="Have a conversation start, or a command run, at a set time or when something happens.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="docs.js" defer></script>
+</head>
+<body data-index="search-en.json" data-none="Nothing found" data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#text">Skip to the text</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../"><img src="../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">Docs</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../">Home</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="zh/automations.html" lang="zh-CN" hreflang="zh-CN" data-lang="zh">中文</a>
+<button class="icon" id="theme" aria-label="Switch between light and dark" title="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../#download">Download</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="Docs">
+<h2>Get started</h2>
+<ul>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="phone.html">Your phone</a></li>
+<li><a href="another-computer.html">Another computer</a></li>
+</ul>
+<h2>Work with agents</h2>
+<ul>
+<li><a href="conversations.html">Conversations</a></li>
+<li><a href="permissions.html">Permissions</a></li>
+<li><a href="several-agents.html">Several agents, one task</a></li>
+<li><a href="review.html">Review</a></li>
+<li><a href="files-terminals.html">Files, terminals and browser</a></li>
+<li><a href="artifacts.html">Artifacts</a></li>
+</ul>
+<h2>Shared by every agent</h2>
+<ul>
+<li><a href="memory.html">Shared memory</a></li>
+<li><a href="skills-mcp.html">Skills and MCP</a></li>
+<li><a href="secrets.html">Secrets and variables</a></li>
+<li><a href="computer-use.html">Computer use</a></li>
+</ul>
+<h2>Day to day</h2>
+<ul>
+<li><a href="automations.html" aria-current="page">Automations</a></li>
+<li><a href="usage.html">Usage and limits</a></li>
+<li><a href="notifications.html">Notifications and the notch</a></li>
+<li><a href="dictation.html">Dictation</a></li>
+</ul>
+<h2>Reference</h2>
+<ul>
+<li><a href="agents.html">Agents and providers</a></li>
+<li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+<li><a href="data-security.html">Your data</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Automations</h1>
+<div class="lead"><p>Have a conversation start, or a command run, at a set time or when something happens.</p></div>
+<h2 id="make-one">Make one<a class="anchor" href="#make-one" aria-label="#">#</a></h2>
+<p>Open <em>Automations</em> in the sidebar. Start from a template or from nothing, and choose:</p>
+<ol>
+<li><strong>When it runs</strong>: every day or week, every so often, or when an integration reports something, such as a new pull request.</li>
+<li><strong>What it does</strong>: start a conversation with a prompt, or run a command.</li>
+<li><strong>Where</strong>: in the project's folder, or on a new worktree each time.</li>
+<li><strong>With what</strong>: the agent, the model and the permission mode.</li>
+</ol>
+<p>Nobody may be there to answer when it runs, so choose a permission mode that lets it finish, and put it on a worktree if it changes files.</p>
+<p>You can run one now, pause it, and read the record of its past runs. <em>At most</em> limits how often it runs in a day.</p>
+<aside class="callout note"><strong>Note</strong>
+<p>Automations run on your Mac, so it has to be on and awake.</p>
+</aside>
+<h2 id="commands">Commands<a class="anchor" href="#commands" aria-label="#">#</a></h2>
+<p>A command runs with <code>sh</code> for up to 10 minutes, and the end of its output is kept in the record. Use one for things that need no agent, like a nightly backup.</p>
+<h2 id="start-one-from-a-script">Start one from a script<a class="anchor" href="#start-one-from-a-script" aria-label="#">#</a></h2>
+<p>From a terminal in Aries:</p>
+<pre><code class="language-sh">aries trigger "Triage new issues" --id 4312 --var url=https://github.com/acme/app/issues/4312
+</code></pre>
+<p><code>--var</code> fills a value in the prompt, and <code>--id</code> names the event, so the same one is not handled twice.</p>
+<h2 id="integrations-and-plugins">Integrations and plugins<a class="anchor" href="#integrations-and-plugins" aria-label="#">#</a></h2>
+<p>Integrations connect Aries to another service and bring triggers. GitHub and Feishu come with Aries. A plugin packs triggers, templates and skills for others to install.</p>
+<pre><code class="language-sh">aries plugin add https://github.com/acme/aries-plugin
+aries plugin list
+aries plugin update &#x3C;id>
+aries plugin remove &#x3C;id>
+</code></pre>
+<p>To hand your own setup to someone, choose <em>Save as a file to share</em> on its card, or with <code>aries plugin pack &#x3C;id></code>. Leave your keys out with <code>--no-secrets</code>.</p>
+<aside class="callout warning"><strong>Careful</strong>
+<p>A plugin runs scripts on your Mac as you. Install only what you trust.</p>
+</aside>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/en/automations.md">Edit this page on GitHub</a>
+<div class="beside">
+<a class="prev" href="computer-use.html"><small>Previous</small>Computer use</a>
+<a class="next" href="usage.html"><small>Next</small>Usage and limits</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="On this page"><h2>On this page</h2>
+<ul>
+<li class="d2"><a href="#make-one">Make one</a></li>
+<li class="d2"><a href="#commands">Commands</a></li>
+<li class="d2"><a href="#start-one-from-a-script">Start one from a script</a></li>
+<li class="d2"><a href="#integrations-and-plugins">Integrations and plugins</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="Search">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

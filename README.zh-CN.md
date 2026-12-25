@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/caoxing9/aries/actions/workflows/ci.yml"><img src="https://github.com/caoxing9/aries/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/github/v/release/caoxing9/aries" alt="Release"></a>
-  <a href="README.md">English</a>
+  <a href="https://caoxing9.github.io/aries/docs/zh/">文档</a> · <a href="README.md">English</a>
 </p>
 
 <p align="center">
@@ -74,7 +74,7 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex、Gemini
 - **语音输入**：对着输入框说话，可用 macOS 自带听写、服务在 Mac 上运行的语音模型，或你自己的云端服务
 - **自动更新**：有新版本时侧边栏会出现更新按钮
 
-宿主服务的支持范围见[服务指南](docs/native-service.md)，Mac 应用的功能见 [`desktop/README.md`](desktop/README.md)。
+每项功能怎么用，见[使用文档](https://caoxing9.github.io/aries/docs/zh/)。宿主服务的支持范围见[服务指南](docs/native-service.md)，Mac 应用的功能见 [`desktop/README.md`](desktop/README.md)。
 
 ### 截图
 

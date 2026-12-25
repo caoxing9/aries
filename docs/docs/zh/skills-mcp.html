@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/skills-mcp.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skills 与 MCP · Aries 文档</title>
+<meta name="description" content="一个智能体会的，所有智能体都能会。Aries 把 skills 和 MCP 服务器放到每个智能体会去找的地方。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/skills-mcp.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/skills-mcp.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/skills-mcp.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/skills-mcp.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/skills-mcp.html">
+<meta property="og:title" content="Skills 与 MCP · Aries 文档">
+<meta property="og:description" content="一个智能体会的，所有智能体都能会。Aries 把 skills 和 MCP 服务器放到每个智能体会去找的地方。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../skills-mcp.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html" aria-current="page">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Skills 与 MCP</h1>
+<div class="lead"><p>一个智能体会的，所有智能体都能会。Aries 把 skills 和 MCP 服务器放到每个智能体会去找的地方。</p></div>
+<h2 id="skills">Skills<a class="anchor" href="#skills" aria-label="#">#</a></h2>
+<p>Skill 是一个装着说明的文件夹，任务用得上时，智能体会去读它。</p>
+<p><span class="shot"><img src="../../screenshots/app/skills-light.webp" alt="设置 › Skills：每个智能体有哪些 skills" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/skills-dark.webp" alt="设置 › Skills：每个智能体有哪些 skills" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p>「设置 › Skills」里能看到每个智能体有哪些 skills，各用了多少次。</p>
+<ul>
+<li><strong>共享</strong>：共享之后所有智能体都能用。共享的 skills 放在 <code>~/.agents/skills</code>。</li>
+<li><strong>添加</strong>：从 GitHub、本机文件夹，或 Skills 市场添加。市场里有各家官方发布的，也有 skills.sh 上的。</li>
+<li><strong>清理</strong>：找出重复的和没人用的。</li>
+</ul>
+<p>改动从对话的下一条消息开始生效。在输入框里输入 <code>/</code>，可以按名字使用某个 skill。</p>
+<aside class="callout note"><strong>提示</strong>
+<p>Skill 可以让智能体运行命令。请只添加信得过的人写的，并且先看一遍。</p>
+</aside>
+<h2 id="mcp-服务器">MCP 服务器<a class="anchor" href="#mcp-%E6%9C%8D%E5%8A%A1%E5%99%A8" aria-label="#">#</a></h2>
+<p>MCP 服务器为智能体带来工具或服务，例如你的 issue 系统或数据库。</p>
+<p><span class="shot"><img src="../../screenshots/app/mcp-light.webp" alt="设置 › MCP：每个智能体有哪些服务器" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/mcp-dark.webp" alt="设置 › MCP：每个智能体有哪些服务器" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p>「设置 › MCP」列出了所有智能体配置里的服务器。共享其中一个，Aries 就会按各自的格式写进其他智能体自己的配置文件，改动之前先备份。</p>
+<p>新对话会用上新的配置，已经打开的对话仍用开始时的那些。</p>
+<h3 id="配置里的密钥">配置里的密钥<a class="anchor" href="#%E9%85%8D%E7%BD%AE%E9%87%8C%E7%9A%84%E5%AF%86%E9%92%A5" aria-label="#">#</a></h3>
+<p>不要把密钥直接写进服务器的配置。把它存在「设置 › 环境变量」里，在配置里写它的名字：</p>
+<pre><code class="language-json">{ "Authorization": "Bearer ${LINEAR_API_KEY}" }
+</code></pre>
+<p>见<a href="secrets.html">密钥与变量</a>。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/skills-mcp.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="memory.html"><small>上一篇</small>共享记忆</a>
+<a class="next" href="secrets.html"><small>下一篇</small>密钥与变量</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#skills">Skills</a></li>
+<li class="d2"><a href="#mcp-%E6%9C%8D%E5%8A%A1%E5%99%A8">MCP 服务器</a></li>
+<li class="d3"><a href="#%E9%85%8D%E7%BD%AE%E9%87%8C%E7%9A%84%E5%AF%86%E9%92%A5">配置里的密钥</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

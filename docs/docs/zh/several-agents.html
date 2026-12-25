@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/several-agents.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多个智能体协作 · Aries 文档</title>
+<meta name="description" content="一个对话可以把工作分给其他智能体，不管是哪家的，再把结果合在一起。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/several-agents.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/several-agents.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/several-agents.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/several-agents.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/several-agents.html">
+<meta property="og:title" content="多个智能体协作 · Aries 文档">
+<meta property="og:description" content="一个对话可以把工作分给其他智能体，不管是哪家的，再把结果合在一起。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../several-agents.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html" aria-current="page">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>多个智能体协作</h1>
+<div class="lead"><p>一个对话可以把工作分给其他智能体，不管是哪家的，再把结果合在一起。</p></div>
+<p><span class="shot"><img src="../../screenshots/app/orchestration-light.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/orchestration-dark.webp" alt="一个对话把工作分给 Codex 和 Grok，再请 Codex 和 Claude 审查" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<h2 id="直接说就行">直接说就行<a class="anchor" href="#%E7%9B%B4%E6%8E%A5%E8%AF%B4%E5%B0%B1%E8%A1%8C" aria-label="#">#</a></h2>
+<p>用你自己的话说，用 <code>@</code> 指定模型，决定谁做什么：</p>
+<blockquote>
+<p>给文档加上搜索。让 Codex 写索引，Grok 写页面，做完让 Claude 审查两边。</p>
+</blockquote>
+<p>和你对话的这个智能体始终负责整件事：它写任务说明、启动子智能体、看它们交回来的结果，然后回答你。</p>
+<h2 id="子智能体是什么">子智能体是什么<a class="anchor" href="#%E5%AD%90%E6%99%BA%E8%83%BD%E4%BD%93%E6%98%AF%E4%BB%80%E4%B9%88" aria-label="#">#</a></h2>
+<p>每个子智能体都是完整的智能体，有自己的对话。在 git 仓库里，它在自己的 worktree 上工作，不会碰到别人的文件，也不会碰到你的。在普通文件夹里，每个都有单独的输出目录。</p>
+<p>整个过程在对话里收成一行。点开能看到每个子智能体，再点其中一个，就能看它做了什么，也可以回答它的问题。</p>
+<h2 id="换个模型来审查">换个模型来审查<a class="anchor" href="#%E6%8D%A2%E4%B8%AA%E6%A8%A1%E5%9E%8B%E6%9D%A5%E5%AE%A1%E6%9F%A5" aria-label="#">#</a></h2>
+<p>换一个模型，常常能看出前一个漏掉的问题。可以在最后请另一个智能体审查，也可以随时点更改面板里的「审查改动」：它会启动一个只读的审查者，查看你还没提交的改动，不修改任何文件。</p>
+<h2 id="上限">上限<a class="anchor" href="#%E4%B8%8A%E9%99%90" aria-label="#">#</a></h2>
+<p>「设置 › 协作」里可以设置上限：同时运行几个（默认 4 个），以及能往下再派几层（默认 2 层）。子智能体留下的 worktree 会自动清理。</p>
+<p>每个子智能体用的是它自己服务商的套餐或 key，同时开得多，用得也快。<a href="usage.html">用量与限制</a>里能看到还剩多少。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/several-agents.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="permissions.html"><small>上一篇</small>权限</a>
+<a class="next" href="review.html"><small>下一篇</small>审查改动</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E7%9B%B4%E6%8E%A5%E8%AF%B4%E5%B0%B1%E8%A1%8C">直接说就行</a></li>
+<li class="d2"><a href="#%E5%AD%90%E6%99%BA%E8%83%BD%E4%BD%93%E6%98%AF%E4%BB%80%E4%B9%88">子智能体是什么</a></li>
+<li class="d2"><a href="#%E6%8D%A2%E4%B8%AA%E6%A8%A1%E5%9E%8B%E6%9D%A5%E5%AE%A1%E6%9F%A5">换个模型来审查</a></li>
+<li class="d2"><a href="#%E4%B8%8A%E9%99%90">上限</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

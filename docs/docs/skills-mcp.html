@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/en/skills-mcp.md: edit that and run it again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skills and MCP · Aries Docs</title>
+<meta name="description" content="What one agent can do, every agent can do. Aries puts skills and MCP servers where each agent looks for them.">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/skills-mcp.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/skills-mcp.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/skills-mcp.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/skills-mcp.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/skills-mcp.html">
+<meta property="og:title" content="Skills and MCP · Aries Docs">
+<meta property="og:description" content="What one agent can do, every agent can do. Aries puts skills and MCP servers where each agent looks for them.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="docs.js" defer></script>
+</head>
+<body data-index="search-en.json" data-none="Nothing found" data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#text">Skip to the text</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../"><img src="../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">Docs</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../">Home</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="zh/skills-mcp.html" lang="zh-CN" hreflang="zh-CN" data-lang="zh">中文</a>
+<button class="icon" id="theme" aria-label="Switch between light and dark" title="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../#download">Download</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="Docs">
+<h2>Get started</h2>
+<ul>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="phone.html">Your phone</a></li>
+<li><a href="another-computer.html">Another computer</a></li>
+</ul>
+<h2>Work with agents</h2>
+<ul>
+<li><a href="conversations.html">Conversations</a></li>
+<li><a href="permissions.html">Permissions</a></li>
+<li><a href="several-agents.html">Several agents, one task</a></li>
+<li><a href="review.html">Review</a></li>
+<li><a href="files-terminals.html">Files, terminals and browser</a></li>
+<li><a href="artifacts.html">Artifacts</a></li>
+</ul>
+<h2>Shared by every agent</h2>
+<ul>
+<li><a href="memory.html">Shared memory</a></li>
+<li><a href="skills-mcp.html" aria-current="page">Skills and MCP</a></li>
+<li><a href="secrets.html">Secrets and variables</a></li>
+<li><a href="computer-use.html">Computer use</a></li>
+</ul>
+<h2>Day to day</h2>
+<ul>
+<li><a href="automations.html">Automations</a></li>
+<li><a href="usage.html">Usage and limits</a></li>
+<li><a href="notifications.html">Notifications and the notch</a></li>
+<li><a href="dictation.html">Dictation</a></li>
+</ul>
+<h2>Reference</h2>
+<ul>
+<li><a href="agents.html">Agents and providers</a></li>
+<li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+<li><a href="data-security.html">Your data</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Skills and MCP</h1>
+<div class="lead"><p>What one agent can do, every agent can do. Aries puts skills and MCP servers where each agent looks for them.</p></div>
+<h2 id="skills">Skills<a class="anchor" href="#skills" aria-label="#">#</a></h2>
+<p>A skill is a folder of instructions an agent reads when a task calls for it.</p>
+<p><span class="shot"><img src="../screenshots/app/skills-light.webp" alt="Settings, Skills: which agents have which skills" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../screenshots/app/skills-dark.webp" alt="Settings, Skills: which agents have which skills" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p><em>Settings › Skills</em> shows the skills each agent has and how often they are used.</p>
+<ul>
+<li><strong>Share</strong> a skill, and every agent has it. Shared skills are kept in <code>~/.agents/skills</code>.</li>
+<li><strong>Add</strong> one from GitHub, from a folder, or from the market, which lists what vendors publish and what is on skills.sh.</li>
+<li><strong>Clean up</strong> finds copies and skills nobody uses.</li>
+</ul>
+<p>A change reaches a conversation with its next message. Type <code>/</code> in the box to use a skill by name.</p>
+<aside class="callout note"><strong>Note</strong>
+<p>A skill can tell an agent to run commands. Add those from people you trust, and read them first.</p>
+</aside>
+<h2 id="mcp-servers">MCP servers<a class="anchor" href="#mcp-servers" aria-label="#">#</a></h2>
+<p>An MCP server gives agents a tool or a service, such as your issue tracker or a database.</p>
+<p><span class="shot"><img src="../screenshots/app/mcp-light.webp" alt="Settings, MCP: which agents have which servers" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../screenshots/app/mcp-dark.webp" alt="Settings, MCP: which agents have which servers" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p><em>Settings › MCP</em> lists the servers found in every agent's settings. Share one, and Aries writes it into the other agents' own files, each in its own format. A copy of each file is kept before it changes.</p>
+<p>New conversations have the change. One that is already open keeps the servers it started with.</p>
+<h3 id="keys-in-a-servers-settings">Keys in a server's settings<a class="anchor" href="#keys-in-a-servers-settings" aria-label="#">#</a></h3>
+<p>Do not paste a key into a server's settings. Save it in <em>Settings › Environment</em> and write its name instead:</p>
+<pre><code class="language-json">{ "Authorization": "Bearer ${LINEAR_API_KEY}" }
+</code></pre>
+<p>See <a href="secrets.html">Secrets and variables</a>.</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/en/skills-mcp.md">Edit this page on GitHub</a>
+<div class="beside">
+<a class="prev" href="memory.html"><small>Previous</small>Shared memory</a>
+<a class="next" href="secrets.html"><small>Next</small>Secrets and variables</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="On this page"><h2>On this page</h2>
+<ul>
+<li class="d2"><a href="#skills">Skills</a></li>
+<li class="d2"><a href="#mcp-servers">MCP servers</a></li>
+<li class="d3"><a href="#keys-in-a-servers-settings">Keys in a server's settings</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="Search">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/troubleshooting.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>常见问题 · Aries 文档</title>
+<meta name="description" content="遇到问题时可以试什么，以及怎么告诉我们。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/troubleshooting.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/troubleshooting.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/troubleshooting.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/troubleshooting.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/troubleshooting.html">
+<meta property="og:title" content="常见问题 · Aries 文档">
+<meta property="og:description" content="遇到问题时可以试什么，以及怎么告诉我们。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../troubleshooting.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html" aria-current="page">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>常见问题</h1>
+<div class="lead"><p>遇到问题时可以试什么，以及怎么告诉我们。</p></div>
+<h2 id="找不到智能体">找不到智能体<a class="anchor" href="#%E6%89%BE%E4%B8%8D%E5%88%B0%E6%99%BA%E8%83%BD%E4%BD%93" aria-label="#">#</a></h2>
+<p>Aries 会在 shell 的 <code>PATH</code>、常见的安装目录，以及 Claude 和 Codex 应用里查找。如果终端里能用，Aries 却看不到，重启 Aries，再看「设置 › 服务商」。在那里也可以直接安装。</p>
+<h2 id="智能体提示没有登录">智能体提示没有登录<a class="anchor" href="#%E6%99%BA%E8%83%BD%E4%BD%93%E6%8F%90%E7%A4%BA%E6%B2%A1%E6%9C%89%E7%99%BB%E5%BD%95" aria-label="#">#</a></h2>
+<p>它用的是终端里的登录。打开终端（<kbd>⌘J</kbd>）运行一次这个智能体，在那里登录；「设置 › 服务商」里有登录按钮的，也可以直接点。</p>
+<h2 id="手机连不上">手机连不上<a class="anchor" href="#%E6%89%8B%E6%9C%BA%E8%BF%9E%E4%B8%8D%E4%B8%8A" aria-label="#">#</a></h2>
+<ol>
+<li>Mac 是否醒着，并且开着 Aries？</li>
+<li>在同一个 Wi-Fi 下时，iPhone 上是否允许了 Aries 访问「本地网络」？在 iPhone 的「设置 › 隐私与安全性 › 本地网络」里。</li>
+<li>有些访客网络和公司网络会隔离设备。换成移动数据试试，手机会改走点对点。</li>
+<li>还是不行，就在 Mac 的「设置 › 连接」里移除这台手机，重新配对。</li>
+</ol>
+<h2 id="对话不见了">对话不见了<a class="anchor" href="#%E5%AF%B9%E8%AF%9D%E4%B8%8D%E8%A7%81%E4%BA%86" aria-label="#">#</a></h2>
+<p>列表显示的是你所连的那台电脑。在侧边栏顶部的菜单里，或手机「对话」的右上角，看看现在是哪一台。归档过的对话在历史里。</p>
+<h2 id="homebrew-没有-trust-命令">Homebrew 没有 <code>trust</code> 命令<a class="anchor" href="#homebrew-%E6%B2%A1%E6%9C%89-trust-%E5%91%BD%E4%BB%A4" aria-label="#">#</a></h2>
+<p>运行 <code>brew update</code>，再试一次。</p>
+<h2 id="听写或操作电脑没有反应">听写或操作电脑没有反应<a class="anchor" href="#%E5%90%AC%E5%86%99%E6%88%96%E6%93%8D%E4%BD%9C%E7%94%B5%E8%84%91%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94" aria-label="#">#</a></h2>
+<p>两者都需要 macOS 的权限。在「系统设置 › 隐私与安全性」里查看「麦克风」「辅助功能」和「屏幕录制」，改完之后重启 Aries。</p>
+<h2 id="告诉我们">告诉我们<a class="anchor" href="#%E5%91%8A%E8%AF%89%E6%88%91%E4%BB%AC" aria-label="#">#</a></h2>
+<p>「帮助 › 反馈问题…」可以直接提交，不需要 GitHub 账号。「帮助 › 复制诊断信息」会复制版本信息和日志末尾，密钥已隐去，可以贴进反馈里。也可以在 <a href="https://github.com/caoxing9/aries/issues">GitHub 上提 issue</a>。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/troubleshooting.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="data-security.html"><small>上一篇</small>你的数据</a>
+<span></span>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E6%89%BE%E4%B8%8D%E5%88%B0%E6%99%BA%E8%83%BD%E4%BD%93">找不到智能体</a></li>
+<li class="d2"><a href="#%E6%99%BA%E8%83%BD%E4%BD%93%E6%8F%90%E7%A4%BA%E6%B2%A1%E6%9C%89%E7%99%BB%E5%BD%95">智能体提示没有登录</a></li>
+<li class="d2"><a href="#%E6%89%8B%E6%9C%BA%E8%BF%9E%E4%B8%8D%E4%B8%8A">手机连不上</a></li>
+<li class="d2"><a href="#%E5%AF%B9%E8%AF%9D%E4%B8%8D%E8%A7%81%E4%BA%86">对话不见了</a></li>
+<li class="d2"><a href="#homebrew-%E6%B2%A1%E6%9C%89-trust-%E5%91%BD%E4%BB%A4">Homebrew 没有 trust 命令</a></li>
+<li class="d2"><a href="#%E5%90%AC%E5%86%99%E6%88%96%E6%93%8D%E4%BD%9C%E7%94%B5%E8%84%91%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94">听写或操作电脑没有反应</a></li>
+<li class="d2"><a href="#%E5%91%8A%E8%AF%89%E6%88%91%E4%BB%AC">告诉我们</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

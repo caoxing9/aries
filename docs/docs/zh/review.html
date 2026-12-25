@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/review.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>审查改动 · Aries 文档</title>
+<meta name="description" content="看清智能体改了什么，写下评论发回去，一直到 PR 合并。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/review.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/review.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/review.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/review.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/review.html">
+<meta property="og:title" content="审查改动 · Aries 文档">
+<meta property="og:description" content="看清智能体改了什么，写下评论发回去，一直到 PR 合并。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../review.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html" aria-current="page">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>审查改动</h1>
+<div class="lead"><p>看清智能体改了什么，写下评论发回去，一直到 PR 合并。</p></div>
+<p><span class="shot"><img src="../../screenshots/app/review-light.webp" alt="一个项目的全部改动并排显示" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/review-dark.webp" alt="一个项目的全部改动并排显示" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<h2 id="查看改动">查看改动<a class="anchor" href="#%E6%9F%A5%E7%9C%8B%E6%94%B9%E5%8A%A8" aria-label="#">#</a></h2>
+<p><kbd>⇧⌘D</kbd> 在对话旁边打开「更改」：所有改过的文件，随着智能体的工作实时更新。想看得更宽，可以在标签页里打开，也可以在单栏和分栏之间切换。<kbd>⌘P</kbd> 按名字查找改过的文件。</p>
+<h2 id="评论">评论<a class="anchor" href="#%E8%AF%84%E8%AE%BA" aria-label="#">#</a></h2>
+<p>点一行，或者选中几行，写下评论。评论会先攒着，等你一起发出去，智能体就能把它们当作一次审查，一起处理。</p>
+<h2 id="提交和推送">提交和推送<a class="anchor" href="#%E6%8F%90%E4%BA%A4%E5%92%8C%E6%8E%A8%E9%80%81" aria-label="#">#</a></h2>
+<p>同一个面板里有 git 的常用操作：提交、推送、拉取、贮藏、切换分支，在 <kbd>⌘K</kbd> 里也能找到。提交信息留空，Aries 会替你写。</p>
+<h2 id="拉取请求">拉取请求<a class="anchor" href="#%E6%8B%89%E5%8F%96%E8%AF%B7%E6%B1%82" aria-label="#">#</a></h2>
+<p>在面板里创建 PR，查看检查状态，通过后合并。这些用的是 Mac 上 GitHub 的 <code>gh</code> 命令，先安装它并运行一次 <code>gh auth login</code>。</p>
+<p>在 worktree 上的对话，可以在分支合并后自动归档，设置是「设置 › 工作区与 Worktree」里的「合并后归档」。</p>
+<h2 id="在手机上">在手机上<a class="anchor" href="#%E5%9C%A8%E6%89%8B%E6%9C%BA%E4%B8%8A" aria-label="#">#</a></h2>
+<p>手机上能看到同样的 diff，也能看到 PR 的检查和评论。这些都通过 Mac 上的 <code>gh</code>，手机上不用再登录。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/review.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="several-agents.html"><small>上一篇</small>多个智能体协作</a>
+<a class="next" href="files-terminals.html"><small>下一篇</small>文件、终端和浏览器</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E6%9F%A5%E7%9C%8B%E6%94%B9%E5%8A%A8">查看改动</a></li>
+<li class="d2"><a href="#%E8%AF%84%E8%AE%BA">评论</a></li>
+<li class="d2"><a href="#%E6%8F%90%E4%BA%A4%E5%92%8C%E6%8E%A8%E9%80%81">提交和推送</a></li>
+<li class="d2"><a href="#%E6%8B%89%E5%8F%96%E8%AF%B7%E6%B1%82">拉取请求</a></li>
+<li class="d2"><a href="#%E5%9C%A8%E6%89%8B%E6%9C%BA%E4%B8%8A">在手机上</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/en/permissions.md: edit that and run it again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Permissions · Aries Docs</title>
+<meta name="description" content="The permission mode says what an agent may do without asking you. Each conversation has its own, under the message box, and you can change it at any time.">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/permissions.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/permissions.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/permissions.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/permissions.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/permissions.html">
+<meta property="og:title" content="Permissions · Aries Docs">
+<meta property="og:description" content="The permission mode says what an agent may do without asking you. Each conversation has its own, under the message box, and you can change it at any time.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="docs.js" defer></script>
+</head>
+<body data-index="search-en.json" data-none="Nothing found" data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#text">Skip to the text</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../"><img src="../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">Docs</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../">Home</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="zh/permissions.html" lang="zh-CN" hreflang="zh-CN" data-lang="zh">中文</a>
+<button class="icon" id="theme" aria-label="Switch between light and dark" title="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../#download">Download</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="Docs">
+<h2>Get started</h2>
+<ul>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="phone.html">Your phone</a></li>
+<li><a href="another-computer.html">Another computer</a></li>
+</ul>
+<h2>Work with agents</h2>
+<ul>
+<li><a href="conversations.html">Conversations</a></li>
+<li><a href="permissions.html" aria-current="page">Permissions</a></li>
+<li><a href="several-agents.html">Several agents, one task</a></li>
+<li><a href="review.html">Review</a></li>
+<li><a href="files-terminals.html">Files, terminals and browser</a></li>
+<li><a href="artifacts.html">Artifacts</a></li>
+</ul>
+<h2>Shared by every agent</h2>
+<ul>
+<li><a href="memory.html">Shared memory</a></li>
+<li><a href="skills-mcp.html">Skills and MCP</a></li>
+<li><a href="secrets.html">Secrets and variables</a></li>
+<li><a href="computer-use.html">Computer use</a></li>
+</ul>
+<h2>Day to day</h2>
+<ul>
+<li><a href="automations.html">Automations</a></li>
+<li><a href="usage.html">Usage and limits</a></li>
+<li><a href="notifications.html">Notifications and the notch</a></li>
+<li><a href="dictation.html">Dictation</a></li>
+</ul>
+<h2>Reference</h2>
+<ul>
+<li><a href="agents.html">Agents and providers</a></li>
+<li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+<li><a href="data-security.html">Your data</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Permissions</h1>
+<div class="lead"><p>The permission mode says what an agent may do without asking you. Each conversation has its own, under the message box, and you can change it at any time.</p></div>
+<h2 id="modes">Modes<a class="anchor" href="#modes" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Always Ask</td>
+<td>You are asked before edits and commands</td>
+</tr>
+<tr>
+<td>Accept File Edits</td>
+<td>Edits go through, other actions still ask</td>
+</tr>
+<tr>
+<td>Plan Mode</td>
+<td>The agent reads and plans, and changes nothing until you approve the plan</td>
+</tr>
+<tr>
+<td>Auto</td>
+<td>A reviewer built into the agent decides, by how risky the action is</td>
+</tr>
+<tr>
+<td>Bypass, or Full Access</td>
+<td>Nothing is asked</td>
+</tr>
+</tbody>
+</table></div>
+<p>Which of them you see depends on the agent, because each has its own set:</p>
+<ul>
+<li><strong>Codex</strong> has <em>Read Only</em>, <em>Default Permissions</em> (what your <code>~/.codex/config.toml</code> says), <em>Auto</em> and <em>Full Access</em>.</li>
+<li><strong>DeepSeek Harness</strong> works in a file sandbox: <em>Workspace</em> writes inside the project, <em>Read Only</em> changes nothing, <em>Full Access</em> has no sandbox.</li>
+</ul>
+<aside class="callout warning"><strong>Careful</strong>
+<p>In Bypass and Full Access an agent can run any command as you, including ones that delete files. Keep them for work you could throw away, such as a worktree.</p>
+</aside>
+<h2 id="answer-a-request">Answer a request<a class="anchor" href="#answer-a-request" aria-label="#">#</a></h2>
+<p>A card shows the command or the edit, with three answers:</p>
+<ul>
+<li><strong>Allow</strong> lets this one through.</li>
+<li><strong>Always allow</strong> lets it and others like it through from now on.</li>
+<li><strong>Deny</strong> refuses it. The agent carries on and looks for another way.</li>
+</ul>
+<p>You can answer in the conversation, at the Mac's notch, or on your phone. <kbd>⌘I</kbd> lists everything waiting for you, in every conversation.</p>
+<h2 id="plans-and-questions">Plans and questions<a class="anchor" href="#plans-and-questions" aria-label="#">#</a></h2>
+<p>In Plan Mode the agent's plan comes as a card. Approve it to start the work, or write what should change. A question from the agent offers its options, and you can always type an answer of your own.</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/en/permissions.md">Edit this page on GitHub</a>
+<div class="beside">
+<a class="prev" href="conversations.html"><small>Previous</small>Conversations</a>
+<a class="next" href="several-agents.html"><small>Next</small>Several agents, one task</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="On this page"><h2>On this page</h2>
+<ul>
+<li class="d2"><a href="#modes">Modes</a></li>
+<li class="d2"><a href="#answer-a-request">Answer a request</a></li>
+<li class="d2"><a href="#plans-and-questions">Plans and questions</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="Search">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

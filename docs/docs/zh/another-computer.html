@@ -1,0 +1,159 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/another-computer.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>另一台电脑 · Aries 文档</title>
+<meta name="description" content="登录了 Claude 的，或者性能更好的，往往不是你手边这台。把两台电脑配对，就能在这台上用那台。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/another-computer.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/another-computer.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/another-computer.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/another-computer.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/another-computer.html">
+<meta property="og:title" content="另一台电脑 · Aries 文档">
+<meta property="og:description" content="登录了 Claude 的，或者性能更好的，往往不是你手边这台。把两台电脑配对，就能在这台上用那台。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../another-computer.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html" aria-current="page">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>另一台电脑</h1>
+<div class="lead"><p>登录了 Claude 的，或者性能更好的，往往不是你手边这台。把两台电脑配对，就能在这台上用那台。</p></div>
+<p><span class="shot"><img src="../../screenshots/app/borrow-light.webp" alt="为新对话选择用谁的智能体：这台电脑的，或 Studio Mac 的" width="2000" height="1280" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/app/borrow-dark.webp" alt="为新对话选择用谁的智能体：这台电脑的，或 Studio Mac 的" width="2000" height="1280" loading="lazy" decoding="async" class="on-dark"></span></p>
+<h2 id="两种用法">两种用法<a class="anchor" href="#%E4%B8%A4%E7%A7%8D%E7%94%A8%E6%B3%95" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th></th>
+<th>借用 Claude</th>
+<th>远程操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>适合</td>
+<td>这台电脑没登录 Claude，甚至没装</td>
+<td>项目本来就在另一台电脑上</td>
+</tr>
+<tr>
+<td>Claude Code 在哪运行</td>
+<td>另一台电脑，用它的登录和额度</td>
+<td>另一台电脑，那边的其他智能体也能用</td>
+</tr>
+<tr>
+<td>文件和命令</td>
+<td><strong>在这台</strong>，你选的文件夹里</td>
+<td>在另一台</td>
+</tr>
+<tr>
+<td>对话</td>
+<td>在这台电脑的项目里</td>
+<td>在另一台，和这台的对话一起列在侧边栏</td>
+</tr>
+</tbody>
+</table></div>
+<p>两台电脑不需要在同一个网络。在同一网络时直接连接，在别处走点对点或中继，端到端加密。两台都要开着 Aries。</p>
+<h2 id="借用-claude">借用 Claude<a class="anchor" href="#%E5%80%9F%E7%94%A8-claude" aria-label="#">#</a></h2>
+<ol>
+<li>在侧边栏顶部的菜单里选「添加主机… › 借用 Claude」，再选附近的电脑。</li>
+<li>电脑不在身边时，粘贴它的链接。链接在那台电脑的「设置 › 连接 › 配对设备 › 只用这台 Mac 的 Claude」里。</li>
+<li>在这台电脑的项目里新建对话，在输入框下方选用谁的智能体。</li>
+</ol>
+<p>智能体只能通过这台电脑的 Aries 工作：在这个文件夹里读写文件、运行命令，看不到另一台电脑的文件、项目和对话。它读到的内容会发到另一台电脑，再由那边发给 Claude。</p>
+<p>命令在限定于这个文件夹的沙箱里运行。要联网、用你的 git 登录，或读取 <code>.env</code> 这类文件时，会先问你。</p>
+<aside class="callout warning"><strong>注意</strong>
+<p>在这个对话框里配对的电脑默认完全信任：它的智能体可以请求在沙箱外、以你的身份运行命令。每次都会先问你，但选了「跳过确认」就什么都不问。如果不是你自己的电脑，请在「设置 › 连接」里关闭。</p>
+</aside>
+<p>想收回某个文件夹，在「设置 › 连接」里点「停止访问」。</p>
+<p>目前只支持 Mac 之间借用，而且只能借 Claude Code。附件只支持图片。</p>
+<h2 id="远程操作">远程操作<a class="anchor" href="#%E8%BF%9C%E7%A8%8B%E6%93%8D%E4%BD%9C" aria-label="#">#</a></h2>
+<ol>
+<li>在另一台电脑上，打开「设置 › 连接 › 配对设备」。</li>
+<li>在这台电脑上，选「添加主机… › 远程操作」，从列表里选它，或粘贴它的链接。</li>
+</ol>
+<p>之后，它的项目和对话会和本机的一起列在侧边栏里。在那里开始的对话就在那台电脑上运行，用的是它的智能体、文件和工具。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/another-computer.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="phone.html"><small>上一篇</small>手机</a>
+<a class="next" href="conversations.html"><small>下一篇</small>对话</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E4%B8%A4%E7%A7%8D%E7%94%A8%E6%B3%95">两种用法</a></li>
+<li class="d2"><a href="#%E5%80%9F%E7%94%A8-claude">借用 Claude</a></li>
+<li class="d2"><a href="#%E8%BF%9C%E7%A8%8B%E6%93%8D%E4%BD%9C">远程操作</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

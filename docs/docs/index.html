@@ -1,0 +1,152 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/en/index.md: edit that and run it again. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aries Docs</title>
+<meta name="description" content="Aries is a free, open source app for running coding agents on your own computer and commanding them from your Mac, iPhone and Android.">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/">
+<meta property="og:title" content="Aries Docs">
+<meta property="og:description" content="Aries is a free, open source app for running coding agents on your own computer and commanding them from your Mac, iPhone and Android.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="docs.js" defer></script>
+</head>
+<body data-index="search-en.json" data-none="Nothing found" data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#text">Skip to the text</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../"><img src="../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">Docs</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Search</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../">Home</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="zh/index.html" lang="zh-CN" hreflang="zh-CN" data-lang="zh">中文</a>
+<button class="icon" id="theme" aria-label="Switch between light and dark" title="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../#download">Download</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="Docs">
+<h2>Get started</h2>
+<ul>
+<li><a href="index.html" aria-current="page">Introduction</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="phone.html">Your phone</a></li>
+<li><a href="another-computer.html">Another computer</a></li>
+</ul>
+<h2>Work with agents</h2>
+<ul>
+<li><a href="conversations.html">Conversations</a></li>
+<li><a href="permissions.html">Permissions</a></li>
+<li><a href="several-agents.html">Several agents, one task</a></li>
+<li><a href="review.html">Review</a></li>
+<li><a href="files-terminals.html">Files, terminals and browser</a></li>
+<li><a href="artifacts.html">Artifacts</a></li>
+</ul>
+<h2>Shared by every agent</h2>
+<ul>
+<li><a href="memory.html">Shared memory</a></li>
+<li><a href="skills-mcp.html">Skills and MCP</a></li>
+<li><a href="secrets.html">Secrets and variables</a></li>
+<li><a href="computer-use.html">Computer use</a></li>
+</ul>
+<h2>Day to day</h2>
+<ul>
+<li><a href="automations.html">Automations</a></li>
+<li><a href="usage.html">Usage and limits</a></li>
+<li><a href="notifications.html">Notifications and the notch</a></li>
+<li><a href="dictation.html">Dictation</a></li>
+</ul>
+<h2>Reference</h2>
+<ul>
+<li><a href="agents.html">Agents and providers</a></li>
+<li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+<li><a href="data-security.html">Your data</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>Introduction</h1>
+<div class="lead"><p>Aries is a free, open source app for running coding agents on your own computer and commanding them from your Mac, iPhone and Android.</p></div>
+<p><span class="shot"><img src="../screenshots/app/conversation-light.webp" alt="A finished turn in Aries: the plan, the edits and the test run in the conversation, the diff in the Changes panel" width="2320" height="1420" loading="lazy" decoding="async" class="on-light"><img src="../screenshots/app/conversation-dark.webp" alt="A finished turn in Aries: the plan, the edits and the test run in the conversation, the diff in the Changes panel" width="2320" height="1420" loading="lazy" decoding="async" class="on-dark"></span></p>
+<p>You already have the agents: Claude Code, Codex, Gemini CLI, Antigravity, Grok Build, DeepSeek Harness. Aries runs them through a small service on your Mac and gives you one place to start them, follow their work, answer their questions and review what they changed. Your phone talks to the same service, so a conversation started at the desk goes on in your pocket.</p>
+<h2 id="what-you-can-do-with-it">What you can do with it<a class="anchor" href="#what-you-can-do-with-it" aria-label="#">#</a></h2>
+<ul>
+<li><strong>Run any agent in one window.</strong> Each conversation has its own agent, model, thinking effort and permissions, in a folder or on a git worktree of its own. See <a href="conversations.html">Conversations</a>.</li>
+<li><strong>Split a task between agents.</strong> One conversation hands parts of its work to agents of other providers, then has others review it. See <a href="several-agents.html">Several agents, one task</a>.</li>
+<li><strong>Review before it lands.</strong> Read the diffs, comment on a line, send the comments back, commit, and merge the pull request. See <a href="review.html">Review</a>.</li>
+<li><strong>Leave the desk.</strong> Approve, answer and start work from your phone. See <a href="phone.html">Your phone</a>.</li>
+<li><strong>Use another computer.</strong> Borrow its Claude for a folder here, or work on its projects from here. See <a href="another-computer.html">Another computer</a>.</li>
+<li><strong>Set things up once.</strong> Memory, skills, MCP servers and keys are shared by every agent. See <a href="memory.html">Shared memory</a>.</li>
+</ul>
+<h2 id="how-it-fits-together">How it fits together<a class="anchor" href="#how-it-fits-together" aria-label="#">#</a></h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The service</td>
+<td>Runs on your Mac, starts the agents and keeps the conversations. It comes with the app.</td>
+</tr>
+<tr>
+<td>The Mac app</td>
+<td>The window: conversations, changes, terminals, files, settings.</td>
+</tr>
+<tr>
+<td>The phone app</td>
+<td>The same conversations on iPhone, iPad and Android, connected to your Mac.</td>
+</tr>
+</tbody>
+</table></div>
+<p>An agent in Aries is the same command-line program you would run in a terminal, with its own sign-in and its own settings. Aries has no account to create and adds no model of its own: what you use counts towards the plan or the API key you already have.</p>
+<h2 id="words-used-here">Words used here<a class="anchor" href="#words-used-here" aria-label="#">#</a></h2>
+<ul>
+<li><strong>Project</strong>: a folder on your computer, usually a git repository.</li>
+<li><strong>Conversation</strong>: one agent at work in a project. It keeps its history, and you can go on with it at any time.</li>
+<li><strong>Worktree</strong>: a second checkout of the same repository on its own branch, so that two agents do not edit the same files.</li>
+<li><strong>Provider</strong>: where an agent comes from, such as Claude Code or Codex, or an account or API endpoint you added.</li>
+<li><strong>Host</strong>: a computer running Aries. Your phone, or another Mac, can connect to several.</li>
+</ul>
+<h2 id="next">Next<a class="anchor" href="#next" aria-label="#">#</a></h2>
+<p><a href="install.html">Install Aries</a>, then follow the <a href="quick-start.html">quick start</a>.</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/en/index.md">Edit this page on GitHub</a>
+<div class="beside">
+<span></span>
+<a class="next" href="install.html"><small>Next</small>Install</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="On this page"><h2>On this page</h2>
+<ul>
+<li class="d2"><a href="#what-you-can-do-with-it">What you can do with it</a></li>
+<li class="d2"><a href="#how-it-fits-together">How it fits together</a></li>
+<li class="d2"><a href="#words-used-here">Words used here</a></li>
+<li class="d2"><a href="#next">Next</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="Search">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

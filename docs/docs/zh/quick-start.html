@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/quick-start.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>快速上手 · Aries 文档</title>
+<meta name="description" content="从刚装好，到审查完第一个改动，只要几分钟。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/quick-start.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/quick-start.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/quick-start.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/quick-start.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/quick-start.html">
+<meta property="og:title" content="快速上手 · Aries 文档">
+<meta property="og:description" content="从刚装好，到审查完第一个改动，只要几分钟。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../quick-start.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html" aria-current="page">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>快速上手</h1>
+<div class="lead"><p>从刚装好，到审查完第一个改动，只要几分钟。</p></div>
+<h2 id="1-确认智能体可用">1. 确认智能体可用<a class="anchor" href="#1-%E7%A1%AE%E8%AE%A4%E6%99%BA%E8%83%BD%E4%BD%93%E5%8F%AF%E7%94%A8" aria-label="#">#</a></h2>
+<p>打开「设置 › 服务商」（<kbd>⌘,</kbd>）。已安装并登录的智能体可以直接用。其他的，页面上有安装或登录按钮。</p>
+<h2 id="2-添加项目">2. 添加项目<a class="anchor" href="#2-%E6%B7%BB%E5%8A%A0%E9%A1%B9%E7%9B%AE" aria-label="#">#</a></h2>
+<p>按 <kbd>⇧⌘O</kbd> 选一个文件夹，或者点侧边栏里的「添加项目」。git 仓库最合适，可以用 worktree，也能审查改动；普通文件夹也行。</p>
+<p>如果你一直在终端里用智能体，「导入」可以把那些项目和对话带进来。</p>
+<h2 id="3-开始对话">3. 开始对话<a class="anchor" href="#3-%E5%BC%80%E5%A7%8B%E5%AF%B9%E8%AF%9D" aria-label="#">#</a></h2>
+<p>按 <kbd>⌘N</kbd>，在输入框里写下要做的事。在输入框下方选：</p>
+<ul>
+<li><strong>项目</strong>，以及智能体是直接在文件夹里工作，还是在新的 <strong>worktree</strong> 上；</li>
+<li><strong>智能体和模型</strong>，以及思考深度；</li>
+<li><strong>权限模式</strong>，决定它做什么不用问你。刚开始建议用「每次询问」。见<a href="permissions.html">权限</a>。</li>
+</ul>
+<p>输入 <code>@</code> 可以引用文件，图片粘贴或拖到文字中间就行。按 <kbd>Return</kbd> 发送。</p>
+<h2 id="4-看它工作">4. 看它工作<a class="anchor" href="#4-%E7%9C%8B%E5%AE%83%E5%B7%A5%E4%BD%9C" aria-label="#">#</a></h2>
+<p>智能体的话会实时出现，连续的步骤收成一行，点开能看到每一步。需要你决定时，对话里会出现卡片：允许或拒绝命令、批准计划、回答问题。</p>
+<p>不用一直盯着。智能体完成或需要你时，Aries 会发通知，侧边栏里那一行也会出现举手的标记。</p>
+<h2 id="5-审查改动">5. 审查改动<a class="anchor" href="#5-%E5%AE%A1%E6%9F%A5%E6%94%B9%E5%8A%A8" aria-label="#">#</a></h2>
+<p>按 <kbd>⇧⌘D</kbd> 打开更改。点某一行可以写评论，写完一起发回给智能体。满意之后，在同一个地方提交、推送、创建 PR。见<a href="review.html">审查改动</a>。</p>
+<h2 id="6-带着走">6. 带着走<a class="anchor" href="#6-%E5%B8%A6%E7%9D%80%E8%B5%B0" aria-label="#">#</a></h2>
+<p>打开「设置 › 连接 › 配对设备」，用手机应用扫码。同一个对话就在手机上，它的下一个问题也会发到手机上。见<a href="phone.html">手机</a>。</p>
+<h2 id="早点知道会更顺手">早点知道会更顺手<a class="anchor" href="#%E6%97%A9%E7%82%B9%E7%9F%A5%E9%81%93%E4%BC%9A%E6%9B%B4%E9%A1%BA%E6%89%8B" aria-label="#">#</a></h2>
+<ul>
+<li><kbd>⌘K</kbd> 可以找到任何对话、项目和操作。</li>
+<li><kbd>Esc</kbd> 停止智能体。</li>
+<li><kbd>⌘J</kbd> 在项目文件夹里打开终端。</li>
+<li>全部按键见<a href="shortcuts.html">键盘快捷键</a>。</li>
+</ul>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/quick-start.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="install.html"><small>上一篇</small>安装</a>
+<a class="next" href="phone.html"><small>下一篇</small>手机</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#1-%E7%A1%AE%E8%AE%A4%E6%99%BA%E8%83%BD%E4%BD%93%E5%8F%AF%E7%94%A8">1. 确认智能体可用</a></li>
+<li class="d2"><a href="#2-%E6%B7%BB%E5%8A%A0%E9%A1%B9%E7%9B%AE">2. 添加项目</a></li>
+<li class="d2"><a href="#3-%E5%BC%80%E5%A7%8B%E5%AF%B9%E8%AF%9D">3. 开始对话</a></li>
+<li class="d2"><a href="#4-%E7%9C%8B%E5%AE%83%E5%B7%A5%E4%BD%9C">4. 看它工作</a></li>
+<li class="d2"><a href="#5-%E5%AE%A1%E6%9F%A5%E6%94%B9%E5%8A%A8">5. 审查改动</a></li>
+<li class="d2"><a href="#6-%E5%B8%A6%E7%9D%80%E8%B5%B0">6. 带着走</a></li>
+<li class="d2"><a href="#%E6%97%A9%E7%82%B9%E7%9F%A5%E9%81%93%E4%BC%9A%E6%9B%B4%E9%A1%BA%E6%89%8B">早点知道会更顺手</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>

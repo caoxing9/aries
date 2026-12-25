@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/caoxing9/aries/actions/workflows/ci.yml"><img src="https://github.com/caoxing9/aries/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/github/v/release/caoxing9/aries" alt="Release"></a>
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="https://caoxing9.github.io/aries/docs/">Docs</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -88,7 +88,7 @@ Borrowing works between Macs, with Claude Code only for now. It takes pictures b
   cloud service of your own
 - **Self-updating**: a sidebar button appears when a new release is out
 
-See the [native service guide](docs/native-service.md) for what the host service covers, and [`desktop/README.md`](desktop/README.md) for what the Mac app does.
+How to use each of these is in the [documentation](https://caoxing9.github.io/aries/docs/). See the [native service guide](docs/native-service.md) for what the host service covers, and [`desktop/README.md`](desktop/README.md) for what the Mac app does.
 
 ### A closer look
 

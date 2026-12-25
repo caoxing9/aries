@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- Made by docs/docs/build.mjs from src/zh/notifications.md: edit that and run it again. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通知与刘海 · Aries 文档</title>
+<meta name="description" content="智能体工作时，你可以去做别的。需要你时，Aries 会告诉你。">
+<link rel="canonical" href="https://caoxing9.github.io/aries/docs/zh/notifications.html">
+<link rel="alternate" hreflang="en" href="https://caoxing9.github.io/aries/docs/notifications.html">
+<link rel="alternate" hreflang="zh-CN" href="https://caoxing9.github.io/aries/docs/zh/notifications.html">
+<link rel="alternate" hreflang="x-default" href="https://caoxing9.github.io/aries/docs/notifications.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Aries">
+<meta property="og:url" content="https://caoxing9.github.io/aries/docs/zh/notifications.html">
+<meta property="og:title" content="通知与刘海 · Aries 文档">
+<meta property="og:description" content="智能体工作时，你可以去做别的。需要你时，Aries 会告诉你。">
+<meta property="og:image" content="https://caoxing9.github.io/aries/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../icon.png">
+<link rel="stylesheet" href="../docs.css">
+<script>try{var m=localStorage.getItem('aries.site.theme');if(m)document.documentElement.dataset.theme=m}catch(e){}</script>
+<script src="../docs.js" defer></script>
+</head>
+<body data-index="../search-zh.json" data-none="没有找到" data-copy="复制" data-copied="已复制">
+<a class="skip" href="#text">跳到正文</a>
+<header class="top">
+<button class="icon" id="menu" aria-label="目录" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="brand" href="../../"><img src="../../icon.png" alt="" width="26" height="26">Aries</a>
+<a class="section" href="index.html">文档</a>
+<button class="find" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+<nav class="links">
+<a class="wide" href="../../">首页</a>
+<a class="wide" href="https://github.com/caoxing9/aries">GitHub</a>
+<a id="lang" href="../notifications.html" lang="en" hreflang="en" data-lang="en">English</a>
+<button class="icon" id="theme" aria-label="切换浅色和深色" title="切换浅色和深色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+<a class="download" href="../../#download">下载</a>
+</nav>
+</header>
+<div class="frame">
+<nav class="side" id="side" aria-label="文档">
+<h2>开始使用</h2>
+<ul>
+<li><a href="index.html">认识 Aries</a></li>
+<li><a href="install.html">安装</a></li>
+<li><a href="quick-start.html">快速上手</a></li>
+<li><a href="phone.html">手机</a></li>
+<li><a href="another-computer.html">另一台电脑</a></li>
+</ul>
+<h2>和智能体一起工作</h2>
+<ul>
+<li><a href="conversations.html">对话</a></li>
+<li><a href="permissions.html">权限</a></li>
+<li><a href="several-agents.html">多个智能体协作</a></li>
+<li><a href="review.html">审查改动</a></li>
+<li><a href="files-terminals.html">文件、终端和浏览器</a></li>
+<li><a href="artifacts.html">产物</a></li>
+</ul>
+<h2>所有智能体共用</h2>
+<ul>
+<li><a href="memory.html">共享记忆</a></li>
+<li><a href="skills-mcp.html">Skills 与 MCP</a></li>
+<li><a href="secrets.html">密钥与变量</a></li>
+<li><a href="computer-use.html">操作电脑</a></li>
+</ul>
+<h2>日常使用</h2>
+<ul>
+<li><a href="automations.html">自动化</a></li>
+<li><a href="usage.html">用量与限制</a></li>
+<li><a href="notifications.html" aria-current="page">通知与刘海</a></li>
+<li><a href="dictation.html">听写</a></li>
+</ul>
+<h2>参考</h2>
+<ul>
+<li><a href="agents.html">智能体与服务商</a></li>
+<li><a href="shortcuts.html">键盘快捷键</a></li>
+<li><a href="data-security.html">你的数据</a></li>
+<li><a href="troubleshooting.html">常见问题</a></li>
+</ul>
+</nav>
+<main id="text">
+<article>
+<h1>通知与刘海</h1>
+<div class="lead"><p>智能体工作时，你可以去做别的。需要你时，Aries 会告诉你。</p></div>
+<p><span class="shot"><img src="../../screenshots/island-light.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成" width="3360" height="1400" loading="lazy" decoding="async" class="on-light"><img src="../../screenshots/island-dark.webp" alt="刘海处展开的灵动岛：一个对话在等审批，两个在运行，一个已完成" width="3360" height="1400" loading="lazy" decoding="async" class="on-dark"></span></p>
+<h2 id="刘海处">刘海处<a class="anchor" href="#%E5%88%98%E6%B5%B7%E5%A4%84" aria-label="#">#</a></h2>
+<p>智能体工作时，Mac 的刘海处会有显示。把鼠标移上去会展开列表：哪些在运行，哪些在等你，各套餐还剩多少。不用打开窗口，就能在这里批准命令。</p>
+<p>没有刘海的 Mac，会在智能体运行时于菜单栏下方显示一个小胶囊。设置里的「在刘海显示智能体状态」可以关掉它们。</p>
+<h2 id="在-mac-上">在 Mac 上<a class="anchor" href="#%E5%9C%A8-mac-%E4%B8%8A" aria-label="#">#</a></h2>
+<p>智能体完成、失败或需要你时会发通知，除非你正看着那个对话。程序坞图标上的数字是等你回答的个数，<kbd>⌘I</kbd> 会把它们列出来。</p>
+<h2 id="在手机上">在手机上<a class="anchor" href="#%E5%9C%A8%E6%89%8B%E6%9C%BA%E4%B8%8A" aria-label="#">#</a></h2>
+<p>无论在哪里，手机都会收到同样的通知。在 iPhone 上，锁屏和灵动岛显示智能体正在做什么，Apple Watch 也会显示通知。</p>
+<p>通知的内容在 Mac 上加密，到手机上才解开。如果别人可能看到你的屏幕，在手机应用的设置里开启「隐藏内容」，通知就不显示具体文字。</p>
+<h2 id="少一些打扰">少一些打扰<a class="anchor" href="#%E5%B0%91%E4%B8%80%E4%BA%9B%E6%89%93%E6%89%B0" aria-label="#">#</a></h2>
+<p>在对话的菜单里静音，它完成一轮时就不再提醒；提问、审批和失败仍会通知。哪些事需要通知，在「设置 › 通用」里选。</p>
+</article>
+<footer>
+<a class="edit" href="https://github.com/caoxing9/aries/edit/main/docs/docs/src/zh/notifications.md">在 GitHub 上编辑此页</a>
+<div class="beside">
+<a class="prev" href="usage.html"><small>上一篇</small>用量与限制</a>
+<a class="next" href="dictation.html"><small>下一篇</small>听写</a>
+</div>
+</footer>
+</main>
+<nav class="toc" aria-label="本页内容"><h2>本页内容</h2>
+<ul>
+<li class="d2"><a href="#%E5%88%98%E6%B5%B7%E5%A4%84">刘海处</a></li>
+<li class="d2"><a href="#%E5%9C%A8-mac-%E4%B8%8A">在 Mac 上</a></li>
+<li class="d2"><a href="#%E5%9C%A8%E6%89%8B%E6%9C%BA%E4%B8%8A">在手机上</a></li>
+<li class="d2"><a href="#%E5%B0%91%E4%B8%80%E4%BA%9B%E6%89%93%E6%89%B0">少一些打扰</a></li>
+</ul></nav>
+</div>
+<dialog id="search" aria-label="搜索">
+<label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档"></label>
+<ul></ul>
+</dialog>
+</body>
+</html>
