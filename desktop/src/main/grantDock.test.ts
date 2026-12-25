@@ -66,7 +66,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-const { FAST_POLL_MS, IDLE_POLL_MS, STABLE_POLL_MS, placeDock, showGrantDock, stopGrantDock } =
+const { FAST_POLL_MS, GRANT_POLL_MS, IDLE_POLL_MS, STABLE_POLL_MS, placeDock, showGrantDock, stopGrantDock } =
   await import('./grantDock')
 
 const area = { x: 0, y: 25, width: 1440, height: 875 }
@@ -210,5 +210,29 @@ describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & adap
     expect(last()).toMatchObject({ leaving: true })
     await vi.advanceTimersByTimeAsync(400)
     expect(window.destroyed).toBe(true)
+  })
+
+  it('polls fast before System Settings appears and checks granted() on a decoupled 300ms timer', async () => {
+    vi.useFakeTimers()
+    let isGranted = false
+    const onGranted = vi.fn()
+    const run = showGrantDock([step('Accessibility', () => isGranted)], onGranted)
+    pendingThumbs[0](null)
+    await run
+
+    expect(FAST_POLL_MS).toBe(300)
+    expect(STABLE_POLL_MS).toBe(650)
+    expect(execFileCalls).toHaveLength(1)
+
+    execFileCalls[0](null)
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
+    expect(execFileCalls).toHaveLength(2)
+
+    execFileCalls[1]({ x: 200, y: 100, width: 700, height: 500, active: false })
+    await vi.advanceTimersByTimeAsync(0)
+    isGranted = true
+    await vi.advanceTimersByTimeAsync(GRANT_POLL_MS)
+    expect(onGranted).toHaveBeenCalledTimes(1)
+    expect(execFileCalls).toHaveLength(2)
   })
 })

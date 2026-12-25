@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { type FSWatcher, watch } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
 import { AgentsGate } from './agentsOnly'
@@ -69,6 +70,7 @@ export interface BridgeOptions {
 
 const NOT_PAIRED = 'This device is not paired with this computer. Pair it again.'
 const REFUSED_AT_ONCE = 32
+const RELAY_RECHECK_MS = 10_000
 
 interface State {
   privateKey: Uint8Array
@@ -547,11 +549,30 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const park = () =>
       new Promise<void>((resolve) => {
         if (this.stopped) return resolve()
-        this.relayWake = () => {
+        let settled = false
+        let watcher: FSWatcher | null = null
+        const done = () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          watcher?.close()
           this.relayWake = null
           wait = 1000
           resolve()
         }
+        const timer = setTimeout(done, RELAY_RECHECK_MS)
+        try {
+          watcher = watch(firstSpaceHome(), { persistent: false }, (_event, name) => {
+            if (!name || name === 'config.json') done()
+          })
+          watcher.on('error', () => {
+            watcher?.close()
+            watcher = null
+          })
+        } catch {
+          watcher = null
+        }
+        this.relayWake = done
       })
     while (!this.stopped) {
       const target = relayTarget()

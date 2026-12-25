@@ -10,7 +10,6 @@ type Json = Record<string, unknown>
 
 const MAX_DIFF_BYTES = 2 * 1024 * 1024
 const ACTIONS = ['merge', 'squash', 'rebase', 'draft', 'ready', 'close', 'reopen']
-const GH_MISS_TTL_MS = 60_000
 const REPO_CONCURRENCY = 6
 
 export function validRepo(repo: unknown): repo is string {
@@ -27,19 +26,12 @@ export function repoOfRemote(remote: string): string | null {
   return validRepo(repo) ? repo : null
 }
 
-let cachedGh: string | null | undefined
-let cachedGhAt = 0
+let cachedGh: string | null = null
 let cachedGhEnvPath: string | undefined
 
 function ghPath(): string | null {
   const envPath = process.env.PATH
-  if (
-    cachedGh !== undefined &&
-    cachedGhEnvPath === envPath &&
-    (cachedGh !== null || Date.now() - cachedGhAt < GH_MISS_TTL_MS)
-  ) {
-    return cachedGh
-  }
+  if (cachedGh && cachedGhEnvPath === envPath) return cachedGh
   const home = homedir()
   const dirs = [
     '/opt/homebrew/bin',
@@ -49,10 +41,10 @@ function ghPath(): string | null {
     join(home, 'bin'),
     ...(envPath ?? '').split(delimiter).filter(Boolean),
   ]
-  cachedGh = dirs.map((d) => join(d, 'gh')).find((p) => existsSync(p)) ?? null
-  cachedGhAt = Date.now()
-  cachedGhEnvPath = envPath
-  return cachedGh
+  const found = dirs.map((d) => join(d, 'gh')).find((p) => existsSync(p)) ?? null
+  cachedGh = found
+  cachedGhEnvPath = found ? envPath : undefined
+  return found
 }
 
 function exec(
@@ -87,7 +79,7 @@ async function gh(args: string[]): Promise<string> {
   const path = ghPath()
   if (!path) throw new Error('GitHub CLI (gh) is not installed on the computer: brew install gh, then gh auth login')
   const out = await exec(path, args)
-  if (out.errno === 'ENOENT') cachedGh = undefined
+  if (out.errno === 'ENOENT') cachedGh = null
   if (out.code === 0) return out.stdout
   if (out.stderr.includes('gh auth login'))
     throw new Error('GitHub CLI on the computer is not signed in: run gh auth login')

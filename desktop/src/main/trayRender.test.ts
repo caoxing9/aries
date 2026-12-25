@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { decodePngAlpha, renderTrayPillPng } from './trayRender'
+import { decodePngAlpha, drawTrayText, renderTrayPillPng } from './trayRender'
 
 vi.mock('electron', () => ({
   app: { name: 'Aries', isPackaged: false, on: () => {} },
@@ -36,6 +36,17 @@ describe('trayRender', () => {
     expect(one.readUInt32BE(20)).toBe(44)
     expect(many.readUInt32BE(20)).toBe(44)
     expect(many.readUInt32BE(16)).toBeGreaterThan(one.readUInt32BE(16))
+
+    const narrow = renderTrayPillPng({ waiting: 11, running: 0, failed: 0, limited: 0, done: 0, side: 'left' }, mark)
+    const wide = renderTrayPillPng({ waiting: 88, running: 0, failed: 0, limited: 0, done: 0, side: 'left' }, mark)
+    expect(narrow.readUInt32BE(16)).toBeLessThan(wide.readUInt32BE(16))
+
+    const canvas = new Uint8Array(260 * 44 * 4)
+    const advance = drawTrayText(canvas, 260, 44, '0123456789+', 4)
+    expect(advance).toBeGreaterThan(180)
+    let lit = 0
+    for (let i = 3; i < canvas.length; i += 4) if (canvas[i] > 128) lit += 1
+    expect(lit).toBeGreaterThan(500)
   })
 })
 

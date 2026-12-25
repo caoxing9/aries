@@ -157,10 +157,11 @@ vi.mock('./window', () => ({
 
 import { setUpIsland } from './island'
 
-describe.skipIf(process.platform !== 'darwin')('island tray popover double-click during load', () => {
+describe.skipIf(process.platform !== 'darwin')('island tray popover lifecycle', () => {
   const prevE2e = process.env.ARIES_E2E
 
   beforeEach(() => {
+    vi.useFakeTimers()
     delete process.env.ARIES_E2E
     ipcOn.clear()
     ipcHandle.clear()
@@ -171,11 +172,12 @@ describe.skipIf(process.platform !== 'darwin')('island tray popover double-click
 
   afterEach(() => {
     ipcOn.get('island:menuBar')?.({}, false)
+    vi.useRealTimers()
     if (prevE2e === undefined) delete process.env.ARIES_E2E
     else process.env.ARIES_E2E = prevE2e
   })
 
-  it('cancels pending show instead of showing an unsized window on double-click before island:size', () => {
+  it('keeps pending cold show armed on double-click before island:size without flashing unsized window', () => {
     ipcOn.get('island:menuBar')?.({}, true)
     expect(createdTrays).toHaveLength(1)
     const tray = createdTrays[0]
@@ -189,25 +191,76 @@ describe.skipIf(process.platform !== 'darwin')('island tray popover double-click
     expect(popover.show).not.toHaveBeenCalled()
 
     ipcOn.get('island:size')?.({ sender: popover.webContents }, 240)
-    expect(popover.show).not.toHaveBeenCalled()
-
-    tray.emit('click')
     expect(popover.show).toHaveBeenCalledTimes(1)
     expect(popover.getBounds().height).toBe(240)
+
+    tray.emit('click')
+    expect(popover.hide).toHaveBeenCalledTimes(1)
   })
 
-  it('re-arms pending show on triple-click before island:size arrives without flashing blank window', () => {
+  it('sends island:state before island:place on island:ready', () => {
+    ipcOn.get('island:menuBar')?.({}, true)
+    const sampleState = {
+      rows: [],
+      waiting: 1,
+      running: 0,
+      failed: 0,
+      limited: 0,
+      done: 0,
+      zh: false,
+      bump: 1,
+      usage: [],
+    }
+    ipcOn.get('island:push')?.({}, sampleState)
+
+    const tray = createdTrays[0]
+    tray.emit('click')
+    const popover = createdWindows[0]
+    ipcOn.get('island:ready')?.({ sender: popover.webContents })
+
+    const channels = popover.webContents.send.mock.calls.map(([ch]) => ch)
+    expect(channels).toEqual(['island:state', 'island:place'])
+  })
+
+  it('warms popover lazily after idle and syncs dirty state before showing', () => {
+    const stateA = { rows: [], waiting: 0, running: 1, failed: 0, limited: 0, done: 0, zh: false, bump: 1, usage: [] }
+    const stateB = { rows: [], waiting: 2, running: 1, failed: 0, limited: 0, done: 0, zh: false, bump: 2, usage: [] }
+    ipcOn.get('island:push')?.({}, stateA)
     ipcOn.get('island:menuBar')?.({}, true)
     const tray = createdTrays[0]
 
-    tray.emit('click')
+    expect(createdWindows).toHaveLength(0)
+    vi.advanceTimersByTime(1500)
+    expect(createdWindows).toHaveLength(1)
     const popover = createdWindows[0]
-    tray.emit('click')
-    tray.emit('click')
     expect(popover.show).not.toHaveBeenCalled()
 
-    ipcOn.get('island:size')?.({ sender: popover.webContents }, 180)
+    ipcOn.get('island:ready')?.({ sender: popover.webContents })
+    ipcOn.get('island:size')?.({ sender: popover.webContents }, 160)
+    expect(popover.show).not.toHaveBeenCalled()
+
+    tray.emit('click')
     expect(popover.show).toHaveBeenCalledTimes(1)
-    expect(popover.getBounds().height).toBe(180)
+    expect(popover.getBounds().height).toBe(160)
+
+    popover.emit('blur')
+    vi.advanceTimersByTime(400)
+    ipcOn.get('island:push')?.({}, stateB)
+
+    tray.emit('click')
+    expect(popover.show).toHaveBeenCalledTimes(1)
+    expect(popover.webContents.send).toHaveBeenLastCalledWith('island:state', stateB)
+
+    ipcOn.get('island:size')?.({ sender: popover.webContents }, 220)
+    expect(popover.show).toHaveBeenCalledTimes(2)
+    expect(popover.getBounds().height).toBe(220)
+
+    popover.emit('blur')
+    vi.advanceTimersByTime(400)
+    ipcOn.get('island:push')?.({}, { ...stateB, bump: 3 })
+    tray.emit('click')
+    expect(popover.show).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(150)
+    expect(popover.show).toHaveBeenCalledTimes(3)
   })
 })

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,10 +8,16 @@ import {
   compactState,
   createFileState,
   createSeenKeys,
+  dropSeenForStates,
   ingestEntry,
+  localUsage,
+  measureSpaces,
   monthCostStates,
   pruneSeenKeys,
   readLines,
+  resetUsageCaches,
+  setSpaceCap,
+  spaceSpend,
 } from './usageScan'
 
 const dirs: string[] = []
@@ -232,5 +238,186 @@ describe('compacted usage buckets', () => {
     expect(seen.has('long-turn')).toBe(true)
     pruneSeenKeys(seen, start + 31 * DAY, utc)
     expect(seen.has('long-turn')).toBe(false)
+  })
+
+  it('preserves shared history on still-cached fork files when parent file is evicted', () => {
+    const DAY = 86_400
+    const now = 1_794_830_400
+    const oldest = now - 31 * DAY
+    const utc = () => 0
+    const mk = (at: number, output: number, key: string): Entry => ({
+      at,
+      source: 'claude',
+      model: 'claude-opus-5-5',
+      tokens: { input: 2000, output, cacheRead: 4000, cacheWrite: 200 },
+      key,
+    })
+
+    const shared1 = mk(now - 5 * DAY, 80, 'fork-shared-1')
+    const shared2 = mk(now - 4 * DAY, 110, 'fork-shared-2')
+    const forkOwn = mk(now - 1 * DAY, 90, 'fork-own-3')
+
+    const seen = createSeenKeys()
+    const parent = createFileState()
+    parent.modified = (now - 3600) * 1000
+    ingestEntry(parent, shared1, oldest, now, utc, seen)
+    ingestEntry(parent, shared2, oldest, now, utc, seen)
+    compactState(parent, now, oldest, utc, seen)
+
+    const fork = createFileState()
+    fork.modified = (now - 1800) * 1000
+    ingestEntry(fork, shared1, oldest, now, utc, seen)
+    ingestEntry(fork, shared2, oldest, now, utc, seen)
+    ingestEntry(fork, forkOwn, oldest, now, utc, seen)
+    compactState(fork, now, oldest, utc, seen)
+
+    const expectedAll = aggregate([shared1, shared2, forkOwn], now, utc)
+    expectedAll.files = 2
+    expect(aggregateStates([parent, fork], now, utc, seen)).toEqual(expectedAll)
+
+    dropSeenForStates(seen, new Set([parent]))
+    const expectedAfterDrop = aggregate([shared1, shared2, forkOwn], now, utc)
+    expectedAfterDrop.files = 1
+    expect(aggregateStates([fork], now, utc, seen)).toEqual(expectedAfterDrop)
+    expect(monthCostStates([fork], now, utc, seen)).toBeCloseTo(monthCost([shared1, shared2, forkOwn], now, utc), 10)
+
+    compactState(fork, now, oldest, utc, seen)
+    expect(fork.suppressed.size).toBe(0)
+    expect(aggregateStates([fork], now, utc, seen)).toEqual(expectedAfterDrop)
+    expect(monthCostStates([fork], now, utc, seen)).toBeCloseTo(monthCost([shared1, shared2, forkOwn], now, utc), 10)
+  })
+
+  it('scopes deduplication to matched states so cross-space forks count their own spend accurately', () => {
+    const DAY = 86_400
+    const now = 1_794_830_400
+    const oldest = now - 31 * DAY
+    const utc = () => 0
+    const mk = (at: number, output: number, key: string): Entry => ({
+      at,
+      source: 'claude',
+      model: 'claude-opus-5-5',
+      tokens: { input: 2000, output, cacheRead: 4000, cacheWrite: 200 },
+      key,
+    })
+
+    const shared1 = mk(now - 3 * DAY, 80, 'cross-1')
+    const shared2 = mk(now - 2 * DAY, 120, 'cross-2')
+    const forkBOwn = mk(now - 1 * DAY, 60, 'cross-b-own')
+    const forkCOwn = mk(now - 1 * DAY, 70, 'cross-c-own')
+
+    const seen = createSeenKeys()
+    const spaceAParent = createFileState()
+    spaceAParent.modified = (now - 3600) * 1000
+    ingestEntry(spaceAParent, shared1, oldest, now, utc, seen)
+    ingestEntry(spaceAParent, shared2, oldest, now, utc, seen)
+    compactState(spaceAParent, now, oldest, utc, seen)
+
+    const spaceBFork1 = createFileState()
+    spaceBFork1.modified = (now - 1800) * 1000
+    ingestEntry(spaceBFork1, shared1, oldest, now, utc, seen)
+    ingestEntry(spaceBFork1, shared2, oldest, now, utc, seen)
+    ingestEntry(spaceBFork1, forkBOwn, oldest, now, utc, seen)
+    compactState(spaceBFork1, now, oldest, utc, seen)
+
+    const spaceBFork2 = createFileState()
+    spaceBFork2.modified = (now - 1800) * 1000
+    ingestEntry(spaceBFork2, shared1, oldest, now, utc, seen)
+    ingestEntry(spaceBFork2, shared2, oldest, now, utc, seen)
+    ingestEntry(spaceBFork2, forkCOwn, oldest, now, utc, seen)
+    compactState(spaceBFork2, now, oldest, utc, seen)
+
+    expect(monthCostStates([spaceBFork1], now, utc, seen)).toBeCloseTo(
+      monthCost([shared1, shared2, forkBOwn], now, utc),
+      10,
+    )
+    expect(monthCostStates([spaceBFork1, spaceBFork2], now, utc, seen)).toBeCloseTo(
+      monthCost([shared1, shared2, forkBOwn, forkCOwn], now, utc),
+      10,
+    )
+    expect(monthCostStates([spaceAParent, spaceBFork1, spaceBFork2], now, utc, seen)).toBeCloseTo(
+      monthCost([shared1, shared2, forkBOwn, forkCOwn], now, utc),
+      10,
+    )
+  })
+
+  it('tracks cross-space fork spend and survives parent deletion end-to-end in localUsage and measureSpaces', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-e2e-'))
+    dirs.push(root)
+    const claudeDir = join(root, 'claude')
+    const codexDir = join(root, 'codex')
+    const dataDir = join(root, 'data')
+    const spaceA = join(root, 'space-a')
+    const spaceB = join(root, 'space-b')
+    const projDir = join(claudeDir, 'projects', 'proj')
+    mkdirSync(projDir, { recursive: true })
+    mkdirSync(join(spaceA, 'agents'), { recursive: true })
+    mkdirSync(join(spaceB, 'agents'), { recursive: true })
+
+    const prevClaude = process.env.CLAUDE_CONFIG_DIR
+    const prevCodex = process.env.CODEX_HOME
+    const prevData = process.env.ARIES_DATA_DIR
+    const prevE2e = process.env.ARIES_E2E
+    process.env.CLAUDE_CONFIG_DIR = claudeDir
+    process.env.CODEX_HOME = codexDir
+    process.env.ARIES_DATA_DIR = dataDir
+    process.env.ARIES_E2E = '1'
+    resetUsageCaches()
+    try {
+      const ts = new Date(Date.now() - 3600 * 1000).toISOString()
+      const line = (id: string, input: number, output: number) =>
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: ts,
+          requestId: `req-${id}`,
+          message: {
+            id: `msg-${id}`,
+            model: 'claude-opus-5-5',
+            usage: {
+              input_tokens: input,
+              output_tokens: output,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
+          },
+        })
+
+      const parentId = '11111111-1111-4111-8111-111111111111'
+      const forkId = '22222222-2222-4222-8222-222222222222'
+      const parentPath = join(projDir, `${parentId}.jsonl`)
+      const forkPath = join(projDir, `${forkId}.jsonl`)
+      const sharedLine = line('shared', 500_000, 50_000)
+      const forkLine = line('fork-only', 250_000, 25_000)
+      writeFileSync(parentPath, `${sharedLine}\n`)
+      writeFileSync(forkPath, `${sharedLine}\n${forkLine}\n`)
+      writeFileSync(join(spaceA, 'agents', 'a.json'), JSON.stringify({ persistence: { sessionId: parentId } }))
+      writeFileSync(join(spaceB, 'agents', 'b.json'), JSON.stringify({ persistence: { sessionId: forkId } }))
+
+      await setSpaceCap(spaceA, 100)
+      await setSpaceCap(spaceB, 100)
+      await measureSpaces()
+      const sharedCost = (500_000 * 4 + 50_000 * 20) / 1e6
+      const forkCost = (250_000 * 4 + 25_000 * 20) / 1e6
+      expect(spaceSpend(spaceA)?.spent).toBeCloseTo(sharedCost, 6)
+      expect(spaceSpend(spaceB)?.spent).toBeCloseTo(sharedCost + forkCost, 6)
+
+      const beforeDelete = (await localUsage()) as { month: { totals: { c: number; r: number } } }
+      expect(beforeDelete.month.totals.c).toBeCloseTo(sharedCost + forkCost, 6)
+      expect(beforeDelete.month.totals.r).toBe(2)
+
+      unlinkSync(parentPath)
+      const afterDelete = (await localUsage()) as { month: { totals: { c: number; r: number } } }
+      expect(afterDelete.month.totals.c).toBeCloseTo(sharedCost + forkCost, 6)
+      expect(afterDelete.month.totals.r).toBe(2)
+    } finally {
+      resetUsageCaches()
+      if (prevClaude === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = prevClaude
+      if (prevCodex === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = prevCodex
+      if (prevData === undefined) delete process.env.ARIES_DATA_DIR
+      else process.env.ARIES_DATA_DIR = prevData
+      if (prevE2e === undefined) delete process.env.ARIES_E2E
+      else process.env.ARIES_E2E = prevE2e
+    }
   })
 })

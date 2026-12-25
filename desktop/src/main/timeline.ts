@@ -22,12 +22,16 @@ export { addBoundedSet, claudeFolder, setBoundedMap, textKey }
 export const FILE_SCHEME = 'aries-file'
 
 const PEEK_BYTES = 32 * 1024
+const MAX_SNIFF_BYTES = 512 * 1024
 const STREAM_CHUNK = 64 * 1024
 const MAX_PATHS = 500
+const NEGATIVE_PATH_TTL_MS = 5000
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
   '.htm': 'text/html',
+  '.xhtml': 'application/xhtml+xml',
+  '.vtt': 'text/vtt',
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
@@ -69,8 +73,10 @@ const MIME_TYPES: Record<string, string> = {
   '.sql': 'text/plain',
   '.graphql': 'text/plain',
   '.png': 'image/png',
+  '.apng': 'image/apng',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.jfif': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
@@ -146,10 +152,19 @@ export async function rootRelative(
       const candidate = join(dir, path)
       if (await exists(candidate)) return candidate
       if (dir === home) break
-      dir = dirname(dir)
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
     }
   }
   return null
+}
+
+function firstNonAscii(bytes: Uint8Array): number {
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] >= 0x80) return i
+  }
+  return -1
 }
 
 function trimIncompleteUtf8(bytes: Uint8Array): Uint8Array {
@@ -188,17 +203,25 @@ export function textType(type: string, bytes: Uint8Array): string {
   const kind = /^text\/(?:html|plain)(?=\s*(?:;|$))/i.exec(type)?.[0]
   if (!kind || /charset=/i.test(type)) return type
   if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return type
-  const sample = bytes.length > PEEK_BYTES ? trimIncompleteUtf8(bytes.subarray(0, PEEK_BYTES)) : bytes
-  const head = Buffer.from(sample.subarray(0, 1024)).toString('latin1')
+  const limit =
+    bytes.length > PEEK_BYTES && firstNonAscii(bytes.subarray(0, PEEK_BYTES)) < 0 ? MAX_SNIFF_BYTES : PEEK_BYTES
+  const sample = bytes.length > limit ? trimIncompleteUtf8(bytes.subarray(0, limit)) : bytes
+  const head = Buffer.from(sample).toString('latin1')
   if (/html$/i.test(kind) && /<meta\s[^>]*charset\s*=/i.test(head)) return type
   return readsAsUtf8(sample) ? `${kind}; charset=utf-8` : type
+}
+
+export function urlFilePath(pathname: string, platform: NodeJS.Platform = process.platform): string {
+  const decoded = decodeURIComponent(pathname)
+  if (platform === 'win32' && /^\/[A-Za-z]:/.test(decoded)) return decoded.slice(1)
+  return decoded
 }
 
 function referrerDir(referrer: string): string | null {
   try {
     const url = new URL(referrer)
     if (url.protocol !== `${FILE_SCHEME}:`) return null
-    const path = decodeURIComponent(url.pathname)
+    const path = urlFilePath(url.pathname)
     return path.length > 1 ? dirname(path) : null
   } catch {
     return null
@@ -233,9 +256,13 @@ async function stat(path: string): Promise<FileStat> {
 
 const paths = new Map<string, { path: string | null; at: number }>()
 
-async function recordOf(provider: string, cwd: string, session: string): Promise<string | null> {
+export function resetTimelineCaches(): void {
+  paths.clear()
+}
+
+export async function recordOf(provider: string, cwd: string, session: string): Promise<string | null> {
   const known = paths.get(session)
-  if (known && (known.path || Date.now() - known.at < 60_000)) {
+  if (known && (known.path || Date.now() - known.at < NEGATIVE_PATH_TTL_MS)) {
     setBoundedMap(paths, session, known, MAX_PATHS)
     return known.path
   }
@@ -266,13 +293,14 @@ async function stampOf(
     const s = await fsStat(path)
     return { size: s.size, modified: s.mtimeMs }
   } catch {
+    paths.delete(session)
     return null
   }
 }
 
 export async function serveFile(request: Request): Promise<Response> {
   const url = new URL(request.url)
-  const requested = decodeURIComponent(url.pathname)
+  const requested = urlFilePath(url.pathname)
   let path = requested
   let info = await fsStat(path).catch(() => null)
   if (!info) {
@@ -346,7 +374,53 @@ export async function serveFile(request: Request): Promise<Response> {
       }
       const peek = peekBuf.subarray(0, readTotal)
       const sample = readTotal < size ? trimIncompleteUtf8(peek) : peek
-      headers.set('Content-Type', textType(rawType, sample))
+      const isHtml = /^text\/html\b/i.test(rawType)
+      let contentType = textType(rawType, sample)
+      if (contentType !== rawType && readTotal < size && firstNonAscii(peek) < 0) {
+        const scanLimit = Math.min(size, MAX_SNIFF_BYTES)
+        const scanBuf = Buffer.allocUnsafe(Math.min(STREAM_CHUNK, scanLimit - readTotal))
+        let scanPos = readTotal
+        let tail = isHtml ? Buffer.from(peek.subarray(Math.max(0, peek.length - 128))).toString('latin1') : ''
+        while (scanPos < scanLimit) {
+          const chunkStart = scanPos
+          const toRead = Math.min(scanBuf.length, scanLimit - scanPos)
+          const { bytesRead } = await handle.read(scanBuf, 0, toRead, scanPos)
+          if (bytesRead <= 0) break
+          scanPos += bytesRead
+          const chunk = scanBuf.subarray(0, bytesRead)
+          if (isHtml) {
+            const text = tail + chunk.toString('latin1')
+            if (/<meta\s[^>]*charset\s*=/i.test(text)) {
+              contentType = rawType
+              break
+            }
+            tail = text.slice(-128)
+          }
+          const hi = firstNonAscii(chunk)
+          if (hi >= 0) {
+            if (chunk.length - hi >= 1024 || scanPos >= size) {
+              const slice = chunk.subarray(hi)
+              const check = scanPos < size ? trimIncompleteUtf8(slice) : slice
+              if (!readsAsUtf8(check)) contentType = rawType
+            } else {
+              const highOffset = chunkStart + hi
+              const winLen = Math.min(PEEK_BYTES, size - highOffset)
+              const winBuf = Buffer.allocUnsafe(winLen)
+              let got = 0
+              while (got < winLen) {
+                const res = await handle.read(winBuf, got, winLen - got, highOffset + got)
+                if (res.bytesRead <= 0) break
+                got += res.bytesRead
+              }
+              const slice = winBuf.subarray(0, got)
+              const check = highOffset + got < size ? trimIncompleteUtf8(slice) : slice
+              if (!readsAsUtf8(check)) contentType = rawType
+            }
+            break
+          }
+        }
+      }
+      headers.set('Content-Type', contentType)
       if (request.method === 'HEAD') {
         await closeHandle()
         return new Response(null, { status: 200, headers })

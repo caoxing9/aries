@@ -19,6 +19,8 @@ const HEIGHT = 420
 const NOTCH_WIDTH = Number(process.env.ARIES_NOTCH_WIDTH) || 185
 const SAFE_AREAS_DEBOUNCE_MS = 300
 const MAX_TRAY_CACHE = 32
+const POPOVER_WARM_MS = 1500
+const POPOVER_SYNC_FALLBACK_MS = 150
 
 let island: BrowserWindow | null = null
 let state: IslandState | null = null
@@ -31,6 +33,9 @@ let popoverHiddenAt = 0
 let popoverHeight = 120
 let popoverPendingShow = false
 let popoverSized = false
+let popoverStateDirty = false
+let popoverWarmTimer: ReturnType<typeof setTimeout> | null = null
+let popoverSyncTimer: ReturnType<typeof setTimeout> | null = null
 const POPOVER_WIDTH = 440
 const POPOVER_PLACE: IslandPlace = { notch: false, notchWidth: 0, barHeight: 0, menuBar: true }
 
@@ -122,11 +127,30 @@ function send(channel: string, value: unknown): void {
   if (island && !island.isDestroyed()) island.webContents.send(channel, value)
 }
 
-function sendBoth(channel: string, value: unknown): void {
-  send(channel, value)
-  if (popover && !popover.isDestroyed() && (popover.isVisible() || popoverPendingShow)) {
-    popover.webContents.send(channel, value)
+function clearPopoverWarmTimer(): void {
+  if (popoverWarmTimer) {
+    clearTimeout(popoverWarmTimer)
+    popoverWarmTimer = null
   }
+}
+
+function clearPopoverSyncTimer(): void {
+  if (popoverSyncTimer) {
+    clearTimeout(popoverSyncTimer)
+    popoverSyncTimer = null
+  }
+}
+
+function showPopoverNow(): void {
+  clearPopoverSyncTimer()
+  if (!popover || popover.isDestroyed()) {
+    popoverPendingShow = false
+    return
+  }
+  popoverPendingShow = false
+  positionPopover(popover)
+  popover.show()
+  popover.invalidateShadow()
 }
 
 function loadIslandPage(window: BrowserWindow): void {
@@ -187,6 +211,7 @@ function createIsland(): void {
 }
 
 function openAries(): BrowserWindow {
+  clearPopoverSyncTimer()
   popoverPendingShow = false
   popover?.hide()
   const window = showMainWindow()
@@ -216,9 +241,12 @@ export function setUpIsland(): void {
 
   ipcMain.on('island:ready', (event) => {
     const isPopover = popover && event.sender === popover.webContents
+    if (state) {
+      event.sender.send('island:state', state)
+      if (isPopover) popoverStateDirty = false
+    }
     const where = isPopover ? POPOVER_PLACE : place
     if (where) event.sender.send('island:place', where)
-    if (state) event.sender.send('island:state', state)
   })
   ipcMain.on('island:trayImage', () => {})
   ipcMain.on('island:size', (event, height: number) => {
@@ -227,10 +255,7 @@ export function setUpIsland(): void {
     const nextHeight = Math.ceil(height)
     if (nextHeight > 0) popoverHeight = nextHeight
     if (popoverPendingShow) {
-      popoverPendingShow = false
-      positionPopover(popover)
-      popover.show()
-      popover.invalidateShadow()
+      showPopoverNow()
       return
     }
     if (!popover.isVisible()) return
@@ -250,7 +275,15 @@ export function setUpIsland(): void {
   ipcMain.on('island:openAries', () => openAries())
   ipcMain.on('island:push', (_event, next: IslandState) => {
     state = next
-    sendBoth('island:state', next)
+    send('island:state', next)
+    if (popover && !popover.isDestroyed()) {
+      if (popover.isVisible() || popoverPendingShow) {
+        popover.webContents.send('island:state', next)
+        popoverStateDirty = false
+      } else {
+        popoverStateDirty = true
+      }
+    }
     trayStatus()
   })
 
@@ -272,6 +305,8 @@ export function setUpIsland(): void {
   app.on('before-quit', () => {
     if (safeAreasTimer) clearTimeout(safeAreasTimer)
     safeAreasTimer = null
+    clearPopoverWarmTimer()
+    clearPopoverSyncTimer()
   })
 }
 
@@ -393,15 +428,18 @@ function createPopover(): BrowserWindow {
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   loadIslandPage(window)
   window.on('blur', () => {
+    clearPopoverSyncTimer()
     popoverPendingShow = false
     popoverHiddenAt = Date.now()
     window.hide()
   })
   window.on('closed', () => {
     if (popover === window) {
+      clearPopoverSyncTimer()
       popover = null
       popoverPendingShow = false
       popoverSized = false
+      popoverStateDirty = false
     }
   })
   return window
@@ -410,34 +448,48 @@ function createPopover(): BrowserWindow {
 function togglePopover(): void {
   if (!tray) return
   if (popover && !popover.isDestroyed() && popover.isVisible()) {
+    clearPopoverSyncTimer()
     popoverPendingShow = false
     popover.hide()
     return
   }
-  if (popoverPendingShow) {
-    popoverPendingShow = false
-    return
-  }
+  if (popoverPendingShow) return
   if (Date.now() - popoverHiddenAt < 300) return
+  clearPopoverWarmTimer()
   if (!popover || popover.isDestroyed()) {
     popoverPendingShow = true
     popoverSized = false
+    popoverStateDirty = false
     popover = createPopover()
     positionPopover(popover)
     return
   }
   if (!popoverSized) {
     popoverPendingShow = true
+    if (popoverStateDirty && state) {
+      popoverStateDirty = false
+      popover.webContents.send('island:state', state)
+    }
     positionPopover(popover)
     return
   }
-  if (state) popover.webContents.send('island:state', state)
-  positionPopover(popover)
-  popover.show()
+  if (popoverStateDirty && state) {
+    popoverStateDirty = false
+    popoverPendingShow = true
+    popover.webContents.send('island:state', state)
+    clearPopoverSyncTimer()
+    popoverSyncTimer = setTimeout(() => {
+      popoverSyncTimer = null
+      if (popoverPendingShow) showPopoverNow()
+    }, POPOVER_SYNC_FALLBACK_MS)
+    return
+  }
+  showPopoverNow()
 }
 
 function popUpTrayMenu(): void {
   if (!tray) return
+  clearPopoverSyncTimer()
   popoverPendingShow = false
   popover?.hide()
   const zh = state?.zh ? 1 : 0
@@ -459,12 +511,23 @@ function setMenuBar(on: boolean): void {
     tray.on('click', togglePopover)
     tray.on('right-click', popUpTrayMenu)
     trayStatus(true)
+    clearPopoverWarmTimer()
+    popoverWarmTimer = setTimeout(() => {
+      popoverWarmTimer = null
+      if (!tray || (popover && !popover.isDestroyed())) return
+      popoverSized = false
+      popoverStateDirty = false
+      popover = createPopover()
+    }, POPOVER_WARM_MS)
   } else if (!on && tray) {
+    clearPopoverWarmTimer()
+    clearPopoverSyncTimer()
     tray.destroy()
     tray = null
     traySeen = ''
     popoverPendingShow = false
     popoverSized = false
+    popoverStateDirty = false
     if (popover && !popover.isDestroyed()) popover.destroy()
     popover = null
   }

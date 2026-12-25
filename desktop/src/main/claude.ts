@@ -4,21 +4,12 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { ipcMain } from 'electron'
 
-const MISS_TTL_MS = 60_000
-
-let cachedPath: string | null | undefined
-let cachedAt = 0
+let cachedPath: string | null = null
 let cachedEnvPath: string | undefined
 
 function claude(): string | null {
   const envPath = process.env.PATH
-  if (
-    cachedPath !== undefined &&
-    cachedEnvPath === envPath &&
-    (cachedPath !== null || Date.now() - cachedAt < MISS_TTL_MS)
-  ) {
-    return cachedPath
-  }
+  if (cachedPath && cachedEnvPath === envPath) return cachedPath
   const home = homedir()
   const dirs = [
     join(home, '.local', 'bin'),
@@ -27,10 +18,10 @@ function claude(): string | null {
     '/usr/local/bin',
     ...(envPath ?? '').split(delimiter).filter(Boolean),
   ]
-  cachedPath = dirs.map((dir) => join(dir, 'claude')).find((path) => existsSync(path)) ?? null
-  cachedAt = Date.now()
-  cachedEnvPath = envPath
-  return cachedPath
+  const found = dirs.map((dir) => join(dir, 'claude')).find((path) => existsSync(path)) ?? null
+  cachedPath = found
+  cachedEnvPath = found ? envPath : undefined
+  return found
 }
 
 function run(args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
@@ -38,7 +29,7 @@ function run(args: string[]): Promise<{ ok: boolean; out: string; err: string }>
   if (!program) return Promise.resolve({ ok: false, out: '', err: 'Claude Code was not found' })
   return new Promise((resolve) => {
     execFile(program, args, { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') cachedPath = undefined
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') cachedPath = null
       resolve({ ok: !error, out: String(stdout), err: String(stderr) || (error?.message ?? '') })
     })
   })

@@ -6,10 +6,6 @@ const HEIGHT = 22
 const PAD = 8
 const MARK = 18
 const ICON = 15
-const DIGIT_ADVANCE = 9
-const DIGIT_GAP = 1
-const DIGIT_W = 8
-const DIGIT_H = 11.5
 
 type Tone = [number, number, number]
 
@@ -191,15 +187,6 @@ function sampleArc(cx: number, cy: number, r: number, a0: number, a1: number, st
   return polyline(pts)
 }
 
-function sampleEllipse(cx: number, cy: number, rx: number, ry: number, a0: number, a1: number, steps = 20): Segment[] {
-  const pts: [number, number][] = []
-  for (let i = 0; i <= steps; i++) {
-    const a = a0 + ((a1 - a0) * i) / steps
-    pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry])
-  }
-  return polyline(pts)
-}
-
 const ICONS: Record<'waiting' | 'running' | 'failed' | 'limited' | 'done', { shape: Shape; width: number }> = {
   done: {
     width: 3,
@@ -249,7 +236,7 @@ const ICONS: Record<'waiting' | 'running' | 'failed' | 'limited' | 'done', { sha
     },
   },
   waiting: {
-    width: 2.5,
+    width: 2.6,
     shape: {
       segments: [
         { x1: 18, y1: 11, x2: 18, y2: 6 },
@@ -269,98 +256,53 @@ const ICONS: Record<'waiting' | 'running' | 'failed' | 'limited' | 'done', { sha
           [6, 19.7],
           [2.4, 16.1],
         ]),
-        ...sampleArc(3.8, 14.7, 2, (Math.PI * 3) / 4, -Math.PI / 4, 8),
+        ...sampleArc(3.8, 14.7, 2, (Math.PI * 3) / 4, (Math.PI * 7) / 4, 8),
         { x1: 5.2, y1: 13.3, x2: 7, y2: 15 },
       ],
     },
   },
 }
 
-const DIGITS: Record<string, Shape> = {
-  '0': {
-    segments: [
-      ...sampleEllipse(4, 3.6, 3.1, 3.1, -Math.PI, 0, 12),
-      { x1: 7.1, y1: 3.6, x2: 7.1, y2: 7.9 },
-      ...sampleEllipse(4, 7.9, 3.1, 3.1, 0, Math.PI, 12),
-      { x1: 0.9, y1: 7.9, x2: 0.9, y2: 3.6 },
-    ],
-  },
-  '1': {
-    segments: [
-      ...polyline([
-        [1.8, 3.1],
-        [4.5, 0.7],
-        [4.5, 10.8],
-      ]),
-      { x1: 2.0, y1: 10.8, x2: 7.0, y2: 10.8 },
-    ],
-  },
-  '2': {
-    segments: [
-      ...sampleEllipse(4.0, 3.3, 3.0, 2.7, -Math.PI * 0.92, Math.PI * 0.12, 14),
-      ...polyline([
-        [6.9, 4.1],
-        [1.0, 10.8],
-        [7.2, 10.8],
-      ]),
-    ],
-  },
-  '3': {
-    segments: [
-      ...sampleEllipse(4.0, 3.0, 2.8, 2.4, -Math.PI * 0.85, Math.PI * 0.5, 14),
-      ...sampleEllipse(4.0, 8.1, 3.1, 2.8, -Math.PI * 0.5, Math.PI * 0.88, 14),
-    ],
-  },
-  '4': {
-    segments: [
-      ...polyline([
-        [5.6, 0.8],
-        [0.8, 7.9],
-        [7.4, 7.9],
-      ]),
-      { x1: 5.6, y1: 0.8, x2: 5.6, y2: 10.8 },
-    ],
-  },
-  '5': {
-    segments: [
-      ...polyline([
-        [6.7, 0.8],
-        [1.6, 0.8],
-        [1.3, 5.2],
-      ]),
-      ...sampleEllipse(4.0, 7.7, 3.1, 3.1, -Math.PI * 0.72, Math.PI * 0.88, 16),
-    ],
-  },
-  '6': {
-    segments: [
-      ...sampleEllipse(4.2, 3.4, 3.0, 2.8, -Math.PI * 0.15, -Math.PI, 12),
-      { x1: 1.0, y1: 3.6, x2: 1.0, y2: 7.7 },
-      ...sampleEllipse(4.1, 7.7, 3.1, 3.1, 0, Math.PI * 2, 20),
-    ],
-  },
-  '7': {
-    segments: [
-      { x1: 1.0, y1: 0.8, x2: 7.2, y2: 0.8 },
-      ...polyline([
-        [7.2, 0.8],
-        [4.8, 5.6],
-        [3.0, 10.8],
-      ]),
-    ],
-  },
-  '8': {
-    segments: [
-      ...sampleEllipse(4.0, 3.1, 2.6, 2.4, 0, Math.PI * 2, 18),
-      ...sampleEllipse(4.0, 8.1, 3.1, 2.8, 0, Math.PI * 2, 20),
-    ],
-  },
-  '9': {
-    segments: [
-      ...sampleEllipse(3.9, 3.8, 3.1, 3.1, 0, Math.PI * 2, 20),
-      { x1: 7.0, y1: 3.8, x2: 7.0, y2: 7.6 },
-      ...sampleEllipse(3.8, 7.9, 3.0, 2.9, 0, Math.PI * 0.85, 12),
-    ],
-  },
+interface GlyphSpec {
+  w: number
+  h: number
+  ox: number
+  oy: number
+  adv: number
+  off: number
+}
+
+const GLYPH_ATLAS_B64 =
+  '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'
+
+const GLYPHS: Record<string, GlyphSpec> = (() => {
+  const specs: [string, number, number, number, number, number][] = [
+    ['0', 17, 23, 1, 11, 19.53],
+    ['1', 10, 22, 1, 11, 14.39],
+    ['2', 16, 22, 1, 11, 18.08],
+    ['3', 17, 23, 1, 11, 18.87],
+    ['4', 18, 22, 1, 11, 19.35],
+    ['5', 17, 23, 1, 11, 18.71],
+    ['6', 17, 23, 1, 11, 19.57],
+    ['7', 15, 22, 1, 11, 17.28],
+    ['8', 17, 23, 1, 11, 19.32],
+    ['9', 17, 23, 1, 11, 19.57],
+    ['+', 17, 15, 1, 15, 19.34],
+  ]
+  const out: Record<string, GlyphSpec> = {}
+  let off = 0
+  for (const [ch, w, h, ox, oy, adv] of specs) {
+    out[ch] = { w, h, ox, oy, adv, off }
+    off += w * h
+  }
+  return out
+})()
+
+let cachedGlyphAtlas: Uint8Array | null = null
+
+function glyphAtlas(): Uint8Array {
+  if (!cachedGlyphAtlas) cachedGlyphAtlas = inflateSync(Buffer.from(GLYPH_ATLAS_B64, 'base64'))
+  return cachedGlyphAtlas
 }
 
 function distToSegment(px: number, py: number, s: Segment): number {
@@ -484,8 +426,43 @@ function blitMark(rgba: Uint8Array, pw: number, ph: number, mark: DecodedAlpha, 
   }
 }
 
+function blitGlyph(
+  rgba: Uint8Array,
+  pw: number,
+  ph: number,
+  atlas: Uint8Array,
+  glyph: GlyphSpec,
+  dx: number,
+  dy: number,
+): void {
+  for (let y = 0; y < glyph.h; y++) {
+    const row = glyph.off + y * glyph.w
+    for (let x = 0; x < glyph.w; x++) {
+      const a = atlas[row + x] / 255
+      if (a > 0) blendPixel(rgba, pw, ph, dx + x, dy + y, 255, 255, 255, a)
+    }
+  }
+}
+
+export function drawTrayText(rgba: Uint8Array, pw: number, ph: number, text: string, xPx: number): number {
+  const atlas = glyphAtlas()
+  let cursor = xPx
+  for (let i = 0; i < text.length; i++) {
+    const glyph = GLYPHS[text[i]]
+    if (!glyph) continue
+    blitGlyph(rgba, pw, ph, atlas, glyph, Math.round(cursor) + glyph.ox, glyph.oy)
+    cursor += glyph.adv
+  }
+  return cursor - xPx
+}
+
 function digitsWidth(text: string): number {
-  return text.length * DIGIT_ADVANCE + Math.max(0, text.length - 1) * DIGIT_GAP
+  let px = 0
+  for (let i = 0; i < text.length; i++) {
+    const glyph = GLYPHS[text[i]]
+    if (glyph) px += glyph.adv
+  }
+  return px / SCALE
 }
 
 export function renderTrayPillPng(counts: TrayCounts, mark: DecodedAlpha | null): Buffer {
@@ -516,23 +493,13 @@ export function renderTrayPillPng(counts: TrayCounts, mark: DecodedAlpha | null)
   let x = right ? PAD + MARK + 6 : PAD
   const iconScale = (ICON * SCALE) / 24
   const iconY = ((HEIGHT - ICON) / 2) * SCALE
-  const digitScaleX = (DIGIT_W * SCALE) / 8
-  const digitScaleY = (DIGIT_H * SCALE) / 11.5
-  const digitY = ((HEIGHT - DIGIT_H) / 2) * SCALE
 
   parts.forEach(([kind, n], i) => {
     if (i) x += 8
     const spec = ICONS[kind]
     drawShape(rgba, pw, ph, spec.shape, x * SCALE, iconY, iconScale, iconScale, spec.width, 24, 24, TONES[kind])
     x += ICON + 3
-    const text = String(n)
-    for (let j = 0; j < text.length; j++) {
-      const shape = DIGITS[text[j]]
-      if (shape) {
-        const dx = (x + j * (DIGIT_ADVANCE + DIGIT_GAP) + (DIGIT_ADVANCE - DIGIT_W) / 2) * SCALE
-        drawShape(rgba, pw, ph, shape, dx, digitY, digitScaleX, digitScaleY, 1.5, 8, 11.5, [255, 255, 255])
-      }
-    }
+    drawTrayText(rgba, pw, ph, String(n), x * SCALE)
     x += widths[i]
   })
 

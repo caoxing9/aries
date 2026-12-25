@@ -50,6 +50,7 @@ export interface FileState {
   codex: CodexState
   buckets: Map<string, UsageBucket>
   pending: Map<string, Entry>
+  suppressed: Map<string, Entry>
 }
 
 export interface SeenKey {
@@ -65,6 +66,13 @@ const seenKeys: SeenKeys = new Map()
 
 export const createSeenKeys = (): SeenKeys => new Map()
 
+export function resetUsageCaches(): void {
+  cache.clear()
+  seenKeys.clear()
+  measured.clear()
+  agentSessionCache.clear()
+}
+
 export function pruneSeenKeys(seen: SeenKeys, now: number, offset: (at: number) => number = localOffset): void {
   const firstDay = localDay(now, offset) - 30
   for (const [key, entry] of seen) {
@@ -72,7 +80,7 @@ export function pruneSeenKeys(seen: SeenKeys, now: number, offset: (at: number) 
   }
 }
 
-function dropSeenForStates(seen: SeenKeys, dropped: Set<FileState>): void {
+export function dropSeenForStates(seen: SeenKeys, dropped: Set<FileState>): void {
   if (dropped.size === 0) return
   for (const [key, entry] of seen) {
     if (entry.owner && dropped.has(entry.owner)) seen.delete(key)
@@ -123,7 +131,13 @@ export function createFileState(): FileState {
     codex: codexState(),
     buckets: new Map(),
     pending: new Map(),
+    suppressed: new Map(),
   }
+}
+
+function keepHigherOutput(map: Map<string, Entry>, key: string, entry: Entry): void {
+  const slot = map.get(key)
+  if (!slot || entry.tokens.output > slot.tokens.output) map.set(key, entry)
 }
 
 export function ingestEntry(
@@ -141,22 +155,25 @@ export function ingestEntry(
   }
   const prev = seen?.get(entry.key)
   if (prev) {
-    const delta = entry.tokens.output - prev.output
-    if (delta > 0) {
-      addToBucket(
-        state.buckets,
-        prev.day,
-        entry.source,
-        entry.model,
-        { input: 0, output: delta, cacheRead: 0, cacheWrite: 0 },
-        0,
-      )
-      prev.output = entry.tokens.output
+    if (prev.owner === state) {
+      const delta = entry.tokens.output - prev.output
+      if (delta > 0) {
+        addToBucket(
+          state.buckets,
+          prev.day,
+          entry.source,
+          entry.model,
+          { input: 0, output: delta, cacheRead: 0, cacheWrite: 0 },
+          0,
+        )
+        prev.output = entry.tokens.output
+      }
+    } else {
+      keepHigherOutput(state.suppressed, entry.key, entry)
     }
     return
   }
-  const slot = state.pending.get(entry.key)
-  if (!slot || entry.tokens.output > slot.tokens.output) state.pending.set(entry.key, entry)
+  keepHigherOutput(state.pending, entry.key, entry)
 }
 
 export function compactState(
@@ -172,6 +189,37 @@ export function compactState(
   }
   const isCold = state.modified > 0 && now * 1000 - state.modified > COLD_SECS * 1000
   const cutoff = now - COLD_SECS
+  for (const [key, entry] of state.suppressed) {
+    const day = localDay(entry.at, offset)
+    if (entry.at < oldest || day < firstDay) {
+      state.suppressed.delete(key)
+      continue
+    }
+    const prev = seen?.get(key)
+    if (!prev) {
+      state.suppressed.delete(key)
+      if (isCold || entry.at < cutoff) {
+        addToBucket(state.buckets, day, entry.source, entry.model, entry.tokens, 1)
+        seen?.set(key, { day, output: entry.tokens.output, owner: state })
+      } else {
+        keepHigherOutput(state.pending, key, entry)
+      }
+    } else if (prev.owner === state) {
+      state.suppressed.delete(key)
+      const delta = entry.tokens.output - prev.output
+      if (delta > 0) {
+        addToBucket(
+          state.buckets,
+          prev.day,
+          entry.source,
+          entry.model,
+          { input: 0, output: delta, cacheRead: 0, cacheWrite: 0 },
+          0,
+        )
+        prev.output = entry.tokens.output
+      }
+    }
+  }
   for (const [key, entry] of state.pending) {
     if (entry.at < oldest) {
       state.pending.delete(key)
@@ -183,17 +231,21 @@ export function compactState(
       if (day < firstDay) continue
       const prev = seen?.get(key)
       if (prev) {
-        const delta = entry.tokens.output - prev.output
-        if (delta > 0) {
-          addToBucket(
-            state.buckets,
-            prev.day,
-            entry.source,
-            entry.model,
-            { input: 0, output: delta, cacheRead: 0, cacheWrite: 0 },
-            0,
-          )
-          prev.output = entry.tokens.output
+        if (prev.owner === state) {
+          const delta = entry.tokens.output - prev.output
+          if (delta > 0) {
+            addToBucket(
+              state.buckets,
+              prev.day,
+              entry.source,
+              entry.model,
+              { input: 0, output: delta, cacheRead: 0, cacheWrite: 0 },
+              0,
+            )
+            prev.output = entry.tokens.output
+          }
+        } else {
+          keepHigherOutput(state.suppressed, key, entry)
         }
       } else {
         addToBucket(state.buckets, day, entry.source, entry.model, entry.tokens, 1)
@@ -203,17 +255,26 @@ export function compactState(
   }
 }
 
-function dedupePending(states: Iterable<FileState>, keep: (e: Entry) => boolean): Entry[] {
+function dedupeDeferred(states: Iterable<FileState>, keep: (e: Entry) => boolean): Entry[] {
   const keyed = new Map<string, Entry>()
+  const consider = (e: Entry) => {
+    if (!keep(e)) return
+    const k = e.key!
+    const slot = keyed.get(k)
+    if (!slot || e.tokens.output > slot.tokens.output) keyed.set(k, e)
+  }
   for (const state of states) {
-    for (const e of state.pending.values()) {
-      if (!keep(e)) continue
-      const k = e.key!
-      const slot = keyed.get(k)
-      if (!slot || e.tokens.output > slot.tokens.output) keyed.set(k, e)
-    }
+    for (const e of state.pending.values()) consider(e)
+    for (const e of state.suppressed.values()) consider(e)
   }
   return [...keyed.values()]
+}
+
+function ownedInStates(seen: SeenKeys | undefined, stateSet: Set<FileState>, key: string | null): SeenKey | undefined {
+  if (key === null || !seen) return undefined
+  const prev = seen.get(key)
+  if (!prev) return undefined
+  return prev.owner === undefined || stateSet.has(prev.owner) ? prev : undefined
 }
 
 export function aggregateStates(
@@ -223,11 +284,12 @@ export function aggregateStates(
   seen?: SeenKeys,
 ): Report {
   const list = [...states]
+  const stateSet = new Set(list)
   const today = localDay(now, offset)
   const first = today - 30 + 1
-  const pending = dedupePending(list, (e) => {
+  const deferred = dedupeDeferred(list, (e) => {
     if (e.at > now + 86_400) return false
-    const prev = e.key !== null ? seen?.get(e.key) : undefined
+    const prev = ownedInStates(seen, stateSet, e.key)
     return (prev ? prev.day : localDay(e.at, offset)) >= first
   })
 
@@ -251,8 +313,8 @@ export function aggregateStates(
     for (const state of list) {
       for (const b of state.buckets.values()) apply(b.day, b.source, b.model, b.tokens, b.responses)
     }
-    for (const e of pending) {
-      const prev = e.key !== null ? seen?.get(e.key) : undefined
+    for (const e of deferred) {
+      const prev = ownedInStates(seen, stateSet, e.key)
       if (!prev) {
         apply(localDay(e.at, offset), e.source, e.model, e.tokens, 1)
         continue
@@ -281,6 +343,7 @@ export function monthCostStates(
   seen?: SeenKeys,
 ): number {
   const list = [...states]
+  const stateSet = new Set(list)
   const [year, month] = civil(localDay(now, offset))
   const today = localDay(now, offset)
   let total = 0
@@ -291,14 +354,14 @@ export function monthCostStates(
       if (y === year && m === month) total += costOf(b.model, b.tokens) ?? 0
     }
   }
-  const pending = dedupePending(list, (e) => {
+  const deferred = dedupeDeferred(list, (e) => {
     if (e.at > now + 86_400) return false
-    const prev = e.key !== null ? seen?.get(e.key) : undefined
+    const prev = ownedInStates(seen, stateSet, e.key)
     const [y, m] = civil(prev ? prev.day : localDay(e.at, offset))
     return y === year && m === month
   })
-  for (const e of pending) {
-    const prev = e.key !== null ? seen?.get(e.key) : undefined
+  for (const e of deferred) {
+    const prev = ownedInStates(seen, stateSet, e.key)
     if (!prev) {
       total += costOf(e.model, e.tokens) ?? 0
       continue

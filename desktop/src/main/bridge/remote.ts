@@ -6,7 +6,7 @@ import type { WebSocketLike } from '@aries/bridge/socket'
 import { find, resetBrowsing } from './bonjour'
 import { isObject } from './files'
 import { type LinkUse, parsePairingLink } from '@aries/bridge/links'
-import { deviceName, reachable } from './net'
+import { deviceName, reachable, resolveDeviceName } from './net'
 import type { P2pDialer } from './p2p'
 import { Socket } from './socket'
 
@@ -15,7 +15,7 @@ type Upstream = host.Upstream
 type Via = host.Via
 
 const LAN_CHECK_MIN_MS = 15_000
-const LAN_CHECK_MAX_MS = 300_000
+export const LAN_CHECK_MAX_MS = 45_000
 
 export interface ConnectOptions {
   bonjour?: boolean
@@ -23,11 +23,11 @@ export interface ConnectOptions {
   prefer?: () => host.PathPreference
 }
 
-function env(options: ConnectOptions = {}): host.HostEnv {
+function env(options: ConnectOptions = {}, resolvedName?: string): host.HostEnv {
   const dialer = options.dialer
   return {
     webSocket: (url) => new WebSocket(url, { perMessageDeflate: false }) as unknown as WebSocketLike,
-    deviceName,
+    deviceName: resolvedName ? () => resolvedName : deviceName,
     reachable,
     find: options.bonjour === false ? undefined : find,
     ...(dialer
@@ -43,8 +43,9 @@ function env(options: ConnectOptions = {}): host.HostEnv {
 
 export async function connectHost(url: string, options: ConnectOptions = {}): Promise<Upstream> {
   const hasLan = options.bonjour !== false && !!parsePairingLink(url)?.lan
+  const resolvedName = await resolveDeviceName()
   try {
-    const upstream = await host.connectHost(env(options), url, { prefer: options.prefer?.() })
+    const upstream = await host.connectHost(env(options, resolvedName), url, { prefer: options.prefer?.() })
     if (hasLan && upstream.via !== 'lan') resetBrowsing()
     return upstream
   } catch (error) {

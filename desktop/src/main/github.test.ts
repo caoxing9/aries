@@ -2,12 +2,27 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ran: string[][] = []
 let reply: (args: string[]) => string = () => '[]'
+let ghInstalled = true
+let ghErrno: string | undefined
 
 vi.mock('electron', () => ({ ipcMain: { handle: () => {} } }))
-vi.mock('node:fs', () => ({ existsSync: () => true }))
+vi.mock('node:fs', () => ({ existsSync: () => ghInstalled }))
 vi.mock('node:child_process', () => ({
-  execFile: (file: string, args: string[], _options: unknown, done: (e: null, out: string, err: string) => void) => {
-    if (file.endsWith('gh')) ran.push(args)
+  execFile: (
+    file: string,
+    args: string[],
+    _options: unknown,
+    done: (e: (Error & { code?: string }) | null, out: string, err: string) => void,
+  ) => {
+    if (file.endsWith('gh')) {
+      ran.push(args)
+      if (ghErrno) {
+        const err = Object.assign(new Error('spawn ENOENT'), { code: ghErrno })
+        ghErrno = undefined
+        done(err, '', '')
+        return
+      }
+    }
     done(null, file.endsWith('gh') ? reply(args) : 'git@github.com:caoxing9/aries.git\n', '')
   },
 }))
@@ -22,6 +37,8 @@ const list = async (state: string, mine?: boolean) => {
 describe("a project's pull requests", () => {
   beforeEach(() => {
     ran.length = 0
+    ghInstalled = true
+    ghErrno = undefined
   })
 
   it("are everyone's unless the user's alone are asked for", async () => {
@@ -87,5 +104,21 @@ describe('an action on a pull request', () => {
     expect((await answer).state).toBe('OPEN')
     expect(reads).toBe(SETTLE_WAITS.length + 1)
     vi.useRealTimers()
+  })
+
+  it('does not cache missing gh lookups and recovers immediately after ENOENT and reinstall', async () => {
+    vi.useRealTimers()
+    ghInstalled = true
+    ghErrno = 'ENOENT'
+    await expect(runGithub({ op: 'repo', root: '/Users/me/aries', state: 'open', limit: 10 })).rejects.toThrow()
+
+    ghInstalled = false
+    await expect(runGithub({ op: 'repo', root: '/Users/me/aries', state: 'open', limit: 10 })).rejects.toThrow(
+      /not installed/i,
+    )
+
+    ghInstalled = true
+    const answer = await runGithub({ op: 'repo', root: '/Users/me/aries', state: 'open', limit: 10 })
+    expect(answer.items).toEqual([])
   })
 })
