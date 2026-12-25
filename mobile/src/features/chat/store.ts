@@ -60,7 +60,6 @@ interface ChatState {
   chips: Record<string, string[]>
   carets: Record<string, number>
   queues: Record<string, Queued[]>
-  held: Record<string, boolean>
   sendNextAs: SendBehavior | null
   commands: Record<string, SlashCommand[] | 'loading'>
   suggestions: { cwd: string; query: string; entries: Suggestion[] } | null
@@ -75,7 +74,6 @@ export const useChat = create<ChatState>(() => ({
   chips: {},
   carets: {},
   queues: {},
-  held: {},
   sendNextAs: null,
   commands: {},
   suggestions: null,
@@ -370,8 +368,6 @@ export async function addFile(key: string, file: { name: string; mime: string; b
 export const uploading = (key: string): boolean =>
   attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
 
-export const hasContent = (key: string): boolean => !!messageOf(key).trim() || attachmentsOf(key).length > 0
-
 export function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Json[] } {
   return {
     images: list.flatMap((a) => (a.kind === 'image' ? [{ name: a.name, mime: a.mime, data: a.data }] : [])),
@@ -465,7 +461,7 @@ export function sendFromComposer(agent: Agent): boolean {
   const conversations = conversationsOf(key)
   const text = conversations.length ? withConversations(key, words) : words
   const behavior = nextSendBehavior()
-  set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
+  set({ sendNextAs: null })
   for (const a of list) kept.delete(a.id)
   clearAttachments(key)
   setDraft(key, '', 0)
@@ -560,16 +556,14 @@ export function steerNow(agent: Agent, id: string): void {
   void deliver(agent.id, item.text, item.images, item.attachments, isRunning(agent) ? 'steer' : undefined)
 }
 
-export const holdQueue = (agentId: string, held: boolean) => set((s) => ({ held: { ...s.held, [agentId]: held } }))
-
 const flushing = new Set<string>()
 
 function flushQueues(): void {
-  const { queues, held } = get()
+  const { queues } = get()
   const agents = session?.store.getState().agents ?? {}
   for (const [agentId, list] of Object.entries(queues)) {
     const agent = agents[agentId]
-    if (!list.length || !agent || held[agentId] || flushing.has(agentId)) continue
+    if (!list.length || !agent || flushing.has(agentId)) continue
     if (isRunning(agent) || agent.pending.length > 0) continue
     const [next, rest] = takeNext(list)
     if (!next) continue
@@ -580,7 +574,7 @@ function flushQueues(): void {
 }
 
 useChat.subscribe((s, prev) => {
-  if (s.queues !== prev.queues || s.held !== prev.held) flushQueues()
+  if (s.queues !== prev.queues) flushQueues()
 })
 
 const askingCommands = new Set<string>()

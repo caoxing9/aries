@@ -477,44 +477,6 @@ export function removeFromQueue(agentId: string, id: string): void {
   set((s) => ({ queues: { ...s.queues, [agentId]: removeQueued(s.queues[agentId], id) } }))
 }
 
-export function editQueued(agentId: string, id: string): Queued | undefined {
-  const item = get().queues[agentId]?.find((q) => q.id === id)
-  if (!item) return undefined
-  removeFromQueue(agentId, id)
-  putAttachments(
-    agentId,
-    item.images.map((i) => ({
-      id: crypto.randomUUID(),
-      kind: 'image' as const,
-      name: i.name,
-      mime: i.mime,
-      data: i.data,
-      url: `data:${i.mime};base64,${i.data}`,
-    })),
-  )
-  putAttachments(
-    agentId,
-    item.attachments.map((f) => ({
-      id: crypto.randomUUID(),
-      kind: 'file' as const,
-      name: String(f.fileName ?? 'file'),
-      mime: String(f.mimeType ?? ''),
-      size: Number(f.size ?? 0),
-      status: 'ready' as const,
-      file: f,
-    })),
-  )
-  return item
-}
-
-export function steerNow(agentId: string, id: string): void {
-  const item = get().queues[agentId]?.find((q) => q.id === id)
-  if (!item) return
-  removeFromQueue(agentId, id)
-  const agent = useApp.getState().agents[agentId]
-  void deliver(agentId, item.text, item.images, item.attachments, agent && isRunning(agent) ? 'steer' : undefined)
-}
-
 export function holdQueue(agentId: string, held: boolean): void {
   set((s) => ({ held: { ...s.held, [agentId]: held } }))
 }

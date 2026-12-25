@@ -502,5 +502,3 @@ function startBridge(): void {
     if (home) void daemon('start', home).catch(() => {})
   }
 }
-
-export const currentBridge = (): Bridge | null => bridge

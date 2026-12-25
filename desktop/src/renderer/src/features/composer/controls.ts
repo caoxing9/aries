@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@aries/core/model'
+import { modelName } from '@aries/core/models'
 import { client, type NewAgentChoice, notify, upsertAgent, useApp } from '@/store/app'
 import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
 import type { LocalModel } from '../../../../shared/models'
@@ -111,12 +112,7 @@ export function defaultThinking(
   return provider?.models.find((m) => m.id === model)?.defaultThinking
 }
 
-export function modelName(id: string): string {
-  const m = /^claude-([a-z]+)((?:-\d{1,2})+)/i.exec(id)
-  if (!m) return id
-  const version = m[2].slice(1).split('-')
-  return `${m[1].charAt(0).toUpperCase()}${m[1].slice(1)} ${version.join('.')}`
-}
+export { modelName }
 
 export function modelLabel(c: Controls, provider: Provider | undefined, local = useLocal.getState().models): string {
   if (!c.model) return provider?.label ?? ''

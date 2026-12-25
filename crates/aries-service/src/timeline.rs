@@ -484,13 +484,6 @@ impl Timeline {
         None
     }
 
-    /// Backwards-compatible text projection used by older callers and clients.
-    #[allow(dead_code)]
-    pub fn last_turn_interruption(&self) -> Option<String> {
-        self.last_turn_interruption_detail()
-            .map(|detail| detail.message)
-    }
-
     /// Calls still shown as running, which nothing is running any more
     /// (their turn was stopped, or their agent's process ended): each as
     /// `status`, for the stream.

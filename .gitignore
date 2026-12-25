@@ -8,3 +8,5 @@ vendor/magpie/
 
 # The pnpm workspace (desktop, mobile, packages).
 node_modules/
+__pycache__/
+*.pyc

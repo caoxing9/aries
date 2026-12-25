@@ -585,7 +585,7 @@ function AssistantRow({
           )}
         </div>
       ) : (
-        <Markdown text={item.text} />
+        <Markdown text={item.text} streaming={streaming} />
       )}
       {turnEnd ? (
         <div className="mt-0.5 flex min-h-7 items-center gap-1.5 select-none" data-find-skip="">

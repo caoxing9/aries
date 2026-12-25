@@ -10,7 +10,7 @@ import { createTerminal, sendInput, useTerminals } from '../terminal/terminals'
 import { attachmentsOf, deliver, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { onThisMac, useComposerUi } from './attach'
-import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments } from './doc'
+import { isImageName, type Part, prependPartsSpec, segments } from './doc'
 import { edit, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
 import { type Native, terminalLine } from '@aries/core/slash'
@@ -143,8 +143,6 @@ export function conversationContext(agentId: string): string | null {
   const a = agents[agentId]
   return a ? contextOf(a, timelines[agentId]?.items ?? []) : null
 }
-
-export const conversationPath = (agentId: string): string => `${CONVERSATION}${agentId}`
 
 const TWICE = 800
 const escaped = new Map<string, number>()

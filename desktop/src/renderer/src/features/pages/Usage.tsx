@@ -46,8 +46,8 @@ import {
 import { loadAgentUpdate, updateAgent, usePages } from './store'
 import { Segmented, Spinner } from '@/components/blocks'
 import { SectionCard, TitledPage, SectionLabel } from './frame'
-import claudeSvg from './icons/claude.svg?raw'
-import codexSvg from './icons/codex.svg?raw'
+import claudeSvg from '../composer/marks/claude.svg?raw'
+import codexSvg from '../composer/marks/codex.svg?raw'
 
 type Json = Record<string, unknown>
 

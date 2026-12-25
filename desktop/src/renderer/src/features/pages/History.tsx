@@ -218,7 +218,9 @@ function ArchiveList() {
     const by = new Map<string, Agent[]>()
     for (const a of list) {
       const key = group === 'time' ? timeGroup(lastAt(a)) : projectOf(a)
-      by.set(key, [...(by.get(key) ?? []), a])
+      const bucket = by.get(key)
+      if (bucket) bucket.push(a)
+      else by.set(key, [a])
     }
     return [...by]
   }, [shown, group, query, projectOf])

@@ -57,7 +57,7 @@ describe('an update request that stops answering', () => {
 
   it('stops watching once the request is over, however it ended', () => {
     for (const end of [
-      (r: Request, res: EventEmitter) => res.emit('end'),
+      (_r: Request, res: EventEmitter) => res.emit('end'),
       (r: Request) => r.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED')),
       (r: Request) => r.abort(),
     ]) {

@@ -1,15 +1,14 @@
-import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
+import { type DiffFile, type DiffHunk, hunkLabel, type LineKind, splitPath } from '@aries/core/diffView'
 
 export {
   type DiffFile,
   diffFileOf,
   type DiffHunk,
-  type DiffLine,
-  type DiffSet,
   diffSetOf,
   errorOf,
   hunkLabel,
   type LineKind,
+  splitPath,
   totals,
 } from '@aries/core/diffView'
 
@@ -115,11 +114,6 @@ export function sideText(hunk: DiffHunk, side: Side): { code: string; map: numbe
     }
   })
   return { code: lines.join('\n'), map }
-}
-
-export function splitPath(path: string): { name: string; dir: string } {
-  const i = path.lastIndexOf('/')
-  return i < 0 ? { name: path, dir: '' } : { name: path.slice(i + 1), dir: path.slice(0, i) }
 }
 
 export type Span = [number, number]
@@ -249,10 +243,6 @@ export interface LineComment {
 function linesLabel(c: Pick<LineComment, 'start' | 'end' | 'side'>): string {
   const lines = c.start === c.end ? `line ${c.start}` : `lines ${c.start}–${c.end}`
   return c.side === 'old' ? `${lines} (old)` : lines
-}
-
-export function rangeLabel(c: Pick<LineComment, 'start' | 'end'>): string {
-  return c.start === c.end ? `Line ${c.start}` : `Lines ${c.start}–${c.end}`
 }
 
 export function reviewMessage(comments: LineComment[], note: string, path?: string | null): string {

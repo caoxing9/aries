@@ -484,8 +484,3 @@ export function cycle(index: number, count: number, step: 1 | -1): number {
   if (count === 0) return 0
   return (((index + step) % count) + count) % count
 }
-
-export function oneLine(text: string, max = 90): string {
-  const t = text.replace(/\s+/g, ' ').trim()
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t
-}

@@ -17,52 +17,6 @@ const WIDTH = 520
 const HEIGHT = 420
 const NOTCH_WIDTH = Number(process.env.ARIES_NOTCH_WIDTH) || 185
 
-const DEMO = !!process.env.ARIES_ISLAND_DEMO
-function demoState(): IslandState {
-  const now = Date.now()
-  return {
-    waiting: 1,
-    running: 2,
-    failed: 0,
-    limited: 0,
-    done: 1,
-    bump: 0,
-    usage: [
-      { id: 'claude', name: 'Claude', left: 40 },
-      { id: 'codex', name: 'Codex', left: 85 },
-    ],
-    zh: (app.getPreferredSystemLanguages()[0] ?? '').startsWith('zh'),
-    rows: [
-      {
-        id: 'demo-1',
-        title: 'unthing-mac 移动端',
-        stage: 'waiting',
-        provider: 'claude',
-        detail: 'npm run build && npm test',
-        permissionId: 'demo-permission',
-        at: now - 95_000,
-      },
-      {
-        id: 'demo-2',
-        title: '蔡徐坤背带裤图标与加载动画',
-        stage: 'running',
-        provider: 'claude',
-        detail: '',
-        at: now - 168_000,
-      },
-      {
-        id: 'demo-3',
-        title: 'Paseo 对 Grok 的支持',
-        stage: 'running',
-        provider: 'codex',
-        detail: '',
-        at: now - 569_000,
-      },
-      { id: 'demo-4', title: 'Kun UI 组件库', stage: 'done', provider: 'claude', detail: '', at: now - 62_000 },
-    ],
-  }
-}
-
 let island: BrowserWindow | null = null
 let state: IslandState | null = null
 let place: IslandPlace | null = null
@@ -237,27 +191,23 @@ export function setUpIsland(): void {
     island?.setIgnoreMouseEvents(!interactive, { forward: true })
   })
   ipcMain.on('island:ask', (_event, ask: IslandAsk) => {
-    if (DEMO) return void console.info('island ask', ask)
     if (ask.kind === 'open' || ask.kind === 'new') openAries()
     mainWindow()?.webContents.send('island:ask', ask)
   })
   ipcMain.on('island:openAries', () => openAries())
-  if (DEMO) state = demoState()
   ipcMain.on('island:push', (_event, next: IslandState) => {
-    if (DEMO) return
     state = next
     sendBoth('island:state', next)
     trayStatus()
   })
 
-  ipcMain.on('island:enabled', (_event, on: boolean) => setEnabled(on || DEMO))
+  ipcMain.on('island:enabled', (_event, on: boolean) => setEnabled(on))
   ipcMain.on('island:menuBar', (_event, on: boolean) => setMenuBar(on))
   ipcMain.on('island:menuBarSide', (_event, side: MenuBarSide) => {
     traySide = side === 'right' ? 'right' : 'left'
     trayStatus()
   })
   app.whenReady().then(() => {
-    if (DEMO) setEnabled(true)
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
       screen.on(event as 'display-added', () => {
         position()

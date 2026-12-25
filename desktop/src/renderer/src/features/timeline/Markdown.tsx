@@ -1,72 +1,34 @@
+import { cjk } from '@streamdown/cjk'
 import { Check, Copy, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from 'lucide-react'
-import { createContext, isValidElement, memo, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
-import { t } from '@/i18n'
-import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
+import {
+  cloneElement,
+  createContext,
+  isValidElement,
+  memo,
+  type ReactElement,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import { type Components, defaultRemarkPlugins, Streamdown, useIsCodeFenceIncomplete } from 'streamdown/core'
 import {
   isBarePullRequestLink,
   parsePullRequestUrl,
   type PullRequestRef,
   shortPullRequestLabel,
 } from '@aries/core/github'
+import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
+import { t } from '@/i18n'
+import { cachedHighlightHtml, CODE_THEMES, highlightCodeHtml } from '@/lib/shiki'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { type Settings, useSettings } from '@/store/settings'
 import { openPullRequestInApp, useInbox, viewKey } from '../github/store'
-import { openPath, openWebLink, showPathBeside, statPaths, useTimelineUi } from './store'
 import { FileContextMenu } from './Cards'
-import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 import { remarkNormalizePullRequestAutolinks } from './markdownLinks'
-
-let highlighter: Promise<HighlighterGeneric<BundledLanguage, BundledTheme>> | null = null
-const loaded = new Set<string>()
-
-const CODE_THEMES = {
-  github: {
-    light: 'github-light-default',
-    dark: 'github-dark-default',
-    bg: null,
-  },
-  dracula: { light: 'dracula', dark: 'dracula', bg: '#282a36' },
-  solarized: {
-    light: 'solarized-light',
-    dark: 'solarized-dark',
-    bg: 'var(--code-solarized)',
-  },
-  nord: { light: 'nord', dark: 'nord', bg: '#2e3440' },
-} as const satisfies Record<Settings['codeTheme'], { light: BundledTheme; dark: BundledTheme; bg: string | null }>
-const themesLoaded = new Set<string>(['github-light-default', 'github-dark-default'])
-
-async function highlight(code: string, lang: string, theme: Settings['codeTheme'] = 'github'): Promise<string | null> {
-  const shiki = await import('shiki')
-  highlighter ??= shiki.createHighlighter({
-    themes: ['github-light-default', 'github-dark-default'],
-    langs: [],
-  })
-  const h = await highlighter
-  const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
-  for (const name of [pair.light, pair.dark]) {
-    if (themesLoaded.has(name)) continue
-    await h.loadTheme(name)
-    themesLoaded.add(name)
-  }
-  const id = (shiki.bundledLanguagesAlias as Record<string, unknown>)[lang]
-    ? lang
-    : lang in shiki.bundledLanguages
-      ? lang
-      : null
-  if (!id) return null
-  if (!loaded.has(id)) {
-    await h.loadLanguage(id as BundledLanguage)
-    loaded.add(id)
-  }
-  return h.codeToHtml(code, {
-    lang: id,
-    themes: { light: pair.light, dark: pair.dark },
-    defaultColor: 'light',
-  })
-}
+import { openPath, openWebLink, showPathBeside, statPaths, useTimelineUi } from './store'
 
 export function CopyButton({ text, className }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false)
@@ -82,6 +44,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
       type="button"
       title={t('Copy')}
       aria-label={t('Copy')}
+      data-find-skip=""
       onClick={() => {
         void navigator.clipboard.writeText(text)
         setCopied(true)
@@ -104,25 +67,33 @@ export function CopyButton({ text, className }: { text: string; className?: stri
 const HIGHLIGHT_DEBOUNCE_MS = 120
 const HIGHLIGHT_MAX_WAIT_MS = 240
 
-export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
-  const [html, setHtml] = useState<string | null>(null)
+export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const theme = useSettings((s) => s.codeTheme)
-  const bg = (CODE_THEMES[theme] ?? CODE_THEMES.github).bg
+  const incomplete = useIsCodeFenceIncomplete()
+  const normalizedLang = lang?.toLowerCase()
+  const cached = normalizedLang ? cachedHighlightHtml(code, normalizedLang, theme) : null
+  const [highlighted, setHighlighted] = useState<string | null>(cached)
+  const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
   const lastRunRef = useRef<{ at: number; lang?: string; theme?: Settings['codeTheme'] }>({ at: 0 })
   useEffect(() => {
-    if (!lang) {
-      setHtml(null)
+    if (!normalizedLang) {
+      setHighlighted(null)
+      return
+    }
+    const hit = cachedHighlightHtml(code, normalizedLang, theme)
+    if (hit !== null) {
+      setHighlighted(hit)
       return
     }
     let live = true
     const run = () => {
-      lastRunRef.current = { at: Date.now(), lang, theme }
-      highlight(code, lang.toLowerCase(), theme)
-        .then((out) => live && setHtml(out))
+      lastRunRef.current = { at: Date.now(), lang: normalizedLang, theme }
+      highlightCodeHtml(code, normalizedLang, theme, !incomplete)
+        .then((out) => live && setHighlighted(out))
         .catch(() => {})
     }
     const prev = lastRunRef.current
-    const immediate = prev.at === 0 || prev.lang !== lang || prev.theme !== theme
+    const immediate = prev.at === 0 || prev.lang !== normalizedLang || prev.theme !== theme
     if (immediate) {
       run()
       return () => {
@@ -136,15 +107,12 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       live = false
       clearTimeout(timer)
     }
-  }, [code, lang, theme])
+  }, [code, normalizedLang, theme, incomplete])
+  const html = cached ?? highlighted
   return (
     <div
-      className={cn(
-        'group/code relative my-3 overflow-hidden rounded-xl border',
-        !bg && 'bg-secondary/70',
-        bg && 'code-themed',
-      )}
-      style={bg ? { background: bg } : undefined}
+      className={cn('group/code relative my-3 overflow-hidden rounded-xl border', !pair.bg && 'bg-secondary/70')}
+      style={pair.bg ? { background: pair.bg, color: pair.fg ?? undefined } : undefined}
     >
       <CopyButton
         text={code}
@@ -162,11 +130,11 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       )}
     </div>
   )
-}
+})
 
 const InLink = createContext(false)
 
-export function FileChip({ path }: { path: string }) {
+export const FileChip = memo(function FileChip({ path }: { path: string }) {
   const file = fileOf(path)
   const name = nameOf(file)
   const stat = useTimelineUi((s) => s.stats[file])
@@ -201,23 +169,26 @@ export function FileChip({ path }: { path: string }) {
       </button>
     </FileContextMenu>
   )
-}
+})
 
-function InlineCode({ children }: { children: React.ReactNode }) {
+const INLINE_CODE_CLASS = 'rounded-[5px] border border-border/60 bg-muted/70 px-[5px] py-px font-mono text-[0.86em]'
+
+const PathInlineCode = memo(function PathInlineCode({ path, text }: { path: string; text: string }) {
+  const exists = useTimelineUi((s) => s.stats[path]?.exists)
+  useEffect(() => {
+    statPaths([path])
+  }, [path])
+  if (exists) return <FileChip path={text} />
+  return <code className={INLINE_CODE_CLASS}>{text}</code>
+})
+
+const InlineCode = memo(function InlineCode({ children }: { children: ReactNode }) {
   const inLink = useContext(InLink)
   const text = String(children ?? '')
   const path = !inLink && isPath(text) ? fileOf(text) : null
-  const exists = useTimelineUi((s) => (path ? s.stats[path]?.exists : undefined))
-  useEffect(() => {
-    if (path) statPaths([path])
-  }, [path])
-  if (path && exists) return <FileChip path={text} />
-  return (
-    <code className="rounded-[5px] border border-border/60 bg-muted/70 px-[5px] py-px font-mono text-[0.86em]">
-      {children}
-    </code>
-  )
-}
+  if (path) return <PathInlineCode path={path} text={text} />
+  return <code className={INLINE_CODE_CLASS}>{children}</code>
+})
 
 function childrenText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -254,7 +225,7 @@ function PrGlyph({ state, draft, className }: { state?: string; draft?: boolean;
   }
 }
 
-export function PullRequestChip({
+export const PullRequestChip = memo(function PullRequestChip({
   pr,
   agentId,
   onBubble = false,
@@ -305,9 +276,9 @@ export function PullRequestChip({
       )}
     </a>
   )
-}
+})
 
-function PullRequestLink({ pr, children }: { pr: PullRequestRef; children: ReactNode }) {
+const PullRequestLink = memo(function PullRequestLink({ pr, children }: { pr: PullRequestRef; children: ReactNode }) {
   const meta = useCachedPrMeta(pr.repo, pr.number)
   const plain = childrenText(children)
   if (isBarePullRequestLink(plain, pr.url)) return <PullRequestChip pr={pr} />
@@ -334,7 +305,7 @@ function PullRequestLink({ pr, children }: { pr: PullRequestRef; children: React
       <InLink.Provider value>{children}</InLink.Provider>
     </a>
   )
-}
+})
 
 function linkBase(): string | undefined {
   const { view, agents, workspaces } = useApp.getState()
@@ -342,7 +313,21 @@ function linkBase(): string | undefined {
   return (view.agentId && agents[view.agentId]?.cwd) || workspaces[view.workspaceId]?.directory || undefined
 }
 
-const keepFileUrls = (url: string): string => (/^file:\/\//i.test(url) ? url : defaultUrlTransform(url))
+const SAFE_PROTOCOL = /^(https?|ircs?|mailto|xmpp|file|aries-file):/i
+const INCOMPLETE_LINK = 'streamdown:incomplete-link'
+
+function keepFileUrls(url: string): string {
+  if (url === INCOMPLETE_LINK) return url
+  const colon = url.indexOf(':')
+  if (colon === -1) return url
+  const question = url.indexOf('?')
+  const hash = url.indexOf('#')
+  const slash = url.indexOf('/')
+  if ((slash !== -1 && colon > slash) || (question !== -1 && colon > question) || (hash !== -1 && colon > hash)) {
+    return url
+  }
+  return SAFE_PROTOCOL.test(url) ? url : ''
+}
 
 export function pressLink(href: string, cmd: boolean): void {
   const url = href.trim()
@@ -362,15 +347,49 @@ export function pressLink(href: string, cmd: boolean): void {
   else if (!url.startsWith('#') && url.includes(':')) void window.aries.openExternal(url)
 }
 
+const PLUGINS = { cjk }
+const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkNormalizePullRequestAutolinks]
+const REHYPE_PLUGINS: never[] = []
+const LINK_SAFETY = { enabled: false } as const
+
 const components: Components = {
-  pre: ({ children }) => <>{children}</>,
-  code: ({ className, children }) => {
+  p: 'p',
+  h1: 'h1',
+  h2: 'h2',
+  h3: 'h3',
+  h4: 'h4',
+  h5: 'h5',
+  h6: 'h6',
+  ul: 'ul',
+  ol: 'ol',
+  li: 'li',
+  hr: 'hr',
+  strong: 'strong',
+  blockquote: 'blockquote',
+  thead: 'thead',
+  tbody: 'tbody',
+  tr: 'tr',
+  sup: 'sup',
+  sub: 'sub',
+  img: 'img',
+  pre: ({ children }) =>
+    isValidElement(children) ? (
+      cloneElement(children as ReactElement<{ 'data-block'?: string }>, { 'data-block': 'true' })
+    ) : (
+      <>{children}</>
+    ),
+  code: ({ className, children, ...rest }) => {
     const text = String(children ?? '')
     const lang = /language-([\w+#.-]+)/.exec(className ?? '')?.[1]
-    if (lang || text.includes('\n')) return <CodeBlock code={text.replace(/\n$/, '')} lang={lang} />
+    if ('data-block' in rest || lang || text.includes('\n')) {
+      return <CodeBlock code={text.replace(/\n$/, '')} lang={lang} />
+    }
     return <InlineCode>{children}</InlineCode>
   },
   a: ({ href, children }) => {
+    if (href === INCOMPLETE_LINK) {
+      return <span className="text-(--link) underline decoration-current/40 underline-offset-2">{children}</span>
+    }
     const pr = href ? parsePullRequestUrl(href) : null
     if (pr) return <PullRequestLink pr={pr}>{children}</PullRequestLink>
     const path = href ? fileOfLink(href.trim(), linkBase()) : null
@@ -401,11 +420,31 @@ const components: Components = {
   ),
 }
 
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
+export const Markdown = memo(function Markdown({
+  text,
+  className,
+  streaming = false,
+}: {
+  text: string
+  className?: string
+  streaming?: boolean
+}) {
+  const streamed = useRef(streaming)
+  if (streaming) streamed.current = true
   return (
-    <div
+    <Streamdown
+      mode={streamed.current ? 'streaming' : 'static'}
+      isAnimating={streaming}
+      parseIncompleteMarkdown={streaming}
+      controls={false}
+      linkSafety={LINK_SAFETY}
+      plugins={PLUGINS}
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
+      urlTransform={keepFileUrls}
+      components={components}
       className={cn(
-        'selectable text-(length:--message-size) leading-(--message-leading) break-words',
+        'space-y-0 selectable text-(length:--message-size) leading-(--message-leading) break-words',
         '[&_p]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-[calc(var(--spacing)*3*var(--para))] [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1',
         '[&_h1]:mt-5 [&_h1]:mb-2 [&_h1]:text-[19px] [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-[17px] [&_h2]:font-semibold',
         '[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:text-[15px] [&_h3]:font-semibold [&_strong]:font-semibold',
@@ -414,13 +453,7 @@ export const Markdown = memo(function Markdown({ text, className }: { text: stri
         className,
       )}
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkNormalizePullRequestAutolinks]}
-        components={components}
-        urlTransform={keepFileUrls}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
+      {text}
+    </Streamdown>
   )
 })

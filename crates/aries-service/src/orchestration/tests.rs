@@ -1234,18 +1234,15 @@ fn last_turn_interruption_detects_policy_denial_and_ignores_recovered_turns() {
         "status": "failed",
         "error": "permission check failed for unsandboxed \"sed -n ...\""
     }));
-    let err = tl
-        .last_turn_interruption()
-        .expect("should detect interruption");
-    assert!(err.contains("permission check failed"));
     let detail = tl
         .last_turn_interruption_detail()
         .expect("should preserve interruption classification");
+    assert!(detail.message.contains("permission check failed"));
     assert_eq!(detail.kind, crate::timeline::InterruptionKind::PolicyDenied);
 
     // Once a subsequent assistant message follows, the turn recovered cleanly.
     tl.push(&json!({"type": "assistant_message", "text": "Review complete: 0 P0, 1 P2."}));
-    assert!(tl.last_turn_interruption().is_none());
+    assert!(tl.last_turn_interruption_detail().is_none());
 
     // A succeeded tool call whose output merely mentions "permission check failed" must NOT trip interruption.
     tl.push(&json!({"type": "user_message", "text": "Read test log"}));
@@ -1255,7 +1252,7 @@ fn last_turn_interruption_detects_policy_denial_and_ignores_recovered_turns() {
         "status": "completed",
         "detail": {"output": "assert!(err.contains(\"permission check failed\"));"}
     }));
-    assert!(tl.last_turn_interruption().is_none());
+    assert!(tl.last_turn_interruption_detail().is_none());
 }
 
 #[test]

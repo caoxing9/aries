@@ -1428,6 +1428,7 @@ function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
 }
 
 function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
+  if (a === b) return true
   for (let i = start; i < end; i++) {
     if (a[i] !== b[i]) return false
   }

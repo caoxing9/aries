@@ -77,6 +77,8 @@ const CHAPTER_PAGE_SIZE = 8
 const SWIPE_DEADZONE = 16
 const SWIPE_COMMIT = 165
 
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
 function needsPrimaryConfirm(item: TodoItem): boolean {
   if (item.status === 'proposed') return false
   return (
@@ -390,11 +392,11 @@ function TodosPage() {
           playTodoSound('stamp')
           setAnim({ id: item.id, seal: { text: '已记下', tone: 'primary' } })
           flashEmber('happy', '记好了，到点再叫你', true)
-          await new Promise((r) => setTimeout(r, 260))
+          await wait(260)
           if (mountedRef.current) {
             setAnim({ id: item.id, seal: { text: '已记下', tone: 'primary' }, fly: 'right' })
             pulseTab('later')
-            await new Promise((r) => setTimeout(r, 220))
+            await wait(220)
           }
           await acceptTodo(item.id, undefined, `已记下「${item.title}」`)
           return
@@ -409,17 +411,17 @@ function TodosPage() {
             playTodoSound('auto')
             setAnim({ id: item.id, seal: { text: '已自清', tone: 'success' } })
             flashEmber('happy', res.message || '已经清理干净了', true, 2600)
-            await new Promise((r) => setTimeout(r, 340))
+            await wait(340)
             if (!mountedRef.current) return
             setAnim({ id: item.id, seal: { text: '已自清', tone: 'success' }, fly: 'up' })
             pulseTab('done', true)
-            await new Promise((r) => setTimeout(r, 240))
+            await wait(240)
           } else if (res?.outcome === 'waiting') {
             playTodoSound('whoosh')
             setAnim({ id: item.id, fly: 'left' })
             flashEmber('awake', res.message || '还没合并，先挪到稍后提醒')
             pulseTab('later')
-            await new Promise((r) => setTimeout(r, 240))
+            await wait(240)
           } else {
             playTodoSound('tick')
             flashEmber('awake', res?.message || '还在主分支，可以直接提醒或改天再看')
@@ -433,11 +435,11 @@ function TodosPage() {
           playTodoSound('stamp')
           setAnim({ id: item.id, seal: { text: '已完成', tone: 'primary' } })
           flashEmber('happy', '漂亮，又清掉一件', true)
-          await new Promise((r) => setTimeout(r, 240))
+          await wait(240)
           if (!mountedRef.current) return
           setAnim({ id: item.id, seal: { text: '已完成', tone: 'primary' }, fly: 'right' })
           pulseTab('done', true)
-          await new Promise((r) => setTimeout(r, 200))
+          await wait(200)
           return
         }
 
@@ -463,11 +465,11 @@ function TodosPage() {
           playTodoSound('stamp')
           setAnim({ id: item.id, seal: { text: sealLabel, tone: 'primary' } })
           flashEmber('happy', `已发给 ${prepared.preview.destination}，轻松一件`, true)
-          await new Promise((r) => setTimeout(r, 260))
+          await wait(260)
           if (!mountedRef.current) return
           setAnim({ id: item.id, seal: { text: sealLabel, tone: 'primary' }, fly: 'right' })
           pulseTab('done', true)
-          await new Promise((r) => setTimeout(r, 220))
+          await wait(220)
         } else if (res.uncertain) {
           playTodoSound('tick')
           flashEmber('awake', '发送超时未确认，已归入「已完成 · 待确认」', false, 3600)
@@ -496,7 +498,7 @@ function TodosPage() {
         setAnim({ id: item.id, fly: 'left' })
         flashEmber('awake', sayLabel, false, 1800)
         pulseTab('later')
-        await new Promise((r) => setTimeout(r, 240))
+        await wait(240)
         await snoozeTodo(item.id, opts, sayLabel)
       } finally {
         if (mountedRef.current) {
@@ -516,11 +518,11 @@ function TodosPage() {
       try {
         playTodoSound('tear')
         setAnim({ id: item.id, ripping: true })
-        await new Promise((r) => setTimeout(r, 240))
+        await wait(240)
         if (mountedRef.current) {
           setAnim({ id: item.id, ripping: true, fly: 'left' })
           flashEmber('awake', '撕掉了，以后不再提这件事', false, 1800)
-          await new Promise((r) => setTimeout(r, 180))
+          await wait(180)
         }
         await dismissTodo(item.id)
       } finally {
@@ -547,11 +549,11 @@ function TodosPage() {
           setFlipped(false)
           setAnim({ id: item.id, seal: { text: '已自清', tone: 'success' } })
           flashEmber('happy', res.message || '对方已经清掉了，帮你直接销掉', true, 2600)
-          await new Promise((r) => setTimeout(r, 340))
+          await wait(340)
           if (!mountedRef.current) return
           setAnim({ id: item.id, seal: { text: '已自清', tone: 'success' }, fly: 'up' })
           pulseTab('done', true)
-          await new Promise((r) => setTimeout(r, 240))
+          await wait(240)
         } else if (res?.outcome === 'waiting') {
           playTodoSound('whoosh')
           flashEmber('awake', res.message || 'PR 还没合并，已顺延两天')

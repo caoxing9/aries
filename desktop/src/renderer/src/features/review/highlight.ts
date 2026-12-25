@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { BundledLanguage, BundledTheme, HighlighterGeneric } from 'shiki'
+import { loadHighlighterForLanguage } from '@/lib/shiki'
 import { type DiffFile, sideText } from './diff'
 
 export interface Token {
@@ -43,34 +43,17 @@ export function languageOf(path: string): string | undefined {
   return EXT[ext] ?? ext
 }
 
-let highlighter: Promise<HighlighterGeneric<BundledLanguage, BundledTheme>> | null = null
-const loaded = new Set<string>()
-
-async function load(lang: string): Promise<HighlighterGeneric<BundledLanguage, BundledTheme> | null> {
-  const shiki = await import('shiki')
-  const id =
-    lang in shiki.bundledLanguages ? lang : (shiki.bundledLanguagesAlias as Record<string, unknown>)[lang] ? lang : null
-  if (!id) return null
-  highlighter ??= shiki.createHighlighter({ themes: ['github-light-default', 'github-dark-default'], langs: [] })
-  const h = await highlighter
-  if (!loaded.has(id)) {
-    await h.loadLanguage(id as BundledLanguage)
-    loaded.add(id)
-  }
-  return h
-}
-
 async function tokenize(file: DiffFile, lang: string): Promise<Tokens | null> {
-  const h = await load(lang)
-  if (!h) return null
+  const loaded = await loadHighlighterForLanguage(lang, 'github')
+  if (!loaded) return null
   const out: Tokens = new Map()
   file.hunks.forEach((hunk, hi) => {
     for (const side of ['old', 'new'] as const) {
       const { code, map } = sideText(hunk, side)
       if (!map.length) continue
-      const { tokens } = h.codeToTokens(code, {
-        lang: lang as BundledLanguage,
-        themes: { light: 'github-light-default', dark: 'github-dark-default' },
+      const { tokens } = loaded.highlighter.codeToTokens(code, {
+        lang: loaded.langId,
+        themes: { light: loaded.pair.light, dark: loaded.pair.dark },
         defaultColor: 'light',
       })
       tokens.forEach((line, i) => {
