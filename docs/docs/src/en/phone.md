@@ -2,6 +2,10 @@
 
 The phone app shows the conversations on your Mac and lets you do the same things: start work, answer questions, approve commands and read diffs.
 
+![The conversations of a paired Mac](shot:phone-palette)
+![A conversation](shot:phone-conversation)
+![A diff](shot:phone-review)
+
 ## Pair it
 
 1. On the Mac, open *Settings › Connections › Pair a device*. It shows a QR code.
@@ -11,7 +15,7 @@ On the same Wi-Fi you can skip the code. The app lists the Macs nearby: tap your
 
 On Android, scan with the phone's camera app, or paste the pairing link.
 
-![Add host lists the computers found on the same network](shot:nearby)
+![Add host lists the computers found on the same network](shot:nearby+phone-nearby)
 
 > [!NOTE]
 > The Mac has to be awake with Aries open. *Prevent sleep*, in Settings, keeps it awake while agents run.

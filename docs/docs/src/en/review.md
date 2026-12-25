@@ -2,7 +2,7 @@
 
 Read what an agent changed, send it back with comments, and take it all the way to a merged pull request.
 
-![All of a project's changes side by side](shot:review)
+![All of a project's changes side by side](shot:review+phone-review)
 
 ## Read the changes
 

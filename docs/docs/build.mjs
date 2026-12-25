@@ -7,6 +7,8 @@
 // A page is its first heading (the title), the paragraph under it (the lead,
 // also its description) and the rest. Besides GitHub's Markdown:
 //   ![alt](shot:memory)     a screenshot in both modes (../screenshots/app, else ../screenshots)
+//   ![alt](shot:review+phone-review)  the same with the iPhone's picture in front
+//   phones' pictures alone in a paragraph stand in a row
 //   > [!NOTE] / [!WARNING]  a callout
 //   `⌘K`                    keys, drawn as keys
 // Links between pages name the .md file, so they work on GitHub too; a link
@@ -169,8 +171,8 @@ function render(nodes, lang, pages, page, up) {
       node.tagName = 'kbd'
     }
     if (node.tagName === 'img' && p.src.startsWith('shot:')) {
-      const name = p.src.slice(5)
-      const picture = (mode) => {
+      const names = p.src.slice(5).split('+')
+      const picture = (name, mode) => {
         const file = [`screenshots/app/${name}-${mode}.webp`, `screenshots/${name}-${mode}.webp`].find((f) =>
           existsSync(join(here, '..', f)),
         )
@@ -190,14 +192,15 @@ function render(nodes, lang, pages, page, up) {
             height,
             loading: 'lazy',
             decoding: 'async',
-            className: [`on-${mode}`],
+            className: [`on-${mode}`, ...(name.startsWith('phone-') ? ['phone'] : [])],
           },
           children: [],
         }
       }
       node.tagName = 'span'
-      node.properties = { className: ['shot'] }
-      node.children = [picture('light'), picture('dark')].filter(Boolean)
+      node.properties = { className: ['shot', ...(names.length > 1 ? ['with-phone'] : [])] }
+      node.children = names.flatMap((name) => [picture(name, 'light'), picture(name, 'dark')]).filter(Boolean)
+      if (names[0].startsWith('phone-')) parent.properties.className = ['phones']
     }
     if (/^h[23]$/.test(node.tagName) && p.id) {
       node.children.push({

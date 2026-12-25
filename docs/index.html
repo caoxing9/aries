@@ -107,6 +107,12 @@
   .window { margin-top: 64px; }
   .window img { width: 100%; border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
 
+  /* The iPhone in front of the Mac's window, in proportion to it. */
+  .with-phone { position: relative; container-type: inline-size; }
+  .with-phone .phone { position: absolute; right: 2.4cqw; bottom: -3.4cqw; width: 20cqw; border-radius: 13.8% / 6.35%; background: #0b0b0d; box-shadow: 0 0 0 .55cqw #0b0b0d, 0 0 0 .68cqw #c6c6cd, 0 2cqw 5cqw #1c1c2147; }
+  :root[data-theme="dark"] .with-phone .phone { box-shadow: 0 0 0 .55cqw #0b0b0d, 0 0 0 .68cqw #46464e, 0 2cqw 5cqw #000000a6; }
+  .with-phone + .cells { margin-top: calc(3.4% + 28px); }
+
   section { padding-top: 136px; }
   .head { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px 72px; align-items: end; margin-bottom: 40px; }
   .kicker { font-size: 14.5px; font-weight: 500; color: var(--dim); }
@@ -257,7 +263,7 @@
       <a class="btn en" href="docs/">Read the docs</a><a class="btn zh" href="docs/zh/">阅读文档</a>
     </div>
     <p class="small"><span class="en">Free and open source · macOS 14 or later · Apple silicon, or the <a data-dmg="intel" href="https://github.com/caoxing9/aries/releases/latest">Intel version</a></span><span class="zh">免费开源 · macOS 14 及以上 · Apple 芯片，或下载 <a data-dmg="intel" href="https://github.com/caoxing9/aries/releases/latest">Intel 版</a></span></p>
-    <div class="window"><img class="on-light" src="screenshots/app/conversation-light.webp" width="2320" height="1420" fetchpriority="high" alt="An agent's finished turn in Aries: its plan, edits and test run in the conversation, and the diff it left in the Changes panel"><img class="on-dark" src="screenshots/app/conversation-dark.webp" width="2320" height="1420" loading="lazy" alt="An agent's finished turn in Aries: its plan, edits and test run in the conversation, and the diff it left in the Changes panel"></div>
+    <div class="window with-phone"><img class="on-light" src="screenshots/app/conversation-light.webp" width="2320" height="1420" fetchpriority="high" alt="An agent's finished turn in Aries: its plan, edits and test run in the conversation, and the diff it left in the Changes panel"><img class="on-dark" src="screenshots/app/conversation-dark.webp" width="2320" height="1420" loading="lazy" alt="An agent's finished turn in Aries: its plan, edits and test run in the conversation, and the diff it left in the Changes panel"><img class="phone on-light" src="screenshots/app/phone-conversation-light.webp" width="804" height="1748" loading="lazy" alt="The same conversation on the iPhone"><img class="phone on-dark" src="screenshots/app/phone-conversation-dark.webp" width="804" height="1748" loading="lazy" alt="The same conversation on the iPhone"></div>
   </div>
 
   <section id="features">
@@ -268,7 +274,7 @@
       </div>
       <div class="lead"><p><span class="en">Say who should do what. A conversation hands parts of its work to agents of any provider, each on a git worktree of its own, then has a different model review the result. <a href="docs/several-agents.html">How it works</a></span><span class="zh">说清楚谁做什么就行。一个对话把工作分给任意服务商的智能体，各自在独立的 git worktree 上完成，再请另一个模型审查结果。<a href="docs/zh/several-agents.html">了解用法</a></span></p></div>
     </div>
-    <div class="window"><img class="on-light" src="screenshots/app/orchestration-light.webp" width="2320" height="1420" loading="lazy" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side"><img class="on-dark" src="screenshots/app/orchestration-dark.webp" width="2320" height="1420" loading="lazy" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side"></div>
+    <div class="window with-phone"><img class="on-light" src="screenshots/app/orchestration-light.webp" width="2320" height="1420" loading="lazy" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side"><img class="on-dark" src="screenshots/app/orchestration-dark.webp" width="2320" height="1420" loading="lazy" alt="A conversation that split its work between Codex and Grok, then had Codex and Claude review it; one worker open at the side"><img class="phone on-light" src="screenshots/app/phone-orchestration-light.webp" width="804" height="1748" loading="lazy" alt="The same run on the iPhone"><img class="phone on-dark" src="screenshots/app/phone-orchestration-dark.webp" width="804" height="1748" loading="lazy" alt="The same run on the iPhone"></div>
     <div class="cells">
       <div class="cell"><i class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11 7"/></svg></i><div><h3><span class="en">Out of each other’s way</span><span class="zh">互不影响</span></h3><p><span class="en">Every worker has its own worktree and branch, so two agents never edit the same files.</span><span class="zh">每个子智能体都有自己的 worktree 和分支，不会改到同一份文件。</span></p></div></div>
       <div class="cell"><i class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg></i><div><h3><span class="en">One line in the conversation</span><span class="zh">对话里只占一行</span></h3><p><span class="en">The whole run folds into a row. Open it to read what each one did.</span><span class="zh">整个过程收成一行，点开就能看每一个做了什么。</span></p></div></div>

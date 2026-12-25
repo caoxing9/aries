@@ -2,7 +2,7 @@
 
 Aries is a free, open source app for running coding agents on your own computer and commanding them from your Mac, iPhone and Android.
 
-![A finished turn in Aries: the plan, the edits and the test run in the conversation, the diff in the Changes panel](shot:conversation)
+![A finished turn in Aries: the plan, the edits and the test run in the conversation, the diff in the Changes panel](shot:conversation+phone-conversation)
 
 You already have the agents: Claude Code, Codex, Gemini CLI, Antigravity, Grok Build, DeepSeek Harness. Aries runs them through a small service on your Mac and gives you one place to start them, follow their work, answer their questions and review what they changed. Your phone talks to the same service, so a conversation started at the desk goes on in your pocket.
 
