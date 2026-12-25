@@ -27,11 +27,12 @@ import { folderNameFor, NEW_FOLDER_PARENT } from './newFolder'
 import { agentInput } from './session'
 import {
   conversationTitle,
+  DEFAULT_ORGANIZE,
   groupKey,
   groups,
   hiddenRuns,
   type Lists,
-  sidebarEntries,
+  organizedEntries,
   sortStamp,
   workspaceEntry,
 } from './sidebar'
@@ -538,7 +539,7 @@ describe('PBT history: sidebar.ts (P12–P14)', () => {
       for (const sort of ['updated', 'created'] as const) {
         const lists: Lists = { projects, workspaces, agents, order: [], open: openWs, sort }
         const gs = groups(lists)
-        const flat = sidebarEntries(lists, [])
+        const flat = organizedEntries(lists, [], { ...DEFAULT_ORGANIZE, sort }, (id) => id)
 
         const pinnedGroup = gs.find((g) => !g.project)
         if (pinnedGroup) {

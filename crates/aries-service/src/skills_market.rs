@@ -131,34 +131,6 @@ fn lock_for(repo: &str) -> Rc<tokio::sync::Mutex<()>> {
     })
 }
 
-/// Runs git in `cwd`: what it printed, or the last line it complained with.
-async fn git(args: &[&str], cwd: &Path) -> Result<String, String> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(120),
-        tokio::process::Command::new("git")
-            .args(args)
-            .current_dir(cwd)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| "git took longer than two minutes".to_owned())?
-    .map_err(|error| format!("git: {error}"))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    }
-    let said = String::from_utf8_lossy(&output.stderr);
-    Err(said
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("git failed")
-        .trim()
-        .to_owned())
-}
-
 /// Whether what was fetched at `stamp` is younger than `most` (any age
 /// will do with no `most`).
 fn young(stamp: &Path, most: Option<Duration>) -> bool {
@@ -200,7 +172,7 @@ async fn fetched_from(
     let new = parent.join(format!(".fetching-{}", crate::state::id()));
     let new_text = new.to_str().ok_or("Invalid service home")?.to_owned();
     let made = async {
-        git(
+        crate::git::run(
             &[
                 "clone",
                 "--depth",
@@ -214,7 +186,7 @@ async fn fetched_from(
             &parent,
         )
         .await?;
-        git(
+        crate::git::run(
             &[
                 "sparse-checkout",
                 "set",
@@ -225,7 +197,7 @@ async fn fetched_from(
             &new,
         )
         .await?;
-        git(&["checkout", "--quiet"], &new).await?;
+        crate::git::run(&["checkout", "--quiet"], &new).await?;
         fs::write(new.join(".git").join("aries-fetched"), b"").map_err(|e| e.to_string())
     }
     .await;
@@ -486,7 +458,7 @@ async fn checked_out(
     };
     let lock = lock_for(repo);
     let _one = lock.lock().await;
-    git(&["sparse-checkout", "add", &format!("/{rel}/")], &root).await?;
+    crate::git::run(&["sparse-checkout", "add", &format!("/{rel}/")], &root).await?;
     Ok((root, rel))
 }
 
@@ -591,7 +563,9 @@ async fn add(
     dir: Option<&str>,
 ) -> Result<Value, String> {
     let (root, rel) = checked_out(home, repo, name, dir).await?;
-    let commit = git(&["rev-parse", "HEAD"], &root).await.unwrap_or_default();
+    let commit = crate::git::run(&["rev-parse", "HEAD"], &root)
+        .await
+        .unwrap_or_default();
     let added = skills::install(user, home, &[root.join(&rel)])?;
     let mut all = sources(home);
     let at = SystemTime::now()
@@ -715,7 +689,7 @@ mod tests {
                 "skills",
             ],
         ] {
-            git(args, &origin).await.unwrap();
+            crate::git::run(args, &origin).await.unwrap();
         }
         let address = format!("file://{}", origin.display());
         let root = fetched_from(&home, "acme/skills", &address, None)

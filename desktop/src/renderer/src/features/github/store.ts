@@ -5,7 +5,7 @@ import { share } from '@/store/share'
 import { closeExplorerTab, EXPLORER_FITS, openPanel } from '@/store/layout'
 import type { GithubOp } from '../../../../shared/github'
 import { viewOf } from '../composer/editor'
-import { INBOX_PAGE, inboxOf, type InboxItem, STATES } from '../pages/github'
+import { INBOX_PAGE, inboxOf, type InboxItem, STATES } from '@aries/core/pr'
 import { closePane, showPane, usePanes } from '../tabs/store'
 
 type Json = Record<string, unknown>

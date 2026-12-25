@@ -1,4 +1,8 @@
+import { t, tf } from './i18n'
+
 type Json = Record<string, unknown>
+
+export type PrAction = 'merge' | 'squash' | 'rebase' | 'draft' | 'ready' | 'close' | 'reopen'
 
 export const INBOX_PAGE = 80
 export const INBOX_MAX = 500
@@ -162,4 +166,57 @@ export function byRepository(local: Record<string, string>, items: InboxItem[]):
     ([ra, a], [rb, b]) =>
       Number(!!localOf(local, rb)) - Number(!!localOf(local, ra)) || latest(b).localeCompare(latest(a)),
   )
+}
+
+export function prActionCopy(
+  action: PrAction,
+  base: string,
+  head: string,
+): { title: string; detail: string; word: string } {
+  const source = head ? `“${head}”` : t('this branch')
+  const dest = base ? `“${base}”` : t('the base branch')
+  switch (action) {
+    case 'merge':
+      return {
+        title: t('Merge this pull request?'),
+        detail: tf('Every commit from {} will be added to {} with a merge commit.', source, dest),
+        word: t('Merge pull request'),
+      }
+    case 'squash':
+      return {
+        title: t('Squash and merge?'),
+        detail: tf('The commits from {} will be combined into one commit on {}.', source, dest),
+        word: t('Squash and merge'),
+      }
+    case 'rebase':
+      return {
+        title: t('Rebase and merge?'),
+        detail: tf('The commits from {} will be rebased individually onto {}.', source, dest),
+        word: t('Rebase and merge'),
+      }
+    case 'draft':
+      return {
+        title: t('Convert to draft?'),
+        detail: t('Reviewers will see that this pull request is not ready to merge.'),
+        word: t('Convert to draft'),
+      }
+    case 'ready':
+      return {
+        title: t('Mark as ready for review?'),
+        detail: t('Reviewers will see that this pull request is ready for feedback.'),
+        word: t('Ready for review'),
+      }
+    case 'close':
+      return {
+        title: t('Close this pull request?'),
+        detail: t('The pull request will close without merging. You can reopen it later.'),
+        word: t('Close pull request'),
+      }
+    case 'reopen':
+      return {
+        title: t('Reopen this pull request?'),
+        detail: t('The pull request will return to the open state.'),
+        word: t('Reopen pull request'),
+      }
+  }
 }

@@ -2,6 +2,7 @@ import { Stack } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/conversation'
+import { dayOf } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { WorkingMark } from '@/components/WorkingMark'
 import { Note } from '@/features/changes/parts'
@@ -36,15 +37,6 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const clock = (ms: number) => {
   const d = new Date(ms)
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-function dayOf(ms: number): string {
-  const d = new Date(ms)
-  const days = Math.round(
-    (new Date(new Date().toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000,
-  )
-  if (days === 0) return t('Today')
-  if (days === 1) return t('Yesterday')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 export function ArtifactsScreen({ agentId }: { agentId: string }) {

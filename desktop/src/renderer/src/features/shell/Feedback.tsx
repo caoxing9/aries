@@ -24,9 +24,6 @@ import { fileSize } from '@aries/core/text'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 
-export { REPO, issueBody, issueLabel, issueTitle, issueUrl } from '@aries/core/feedback'
-export type { Kind, Report } from '@aries/core/feedback'
-
 const useReport = create<{ open: boolean }>(() => ({ open: false }))
 
 export const openReportIssue = (): void => useReport.setState({ open: true })

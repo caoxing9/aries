@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatPromptLink, fontName, fontSizeOf, looksFixed, MAX_PROMPT_CHARS, parsePromptLink } from './frame'
-import { issueBody, issueTitle, issueUrl } from './Feedback'
+import { issueBody, issueTitle, issueUrl } from '@aries/core/feedback'
 
 describe('prompt links', () => {
   it('reads the text and the workspace, and nothing else', () => {

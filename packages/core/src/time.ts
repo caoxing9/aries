@@ -34,3 +34,12 @@ export function agoLong(iso: string | undefined, now = Date.now()): string {
             : [Math.floor(s / (86_400 * 365)), 'year', '年']
   return zh ? `${n} ${cn}前` : `${n} ${en}${n === 1 ? '' : 's'} ago`
 }
+
+export function dayOf(ms: number, now = new Date()): string {
+  const d = new Date(ms)
+  const days = Math.round((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000)
+  if (days === 0) return t('Today')
+  if (days === 1) return t('Yesterday')
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}

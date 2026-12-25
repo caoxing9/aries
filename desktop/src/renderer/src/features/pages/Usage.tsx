@@ -2,6 +2,7 @@ import { Activity, AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } fr
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
+import { createResetSpender } from '@aries/core/usage'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
@@ -181,8 +182,6 @@ onConnected(() => {
   if (view.kind === 'page' && view.page === 'usage') refreshUsage()
 })
 
-const attempts = new Map<string, string>()
-
 function providerDisplayName(providerId: string): string {
   const fromLimits = useUsage.getState().limits?.find((u) => u.id === providerId)?.name
   if (fromLimits) return fromLimits
@@ -191,41 +190,20 @@ function providerDisplayName(providerId: string): string {
   return providerId === 'codex' ? 'Codex' : providerId === 'claude' ? 'Claude' : providerId
 }
 
-async function spendReset(provider: string, creditId?: string): Promise<void> {
-  const name = providerDisplayName(provider)
-  const key = `${provider}\u0000${creditId ?? ''}`
-  const requestId = attempts.get(key) ?? crypto.randomUUID().replace(/-/g, '')
-  attempts.set(key, requestId)
-  useUsage.setState({ using: provider })
-  try {
+const spendReset = createResetSpender({
+  providerName: providerDisplayName,
+  setUsing: (using) => useUsage.setState({ using }),
+  request: async (provider, requestId, creditId) => {
     const payload = await client.request(
       'provider.credits.use.request',
       { input: { provider, requestId, ...(creditId ? { creditId } : {}) } },
       120_000,
     )
-    for (const k of [...attempts.keys()]) if (k.startsWith(`${provider}\u0000`)) attempts.delete(k)
-    const outcome = typeof payload.outcome === 'string' ? payload.outcome : ''
-    notify(
-      outcome === 'reset'
-        ? tf('{} limits reset', name)
-        : outcome === 'nothing_to_reset'
-          ? tf('{} has nothing to reset right now; no credit was used', name)
-          : outcome === 'already_redeemed'
-            ? tf('That {} reset was already used', name)
-            : outcome === 'no_credit'
-              ? tf('{} has no reset credits left', name)
-              : tf('{} answered: {}', name, outcome),
-    )
-    refreshUsage()
-    setTimeout(refreshUsage, 3000)
-  } catch (error) {
-    const e = (error as Error).message
-    if (!/could not confirm|did not answer|timed out/.test(e)) attempts.delete(key)
-    notify(tf('Could not use the reset: {}', e), 'error')
-  } finally {
-    useUsage.setState({ using: null })
-  }
-}
+    return typeof payload.outcome === 'string' ? payload.outcome : ''
+  },
+  notify,
+  refresh: refreshUsage,
+})
 
 function ProviderGlyph({ source, className }: { source: 'claude' | 'codex'; className?: string }) {
   return (

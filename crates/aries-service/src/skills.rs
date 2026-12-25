@@ -1147,7 +1147,7 @@ async fn scan(user: &Path, home: &Path, source: &str) -> Result<Value, String> {
             args.extend(["--branch", branch]);
         }
         args.extend(["--", address.as_str(), into_text.as_str()]);
-        crate::plugin::git(&args, &fetched).await?;
+        crate::git::run(&args, &fetched).await?;
         match path {
             Some(path)
                 if !path.is_empty()

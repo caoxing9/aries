@@ -176,6 +176,26 @@ export function fileSize(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`
 }
 
+export function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function boardKindLabel(kind: string): string {
+  switch (kind) {
+    case 'verdict':
+      return t('Verdict')
+    case 'file':
+      return t('File')
+    case 'diff':
+      return t('Diff')
+    default:
+      return t('Memo')
+  }
+}
+
 export function shortDir(path: string): string {
   const i = path.lastIndexOf('/')
   if (i < 0) return ''

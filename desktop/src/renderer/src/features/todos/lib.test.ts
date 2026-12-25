@@ -8,7 +8,6 @@ import {
   groupCompletedByMonth,
   horizonBucketFor,
   isAriesTodoProposeTool,
-  outgoingPreviewOf,
   parseInputDate,
   pathWithinRoot,
   targetTimestampForBucket,
@@ -116,7 +115,7 @@ describe('todos/lib', () => {
     expect(isAriesTodoProposeTool('todo_propose')).toBe(false)
   })
 
-  it('builds exact outgoing preview from action params rather than display name', () => {
+  it('resolves exact action recipient from action params rather than display name', () => {
     const item = stubItem({
       who: { name: 'Display Name', handle: 'display-handle' },
       ref: { kind: 'pr', number: 412, url: 'https://github.com/acme/app/pull/412' },
@@ -131,12 +130,6 @@ describe('todos/lib', () => {
       },
     })
     expect(actionRecipientOf(item)).toBe('real-author')
-    const preview = outgoingPreviewOf(item)
-    expect(preview).toEqual({
-      channel: '飞书',
-      recipient: 'real-author',
-      text: '麻烦看下兼容代码\nhttps://github.com/acme/app/pull/412',
-    })
   })
 
   it('matches cwd against project rootPath on segment boundaries only', () => {

@@ -11,6 +11,7 @@ import { type Subagent } from '@aries/core/conversation'
 import { cleanModelId, formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
 import { childNameContext, formatChildName, indexUnifiedChildren, workerAsChild } from '@aries/core/subagents'
+import { formatBytes } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
@@ -33,7 +34,6 @@ import {
   cleanupWorker,
   fetchWorkerArtifacts,
   fetchWorkerDiff,
-  formatBytes,
   lastAssistantReply,
   resolveSelectiveApplyPaths,
   resolveWorkerPrimaryAction,

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { globalAttentionCount, globalAttentionSummary } from '@aries/core/attention'
-import { type Agent, type Provider, supervisedWorkersOf } from '@aries/core/model'
+import { type Agent, supervisedWorkersOf } from '@aries/core/model'
 import { rowStatus } from '@aries/core/sidebar'
+import { formatBytes } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { useActive } from '@/lib/app'
 import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
@@ -13,19 +14,15 @@ import {
   cachedSupervisedWorkers,
   cachedWorkspaceAgents,
   conciseReplyExcerpt,
-  defaultOtherProvider,
-  formatBytes,
   formatOrchStats,
   indexSupervisedWorkers,
   matchDeliveredWorker,
   parseDeliveryHeadline,
   parseDeliveryMessage,
-  planWorkerSpawns,
   resolveSelectiveApplyPaths,
   resolveWorkerPrimaryAction,
   rowStatusFromWorkers,
   sortWorkersForDisplay,
-  summarizeConversationSquad,
   summarizeSquadFromWorkers,
 } from './helpers'
 
@@ -50,17 +47,6 @@ const makeAgent = (over: Partial<Agent> = {}): Agent => ({
   pending: [],
   lastUserMessageAt: '',
   ...over,
-})
-
-const makeProvider = (id: string, family: string, signedIn = true, enabled = true): Provider => ({
-  id,
-  family,
-  label: id.toUpperCase(),
-  status: enabled ? 'ready' : 'unavailable',
-  enabled,
-  signedIn,
-  models: [{ id: `${id}-default`, label: `${id} default`, description: '', isDefault: true, thinking: [] }],
-  modes: [],
 })
 
 describe('mobile orchestration attention integration', () => {
@@ -191,8 +177,8 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
       'w-done',
     ])
 
-    const squad = summarizeConversationSquad(parent, agents)
     const indexed = indexSupervisedWorkers(agents)
+    const squad = summarizeSquadFromWorkers(parent, cachedSupervisedWorkers(agents, parent.id))
     expect(summarizeSquadFromWorkers(parent, indexed.get(parent.id) ?? [])).toEqual(squad)
     expect(rowStatusFromWorkers(parent, indexed.get(parent.id) ?? [])).toBe(rowStatus(parent, agents))
     expect(squad.workers.map((w) => w.id)).toEqual(['w-wait', 'w-run', 'w-fail', 'w-diff', 'w-done'])
@@ -207,7 +193,7 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
     expect(squad.participantProviders).toEqual(['claude', 'antigravity', 'codex', 'grok', 'gemini'])
 
     const solo = makeAgent({ id: 'solo', provider: 'claude' })
-    const soloSquad = summarizeConversationSquad(solo, { solo })
+    const soloSquad = summarizeSquadFromWorkers(solo, cachedSupervisedWorkers({ solo }, solo.id))
     expect(soloSquad.workers).toHaveLength(0)
     expect(soloSquad.participantProviders).toEqual([])
   })
@@ -252,7 +238,9 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
     const indexed = indexSupervisedWorkers(agents)
     expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
     expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(['w1', 'w1-child', 'promoted-1'])
-    expect(summarizeSquadFromWorkers(root, indexed.get('root') ?? [])).toEqual(summarizeConversationSquad(root, agents))
+    expect(summarizeSquadFromWorkers(root, indexed.get('root') ?? [])).toEqual(
+      summarizeSquadFromWorkers(root, cachedSupervisedWorkers(agents, root.id)),
+    )
     expect(rowStatusFromWorkers(root, indexed.get('root') ?? [])).toBe('needs-you')
     expect(cachedAttentionCount(agents)).toBe(globalAttentionCount(agents))
     const firstPending = cachedBubbledPending(agents, 'root')
@@ -374,62 +362,7 @@ describe('mobile live worker activity summaries', () => {
   })
 })
 
-describe('mobile worker spawn planning, delivery parsing, and worker matching', () => {
-  const providers: Provider[] = [
-    makeProvider('claude', 'claude', true),
-    makeProvider('codex', 'codex', true),
-    makeProvider('custom-alt', 'grok', false),
-  ]
-
-  it('picks a signed-in alternative provider dynamically without hardcoded vendors', () => {
-    expect(defaultOtherProvider(providers, 'claude')).toEqual({ provider: 'codex', model: 'codex-default' })
-    expect(defaultOtherProvider(providers, 'codex')).toEqual({ provider: 'claude', model: 'claude-default' })
-  })
-
-  it('builds explicit single, multi-target fan-out, and reviewer spawn payloads', () => {
-    const parent = makeAgent({ id: 'root-9', provider: 'claude' })
-
-    const fanout = planWorkerSpawns({
-      parent,
-      prompt: 'Write competing drafts',
-      label: 'Draft',
-      isolation: 'isolated',
-      notifyParent: true,
-      context: { mode: 'brief' },
-      targets: [{ provider: 'codex', model: 'codex-default', modeId: 'auto' }, { provider: 'custom-alt' }],
-      providers,
-      groupIdSeed: 'm4seed',
-    })
-    expect(fanout).toHaveLength(2)
-    expect(fanout[0]).toMatchObject({
-      parentAgentId: 'root-9',
-      to: 'codex:codex-default',
-      isolation: 'isolated',
-      modeId: 'auto',
-      wakeGroupId: 'grp-m4seed',
-      notifyParent: true,
-      label: 'Draft · CODEX',
-    })
-    expect(fanout[1]).toMatchObject({
-      to: 'custom-alt',
-      wakeGroupId: 'grp-m4seed',
-      label: 'Draft · CUSTOM-ALT',
-    })
-
-    const reviewer = planWorkerSpawns({
-      parent,
-      prompt: 'Review uncommitted diff',
-      role: 'reviewer',
-      isolation: 'isolated',
-      notifyParent: false,
-      context: { mode: 'diff', includeDiff: true },
-      targets: [{ provider: 'codex' }],
-      providers,
-    })
-    expect(reviewer[0].isolation).toBe('shared-readonly')
-    expect(reviewer[0].context).toEqual({ mode: 'diff', includeDiff: true })
-  })
-
+describe('mobile worker delivery parsing and worker matching', () => {
   it('resolves explicit selected paths in displayed order without leaking unselected or duplicate entries', () => {
     const displayed = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/b.ts']
     expect(resolveSelectiveApplyPaths(displayed, new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']))).toEqual([
@@ -571,7 +504,7 @@ describe('mobile cached worker lookups for streaming-hot selectors', () => {
     expect(cachedSupervisedWorkers({ solo: makeAgent({ id: 'solo' }) }, 'solo')).toBe(
       cachedSupervisedWorkers({ other: makeAgent({ id: 'other' }) }, 'other'),
     )
-    expect(summarizeConversationSquad(root, changed)).toEqual(
+    expect(summarizeSquadFromWorkers(root, cachedSupervisedWorkers(changed, root.id))).toEqual(
       summarizeSquadFromWorkers(root, supervisedWorkersOf(changed, 'root')),
     )
   })

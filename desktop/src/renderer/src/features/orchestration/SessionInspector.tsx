@@ -34,6 +34,7 @@ import {
 import { t, tf, useZh } from '@/i18n'
 import { sortSubagents, type Subagent } from '@aries/core/conversation'
 import { parsePullRequestUrl } from '@aries/core/github'
+import { boardKindLabel } from '@aries/core/text'
 import {
   type Agent,
   groupWorkersByPhase,
@@ -137,19 +138,6 @@ function InspectorGlyph({ className }: { className?: string }) {
       <path d="M5.75 6.5h6.5M5.75 9h6.5M5.75 11.5h4.25" />
     </svg>
   )
-}
-
-function boardKindLabel(kind: string): string {
-  switch (kind) {
-    case 'verdict':
-      return t('Verdict')
-    case 'file':
-      return t('File')
-    case 'diff':
-      return t('Diff')
-    default:
-      return t('Memo')
-  }
 }
 
 function runScript(workspaceId: string, name: string, start: boolean) {

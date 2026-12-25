@@ -1,13 +1,9 @@
 import type { ServiceClient } from './client'
 import { plural, t, tf } from './i18n'
+import { str } from './model'
 import { type Item, itemOf } from './timeline'
 
 type Json = Record<string, unknown>
-
-const str = (v: unknown, key: string): string | undefined => {
-  const x = (v as Json | null)?.[key]
-  return typeof x === 'string' ? x : undefined
-}
 
 export interface Trigger {
   kind: 'slash' | 'mention'
@@ -151,13 +147,6 @@ export function removeQueued(list: Queued[] | undefined, id: string): Queued[] {
 export function takeNext(list: Queued[] | undefined): [Queued | undefined, Queued[]] {
   const [next, ...rest] = list ?? []
   return [next, rest]
-}
-
-export function moveEarlier(list: Queued[] | undefined, id: string): Queued[] {
-  const out = (list ?? []).slice()
-  const i = out.findIndex((q) => q.id === id)
-  if (i > 0) [out[i - 1], out[i]] = [out[i], out[i - 1]]
-  return out
 }
 
 export async function messagePictures(

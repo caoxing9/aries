@@ -1,51 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Linking, Pressable, Text, View } from 'react-native'
 import { create } from 'zustand'
+import {
+  type Diagnostic,
+  methodName,
+  parseDiagnostic,
+  type Standing,
+  STANDING_LABEL,
+  standingOf,
+} from '@aries/core/diagnostic'
 import { elapsed, type Installs, installsListed, installTold } from '@aries/core/installs'
-import { type Provider, type ProviderPlan, providerAvailable } from '@aries/core/model'
+import { type Provider, type ProviderPlan } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
-import { type Diagnostic, methodLabel, parseDiagnostic } from './diagnostic'
 import { Dot } from './ui'
 import { WorkingMark } from '@/components/WorkingMark'
-
-type Standing =
-  | 'off'
-  | 'checking'
-  | 'ready'
-  | 'authenticated'
-  | 'unchecked'
-  | 'uncheckedCreds'
-  | 'unauthenticated'
-  | 'signedOut'
-  | 'missing'
-
-function standingOf(p: Provider, d: Diagnostic | undefined): Standing {
-  if (!p.enabled) return 'off'
-  if (p.status === 'loading') return 'checking'
-  if (!providerAvailable(p)) return 'missing'
-  const l = d?.login
-  if (!l) return 'ready'
-  if (l.status === 'authenticated') return 'authenticated'
-  if (l.status === 'unknown')
-    return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
-  if (l.status === 'unauthenticated') return 'unauthenticated'
-  if (!l.signedIn) return 'signedOut'
-  return 'ready'
-}
-
-const STANDING_LABEL: Record<Standing, string> = {
-  off: 'Disabled',
-  checking: 'Checking…',
-  ready: 'Ready',
-  authenticated: 'Authenticated',
-  unchecked: 'Installed · Sign-in not checked',
-  uncheckedCreds: 'Configured · Not verified yet',
-  unauthenticated: 'Not authenticated',
-  signedOut: 'Not signed in',
-  missing: 'Unavailable',
-}
 
 const STANDING_TONE: Record<Standing, 'success' | 'warning' | 'destructive' | 'muted' | 'faint'> = {
   off: 'faint',
@@ -57,11 +27,6 @@ const STANDING_TONE: Record<Standing, 'success' | 'warning' | 'destructive' | 'm
   signedOut: 'warning',
   unauthenticated: 'warning',
   missing: 'destructive',
-}
-
-const methodName = (m: string | undefined): string | undefined => {
-  const label = methodLabel(m)
-  return label ? t(label) : undefined
 }
 
 function useDiagnostics(ids: string[]): Record<string, Diagnostic | 'loading'> {

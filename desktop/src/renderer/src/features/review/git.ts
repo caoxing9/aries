@@ -108,22 +108,6 @@ export function checkTone(status: string): CheckTone {
   return 'pending'
 }
 
-export function checksSummary(
-  checks: Check[],
-): { tone: CheckTone; passed: number; failed: number; pending: number } | null {
-  if (!checks.length) return null
-  let passed = 0
-  let failed = 0
-  let pending = 0
-  for (const c of checks) {
-    const t = checkTone(c.status)
-    if (t === 'fail') failed++
-    else if (t === 'pending') pending++
-    else passed++
-  }
-  return { tone: failed ? 'fail' : pending ? 'pending' : 'pass', passed, failed, pending }
-}
-
 export interface Script {
   name: string
   service: boolean
@@ -151,16 +135,4 @@ export function scriptsOf(record: unknown): Script[] {
       }
     })
     .filter((s): s is Script => !!s)
-}
-
-export function branchChoices(refs: string[], remotes = ['origin', 'upstream']): string[] {
-  const isRemote = (r: string) => remotes.some((m) => r.startsWith(`${m}/`))
-  const local = new Set(refs.filter((r) => !isRemote(r)))
-  const out: string[] = []
-  for (const r of refs) {
-    if (remotes.includes(r) || r.endsWith('/HEAD')) continue
-    if (isRemote(r) && local.has(r.slice(r.indexOf('/') + 1))) continue
-    if (!out.includes(r)) out.push(r)
-  }
-  return out
 }

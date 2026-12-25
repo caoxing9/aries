@@ -70,30 +70,18 @@ export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: str
   return { kind: '', word: '', detail: '' }
 }
 
-const isHumanUser = (it: Item): boolean => it.kind === 'user' && it.source !== 'orchestration'
-
-const itemTimeMs = (it: Item): number | undefined => {
-  const raw = 'at' in it ? it.at : undefined
-  if (!raw) return undefined
-  const ms = Date.parse(raw)
-  return Number.isFinite(ms) ? ms : undefined
+export interface ToolArtifact {
+  summary: string
+  userFacing: boolean
+  requestFeedback: boolean
 }
 
-export function turnBegan(items: Item[]): number | undefined {
-  let turnStart = 0
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]
-    if (isHumanUser(it)) {
-      const ms = itemTimeMs(it)
-      if (ms !== undefined) return ms
-      turnStart = i
-      break
-    }
-  }
-  let earliest: number | undefined
-  for (let i = turnStart; i < items.length; i++) {
-    const ms = itemTimeMs(items[i])
-    if (ms !== undefined && (earliest === undefined || ms < earliest)) earliest = ms
-  }
-  return earliest
+export function toolArtifactOf(d: Record<string, unknown>): ToolArtifact | null {
+  const a = d.artifact as Record<string, unknown> | undefined
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null
+  const summary = typeof a.summary === 'string' ? a.summary.trim() : ''
+  const userFacing = a.userFacing === true
+  const requestFeedback = a.requestFeedback === true
+  if (!summary && !userFacing && !requestFeedback) return null
+  return { summary, userFacing, requestFeedback }
 }

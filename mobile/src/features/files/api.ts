@@ -1,4 +1,5 @@
 import type { ServiceClient } from '@aries/core/client'
+import { directoryEntriesOf, type FileEntry } from '@aries/core/files'
 import { uuid } from '@aries/core/session'
 import { t } from '@/lib/i18n'
 import { session } from '@/lib/app'
@@ -7,14 +8,7 @@ type Json = Record<string, unknown>
 
 export const ROOT = '.'
 
-export interface Entry {
-  name: string
-  path: string
-  isDir: boolean
-  size: number
-}
-
-const HIDDEN = new Set(['.DS_Store', 'Thumbs.db'])
+export type Entry = FileEntry
 
 function client(): ServiceClient {
   const c = session()?.client
@@ -29,27 +23,10 @@ export function dirOf(path: string): string {
   return i <= 0 ? '' : path.slice(0, i)
 }
 
-function entryOf(v: unknown): Entry | null {
-  const e = v as Json
-  if (typeof e?.name !== 'string' || typeof e.path !== 'string') return null
-  return {
-    name: e.name,
-    path: e.path.replace(/^\.\//, ''),
-    isDir: e.kind === 'directory',
-    size: typeof e.size === 'number' ? e.size : 0,
-  }
-}
-
 export async function listDir(cwd: string, dir: string): Promise<Entry[]> {
   const p = await client().request('file_explorer_request', { cwd, path: dir, mode: 'list' })
   const raw = (p.directory as Json | undefined)?.entries
-  const entries = (Array.isArray(raw) ? raw : []).map(entryOf).filter((e): e is Entry => !!e && !HIDDEN.has(e.name))
-  entries.sort(
-    (a, b) =>
-      Number(b.isDir) - Number(a.isDir) ||
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  )
-  return entries
+  return directoryEntriesOf(raw)
 }
 
 export interface TextFile {

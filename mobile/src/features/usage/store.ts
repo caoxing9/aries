@@ -1,6 +1,6 @@
 import { File, Paths } from 'expo-file-system'
 import { create } from 'zustand'
-import { uuid } from '@aries/core/session'
+import { createResetSpender } from '@aries/core/usage'
 import { session, useActive } from '@/lib/app'
 import { useHosts } from '@/lib/hosts'
 import { isZh } from '@/lib/i18n'
@@ -191,8 +191,6 @@ export function startWidgetSync(): void {
   watch()
 }
 
-const attempts = new Map<string, string>()
-
 export const providerName = (provider: string): string =>
   get().limits?.find((p) => p.id === provider)?.name ??
   session()
@@ -200,33 +198,10 @@ export const providerName = (provider: string): string =>
     .providers.find((p) => p.id === provider)?.label ??
   (provider === 'codex' ? 'Codex' : provider === 'claude' ? 'Claude' : provider)
 
-export async function spendReset(provider: string, creditId?: string): Promise<void> {
-  const name = providerName(provider)
-  const key = `${provider}\u0000${creditId ?? ''}`
-  const requestId = attempts.get(key) ?? uuid().replaceAll('-', '')
-  attempts.set(key, requestId)
-  set({ using: provider })
-  try {
-    const outcome = await spendResetCredit(provider, requestId, creditId)
-    for (const k of [...attempts.keys()]) if (k.startsWith(`${provider}\u0000`)) attempts.delete(k)
-    notify(
-      outcome === 'reset'
-        ? `${name} limits reset`
-        : outcome === 'nothing_to_reset'
-          ? `${name} has nothing to reset right now; no credit was used`
-          : outcome === 'already_redeemed'
-            ? `That ${name} reset was already used`
-            : outcome === 'no_credit'
-              ? `${name} has no reset credits left`
-              : `${name} answered: ${outcome}`,
-    )
-    refreshUsage()
-    setTimeout(refreshUsage, 3000)
-  } catch (error) {
-    const e = (error as Error).message
-    if (!/could not confirm|did not answer|timed out/.test(e)) attempts.delete(key)
-    notify(`Could not use the reset: ${e}`, 'error')
-  } finally {
-    set({ using: null })
-  }
-}
+export const spendReset = createResetSpender({
+  providerName,
+  setUsing: (using) => set({ using }),
+  request: spendResetCredit,
+  notify,
+  refresh: refreshUsage,
+})

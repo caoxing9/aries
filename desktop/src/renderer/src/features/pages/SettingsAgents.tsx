@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
+import { type Diagnostic, methodName, type Standing, STANDING_LABEL, standingOf } from '@aries/core/diagnostic'
 import { elapsed } from '@aries/core/installs'
 import { type Provider, type ProviderPlan, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
@@ -37,7 +38,6 @@ import { notify, useApp } from '@/store/app'
 import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
 import { Spinner, Switch } from '@/components/blocks'
 import { Actions, Sheet } from './dialogs'
-import { type Diagnostic, methodLabel } from './records'
 import {
   type Base,
   BASE_LABEL,
@@ -115,43 +115,6 @@ import { ProviderMark } from '../ProviderMark'
 
 type Json = Record<string, unknown>
 
-type Standing =
-  | 'off'
-  | 'checking'
-  | 'ready'
-  | 'authenticated'
-  | 'unchecked'
-  | 'uncheckedCreds'
-  | 'unauthenticated'
-  | 'signedOut'
-  | 'missing'
-
-function standingOf(p: Provider, d: Diagnostic | undefined, on: boolean): Standing {
-  if (!on) return 'off'
-  if (p.status === 'loading') return 'checking'
-  if (!providerAvailable(p)) return 'missing'
-  const l = d?.login
-  if (!l) return 'ready'
-  if (l.status === 'authenticated') return 'authenticated'
-  if (l.status === 'unknown')
-    return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
-  if (l.status === 'unauthenticated') return 'unauthenticated'
-  if (!l.signedIn) return 'signedOut'
-  return 'ready'
-}
-
-const STANDING_LABEL: Record<Standing, string> = {
-  off: 'Disabled',
-  checking: 'Checking…',
-  ready: 'Ready',
-  authenticated: 'Authenticated',
-  unchecked: 'Installed · Sign-in not checked',
-  uncheckedCreds: 'Configured · Not verified yet',
-  unauthenticated: 'Not authenticated',
-  signedOut: 'Not signed in',
-  missing: 'Unavailable',
-}
-
 const STANDING_DOT: Record<Standing, string> = {
   off: 'bg-muted-foreground/45',
   checking: 'bg-muted-foreground/45',
@@ -162,11 +125,6 @@ const STANDING_DOT: Record<Standing, string> = {
   signedOut: 'bg-warning',
   unauthenticated: 'bg-warning',
   missing: 'bg-destructive',
-}
-
-const methodName = (m: string | undefined): string | undefined => {
-  const label = methodLabel(m)
-  return label ? t(label) : undefined
 }
 
 const loginSummary = (l: NonNullable<Diagnostic['login']>): string =>

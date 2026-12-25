@@ -1,3 +1,15 @@
+use super::board::{
+    copy_isolated_dir_artifacts, ensure_board, list_all_run_dir_relative_paths_checked,
+    merge_applied_paths, read_bounded_preview, scan_run_dir_artifacts, validate_rel_path,
+};
+use super::context::{
+    SpawnContextAttachment, build_side_context_brief, format_review_diff_context,
+    normalize_isolation, parse_spawn_context, read_attached_board_item, read_attached_context_file,
+};
+use super::lifecycle::{
+    SpawnReservation, can_manage_mention, count_automation_run_workers, remove_review_diff_artifact,
+};
+use super::router::{agent_route_or_default, resolve_target_or_route_with_quota};
 use super::*;
 
 /// Async orchestration requests (those that may run git commands off the Host borrow).

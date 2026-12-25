@@ -1,3 +1,4 @@
+use super::board::scan_run_dir_artifacts;
 use super::*;
 
 pub(super) fn can_manage_mention(host: &Host, parent_id: &str) -> bool {

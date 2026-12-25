@@ -17,6 +17,7 @@ import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } f
 import { t, tf, useZh } from '@/i18n'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { isWorkerActionableForApply } from '@aries/core/model'
+import { boardKindLabel, formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
 import { client, notify, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
@@ -36,13 +37,6 @@ import {
   useOrchestration,
   type WorkerDiffDialogState,
 } from './store'
-
-function formatBytes(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 export function resolveWorkerDiffApplyPaths(
   files: readonly Pick<DiffFile, 'path'>[],
@@ -308,19 +302,6 @@ export function WorkerDiffDialog() {
   const state = useOrchestration((s) => s.workerDiffDialog)
   if (!state) return null
   return <WorkerDiffDialogBody key={state.worker.id} state={state} />
-}
-
-function boardKindLabel(kind: string): string {
-  switch (kind) {
-    case 'verdict':
-      return t('Verdict')
-    case 'file':
-      return t('File')
-    case 'diff':
-      return t('Diff')
-    default:
-      return t('Memo')
-  }
 }
 
 function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {

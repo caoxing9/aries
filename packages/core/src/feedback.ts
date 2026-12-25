@@ -77,3 +77,92 @@ export function attachmentRefusal(
   if (kept.reduce((n, a) => n + a.size, 0) + adding.size > ATTACHMENTS_TOTAL) return 'total'
   return null
 }
+
+export const FEEDBACK_URL = 'ws://47.119.154.134:8443/feedback'
+
+export interface IssueReport {
+  title: string
+  body: string
+  label: string
+  attachments?: { name: string; bytes: Uint8Array }[]
+}
+
+export type Filed = { ok: true; url: string; withoutAttachments?: boolean } | { ok: false; reason: string }
+
+interface FeedbackSocket {
+  binaryType: string
+  onopen: (() => void) | null
+  onmessage: ((event: { data: unknown }) => void) | null
+  onerror: (() => void) | null
+  onclose: (() => void) | null
+  send(data: string | ArrayBuffer): void
+  close(): void
+}
+
+export function fileIssue(report: IssueReport, url = FEEDBACK_URL): Promise<Filed> {
+  const files = report.attachments ?? []
+  const bytes = files.reduce((n, f) => n + f.bytes.byteLength, 0)
+  const wait = Math.min(25_000 + bytes / 20, 300_000)
+  return new Promise((resolve) => {
+    let done = false
+    let ws: FeedbackSocket | null = null
+    const finish = (result: Filed) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try {
+        ws?.close()
+      } catch {}
+      resolve(result)
+    }
+    const timer = setTimeout(() => finish({ ok: false, reason: 'Unreachable' }), wait)
+    const Socket = (globalThis as unknown as { WebSocket?: new (url: string) => FeedbackSocket }).WebSocket
+    if (!Socket) {
+      finish({ ok: false, reason: 'Unreachable' })
+      return
+    }
+    try {
+      ws = new Socket(url)
+    } catch {
+      finish({ ok: false, reason: 'Unreachable' })
+      return
+    }
+    ws.binaryType = 'arraybuffer'
+    ws.onopen = () => {
+      ws?.send(
+        JSON.stringify({
+          type: 'report',
+          title: report.title,
+          body: report.body,
+          label: report.label,
+          ...(files.length ? { attachments: files.map((f) => ({ name: f.name, size: f.bytes.byteLength })) } : {}),
+        }),
+      )
+      for (const f of files) {
+        ws?.send(f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset + f.bytes.byteLength) as ArrayBuffer)
+      }
+    }
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return
+      try {
+        const v = JSON.parse(event.data) as {
+          type?: string
+          ok?: boolean
+          url?: string
+          reason?: string
+          attachments?: number
+        }
+        if (v.type !== 'filed') return
+        if (v.ok && v.url)
+          finish(
+            files.length && !v.attachments
+              ? { ok: true, url: v.url, withoutAttachments: true }
+              : { ok: true, url: v.url },
+          )
+        else finish({ ok: false, reason: v.reason || 'Unreachable' })
+      } catch {}
+    }
+    ws.onerror = () => finish({ ok: false, reason: 'Unreachable' })
+    ws.onclose = () => finish({ ok: false, reason: 'Unreachable' })
+  })
+}

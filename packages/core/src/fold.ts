@@ -671,14 +671,27 @@ function turnEnd(items: Item[], i: number, hiddenTodo: (idx: number) => boolean)
   return !(next && (next.kind === 'tool' || next.kind === 'reasoning' || next.kind === 'assistant'))
 }
 
-export function rowOf(rows: Row[], index: number): number {
-  const own = rows.findIndex((r) => r.kind === 'item' && r.index === index)
-  if (own >= 0) return own
-  return rows.findIndex(
-    (r) =>
-      ((r.kind === 'group' || r.kind === 'work') && !r.group.open && index >= r.group.start && index < r.group.end) ||
-      ((r.kind === 'thought' || r.kind === 'orch') && !r.open && index >= r.start && index < r.end),
+export function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.id === b.id &&
+    a.start === b.start &&
+    a.end === b.end &&
+    a.reply === b.reply &&
+    a.live === b.live &&
+    a.took === b.took &&
+    a.steps === b.steps &&
+    a.hasWork === b.hasWork
   )
+}
+
+export function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
+  if (a === b) return true
+  for (let i = start; i < end; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
 }
 
 export function shortPath(words: string): string {
@@ -1104,11 +1117,6 @@ export function formatTurnMeta(meta: Pick<TurnMeta, 'took' | 'steps'>, zh: boole
   if (includeDuration && meta.took !== undefined) parts.push(tookLabel(meta.took, zh))
   if (meta.steps > 0) parts.push(zh ? `${meta.steps} 步` : meta.steps === 1 ? '1 step' : `${meta.steps} steps`)
   return parts.join(' · ')
-}
-
-export function turnStats(items: Item[], reply: number, zh: boolean, includeDuration = true): string {
-  const [tl, took] = workTally(items, turnStart(items, reply), reply)
-  return formatTurnMeta({ took, steps: tl.calls }, zh, includeDuration)
 }
 
 export function turnMade(items: Item[], start: number, end: number, cwd: string): string[] {

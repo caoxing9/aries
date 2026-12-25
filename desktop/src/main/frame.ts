@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { format } from 'node:util'
 import { app, ipcMain, powerSaveBlocker, systemPreferences } from 'electron'
+import { FEEDBACK_URL, type Filed, fileIssue as sendIssue, type IssueReport } from '@aries/core/feedback'
 import { dataDir } from './bridge/files'
 import { redact } from './logtail'
 
@@ -82,77 +83,10 @@ function keepAsTyped(): void {
   }
 }
 
-const FILER = 'ws://47.119.154.134:8443/feedback'
+export type { Filed, IssueReport }
 
-export interface IssueReport {
-  title: string
-  body: string
-  label: string
-  attachments?: { name: string; bytes: Uint8Array }[]
-}
-
-export type Filed = { ok: true; url: string; withoutAttachments?: boolean } | { ok: false; reason: string }
-
-export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_URL || FILER): Promise<Filed> {
-  const files = report.attachments ?? []
-  const bytes = files.reduce((n, f) => n + f.bytes.byteLength, 0)
-  const wait = Math.min(25_000 + bytes / 20, 300_000)
-  return new Promise((resolve) => {
-    let done = false
-    const finish = (result: Filed) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      try {
-        ws.close()
-      } catch {}
-      resolve(result)
-    }
-    const timer = setTimeout(() => finish({ ok: false, reason: 'Unreachable' }), wait)
-    let ws: WebSocket
-    try {
-      ws = new WebSocket(url)
-    } catch {
-      clearTimeout(timer)
-      resolve({ ok: false, reason: 'Unreachable' })
-      return
-    }
-    ws.binaryType = 'arraybuffer'
-    ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
-          type: 'report',
-          title: report.title,
-          body: report.body,
-          label: report.label,
-          ...(files.length ? { attachments: files.map((f) => ({ name: f.name, size: f.bytes.byteLength })) } : {}),
-        }),
-      )
-      for (const f of files) ws.send(f.bytes)
-    }
-    ws.onmessage = (event) => {
-      if (typeof event.data !== 'string') return
-      try {
-        const v = JSON.parse(event.data) as {
-          type?: string
-          ok?: boolean
-          url?: string
-          reason?: string
-          attachments?: number
-        }
-        if (v.type !== 'filed') return
-        if (v.ok && v.url)
-          finish(
-            files.length && !v.attachments
-              ? { ok: true, url: v.url, withoutAttachments: true }
-              : { ok: true, url: v.url },
-          )
-        else finish({ ok: false, reason: v.reason || 'Unreachable' })
-      } catch {}
-    }
-    ws.onerror = () => finish({ ok: false, reason: 'Unreachable' })
-    ws.onclose = () => finish({ ok: false, reason: 'Unreachable' })
-  })
+export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_URL || FEEDBACK_URL): Promise<Filed> {
+  return sendIssue(report, url)
 }
 
 export function setUpFrame(): void {

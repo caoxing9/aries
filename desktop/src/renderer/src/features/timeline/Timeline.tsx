@@ -58,6 +58,8 @@ import {
   isTrivialTurn,
   type Row,
   rowKey,
+  sameSlice,
+  sameTurnMeta,
   summarizeOrchRun,
   turnArtifacts,
   type TurnDurationPlacement,
@@ -825,29 +827,6 @@ interface RowProps {
   turnLive: boolean
 }
 
-function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
-  if (a === b) return true
-  if (!a || !b) return false
-  return (
-    a.id === b.id &&
-    a.start === b.start &&
-    a.end === b.end &&
-    a.reply === b.reply &&
-    a.live === b.live &&
-    a.took === b.took &&
-    a.steps === b.steps &&
-    a.hasWork === b.hasWork
-  )
-}
-
-function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
-  if (a === b) return true
-  for (let i = start; i < end; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
-}
-
 export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
   if (
     prev.row.kind !== next.row.kind ||
@@ -1129,6 +1108,41 @@ const RowView = memo(function RowView({
 const STICK_PX = 40
 const SETTLE_MS = 700
 
+export function shouldDetachStick(
+  gap: number,
+  stickPending: boolean,
+  scrollTop: number,
+  lastScrollTop: number,
+): boolean {
+  if (gap < STICK_PX) return false
+  if (stickPending && scrollTop >= lastScrollTop) return false
+  return true
+}
+
+export function createStickScheduler(
+  schedule: (cb: () => void) => number = (cb) => requestAnimationFrame(cb),
+  cancel: (id: number) => void = (id) => cancelAnimationFrame(id),
+) {
+  let rafId: number | null = null
+  return {
+    schedule(run: () => void) {
+      if (rafId !== null) return
+      rafId = schedule(() => {
+        rafId = null
+        run()
+      })
+    },
+    cancel() {
+      if (rafId === null) return
+      cancel(rafId)
+      rafId = null
+    },
+    isPending() {
+      return rafId !== null
+    },
+  }
+}
+
 const NO_FOLDS: Record<string, boolean> = {}
 const NO_ITEMS: Item[] = []
 
@@ -1160,6 +1174,11 @@ export function Timeline({
   onFarFromEndRef.current = onFarFromEnd
   const atEnd = useRef(true)
   const anchor = useRef<{ height: number; top: number } | null>(null)
+  const stick = useRef<ReturnType<typeof createStickScheduler> | null>(null)
+  if (!stick.current) stick.current = createStickScheduler()
+  const prevAgentId = useRef<string | null>(null)
+  const prevItemCount = useRef(0)
+  const lastScrollTop = useRef(0)
   const items = timeline?.items ?? NO_ITEMS
   const agent = useApp((s) => s.agents[agentId])
   const dir = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
@@ -1204,9 +1223,13 @@ export function Timeline({
     return { rows: list, inlineLiveIndex: inlineIdx }
   }, [items, running, settling, folds, display, turnDuration, readOnly, dockedTodos])
 
+  useEffect(() => () => stick.current?.cancel(), [])
+
   useLayoutEffect(() => {
+    stick.current?.cancel()
     atEnd.current = true
     anchor.current = null
+    lastScrollTop.current = 0
     if (far.current) {
       far.current = false
       onFarFromEndRef.current?.(false)
@@ -1216,25 +1239,45 @@ export function Timeline({
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
+    const switched = prevAgentId.current !== agentId
+    const appeared = prevItemCount.current === 0 && items.length > 0
+    prevAgentId.current = agentId
+    prevItemCount.current = items.length
     if (anchor.current) {
+      stick.current?.cancel()
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height)
+      lastScrollTop.current = el.scrollTop
       anchor.current = null
     } else if (atEnd.current) {
-      el.scrollTop = el.scrollHeight
+      if (switched || appeared) {
+        stick.current?.cancel()
+        el.scrollTop = el.scrollHeight
+        lastScrollTop.current = el.scrollTop
+      } else {
+        stick.current?.schedule(() => {
+          const node = scroller.current
+          if (node && atEnd.current && !anchor.current) {
+            node.scrollTop = node.scrollHeight
+            lastScrollTop.current = node.scrollTop
+          }
+        })
+      }
     }
-  }, [rows, agentId, scroller])
+  }, [rows, items.length, agentId, scroller])
 
   const older = () => {
     const el = scroller.current
     if (!el || readOnly || !timeline?.hasOlder || timeline.loadingOlder) return
+    stick.current?.cancel()
     anchor.current = { height: el.scrollHeight, top: el.scrollTop }
     void loadOlder(agentId)
   }
 
   const hasOlder = !!timeline?.hasOlder
   useEffect(() => {
+    if (!hasOlder) return
     const el = scroller.current
-    if (!el || !el.clientHeight || !hasOlder) return
+    if (!el || !el.clientHeight) return
     const short = el.scrollHeight <= el.clientHeight
     if (short || (!atEnd.current && el.scrollTop < STICK_PX)) older()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1243,14 +1286,21 @@ export function Timeline({
   useEffect(() => {
     if (!goTo) return
     const el = scroller.current?.querySelector<HTMLElement>(`[data-row="${goTo.index}"]`)
-    if (el && scroller.current) scroller.current.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' })
+    if (el && scroller.current) {
+      stick.current?.cancel()
+      scroller.current.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' })
+    }
   }, [goTo, scroller])
 
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
+    const prevTop = lastScrollTop.current
+    lastScrollTop.current = el.scrollTop
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight
-    atEnd.current = gap < STICK_PX
+    const detach = shouldDetachStick(gap, !!stick.current?.isPending(), el.scrollTop, prevTop)
+    atEnd.current = !detach
+    if (detach) stick.current?.cancel()
     if (onFarFromEnd && gap > el.clientHeight !== far.current) {
       far.current = !far.current
       onFarFromEnd(far.current)

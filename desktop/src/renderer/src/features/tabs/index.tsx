@@ -1,4 +1,3 @@
-import {} from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
@@ -11,7 +10,6 @@ import { nameOf } from '../terminal/paths'
 import { TabStrip as Strip, useHasTabs } from './TabStrip'
 import { usePanes } from './store'
 
-export { closePane, openCwd, showPane, usePanes } from './store'
 export { useHasTabs }
 
 const FilePane = lazy(() => import('../terminal/FilePane').then((m) => ({ default: m.FilePane })))

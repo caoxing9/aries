@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import { isCut, withoutMark } from '@aries/core/conversation'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import type { Item } from '@aries/core/timeline'
+import { type ToolArtifact, toolArtifactOf } from '@aries/core/tools'
 import { Icon } from '@/components/Icon'
 import { session } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
@@ -100,21 +101,7 @@ function Path({ path }: { path: string }) {
   )
 }
 
-function artifactOf(d: Json): { summary: string; userFacing: boolean; requestFeedback: boolean } | null {
-  const a = d.artifact as Json | undefined
-  if (!a || typeof a !== 'object' || Array.isArray(a)) return null
-  const summary = typeof a.summary === 'string' ? a.summary.trim() : ''
-  const userFacing = a.userFacing === true
-  const requestFeedback = a.requestFeedback === true
-  if (!summary && !userFacing && !requestFeedback) return null
-  return { summary, userFacing, requestFeedback }
-}
-
-function ArtifactCallout({
-  artifact,
-}: {
-  artifact: { summary: string; userFacing: boolean; requestFeedback: boolean }
-}) {
+function ArtifactCallout({ artifact }: { artifact: ToolArtifact }) {
   return (
     <View className="gap-1.5 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
       <View className="flex-row flex-wrap items-center gap-1.5">
@@ -208,7 +195,7 @@ function ToolDetail({ tool, agentId, subagents = [] }: BodyProps) {
     }
     case 'write': {
       const path = str(d, 'filePath')
-      const artifact = artifactOf(d)
+      const artifact = toolArtifactOf(d)
       const diffEntries = str(d, 'unifiedDiff') ? diffEntriesOf(d) : []
       const content = str(d, 'content')
       if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} />)
@@ -219,7 +206,7 @@ function ToolDetail({ tool, agentId, subagents = [] }: BodyProps) {
     }
     case 'edit': {
       const path = str(d, 'filePath')
-      const artifact = artifactOf(d)
+      const artifact = toolArtifactOf(d)
       if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} />)
       if (path) parts.push(<Path key="p" path={path} />)
       const all = diffEntriesOf(d)

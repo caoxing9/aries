@@ -5,12 +5,12 @@ import {
   DEFAULT_ORGANIZE,
   groups,
   mostUrgent,
+  organizedEntries,
   pinChanges,
   projectLists,
   rowPinned,
   rowStatus,
   shownConversations,
-  sidebarEntries,
   workspaceEntry,
   workspaceNamedBy,
   workspaceShownAgent,
@@ -152,12 +152,14 @@ describe('rows', () => {
       'p1',
       'p2',
     ])
-    expect(sidebarEntries(lists, [])).toEqual([
+    expect(organizedEntries(lists, [], DEFAULT_ORGANIZE, (id) => id)).toEqual([
       { kind: 'workspace', workspaceId: 'w2' },
       { kind: 'workspace', workspaceId: 'w3' },
       { kind: 'workspace', workspaceId: 'w1' },
     ])
-    expect(sidebarEntries(lists, ['pinned', 'p2'])).toEqual([{ kind: 'workspace', workspaceId: 'w1' }])
+    expect(organizedEntries(lists, ['pinned', 'p2'], DEFAULT_ORGANIZE, (id) => id)).toEqual([
+      { kind: 'workspace', workspaceId: 'w1' },
+    ])
   })
 
   it("leaves a schedule's runs out unless open", () => {
@@ -214,7 +216,9 @@ describe('rows', () => {
     expect(ids('created')).toEqual(['new', 'asked', 'old'])
     const lists = { projects: {}, workspaces: by(w), agents, order: [] }
     const opened = (sort: 'updated' | 'created') =>
-      sidebarEntries({ ...lists, sort }, []).map((e) => (e.kind === 'conversation' ? e.agentId : e.workspaceId))
+      organizedEntries({ ...lists, sort }, [], { ...DEFAULT_ORGANIZE, sort }, (id) => id).map((e) =>
+        e.kind === 'conversation' ? e.agentId : e.workspaceId,
+      )
     expect(opened('updated')).toEqual(['asked', 'old', 'new'])
     expect(opened('created')).toEqual(['new', 'asked', 'old'])
   })

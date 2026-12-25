@@ -14,7 +14,6 @@ import { parsePatch } from '@/features/changes/diff'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { HeaderButton } from '@/features/changes/parts'
 import { fixWithAgent } from './agent'
-import type { PrAction } from './api'
 import {
   type Check,
   checksOf,
@@ -26,7 +25,9 @@ import {
   isMerged,
   isOpen,
   localOf,
-} from './model'
+  type PrAction,
+  prActionCopy,
+} from '@aries/core/pr'
 import { Chip, Message, Person, Segmented, stateMark, type Tone, textTone } from './parts'
 import {
   checksKey,
@@ -54,57 +55,8 @@ function useLocalRoot(repo: string): string | undefined {
   }, [data, repo])
 }
 
-function actionCopy(action: PrAction, base: string, head: string): { title: string; detail: string; word: string } {
-  const source = head ? `“${head}”` : t('this branch')
-  const dest = base ? `“${base}”` : t('the base branch')
-  switch (action) {
-    case 'merge':
-      return {
-        title: t('Merge this pull request?'),
-        detail: tf('Every commit from {} will be added to {} with a merge commit.', source, dest),
-        word: t('Merge pull request'),
-      }
-    case 'squash':
-      return {
-        title: t('Squash and merge?'),
-        detail: tf('The commits from {} will be combined into one commit on {}.', source, dest),
-        word: t('Squash and merge'),
-      }
-    case 'rebase':
-      return {
-        title: t('Rebase and merge?'),
-        detail: tf('The commits from {} will be rebased individually onto {}.', source, dest),
-        word: t('Rebase and merge'),
-      }
-    case 'draft':
-      return {
-        title: t('Convert to draft?'),
-        detail: t('Reviewers will see that this pull request is not ready to merge.'),
-        word: t('Convert to draft'),
-      }
-    case 'ready':
-      return {
-        title: t('Mark as ready for review?'),
-        detail: t('Reviewers will see that this pull request is ready for feedback.'),
-        word: t('Ready for review'),
-      }
-    case 'close':
-      return {
-        title: t('Close this pull request?'),
-        detail: t('The pull request will close without merging. You can reopen it later.'),
-        word: t('Close pull request'),
-      }
-    case 'reopen':
-      return {
-        title: t('Reopen this pull request?'),
-        detail: t('The pull request will return to the open state.'),
-        word: t('Reopen pull request'),
-      }
-  }
-}
-
 function confirm(repo: string, d: Detail, action: PrAction): void {
-  const copy = actionCopy(action, d.base, d.head)
+  const copy = prActionCopy(action, d.base, d.head)
   Alert.alert(copy.title, copy.detail, [
     { text: t('Cancel'), style: 'cancel' },
     {

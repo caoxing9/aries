@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  defaultCommitMessage,
   diffFileOf,
   diffSetOf,
   errorOf,
@@ -154,20 +153,6 @@ describe('reviewMessage', () => {
   })
   it('sends a note alone', () => {
     expect(reviewMessage([], '  tidy up  ')).toBe('Review of the uncommitted changes:\n\ntidy up')
-  })
-})
-
-describe('defaultCommitMessage', () => {
-  const f = diffFileOf(wire)!
-  it('names the files', () => {
-    expect(defaultCommitMessage([f])).toBe('Update app.ts')
-    expect(
-      defaultCommitMessage([
-        { ...f, isNew: true },
-        { ...f, path: 'b/c.md', isNew: true },
-      ]),
-    ).toBe('Add app.ts and c.md')
-    expect(defaultCommitMessage([f, f, f])).toBe('Update app.ts and 2 more files')
   })
 })
 

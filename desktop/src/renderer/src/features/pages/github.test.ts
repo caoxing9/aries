@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { byRepository, checksOf, fixPrompt, inboxOf, parsePatch } from './github'
+import { parsePatch } from '@aries/core/diffView'
+import { byRepository, checksOf, fixPrompt, inboxOf } from '@aries/core/pr'
 
 const item = (repo: string, number: number, updatedAt: string, reviewRequested: boolean) => ({
   repo,

@@ -11,7 +11,6 @@ import {
   providerFamily,
   providerHasFamilySiblings,
   providerOf,
-  providerSignedIn,
   providerTrailOf,
   supervisedWorkersOf,
   isWorkerActionableForApply,
@@ -42,8 +41,8 @@ describe('providerOf and providerFamily', () => {
       modes: [],
     })
     expect(custom?.family).toBe('antigravity')
-    expect(custom && providerSignedIn(custom)).toBe(true)
-    expect(loggedOut && providerSignedIn(loggedOut)).toBe(false)
+    expect(custom?.signedIn).toBe(true)
+    expect(loggedOut?.signedIn).toBe(false)
     expect(providerFamily('work', custom ? [custom] : [])).toBe('antigravity')
     expect(providerFamily('antigravity-personal')).toBe('antigravity')
     expect(providerFamily('claude_work')).toBe('claude')

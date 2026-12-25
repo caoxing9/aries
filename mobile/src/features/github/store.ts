@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store'
 import { create } from 'zustand'
 import { session } from '@/lib/app'
 import { notify } from '@/lib/notice'
+import { INBOX_MAX, INBOX_PAGE, type PrAction } from '@aries/core/pr'
 import {
   actOnPullRequest,
   commentOnPullRequest,
@@ -10,9 +11,7 @@ import {
   fetchInbox,
   fetchPullRequest,
   fetchRepoPulls,
-  type PrAction,
 } from './api'
-import { INBOX_MAX, INBOX_PAGE } from './model'
 
 type Json = Record<string, unknown>
 

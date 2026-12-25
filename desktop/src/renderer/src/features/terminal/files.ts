@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { directoryEntriesOf } from '@aries/core/files'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { t, tf } from '@/i18n'
 import { closePane, showPane, usePanes } from '../tabs/store'
@@ -9,8 +10,6 @@ import { ancestorsOf, dirOf, type Entry, imageType, isWithin, nameOf, parentOf, 
 type Json = Record<string, unknown>
 
 export const FILES_PANEL = 'files'
-
-const HIDDEN = new Set(['.DS_Store', 'Thumbs.db'])
 
 export interface Listing {
   entries?: Entry[]
@@ -60,29 +59,13 @@ function patchListing(cwd: string, dir: string, patch: Partial<Listing>): void {
   })
 }
 
-function entryOf(v: unknown): Entry | null {
-  const e = v as Json
-  if (typeof e?.name !== 'string' || typeof e.path !== 'string') return null
-  return {
-    name: e.name,
-    path: e.path.replace(/^\.\//, ''),
-    isDir: e.kind === 'directory',
-    size: typeof e.size === 'number' ? e.size : 0,
-  }
-}
-
 export async function loadDir(cwd: string, dir: string): Promise<void> {
   const known = get().listings[cwd]?.[dir]
   patchListing(cwd, dir, { loading: true, error: known?.entries ? known.error : undefined })
   try {
     const p = await client.request('file_explorer_request', { cwd, path: dir, mode: 'list' })
     const raw = (p.directory as Json | undefined)?.entries
-    const entries = (Array.isArray(raw) ? raw : []).map(entryOf).filter((e): e is Entry => !!e && !HIDDEN.has(e.name))
-    entries.sort(
-      (a, b) =>
-        Number(b.isDir) - Number(a.isDir) ||
-        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-    )
+    const entries = directoryEntriesOf(raw)
     patchListing(cwd, dir, { entries, loading: false, error: undefined })
   } catch (error) {
     patchListing(cwd, dir, { loading: false, error: (error as Error).message })

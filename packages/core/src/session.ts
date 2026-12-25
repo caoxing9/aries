@@ -70,6 +70,7 @@ export interface NewAgentChoice {
   modeId?: string
   thinkingId?: string
   features?: Record<string, unknown>
+  additionalDirectories?: string[]
 }
 
 export interface NewAgent extends NewAgentChoice {
@@ -98,7 +99,7 @@ export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: st
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
+export function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
   const last = shown[shown.length - 1]
   if (last?.kind !== 'user' || !last.messageId) return record
   const known = record.some(
@@ -132,6 +133,7 @@ export function agentInput(input: NewAgent, cwd: string): Json {
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId
   if (input.features && Object.keys(input.features).length) config.featureValues = input.features
+  if (input.additionalDirectories?.length) config.additionalDirectories = input.additionalDirectories
   const agent: Json = { config, labels: {} }
   if (input.images?.length) agent.images = input.images
   if (input.attachments?.length) agent.attachments = input.attachments

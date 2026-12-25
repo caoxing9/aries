@@ -12,12 +12,6 @@ export function whenLabel(ms: number, now = new Date()): string {
   return d.getFullYear() === now.getFullYear() ? `${date} ${clock}` : `${d.getFullYear()}/${date}`
 }
 
-export function matches(query: string, haystack: string[]): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const text = haystack.join('\n').toLowerCase()
-  return words.every((w) => text.includes(w))
-}
-
 export const MEDIA = 'media'
 
 export const inTab = (tab: string, kind: string): boolean => (tab === MEDIA ? kind !== 'document' : kind === tab)

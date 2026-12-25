@@ -1037,33 +1037,6 @@ fn shown(home: &Path, mut plugin: Value) -> Value {
     plugin
 }
 
-pub(crate) async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(120),
-        tokio::process::Command::new("git")
-            .args(args)
-            .current_dir(cwd)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| "git took longer than two minutes".to_owned())?
-    .map_err(|error| format!("git: {error}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let said = String::from_utf8_lossy(&output.stderr);
-    Err(said
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("git failed")
-        .trim()
-        .to_owned())
-}
-
 /// Ends every process in the group (on Windows, the tree) the command
 /// started as `pgid`.
 fn kill_process_group(pgid: u32) {
@@ -1086,23 +1059,6 @@ impl RunGroupError {
 /// Maximum stdout/stderr bytes retained per plugin command; remaining bytes
 /// are drained to EOF so noisy children cannot allocate unbounded RAM or block.
 const MAX_PLUGIN_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
-
-async fn read_capped<R: tokio::io::AsyncRead + Unpin>(mut pipe: R, limit: usize) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        match tokio::io::AsyncReadExt::read(&mut pipe, &mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if buf.len() < limit {
-                    let keep = (limit - buf.len()).min(n);
-                    buf.extend_from_slice(&chunk[..keep]);
-                }
-            }
-        }
-    }
-    buf
-}
 
 /// Runs a prepared `Command` in its own process group with optional stdin
 /// bytes and capped stdout/stderr capture so timeouts and cancellation
@@ -1153,13 +1109,13 @@ async fn run_cmd_in_group_outcome(
     };
     let read_out = async {
         match stdout_pipe.take() {
-            Some(pipe) => read_capped(pipe, MAX_PLUGIN_OUTPUT_BYTES).await,
+            Some(pipe) => crate::platform::read_capped(pipe, MAX_PLUGIN_OUTPUT_BYTES).await,
             None => Vec::new(),
         }
     };
     let read_err = async {
         match stderr_pipe.take() {
-            Some(pipe) => read_capped(pipe, MAX_PLUGIN_OUTPUT_BYTES).await,
+            Some(pipe) => crate::platform::read_capped(pipe, MAX_PLUGIN_OUTPUT_BYTES).await,
             None => Vec::new(),
         }
     };
@@ -1646,7 +1602,7 @@ pub async fn add(home: &Path, source: &str) -> Result<Value, String> {
             .rsplit(['/', ':'])
             .next()
             .unwrap_or_default();
-        let cloned = git(
+        let cloned = crate::git::run(
             &[
                 "clone",
                 "--depth",
@@ -1658,7 +1614,7 @@ pub async fn add(home: &Path, source: &str) -> Result<Value, String> {
             &plugins,
         )
         .await
-        .and_then(|()| read(&incoming, name));
+        .and_then(|_| read(&incoming, name));
         let id = match cloned {
             Ok(plugin) => plugin["id"].as_str().unwrap_or_default().to_owned(),
             Err(error) => {
@@ -2065,7 +2021,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             let plugin = find(&home, id).ok_or("Unknown plugin")?;
             // A linked folder is its author's to change.
             if plugin["source"] == "git" {
-                git(
+                crate::git::run(
                     &["pull", "--ff-only"],
                     Path::new(plugin["dir"].as_str().unwrap_or_default()),
                 )
@@ -2933,14 +2889,6 @@ mod tests {
         assert_eq!(found["name"], "Standalone Sub");
         assert_eq!(found["source"], "file");
         assert!(found["from"].is_null());
-    }
-
-    #[tokio::test]
-    async fn read_capped_bounds_memory_while_draining_to_eof() {
-        let big = vec![b'x'; 64 * 1024];
-        let captured = super::read_capped(std::io::Cursor::new(big), 4096).await;
-        assert_eq!(captured.len(), 4096);
-        assert!(captured.iter().all(|&b| b == b'x'));
     }
 
     #[cfg(unix)]

@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 use std::{path::PathBuf, process::Stdio, time::Duration};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
 /// Provider families with a documented, non-interactive single-turn mode.
 pub const FAMILIES: [&str; 4] = ["claude", "codex", "antigravity", "gemini"];
@@ -114,25 +114,6 @@ pub fn resolve(
         }
     }
     Err("No installed provider on this host supports habit suggestions".into())
-}
-
-/// Reads from `reader` until EOF, retaining at most `limit` bytes in memory
-/// while draining any excess bytes so the child process never blocks on a full pipe.
-async fn read_capped<R: tokio::io::AsyncRead + Unpin>(mut reader: R, limit: usize) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if kept.len() < limit {
-                    let take = n.min(limit - kept.len());
-                    kept.extend_from_slice(&chunk[..take]);
-                }
-            }
-        }
-    }
-    kept
 }
 
 /// Runs a single-turn completion and returns the assistant's text reply.
@@ -293,8 +274,8 @@ pub async fn text(
 
     let read_all = async {
         let (out_buf, err_buf) = tokio::join!(
-            read_capped(stdout, MAX_OUTPUT_BYTES),
-            read_capped(stderr, 64 * 1024),
+            crate::platform::read_capped(stdout, MAX_OUTPUT_BYTES),
+            crate::platform::read_capped(stderr, 64 * 1024),
         );
         let status = child.wait().await.map_err(|e| e.to_string())?;
         Ok::<_, String>((status, out_buf, err_buf))

@@ -1,4 +1,4 @@
-import { type DiffFile, type DiffHunk, hunkLabel, type LineKind, splitPath } from '@aries/core/diffView'
+import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
 
 export {
   type DiffFile,
@@ -263,13 +263,4 @@ export function reviewMessage(comments: LineComment[], note: string, path?: stri
   }
   const parts = [body, note.trim()].filter(Boolean)
   return `Review of ${what}:\n\n${parts.join('\n\n')}`
-}
-
-export function defaultCommitMessage(files: DiffFile[]): string {
-  if (!files.length) return 'Update'
-  const names = files.map((f) => splitPath(f.path).name)
-  const verb = files.every((f) => f.isNew) ? 'Add' : files.every((f) => f.isDeleted) ? 'Remove' : 'Update'
-  if (names.length === 1) return `${verb} ${names[0]}`
-  if (names.length === 2) return `${verb} ${names[0]} and ${names[1]}`
-  return `${verb} ${names[0]} and ${names.length - 1} more files`
 }

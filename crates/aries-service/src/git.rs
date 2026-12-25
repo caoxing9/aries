@@ -23,6 +23,33 @@ async fn command_output(
     .map_err(|error| error.to_string())
 }
 
+pub(crate) async fn run(args: &[&str], cwd: &Path) -> Result<String, String> {
+    let output = timeout(
+        Duration::from_secs(120),
+        Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "git took longer than two minutes".to_owned())?
+    .map_err(|error| format!("git: {error}"))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    Err(said
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("git failed")
+        .trim()
+        .to_owned())
+}
+
 async fn command(cwd: &str, program: &str, args: &[&str]) -> Result<String, String> {
     let output = command_output(cwd, program, args).await?;
     if !output.status.success() {
