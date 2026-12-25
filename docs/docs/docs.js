@@ -9,10 +9,9 @@ const keep = (key, value) => {
   } catch {}
 }
 
-// Light and dark: the system's until chosen here.
+// Light unless dark is chosen, here or on the home page.
 $('theme').addEventListener('click', () => {
-  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
-  root.dataset.theme = dark ? 'light' : 'dark'
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
   keep('aries.site.theme', root.dataset.theme)
 })
 
