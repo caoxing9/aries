@@ -335,12 +335,6 @@ function groupEntries(g: Group, lists: Lists): SidebarEntry[] {
   return out
 }
 
-export function sidebarEntries(lists: Lists, collapsed: string[]): SidebarEntry[] {
-  return groups(lists)
-    .filter((g) => !collapsed.includes(groupKey(g)))
-    .flatMap((g) => groupEntries(g, lists))
-}
-
 export const LABEL_COLORS = [
   'violet',
   'sky',

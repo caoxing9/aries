@@ -36,6 +36,8 @@ import {
   made,
   resolveLiveTurnStart,
   type Row,
+  sameSlice,
+  sameTurnMeta,
   shortCount,
   shortPath,
   summarize,
@@ -1410,29 +1412,6 @@ interface RowViewProps {
   onAttach: (text: string) => void
   subId?: string
   turnDuration?: TurnDurationPlacement
-}
-
-function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
-  if (a === b) return true
-  if (!a || !b) return false
-  return (
-    a.id === b.id &&
-    a.start === b.start &&
-    a.end === b.end &&
-    a.reply === b.reply &&
-    a.live === b.live &&
-    a.took === b.took &&
-    a.steps === b.steps &&
-    a.hasWork === b.hasWork
-  )
-}
-
-function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
-  if (a === b) return true
-  for (let i = start; i < end; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
 }
 
 function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {

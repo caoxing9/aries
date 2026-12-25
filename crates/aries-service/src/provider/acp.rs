@@ -469,29 +469,15 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
 
 impl Acp {
     fn item(&mut self, item: Value) {
-        self.spoke = false;
-        (self.emit)(Event::Item(item));
+        super::emit_item(&mut self.emit, &mut self.spoke, item);
     }
 
     fn reply(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let text = if self.fresh && self.spoke {
-            format!("\n\n{text}")
-        } else {
-            text.to_owned()
-        };
-        self.fresh = false;
-        (self.emit)(Event::Item(json!({"type":"assistant_message","text":text})));
-        self.spoke = true;
+        super::emit_reply(&mut self.emit, &mut self.fresh, &mut self.spoke, text);
     }
 
     async fn send(&mut self, message: Value) -> io::Result<()> {
-        match &mut self.process {
-            Some(process) => process.send(&message).await,
-            None => Ok(()),
-        }
+        super::send(&mut self.process, &message).await
     }
 
     async fn request(&mut self, method: &str, params: Value, sent: Sent) -> io::Result<u64> {

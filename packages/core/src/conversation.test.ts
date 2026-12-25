@@ -16,7 +16,6 @@ import {
   fileFrames,
   filterCommands,
   matchOffsets,
-  moveEarlier,
   onlyPictureNames,
   readableName,
   type Queued,
@@ -126,11 +125,9 @@ describe('the queue', () => {
     expect(takeNext([])).toEqual([undefined, []])
   })
 
-  it('removes and reorders', () => {
+  it('removes a queued item', () => {
     const list = [q('a'), q('b'), q('c')]
     expect(removeQueued(list, 'b').map((x) => x.id)).toEqual(['a', 'c'])
-    expect(moveEarlier(list, 'c').map((x) => x.id)).toEqual(['a', 'c', 'b'])
-    expect(moveEarlier(list, 'a').map((x) => x.id)).toEqual(['a', 'b', 'c'])
   })
 
   it('names pictures sent alone, for the service wants some text', () => {

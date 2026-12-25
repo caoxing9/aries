@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { branchChoices, checksSummary, gitStatusOf, prIsOpen, prTone, pullRequestOf, scriptsOf } from './git'
+import { checkTone, gitStatusOf, prIsOpen, prTone, pullRequestOf, scriptsOf } from './git'
 
 describe('gitStatusOf', () => {
   it('reads the service status', () => {
@@ -66,23 +66,12 @@ describe('pullRequestOf', () => {
     expect(prTone(pr)).toBe('open')
     expect(prIsOpen(pr)).toBe(true)
     expect(pr.checks.map((c) => c.status)).toEqual(['success', 'in_progress', 'failure'])
-    expect(checksSummary(pr.checks)).toEqual({ tone: 'fail', passed: 1, failed: 1, pending: 1 })
+    expect(pr.checks.map((c) => checkTone(c.status))).toEqual(['pass', 'pending', 'fail'])
   })
   it('knows merged and draft', () => {
     expect(prTone(pullRequestOf({ status: { state: 'MERGED' } })!)).toBe('merged')
     expect(prIsOpen(pullRequestOf({ status: { state: 'MERGED' } }))).toBe(false)
     expect(prTone(pullRequestOf({ status: { state: 'OPEN', isDraft: true } })!)).toBe('draft')
-    expect(checksSummary([])).toBeNull()
-  })
-})
-
-describe('branchChoices', () => {
-  it('offers local branches and remote ones with no local twin', () => {
-    expect(branchChoices(['main', 'feat', 'origin', 'origin/HEAD', 'origin/main', 'origin/other'])).toEqual([
-      'main',
-      'feat',
-      'origin/other',
-    ])
   })
 })
 

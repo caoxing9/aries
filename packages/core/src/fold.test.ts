@@ -17,14 +17,14 @@ import {
   turns,
   summarizeOrchRun,
   rowKey,
-  rowOf,
+  sameSlice,
+  sameTurnMeta,
   shortPath,
   summarize,
   turnArtifacts,
   turnHumanStartedAt,
   turnMade,
   turnStartedAt,
-  turnStats,
   workChanges,
   workSummary,
 } from './fold'
@@ -102,7 +102,6 @@ describe('fold', () => {
     expect(rows.map(rowKey)).toEqual(['0', 'w:a', '5', 'c:w:a'])
     expect(rows[2]).toMatchObject({ kind: 'item', index: 5, turnEnd: true })
     expect(keys(items, false, { 'w:a': true })).toEqual(['0', 'w:a', '1', '2', '3', '4', '5', 'c:w:a'])
-    expect(rowOf(rows, 2)).toBe(1)
   })
 
   it('shows a live turn step by step, or quietly its words and a line for each run of steps', () => {
@@ -289,7 +288,6 @@ describe('fold', () => {
       turnEnd: true,
       turnMeta: { took: 2771, steps: 0, hasWork: true, live: false },
     })
-    expect(rowOf(closed, 1)).toBe(2)
 
     const opened = foldAs(thoughtTurn, false, { 'th:m1': true }, 'quiet')
     expect(opened.map((r) => r.kind)).toEqual(['time', 'item', 'thought', 'item', 'item'])
@@ -380,9 +378,16 @@ describe('fold', () => {
     expect(toolOnlyBottom[3]).toMatchObject({ kind: 'turn-meta', position: 'bottom', meta: { took: 2771, steps: 1 } })
 
     expect(formatTurnMeta({ took: 2771, steps: 1 }, true)).toBe('用时 46m 11s · 1 步')
-    expect(turnStats(singleGroup, 2, true, true)).toBe('用时 46m 11s · 1 步')
-    expect(turnStats(singleGroup, 2, true, false)).toBe('1 步')
-    expect(turnStats(singleGroup, 2, false, true)).toBe('Took 46m 11s · 1 step')
+    expect(formatTurnMeta({ took: 2771, steps: 1 }, true, false)).toBe('1 步')
+    expect(formatTurnMeta({ took: 2771, steps: 1 }, false, true)).toBe('Took 46m 11s · 1 step')
+    expect(
+      sameTurnMeta(
+        toolOnlyBottom[3].kind === 'turn-meta' ? toolOnlyBottom[3].meta : undefined,
+        toolOnlyBottom[3].kind === 'turn-meta' ? { ...toolOnlyBottom[3].meta } : undefined,
+      ),
+    ).toBe(true)
+    expect(sameSlice(singleGroup, singleGroup, 0, singleGroup.length)).toBe(true)
+    expect(sameSlice(singleGroup, [...singleGroup], 0, singleGroup.length)).toBe(true)
 
     const partialLive: Item[] = [
       { kind: 'reasoning', text: 'Deep analysis…' },

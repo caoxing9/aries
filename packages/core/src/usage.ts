@@ -1,3 +1,6 @@
+import { tf } from './i18n'
+import { uuid } from './session'
+
 type Json = Record<string, unknown>
 
 export type Source = 'claude' | 'codex'
@@ -700,4 +703,46 @@ export function compact(v: number): string {
 export function dollars(v: number): string {
   if (v >= 100) return `$${Math.round(v).toLocaleString('en-US')}`
   return `$${v.toFixed(2)}`
+}
+
+export interface SpendResetHooks {
+  providerName(provider: string): string
+  setUsing(provider: string | null): void
+  request(provider: string, requestId: string, creditId?: string): Promise<string>
+  notify(message: string, tone?: 'info' | 'error'): void
+  refresh(): void
+}
+
+export function createResetSpender(hooks: SpendResetHooks): (provider: string, creditId?: string) => Promise<void> {
+  const attempts = new Map<string, string>()
+  return async (provider: string, creditId?: string): Promise<void> => {
+    const name = hooks.providerName(provider)
+    const key = `${provider}\u0000${creditId ?? ''}`
+    const requestId = attempts.get(key) ?? uuid().replaceAll('-', '')
+    attempts.set(key, requestId)
+    hooks.setUsing(provider)
+    try {
+      const outcome = await hooks.request(provider, requestId, creditId)
+      for (const k of [...attempts.keys()]) if (k.startsWith(`${provider}\u0000`)) attempts.delete(k)
+      hooks.notify(
+        outcome === 'reset'
+          ? tf('{} limits reset', name)
+          : outcome === 'nothing_to_reset'
+            ? tf('{} has nothing to reset right now; no credit was used', name)
+            : outcome === 'already_redeemed'
+              ? tf('That {} reset was already used', name)
+              : outcome === 'no_credit'
+                ? tf('{} has no reset credits left', name)
+                : tf('{} answered: {}', name, outcome),
+      )
+      hooks.refresh()
+      setTimeout(hooks.refresh, 3000)
+    } catch (error) {
+      const e = (error as Error).message
+      if (!/could not confirm|did not answer|timed out/.test(e)) attempts.delete(key)
+      hooks.notify(tf('Could not use the reset: {}', e), 'error')
+    } finally {
+      hooks.setUsing(null)
+    }
+  }
 }

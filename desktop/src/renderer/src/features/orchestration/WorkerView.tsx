@@ -39,6 +39,7 @@ import {
   workerOutcome,
 } from '@aries/core/model'
 import { childDistinctBadge, indexUnifiedChildren, workerAsChild } from '@aries/core/subagents'
+import { formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
 import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
@@ -61,12 +62,6 @@ import {
 } from './store'
 
 const NO_SUBS: Subagent[] = []
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function WorkerArtifactsStrip({
   worker,
@@ -223,7 +218,7 @@ function WorkerArtifactsStrip({
                       </span>
                     )}
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                      {formatSize(art.sizeBytes)}
+                      {formatBytes(art.sizeBytes)}
                     </span>
                   </button>
                 </div>

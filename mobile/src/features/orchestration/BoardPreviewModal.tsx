@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type BoardItem, providerFamily } from '@aries/core/model'
+import { boardKindLabel, formatBytes } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { ProviderMark } from '@/components/ProviderMark'
@@ -10,27 +11,7 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import {
-  type BoardItemReadPayload,
-  closeBoardPreview,
-  deleteBoardItem,
-  formatBytes,
-  readBoardItem,
-  useMobileOrch,
-} from './store'
-
-function boardKindLabel(kind: string): string {
-  switch (kind) {
-    case 'verdict':
-      return t('Verdict')
-    case 'file':
-      return t('File')
-    case 'diff':
-      return t('Diff')
-    default:
-      return t('Memo')
-  }
-}
+import { type BoardItemReadPayload, closeBoardPreview, deleteBoardItem, readBoardItem, useMobileOrch } from './store'
 
 export function BoardNoteReader({
   boardId,

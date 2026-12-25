@@ -94,31 +94,6 @@ export function actionRecipientOf(item: TodoItem): string | null {
   return null
 }
 
-export function outgoingPreviewOf(
-  item: TodoItem,
-  draftOverride?: string,
-): { channel: string; recipient: string; text: string } | null {
-  if (item.action.kind !== 'plugin_action' && item.action.kind !== 'mock_message') {
-    return null
-  }
-  const recipient = actionRecipientOf(item)
-  if (!recipient) return null
-  const channel =
-    item.action.kind === 'mock_message' ? (item.action.channel === 'feishu' ? '飞书' : item.action.channel) : '飞书'
-  const baseDraft = (draftOverride ?? draftTextOf(item)).trim()
-  const url =
-    item.action.kind === 'plugin_action'
-      ? (typeof item.action.params?.url === 'string' ? item.action.params.url.trim() : '') ||
-        item.ref?.url?.trim() ||
-        ''
-      : ''
-  let text = baseDraft || (item.ref?.number ? `方便看下之前 PR #${item.ref.number} 里留的兼容代码吗？` : item.title)
-  if (url && !text.includes(url)) {
-    text = `${text}\n${url}`
-  }
-  return { channel, recipient, text }
-}
-
 export function pathWithinRoot(cwd: string, rootPath: string): boolean {
   const normCwd = cwd.replace(/\/+$/, '')
   const normRoot = rootPath.replace(/\/+$/, '')

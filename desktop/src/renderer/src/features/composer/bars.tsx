@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isZh, t, tf, useZh } from '@/i18n'
 import type { Agent } from '@aries/core/model'
+import { formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
 import { client, onConnected, showPage } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
@@ -381,12 +382,6 @@ export function LimitBanner({ provider, model }: { provider: string; model?: str
   )
 }
 
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export function ChipPreview() {
   const preview = useComposerUi((s) => s.preview)
   const a = useConversation((s) => (preview ? s.attachments[preview.key]?.find((x) => x.id === preview.id) : undefined))
@@ -437,7 +432,7 @@ export function ChipPreview() {
             </div>
             <div className="flex gap-3">
               <span className="w-16 text-muted-foreground">{t('Size')}</span>
-              <span className="flex-1">{formatSize(a.size)}</span>
+              <span className="flex-1">{formatBytes(a.size)}</span>
             </div>
             <div className="flex gap-3">
               <span className="w-16 text-muted-foreground">{t('Status')}</span>

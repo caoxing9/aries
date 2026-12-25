@@ -11,6 +11,8 @@ import {
   ATTACHMENT_MAX,
   ATTACHMENTS_MAX,
   attachmentRefusal,
+  type Filed,
+  fileIssue,
   issueBody,
   issueLabel,
   issueTitle,
@@ -20,7 +22,7 @@ import {
 } from '@aries/core/feedback'
 import { fileSize } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
-import { environment, type Filed, fileIssue } from '@/features/feedback/file'
+import { environment } from '@/features/feedback/file'
 import { Segmented } from '@/features/settings/ui'
 import { t, tf, useZh } from '@/lib/i18n'
 

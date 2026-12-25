@@ -1,20 +1,6 @@
 import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
 
-export {
-  badgeOf,
-  type DiffFile,
-  diffFileOf,
-  type DiffHunk,
-  type DiffLine,
-  type DiffSet,
-  diffSetOf,
-  errorOf,
-  hunkLabel,
-  type LineKind,
-  parsePatch,
-  splitPath,
-  totals,
-} from '@aries/core/diffView'
+export { badgeOf, type DiffFile, diffFileOf, diffSetOf, parsePatch, splitPath, totals } from '@aries/core/diffView'
 
 export type DiffRow =
   | { type: 'file'; key: string; file: DiffFile }

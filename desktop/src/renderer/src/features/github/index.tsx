@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { EXPLORER_FITS, useLayout } from '@/store/layout'
 import { agoLong } from '../pages/dialogLib'
-import { inboxOf, type InboxItem } from '../pages/github'
+import { inboxOf, type InboxItem } from '@aries/core/pr'
 import type { Pane } from '../tabs/store'
 import { GithubMark, LabelChip, PullRequest, statusMark } from './PullRequestView'
 import {

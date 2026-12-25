@@ -25,7 +25,7 @@ import {
   useInboxUnseen,
 } from '../github/store'
 import { agoLong } from './dialogLib'
-import { type InboxItem, STATES } from './github'
+import { type InboxItem, STATES } from '@aries/core/pr'
 
 export { inboxItems, openPullRequest, PullRequest, refreshInbox, unseen, useInbox, useInboxUnseen }
 

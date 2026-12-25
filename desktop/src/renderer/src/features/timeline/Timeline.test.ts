@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from '@aries/core/fold'
 import type { Item } from '@aries/core/timeline'
-import { areRowPropsEqual } from './Timeline'
+import { areRowPropsEqual, createStickScheduler, shouldDetachStick } from './Timeline'
 
 const userItem = (text: string): Item => ({ kind: 'user', text })
 const assistantItem = (text: string): Item => ({ kind: 'assistant', text })
@@ -79,5 +79,55 @@ describe('Timeline areRowPropsEqual', () => {
       const mutated = [u0, assistantItem('changed'), u2, a3v2]
       expect(areRowPropsEqual(baseProps(row, items1), baseProps(row, mutated))).toBe(false)
     }
+  })
+})
+
+describe('Timeline createStickScheduler', () => {
+  it('coalesces multiple streaming updates into a single frame and cancels cleanly', () => {
+    const frames = new Map<number, () => void>()
+    let nextId = 1
+    let runs = 0
+    const scheduler = createStickScheduler(
+      (cb) => {
+        const id = nextId++
+        frames.set(id, cb)
+        return id
+      },
+      (id) => {
+        frames.delete(id)
+      },
+    )
+
+    scheduler.schedule(() => {
+      runs++
+    })
+    scheduler.schedule(() => {
+      runs++
+    })
+    expect(frames.size).toBe(1)
+    expect(scheduler.isPending()).toBe(true)
+
+    const [first] = [...frames.values()]
+    frames.clear()
+    first()
+    expect(runs).toBe(1)
+    expect(scheduler.isPending()).toBe(false)
+
+    scheduler.schedule(() => {
+      runs++
+    })
+    expect(scheduler.isPending()).toBe(true)
+    scheduler.cancel()
+    expect(scheduler.isPending()).toBe(false)
+    expect(frames.size).toBe(0)
+    expect(runs).toBe(1)
+  })
+
+  it('keeps stick attached when a pending frame races a non-upward scroll event, but detaches on upward scroll', () => {
+    expect(shouldDetachStick(120, true, 500, 500)).toBe(false)
+    expect(shouldDetachStick(120, true, 520, 500)).toBe(false)
+    expect(shouldDetachStick(120, true, 499, 500)).toBe(true)
+    expect(shouldDetachStick(120, false, 500, 500)).toBe(true)
+    expect(shouldDetachStick(10, true, 400, 500)).toBe(false)
   })
 })

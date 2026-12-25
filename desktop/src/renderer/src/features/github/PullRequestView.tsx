@@ -38,7 +38,8 @@ import { isZh, plural, t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { WorkingMark } from '@/features/shell/Mark'
-import { type CheckRow, checksOf, type Detail, detailOf, fixPrompt, parsePatch } from '../pages/github'
+import { parsePatch } from '@aries/core/diffView'
+import { type CheckRow, checksOf, type Detail, detailOf, fixPrompt, type PrAction, prActionCopy } from '@aries/core/pr'
 import { agoLong } from '../pages/dialogLib'
 import { DiffView } from '../review/DiffView'
 import { Markdown } from '../timeline/Markdown'
@@ -292,55 +293,6 @@ function Head({
   )
 }
 
-function actionCopy(action: string, base: string, head: string): [string, string, string] {
-  const source = head ? `“${head}”` : t('this branch')
-  const dest = base ? `“${base}”` : t('the base branch')
-  switch (action) {
-    case 'merge':
-      return [
-        t('Merge this pull request?'),
-        tf('Every commit from {} will be added to {} with a merge commit.', source, dest),
-        t('Merge pull request'),
-      ]
-    case 'squash':
-      return [
-        t('Squash and merge?'),
-        tf('The commits from {} will be combined into one commit on {}.', source, dest),
-        t('Squash and merge'),
-      ]
-    case 'rebase':
-      return [
-        t('Rebase and merge?'),
-        tf('The commits from {} will be rebased individually onto {}.', source, dest),
-        t('Rebase and merge'),
-      ]
-    case 'draft':
-      return [
-        t('Convert to draft?'),
-        t('Reviewers will see that this pull request is not ready to merge.'),
-        t('Convert to draft'),
-      ]
-    case 'ready':
-      return [
-        t('Mark as ready for review?'),
-        t('Reviewers will see that this pull request is ready for feedback.'),
-        t('Ready for review'),
-      ]
-    case 'close':
-      return [
-        t('Close this pull request?'),
-        t('The pull request will close without merging. You can reopen it later.'),
-        t('Close pull request'),
-      ]
-    default:
-      return [
-        t('Reopen this pull request?'),
-        t('The pull request will return to the open state.'),
-        t('Reopen pull request'),
-      ]
-  }
-}
-
 function Outline({
   label,
   icon,
@@ -382,7 +334,7 @@ function Actions({
   agentId?: string
   workspaceId?: string
 }) {
-  const [confirm, setConfirm] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<PrAction | null>(null)
   const [way, setWay] = useState<'merge' | 'squash' | 'rebase'>('squash')
   const acting = useInbox((st) => !!st.loading[viewKey(repo, d.number)])
   useEffect(() => {
@@ -418,7 +370,7 @@ function Actions({
   const ask = () =>
     sendPrPromptToAgent(tf('About pull request {} ({}): ', externalUrl, d.title), repo, { agentId, workspaceId })
 
-  const asked = confirm ? actionCopy(confirm, d.base, d.head) : null
+  const asked = confirm ? prActionCopy(confirm, d.base, d.head) : null
   const tone =
     confirm === 'close'
       ? 'bg-destructive/18 text-destructive hover:bg-destructive/28'
@@ -572,8 +524,8 @@ function Actions({
         >
           {asked && (
             <>
-              <span className="text-[13px] font-medium">{asked[0]}</span>
-              <span className="text-[12.5px] text-muted-foreground">{asked[1]}</span>
+              <span className="text-[13px] font-medium">{asked.title}</span>
+              <span className="text-[12.5px] text-muted-foreground">{asked.detail}</span>
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
                   {t('Cancel')}
@@ -587,7 +539,7 @@ function Actions({
                   }}
                   className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tone)}
                 >
-                  {asked[2]}
+                  {asked.word}
                 </button>
               </div>
             </>

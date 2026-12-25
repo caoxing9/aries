@@ -1,6 +1,6 @@
 type Json = Record<string, unknown>
 
-const str = (v: unknown, key: string): string | undefined => {
+export const str = (v: unknown, key: string): string | undefined => {
   const x = (v as Json | null)?.[key]
   return typeof x === 'string' ? x : undefined
 }
@@ -390,8 +390,6 @@ export function providerAliasBadge(providerId: string, providers?: readonly Prov
 
 export const providerAvailable = (p: Provider): boolean =>
   p.enabled && p.status !== 'unavailable' && p.status !== 'error'
-
-export const providerSignedIn = (p: Provider): boolean => providerAvailable(p) && p.signedIn === true
 
 export const defaultModel = (p: Provider): Model | undefined => p.models.find((m) => m.isDefault) ?? p.models[0]
 

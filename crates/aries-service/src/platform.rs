@@ -281,9 +281,37 @@ pub fn read_link(path: &Path) -> io::Result<PathBuf> {
     Ok(target)
 }
 
+pub(crate) async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    limit: usize,
+) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match tokio::io::AsyncReadExt::read(&mut reader, &mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if kept.len() < limit {
+                    let take = (limit - kept.len()).min(n);
+                    kept.extend_from_slice(&chunk[..take]);
+                }
+            }
+        }
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn read_capped_bounds_memory_while_draining_to_eof() {
+        let big = vec![b'x'; 64 * 1024];
+        let captured = read_capped(std::io::Cursor::new(big), 4096).await;
+        assert_eq!(captured.len(), 4096);
+        assert!(captured.iter().all(|&b| b == b'x'));
+    }
 
     #[test]
     fn a_program_s_names_on_this_system() {

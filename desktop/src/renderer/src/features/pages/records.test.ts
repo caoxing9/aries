@@ -1,17 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { Project, Workspace } from '@aries/core/model'
 import {
-  dateGroup,
   importDefaults,
   importProjectsOf,
   limitWindow,
   parseDiagnostic,
   pluginOf,
   pluginStanding,
-  resetsIn,
   runOf,
   scheduleOf,
-  sidebarWorkspaces,
   took,
   usageOf,
 } from './records'
@@ -107,9 +103,6 @@ describe('records', () => {
       ],
     })
     expect(u.windows[0].used).toBe(30)
-    expect(resetsIn('2026-01-01T02:30:00Z', Date.parse('2026-01-01T00:00:00Z'))).toBe('Resets in 2h 30m')
-    expect(resetsIn('2026-01-01T00:10:00Z', Date.parse('2026-01-01T00:00:00Z'))).toBe('Resets in 10m')
-    expect(resetsIn(undefined)).toBeUndefined()
   })
 
   it('picks the recent new folders to import first', () => {
@@ -140,48 +133,6 @@ describe('records', () => {
     expect(d.login).toEqual({ signedIn: true, status: undefined, method: 'chatgpt', email: 'a@b.c', plan: 'Pro plus' })
     expect(parseDiagnostic('Claude Code\n  Not installed on this host').error).toBe('Not installed on this host')
     expect(parseDiagnostic('Claude Code\n  Binary: claude\n  Version: did not answer').version).toBeUndefined()
-  })
-
-  it('orders workspaces as the sidebar does', () => {
-    const project = (id: string): Project => ({ id, name: id, rootPath: `/${id}`, kind: 'git' })
-    const ws = (id: string, projectId: string, activityAt: string, pinned = false): Workspace => ({
-      id,
-      projectId,
-      projectName: projectId,
-      projectRoot: '',
-      name: id,
-      directory: '',
-      kind: '',
-      status: '',
-      additions: 0,
-      deletions: 0,
-      activityAt,
-      pinned,
-      archiving: false,
-      labels: [],
-      scripts: [],
-    })
-    const order = sidebarWorkspaces(
-      { a: project('a'), b: project('b') },
-      {
-        a1: ws('a1', 'a', '2026-01-01'),
-        a2: ws('a2', 'a', '2026-01-03'),
-        b1: ws('b1', 'b', '2026-01-05'),
-        p: ws('p', 'a', '2026-01-02', true),
-      },
-    )
-    expect(order.map((w) => w.id)).toEqual(['p', 'b1', 'a2', 'a1'])
-  })
-
-  it('groups dates as a list does', () => {
-    const now = new Date(2026, 10, 30, 15)
-    expect(dateGroup(new Date(2026, 10, 30, 1).toISOString(), now)).toBe('Today')
-    expect(dateGroup(new Date(2026, 10, 29, 23).toISOString(), now)).toBe('Yesterday')
-    expect(dateGroup(new Date(2026, 10, 25).toISOString(), now)).toBe('Previous 7 days')
-    expect(dateGroup(new Date(2026, 10, 5).toISOString(), now)).toBe('Previous 30 days')
-    expect(dateGroup(new Date(2026, 6, 5).toISOString(), now)).toBe('July')
-    expect(dateGroup(new Date(2025, 6, 5).toISOString(), now)).toBe('July 2025')
-    expect(dateGroup('nope', now)).toBe('Older')
   })
 
   it('reads plugin parameter checkable/installable/removable flags and https-only guide metadata', () => {

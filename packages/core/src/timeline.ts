@@ -1,4 +1,5 @@
 import { computerApp, computerTool } from './computer'
+import { str } from './model'
 
 type Json = Record<string, unknown>
 
@@ -145,11 +146,6 @@ export type Item =
       summary?: string
       at?: string
     }
-
-const str = (v: unknown, key: string): string | undefined => {
-  const x = (v as Json | null)?.[key]
-  return typeof x === 'string' ? x : undefined
-}
 
 function compactionOf(value: Json): Compaction {
   const count = (value: unknown) =>

@@ -2,6 +2,7 @@ import type { Agent } from './model'
 import type { Item } from './timeline'
 import { describe, expect, it } from 'vitest'
 import {
+  boardKindLabel,
   chatTime,
   compactionLabels,
   CONTEXT_MARK,
@@ -10,6 +11,7 @@ import {
   splitConversationMentions,
   elapsed,
   elapsedLive,
+  formatBytes,
   formatElapsedMs,
   runTime,
   fileOf,
@@ -257,5 +259,17 @@ describe('conversation mentions', () => {
     expect(out).toContain('~/.claude/projects/-x-y/s1.jsonl')
     expect(out).toContain('\nAries conversation id: a1\n')
     expect(conversationContext(agent, [])).toContain('(None of its messages are at hand here.)')
+  })
+
+  it('formats byte sizes and board item kinds', () => {
+    expect(formatBytes(undefined)).toBe('0 B')
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(512)).toBe('512 B')
+    expect(formatBytes(2048)).toBe('2.0 KB')
+    expect(formatBytes(3 * 1024 * 1024)).toBe('3.0 MB')
+    expect(boardKindLabel('verdict')).toBe('Verdict')
+    expect(boardKindLabel('file')).toBe('File')
+    expect(boardKindLabel('diff')).toBe('Diff')
+    expect(boardKindLabel('memo')).toBe('Memo')
   })
 })

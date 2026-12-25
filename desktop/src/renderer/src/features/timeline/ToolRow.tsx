@@ -46,7 +46,7 @@ import { openSubagentView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { linesOf, targetShown } from '@aries/core/fold'
 import { isCut, wholeTool, withoutMark } from '@aries/core/conversation'
-import { hasBody, toolVerb } from '@aries/core/tools'
+import { hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
 import { openPageFromConversation, toggleTool, useTimelineUi } from './store'
@@ -220,23 +220,7 @@ function SubAgentLink({ tool }: { tool: Tool }) {
   )
 }
 
-function artifactOf(d: Json): { summary: string; userFacing: boolean; requestFeedback: boolean } | null {
-  const a = d.artifact as Json | undefined
-  if (!a || typeof a !== 'object' || Array.isArray(a)) return null
-  const summary = typeof a.summary === 'string' ? a.summary.trim() : ''
-  const userFacing = a.userFacing === true
-  const requestFeedback = a.requestFeedback === true
-  if (!summary && !userFacing && !requestFeedback) return null
-  return { summary, userFacing, requestFeedback }
-}
-
-function ArtifactCallout({
-  artifact,
-  path,
-}: {
-  artifact: { summary: string; userFacing: boolean; requestFeedback: boolean }
-  path?: string
-}) {
+function ArtifactCallout({ artifact, path }: { artifact: ToolArtifact; path?: string }) {
   const ctx = useContext(TimelineActionsContext)
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2">
@@ -348,7 +332,7 @@ function ToolDetail({ tool }: { tool: Tool }) {
     }
     case 'write': {
       const path = str(d, 'filePath')
-      const artifact = artifactOf(d)
+      const artifact = toolArtifactOf(d)
       const diffEntries = str(d, 'unifiedDiff') ? diffEntriesOf(d) : []
       const content = str(d, 'content')
       if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} path={path} />)
@@ -359,7 +343,7 @@ function ToolDetail({ tool }: { tool: Tool }) {
     }
     case 'edit': {
       const path = str(d, 'filePath')
-      const artifact = artifactOf(d)
+      const artifact = toolArtifactOf(d)
       if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} path={path} />)
       if (path) parts.push(<PathRow key="p" icon={Pencil} path={path} />)
       const all = diffEntriesOf(d)
@@ -640,7 +624,7 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   }
   const target = targetShown(tool.detailType, tool.summary)
   const isFile = ['read', 'edit', 'write'].includes(tool.detailType)
-  const artifact = tool.detailType === 'write' || tool.detailType === 'edit' ? artifactOf(tool.detail) : null
+  const artifact = tool.detailType === 'write' || tool.detailType === 'edit' ? toolArtifactOf(tool.detail) : null
   const [added, removed] = tool.detailType === 'edit' || tool.detailType === 'write' ? linesOf(tool) : [0, 0]
   return (
     <div data-find-skip="">

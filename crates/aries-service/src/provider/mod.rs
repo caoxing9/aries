@@ -1531,6 +1531,32 @@ async fn line(process: &mut Option<Process>) -> Option<String> {
     }
 }
 
+async fn send(process: &mut Option<Process>, message: &Value) -> io::Result<()> {
+    match process {
+        Some(process) => process.send(message).await,
+        None => Ok(()),
+    }
+}
+
+fn emit_item(emit: &mut Emit, spoke: &mut bool, item: Value) {
+    *spoke = false;
+    emit(Event::Item(item));
+}
+
+fn emit_reply(emit: &mut Emit, fresh: &mut bool, spoke: &mut bool, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let text = if *fresh && *spoke {
+        format!("\n\n{text}")
+    } else {
+        text.to_owned()
+    };
+    *fresh = false;
+    emit(Event::Item(json!({"type":"assistant_message","text":text})));
+    *spoke = true;
+}
+
 /// An image a client attached: its type and its bytes in base64.
 pub(crate) fn image(image: &Value) -> io::Result<(&str, &str, &str)> {
     let data = image["data"]

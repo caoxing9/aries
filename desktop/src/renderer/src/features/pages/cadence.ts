@@ -159,13 +159,6 @@ export function cadenceJson(expression: string, timezone?: string): Record<strin
   return { type: 'cron', expression: expression.trim(), ...(timezone ? { timezone } : {}) }
 }
 
-export function valid(expression: string): boolean {
-  const e = expression.trim()
-  if (/^every:\d+$/.test(e)) return Number(e.slice(6)) >= 60_000
-  const fields = e.split(/\s+/)
-  return fields.length === 5 && fields.every((f) => /^[\d*/,\-A-Za-z]+$/.test(f))
-}
-
 export function localZone(): string | undefined {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined

@@ -5,7 +5,7 @@ import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { t, tn, useZh } from '@/lib/i18n'
 import { HeaderButton, useRefreshColors } from '@/features/changes/parts'
-import { byRepository, INBOX_MAX, type InboxItem, inboxOf, localOf } from './model'
+import { byRepository, INBOX_MAX, type InboxItem, inboxOf, localOf } from '@aries/core/pr'
 import { Chip, Message, Segmented, stateMark } from './parts'
 import {
   inboxLimit,

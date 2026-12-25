@@ -5,7 +5,7 @@ import { useApp } from './app'
 import { useZh } from './i18n'
 import { type Link, linkOf } from './linkOf'
 
-export { FAST_MS, SLOW_MS, type Link, type LinkPhase, latencyTone, linkOf } from './linkOf'
+export { type Link, latencyTone, linkOf } from './linkOf'
 
 export const SHOW_AFTER_MS = 1200
 

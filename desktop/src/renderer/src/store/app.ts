@@ -16,6 +16,7 @@ import {
   type Workspace,
   workspaceOf,
 } from '@aries/core/model'
+import { agentInput, keepUnconfirmed, type NewAgent, type NewAgentChoice } from '@aries/core/session'
 import { type UserGroup, userGroupsOf } from '@aries/core/sidebar'
 import {
   applyLive,
@@ -61,21 +62,7 @@ export interface Notice {
   tone: 'info' | 'error'
 }
 
-export interface NewAgentChoice {
-  provider: string
-  model?: string
-  modeId?: string
-  thinkingId?: string
-  features?: Record<string, unknown>
-  additionalDirectories?: string[]
-}
-
-export interface NewAgent extends NewAgentChoice {
-  prompt: string
-  images?: Json[]
-  attachments?: Json[]
-  messageId?: string
-}
+export type { NewAgent, NewAgentChoice }
 
 interface State {
   conn: ConnState
@@ -698,19 +685,6 @@ export async function loadTimeline(agentId: string, { quiet = false } = {}): Pro
   }
 }
 
-function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
-  const last = shown[shown.length - 1]
-  if (last?.kind !== 'user' || !last.messageId) return record
-  const known = record.some(
-    (i) =>
-      i.kind === 'user' &&
-      (i.messageId !== undefined || last.messageId !== undefined
-        ? i.messageId === last.messageId
-        : i.text === last.text),
-  )
-  return known ? record : [...record, last]
-}
-
 export async function loadOlder(agentId: string): Promise<void> {
   const timeline = get().timelines[agentId]
   if (!timeline?.hasOlder || !timeline.startCursor || timeline.loadingOlder) return
@@ -953,23 +927,6 @@ export function archiveAgent(agentId: string): void {
       showHome()
   }
   client.request('archive_agent_request', { agentId }).catch(failed('Could not archive'))
-}
-
-function agentInput(input: NewAgent, cwd: string): Json {
-  const config: Json = { provider: input.provider, cwd }
-  if (input.model) config.model = input.model
-  if (input.modeId) config.modeId = input.modeId
-  if (input.thinkingId) config.thinkingOptionId = input.thinkingId
-  if (input.features && Object.keys(input.features).length) config.featureValues = input.features
-  if (input.additionalDirectories?.length) config.additionalDirectories = input.additionalDirectories
-  const agent: Json = { config, labels: {} }
-  if (input.images?.length) agent.images = input.images
-  if (input.attachments?.length) agent.attachments = input.attachments
-  if (input.prompt.trim()) {
-    agent.initialPrompt = input.prompt
-    agent.clientMessageId = input.messageId ?? crypto.randomUUID()
-  }
-  return agent
 }
 
 export function setAgentAdditionalDirectories(agentId: string, additionalDirectories: string[]): void {

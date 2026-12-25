@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
 import { isRunning } from '@aries/core/model'
+import { dayOf } from '@aries/core/time'
 import { revealLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
 import { openAgentId, useApp } from '@/store/app'
@@ -226,16 +227,6 @@ const clock = (ms: number) => {
 const stamp = (ms: number) => {
   const d = new Date(ms)
   return `${d.getMonth() + 1}/${d.getDate()} ${clock(ms)}`
-}
-function dayOf(ms: number): string {
-  const d = new Date(ms)
-  const today = new Date()
-  const days = Math.round(
-    (new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000,
-  )
-  if (days === 0) return t('Today')
-  if (days === 1) return t('Yesterday')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 const size = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`

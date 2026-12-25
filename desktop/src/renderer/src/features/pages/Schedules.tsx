@@ -63,6 +63,7 @@ import {
   type ScheduleRun,
   scheduleOf,
   scheduleOrchestrationOf,
+  took,
 } from './records'
 import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
 
@@ -552,13 +553,6 @@ function localTime(at: string, seconds: boolean): string {
 }
 
 const whenLabel = (at?: string): string => (at ? localTime(at, false) : '—')
-
-function took(run: ScheduleRun): string | undefined {
-  if (!run.ended) return undefined
-  const secs = Math.max(0, Math.round((Date.parse(run.ended) - Date.parse(run.started)) / 1000))
-  if (!Number.isFinite(secs)) return undefined
-  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${pad(secs % 60)}s`
-}
 
 type Repeat = 'every' | 'daily' | 'weekly' | 'custom'
 

@@ -1,9 +1,6 @@
-export interface Entry {
-  name: string
-  path: string
-  isDir: boolean
-  size: number
-}
+import type { FileEntry } from '@aries/core/files'
+
+export type Entry = FileEntry
 
 export const ROOT = '.'
 

@@ -1,3 +1,4 @@
+use super::router::agent_route_or_default;
 use super::*;
 
 /// Compact tool schema for `aries mcp-orch`, strictly < 850 bytes so ACP hosts

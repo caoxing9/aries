@@ -1,7 +1,7 @@
 import type { Opener } from '@aries/core/client'
 import type { EndpointResult } from '../../../shared/bridge'
 
-export { type ConnState, type EventListener, ServiceClient, ServiceError } from '@aries/core/client'
+export { type ConnState, ServiceClient } from '@aries/core/client'
 
 export function loopback(endpoint: () => Promise<EndpointResult>): Opener {
   return async () => {

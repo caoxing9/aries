@@ -8,42 +8,11 @@ import {
   isWorkerActionableForApply,
   isSupervisedWorker,
   type Permission,
-  type Provider,
-  providerAvailable,
   type WorkerArtifact,
 } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
 import { mostUrgent, type RowStatus, rowStatus } from '@aries/core/sidebar'
 import type { DiffFile } from '@/features/changes/diff'
-
-export type RouteStrategy = 'different_provider' | 'different_family' | 'any'
-
-export interface RouteSpec {
-  strategy?: RouteStrategy
-  preferQuota?: boolean
-  requireCapabilities?: string[]
-  excludeProviders?: string[]
-  fallback?: string[]
-}
-
-export type ContextMode = 'clean' | 'brief' | 'attach' | 'diff'
-
-export type ContextAttachment =
-  | { kind: 'message'; text: string; label?: string }
-  | { kind: 'file'; path: string }
-  | { kind: 'board'; itemId: string }
-
-export interface WorkerContextSpec {
-  mode: ContextMode
-  attachments?: ContextAttachment[]
-  includeDiff?: boolean
-}
-
-export interface DelegateTargetChoice {
-  provider: string
-  model?: string
-  modeId?: string
-}
 
 export interface WorkerDiffPayload {
   workerId: string
@@ -117,21 +86,6 @@ export type WorkerPrimaryAction =
   | { kind: 'diff'; fileCount: number; emphasized: boolean }
   | { kind: 'artifacts'; count: number; emphasized: boolean }
   | { kind: 'send-to-main'; emphasized: false }
-
-export function defaultOtherProvider(
-  providers: readonly Provider[],
-  currentProvider: string,
-): { provider: string; model?: string } | null {
-  const ready = providers.filter(providerAvailable)
-  const picked =
-    ready.find((p) => p.id !== currentProvider && p.signedIn) ??
-    ready.find((p) => p.id !== currentProvider) ??
-    ready.find((p) => p.signedIn) ??
-    ready[0]
-  if (!picked) return null
-  const def = picked.models.find((m) => m.isDefault) ?? picked.models[0]
-  return { provider: picked.id, model: def?.id }
-}
 
 export function workerHasUnappliedDiff(w: Agent): boolean {
   const lineage = w.lineage
@@ -465,10 +419,6 @@ export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Age
   }
 }
 
-export function summarizeConversationSquad(agent: Agent, agents: Record<string, Agent>): ConversationSquadSummary {
-  return summarizeSquadFromWorkers(agent, cachedSupervisedWorkers(agents, agent.id))
-}
-
 export function resolveWorkerPrimaryAction(
   worker: Agent,
   opts: { hasParent: boolean; hasReply: boolean },
@@ -498,73 +448,6 @@ export function resolveWorkerPrimaryAction(
     return { kind: 'send-to-main', emphasized: false }
   }
   return null
-}
-
-export function planWorkerSpawns(opts: {
-  parent: Agent
-  prompt: string
-  label?: string
-  role?: 'worker' | 'reviewer' | 'side' | 'compare'
-  isolation: 'isolated' | 'readonly'
-  notifyParent: boolean
-  context?: WorkerContextSpec
-  targets?: readonly DelegateTargetChoice[]
-  route?: RouteSpec
-  providers?: readonly Provider[]
-  groupIdSeed?: string
-}): Record<string, unknown>[] {
-  const trimmed = opts.prompt.trim()
-  if (!trimmed) return []
-  const role = opts.role ?? 'worker'
-  const isolation = role === 'reviewer' || opts.isolation === 'readonly' ? 'shared-readonly' : 'isolated'
-  const contextPayload = opts.context
-    ? {
-        mode: opts.context.mode,
-        ...(opts.context.attachments && opts.context.attachments.length > 0
-          ? { attachments: opts.context.attachments }
-          : {}),
-        ...(opts.context.includeDiff ? { includeDiff: true } : {}),
-      }
-    : undefined
-
-  if (opts.route) {
-    return [
-      {
-        parentAgentId: opts.parent.id,
-        route: opts.route,
-        role,
-        isolation,
-        notifyParent: opts.notifyParent,
-        label: opts.label?.trim() || trimmed.slice(0, 42),
-        prompt: trimmed,
-        ...(contextPayload ? { context: contextPayload } : {}),
-      },
-    ]
-  }
-
-  const targets = opts.targets ?? []
-  if (targets.length === 0) return []
-  const multi = targets.length > 1
-  const wakeGroupId = multi ? `grp-${opts.groupIdSeed || Date.now().toString(36)}` : undefined
-  const baseLabel = opts.label?.trim()
-  const labelFor = (providerId: string) => {
-    const pLabel = opts.providers?.find((p) => p.id === providerId)?.label ?? providerId
-    if (!multi) return baseLabel || trimmed.slice(0, 42)
-    return baseLabel ? `${baseLabel} · ${pLabel}` : `${pLabel} · ${trimmed.slice(0, 28)}`
-  }
-
-  return targets.map((target) => ({
-    parentAgentId: opts.parent.id,
-    to: target.model ? `${target.provider}:${target.model}` : target.provider,
-    role,
-    isolation,
-    ...(isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),
-    ...(wakeGroupId ? { wakeGroupId } : {}),
-    notifyParent: opts.notifyParent,
-    label: labelFor(target.provider),
-    prompt: trimmed,
-    ...(contextPayload ? { context: contextPayload } : {}),
-  }))
 }
 
 export function resolveSelectiveApplyPaths(allPaths: readonly string[], selected: ReadonlySet<string>): string[] {
@@ -719,10 +602,4 @@ export function formatOrchStats(stats: AgentOrchStats | undefined): string {
     parts.push(stats.totalCostUsd < 0.01 ? `<$0.01` : `$${stats.totalCostUsd.toFixed(2)}`)
   }
   return parts.join(' · ')
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }

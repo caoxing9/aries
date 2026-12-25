@@ -1,4 +1,4 @@
-import { folderName, type Project, type Workspace } from '@aries/core/model'
+import { folderName, type Workspace } from '@aries/core/model'
 import { describe as cadenceWords, intervalWords } from './cadence'
 
 type Json = Record<string, unknown>
@@ -456,18 +456,6 @@ export {
   windowRemainingPct,
 } from '@aries/core/usage'
 
-export function resetsIn(at: string | undefined, now = Date.now()): string | undefined {
-  if (!at) return undefined
-  const when = Date.parse(at)
-  if (!Number.isFinite(when)) return undefined
-  const mins = Math.round((when - now) / 60_000)
-  if (mins <= 0) return 'Resets now'
-  if (mins < 60) return `Resets in ${mins}m`
-  if (mins < 24 * 60) return `Resets in ${Math.floor(mins / 60)}h ${mins % 60}m`
-  const date = new Date(when)
-  return `Resets ${date.toLocaleDateString(undefined, { weekday: 'short' })} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
-}
-
 export interface RecentSession {
   provider: string
   providerLabel: string
@@ -536,38 +524,9 @@ export function importDefaults(projects: ImportProject[], known: string[], now =
 
 export { type Diagnostic, type Login, methodLabel, parseDiagnostic } from '@aries/core/diagnostic'
 
-const newestFirst = (a: Workspace, b: Workspace) => b.activityAt.localeCompare(a.activityAt)
-
-export function sidebarWorkspaces(
-  projects: Record<string, Project>,
-  workspaces: Record<string, Workspace>,
-): Workspace[] {
-  const live = Object.values(workspaces).filter((w) => !w.archiving)
-  const pinned = live.filter((w) => w.pinned).sort(newestFirst)
-  const groups = Object.values(projects)
-    .map((project) => live.filter((w) => w.projectId === project.id && !w.pinned).sort(newestFirst))
-    .sort((a, b) => (b[0]?.activityAt ?? '').localeCompare(a[0]?.activityAt ?? ''))
-  return [...pinned, ...groups.flat()]
-}
-
 export function workspaceOwnName(w: Workspace): string {
   const name = w.name.trim()
   const project = w.projectName || folderName(w.projectRoot)
   const made = name.endsWith(`/${w.id.slice(0, 12)}`)
   return name && !made && name !== w.branch && name !== project ? name : ''
-}
-
-export function dateGroup(iso: string, now = new Date()): string {
-  const at = new Date(iso)
-  if (!Number.isFinite(at.getTime())) return 'Older'
-  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  const days = Math.round((day(now) - day(at)) / 86_400_000)
-  if (days <= 0) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 7) return 'Previous 7 days'
-  if (days < 30) return 'Previous 30 days'
-  return at.toLocaleDateString('en-US', {
-    month: 'long',
-    year: at.getFullYear() === now.getFullYear() ? undefined : 'numeric',
-  })
 }

@@ -1,3 +1,6 @@
+import { t } from './i18n'
+import { type Provider, providerAvailable } from './model'
+
 type Json = Record<string, unknown>
 
 const o = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {})
@@ -110,4 +113,46 @@ export function methodLabel(method: string | undefined): string | undefined {
     default:
       return method
   }
+}
+
+export type Standing =
+  | 'off'
+  | 'checking'
+  | 'ready'
+  | 'authenticated'
+  | 'unchecked'
+  | 'uncheckedCreds'
+  | 'unauthenticated'
+  | 'signedOut'
+  | 'missing'
+
+export function standingOf(p: Provider, d: Diagnostic | undefined, on = p.enabled): Standing {
+  if (!on) return 'off'
+  if (p.status === 'loading') return 'checking'
+  if (!providerAvailable(p)) return 'missing'
+  const l = d?.login
+  if (!l) return 'ready'
+  if (l.status === 'authenticated') return 'authenticated'
+  if (l.status === 'unknown')
+    return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
+  if (l.status === 'unauthenticated') return 'unauthenticated'
+  if (!l.signedIn) return 'signedOut'
+  return 'ready'
+}
+
+export const STANDING_LABEL: Record<Standing, string> = {
+  off: 'Disabled',
+  checking: 'Checking…',
+  ready: 'Ready',
+  authenticated: 'Authenticated',
+  unchecked: 'Installed · Sign-in not checked',
+  uncheckedCreds: 'Configured · Not verified yet',
+  unauthenticated: 'Not authenticated',
+  signedOut: 'Not signed in',
+  missing: 'Unavailable',
+}
+
+export function methodName(m: string | undefined): string | undefined {
+  const label = methodLabel(m)
+  return label ? t(label) : undefined
 }

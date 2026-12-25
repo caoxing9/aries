@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { setLang } from '@/i18n'
-import { inTab, matches, MEDIA, tabShown, whenLabel } from './artifactsLib'
+import { inTab, MEDIA, tabShown, whenLabel } from './artifactsLib'
 
 describe('whenLabel', () => {
   beforeEach(() => setLang('en'))
@@ -16,17 +16,6 @@ describe('whenLabel', () => {
   it('follows the language', () => {
     setLang('zh')
     expect(whenLabel(new Date(2026, 11, 16, 9, 5).getTime(), now)).toBe('今天 09:05')
-  })
-})
-
-describe('matches', () => {
-  const said = ['Report.HTML', 'out', 'Posthog dashboard', 'Claude', 'Aries']
-
-  it('finds a file when every word is somewhere in what is said of it', () => {
-    expect(matches('', said)).toBe(true)
-    expect(matches('report claude', said)).toBe(true)
-    expect(matches('  POSTHOG  ', said)).toBe(true)
-    expect(matches('report codex', said)).toBe(false)
   })
 })
 

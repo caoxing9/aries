@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest'
-import { cadenceJson, daily, describe, every, parseTime, picked, valid, weekly } from './cadence'
+import { cadenceJson, daily, describe, every, parseTime, picked, weekly } from './cadence'
 
 group('cadence', () => {
   it('reads a time as people type it', () => {
@@ -61,9 +61,6 @@ group('cadence', () => {
       expression: '0 9 * * *',
       timezone: 'Asia/Shanghai',
     })
-    expect(valid('0 9 * * 1-5')).toBe(true)
-    expect(valid('0 9 * *')).toBe(false)
-    expect(valid('every:1000')).toBe(false)
   })
 })
 
