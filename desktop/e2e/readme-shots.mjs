@@ -22,6 +22,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { launch } from './harness.mjs'
 import { startMock } from './mock-anthropic.mjs'
 import { dataUrl, drawSheet, drawWindow } from './readme-stage.mjs'
 
@@ -849,14 +850,28 @@ page.on('pageerror', (e) => errors.push(e.message))
 await page.emulateMedia({ reducedMotion: 'reduce' })
 await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 
-await app.evaluate(
-  ({ BrowserWindow }, { W, H }) => BrowserWindow.getAllWindows()[0].setBounds({ width: W, height: H }),
-  { W, H },
-)
+const resize = (width, height) =>
+  app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setBounds(size), { width, height })
+await resize(W, H)
 // Draws the windows on their wallpapers.
 const studio = await chromium.launch({ channel: 'chrome' })
 
+/** Another computer (an Aries with a home of its own), paired only for its Claude: `borrow`'s. */
+let studioMac = null
+async function pairLender() {
+  studioMac = await launch()
+  let link = null
+  for (let i = 0; !link && i < 50; i++) {
+    link = (await studioMac.page.evaluate(() => window.aries.hosts.pairing(null, 'agents'))).link
+    if (!link) await page.waitForTimeout(200)
+  }
+  await page.evaluate((l) => window.aries.hosts.add('Studio Mac', l, ''), link)
+  const { lenders } = await page.evaluate(() => window.aries.hosts.state())
+  await page.evaluate((id) => window.aries.hosts.rename(id, 'Studio Mac'), lenders[0].id)
+}
+
 const cleanup = async () => {
+  await studioMac?.close().catch(() => {})
   await app.close().catch(() => {})
   await studio.close().catch(() => {})
   try {
@@ -892,13 +907,13 @@ async function appearance(mode) {
  * The window's page alone, transparent where the sidebar's material would show
  * (`window-<name>.png`), and drawn as a window on its wallpaper (`<name>.png`).
  */
-const shot = async (scene, mode) => {
+const shot = async (scene, mode, size = { width: W, height: H }) => {
   const name = `${scene}-${mode}`
   await page.waitForTimeout(900)
   const path = join(out, `${name}.png`)
   const alone = join(out, `window-${name}.png`)
   await page.screenshot({ path: alone, omitBackground: true })
-  await drawWindow(studio, dataUrl(alone), { width: W, height: H }, mode, path)
+  await drawWindow(studio, dataUrl(alone), size, mode, path)
   console.log('captured', path)
 }
 
@@ -1043,6 +1058,7 @@ try {
       return list
     })
   }, NEARBY)
+  await pairLender()
   for (const mode of ['light', 'dark']) {
     await appearance(mode)
     await open('Add rate limiting to the public API')
@@ -1103,6 +1119,27 @@ try {
     await page.waitForTimeout(600)
     await shot('voice', mode)
     await page.keyboard.press('Escape')
+
+    // Another computer's Claude on a project here: whose agent the new conversation gets.
+    // A smaller window, so that the choice is read at the site's size.
+    const small = { width: 1000, height: 640 }
+    await resize(small.width, small.height)
+    await open('Dark mode flickers on first load')
+    await page.keyboard.press('Meta+t')
+    const fresh = page.getByTestId('new-workspace')
+    await fresh.waitFor()
+    await page.getByTestId('agents-of').click()
+    await page.getByRole('menuitem', { name: 'Studio Mac' }).click()
+    await fresh.locator('.cm-content').click()
+    await page.keyboard.type('Speed up the search page')
+    await page.getByTestId('agents-of').click()
+    await page.getByRole('menuitem', { name: 'Studio Mac' }).hover()
+    await shot('borrow', mode, small)
+    await page.keyboard.press('Escape')
+    await resize(W, H)
+    await fresh.locator('.cm-content').click()
+    await page.keyboard.press('Meta+a')
+    await page.keyboard.press('Backspace')
 
     // Same Wi-Fi: the Add host sheet listing the computers nearby, with room on its right for the phone.
     await open('Add rate limiting to the public API')

@@ -89,6 +89,16 @@ target/debug/aries-service import "$HOME/.paseo" --home DIR
 target/debug/aries-service daemon start
 ```
 
+## 借给另一台电脑
+
+一台电脑可以只把自己的 Claude Code 借给另一台配对的电脑，处理那边的文件夹。用法见 [README](../README.zh-CN.md#在这台电脑上用另一台电脑)，这里说明两边各管什么。
+
+- **出借的一方**运行 Claude Code，用自己的登录和额度。宿主为每个借出的文件夹建一个空目录 `<home>/borrowed/<id>/<名字>`，会话在里面运行；项目文件不会存到这里，只有对话会提到其中的内容。Claude Code 只带一份固定的自带工具，碰不到这台电脑的文件和命令行，也不加载用户的设置、指令、技能、hook 和 MCP 服务。
+- **借用的一方**提供文件夹。智能体通过 `aries_folder` MCP 的六个工具（`folder_list`、`folder_read`、`folder_search`、`folder_write`、`folder_edit`、`folder_run`）操作它，每次调用都传回这一方的桌面应用执行。能不能做、要不要先问用户，都由这一方决定，所以它的 Aries 要开着。
+- **出借方能给对方看的**只有对方自己的会话，可用的请求也有固定名单（[`lens.rs`](../crates/aries-service/src/lens.rs)）。这些会话不会出现在出借方自己的列表和历史里。
+
+代码在 [`borrow.rs`](../crates/aries-service/src/borrow.rs)（出借方）和 [`desktop/src/main/borrow/`](../desktop/src/main/borrow)（借用方），端到端测试是 `desktop/e2e/borrow.mjs`。
+
 ## 当前覆盖
 
 | 功能 | 原生服务 |
