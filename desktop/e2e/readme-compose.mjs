@@ -26,7 +26,7 @@ for (const mode of ['light', 'dark'])
     SCENES.push({ name: `${scene}-${mode}`, mac: `${scene}-${mode}.png`, phone: `phone-${scene}-${mode}.png`, mode })
 // What the phone has no page for: the Mac's alone.
 for (const mode of ['light', 'dark'])
-  for (const scene of ['memory', 'skills', 'mcp', 'secrets', 'voice'])
+  for (const scene of ['borrow', 'memory', 'skills', 'mcp', 'secrets', 'voice'])
     SCENES.push({ name: `${scene}-${mode}`, mac: `${scene}-${mode}.png`, phone: null, mode })
 
 const LAYOUT = {

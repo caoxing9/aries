@@ -39,6 +39,30 @@ in [`packages/`](packages).
 > neon on the night sky, its centre left empty for that origin, for the agents to turn round. Settings has it in other
 > lights too: Ember, the circle drawn in the Ram's fire, among them.
 
+## Use another computer from this one
+
+The computer with the sign-in, or the power, is often not the one you are at. Pair the two and choose what you want from the other one. They need not be on the same network: on the LAN they connect directly, and from anywhere else peer to peer or through the relay, end-to-end encrypted. Aries stays open on both.
+
+| | **Borrow its Claude** | **Remote control** |
+|---|---|---|
+| Good for | A computer where Claude is not signed in, or not installed | Work that lives on the other computer |
+| Claude Code runs | On the other computer, with its sign-in and its usage | On the other computer; so do its other agents |
+| Files and commands | **Here**, in the folder you choose | There |
+| Conversations | Here, in this computer's project | There, listed in your sidebar beside this one's |
+
+<img src="docs/screenshots/borrow-light.webp" alt="A new conversation on this Mac's project, its agent being chosen: this computer's, or the Studio Mac's">
+
+**To borrow Claude**
+
+1. In the menu at the top of the sidebar, choose *Add host… → Borrow Claude*, then a computer nearby. For one elsewhere, paste its link: on that computer, *Settings → Connections → Pair a device → Only Claude on this Mac*.
+2. Start a new conversation in a project here and choose whose agent it gets, under the box.
+
+The agent works only through this computer's Aries: it reads, edits and runs commands in that folder, and sees none of the other computer's files, projects or conversations. What it reads is sent to the other computer, which passes it on to Claude. Commands run in a sandbox kept to the folder; you are asked before one uses the network, your git sign-in or a file such as `.env`.
+
+> A computer you pair from the dialog is **trusted fully**: its agent may also ask to run a command outside that sandbox, as you. You are asked each time, except in Bypass, where nothing is asked. For a computer that is not yours, turn it off in *Settings → Connections*.
+
+Borrowing works between Macs, with Claude Code only for now. It takes pictures but no other attachments. To take a folder back, press *Stop access* in *Settings → Connections*.
+
 ## Features
 
 - **Projects and workspaces**: local folders or git worktrees, new branches; pin, rename, archive
@@ -54,6 +78,8 @@ in [`packages/`](packages).
   download any file of the workspace to the device you are on, from the Mac (a save panel) or the iPhone (Aries's
   folder in the Files app), on the LAN or through the relay
 - **Automations, history and usage**: a conversation or a command started on time or when something happens, with plugins others share; archived agents, per-provider usage windows
+- **Another computer**: borrow its Claude for a folder here, or work on its projects from here, on any network;
+  [how it works](#use-another-computer-from-this-one)
 - **Everywhere**: pair your iPhone by QR code; connects on the LAN directly, and anywhere else peer to peer
   (hole punching, iroh) or through the relay, end-to-end encrypted (Noise)
 - **Keyboard first**: command palette (⌘K) and shortcuts, also while you type in the composer; desktop notifications
@@ -108,6 +134,8 @@ See the [native service guide](docs/native-service.md) for what the host service
 <summary>The same in dark mode</summary>
 
 <img src="docs/screenshots/conversation-dark.webp" alt="An agent's finished turn in Aries: its plan, edits and test run beside the reply, and the diff it left in the Changes panel">
+
+<img src="docs/screenshots/borrow-dark.webp" alt="A new conversation on this Mac's project, its agent being chosen: this computer's, or the Studio Mac's">
 
 <img src="docs/screenshots/nearby-dark.webp" alt="Add host: four Macs found on this network, one paired already; beside it the iPhone connected to that Mac over the local network">
 
