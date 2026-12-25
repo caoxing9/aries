@@ -16,6 +16,7 @@ const words =
   lang === 'zh'
     ? {
         of: 'Mac mini 的智能体',
+        here: '这台电脑',
         allow: '允许',
         deny: '拒绝',
         back: '停止访问',
@@ -25,6 +26,7 @@ const words =
       }
     : {
         of: 'Agent of Mac mini',
+        here: 'This computer',
         allow: 'Allow',
         deny: 'Deny',
         back: 'Stop access',
@@ -141,6 +143,24 @@ try {
     await page.waitForTimeout(100)
   }
   check(existsSync(join(t.project, 'refused.txt')), 'set to skip asking, its commands run unasked')
+
+  // Trusted fully, a new conversation of its agent starts in Bypass; this computer's own does not.
+  const modeOf = page.getByTestId('new-workspace').getByRole('button', { name: words.mode, exact: true })
+  const whose = async (name) => {
+    await page.getByTestId('agents-of').click()
+    await page.getByRole('menuitem', { name }).click()
+    await page.waitForTimeout(300)
+    return (await modeOf.first().innerText()).trim()
+  }
+  await page.keyboard.press('Meta+t')
+  await page.getByTestId('new-workspace').waitFor()
+  check(!words.bypass.test(await whose('Mac mini')), 'not trusted fully, its agent does not start in Bypass')
+  await page.evaluate((h) => window.aries.hosts.trust(h, true), id)
+  await page.waitForTimeout(300)
+  check(words.bypass.test(await whose('Mac mini')), 'trusted fully, it does')
+  await t.shot(`borrow-${lang}-3b-trusted`)
+  check(!words.bypass.test(await whose(words.here)), 'and this computer’s own agent does not')
+  await page.evaluate((h) => window.aries.hosts.trust(h, false), id)
 
   // Over there: not listed, by the app nor by its service.
   check((await mini.page.getByText('Work on my folder').count()) === 0, 'the other computer does not list it')

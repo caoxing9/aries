@@ -55,9 +55,10 @@ export function DraftPickers({
 
 /**
  * What a new agent starts with: the last choice while its provider is
- * still there, else Claude Code, else the first that can run.
+ * still there, else Claude Code, else the first that can run. `ownMode`:
+ * in its provider's default mode, not the last choice's.
  */
-export function initialChoice(providers: Provider[], last: NewAgentChoice | null): NewAgentChoice {
+export function initialChoice(providers: Provider[], last: NewAgentChoice | null, ownMode = false): NewAgentChoice {
   const usable = providers.filter(providerAvailable)
   const { defaultModel: d, defaultPermission } = useSettings.getState()
   // Settings › Agents & models › Default model, when its agent offers it now; else the one used last.
@@ -66,7 +67,7 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   if (configured) return configured
   if (last && usable.some((p) => p.id === last.provider)) {
     const base = ownAgent(usable, last)
-    if (defaultPermission !== 'default') {
+    if (ownMode || defaultPermission !== 'default') {
       const p = usable.find((x) => x.id === base.provider)
       return { ...base, modeId: resolveDefaultMode(p, defaultPermission) }
     }
@@ -74,6 +75,13 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   }
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
 }
+
+/**
+ * The agents of a computer the user trusts fully: one starts in the mode that
+ * asks nothing, unless Settings names another as the default permission.
+ */
+export const trustedAgents = (providers: Provider[]): Provider[] =>
+  providers.map((p) => ({ ...p, defaultMode: resolveDefaultMode(p, 'full') }))
 
 /** Settings › Agents & models › Default model with its reasoning and the default permission, when it is `provider`'s and offered now. */
 function settingsChoice(provider: Provider): NewAgentChoice | null {

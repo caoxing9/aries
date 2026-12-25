@@ -63,7 +63,8 @@ import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
 import { HabitSuggestionsBar } from './HabitSuggestionsBar'
 import { PermissionCard } from './PermissionCard'
-import { AgentOfLabel } from '../hosts/borrow'
+import { AgentOfLabel, useAgentsHost } from '../hosts/borrow'
+import { useProviders } from '../composer/providers'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
 import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
@@ -357,17 +358,20 @@ function placeholderWhileWorking(): string {
 export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const key = `new:${workspaceId}`
   const cwd = useApp((s) => s.workspaces[workspaceId]?.directory)
-  const providers = useApp((s) => s.providers)
+  // Another computer's agents, in a workspace of theirs.
+  const providers = useProviders()
+  const lent = useAgentsHost(workspaceId)
+  const trusted = lent?.trusted === true
   const lastChoice = useApp((s) => s.lastChoice)
   const context = useConversation((s) => (s.attachments[key] ?? []).find((a) => a.kind === 'file' && a.context))
-  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
+  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice, trusted))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useZh()
 
   useEffect(() => {
-    if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice))
-  }, [providers, lastChoice, choice.provider])
+    if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice, trusted))
+  }, [providers, lastChoice, trusted, choice.provider])
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false
@@ -406,7 +410,8 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
-    rememberChoice(activeChoice)
+    // What another's agent starts with, its Bypass above all, is not for this computer's.
+    if (!lent) rememberChoice(activeChoice)
     const ok = await createAgent(workspaceId, { ...activeChoice, ...first })
     setBusy(false)
     if (ok) {

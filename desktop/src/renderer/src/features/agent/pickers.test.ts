@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Provider } from '@aries/core/model'
 import type { NewAgentChoice } from '@/store/app'
 import { draftTarget, resolveDefaultMode } from '../composer/controls'
-import { initialChoice, ownAgent } from './pickers'
+import { initialChoice, ownAgent, trustedAgents } from './pickers'
 import { updateSettings } from '@/store/settings'
 
 const level = (id: string) => ({ id, label: id, description: '' })
@@ -101,6 +101,31 @@ describe('a draft', () => {
       expect(initialChoice([richClaude, richCodex], { ...start, provider: 'codex', model: 'gpt-6.2' }).modeId).toBe(
         'full-access',
       )
+    } finally {
+      updateSettings({ defaultPermission: 'default' })
+    }
+  })
+
+  it('starts the agent of a computer trusted fully in Bypass, unless Settings name a permission', () => {
+    const theirs: Provider = {
+      ...claude,
+      defaultMode: 'auto',
+      modes: ['default', 'plan', 'auto', 'bypassPermissions'].map(level),
+    }
+    const last = { ...start, modeId: 'auto' }
+    // Not trusted: as the last conversation here.
+    expect(initialChoice([theirs], last).modeId).toBe('auto')
+    const trusted = trustedAgents([theirs])
+    expect(initialChoice(trusted, last, true)).toEqual({ ...last, modeId: 'bypassPermissions' })
+    expect(initialChoice(trusted, null, true).modeId).toBe('bypassPermissions')
+    // Its agent chosen again in the picker, too.
+    const seen: NewAgentChoice[] = []
+    draftTarget(last, (v) => seen.push(v), trusted, []).setProvider('claude', 'claude-sonnet-5-5')
+    expect(seen[0].modeId).toBe('bypassPermissions')
+
+    updateSettings({ defaultPermission: 'ask' })
+    try {
+      expect(initialChoice(trusted, last, true).modeId).toBe('default')
     } finally {
       updateSettings({ defaultPermission: 'default' })
     }

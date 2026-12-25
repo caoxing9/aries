@@ -22,6 +22,7 @@ import type { Project, Provider } from '@aries/core/model'
 import { agentInput, emptySession, type Session } from '@aries/core/session'
 import type { BorrowAnswer, BorrowAsk, LentFolder } from '../../../../shared/borrow'
 import type { HostView } from '../../../../shared/hosts'
+import { trustedAgents } from '../agent/pickers'
 import { ProvidersOf } from '../composer/providers'
 import { computerKey, useOthers } from './others'
 import { followComputers, onAnotherComputer, useHosts } from './store'
@@ -123,11 +124,16 @@ export function useLenders(): HostView[] {
 const EMPTY = emptySession()
 const nothing = { getState: () => EMPTY, getInitialState: () => EMPTY, subscribe: () => () => {} }
 
+/** Whether the user trusts computer `host`, paired for its agents, with all of this one. */
+export const useTrusted = (host: string | null): boolean =>
+  useHosts((s) => !!host && s.state?.lenders.find((h) => h.id === host)?.trusted === true)
+
 /** The agents computer `host` offers, as the sidebar's session with it knows them; `null`: this computer's are used. */
 export function useAgentsOf(host: string | null): Provider[] | null {
   const session = useOthers((s) => (host ? s.sessions[computerKey(host)] : undefined))
   const providers = useStore((session?.store ?? nothing) as Session['store'], (s) => s.providers)
-  return useMemo(() => (host ? providers : null), [host, providers])
+  const trusted = useTrusted(host)
+  return useMemo(() => (host ? (trusted ? trustedAgents(providers) : providers) : null), [host, trusted, providers])
 }
 
 /** Whose agent a new conversation gets: this computer's, or another's, which works on the folder here. */

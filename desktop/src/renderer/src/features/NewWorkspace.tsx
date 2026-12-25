@@ -64,7 +64,7 @@ import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
 import { attachmentsOf, clearAttachments, firstMessage, imagesJson, payloadOf } from './conversation/store'
-import { AgentsOfChip, startOn, useAgentsOf, useLenders } from './hosts/borrow'
+import { AgentsOfChip, startOn, useAgentsOf, useLenders, useTrusted } from './hosts/borrow'
 import { useHosts } from './hosts/store'
 import { ProvidersOf } from './composer/providers'
 import { setNewScreenProject, useFocus } from '@/store/focus'
@@ -129,10 +129,11 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const lenders = useLenders()
   const lender = lenders.some((h) => h.id === agentsOf) ? agentsOf : null
   const lent = useAgentsOf(lender)
+  const trusted = useTrusted(lender)
   const [lentChoice, setLentChoice] = useState<NewAgentChoice | null>(null)
   const theirs = useMemo(
-    () => (lent ? (lentChoice ?? initialChoice(lent, lastChoice)) : null),
-    [lent, lentChoice, lastChoice],
+    () => (lent ? (lentChoice ?? initialChoice(lent, lastChoice, trusted)) : null),
+    [lent, lentChoice, lastChoice, trusted],
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
