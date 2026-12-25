@@ -427,8 +427,13 @@ fn nudge(state: Shared, server_id: String, conn: String) {
     });
 }
 
+pub(crate) fn init_tls() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 #[tokio::main]
 async fn main() {
+    init_tls();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let addr = std::env::args()
         .nth(1)

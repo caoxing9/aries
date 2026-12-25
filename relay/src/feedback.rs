@@ -519,10 +519,17 @@ impl Desk {
 
     fn with_auth(github: Option<(String, String, Auth)>) -> Self {
         let github = github.and_then(|(api, repo, auth)| {
-            let client = reqwest::Client::builder()
+            crate::init_tls();
+            let client = match reqwest::Client::builder()
                 .timeout(Duration::from_secs(20))
                 .build()
-                .ok()?;
+            {
+                Ok(client) => client,
+                Err(error) => {
+                    log::warn!("feedback: could not build HTTP client: {error}");
+                    return None;
+                }
+            };
             Some(GitHub {
                 api: api.trim_end_matches('/').to_owned(),
                 repo,

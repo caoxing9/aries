@@ -6,11 +6,11 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 cap-std = "4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"
-croner = "3"
+croner = "5"
 flate2 = "1"
 futures-util = { version = "0.3", features = ["sink"] }
 portable-pty = "0.9"
@@ -25,7 +25,7 @@ sherpa-onnx = { version = "2.0.3", default-features = false, features = ["static
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util", "process", "fs", "signal"] }
-tokio-tungstenite = "0.28"
+tokio-tungstenite = "0.30"
 # The variables Codex was given in its `config.toml` (`agent_env`).
 toml = "1"
 uuid = { version = "1", features = ["v4"] }
@@ -34,7 +34,7 @@ aries-push = { path = "../aries-push" }
 # The push gateway is reached over TLS when the relay is (`push`): the
 # system's.
 [target.'cfg(target_os = "macos")'.dependencies]
-tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 # Values read from 1Password, kept in the login Keychain between restarts
 # (`vars`), written through its API so no secret is ever on a command line.
-security-framework = "2"
+security-framework = "3"
