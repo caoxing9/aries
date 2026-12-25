@@ -169,7 +169,7 @@ Gemini CLI（`gemini`）和 Antigravity CLI（`agy`，1.5.1 及以上、低于 2
 
 **从 Paseo 迁移。** 先保留旧目录，再将项目、工作区和会话 ID 导入空的目标服务。提供商的本地会话仍在时，可以接着聊。迁移前的逐条消息和定时任务仍需通过旧宿主查看。[导入步骤](docs/native-service.md#导入旧数据)
 
-### macOS（14 Sonoma 及以上，Apple 芯片或 Intel）
+### macOS（13 Ventura 及以上，Apple 芯片或 Intel）
 
 **Homebrew**
 

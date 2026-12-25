@@ -183,7 +183,7 @@ The Mac running `aries-service` keeps the projects, workspaces and conversation 
 
 **Migrating from Paseo.** Keep the old directory and import projects, workspaces and session IDs into an empty destination. You can resume a conversation if the provider still has its local session. Use the old host to read messages and schedules from before the migration. [Import instructions](docs/native-service.md#导入旧数据)
 
-### macOS (14 Sonoma or later, Apple silicon or Intel)
+### macOS (13 Ventura or later, Apple silicon or Intel)
 
 **Homebrew**
 

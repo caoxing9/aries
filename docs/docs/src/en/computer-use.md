@@ -23,6 +23,6 @@ Each action is approved like any other tool. In *Always Ask* you see every step 
 
 ## Talk to your Mac
 
-OpenSkydive is an optional addition for giving instructions by voice. Once it is on, `⌃⌥Space` brings up a small capsule: say what you want done on the screen. It is not part of Aries: turning it on downloads it.
+OpenSkydive is an optional addition for giving instructions by voice. It needs macOS 14 or later. Once it is on, `⌃⌥Space` brings up a small capsule: say what you want done on the screen. It is not part of Aries: turning it on downloads it.
 
 It can also work your browser for the agents, with *Web pages through OpenSkydive*. The browser then comes to the front while they do.

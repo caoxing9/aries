@@ -365,6 +365,10 @@ jobs:
         run: |
           pnpm exec electron-vite build
           pnpm exec electron-builder --mac --arm64 --x64 --publish never -c.mac.identity=-
+      - name: Every program runs on the oldest macOS the app names
+        run: |
+          scripts/check-minimum-macos.sh dist/mac-arm64/Aries.app
+          scripts/check-minimum-macos.sh dist/mac/Aries.app
       - uses: actions/upload-artifact@v4
         with:
           name: Aries-macos

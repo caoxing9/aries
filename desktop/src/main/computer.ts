@@ -12,6 +12,7 @@ import { BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } fro
 import type { SkydiveConfig } from '../shared/bridge'
 import { type GrantStep, showGrantDock } from './grantDock'
 import { t } from './i18n'
+import { isAtLeastMacOS } from './macosVersion'
 
 const PANE = 'x-apple.systempreferences:com.apple.preference.security'
 
@@ -70,6 +71,7 @@ ipcMain.handle('computer:ask', async (_event, which: unknown) => {
   return permissions()
 })
 
+const SKYDIVE_MINIMUM_MACOS = 14
 const SKYDIVE_SITE = 'https://caoxing9.github.io/openskydive/'
 const SKYDIVE_RELEASES = 'https://github.com/caoxing9/openskydive/releases/latest'
 const SKYDIVE_LATEST = 'https://api.github.com/repos/caoxing9/openskydive/releases/latest'
@@ -95,15 +97,20 @@ function skydiveBinary(): string | null {
 }
 
 export interface SkydiveStatus {
+  supported: boolean
   enabled: boolean
   installed: boolean
   downloading: boolean
 }
 
+const skydiveSupported = (): boolean =>
+  process.platform === 'darwin' && isAtLeastMacOS(SKYDIVE_MINIMUM_MACOS, process.getSystemVersion())
+
 let downloading = false
 
 function skydiveStatus(): SkydiveStatus {
-  return { enabled: existsSync(SKYDIVE_ON), installed: !!skydiveApp(), downloading }
+  const supported = skydiveSupported()
+  return { supported, enabled: supported && existsSync(SKYDIVE_ON), installed: !!skydiveApp(), downloading }
 }
 
 function skydiveChanged(): void {
@@ -215,6 +222,7 @@ ipcMain.handle('computer:skydiveUpdate', async () => {
 ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
   if (process.platform !== 'darwin') return skydiveStatus()
   if (on) {
+    if (!skydiveSupported()) return skydiveStatus()
     if (!skydiveApp()) {
       if (downloading) return skydiveStatus()
       downloading = true

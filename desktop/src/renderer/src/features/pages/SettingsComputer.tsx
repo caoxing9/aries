@@ -277,20 +277,27 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
         id="skydive-enabled"
         title="OpenSkydive"
         hint={
-          status.downloading
-            ? t('Downloading…')
-            : status.installed
-              ? t('On: the star in the sidebar and ⌃⌥Space bring up the capsule. Off: it does not run.')
-              : t('Not part of Aries. Turning it on downloads it from its own page.')
+          !status.supported
+            ? t('OpenSkydive needs macOS 14 or later.')
+            : status.downloading
+              ? t('Downloading…')
+              : status.installed
+                ? t('On: the star in the sidebar and ⌃⌥Space bring up the capsule. Off: it does not run.')
+                : t('Not part of Aries. Turning it on downloads it from its own page.')
         }
       >
         {status.downloading ? (
           <Spinner />
         ) : (
-          <Switch checked={!!status.enabled} onCheckedChange={enable} aria-label="OpenSkydive" />
+          <Switch
+            checked={status.enabled}
+            disabled={!status.supported}
+            onCheckedChange={enable}
+            aria-label="OpenSkydive"
+          />
         )}
       </SRow>
-      {browserRow}
+      {status.supported && browserRow}
     </SCard>
   )
   const about = t('Talk to your Mac: ⌃⌥Space or the star in the sidebar brings up the capsule. Click its mic to speak.')

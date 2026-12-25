@@ -1,6 +1,6 @@
 # Install
 
-Aries runs on macOS 14 Sonoma or later, on Apple silicon and Intel. The phone app is on the App Store.
+Aries runs on macOS 13 Ventura or later, on Apple silicon and Intel. The phone app is on the App Store.
 
 ## Mac
 

@@ -1,6 +1,6 @@
 # 安装
 
-Aries 支持 macOS 14 Sonoma 及以上，Apple 芯片和 Intel 都可以。手机应用在 App Store 下载。
+Aries 支持 macOS 13 Ventura 及以上，Apple 芯片和 Intel 都可以。手机应用在 App Store 下载。
 
 ## Mac
 

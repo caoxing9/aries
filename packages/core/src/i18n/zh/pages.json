@@ -520,6 +520,7 @@
   "Cua Driver": "Cua Driver",
   "Web pages through OpenSkydive": "网页操作优先用 OpenSkydive",
   "Agents work in your browser as you would, so Chrome does not ask you to allow debugging. The browser comes to the front while they do. Off: through Cua Driver, in the background.": "智能体像你一样直接操作浏览器，Chrome 不会再弹窗要求允许调试；操作时浏览器会到前台。关闭：用 Cua Driver 在后台操作。",
+  "OpenSkydive needs macOS 14 or later.": "OpenSkydive 需要 macOS 14 或以上。",
   "Turn on OpenSkydive first. Until then web pages go through Cua Driver.": "需要先开启 OpenSkydive。在此之前，网页仍用 Cua Driver 操作。",
   "Version {}, carried by Aries.": "版本 {}，随 Aries 附带。",
   "Version {}, downloaded.": "版本 {}，已下载。",

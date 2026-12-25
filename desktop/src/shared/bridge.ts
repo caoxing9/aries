@@ -196,6 +196,7 @@ export interface UsageBridge {
 }
 
 export interface SkydiveStatus {
+  supported: boolean
   enabled: boolean
   installed: boolean
   downloading: boolean
