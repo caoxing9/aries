@@ -1,0 +1,43 @@
+name: Public TestFlight
+
+on:
+  schedule:
+    - cron: "17 16 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only say what would be submitted"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-testflight
+  cancel-in-progress: false
+
+jobs:
+  submit-newest-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.HAS_ASC == 'true'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        if: env.HAS_ASC == 'true'
+        with:
+          node-version: 24
+      - name: Submit the newest build to the public group
+        if: env.HAS_ASC == 'true'
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          MODE: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node mobile/scripts/asc-public-beta.mjs dev.aries.app https://testflight.apple.com/join/tBunR8gu $MODE
