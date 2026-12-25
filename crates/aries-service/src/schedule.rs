@@ -2435,13 +2435,16 @@ mod tests {
 
     #[test]
     fn cron_keeps_shorthand_step_syntax_compatible() {
-        let cadence = json!({"type": "cron", "expression": "0/15 * * * *", "timezone": "UTC"});
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-25T10:02:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        assert_eq!(
-            super::next(&cadence, now).unwrap(),
-            "2026-12-25T10:15:00+00:00"
-        );
+        for (expression, expected) in [
+            ("0/15 * * * *", "2026-12-25T10:15:00+00:00"),
+            ("5/5 * * * *", "2026-12-25T10:05:00+00:00"),
+            ("/10 * * * *", "2026-12-25T10:10:00+00:00"),
+        ] {
+            let cadence = json!({"type": "cron", "expression": expression, "timezone": "UTC"});
+            assert_eq!(super::next(&cadence, now).unwrap(), expected);
+        }
     }
 }

@@ -164,10 +164,14 @@ mod android {
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_aries_p2p_AriesP2pNative_networkChanged(
-        _: EnvUnowned<'_>,
+        mut env: EnvUnowned<'_>,
         _: JClass<'_>,
     ) {
-        super::network_changed();
+        env.with_env(|_| -> jni::errors::Result<()> {
+            super::network_changed();
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
     }
 }
 
