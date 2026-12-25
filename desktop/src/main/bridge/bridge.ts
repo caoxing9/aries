@@ -9,11 +9,11 @@ import { discoverIn, relayTarget } from './config'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
 import * as folderScope from './folderScope'
 import { formatPairingLink, formatRelayOffer, type LinkUse } from '@aries/bridge/links'
-import { deviceName, lanIp, tailscaleIp } from './net'
+import { deviceName, lanIp, resolveDeviceName, tailscaleIp } from './net'
 import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
 import * as pictures from './pictures'
 import { activityFrom, eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
-import { Socket, TimeoutError } from './socket'
+import { HIGH_WATER_BYTES, Socket, TimeoutError } from './socket'
 import type { GithubOp } from '../../shared/github'
 import { runGithub } from '../github'
 import { localUsage, spaceOver, spaceSpend } from '../usageScan'
@@ -188,6 +188,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private relayControl: Socket | null = null
   private relayWake: (() => void) | null = null
   private pushTimer: ReturnType<typeof setInterval> | null = null
+  private pushSyncing: Promise<void> | null = null
+  private pushDirty = false
   private readonly pushWritten = new Set<string>()
   private readonly silenceMs: number
   private readonly refusedMs: number
@@ -221,10 +223,13 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       void this.serve(socket, 'lan').catch(() => socket.close())
     })
     if (this.options.p2pProgram) await this.startP2p(this.options.p2pProgram)
-    if (this.options.bonjour !== false) advertise(deviceName(), this.state.port, b64(this.state.publicKey))
+    if (this.options.bonjour !== false) {
+      const name = await resolveDeviceName()
+      if (!this.stopped) advertise(name, this.state.port, b64(this.state.publicKey))
+    }
     void this.relayLoop()
-    this.syncPushes()
-    this.pushTimer = setInterval(() => this.syncPushes(), this.options.pushEvery ?? 10_000)
+    void this.syncPushes()
+    this.pushTimer = setInterval(() => void this.syncPushes(), this.options.pushEvery ?? 10_000)
   }
 
   async stop(): Promise<void> {
@@ -420,6 +425,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   relayChanged(): void {
     this.relayControl?.close()
     this.relayWake?.()
+    void this.syncPushes()
   }
 
   private authorize(
@@ -450,20 +456,43 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return target && gatewayUrl(target.endpoint, target.tls, '') ? target : null
   }
 
-  syncPushes(): void {
-    const gone = syncServices(this.state.privateKey, this.goodTokens(), this.gateway(), this.homeOf, this.pushWritten)
-    for (const [device, token] of gone) {
-      updateRecord((r) => r.forget(device, token))
-      const own = this.state.devices.find((d) => d.token === token)
-      if (own) this.revoke(own.id)
-      this.emitEvent({ type: 'forgotten', device })
+  syncPushes(): Promise<void> {
+    if (this.pushSyncing) {
+      this.pushDirty = true
+      return this.pushSyncing
     }
+    const run = (async () => {
+      do {
+        this.pushDirty = false
+        const gone = await syncServices(
+          this.state.privateKey,
+          this.goodTokens(),
+          this.gateway(),
+          this.homeOf,
+          this.pushWritten,
+        )
+        for (const [device, token] of gone) {
+          updateRecord((r) => r.forget(device, token))
+          const own = this.state.devices.find((d) => d.token === token)
+          if (own) this.revoke(own.id)
+          this.emitEvent({ type: 'forgotten', device })
+        }
+      } while (this.pushDirty && !this.stopped)
+    })().finally(() => {
+      if (this.pushSyncing === run) this.pushSyncing = null
+      if (this.pushDirty && !this.stopped) {
+        this.pushDirty = false
+        void this.syncPushes()
+      }
+    })
+    this.pushSyncing = run
+    return run
   }
 
   private forgetPushesOfRevoked(): void {
     const good = this.goodTokens()
     updateRecord((r) => r.keepOnly(good))
-    this.syncPushes()
+    void this.syncPushes()
   }
 
   private pushRegister(v: Record<string, unknown>, pairing: string, space: string | null): string {
@@ -487,7 +516,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         const registered = r.register(device, wants)
         return r.keepOnly(good) || registered
       })
-      if (changed) this.syncPushes()
+      if (changed) void this.syncPushes()
     }
     const gateway = this.gateway()
     return JSON.stringify({
@@ -502,20 +531,32 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     let wait = 1000
     const sleep = (ms: number) =>
       new Promise<void>((resolve) => {
-        const timer = setTimeout(done, ms)
-        function done() {
+        if (this.stopped) return resolve()
+        let timer: ReturnType<typeof setTimeout>
+        const done = () => {
           clearTimeout(timer)
+          this.relayWake = null
           resolve()
         }
+        timer = setTimeout(done, ms)
         this.relayWake = () => {
           wait = 1000
           done()
         }
       })
+    const park = () =>
+      new Promise<void>((resolve) => {
+        if (this.stopped) return resolve()
+        this.relayWake = () => {
+          this.relayWake = null
+          wait = 1000
+          resolve()
+        }
+      })
     while (!this.stopped) {
       const target = relayTarget()
       if (!target) {
-        await sleep(5000)
+        await park()
         continue
       }
       const base = `${target.tls ? 'wss' : 'ws'}://${target.endpoint}/ws?serverId=${this.state.relayId}&role=server&v=2`
@@ -736,7 +777,19 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   ): Promise<void> {
     const endpoint = discoverIn(this.homeOf(space))
     const service = this.track(await Socket.connect(endpoint.url, 10_000))
-    const toPhone = (frame: Frame) => phone.send(sender.seal(frame))
+    let paused = false
+    let helloSent = false
+    const toPhone = (frame: Frame) => {
+      phone.send(sender.seal(frame))
+      if (!paused && !phone.isClosed && phone.bufferedAmount > HIGH_WATER_BYTES) {
+        paused = true
+        service.pause()
+        phone.onDrain(() => {
+          paused = false
+          service.resume()
+        })
+      }
+    }
     const gate = agentsOnly ? new AgentsGate(agentsOnly, endpoint.credential ?? null) : null
     let heard = Date.now()
     let end: () => void = () => {}
@@ -790,10 +843,11 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (typeof plain === 'string') {
         const own = this.ownAnswer(plain, toPhone, pairing, space, folder)
         if (own === 'answered') return
-        if (endpoint.credential && plain.includes('"hello"')) {
+        if (!helloSent && endpoint.credential) {
           try {
             const v = JSON.parse(plain) as unknown
             if (isObject(v) && v.type === 'hello') {
+              helloSent = true
               v.auth = { kind: 'localCredential', token: endpoint.credential }
               delete v.lent
               if (isObject(v.capabilities)) delete v.capabilities.todo_interactive
@@ -869,13 +923,19 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
         const answer = (list: string[]) =>
           JSON.stringify({ type: 'aries_pictures', messageId, text: words, pictures: list })
-        const kept = pictures.of(messageId, words)
-        if (kept.length) toPhone(answer(kept))
-        else
-          void pictures.findInRecords(cwd, messageId, words).then(
-            (found) => toPhone(answer(found)),
-            () => toPhone(answer([])),
-          )
+        void (async () => {
+          try {
+            const kept = await pictures.of(messageId, words)
+            if (kept.length) {
+              toPhone(answer(kept))
+              return
+            }
+            const found = await pictures.findInRecords(cwd, messageId, words)
+            toPhone(answer(found))
+          } catch {
+            toPhone(answer([]))
+          }
+        })()
         return 'answered'
       }
       default:

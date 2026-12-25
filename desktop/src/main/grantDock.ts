@@ -13,17 +13,25 @@ const WIDTH = CARD_WIDTH + MARGIN * 2
 const HEIGHT = TOP + OVERHANG + CARD_HEIGHT + MARGIN
 const SIDEBAR = 232
 
-const FRAME_SCRIPT = `
+export const FAST_POLL_MS = 500
+export const STABLE_POLL_MS = 1500
+export const IDLE_POLL_MS = 2000
+
+const frameScript = (ownPid: number) => `
 ObjC.import('AppKit'); ObjC.import('CoreGraphics')
 function run() {
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.systempreferences')
   if (apps.count === 0) return 'null'
-  const pid = apps.objectAtIndex(0).processIdentifier
+  const app = apps.objectAtIndex(0)
+  const pid = app.processIdentifier
+  const front = $.NSWorkspace.sharedWorkspace.frontmostApplication
+  const frontPid = front ? front.processIdentifier : -1
+  const active = frontPid === pid || frontPid === ${ownPid}
   const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))) || []
   for (const w of list) {
     if (w.kCGWindowOwnerPID !== pid || w.kCGWindowLayer !== 0) continue
     const b = w.kCGWindowBounds
-    if (b.Width > 300 && b.Height > 300) return JSON.stringify({ x: b.X, y: b.Y, width: b.Width, height: b.Height })
+    if (b.Width > 300 && b.Height > 300) return JSON.stringify({ x: b.X, y: b.Y, width: b.Width, height: b.Height, active })
   }
   return 'null'
 }`
@@ -33,18 +41,24 @@ interface Frame {
   y: number
   width: number
   height: number
+  active?: boolean
 }
 
 function settingsFrame(): Promise<Frame | null> {
   return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FRAME_SCRIPT], { timeout: 2000 }, (error, out) => {
-      if (error) return resolve(null)
-      try {
-        resolve(JSON.parse(out.trim()) as Frame | null)
-      } catch {
-        resolve(null)
-      }
-    })
+    execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', frameScript(process.pid)],
+      { timeout: 2000 },
+      (error, out) => {
+        if (error) return resolve(null)
+        try {
+          resolve(JSON.parse(out.trim()) as Frame | null)
+        } catch {
+          resolve(null)
+        }
+      },
+    )
   })
 }
 
@@ -71,15 +85,19 @@ let dock: BrowserWindow | null = null
 let timer: NodeJS.Timeout | null = null
 let icon: NativeImage | null = null
 let generation = 0
+let ipcRegistered = false
 
-ipcMain.on('grant-dock:drag', (event) => {
-  if (!dock || dock.isDestroyed() || event.sender !== dock.webContents || !icon) return
-  event.sender.startDrag({ file: bundlePath(), icon: icon.resize({ width: 48, height: 48 }) })
-})
-
-ipcMain.on('grant-dock:close', (event) => {
-  if (dock && !dock.isDestroyed() && event.sender === dock.webContents) stopGrantDock()
-})
+function ensureIpc(): void {
+  if (ipcRegistered) return
+  ipcRegistered = true
+  ipcMain.on('grant-dock:drag', (event) => {
+    if (!dock || dock.isDestroyed() || event.sender !== dock.webContents || !icon) return
+    event.sender.startDrag({ file: bundlePath(), icon: icon.resize({ width: 48, height: 48 }) })
+  })
+  ipcMain.on('grant-dock:close', (event) => {
+    if (dock && !dock.isDestroyed() && event.sender === dock.webContents) stopGrantDock()
+  })
+}
 
 export interface GrantStep {
   what: string
@@ -158,15 +176,20 @@ ipcRenderer.on('grant-dock:state', (_e, s) => {
 
 export function stopGrantDock(): void {
   generation += 1
-  if (timer) clearInterval(timer)
+  if (timer) clearTimeout(timer)
   timer = null
   const current = dock
   dock = null
   if (current && !current.isDestroyed()) current.destroy()
 }
 
+function sameFrame(a: Frame | null, b: Frame): boolean {
+  return !!a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
 export async function showGrantDock(steps: GrantStep[], onGranted: () => void): Promise<void> {
   if (process.platform !== 'darwin' || steps.length === 0) return
+  ensureIpc()
   stopGrantDock()
   const gen = generation
   const loadedIcon = await nativeImage
@@ -231,6 +254,18 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
   let missing = 0
   let inFlight = false
   let started = Date.now()
+  let lastFrame: Frame | null = null
+  let stableTicks = 0
+
+  const schedule = (delay: number): void => {
+    if (gone() || done) return
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      void tick()
+    }, delay)
+  }
+
   const advance = async (): Promise<void> => {
     if (gone()) return
     const next = steps.findIndex((s, i) => i > step && !s.granted())
@@ -244,12 +279,17 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
     if (gone()) return
     step = next
     done = false
+    stableTicks = 0
+    lastFrame = null
     started = Date.now()
     update()
+    void tick()
   }
+
   const tick = async (): Promise<void> => {
     if (inFlight || done || gone()) return
     inFlight = true
+    let nextDelay = FAST_POLL_MS
     try {
       if (steps[step].granted()) {
         done = true
@@ -262,12 +302,28 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
       const frame = await settingsFrame()
       if (done || gone()) return
       if (!frame) {
+        stableTicks = 0
+        lastFrame = null
         if (seen && ++missing > 4) return stopGrantDock()
         window.hide()
+        nextDelay = seen ? FAST_POLL_MS : IDLE_POLL_MS
         return
       }
       seen = true
       missing = 0
+      if (frame.active === false) {
+        stableTicks = 0
+        lastFrame = null
+        if (window.isVisible()) window.hide()
+        nextDelay = IDLE_POLL_MS
+        return
+      }
+      if (sameFrame(lastFrame, frame)) stableTicks += 1
+      else {
+        stableTicks = 0
+        lastFrame = frame
+      }
+      nextDelay = stableTicks >= 2 ? STABLE_POLL_MS : FAST_POLL_MS
       const placed = placeDock(frame, screen.getDisplayMatching(frame).workArea)
       const bounds = {
         x: Math.round(placed.bounds.x),
@@ -285,8 +341,8 @@ export async function showGrantDock(steps: GrantStep[], onGranted: () => void): 
       if (!window.isVisible()) window.showInactive()
     } finally {
       inFlight = false
+      schedule(nextDelay)
     }
   }
-  timer = setInterval(() => void tick(), 400)
   void tick()
 }

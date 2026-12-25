@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http'
 import WebSocket, { WebSocketServer } from 'ws'
 import * as host from '@aries/bridge/host'
 import type { WebSocketLike } from '@aries/bridge/socket'
-import { find } from './bonjour'
+import { find, resetBrowsing } from './bonjour'
 import { isObject } from './files'
 import { type LinkUse, parsePairingLink } from '@aries/bridge/links'
 import { deviceName, reachable } from './net'
@@ -13,6 +13,9 @@ import { Socket } from './socket'
 export { handshake, PairError, type PairFailure, type Upstream, type Via, wsUrl } from '@aries/bridge/host'
 type Upstream = host.Upstream
 type Via = host.Via
+
+const LAN_CHECK_MIN_MS = 15_000
+const LAN_CHECK_MAX_MS = 300_000
 
 export interface ConnectOptions {
   bonjour?: boolean
@@ -38,17 +41,33 @@ function env(options: ConnectOptions = {}): host.HostEnv {
   }
 }
 
-export const connectHost = (url: string, options: ConnectOptions = {}): Promise<Upstream> =>
-  host.connectHost(env(options), url, { prefer: options.prefer?.() })
+export async function connectHost(url: string, options: ConnectOptions = {}): Promise<Upstream> {
+  const hasLan = options.bonjour !== false && !!parsePairingLink(url)?.lan
+  try {
+    const upstream = await host.connectHost(env(options), url, { prefer: options.prefer?.() })
+    if (hasLan && upstream.via !== 'lan') resetBrowsing()
+    return upstream
+  } catch (error) {
+    if (hasLan) resetBrowsing()
+    throw error
+  }
+}
 
-export const requestPair = (
+export async function requestPair(
   addr: string,
   key: Uint8Array,
   device: string,
   onCode: (code: string) => void,
   signal?: AbortSignal,
   use?: LinkUse,
-): Promise<string> => host.requestPair(env(), addr, key, device, onCode, signal, use)
+): Promise<string> {
+  try {
+    return await host.requestPair(env(), addr, key, device, onCode, signal, use)
+  } catch (error) {
+    if (!signal?.aborted) resetBrowsing()
+    throw error
+  }
+}
 
 export interface ProxyStatus {
   via: Via | null
@@ -59,7 +78,7 @@ export class RemoteProxy {
   readonly token = randomBytes(24).toString('hex')
   private server: Server | null = null
   private wss: WebSocketServer | null = null
-  private sessions = new Set<{ close: () => void }>()
+  private sessions = new Set<{ close: () => void; resetLan?: () => void }>()
   status: ProxyStatus = { via: null, error: null }
 
   constructor(
@@ -83,6 +102,14 @@ export class RemoteProxy {
     return `ws://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/ws`
   }
 
+  get activeSessions(): number {
+    return this.sessions.size
+  }
+
+  resetLanCheck(): void {
+    for (const s of this.sessions) s.resetLan?.()
+  }
+
   stop(): void {
     for (const s of this.sessions) s.close()
     this.wss?.close()
@@ -96,7 +123,11 @@ export class RemoteProxy {
   }
 
   private async serve(page: Socket): Promise<void> {
-    const entry = { close: () => page.close() }
+    let ping: ReturnType<typeof setInterval> | null = null
+    let lanTimer: ReturnType<typeof setTimeout> | null = null
+    let upstream: Upstream | null = null
+    let closed = false
+    const entry: { close: () => void; resetLan?: () => void } = { close: () => page.close() }
     this.sessions.add(entry)
     try {
       const first = await page.recv(15_000).catch(() => null)
@@ -110,7 +141,6 @@ export class RemoteProxy {
         page.send(JSON.stringify({ type: 'hello.rejected', reason: 'Not this app' }))
         return
       }
-      let upstream: Upstream
       try {
         upstream = await connectHost(this.url, this.options)
       } catch (error) {
@@ -119,33 +149,61 @@ export class RemoteProxy {
         page.send(JSON.stringify({ type: 'hello.rejected', reason }))
         return
       }
-      this.setStatus({ via: upstream.via, error: null })
+      const active = upstream
+      this.setStatus({ via: active.via, error: null })
       delete hello.auth
       if (this.password) hello.auth = { kind: 'password', password: this.password }
       let heard = Date.now()
-      upstream.onFrame((frame) => {
+      active.onFrame((frame) => {
         heard = Date.now()
         page.send(frame)
       })
-      upstream.send(JSON.stringify(hello))
-      page.onFrame((frame) => upstream.send(frame))
-      const ping = setInterval(() => {
-        if (Date.now() - heard > 25_000) upstream.close()
-        else upstream.send(JSON.stringify({ type: 'ping' }))
+      active.send(JSON.stringify(hello))
+      page.onFrame((frame) => active.send(frame))
+      ping = setInterval(() => {
+        if (Date.now() - heard > 25_000) active.close()
+        else active.send(JSON.stringify({ type: 'ping' }))
       }, 10_000)
-      const link = upstream.via === 'relay' ? parsePairingLink(this.url) : null
-      const lanCheck = link?.lan
-        ? setInterval(() => {
-            void host.onLan(env(this.options), link.lan!.addrs, link.lan!.key).then((here) => {
-              if (here) upstream.close()
-            })
-          }, 15_000)
-        : null
-      await Promise.race([upstream.closed, page.closed])
-      clearInterval(ping)
-      if (lanCheck) clearInterval(lanCheck)
-      upstream.close()
+      const link = active.via === 'relay' ? parsePairingLink(this.url) : null
+      if (link?.lan) {
+        const lan = link.lan
+        let delay = LAN_CHECK_MIN_MS
+        let inFlight = false
+        const schedule = (ms: number) => {
+          if (closed) return
+          if (lanTimer) clearTimeout(lanTimer)
+          lanTimer = setTimeout(() => {
+            lanTimer = null
+            void runCheck()
+          }, ms)
+        }
+        const runCheck = async () => {
+          if (closed || inFlight) return
+          inFlight = true
+          try {
+            const here = await host.onLan(env(this.options), lan.addrs, lan.key)
+            if (here && !closed) {
+              active.close()
+              return
+            }
+            if (!here && this.options.bonjour !== false) resetBrowsing()
+          } catch {}
+          inFlight = false
+          delay = Math.min(delay * 2, LAN_CHECK_MAX_MS)
+          schedule(delay)
+        }
+        entry.resetLan = () => {
+          delay = LAN_CHECK_MIN_MS
+          if (!inFlight) schedule(delay)
+        }
+        schedule(delay)
+      }
+      await Promise.race([active.closed, page.closed])
     } finally {
+      closed = true
+      if (ping) clearInterval(ping)
+      if (lanTimer) clearTimeout(lanTimer)
+      upstream?.close()
       page.close()
       this.sessions.delete(entry)
     }

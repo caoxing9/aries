@@ -224,17 +224,34 @@ function sandboxed(
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     })
+    const half = LARGEST_OUTPUT / 2
     let head = ''
-    let tail = ''
+    let tailChunks: string[] = []
+    let tailHead = 0
+    let tailLen = 0
     let cut = 0
     const take = (data: string) => {
-      const room = LARGEST_OUTPUT / 2 - head.length
-      head += data.slice(0, Math.max(0, room))
-      tail += data.slice(Math.max(0, room))
-      const over = tail.length - LARGEST_OUTPUT / 2
-      if (over > 0) {
-        cut += over
-        tail = tail.slice(over)
+      let rest = data
+      if (head.length < half) {
+        const room = half - head.length
+        if (rest.length <= room) {
+          head += rest
+          return
+        }
+        head += rest.slice(0, room)
+        rest = rest.slice(room)
+      }
+      if (!rest.length) return
+      tailChunks.push(rest)
+      tailLen += rest.length
+      while (tailHead < tailChunks.length && tailLen - tailChunks[tailHead].length >= half) {
+        const dropped = tailChunks[tailHead++]
+        tailLen -= dropped.length
+        cut += dropped.length
+      }
+      if (tailHead > 64) {
+        tailChunks = tailChunks.slice(tailHead)
+        tailHead = 0
       }
     }
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', take)
@@ -247,16 +264,31 @@ function sandboxed(
     }
     const timer = setTimeout(() => end(`Stopped after ${r.timeout} s`), r.timeout * 1000)
     const stop = () => end('Stopped')
+    let cleaned = false
+    const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
+      clearTimeout(timer)
+      r.signal?.removeEventListener('abort', stop)
+    }
     r.signal?.addEventListener('abort', stop)
     if (r.signal?.aborted) stop()
-    child.on('error', reject)
+    child.on('error', (error) => {
+      cleanup()
+      reject(error)
+    })
     child.on('exit', (code, signal) => {
       ended ??= code === null ? `Ended by ${signal}` : `Exit code ${code}`
       end(ended)
     })
     child.on('close', () => {
-      clearTimeout(timer)
-      r.signal?.removeEventListener('abort', stop)
+      cleanup()
+      let tail = tailChunks.slice(tailHead).join('')
+      if (tail.length > half) {
+        const over = tail.length - half
+        cut += over
+        tail = tail.slice(over)
+      }
       const said = cut ? `${head}\n…(${cut} characters left out)\n${tail}` : head + tail
       resolve(`${ended}\n${said}`.trimEnd())
     })

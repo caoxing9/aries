@@ -1,4 +1,5 @@
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { appendFile, mkdir, rename, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { format } from 'node:util'
@@ -8,6 +9,8 @@ import { dataDir } from './bridge/files'
 import { redact } from './logtail'
 
 const MAX_BYTES = 1024 * 1024
+const MAX_PENDING_LINES = 2000
+const FLUSH_DELAY_MS = 50
 
 export const appLogPath = (): string => join(dataDir(), 'aries.log')
 
@@ -17,16 +20,73 @@ function stamp(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
 }
 
-export function appLog(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void {
-  const line = redact(`${stamp()} ${level.padEnd(5)} ${target}: ${message}`, [], homedir())
+const pendingLines: string[] = []
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+let flushing: Promise<void> | null = null
+let preparedDir: string | null = null
+
+async function drainLogAsync(): Promise<void> {
+  while (pendingLines.length > 0) {
+    const batch = pendingLines.splice(0).join('')
+    const path = appLogPath()
+    const dir = dirname(path)
+    try {
+      if (preparedDir !== dir) {
+        await mkdir(dir, { recursive: true })
+        preparedDir = dir
+      }
+      const info = await stat(path).catch(() => null)
+      if (info && info.size > MAX_BYTES) await rename(path, `${path}.1`).catch(() => {})
+      await appendFile(path, batch)
+    } catch {}
+  }
+}
+
+export function flushAppLog(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (flushing) return flushing
+  if (pendingLines.length === 0) return Promise.resolve()
+  flushing = drainLogAsync().finally(() => {
+    flushing = null
+    if (pendingLines.length > 0) scheduleLogFlush()
+  })
+  return flushing
+}
+
+function scheduleLogFlush(): void {
+  if (flushTimer || flushing) return
+  flushTimer = setTimeout(() => {
+    flushTimer = null
+    void flushAppLog()
+  }, FLUSH_DELAY_MS)
+  flushTimer.unref?.()
+}
+
+export function flushAppLogSync(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (pendingLines.length === 0) return
+  const batch = pendingLines.splice(0).join('')
   const path = appLogPath()
   try {
     mkdirSync(dirname(path), { recursive: true })
     try {
       if (statSync(path).size > MAX_BYTES) renameSync(path, `${path}.1`)
     } catch {}
-    appendFileSync(path, `${line}\n`)
+    appendFileSync(path, batch)
   } catch {}
+}
+
+export function appLog(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void {
+  const line = redact(`${stamp()} ${level.padEnd(5)} ${target}: ${message}`, [], homedir())
+  if (pendingLines.length >= MAX_PENDING_LINES) pendingLines.shift()
+  pendingLines.push(`${line}\n`)
+  scheduleLogFlush()
 }
 
 function keepLog(): void {
@@ -40,7 +100,11 @@ function keepLog(): void {
       appLog(level, 'main', format(...args))
     }
   }
-  process.on('uncaughtException', (error) => appLog('ERROR', 'main', `uncaught: ${error.stack ?? error.message}`))
+  process.on('uncaughtException', (error) => {
+    appLog('ERROR', 'main', `uncaught: ${error.stack ?? error.message}`)
+    flushAppLogSync()
+  })
+  app.on('will-quit', flushAppLogSync)
   ipcMain.on('applog:write', (_event, level: unknown, target: unknown, message: unknown) => {
     if (typeof message !== 'string') return
     const l = level === 'ERROR' || level === 'WARN' ? level : 'INFO'

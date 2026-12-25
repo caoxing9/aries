@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { connect } from 'node:net'
 import { hostname, networkInterfaces } from 'node:os'
@@ -43,21 +43,34 @@ export function tailscaleIp(): string | null {
   return null
 }
 
-let name: string | undefined
+let cachedName: string | null = null
+let resolvingName: Promise<string> | null = null
+
+function fallbackName(): string {
+  if (process.platform === 'darwin') return hostname().replace(/\.local$/i, '') || 'Mac'
+  return hostname() || 'Aries'
+}
+
+export function resolveDeviceName(): Promise<string> {
+  if (cachedName !== null) return Promise.resolve(cachedName)
+  if (resolvingName) return resolvingName
+  if (process.platform !== 'darwin') {
+    cachedName = fallbackName()
+    return Promise.resolve(cachedName)
+  }
+  resolvingName = new Promise<string>((resolve) => {
+    execFile('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2000 }, (_error, stdout) => {
+      cachedName = String(stdout ?? '').trim() || 'Mac'
+      resolve(cachedName)
+    })
+  })
+  return resolvingName
+}
 
 export function deviceName(): string {
-  if (name === undefined) {
-    name = ''
-    if (process.platform === 'darwin') {
-      try {
-        name = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2000 }).trim()
-      } catch {}
-      name ||= 'Mac'
-    } else {
-      name = hostname() || 'Aries'
-    }
-  }
-  return name
+  if (cachedName !== null) return cachedName
+  void resolveDeviceName()
+  return fallbackName()
 }
 
 export function reachable(addr: string, ms: number): Promise<boolean> {

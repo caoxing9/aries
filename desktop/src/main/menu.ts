@@ -169,20 +169,21 @@ function template(): MenuItemConstructorOptions[] {
   ]
 }
 
+export function menuUpdateKey(state: UpdateState): string {
+  if (state.status === 'downloading') return `downloading:${state.version ?? ''}`
+  if (state.status === 'ready') return `ready:${state.version ?? ''}:${state.fetching ?? ''}`
+  return 'check'
+}
+
 export function setUpMenu(): void {
   const build = () => Menu.setApplicationMenu(Menu.buildFromTemplate(template()))
   build()
   onLanguage(build)
-  const shown = (state: UpdateState) =>
-    [
-      state.status,
-      'version' in state ? state.version : '',
-      state.status === 'ready' ? (state.fetching ?? '') : '',
-    ].join(' ')
-  let last = shown(updateState())
+  let last = menuUpdateKey(updateState())
   onUpdateState((state) => {
-    if (shown(state) === last) return
-    last = shown(state)
+    const next = menuUpdateKey(state)
+    if (next === last) return
+    last = next
     build()
   })
 }

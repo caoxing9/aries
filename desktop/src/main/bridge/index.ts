@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { app, BrowserWindow, ipcMain, Notification, powerMonitor } from 'electron'
+import { app, ipcMain, Notification, powerMonitor } from 'electron'
 import QRCode from 'qrcode'
 import type { EndpointResult } from '../../shared/bridge'
 import type {
@@ -13,7 +13,7 @@ import type {
   PairUse,
 } from '../../shared/hosts'
 import { daemon, endpoint, endpointIn, p2pProgram, serviceHome } from '../service'
-import { browse } from './bonjour'
+import { browse, resetBrowsing, stopBrowsing } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
 import { b64, unb64 } from '@aries/bridge/channel'
 import { relayEndpoint, setRelayEndpoint } from './config'
@@ -41,10 +41,10 @@ import {
   spaces,
   trustHost,
 } from './hosts'
-import { deviceName } from './net'
+import { deviceName, resolveDeviceName } from './net'
 import { readPrefs, writePrefs } from '../prefs'
-import { showMainWindow } from '../window'
-import { forgetComputer, startBorrow } from '../borrow'
+import { sendToAll, showMainWindow } from '../window'
+import { forgetComputer, lentHosts, startBorrow } from '../borrow'
 import { P2pDialer } from './p2p'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
@@ -76,6 +76,23 @@ function stopProxy(url: string): void {
   proxies.delete(url)
 }
 
+function pruneUnusedProxies(): void {
+  if (proxies.size === 0) return
+  const file = loadHosts()
+  const active = file.hosts.find((h) => h.id === file.current)
+  const keepUrls = new Set<string>()
+  if (active && spaceHomeOf(active.url) === null) keepUrls.add(active.url)
+  const lent = lentHosts()
+  if (lent.size > 0) {
+    for (const h of file.hosts) {
+      if (lent.has(h.id)) keepUrls.add(h.url)
+    }
+  }
+  for (const [url, proxy] of [...proxies.entries()]) {
+    if (!keepUrls.has(url) && proxy.activeSessions === 0) stopProxy(url)
+  }
+}
+
 function proxyOf(h: HostProfile): RemoteProxy {
   const known = proxies.get(h.url)
   if (known) return known
@@ -94,7 +111,7 @@ const connNames = new Map<number, string>()
 const QUIET_MS = 600_000
 
 function send(event: HostsEvent): void {
-  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('hosts:event', event)
+  sendToAll('hosts:event', event)
 }
 
 const short = (path: string): string => {
@@ -161,6 +178,7 @@ export function currentLocalHome(): string | null {
 
 function switchTo(id: string | null): void {
   setCurrent(id)
+  pruneUnusedProxies()
   send({ type: 'hosts' })
   send({ type: 'switched', current: currentHost()?.id ?? null })
 }
@@ -175,26 +193,25 @@ function state(): HostsState {
   const current = file.current
   const first = firstSpaceHome()
   const given = mySpaceName()
+  const spaceHosts = file.hosts.filter((h) => spaceHomeOf(h.url) !== null)
   const mine: HostView = {
     id: null,
-    name: given ?? (spaces().length ? 'My space' : deviceName()),
+    name: given ?? (spaceHosts.length ? 'My space' : deviceName()),
     named: given !== null,
     kind: 'mac',
     detail: [short(first), `port ${portOf(first) ?? 6767}`].join(' · '),
     current: current === null,
     running: true,
   }
-  const spaceViews: HostView[] = file.hosts
-    .filter((h) => spaceHomeOf(h.url) !== null)
-    .map((h) => ({
-      id: h.id,
-      name: hostLabel(h),
-      kind: 'space',
-      detail: detailOf(h),
-      current: h.id === current,
-      running: running(spaceHomeOf(h.url)!),
-      home: spaceHomeOf(h.url)!,
-    }))
+  const spaceViews: HostView[] = spaceHosts.map((h) => ({
+    id: h.id,
+    name: hostLabel(h),
+    kind: 'space',
+    detail: detailOf(h),
+    current: h.id === current,
+    running: running(spaceHomeOf(h.url)!),
+    home: spaceHomeOf(h.url)!,
+  }))
   const view = (h: HostProfile): HostView => ({
     id: h.id,
     name: hostLabel(h),
@@ -203,13 +220,13 @@ function state(): HostsState {
     current: h.id === current,
   })
   const others = file.hosts.filter((h) => spaceHomeOf(h.url) === null)
-  const h = currentHost()
+  const h = file.hosts.find((x) => x.id === current) ?? null
   const remote = h && spaceHomeOf(h.url) === null
   const proxy = h ? proxies.get(h.url) : undefined
   return {
     spaces: [mine, ...spaceViews],
-    hosts: others.filter((h) => !agentsOnly(h)).map(view),
-    lenders: others.filter(agentsOnly).map((h) => ({ ...view(h), trusted: h.trusted === true })),
+    hosts: others.filter((x) => !agentsOnly(x)).map(view),
+    lenders: others.filter(agentsOnly).map((x) => ({ ...view(x), trusted: x.trusted === true })),
     current,
     via: !h || !remote ? 'local' : (proxy?.status.via ?? null),
     error: remote ? (proxy?.status.error ?? null) : null,
@@ -287,9 +304,10 @@ function onBridgeEvent(e: BridgeEvent): void {
 
 async function pairing(spaceId: string | null, use: PairUse = 'all') {
   if (!bridge) return { link: null, qrSvg: null, lanAddr: null, relay: null }
+  const computer = await resolveDeviceName()
   const space = spaceId ? spaces().find((s) => s.id === spaceId) : undefined
   const home = space ? spaceHomeOf(space.url) : null
-  const name = space ? `${deviceName()} · ${hostLabel(space)}` : null
+  const name = space ? `${computer} · ${hostLabel(space)}` : null
   const link = use === 'agents' ? await bridge.agentsLink(home, name) : await bridge.pairingLink(home, name)
   const qrSvg =
     link && use === 'all'
@@ -339,7 +357,7 @@ async function pairNearby(c: NearbyComputer, use: PairUse): Promise<void> {
     const link = await requestPair(
       c.addr,
       unb64(c.key),
-      deviceName(),
+      await resolveDeviceName(),
       (code) => {
         progress.code = code
         say()
@@ -450,10 +468,19 @@ export function startHosts(): void {
 
   app.on('before-quit', () => {
     void bridge?.stop()
+    stopBrowsing()
     for (const p of proxies.values()) p.stop()
     dialer?.stop()
   })
-  powerMonitor.on('resume', () => dialer?.networkChanged())
+  powerMonitor.on('resume', () => {
+    resetBrowsing()
+    dialer?.networkChanged()
+    for (const p of proxies.values()) p.resetLanCheck()
+  })
+  const beforeName = deviceName()
+  void resolveDeviceName().then((resolved) => {
+    if (resolved !== beforeName) send({ type: 'hosts' })
+  })
   if (localService()) startBridge()
   startBorrow({
     endpoint: endpointById,

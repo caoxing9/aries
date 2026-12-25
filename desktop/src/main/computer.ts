@@ -7,11 +7,12 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 
-import { BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
+import { app, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 
 import type { SkydiveConfig } from '../shared/bridge'
 import { type GrantStep, showGrantDock } from './grantDock'
 import { t } from './i18n'
+import { sendToAll } from './window'
 
 const PANE = 'x-apple.systempreferences:com.apple.preference.security'
 
@@ -30,11 +31,8 @@ function permissions(): ComputerPermissions {
   }
 }
 
-ipcMain.handle('computer:permissions', () => permissions())
-
 function changed(): void {
-  for (const window of BrowserWindow.getAllWindows())
-    if (!window.isDestroyed()) window.webContents.send('computer:permissionsChanged', permissions())
+  sendToAll('computer:permissionsChanged', permissions())
 }
 
 function grantSteps(): (GrantStep & { id: 'accessibility' | 'screenRecording' })[] {
@@ -59,17 +57,6 @@ function grantSteps(): (GrantStep & { id: 'accessibility' | 'screenRecording' })
   ]
 }
 
-ipcMain.handle('computer:ask', async (_event, which: unknown) => {
-  if (process.platform !== 'darwin') return permissions()
-  const missing = grantSteps().filter((step) => !step.granted())
-  const asked = missing.find((step) => step.id === which)
-  if (asked) {
-    await asked.open()
-    void showGrantDock([asked, ...missing.filter((step) => step !== asked)], changed)
-  }
-  return permissions()
-})
-
 const SKYDIVE_SITE = 'https://caoxing9.github.io/openskydive/'
 const SKYDIVE_RELEASES = 'https://github.com/caoxing9/openskydive/releases/latest'
 const SKYDIVE_LATEST = 'https://api.github.com/repos/caoxing9/openskydive/releases/latest'
@@ -90,8 +77,8 @@ function skydiveApp(): string | null {
 }
 
 function skydiveBinary(): string | null {
-  const app = skydiveApp()
-  return app && existsSync(SKYDIVE_ON) ? join(app, 'Contents/MacOS/openskydive') : null
+  const found = skydiveApp()
+  return found && existsSync(SKYDIVE_ON) ? join(found, 'Contents/MacOS/openskydive') : null
 }
 
 export interface SkydiveStatus {
@@ -107,8 +94,7 @@ function skydiveStatus(): SkydiveStatus {
 }
 
 function skydiveChanged(): void {
-  for (const window of BrowserWindow.getAllWindows())
-    if (!window.isDestroyed()) window.webContents.send('computer:skydiveChanged', skydiveStatus())
+  sendToAll('computer:skydiveChanged', skydiveStatus())
 }
 
 interface SkydiveRelease {
@@ -200,42 +186,6 @@ async function updateSkydive(now = false): Promise<void> {
   }
 }
 
-if (process.platform === 'darwin') {
-  setTimeout(() => void updateSkydive(), 30_000)
-  setInterval(() => void updateSkydive(), 60 * 60_000)
-}
-
-if (process.platform === 'darwin' && !existsSync(SKYDIVE_ON)) void quitSkydive()
-
-ipcMain.handle('computer:skydiveStatus', () => skydiveStatus())
-ipcMain.handle('computer:skydiveUpdate', async () => {
-  if (process.platform === 'darwin') await updateSkydive(true)
-  return skydiveStatus()
-})
-ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
-  if (process.platform !== 'darwin') return skydiveStatus()
-  if (on) {
-    if (!skydiveApp()) {
-      if (downloading) return skydiveStatus()
-      downloading = true
-      skydiveChanged()
-      try {
-        await downloadSkydive()
-      } finally {
-        downloading = false
-        skydiveChanged()
-      }
-    }
-    await mkdir(SKYDIVE_HOME, { recursive: true })
-    await writeFile(SKYDIVE_ON, '')
-  } else {
-    await rm(SKYDIVE_ON, { force: true })
-    await quitSkydive()
-  }
-  skydiveChanged()
-  return skydiveStatus()
-})
-
 function skydiveRun<T>(args: string[], stdin?: string, timeout = 10_000): Promise<T | null> {
   const binary = skydiveBinary()
   if (!binary) return Promise.resolve(null)
@@ -268,25 +218,78 @@ const SETTINGS = new Set([
   'endpoint.custom',
 ])
 
-ipcMain.handle('computer:skydiveConfig', () => skydiveConfig([]))
-ipcMain.handle('computer:skydiveSet', (_event, name: unknown, value: unknown) => {
-  if (typeof name !== 'string' || !SETTINGS.has(name) || typeof value !== 'string') throw new Error('Unknown setting')
-  return skydiveConfig(['set', name, value])
-})
-ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) => {
-  if (typeof provider !== 'string' || !PROVIDERS.has(provider) || typeof key !== 'string')
-    throw new Error('Unknown model')
-  return skydiveConfig(['key', provider], key)
-})
-ipcMain.handle('computer:skydiveModels', async (_event, provider: unknown) => {
-  if (provider !== 'local' && provider !== 'custom' && provider !== 'codex') throw new Error('Unknown model')
-  return (await skydiveRun<{ models: string[] }>(['models', provider], undefined, 45_000))?.models ?? []
-})
+export function setUpComputer(): void {
+  ipcMain.handle('computer:permissions', () => permissions())
+  ipcMain.handle('computer:ask', async (_event, which: unknown) => {
+    if (process.platform !== 'darwin') return permissions()
+    const missing = grantSteps().filter((step) => !step.granted())
+    const asked = missing.find((step) => step.id === which)
+    if (asked) {
+      await asked.open()
+      void showGrantDock([asked, ...missing.filter((step) => step !== asked)], changed)
+    }
+    return permissions()
+  })
 
-ipcMain.handle('computer:skydive', async () => {
-  if (process.platform !== 'darwin') return false
-  const own = skydiveApp()
-  if (own && existsSync(SKYDIVE_ON) && (await run('/usr/bin/open', ['-a', own, 'openskydive://toggle']))) return true
-  await shell.openExternal(own ? SKYDIVE_SITE : SKYDIVE_RELEASES)
-  return false
-})
+  if (process.platform === 'darwin') {
+    const first = setTimeout(() => void updateSkydive(), 30_000)
+    const repeat = setInterval(() => void updateSkydive(), 60 * 60_000)
+    app.on('before-quit', () => {
+      clearTimeout(first)
+      clearInterval(repeat)
+    })
+    if (!existsSync(SKYDIVE_ON) && existsSync(SKYDIVE_BINARY)) void quitSkydive()
+  }
+
+  ipcMain.handle('computer:skydiveStatus', () => skydiveStatus())
+  ipcMain.handle('computer:skydiveUpdate', async () => {
+    if (process.platform === 'darwin') await updateSkydive(true)
+    return skydiveStatus()
+  })
+  ipcMain.handle('computer:skydiveEnable', async (_event, on: unknown) => {
+    if (process.platform !== 'darwin') return skydiveStatus()
+    if (on) {
+      if (!skydiveApp()) {
+        if (downloading) return skydiveStatus()
+        downloading = true
+        skydiveChanged()
+        try {
+          await downloadSkydive()
+        } finally {
+          downloading = false
+          skydiveChanged()
+        }
+      }
+      await mkdir(SKYDIVE_HOME, { recursive: true })
+      await writeFile(SKYDIVE_ON, '')
+    } else {
+      await rm(SKYDIVE_ON, { force: true })
+      if (existsSync(SKYDIVE_BINARY)) await quitSkydive()
+    }
+    skydiveChanged()
+    return skydiveStatus()
+  })
+
+  ipcMain.handle('computer:skydiveConfig', () => skydiveConfig([]))
+  ipcMain.handle('computer:skydiveSet', (_event, name: unknown, value: unknown) => {
+    if (typeof name !== 'string' || !SETTINGS.has(name) || typeof value !== 'string') throw new Error('Unknown setting')
+    return skydiveConfig(['set', name, value])
+  })
+  ipcMain.handle('computer:skydiveKey', (_event, provider: unknown, key: unknown) => {
+    if (typeof provider !== 'string' || !PROVIDERS.has(provider) || typeof key !== 'string')
+      throw new Error('Unknown model')
+    return skydiveConfig(['key', provider], key)
+  })
+  ipcMain.handle('computer:skydiveModels', async (_event, provider: unknown) => {
+    if (provider !== 'local' && provider !== 'custom' && provider !== 'codex') throw new Error('Unknown model')
+    return (await skydiveRun<{ models: string[] }>(['models', provider], undefined, 45_000))?.models ?? []
+  })
+
+  ipcMain.handle('computer:skydive', async () => {
+    if (process.platform !== 'darwin') return false
+    const own = skydiveApp()
+    if (own && existsSync(SKYDIVE_ON) && (await run('/usr/bin/open', ['-a', own, 'openskydive://toggle']))) return true
+    await shell.openExternal(own ? SKYDIVE_SITE : SKYDIVE_RELEASES)
+    return false
+  })
+}

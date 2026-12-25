@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -15,7 +15,36 @@ import {
   withConfigured,
 } from '../shared/models'
 import { mcpServers, type McpServer } from '../shared/mcp'
-import { serviceEnv } from './service'
+import { serviceEnvAsync } from './service'
+
+const MAX_STDERR = 64 * 1024
+const MAX_BUFFER = 1024 * 1024
+
+const activeChildren = new Set<ChildProcess>()
+const activeSignIns = new Map<string, ChildProcess>()
+
+function killChild(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  try {
+    child.kill('SIGTERM')
+  } catch {}
+  const force = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill('SIGKILL')
+      } catch {}
+    }
+  }, 3000)
+  force.unref?.()
+  child.once('exit', () => clearTimeout(force))
+}
+
+function trackChild(child: ChildProcess): void {
+  activeChildren.add(child)
+  const drop = () => activeChildren.delete(child)
+  child.once('close', drop)
+  child.once('error', drop)
+}
 
 const read = (path: string): string => {
   try {
@@ -132,23 +161,37 @@ try {
 } catch (e) { say({ error: String(e && e.message || e) }); quit(1); }
 `
 
-function runScript(
+async function runScript(
   sdk: string,
   claude: string,
   args: string[],
+  serverKey: string,
   line: (v: Record<string, unknown>) => void,
 ): Promise<void> {
   const path = join(app.getPath('userData'), 'aries-mcp.mjs')
   writeFileSync(path, SCRIPT)
+  const env = { ...(await serviceEnvAsync(claude)), ELECTRON_RUN_AS_NODE: '1' }
+  const previous = activeSignIns.get(serverKey)
+  if (previous) killChild(previous)
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [path, sdk, claude, ...args], {
-      env: { ...serviceEnv(claude), ELECTRON_RUN_AS_NODE: '1' },
+      env,
       stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true,
     })
+    trackChild(child)
+    activeSignIns.set(serverKey, child)
+    const cleanup = () => {
+      if (activeSignIns.get(serverKey) === child) activeSignIns.delete(serverKey)
+      resolve()
+    }
     let buffer = ''
     child.stdout.on('data', (chunk: Buffer) => {
       buffer += chunk.toString()
+      if (buffer.length > MAX_BUFFER) {
+        const lastNl = buffer.lastIndexOf('\n')
+        buffer = lastNl >= 0 ? buffer.slice(lastNl + 1) : ''
+      }
       let at = buffer.indexOf('\n')
       while (at >= 0) {
         const text = buffer.slice(0, at)
@@ -159,32 +202,44 @@ function runScript(
         at = buffer.indexOf('\n')
       }
     })
-    child.on('close', () => resolve())
-    child.on('error', () => resolve())
+    child.on('close', cleanup)
+    child.on('error', cleanup)
   })
 }
 
 export const validServer = (name: string): boolean =>
   !!name && name.length <= 120 && /^[\p{L}\p{N} ._:\-@/]+$/u.test(name)
 
-function askServers(claude: string, cwd: string): Promise<McpServer[]> {
+async function askServers(claude: string, cwd: string): Promise<McpServer[]> {
+  const env = await serviceEnvAsync(claude)
   return new Promise((resolve, reject) => {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
     const child = spawn(claude, args, {
       cwd,
-      env: serviceEnv(claude),
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    trackChild(child)
     let latest: McpServer[] | null = null
     let stderr = ''
     let again: NodeJS.Timeout | undefined
-    const ask = (id: string, subtype: string) =>
-      child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: { subtype } })}\n`)
+    let settled = false
+    const rl = createInterface({ input: child.stdout })
+    const ask = (id: string, subtype: string) => {
+      if (settled || child.stdin.destroyed || !child.stdin.writable) return
+      try {
+        child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: { subtype } })}\n`)
+      } catch {}
+    }
     const end = (error?: string) => {
+      if (settled) return
+      settled = true
       clearTimeout(limit)
-      clearTimeout(again)
-      child.kill()
+      if (again) clearTimeout(again)
+      again = undefined
+      rl.close()
+      killChild(child)
       if (latest) resolve(latest)
       else reject(new Error(error || 'Claude Code did not say which MCP servers it has'))
     }
@@ -192,8 +247,10 @@ function askServers(claude: string, cwd: string): Promise<McpServer[]> {
     child.on('error', (e) => end(e.message))
     child.on('close', () => end(stderr.trim()))
     child.stdin.on('error', () => {})
-    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
-    createInterface({ input: child.stdout }).on('line', (line) => {
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < MAX_STDERR) stderr += chunk.toString().slice(0, MAX_STDERR - stderr.length)
+    })
+    rl.on('line', (line) => {
       let said: { type?: string; response?: { request_id?: string; response?: unknown; error?: string } }
       try {
         said = JSON.parse(line)
@@ -206,8 +263,13 @@ function askServers(claude: string, cwd: string): Promise<McpServer[]> {
         return
       }
       latest = mcpServers(said.response?.response)
-      if (latest?.some((s) => s.status === 'pending')) again = setTimeout(() => ask('mcp', 'mcp_status'), 500)
-      else end(said.response?.error)
+      if (latest?.some((s) => s.status === 'pending')) {
+        if (again) clearTimeout(again)
+        again = setTimeout(() => {
+          again = undefined
+          ask('mcp', 'mcp_status')
+        }, 500)
+      } else end(said.response?.error)
     })
     ask('initialize', 'initialize')
   })
@@ -238,7 +300,7 @@ async function mcpSignIn(
     return { terminal: true }
   }
   let outcome: { done: true } | { error: string } = { error: 'The sign-in ended without an answer' }
-  await runScript(sdk, claude, [cwd, server], (v) => {
+  await runScript(sdk, claude, [cwd, server], `${cwd}\0${server}`, (v) => {
     if (typeof v.authUrl === 'string') void shell.openExternal(v.authUrl)
     else if (v.done === true) outcome = { done: true }
     else if (typeof v.error === 'string') outcome = { error: v.error }
@@ -247,6 +309,11 @@ async function mcpSignIn(
 }
 
 export function registerComposer(): void {
+  app.on('before-quit', () => {
+    for (const child of [...activeChildren]) killChild(child)
+    activeChildren.clear()
+    activeSignIns.clear()
+  })
   ipcMain.handle('composer:localModels', (_e, provider: unknown) =>
     typeof provider === 'string' ? localModels(provider) : null,
   )

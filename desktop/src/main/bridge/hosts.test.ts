@@ -1,9 +1,19 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { addHost, hostLabel, isTrusted, loadHosts, removeHost, slug, spaceHomeOf, trustHost } from './hosts'
-import { PushRecord } from './push'
+import {
+  addHost,
+  hostLabel,
+  isTrusted,
+  loadHosts,
+  removeHost,
+  resetHostsCache,
+  slug,
+  spaceHomeOf,
+  trustHost,
+} from './hosts'
+import { PushRecord, resetPushCache, syncServices } from './push'
 import { wsUrl } from './remote'
 
 const dir = mkdtempSync(join(tmpdir(), 'aries-hosts-test-'))
@@ -25,7 +35,8 @@ describe('saved hosts', () => {
     expect(slug('林')).toMatch(/^space-/)
   })
 
-  it('read and write hosts.json', () => {
+  it('read and write hosts.json with isolated in-memory caching', () => {
+    resetHostsCache()
     writeFileSync(
       join(dir, 'hosts.json'),
       JSON.stringify({
@@ -33,10 +44,14 @@ describe('saved hosts', () => {
         hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }],
       }),
     )
-    expect(loadHosts()).toEqual({
+    const first = loadHosts()
+    expect(first).toEqual({
       current: 'host_a',
       hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }],
     })
+    first.hosts[0].name = 'Mutated'
+    expect(loadHosts().hosts[0].name).toBe('Studio')
+
     const added = addHost(
       '',
       'aries://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t&name=Lin%27s%20Mac',
@@ -82,5 +97,15 @@ describe('push', () => {
     r.id = 'abc'
     expect(r.spaceId(null)).toBe('abc')
     expect(r.spaceId('/Users/me/.aries/spaces/lin')).toMatch(/^abc-[0-9a-f]{16}$/)
+  })
+
+  it('syncs push service files asynchronously and skips disk work when idle with zero devices', async () => {
+    resetPushCache()
+    const home = join(dir, 'service-push')
+    const written = new Set<string>()
+    expect(await syncServices(null, ['tok'], null, () => home, written)).toEqual([])
+    expect(existsSync(join(home, 'push.json'))).toBe(false)
+    expect(await syncServices(null, ['tok'], null, () => home, written)).toEqual([])
+    expect(written.size).toBe(0)
   })
 })

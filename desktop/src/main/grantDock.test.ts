@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const createdWindows: MockWindow[] = []
-const execFileCalls: Array<() => void> = []
+const execFileCalls: Array<(frame?: Record<string, unknown> | null) => void> = []
 
 class MockWindow {
   destroyed = false
@@ -40,7 +40,9 @@ let pendingThumbs: Array<(value: null) => void> = []
 
 vi.mock('node:child_process', () => ({
   execFile: vi.fn((_cmd: string, _args: string[], _opts: unknown, cb: (err: Error | null, out: string) => void) => {
-    execFileCalls.push(() => cb(null, JSON.stringify({ x: 200, y: 100, width: 700, height: 500 })))
+    execFileCalls.push((frame = { x: 200, y: 100, width: 700, height: 500, active: true }) =>
+      cb(null, JSON.stringify(frame)),
+    )
   }),
 }))
 
@@ -64,7 +66,8 @@ vi.mock('electron', () => ({
   },
 }))
 
-const { placeDock, showGrantDock, stopGrantDock } = await import('./grantDock')
+const { FAST_POLL_MS, IDLE_POLL_MS, STABLE_POLL_MS, placeDock, showGrantDock, stopGrantDock } =
+  await import('./grantDock')
 
 const area = { x: 0, y: 25, width: 1440, height: 875 }
 
@@ -102,7 +105,7 @@ const step = (what: string, granted = () => false) => ({
   open: vi.fn().mockResolvedValue(undefined),
 })
 
-describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & inFlight guards', () => {
+describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & adaptive polling', () => {
   afterEach(() => {
     stopGrantDock()
     createdWindows.length = 0
@@ -137,9 +140,44 @@ describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & inFl
     execFileCalls[0]()
     await Promise.resolve()
     await Promise.resolve()
-    vi.advanceTimersByTime(400)
+    vi.advanceTimersByTime(FAST_POLL_MS)
     expect(execFileCalls).toHaveLength(2)
   })
+
+  it('backs off when the frame stabilizes, speeds up on move, and pauses when inactive', async () => {
+    vi.useFakeTimers()
+    const run = showGrantDock([step('Accessibility')], () => {})
+    pendingThumbs[0](null)
+    await run
+    const [window] = createdWindows
+
+    execFileCalls[0]({ x: 200, y: 100, width: 700, height: 500, active: true })
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
+    expect(execFileCalls).toHaveLength(2)
+
+    execFileCalls[1]({ x: 200, y: 100, width: 700, height: 500, active: true })
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
+    expect(execFileCalls).toHaveLength(3)
+
+    execFileCalls[2]({ x: 200, y: 100, width: 700, height: 500, active: true })
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
+    expect(execFileCalls).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(STABLE_POLL_MS - FAST_POLL_MS)
+    expect(execFileCalls).toHaveLength(4)
+
+    execFileCalls[3]({ x: 240, y: 100, width: 700, height: 500, active: true })
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
+    expect(execFileCalls).toHaveLength(5)
+
+    execFileCalls[4]({ x: 240, y: 100, width: 700, height: 500, active: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(window.visible).toBe(false)
+    await vi.advanceTimersByTimeAsync(STABLE_POLL_MS)
+    expect(execFileCalls).toHaveLength(5)
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS - STABLE_POLL_MS)
+    expect(execFileCalls).toHaveLength(6)
+  })
+
   it('goes on to the next missing grant, then leaves', async () => {
     vi.useFakeTimers()
     let first = false
@@ -156,7 +194,7 @@ describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & inFl
     expect(window.visible).toBe(true)
 
     first = true
-    await vi.advanceTimersByTimeAsync(400)
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
     expect(onGranted).toHaveBeenCalledTimes(1)
     expect(last()).toMatchObject({ step: 0, done: true, line: 'Aries can now use Accessibility' })
     await vi.advanceTimersByTimeAsync(1100)
@@ -166,7 +204,7 @@ describe.skipIf(process.platform !== 'darwin')('showGrantDock concurrency & inFl
 
     second = true
     execFileCalls.forEach((answer) => answer())
-    await vi.advanceTimersByTimeAsync(400)
+    await vi.advanceTimersByTimeAsync(FAST_POLL_MS)
     expect(onGranted).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(1100)
     expect(last()).toMatchObject({ leaving: true })

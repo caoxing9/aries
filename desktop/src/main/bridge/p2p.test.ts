@@ -160,4 +160,12 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     d.networkChanged()
     expect(d.resting('x')).toBe(false)
   })
+
+  it('rejects pending forward calls immediately on stop()', async () => {
+    const p = program()
+    const d = new P2pDialer(p.path)
+    const pending = d.forward('slow', null, 10_000)
+    d.stop()
+    await expect(pending).rejects.toThrow('stopped')
+  })
 })

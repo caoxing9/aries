@@ -3,25 +3,30 @@ import { isAbsolute, join, normalize } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { Appearance, EditorId } from '../shared/bridge'
 import { setUpAppIcon } from './appIcon'
+import { hostEndpoint, startHosts } from './bridge'
+import { resolveDeviceName } from './bridge/net'
+import { setUpClaude } from './claude'
+import { registerComposer } from './composer'
+import { setUpComputer } from './computer'
 import { setUpDiagnostics } from './diagnostics'
 import { installedEditors, openFolder } from './editors'
+import { registerFiles } from './files'
 import { setUpFrame } from './frame'
+import { registerGithub } from './github'
+import { registerLanguage } from './i18n'
 import { setUpIsland } from './island'
 import { setUpLid } from './lid'
 import { openUrl, setUpLinks, urlsIn } from './links'
-import { registerLanguage } from './i18n'
 import { setUpMenu } from './menu'
+import { gitRunner, moveEarlierData, renameBundle } from './migrate'
 import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
-import { registerFiles } from './files'
-import { registerGithub } from './github'
+import { resolveShellPath, stopNow } from './service'
+import { registerSettings } from './settings'
 import { registerFileScheme, registerTimeline } from './timeline'
-import { registerUpgrade } from './upgrade'
-import { registerComposer } from './composer'
-import { hostEndpoint, startHosts } from './bridge'
-import { gitRunner, moveEarlierData, renameBundle } from './migrate'
-import { stopNow } from './service'
 import { setUpUpdates, updateState } from './updates'
+import { registerUpgrade } from './upgrade'
+import { setUpUsage } from './usage'
 import {
   createConversationWindow,
   createMainWindow,
@@ -30,10 +35,6 @@ import {
   showMainWindow,
   windowState,
 } from './window'
-import './claude'
-import './computer'
-import './usage'
-import { registerSettings } from './settings'
 
 app.setName('Aries')
 if (process.env.ARIES_LANG) {
@@ -75,6 +76,9 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function start(): void {
+  void resolveShellPath()
+  void resolveDeviceName()
+
   if (app.isPackaged && process.platform === 'darwin') {
     app.on('will-quit', () => {
       if (updateState().status !== 'ready') renameBundle(process.execPath)
@@ -113,6 +117,9 @@ function start(): void {
   registerUpgrade()
   registerSettings()
   registerComposer()
+  setUpClaude()
+  setUpComputer()
+  setUpUsage()
   setUpAppIcon()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {
@@ -138,12 +145,12 @@ function start(): void {
   setUpIsland()
 
   app.whenReady().then(() => {
-    startHosts()
-    setUpUpdates()
     registerLanguage()
     registerTimeline()
-    setUpMenu()
     createMainWindow()
+    startHosts()
+    setUpUpdates()
+    setUpMenu()
     app.on('activate', () => {
       const window = mainWindow()
       if (!window) createMainWindow()

@@ -1,11 +1,28 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { readLines } from './usageScan'
+import { afterEach, describe, expect, it } from 'vitest'
+import { aggregate, type Entry, monthCost } from '../shared/usage'
+import {
+  aggregateStates,
+  compactState,
+  createFileState,
+  createSeenKeys,
+  ingestEntry,
+  monthCostStates,
+  pruneSeenKeys,
+  readLines,
+} from './usageScan'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
 
 function file(text: string): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'usage-scan-')), 'log.jsonl')
+  const dir = mkdtempSync(join(tmpdir(), 'usage-scan-'))
+  dirs.push(dir)
+  const path = join(dir, 'log.jsonl')
   writeFileSync(path, text)
   return path
 }
@@ -51,5 +68,169 @@ describe('readLines', () => {
     const path = file(text)
     const size = Buffer.byteLength(text)
     expect(await lines(path, 0, size, 2)).toEqual({ seen: ['用量', '本机会话'], consumed: size })
+  })
+
+  it('handles multi-chunk long lines and concurrent reads safely', async () => {
+    const a = 'a'.repeat(50_000)
+    const b = 'b'.repeat(40_000)
+    const pathA = file(`${a}\nendA\n`)
+    const pathB = file(`${b}\nendB\n`)
+    const [resA, resB] = await Promise.all([lines(pathA, 0, a.length + 6, 4096), lines(pathB, 0, b.length + 6, 4096)])
+    expect(resA.seen).toEqual([a, 'endA'])
+    expect(resB.seen).toEqual([b, 'endB'])
+  })
+})
+
+describe('compacted usage buckets', () => {
+  it('matches raw aggregate and monthCost while dropping raw entries for old turns', () => {
+    const DAY = 86_400
+    const now = 1_794_830_400
+    const oldest = now - 31 * DAY
+    const utc = () => 0
+    const mk = (at: number, model: string, output: number, key: string | null): Entry => ({
+      at,
+      source: 'claude',
+      model,
+      tokens: { input: 1000, output, cacheRead: 2000, cacheWrite: 100 },
+      key,
+    })
+
+    const raw: Entry[] = [
+      mk(now - 10 * DAY, 'claude-opus-5-5', 10, 'old-k1'),
+      mk(now - 10 * DAY + 2, 'claude-opus-5-5', 80, 'old-k1'),
+      mk(now - 10 * DAY + 30, 'claude-sonnet-4-6', 40, 'old-k2'),
+      mk(now - 2 * DAY, 'claude-opus-5-5', 120, null),
+      mk(now - 2 * DAY + 10, 'mystery-model', 55, null),
+      mk(now - 120, 'claude-opus-5-5', 20, 'live-k1'),
+      mk(now - 60, 'claude-opus-5-5', 95, 'live-k1'),
+      mk(now - 40 * DAY, 'claude-opus-5-5', 999, 'expired-k'),
+    ]
+
+    const coldFile = createFileState()
+    coldFile.modified = (now - 3600) * 1000
+    for (const e of raw.slice(0, 5)) ingestEntry(coldFile, e, oldest, now, utc)
+    compactState(coldFile, now, oldest, utc)
+
+    const liveFile = createFileState()
+    liveFile.modified = now * 1000
+    for (const e of raw.slice(5)) ingestEntry(liveFile, e, oldest, now, utc)
+    compactState(liveFile, now, oldest, utc)
+
+    expect(coldFile.pending.size).toBe(0)
+    expect(coldFile.buckets.size).toBe(4)
+    expect(liveFile.pending.size).toBe(1)
+
+    const expected = aggregate(raw, now, utc)
+    expected.files = 2
+    const actual = aggregateStates([coldFile, liveFile], now, utc)
+    expect(actual).toEqual(expected)
+    expect(monthCostStates([coldFile, liveFile], now, utc)).toBeCloseTo(monthCost(raw, now, utc), 10)
+  })
+
+  it('dedupes cross-file duplicates and applies only output deltas across compacted and pending files', () => {
+    const DAY = 86_400
+    const now = 1_794_830_400
+    const oldest = now - 31 * DAY
+    const utc = () => 0
+    const mk = (at: number, output: number, key: string): Entry => ({
+      at,
+      source: 'claude',
+      model: 'claude-opus-5-5',
+      tokens: { input: 1000, output, cacheRead: 2000, cacheWrite: 100 },
+      key,
+    })
+
+    const e1 = mk(now - 3 * DAY, 80, 'shared-1')
+    const e1Dup = mk(now - 3 * DAY, 80, 'shared-1')
+    const e1More = mk(now - 3 * DAY + 5, 120, 'shared-1')
+    const e2Base = mk(now - 2 * DAY, 50, 'shared-2')
+    const e2PendingHigher = mk(now - 2 * DAY + 30, 90, 'shared-2')
+    const e3Base = mk(now - 2 * DAY, 70, 'shared-3')
+    const e3PendingLower = mk(now - 2 * DAY + 10, 40, 'shared-3')
+    const raw = [e1, e1Dup, e1More, e2Base, e2PendingHigher, e3Base, e3PendingLower]
+
+    const seen = createSeenKeys()
+    const fileA = createFileState()
+    fileA.modified = (now - 3600) * 1000
+    ingestEntry(fileA, e1, oldest, now, utc, seen)
+    ingestEntry(fileA, e2Base, oldest, now, utc, seen)
+    ingestEntry(fileA, e3Base, oldest, now, utc, seen)
+    compactState(fileA, now, oldest, utc, seen)
+
+    const fileB = createFileState()
+    fileB.modified = (now - 3600) * 1000
+    ingestEntry(fileB, e1Dup, oldest, now, utc, seen)
+    ingestEntry(fileB, e1More, oldest, now, utc, seen)
+    compactState(fileB, now, oldest, utc, seen)
+
+    const fileC = createFileState()
+    fileC.modified = now * 1000
+    fileC.pending.set(e2PendingHigher.key!, e2PendingHigher)
+    fileC.pending.set(e3PendingLower.key!, e3PendingLower)
+
+    const expected = aggregate(raw, now, utc)
+    expected.files = 3
+    const beforeCompact = aggregateStates([fileA, fileB, fileC], now, utc, seen)
+    expect(beforeCompact.month.totals.tokens).toEqual(expected.month.totals.tokens)
+    expect(beforeCompact.month.totals.responses).toBe(3)
+    expect(beforeCompact.month.totals.cost).toBeCloseTo(expected.month.totals.cost, 10)
+    expect(beforeCompact.week.totals.tokens).toEqual(expected.week.totals.tokens)
+    expect(beforeCompact.week.totals.responses).toBe(3)
+    expect(beforeCompact.week.totals.cost).toBeCloseTo(expected.week.totals.cost, 10)
+    expect(monthCostStates([fileA, fileB, fileC], now, utc, seen)).toBeCloseTo(monthCost(raw, now, utc), 10)
+
+    fileC.modified = (now - 3600) * 1000
+    compactState(fileC, now, oldest, utc, seen)
+    expect(fileC.pending.size).toBe(0)
+    const afterCompact = aggregateStates([fileA, fileB, fileC], now, utc, seen)
+    expect(afterCompact.month.totals.tokens).toEqual(expected.month.totals.tokens)
+    expect(afterCompact.month.totals.responses).toBe(3)
+    expect(afterCompact.month.totals.cost).toBeCloseTo(expected.month.totals.cost, 10)
+    expect(monthCostStates([fileA, fileB, fileC], now, utc, seen)).toBeCloseTo(monthCost(raw, now, utc), 10)
+  })
+
+  it('applies only output deltas for >10m streaming turns after compaction and prunes old seen keys', () => {
+    const DAY = 86_400
+    const start = 1_794_830_000
+    const oldest = start - 31 * DAY
+    const utc = () => 0
+    const mk = (at: number, output: number, key: string): Entry => ({
+      at,
+      source: 'claude',
+      model: 'claude-opus-5-5',
+      tokens: { input: 500, output, cacheRead: 1500, cacheWrite: 50 },
+      key,
+    })
+
+    const chunk1 = mk(start, 20, 'long-turn')
+    const chunk2 = mk(start + 720, 95, 'long-turn')
+    const chunk3 = mk(start + 780, 140, 'long-turn')
+    const staleDup = mk(start + 790, 60, 'long-turn')
+    const raw = [chunk1, chunk2, chunk3, staleDup]
+
+    const seen = createSeenKeys()
+    const state = createFileState()
+    state.modified = start * 1000
+    ingestEntry(state, chunk1, oldest, start, utc, seen)
+
+    const afterCold = start + 700
+    compactState(state, afterCold, oldest, utc, seen)
+    expect(state.pending.size).toBe(0)
+
+    state.modified = (start + 790) * 1000
+    ingestEntry(state, chunk2, oldest, start + 790, utc, seen)
+    ingestEntry(state, chunk3, oldest, start + 790, utc, seen)
+    ingestEntry(state, staleDup, oldest, start + 790, utc, seen)
+    compactState(state, start + 790, oldest, utc, seen)
+
+    const expected = aggregate(raw, start + 790, utc)
+    expected.files = 1
+    expect(aggregateStates([state], start + 790, utc, seen)).toEqual(expected)
+    expect(monthCostStates([state], start + 790, utc, seen)).toBeCloseTo(monthCost(raw, start + 790, utc), 10)
+
+    pruneSeenKeys(seen, start + 30 * DAY, utc)
+    expect(seen.has('long-turn')).toBe(true)
+    pruneSeenKeys(seen, start + 31 * DAY, utc)
+    expect(seen.has('long-turn')).toBe(false)
   })
 })

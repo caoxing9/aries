@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
 import type { BorrowAnswer, BorrowAsk } from '../../shared/borrow'
 import type { EndpointResult } from '../../shared/bridge'
 import { dataPath } from '../bridge/files'
 import { serviceEnv } from '../service'
+import { sendToAll } from '../window'
 import { Lender } from './lender'
 
 interface Host {
@@ -16,7 +17,7 @@ let next = 1
 const asks = new Map<number, { ask: BorrowAsk; answer: (answer: BorrowAnswer) => void }>()
 
 const changed = () => {
-  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('borrow:changed')
+  sendToAll('borrow:changed')
 }
 
 function ask(what: Omit<BorrowAsk, 'id'>, signal: AbortSignal): Promise<BorrowAnswer> {
@@ -37,14 +38,13 @@ function ask(what: Omit<BorrowAsk, 'id'>, signal: AbortSignal): Promise<BorrowAn
 }
 
 export function startBorrow(host: Host): void {
-  let env: NodeJS.ProcessEnv | undefined
   lender = new Lender({
     file: dataPath('lent-folders.json'),
     endpoint: host.endpoint,
     nameOf: host.nameOf,
     trusted: host.trusted,
     ask,
-    env: () => (env ??= { PATH: '/usr/bin:/bin', ...serviceEnv(process.execPath) }),
+    env: () => ({ PATH: '/usr/bin:/bin', ...serviceEnv(process.execPath) }),
     changed,
   })
   const own = lender
@@ -71,3 +71,7 @@ export function startBorrow(host: Host): void {
 }
 
 export const forgetComputer = (host: string): void => lender?.forget(host)
+
+export function lentHosts(): Set<string> {
+  return new Set(lender?.list().map((l) => l.host) ?? [])
+}

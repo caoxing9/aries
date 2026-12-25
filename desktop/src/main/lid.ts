@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { app, ipcMain, powerMonitor } from 'electron'
 import { dataDir } from './bridge/files'
 import { t } from './i18n'
@@ -28,6 +28,22 @@ export function installScript(staged: string): string {
     `/usr/bin/install -m 0440 -o root -g wheel ${q(staged)} ${RULE}`,
     `/bin/rm -f ${q(staged)}`,
   ].join(' && ')
+}
+
+export function createSerialQueue(
+  onError: (error: unknown) => void = () => {},
+): (task: () => Promise<void>) => Promise<void> {
+  let chain: Promise<void> = Promise.resolve()
+  return (task) => {
+    chain = chain.then(async () => {
+      try {
+        await task()
+      } catch (error) {
+        onError(error)
+      }
+    })
+    return chain
+  }
 }
 
 const run = (file: string, args: string[]): Promise<{ ok: boolean; out: string }> =>
@@ -76,17 +92,19 @@ async function closed(): Promise<boolean> {
 let held = false
 let mode: LidMode = 'off'
 let busy = false
-let changing: Promise<void> = Promise.resolve()
+const enqueue = createSerialQueue((error) => console.warn('Lid awake transition failed:', error))
 
 function apply(): void {
-  changing = changing.then(async () => {
+  void enqueue(async () => {
     const want = lidWanted(mode, busy, powerMonitor.isOnBatteryPower())
     if (want === held) return
     if (want && !(await ready())) return
     if (!(await setSleepDisabled(want))) return
     held = want
-    if (want) writeFileSync(mark(), String(process.pid))
-    else {
+    if (want) {
+      mkdirSync(dirname(mark()), { recursive: true })
+      writeFileSync(mark(), String(process.pid))
+    } else {
       rmSync(mark(), { force: true })
       if (await closed()) await run(PMSET, ['sleepnow'])
     }

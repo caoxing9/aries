@@ -137,7 +137,8 @@ async function checkNewId(current: string): Promise<boolean> {
   if (!newer) return false
   setState({ status: 'downloading', version: newer.version, percent: 0 })
   fresh = await download(newer.version, newer.zip, (percent) => {
-    if (state.status === 'downloading') setState({ ...state, percent })
+    const rounded = Math.round(percent)
+    if (state.status === 'downloading' && rounded !== state.percent) setState({ ...state, percent: rounded })
   })
   setState({ status: 'ready', version: newer.version })
   return true
@@ -276,6 +277,10 @@ export function setUpUpdates(): void {
   }
 
   if (process.platform === 'darwin') oldId = ownBundleId().then((id) => !!id && id !== NEW_ID)
+  app.on('before-quit', () => {
+    if (timer) clearInterval(timer)
+    timer = undefined
+  })
   app.on('will-quit', () => replaceWithNewId(false))
 
   autoUpdater.autoDownload = true
@@ -295,7 +300,9 @@ export function setUpUpdates(): void {
     setState({ status: 'downloading', version: info.version, percent: 0 })
   })
   autoUpdater.on('download-progress', (progress) => {
-    if (state.status === 'downloading') setState({ ...state, percent: Math.round(progress.percent) })
+    if (state.status !== 'downloading') return
+    const percent = Math.round(progress.percent)
+    if (percent !== state.percent) setState({ ...state, percent })
   })
   let handedOver: Extract<UpdateState, { status: 'ready' }> | null = null
   autoUpdater.on('update-downloaded', (info) => {

@@ -14,6 +14,14 @@ const PATH_KEYS = [
   'target',
 ]
 
+const PATH_KEY_SET = new Set(PATH_KEYS)
+
+const PATH_HINT =
+  /"(?:cwd|path|paths|directory|dir|rootPath|root|filePath|workspaceDirectory|projectRootPath|target)"|\\u/
+
+const SCOPE_HINT =
+  /"(?:cwd|path|paths|directory|dir|rootPath|root|filePath|workspaceDirectory|projectRootPath|target|project\.list\.response|fetch_workspaces_response|fetch_agents_response)"|\\u/
+
 const isObject = (v: Json): v is Record<string, Json> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function normal(folder: string): string {
@@ -35,7 +43,7 @@ function paths(v: Json, out: string[], depth: number): void {
     for (const x of v) paths(x, out, depth + 1)
   } else if (isObject(v)) {
     for (const [k, x] of Object.entries(v)) {
-      if (PATH_KEYS.includes(k)) {
+      if (PATH_KEY_SET.has(k)) {
         if (typeof x === 'string') out.push(x)
         else if (Array.isArray(x)) out.push(...x.filter((s): s is string => typeof s === 'string'))
       }
@@ -52,6 +60,7 @@ function allowed(path: string, folder: string): boolean {
 }
 
 export function refuse(text: string, folder: string): string | null {
+  if (!PATH_HINT.test(text)) return null
   let v: Json
   try {
     v = JSON.parse(text)
@@ -88,6 +97,7 @@ function itemPath(item: Json, keys: string[]): string | null {
 }
 
 export function scope(text: string, folder: string): string | null {
+  if (!SCOPE_HINT.test(text)) return text
   let v: Json
   try {
     v = JSON.parse(text)

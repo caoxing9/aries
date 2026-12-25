@@ -33,16 +33,16 @@ function relayConfig(): { endpoint?: unknown; useTls?: unknown } | null {
   return isObject(v) && isObject(v.daemon) && isObject(v.daemon.relay) ? v.daemon.relay : null
 }
 
-export function relayEndpoint(): string | null {
-  const e = relayConfig()?.endpoint
-  return typeof e === 'string' && e ? e : null
+export function relayTarget(): { endpoint: string; tls: boolean } | null {
+  const cfg = relayConfig()
+  const endpoint = typeof cfg?.endpoint === 'string' && cfg.endpoint ? cfg.endpoint : null
+  if (!endpoint) return null
+  const tls = cfg?.useTls
+  return { endpoint, tls: typeof tls === 'boolean' ? tls : endpoint.endsWith(':443') }
 }
 
-export function relayTarget(): { endpoint: string; tls: boolean } | null {
-  const endpoint = relayEndpoint()
-  if (!endpoint) return null
-  const tls = relayConfig()?.useTls
-  return { endpoint, tls: typeof tls === 'boolean' ? tls : endpoint.endsWith(':443') }
+export function relayEndpoint(): string | null {
+  return relayTarget()?.endpoint ?? null
 }
 
 export function setRelayEndpoint(input: string): void {
