@@ -32,14 +32,14 @@ const size = (path) => {
 const browser = await chromium.launch({ channel: 'chrome' })
 const page = await browser.newPage({ deviceScaleFactor: 2 })
 
-async function draw(name, body, width, height) {
+async function draw(name, body, width, height, omitBackground = false) {
   await page.setViewportSize({ width, height })
   await page.setContent(
     `<!doctype html><style>*{box-sizing:border-box}body{margin:0;overflow:hidden}img{display:block}</style>${body}`,
   )
   await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())))
   const png = join(scratch, `${name}.png`)
-  await page.screenshot({ path: png })
+  await page.screenshot({ path: png, omitBackground })
   execFileSync('cwebp', ['-quiet', '-q', '86', '-m', '6', png, '-o', join(out, `${name}.webp`)])
   console.log('drew', name)
 }
@@ -90,10 +90,15 @@ for (const mode of ['light', 'dark']) {
       Math.round(s.height / 2 + 96),
     )
   }
-  // The phone's screens.
+  // The island at the notch, cut from the top of its screen.
+  const island = join(shots, `island-${mode}.png`)
+  if (existsSync(island))
+    await draw(`notch-${mode}`, `<img src="${data(island)}" style="width:1680px;margin-left:-500px">`, 684, 400)
+  // The phone's screens, their corners clear.
   for (const scene of ['conversation', 'review', 'orchestration', 'nearby', 'palette']) {
     const src = join(shots, `phone-${scene}-${mode}.png`)
-    if (existsSync(src)) await draw(`phone-${scene}-${mode}`, `<img src="${data(src)}" style="width:100%">`, 402, 874)
+    if (existsSync(src))
+      await draw(`phone-${scene}-${mode}`, `<img src="${data(src)}" style="width:100%">`, 402, 874, true)
   }
 }
 await browser.close()

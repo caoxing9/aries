@@ -1,5 +1,5 @@
 /* The documentation's look: the site's light grey and black, serif headings,
-   the same in the dark. `data-theme` on <html> is the reader's choice. */
+   light unless the reader chooses the dark (`data-theme` on <html>). */
 
 :root {
   color-scheme: light;
@@ -34,23 +34,6 @@
   --accent: #ff7aa8;
   --warn: #33291a;
   --warn-ink: #f0c98a;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    color-scheme: dark;
-    --bg: #17171a;
-    --side: #1d1d21;
-    --ink: #f1f1f4;
-    --body: #c9c9d1;
-    --dim: #92929d;
-    --line: #303036;
-    --fill: #232328;
-    --button: #ececf0;
-    --button-ink: #1c1c21;
-    --accent: #ff7aa8;
-    --warn: #33291a;
-    --warn-ink: #f0c98a;
-  }
 }
 
 * {
@@ -481,14 +464,6 @@ td:first-child {
 }
 :root[data-theme='dark'] .shot .on-light {
   display: none;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .shot .on-dark {
-    display: block;
-  }
-  :root:not([data-theme='light']) .shot .on-light {
-    display: none;
-  }
 }
 
 main footer {
