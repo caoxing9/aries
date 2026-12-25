@@ -5,6 +5,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUp,
   Check,
   ChevronDown,
   Copy,
@@ -297,13 +298,6 @@ export function WorkerView({
   const [applying, setApplying] = useState(false)
   const [composerOpen, setComposerOpen] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-
-  useEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 144)}px`
-  }, [replyText])
 
   useEffect(() => {
     // `openWorkerView` already kicks off `loadTimeline`; only fetch if missing (e.g. direct mount).
@@ -656,10 +650,20 @@ export function WorkerView({
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
         )}
         {showFollowUpComposer ? (
-          <div className="flex items-end gap-2 rounded-2xl border bg-card px-3.5 py-2 shadow-sm focus-within:border-primary/60">
+          // The main composer's card: one line until there is more to say.
+          <div
+            data-testid="worker-composer"
+            className="flex cursor-text items-end gap-1 rounded-(--composer-radius) border border-border bg-card p-2 shadow-sm"
+            onMouseDown={(e) => {
+              if ((e.target as HTMLElement).closest('button, textarea')) return
+              e.preventDefault()
+              inputRef.current?.focus()
+            }}
+          >
+            {/* Sized by CSS, not measured: the panel is still sliding open when this mounts. */}
             <textarea
               ref={inputRef}
-              rows={2}
+              rows={1}
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
               onKeyDown={(e) => {
@@ -669,16 +673,18 @@ export function WorkerView({
                 }
               }}
               placeholder={tf('Follow up with {}…', providerLabel)}
-              className="scroll-thin max-h-36 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-1 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+              className="scroll-thin mx-1.5 field-sizing-content max-h-36 min-h-7 min-w-0 flex-1 resize-none bg-transparent py-1 text-[14px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
             />
-            <Button
-              size="sm"
-              className="mb-0.5 h-8 shrink-0 px-3.5 text-[12.5px]"
+            <button
+              type="button"
+              aria-label={t('Send')}
+              title={t('Send')}
               disabled={!replyText.trim() || sending}
               onClick={() => void sendFollowUp()}
+              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:bg-foreground/[0.06] disabled:text-muted-foreground/60"
             >
-              {t('Send')}
-            </Button>
+              {sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-4" />}
+            </button>
           </div>
         ) : (
           <div

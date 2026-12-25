@@ -253,7 +253,16 @@ try {
     await panel.getByText('README.md contains the heading # A.').first().waitFor({ timeout: 30_000 })
     // Main conversation stays visible side-by-side beside the right workspace!
     await page.getByText('I verified the Codex cache expiry finding.').first().waitFor({ timeout: 10_000 })
+    // The follow-up box is one line however the panel opened, and grows with its text.
+    const followUp = panel.getByTestId('worker-composer')
+    const input = followUp.getByRole('textbox')
+    const tall = async () => (await followUp.boundingBox()).height
+    if ((await tall()) > 50) throw new Error(`Empty follow-up box is ${await tall()}px tall`)
     await shot('side-chat-worker-view')
+    await input.fill('one\ntwo\nthree')
+    if ((await tall()) < 70) throw new Error(`Follow-up box did not grow: ${await tall()}px`)
+    await shot('side-chat-follow-up')
+    await input.fill('')
     await panel.getByRole('button', { name: 'Quote to main' }).click()
     await page.getByTestId('composer-quote-row').first().waitFor({ timeout: 5_000 })
   })
