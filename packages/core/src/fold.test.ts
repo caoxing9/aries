@@ -8,6 +8,7 @@ import {
   describe as describeSummary,
   foldAs,
   formatTurnMeta,
+  isOrchestrationTool,
   isTrivialTurn,
   lastTurnStart,
   linesOf,
@@ -24,6 +25,7 @@ import {
   turnArtifacts,
   turnHumanStartedAt,
   turnMade,
+  turnStart,
   turnStartedAt,
   workChanges,
   workSummary,
@@ -770,11 +772,38 @@ describe('fold', () => {
     expect(summary.recoveredInterruptedCount).toBe(0)
     expect(summary.phases[0]?.label).toBe('Stage2')
 
-    const withRetry: Item[] = [
+    const withSameIdRetry: Item[] = [
       ...items.slice(0, 6),
       {
         kind: 'user',
         messageId: 'm-orch-3',
+        source: 'orchestration',
+        text: 'Worker result: Stage 2 Review (parker, completed)',
+        orchestration: {
+          workers: [
+            {
+              workerId: 'w2r',
+              label: 'Stage 2 Review (B3 WorkingMark + B1.1 DiffView)',
+              provider: 'parker',
+              role: 'reviewer',
+              status: 'completed',
+            },
+          ],
+        },
+      },
+      items[6],
+    ]
+    const recoveredSummary = summarizeOrchRun(withSameIdRetry, 1, 7)
+    expect(recoveredSummary.interruptedCount).toBe(1)
+    expect(recoveredSummary.recoveredInterruptedCount).toBe(1)
+    expect(recoveredSummary.unrecoveredInterruptedCount).toBe(0)
+    expect(recoveredSummary.problemCount).toBe(0)
+
+    const differentWorkerSamePrefix: Item[] = [
+      ...items.slice(0, 6),
+      {
+        kind: 'user',
+        messageId: 'm-orch-diff-id',
         source: 'orchestration',
         text: 'Worker result: Stage 2 Review retry (codex, completed)',
         orchestration: {
@@ -791,34 +820,7 @@ describe('fold', () => {
       },
       items[6],
     ]
-    const recoveredSummary = summarizeOrchRun(withRetry, 1, 7)
-    expect(recoveredSummary.interruptedCount).toBe(1)
-    expect(recoveredSummary.recoveredInterruptedCount).toBe(1)
-    expect(recoveredSummary.unrecoveredInterruptedCount).toBe(0)
-    expect(recoveredSummary.problemCount).toBe(0)
-
-    const unrelatedCompletion: Item[] = [
-      ...items.slice(0, 6),
-      {
-        kind: 'user',
-        messageId: 'm-orch-unrelated',
-        source: 'orchestration',
-        text: 'Worker result: Performance Audit (codex, completed)',
-        orchestration: {
-          workers: [
-            {
-              workerId: 'w-perf',
-              label: 'Performance Audit',
-              provider: 'codex',
-              role: 'reviewer',
-              status: 'completed',
-            },
-          ],
-        },
-      },
-      items[6],
-    ]
-    const stillBroken = summarizeOrchRun(unrelatedCompletion, 1, 7)
+    const stillBroken = summarizeOrchRun(differentWorkerSamePrefix, 1, 7)
     expect(stillBroken.interruptedCount).toBe(1)
     expect(stillBroken.recoveredInterruptedCount).toBe(0)
     expect(stillBroken.unrecoveredInterruptedCount).toBe(1)
@@ -1000,88 +1002,224 @@ describe('fold', () => {
     }
   })
 
-  it('matches brute-force orchestration recovery and avoids quadratic backtracking on pathological inputs', () => {
-    const roles = [undefined, 'worker', 'reviewer']
-    const groups = [undefined, 'stage1', 'stage2']
-    const labels = [
-      'Audit Core',
-      'Audit Core (retry 1)',
-      'Audit Core retry',
-      'Audit',
-      'Other Task (detail)',
-      'Other Task',
-    ]
-    let seed = 42
-    const next = () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      return seed
-    }
-    const refBase = (label: string) =>
-      label
-        .replace(/\s*\([^)]*\)\s*$/, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .toLowerCase()
-
-    for (let trial = 0; trial < 200; trial++) {
-      const count = 2 + (next() % 14)
-      const deliveryItems: Item[] = Array.from({ length: count }, (_, i) => ({
+  it('only recovers orchestration failures when the exact same workerId later succeeds and keeps made() fast on pathological inputs', () => {
+    const sameIdFailedThenDone: Item[] = [
+      {
         kind: 'user',
         text: 'orch',
         source: 'orchestration',
         orchestration: {
-          workers: [
-            {
-              workerId: next() % 3 === 0 ? '' : `w-${i}`,
-              label: labels[next() % labels.length],
-              provider: 'codex',
-              role: roles[next() % roles.length],
-              group: groups[next() % groups.length],
-              status: (['completed', 'interrupted', 'failed'] as const)[next() % 3],
-            },
-          ],
+          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'failed' }],
         },
-      }))
-      const got = summarizeOrchRun(deliveryItems, 0, deliveryItems.length)
-      const deduped = got.workers
+      },
+      {
+        kind: 'user',
+        text: 'orch',
+        source: 'orchestration',
+        orchestration: {
+          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'completed' }],
+        },
+      },
+    ]
+    const failedRecovered = summarizeOrchRun(sameIdFailedThenDone, 0, 2)
+    expect(failedRecovered.workers).toHaveLength(1)
+    expect(failedRecovered.completedCount).toBe(1)
+    expect(failedRecovered.failedCount).toBe(0)
+    expect(failedRecovered.problemCount).toBe(0)
 
-      let expectedRecovered = 0
-      for (let i = 0; i < deduped.length; i++) {
-        const w = deduped[i]
-        if (w.status !== 'interrupted') continue
-        const wBase = refBase(w.label)
-        const ok = deduped.slice(i + 1).some((later) => {
-          if (later.status !== 'completed') return false
-          if (w.workerId && later.workerId && later.workerId === w.workerId) return true
-          if (w.role && later.role && later.role !== w.role) return false
-          if (w.group && later.group && later.group !== w.group) return false
-          const laterBase = refBase(later.label)
-          return (
-            wBase.length > 0 &&
-            (laterBase === wBase || laterBase.startsWith(`${wBase} `) || wBase.startsWith(`${laterBase} `))
-          )
-        })
-        if (ok) expectedRecovered++
-      }
-      expect(got.recoveredInterruptedCount).toBe(expectedRecovered)
-    }
+    const sameIdDoneThenInterrupted: Item[] = [
+      {
+        kind: 'user',
+        text: 'orch',
+        source: 'orchestration',
+        orchestration: {
+          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'completed' }],
+        },
+      },
+      {
+        kind: 'user',
+        text: 'orch',
+        source: 'orchestration',
+        orchestration: {
+          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'interrupted' }],
+        },
+      },
+    ]
+    const regressed = summarizeOrchRun(sameIdDoneThenInterrupted, 0, 2)
+    expect(regressed.completedCount).toBe(0)
+    expect(regressed.recoveredInterruptedCount).toBe(0)
+    expect(regressed.unrecoveredInterruptedCount).toBe(1)
+    expect(regressed.problemCount).toBe(1)
 
-    const t0 = Date.now()
-    const evilOrch: Item = {
+    const diffIdIdenticalLabel: Item = {
       kind: 'user',
       text: 'orch',
       source: 'orchestration',
       orchestration: {
         workers: [
-          { workerId: 'w1', label: `${' '.repeat(30_000)}a`, provider: 'codex', status: 'interrupted' },
-          { workerId: 'w2', label: `${' '.repeat(30_000)}a`, provider: 'codex', status: 'completed' },
+          { workerId: 'w1', label: 'Audit Core', provider: 'codex', status: 'interrupted' },
+          { workerId: 'w2', label: 'Audit Core', provider: 'codex', status: 'completed' },
         ],
       },
     }
-    expect(summarizeOrchRun([evilOrch], 0, 1).recoveredInterruptedCount).toBe(1)
+    const notRecovered = summarizeOrchRun([diffIdIdenticalLabel], 0, 1)
+    expect(notRecovered.recoveredInterruptedCount).toBe(0)
+    expect(notRecovered.unrecoveredInterruptedCount).toBe(1)
+    expect(notRecovered.problemCount).toBe(1)
+
+    const emptyIdEntries: Item = {
+      kind: 'user',
+      text: 'orch',
+      source: 'orchestration',
+      orchestration: {
+        workers: [
+          { workerId: '', label: 'Audit Core', provider: 'codex', status: 'interrupted' },
+          { workerId: '', label: 'Audit Core', provider: 'codex', status: 'completed' },
+        ],
+      },
+    }
+    expect(summarizeOrchRun([emptyIdEntries], 0, 1).recoveredInterruptedCount).toBe(0)
+
+    const t0 = Date.now()
     const evilMade = made([wrote('w1', 'chart.pdf'), said(`${'.'.repeat(30_000)}a`)])
     expect(evilMade).toEqual(['chart.pdf'])
     expect(Date.now() - t0).toBeLessThan(100)
+  })
+
+  it('identifies orchestration tool calls and surfaces them in quiet mode without swallowing notices or splitting peer/limit messages', () => {
+    const mcp = (id: string, name: string, detail: Record<string, unknown>, status = 'completed'): Item => ({
+      kind: 'tool',
+      callId: id,
+      name,
+      detailType: 'unknown',
+      status,
+      summary: '',
+      detail,
+    })
+
+    expect(isOrchestrationTool(mcp('1', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }))).toBe(true)
+    expect(
+      isOrchestrationTool(mcp('2', 'mcp__aries_orch__aries_orch', { type: 'unknown', input: { action: 'spawn' } })),
+    ).toBe(true)
+    expect(isOrchestrationTool(mcp('3', 'aries_orch.aries_orch', { type: 'unknown', input: { action: 'wait' } }))).toBe(
+      true,
+    )
+    expect(
+      isOrchestrationTool(mcp('4', 'aries-orch.aries_orch', { type: 'unknown', input: '{"action":"send"}' })),
+    ).toBe(true)
+    expect(isOrchestrationTool(mcp('5', 'aries_orch', { type: 'unknown', arguments: { action: 'apply' } }))).toBe(true)
+    expect(isOrchestrationTool(mcp('6', 'aries_orch', { type: 'unknown' }))).toBe(true)
+    expect(isOrchestrationTool(mcp('7', 'aries_orch', { type: 'unknown', input: '{"to":"codex"' }))).toBe(true)
+    expect(isOrchestrationTool(mcp('8', 'aries_orch', { type: 'unknown', input: { action: 'status' } }))).toBe(false)
+    expect(isOrchestrationTool(mcp('9', 'aries_orch', { type: 'unknown', input: { action: 'targets' } }))).toBe(false)
+    expect(isOrchestrationTool(mcp('10', 'aries_orch', { type: 'unknown', input: { action: 'read' } }))).toBe(false)
+    expect(isOrchestrationTool(mcp('11', 'aries_orch', { type: 'unknown', input: { action: 'cleanup' } }))).toBe(false)
+
+    expect(
+      isOrchestrationTool(
+        tool('s1', 'shell', 'running', 'aries delegate --to codex "hi"', { command: 'aries delegate --to codex "hi"' }),
+      ),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        tool('s2', 'shell', 'completed', '', { command: 'cd /repo && aries-service delegate --to codex' }),
+      ),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        tool('s3', 'shell', 'running', '', { command: 'ARIES_AGENT_TOKEN=t /usr/local/bin/aries worker wait w1' }),
+      ),
+    ).toBe(true)
+    expect(isOrchestrationTool(tool('s4', 'shell', 'completed', '', { command: 'aries worker status' }))).toBe(false)
+    expect(isOrchestrationTool(tool('s5', 'shell', 'completed', '', { command: 'echo "aries delegate"' }))).toBe(false)
+    expect(
+      isOrchestrationTool(tool('s6', 'shell', 'completed', '', { command: 'rg "aries worker wait" crates/' })),
+    ).toBe(false)
+    expect(isOrchestrationTool(asked('aries delegate'))).toBe(false)
+
+    const quietItems: Item[] = [
+      asked('delegate it'),
+      { kind: 'reasoning', text: 'Need a second pair of eyes' },
+      mcp(
+        'c-del',
+        'mcp__aries_orch__aries_orch',
+        { type: 'unknown', input: { action: 'delegate', to: 'codex' } },
+        'running',
+      ),
+      mcp('c-st', 'mcp__aries_orch__aries_orch', { type: 'unknown', input: { action: 'status' } }),
+      said('Dispatched.'),
+    ]
+    const quietRows = foldAs(quietItems, true, {}, 'quiet')
+    expect(quietRows.map((r) => r.kind)).toEqual(['item', 'thought', 'item', 'group', 'item'])
+    expect(quietRows[2]).toMatchObject({ kind: 'item', index: 2, grouped: false })
+
+    const collapsedOrchWithNotice: Item[] = [
+      asked('run workers'),
+      mcp('c-d1', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }),
+      {
+        kind: 'user',
+        messageId: 'm-del-1',
+        source: 'orchestration',
+        text: 'Worker result: Review (codex, failed)',
+        orchestration: {
+          workers: [{ workerId: 'w1', label: 'Review', provider: 'codex', status: 'failed' }],
+        },
+      },
+      { kind: 'notice', message: 'Worker circuit breaker paused automatic wakeups after repeated failures' },
+      said('Paused due to repeated failures.'),
+    ]
+    const collapsedOrchRows = foldAs(collapsedOrchWithNotice, false, {}, 'quiet')
+    expect(collapsedOrchRows.map((r) => r.kind)).toEqual(['item', 'orch', 'item', 'item'])
+    expect(collapsedOrchRows[1]).toMatchObject({ kind: 'orch', open: false })
+    expect(collapsedOrchRows[2]).toMatchObject({ kind: 'item', index: 3, grouped: false })
+    expect(collapsedOrchRows[3]).toMatchObject({ kind: 'item', index: 4, turnEnd: true })
+
+    const peerAndLimitItems: Item[] = [
+      { kind: 'user', messageId: 'm-h1', text: 'coordinate with backend' },
+      said('Sent request to backend thread.'),
+      {
+        kind: 'user',
+        messageId: 'm-peer-1',
+        source: 'peer',
+        text: 'Backend ready',
+        from: { agentId: 'b1', title: 'Backend' },
+      },
+      { kind: 'error', message: 'usage limit' },
+      { kind: 'user', messageId: 'm-lim-1', source: 'limit', text: 'Continue' },
+      said('All coordinated.'),
+    ]
+    const peerRail = turns(peerAndLimitItems, (s) => s)
+    expect(peerRail).toHaveLength(1)
+    expect(peerRail[0]).toEqual({ index: 0, message: 'coordinate with backend', reply: 'All coordinated.' })
+    expect(lastTurnStart(peerAndLimitItems)).toBe(0)
+    expect(turnStart(peerAndLimitItems, 5)).toBe(1)
+
+    const trailingCleanupOrch: Item[] = [
+      { kind: 'user', messageId: 'm-c1', text: 'implement feature' },
+      mcp('c-d2', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }),
+      {
+        kind: 'user',
+        messageId: 'm-del-2',
+        source: 'orchestration',
+        text: 'Worker result: Impl (codex, completed)',
+        orchestration: {
+          workers: [{ workerId: 'w2', label: 'Impl', provider: 'codex', status: 'completed' }],
+        },
+      },
+      said('Merged the feature cleanly.'),
+      mcp('c-apply', 'aries_orch', { type: 'unknown', input: { action: 'apply', workerId: 'w2' } }, 'completed'),
+      mcp('c-clean', 'aries_orch', { type: 'unknown', input: { action: 'cleanup', workerId: 'w2' } }, 'completed'),
+    ]
+    const trailingSettled = foldAs(trailingCleanupOrch, false, {}, 'quiet')
+    expect(trailingSettled[1]).toMatchObject({ kind: 'orch', open: false })
+    expect(trailingSettled[2]).toMatchObject({ kind: 'item', index: 3, turnEnd: true })
+
+    const failedTrailingApply: Item[] = [
+      ...trailingCleanupOrch.slice(0, 4),
+      mcp('c-apply-fail', 'aries_orch', { type: 'unknown', input: { action: 'apply', workerId: 'w2' } }, 'failed'),
+    ]
+    const failedTrailingRows = foldAs(failedTrailingApply, false, {}, 'quiet')
+    expect(failedTrailingRows[1]).toMatchObject({ kind: 'orch', open: true })
   })
 
   it('prefers deduplicated stableItemId over duplicate messageId for time, turn-meta, thought, and orch keys', () => {

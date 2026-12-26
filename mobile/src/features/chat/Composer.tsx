@@ -10,7 +10,14 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { type Queued, sentSegments } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
 import { mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
-import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
+import {
+  type Agent,
+  isBusyOrWaiting,
+  isRunning,
+  isWaitingOnWorkers,
+  type Provider,
+  providerFamily,
+} from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { native, type Native } from '@aries/core/slash'
 import { splitConversationMentions } from '@aries/core/text'
@@ -465,6 +472,8 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const [caret, setCaret] = useState(0)
   const [dispatching, setDispatching] = useState(false)
   const running = isRunning(agent)
+  const waiting = isWaitingOnWorkers(agent)
+  const active = running || waiting
 
   const submitCtxRef = useRef({ agent, cwd, fam, providers, dispatching })
   submitCtxRef.current = { agent, cwd, fam, providers, dispatching }
@@ -472,7 +481,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const submit = useCallback(
     (target: Agent) => {
       const { cwd: currentCwd, fam: currentFam, providers: currentProviders } = submitCtxRef.current
-      const isLive = isRunning(target)
+      const isLive = isBusyOrWaiting(target)
       const currentText = useChat.getState().drafts[key] ?? ''
       const attached = useChat.getState().attachments[key] ?? NO_LIST
       const rawMsg = messageOf(key)
@@ -552,7 +561,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
   const canSend = useCanSend(key)
   const dictating = useDictating(key)
-  const idleEmpty = !running && !hasDraft && !canSend && !dispatching && !dictating
+  const idleEmpty = !active && !hasDraft && !canSend && !dispatching && !dictating
   const suggestion = idleEmpty ? agent.promptSuggestion : undefined
   const habitItems = useMemo(
     () => (idleEmpty ? visibleHabitSuggestions(agent.habitSuggestions, agent.promptSuggestion) : []),
@@ -569,7 +578,11 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
   )
 
   const attachSlot = useMemo(() => <AttachButton chatKey={key} />, [key])
-  const placeholder = running ? t('Working · a message waits for this turn') : t('Message')
+  const placeholder = running
+    ? t('Working · a message waits for this turn')
+    : waiting
+      ? t('Waiting on sub-agents…')
+      : t('Message')
   const fieldSlot = useMemo(
     () => (
       <ChipInput
@@ -591,11 +604,11 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
       <>
         <ModelChip family={fam} provider={agent.provider} label={chip} onPress={openOptions} />
         <MicButton chatKey={key} />
-        {running && !canSend ? (
+        {active && !canSend ? (
           <Pressable
             onPress={stopAgent}
             accessibilityRole="button"
-            accessibilityLabel={t('Stop')}
+            accessibilityLabel={waiting && !running ? t('Stop waiting') : t('Stop')}
             className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
           >
             <View className="size-3 rounded-sm bg-background" />
@@ -605,7 +618,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
         )}
       </>
     ),
-    [fam, agent.provider, chip, openOptions, key, running, canSend, stopAgent, send, dispatching],
+    [fam, agent.provider, chip, openOptions, key, active, waiting, running, canSend, stopAgent, send, dispatching],
   )
 
   return (

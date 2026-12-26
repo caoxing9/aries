@@ -1846,16 +1846,17 @@ fn build_cli_args(start: &Start) -> Vec<String> {
             "--fork-session".to_owned(),
         ]);
     }
-    // Preserve parent's cached system prompt prefix byte-for-byte during native fork;
-    // attach system instructions / portable fallback context only on fresh sessions.
-    if !forking
-        && start.session.is_none()
-        && let Some(extra) = super::join_instructions(
-            start.append_system_prompt.as_deref(),
-            start.fork_fallback_context.as_deref(),
-        )
-    {
-        args.extend(["--append-system-prompt".to_owned(), extra]);
+    if !forking {
+        let fallback = start
+            .session
+            .is_none()
+            .then_some(start.fork_fallback_context.as_deref())
+            .flatten();
+        if let Some(extra) =
+            super::join_instructions(start.append_system_prompt.as_deref(), fallback)
+        {
+            args.extend(["--append-system-prompt".to_owned(), extra]);
+        }
     }
     if start.orchestration.borrowed {
         args.extend(crate::borrow::claude_args(start));
@@ -2360,5 +2361,38 @@ exec sleep 30"#,
         standard.access_policy = crate::provider::AccessPolicy::Standard;
         standard.sync_mode("acceptEdits");
         assert_eq!(effective_cli_mode(&standard), "acceptEdits");
+    }
+
+    #[test]
+    fn cli_args_preserve_append_system_prompt_on_fresh_and_resumed_sessions() {
+        let mut fresh = test_start();
+        fresh.append_system_prompt = Some("  orchestration rules  ".into());
+        let fresh_args = build_cli_args(&fresh);
+        assert!(
+            fresh_args
+                .windows(2)
+                .any(|w| w == ["--append-system-prompt", "orchestration rules"])
+        );
+
+        let mut resumed = test_start();
+        resumed.session = Some("existing-sid".into());
+        resumed.append_system_prompt = Some("  orchestration rules  ".into());
+        resumed.fork_fallback_context = Some("stale fallback brief".into());
+        let resumed_args = build_cli_args(&resumed);
+        assert!(
+            resumed_args
+                .windows(2)
+                .any(|w| w == ["--resume", "existing-sid"])
+        );
+        assert!(!resumed_args.contains(&"--fork-session".to_owned()));
+        let sys_idx = resumed_args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .expect("append-system-prompt on resume");
+        assert_eq!(resumed_args[sys_idx + 1], "orchestration rules");
+
+        resumed.append_system_prompt = Some("   ".into());
+        let resumed_blank = build_cli_args(&resumed);
+        assert!(!resumed_blank.contains(&"--append-system-prompt".to_owned()));
     }
 }

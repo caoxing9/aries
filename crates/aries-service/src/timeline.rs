@@ -466,7 +466,7 @@ impl Timeline {
             .map(|row| row.start)
     }
 
-    /// What the agent last said.
+    #[cfg(test)]
     pub fn last_reply(&self) -> Option<&str> {
         self.rows
             .iter()
@@ -475,25 +475,205 @@ impl Timeline {
             .and_then(|row| row.item["text"].as_str())
     }
 
-    /// All assistant message text produced during the latest turn (since the last
-    /// `user_message`), joined with blank lines so tool calls between blocks do not
-    /// hide an earlier detailed report behind a short trailing `"Done."`.
-    pub fn last_turn_reply(&self) -> Option<String> {
+    fn turn_slice(&self, message_id: Option<&str>) -> &[Row] {
+        if let Some(target_id) = message_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Some(start_idx) = self.rows.iter().rposition(|row| {
+                row.item["type"] == "user_message"
+                    && row.item["messageId"].as_str() == Some(target_id)
+            })
+        {
+            let body_start = start_idx + 1;
+            let body_end = self.rows[body_start..]
+                .iter()
+                .position(|row| row.item["type"] == "user_message")
+                .map_or(self.rows.len(), |offset| body_start + offset);
+            return &self.rows[body_start..body_end];
+        }
         let start = self
             .rows
             .iter()
             .rposition(|row| row.item["type"] == "user_message")
             .map_or(0, |idx| idx + 1);
-        let parts: Vec<&str> = self.rows[start..]
+        &self.rows[start..]
+    }
+
+    pub fn latest_turn_items(&self) -> impl Iterator<Item = &Value> {
+        self.turn_slice(None).iter().map(|row| &row.item)
+    }
+
+    pub fn turn_reply_for(&self, message_id: &str) -> Option<String> {
+        let parts: Vec<&str> = self
+            .turn_slice(Some(message_id))
             .iter()
             .filter(|row| row.item["type"] == "assistant_message")
             .filter_map(|row| row.item["text"].as_str().map(str::trim))
             .filter(|text| !text.is_empty())
             .collect();
-        if !parts.is_empty() {
-            return Some(parts.join("\n\n"));
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    pub fn last_turn_reply(&self) -> Option<String> {
+        let parts: Vec<&str> = self
+            .turn_slice(None)
+            .iter()
+            .filter(|row| row.item["type"] == "assistant_message")
+            .filter_map(|row| row.item["text"].as_str().map(str::trim))
+            .filter(|text| !text.is_empty())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    pub fn turn_tool_summary(&self, message_id: Option<&str>) -> Value {
+        let slice = self.turn_slice(message_id);
+        let mut total_calls: usize = 0;
+        let mut failed_calls: usize = 0;
+        let mut edited_files: Vec<String> = Vec::new();
+        let mut commands: Vec<Value> = Vec::new();
+        let mut last_error: Option<String> = None;
+
+        for row in slice {
+            match row.item["type"].as_str() {
+                Some("tool_call") => {
+                    total_calls += 1;
+                    let status = row.item["status"].as_str().unwrap_or("completed");
+                    let err_field = row.item["error"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if status == "failed" || err_field.is_some() {
+                        failed_calls += 1;
+                        if let Some(msg) = err_field.or_else(|| {
+                            row.item
+                                .pointer("/detail/output")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        }) {
+                            last_error = Some(clip_chars(msg.lines().next().unwrap_or(msg), 180));
+                        }
+                    }
+                    let detail = &row.item["detail"];
+                    match detail["type"].as_str() {
+                        Some("edit" | "write") => {
+                            if let Some(fp) = detail["filePath"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                && !edited_files.iter().any(|existing| existing == fp)
+                                && edited_files.len() < 12
+                            {
+                                edited_files.push(fp.to_owned());
+                            }
+                        }
+                        Some("shell") => {
+                            if let Some(cmd) = detail["command"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                let mut entry = json!({
+                                    "command": clip_chars(cmd, 120),
+                                    "status": status,
+                                });
+                                if let Some(code) = detail["exitCode"].as_i64() {
+                                    entry["exitCode"] = json!(code);
+                                }
+                                if commands.len() >= 6 {
+                                    commands.remove(0);
+                                }
+                                commands.push(entry);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some("policy_denied") => {
+                    failed_calls += 1;
+                    if let Some(msg) = row.item["message"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        last_error = Some(clip_chars(msg, 180));
+                    }
+                }
+                Some("error") => {
+                    if let Some(msg) = row.item["message"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        last_error = Some(clip_chars(msg, 180));
+                    }
+                }
+                _ => {}
+            }
         }
-        self.last_reply().map(str::to_owned)
+
+        let mut out = json!({
+            "totalCalls": total_calls,
+            "failedCalls": failed_calls,
+        });
+        if !edited_files.is_empty() {
+            out["editedFiles"] = json!(edited_files);
+        }
+        if !commands.is_empty() {
+            out["commands"] = json!(commands);
+        }
+        if let Some(err) = last_error {
+            out["lastError"] = json!(err);
+        }
+        out
+    }
+
+    pub fn current_turn_activity(&self) -> Value {
+        let slice = self.turn_slice(None);
+        let mut tool_call_count: usize = 0;
+        let mut has_assistant_text = false;
+        let mut running_tool: Option<Value> = None;
+        let mut last_tool: Option<Value> = None;
+
+        for row in slice {
+            match row.item["type"].as_str() {
+                Some("assistant_message")
+                    if row.item["text"]
+                        .as_str()
+                        .is_some_and(|t| !t.trim().is_empty()) =>
+                {
+                    has_assistant_text = true;
+                }
+                Some("tool_call") => {
+                    tool_call_count += 1;
+                    let name = row.item["name"].as_str().unwrap_or("tool");
+                    let status = row.item["status"].as_str().unwrap_or("completed");
+                    let target = tool_target_preview(&row.item["detail"]);
+                    let mut entry = json!({
+                        "name": name,
+                        "status": status,
+                    });
+                    if let Some(t) = target {
+                        entry["target"] = json!(t);
+                    }
+                    if status == "running" {
+                        running_tool = Some(entry.clone());
+                    }
+                    last_tool = Some(entry);
+                }
+                _ => {}
+            }
+        }
+
+        let mut out = json!({
+            "toolCallCount": tool_call_count,
+            "hasAssistantText": has_assistant_text,
+        });
+        if let Some(rt) = running_tool {
+            out["runningTool"] = rt;
+        }
+        if let Some(lt) = last_tool {
+            out["lastTool"] = lt;
+        }
+        out
     }
 
     /// Detects when a turn ended abruptly on a policy/permission denial (or with
@@ -698,6 +878,40 @@ impl Timeline {
             page["earlier"] = self.earlier(&rows);
         }
         page
+    }
+}
+
+fn clip_chars(s: &str, max: usize) -> String {
+    let mut out: String = s.chars().take(max).collect();
+    if s.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+fn tool_target_preview(detail: &Value) -> Option<String> {
+    match detail["type"].as_str() {
+        Some("shell") => detail["command"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| clip_chars(s, 100)),
+        Some("read" | "edit" | "write") => detail["filePath"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| clip_chars(s, 120)),
+        Some("search") => detail["query"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| clip_chars(s, 100)),
+        Some("fetch") => detail["url"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| clip_chars(s, 120)),
+        _ => None,
     }
 }
 
@@ -944,5 +1158,76 @@ mod tests {
         assert!(!failing.has_unsaved());
         let recovered = Timeline::load(blocked).unwrap();
         assert_eq!(recovered.sent("k1"), Some(1));
+    }
+
+    #[test]
+    fn last_turn_reply_never_falls_back_to_prior_turn_when_latest_turn_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        rows.push(&json!({"type":"user_message","text":"turn 1","messageId":"m1"}));
+        rows.push(&json!({"type":"assistant_message","text":"TURN_1_ANSWER"}));
+        assert_eq!(rows.last_turn_reply().as_deref(), Some("TURN_1_ANSWER"));
+
+        rows.push(&json!({"type":"user_message","text":"turn 2","messageId":"m2"}));
+        rows.push(&json!({"type":"tool_call","callId":"c2","name":"shell","status":"failed","detail":{"type":"shell","command":"false","exitCode":1,"output":"boom"}}));
+        assert_eq!(rows.last_turn_reply(), None);
+        assert_eq!(rows.turn_reply_for("m1").as_deref(), Some("TURN_1_ANSWER"));
+        assert_eq!(rows.turn_reply_for("m2"), None);
+    }
+
+    #[test]
+    fn turn_reply_for_and_tool_summary_scope_strictly_to_target_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        rows.push(&json!({"type":"user_message","text":"turn 1","messageId":"m1"}));
+        rows.push(&json!({"type":"tool_call","callId":"c1","name":"Edit","status":"completed","detail":{"type":"edit","filePath":"src/old.rs"}}));
+        rows.push(&json!({"type":"assistant_message","text":"old reply"}));
+        rows.push(&json!({"type":"user_message","text":"turn 2","messageId":"m2"}));
+        rows.push(&json!({"type":"tool_call","callId":"c2","name":"shell","status":"completed","detail":{"type":"shell","command":"cargo test","exitCode":0}}));
+        rows.push(&json!({"type":"tool_call","callId":"c3","name":"Edit","status":"completed","detail":{"type":"edit","filePath":"src/new.rs"}}));
+        rows.push(&json!({"type":"tool_call","callId":"c4","name":"shell","status":"failed","detail":{"type":"shell","command":"cargo clippy","exitCode":101,"output":"warning denied"}}));
+        rows.push(&json!({"type":"assistant_message","text":"new reply"}));
+
+        assert_eq!(rows.turn_reply_for("m1").as_deref(), Some("old reply"));
+        assert_eq!(rows.turn_reply_for("m2").as_deref(), Some("new reply"));
+
+        let s1 = rows.turn_tool_summary(Some("m1"));
+        assert_eq!(s1["totalCalls"], 1);
+        assert_eq!(s1["failedCalls"], 0);
+        assert_eq!(s1["editedFiles"], json!(["src/old.rs"]));
+
+        let s2 = rows.turn_tool_summary(Some("m2"));
+        assert_eq!(s2["totalCalls"], 3);
+        assert_eq!(s2["failedCalls"], 1);
+        assert_eq!(s2["editedFiles"], json!(["src/new.rs"]));
+        assert_eq!(s2["commands"].as_array().unwrap().len(), 2);
+        assert!(s2["lastError"].as_str().unwrap().contains("warning denied"));
+    }
+
+    #[test]
+    fn current_turn_activity_reports_running_tool_and_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        rows.push(&json!({"type":"user_message","text":"work","messageId":"m1"}));
+        rows.push(&json!({"type":"tool_call","callId":"c1","name":"shell","status":"completed","detail":{"type":"shell","command":"git status"}}));
+        rows.push(&json!({"type":"tool_call","callId":"c2","name":"shell","status":"running","detail":{"type":"shell","command":"cargo test --workspace"}}));
+
+        let active = rows.current_turn_activity();
+        assert_eq!(active["toolCallCount"], 2);
+        assert_eq!(active["hasAssistantText"], false);
+        assert_eq!(active["runningTool"]["name"], "shell");
+        assert!(
+            active["runningTool"]["target"]
+                .as_str()
+                .unwrap()
+                .contains("cargo test")
+        );
+
+        rows.push(&json!({"type":"tool_call","callId":"c2","name":"shell","status":"completed","detail":{"type":"shell","command":"cargo test --workspace","exitCode":0}}));
+        rows.push(&json!({"type":"assistant_message","text":"all passed"}));
+        let done = rows.current_turn_activity();
+        assert!(done["runningTool"].is_null());
+        assert_eq!(done["lastTool"]["name"], "shell");
+        assert_eq!(done["hasAssistantText"], true);
     }
 }

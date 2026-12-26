@@ -4,7 +4,11 @@ import {
   autoResolveSecondsLeft,
   boardOf,
   bubbledPendingOf,
+  isBusyOrWaiting,
   isSupervisedWorker,
+  isWaitingOnWorkers,
+  isWorkerActionableForApply,
+  MAX_CONSECUTIVE_WORKER_FAILURES,
   permissionOf,
   type Provider,
   providerAliasBadge,
@@ -13,7 +17,6 @@ import {
   providerOf,
   providerTrailOf,
   supervisedWorkersOf,
-  isWorkerActionableForApply,
   workerExecutionReason,
   workerOutcome,
 } from './model'
@@ -359,6 +362,148 @@ describe('agentOf', () => {
     expect(workerOutcome(worker!)).toBe('interrupted')
     expect(workerExecutionReason(worker!)).toBe('Use permitted read tools')
     expect(isWorkerActionableForApply(worker!)).toBe(true)
+  })
+
+  it('parses worker projection activity, lastFailure, and queuedFollowups cleanly', () => {
+    const worker = agentOf({
+      id: 'w-proj',
+      provider: 'codex',
+      cwd: '/tmp/wt',
+      status: 'error',
+      queuedFollowups: 2,
+      activity: {
+        toolCallCount: 4,
+        hasAssistantText: false,
+        runningTool: { name: 'shell', status: 'running', target: 'cargo test' },
+        lastTool: { name: 'read', status: 'completed', target: 'src/lib.rs' },
+        silentSecs: 12,
+      },
+      lastFailure: {
+        reason: 'usage_limit',
+        retryable: true,
+        detail: 'Rate limit reached',
+        at: '2026-12-26T01:00:00Z',
+        resetAt: '2026-12-26T12:00:00Z',
+      },
+      workerState: {
+        phase: 'failed',
+        queuedFollowups: 2,
+        activity: { silentSecs: 12 },
+        lastFailure: {
+          reason: 'usage_limit',
+          retryable: true,
+          detail: 'Rate limit reached',
+          resetAt: '2026-12-26T12:00:00Z',
+        },
+      },
+    })!
+    expect(worker.queuedFollowups).toBe(2)
+    expect(worker.activity).toEqual({
+      toolCallCount: 4,
+      hasAssistantText: false,
+      runningTool: { name: 'shell', status: 'running', target: 'cargo test' },
+      lastTool: { name: 'read', status: 'completed', target: 'src/lib.rs' },
+      silentSecs: 12,
+    })
+    expect(worker.lastFailure).toEqual({
+      reason: 'usage_limit',
+      retryable: true,
+      detail: 'Rate limit reached',
+      at: '2026-12-26T01:00:00Z',
+      resetAt: '2026-12-26T12:00:00Z',
+    })
+    expect(worker.workerState?.queuedFollowups).toBe(2)
+    expect(worker.workerState?.activity).toEqual({ silentSecs: 12 })
+    expect(workerExecutionReason(worker)).toBe('Rate limit reached')
+  })
+})
+
+describe('isWaitingOnWorkers, isBusyOrWaiting, and isWorkerActionableForApply', () => {
+  it('classifies waiting and busy states from waitingOnWorkers, execution phase, status, and archived', () => {
+    const idle = agentOf({ id: 'p1', provider: 'claude', cwd: '/w', status: 'idle' })!
+    const running = { ...idle, status: 'running' }
+    const initializing = { ...idle, status: 'initializing' }
+    const waitingCount = { ...idle, waitingOnWorkers: 2 }
+    const waitingPhase = { ...idle, execution: { phase: 'waiting' } }
+    const archivedWaiting = { ...waitingCount, archived: true }
+    const archivedPhase = { ...waitingPhase, archived: true }
+
+    expect(isWaitingOnWorkers(idle)).toBe(false)
+    expect(isBusyOrWaiting(idle)).toBe(false)
+    expect(isWaitingOnWorkers(running)).toBe(false)
+    expect(isBusyOrWaiting(running)).toBe(true)
+    expect(isBusyOrWaiting(initializing)).toBe(true)
+    expect(isWaitingOnWorkers(waitingCount)).toBe(true)
+    expect(isBusyOrWaiting(waitingCount)).toBe(true)
+    expect(isWaitingOnWorkers(waitingPhase)).toBe(true)
+    expect(isBusyOrWaiting(waitingPhase)).toBe(true)
+    expect(isWaitingOnWorkers(archivedWaiting)).toBe(false)
+    expect(isBusyOrWaiting(archivedWaiting)).toBe(false)
+    expect(isWaitingOnWorkers(archivedPhase)).toBe(false)
+  })
+
+  it('unlocks agent-managed deliverables when parent is idle and trusts explicit workerState deliverable', () => {
+    const baseParent = agentOf({ id: 'p1', provider: 'claude', cwd: '/w', status: 'idle' })!
+    const worker = agentOf({
+      id: 'w1',
+      parentAgentId: 'p1',
+      provider: 'codex',
+      cwd: '/w/wt',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        managedBy: 'agent',
+        notifyParent: true,
+        diffStat: { additions: 10, deletions: 2, files: ['src/a.ts'] },
+      },
+    })!
+
+    expect(isWorkerActionableForApply(worker, baseParent)).toBe(true)
+    expect(isWorkerActionableForApply(worker)).toBe(true)
+    expect(isWorkerActionableForApply(worker, { ...baseParent, archived: true })).toBe(true)
+    expect(isWorkerActionableForApply(worker, { ...baseParent, status: 'error' })).toBe(true)
+    expect(isWorkerActionableForApply(worker, { ...baseParent, collaborationStopped: true })).toBe(true)
+    expect(
+      isWorkerActionableForApply(worker, {
+        ...baseParent,
+        status: 'running',
+        consecutiveWorkerFailures: MAX_CONSECUTIVE_WORKER_FAILURES,
+      }),
+    ).toBe(true)
+    expect(
+      isWorkerActionableForApply(
+        { ...worker, lineage: { ...worker.lineage, notifyParent: false } },
+        { ...baseParent, status: 'running' },
+      ),
+    ).toBe(true)
+
+    expect(isWorkerActionableForApply(worker, { ...baseParent, status: 'running' })).toBe(false)
+    expect(isWorkerActionableForApply(worker, { ...baseParent, waitingOnWorkers: 1 })).toBe(false)
+    expect(isWorkerActionableForApply(worker, { ...baseParent, execution: { phase: 'waiting' } })).toBe(false)
+    expect(isWorkerActionableForApply(worker, { ...baseParent, pendingInboxCount: 1 })).toBe(false)
+    expect(
+      isWorkerActionableForApply(worker, {
+        ...baseParent,
+        status: 'error',
+        continueAt: '2026-12-26T12:00:00Z',
+      }),
+    ).toBe(false)
+
+    expect(
+      isWorkerActionableForApply(
+        { ...worker, workerState: { deliverable: { kind: 'worktree', owner: 'agent', actionable: false } } },
+        baseParent,
+      ),
+    ).toBe(false)
+    expect(
+      isWorkerActionableForApply(
+        { ...worker, workerState: { deliverable: { kind: 'worktree', owner: 'user', actionable: true } } },
+        { ...baseParent, status: 'running' },
+      ),
+    ).toBe(true)
   })
 })
 

@@ -98,6 +98,10 @@ pub struct State {
     /// Coalesced worker completion deliveries waiting for their parent agent.
     #[serde(default)]
     pub inbox: BTreeMap<String, Vec<Value>>,
+    #[serde(default)]
+    pub operations: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub worker_queues: BTreeMap<String, Vec<Value>>,
     /// Lazily created collaboration board metadata keyed by root agent id.
     #[serde(default)]
     pub boards: BTreeMap<String, Value>,

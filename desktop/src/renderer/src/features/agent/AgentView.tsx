@@ -8,7 +8,14 @@ import {
   MODEL_MENTION_PREFIX,
   parseLeadingModelMentions,
 } from '@aries/core/mentions'
-import { type Agent, bubbledPendingOf, isRunning, providerFamily, supervisedWorkersOf } from '@aries/core/model'
+import {
+  type Agent,
+  bubbledPendingOf,
+  isRunning,
+  isWaitingOnWorkers,
+  providerFamily,
+  supervisedWorkersOf,
+} from '@aries/core/model'
 import { resolvePanelSelectedChild } from '@aries/core/subagents'
 import {
   createAgent,
@@ -91,6 +98,8 @@ export function AgentView({ agent }: { agent: Agent }) {
   }, [workers, agent, dockedWorkerId])
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
+  const waiting = isWaitingOnWorkers(agent)
+  const active = running || waiting
   const scroller = useRef<HTMLDivElement>(null)
   const [scrollbar, setScrollbar] = useState(0)
   useEffect(() => {
@@ -143,7 +152,7 @@ export function AgentView({ agent }: { agent: Agent }) {
     const direct = parseLeadingModelMentions(out.message, allProviders)
     const attached = attachmentsOf(agent.id)
     const behavior = useConversation.getState().sendNextAs ?? useSettings.getState().sendBehavior
-    const issue = mentionIssue(direct, out.text, allProviders, attached, { queued: running && behavior === 'queue' })
+    const issue = mentionIssue(direct, out.text, allProviders, attached, { queued: active && behavior === 'queue' })
     if (issue) {
       setSendNextAs(null)
       notify(issue, 'error')
@@ -281,10 +290,12 @@ export function AgentView({ agent }: { agent: Agent }) {
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} model={agent.model} />
-        <HabitSuggestionsBar key={agent.id} agent={agent} hidden={running || dispatching || bubbled.length > 0} />
+        <HabitSuggestionsBar key={agent.id} agent={agent} hidden={active || dispatching || bubbled.length > 0} />
         <Composer
           ctx={{ key: agent.id, cwd, agentId: agent.id, provider: agent.provider }}
-          placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}
+          placeholder={
+            running ? placeholderWhileWorking() : waiting ? t('Waiting on sub-agents…') : t('Message the agent…')
+          }
           onSubmit={submit}
           onSubmitAs={(out, behavior) => {
             setSendNextAs(behavior === 'inverted' ? invertedBehavior() : behavior)
@@ -293,7 +304,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           onStop={stop}
           onEscape={() => escapeComposer(agent)}
           onSendQueued={() => steerFirstQueued(agent.id)}
-          running={running}
+          running={active}
           busy={dispatching}
           autoFocus
           suggestion={agent.promptSuggestion}

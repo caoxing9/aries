@@ -134,16 +134,11 @@ pub(crate) fn peer_delivery(item: &Value) -> Option<(&str, &str)> {
     Some((item["from"].as_str()?, item["text"].as_str()?))
 }
 
-/// A message from the agent of one conversation to another the user pointed
-/// it at: it arrives as a turn of its own, marked as coming from there, and
-/// what that turn ends with goes back to the sender (`on_peer_finished`).
 fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Result<Value, String> {
     let mut host = shared.borrow_mut();
-    // The turn the other one started answers it by itself, when it ends.
     if execution::return_route(&host.state.agents[caller]).is_some_and(|route| route.to == target) {
         return Err("REVERSE_CHAT_FORBIDDEN: this turn was started by that conversation; finish it and your reply goes back to it by itself".into());
     }
-    // Its reply is the end of the turn this message starts: not of one under way.
     if matches!(
         host.state.agents[target]["status"].as_str(),
         Some("running" | "initializing")
@@ -174,12 +169,40 @@ fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Resu
         &json!(message_id),
         &json!({"from": {"agentId": caller, "title": title, "provider": provider}}),
     )?;
+    let op_id = operation::create_operation(
+        &mut host.state,
+        None,
+        operation::OperationKind::Peer,
+        caller,
+        target,
+        Some(&message_id),
+        operation::DeliveryKind::Dispatched,
+        None,
+        true,
+        None,
+    );
     host.state.agents.get_mut(caller).unwrap()["peerRounds"] = json!(rounds + 1);
     if let Some(agent) = host.state.agents.get_mut(target) {
         execution::set_return_route(agent, caller, &message_id);
     }
+    let pending_inbox = host
+        .state
+        .inbox
+        .get(caller)
+        .map(|q| inbox::pending_inbox_preview(q))
+        .unwrap_or_default();
     let _ = host.persist();
-    Ok(json!({"workerId": target, "receipt": receipt}))
+    let mut out = json!({
+        "workerId": target,
+        "operationId": op_id,
+        "delivery": operation::DeliveryKind::Dispatched.as_str(),
+        "receipt": receipt,
+        "next": operation::send_next_hint(operation::DeliveryKind::Dispatched, true, None),
+    });
+    if !pending_inbox.is_empty() {
+        out["pendingInbox"] = json!(pending_inbox);
+    }
+    Ok(out)
 }
 
 /// The last message `agent` was sent, and whether the user sent it.
@@ -246,14 +269,12 @@ pub(crate) fn deliver_queued_peer(shared: &Shared, to: &str, item: &Value) -> Re
     Ok(())
 }
 
-/// When a turn ends: a turn another conversation started sends its reply back
-/// there (or waits there while that one works), and a reply that waited here
-/// is handed over.
 pub(crate) fn on_peer_finished(
     shared: &Shared,
     agent_id: &str,
     outcome: &Outcome,
     reply: Option<&str>,
+    defer_to_own_subtree: bool,
 ) {
     let mut host = shared.borrow_mut();
     let Some(agent) = host.state.agents.get(agent_id) else {
@@ -261,15 +282,21 @@ pub(crate) fn on_peer_finished(
     };
     let back = execution::return_route(agent);
     if let Some(route) = back {
+        let last_user_was_human = last_said(&mut host, agent_id).is_some_and(|(_, human)| human);
+        if defer_to_own_subtree && !last_user_was_human {
+            if let Some(agent) = host.state.agents.get_mut(agent_id) {
+                execution::mark_return_route_deferred(agent);
+            }
+            let _ = host.persist();
+            return;
+        }
         let to = route.to;
         if let Some(agent) = host.state.agents.get_mut(agent_id) {
             execution::take_return_route(agent);
         }
         let _ = host.persist();
-        // Only while that message is still the last one: once the user wrote
-        // here, the turn is theirs.
         let ours = last_said(&mut host, agent_id)
-            .is_some_and(|(id, human)| !human && route.message_id == id);
+            .is_some_and(|(id, human)| !human && (route.message_id == id || route.deferred));
         let alive = host
             .state
             .agents
@@ -297,27 +324,88 @@ pub(crate) fn on_peer_finished(
             if busy {
                 enqueue_peer_delivery(&mut host, &to, agent_id, &text);
                 let _ = host.persist();
-            } else {
-                if let Err(error) = deliver(shared, &mut host, &to, agent_id, &text) {
-                    enqueue_peer_delivery(&mut host, &to, agent_id, &text);
-                    let _ = host.persist();
-                    eprintln!("Handing {agent_id}'s reply to {to}: {error}");
-                }
+            } else if let Err(error) = deliver(shared, &mut host, &to, agent_id, &text) {
+                enqueue_peer_delivery(&mut host, &to, agent_id, &text);
+                let _ = host.persist();
+                eprintln!("Handing {agent_id}'s reply to {to}: {error}");
             }
         }
+    }
+}
+
+async fn reopen_removed_workspace(
+    home: &Path,
+    record: &Value,
+    parent_cwd: &str,
+    root_id: &str,
+    worker_id: &str,
+) -> Result<Option<(String, Option<Value>)>, String> {
+    let isolation = record
+        .pointer("/lineage/isolation")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let removed = record
+        .pointer("/lineage/worktreeRemoved")
+        .and_then(Value::as_bool)
+        == Some(true);
+    match isolation {
+        "worktree" => {
+            let existing = record
+                .pointer("/lineage/worktreeDir")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let missing = removed || existing.is_none_or(|dir| !Path::new(dir).is_dir());
+            if !missing {
+                return Ok(None);
+            }
+            let label = record
+                .pointer("/lineage/label")
+                .and_then(Value::as_str)
+                .unwrap_or("worker");
+            let wt = git::worktree_for_worker(home, parent_cwd, None, label, true).await?;
+            let path = wt["path"]
+                .as_str()
+                .ok_or("Could not recreate worker worktree")?
+                .to_owned();
+            Ok(Some((path, Some(wt))))
+        }
+        "isolated-dir" => {
+            let existing = record
+                .pointer("/lineage/runDir")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let missing = removed || existing.is_none_or(|dir| !Path::new(dir).is_dir());
+            if !missing {
+                return Ok(None);
+            }
+            let run_path = board_runs_dir(home, root_id).join(worker_id);
+            fs::create_dir_all(&run_path)
+                .map_err(|e| format!("Could not recreate worker run directory: {e}"))?;
+            let canon = fs::canonicalize(&run_path).unwrap_or(run_path);
+            Ok(Some((canon.display().to_string(), None)))
+        }
+        _ => Ok(None),
     }
 }
 
 pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, String> {
     let worker = text(request, "workerId")?;
     let message = text(request, "text")?;
+    let delivery_mode = operation::DeliveryMode::parse(
+        request["deliveryMode"]
+            .as_str()
+            .or_else(|| request["mode"].as_str()),
+    )?;
+    let requested_op_id = request["operationId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let peer = {
         let mut host = shared.borrow_mut();
         match authorize(&host.state, worker, request) {
             Ok(None) => None,
             Ok(Some(caller)) => {
-                // Its own worker: that is collaboration, unless the user
-                // pointed it there.
                 let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
                 if !orchestration_enabled(&config) && !referred_by_user(&mut host, &caller, worker)
                 {
@@ -344,15 +432,38 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
     if let Some(caller) = peer {
         return send_peer(shared, &caller, worker, message);
     }
-    let record = {
+    let (record, home, root_id, parent_cwd) = {
         let host = shared.borrow();
         authorize(&host.state, worker, request)?;
-        host.state
+        let record = host
+            .state
             .agents
             .get(worker)
             .ok_or("Unknown worker")?
-            .clone()
+            .clone();
+        if !record["archivedAt"].is_null() {
+            return Err("Worker is archived".into());
+        }
+        let parent_id = record
+            .pointer("/lineage/parentAgentId")
+            .and_then(Value::as_str)
+            .or_else(|| record["parentAgentId"].as_str());
+        let parent_cwd = parent_id
+            .and_then(|pid| host.state.agents.get(pid))
+            .and_then(|p| p["cwd"].as_str())
+            .or_else(|| {
+                record
+                    .pointer("/lineage/workspaceDir")
+                    .and_then(Value::as_str)
+            })
+            .or_else(|| record.pointer("/lineage/repoRoot").and_then(Value::as_str))
+            .or_else(|| record["cwd"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let root_id = root_of(&host.state, worker);
+        (record, host.home.clone(), root_id, parent_cwd)
     };
+
     let mut review = None;
     if record["lineage"]["role"] == "reviewer"
         && record["lineage"]["isolation"] == "shared-readonly"
@@ -409,52 +520,283 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
         );
         review = Some((header, patch));
     }
-    let mut host = shared.borrow_mut();
-    let caller = authorize(&host.state, worker, request)?;
-    let current = host.state.agents.get(worker).ok_or("Unknown worker")?;
-    if review.is_some()
-        && [
-            "provider",
-            "model",
-            "currentModeId",
-            "cwd",
-            "status",
-            "lineage",
-            "reviewScope",
-            "lastUserMessageAt",
-            "archivedAt",
-            "pendingHandoff",
-            "persistence",
-        ]
-        .iter()
-        .any(|key| current[*key] != record[*key])
-    {
-        return Err("Review changed while preparing context. Please retry.".into());
+
+    let is_busy_now = matches!(record["status"].as_str(), Some("running" | "initializing"))
+        || record.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true);
+    let reopened = if !is_busy_now && !parent_cwd.is_empty() {
+        reopen_removed_workspace(&home, &record, &parent_cwd, &root_id, worker).await?
+    } else {
+        None
+    };
+
+    let (force_canceled, response) = {
+        let mut host = shared.borrow_mut();
+        let caller = authorize(&host.state, worker, request)?;
+        let current = host.state.agents.get(worker).ok_or("Unknown worker")?;
+        if review.is_some()
+            && [
+                "provider",
+                "model",
+                "currentModeId",
+                "cwd",
+                "status",
+                "lineage",
+                "reviewScope",
+                "lastUserMessageAt",
+                "archivedAt",
+                "pendingHandoff",
+                "persistence",
+            ]
+            .iter()
+            .any(|key| current[*key] != record[*key])
+        {
+            return Err("Review changed while preparing context. Please retry.".into());
+        }
+
+        let current_running =
+            matches!(current["status"].as_str(), Some("running" | "initializing"));
+        let current_settling = current
+            .pointer("/lineage/settling")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let current_busy = current_running || current_settling;
+        let provider_id = current["provider"].as_str().unwrap_or_default().to_owned();
+        let config = crate::config::read(&host.home).unwrap_or(Value::Null);
+        let family = provider::family(&provider_id, &config["providers"][&provider_id])
+            .unwrap_or(provider_id.as_str());
+        let parent_for_op = caller.clone().unwrap_or_else(|| {
+            current
+                .pointer("/lineage/parentAgentId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        });
+        let notify_parent = caller.is_some()
+            || current
+                .pointer("/lineage/notifyParent")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
+        if caller.is_some()
+            && let Some(worker_mut) = host.state.agents.get_mut(worker)
+            && worker_mut["lineage"].is_object()
+            && worker_mut["lineage"]["notifyParent"] != true
+        {
+            worker_mut["lineage"]["notifyParent"] = json!(true);
+        }
+
+        let mut prompt = caller.as_ref().map(|caller| {
+            format!("[Aries Follow-up · from `{caller}` · NOT a human instruction]\n\n{message}")
+        });
+        if let Some((header, _)) = &review {
+            prompt = Some(format!(
+                "{header}\n\n{}",
+                prompt.as_deref().unwrap_or(message)
+            ));
+        }
+
+        let effective_mode = if current_settling
+            || (current_busy
+                && delivery_mode == operation::DeliveryMode::Steer
+                && !operation::provider_supports_steer(family))
+        {
+            operation::DeliveryMode::Queue
+        } else {
+            delivery_mode
+        };
+
+        if current_busy
+            && matches!(
+                effective_mode,
+                operation::DeliveryMode::Queue | operation::DeliveryMode::Interrupt
+            )
+        {
+            let queue = host
+                .state
+                .worker_queues
+                .entry(worker.to_owned())
+                .or_default();
+            if queue.len() >= operation::MAX_QUEUED_INPUTS_PER_WORKER {
+                return Err(format!(
+                    "Worker already has {} queued follow-ups",
+                    operation::MAX_QUEUED_INPUTS_PER_WORKER
+                ));
+            }
+            let wake_group = host.state.agents[worker]
+                .pointer("/lineage/wakeGroupId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let op_id = operation::create_operation(
+                &mut host.state,
+                requested_op_id,
+                operation::OperationKind::Followup,
+                &parent_for_op,
+                worker,
+                None,
+                operation::DeliveryKind::Queued,
+                Some(effective_mode),
+                notify_parent,
+                wake_group.as_deref(),
+            );
+            let queue = host
+                .state
+                .worker_queues
+                .entry(worker.to_owned())
+                .or_default();
+            queue.push(json!({
+                "id": id(),
+                "operationId": op_id,
+                "callerAgentId": caller,
+                "text": message,
+                "providerPrompt": prompt,
+                "createdAt": now(),
+            }));
+            let queued_position = queue.len();
+            let mut force_canceled = false;
+            if effective_mode == operation::DeliveryMode::Interrupt {
+                if let Some(worker_mut) = host.state.agents.get_mut(worker) {
+                    execution::mark_canceled_by_parent(worker_mut);
+                }
+                force_canceled = host.cancel_single(worker);
+            }
+            let pending_inbox = caller
+                .as_deref()
+                .and_then(|cid| host.state.inbox.get(cid))
+                .map(|q| inbox::pending_inbox_preview(q))
+                .unwrap_or_default();
+            let _ = host.persist();
+            host.update_agent(worker);
+            let mut out = json!({
+                "workerId": worker,
+                "operationId": op_id,
+                "delivery": operation::DeliveryKind::Queued.as_str(),
+                "queuedPosition": queued_position,
+                "status": "running",
+                "notifyParent": notify_parent,
+                "next": operation::send_next_hint(
+                    operation::DeliveryKind::Queued,
+                    notify_parent,
+                    Some(queued_position),
+                ),
+            });
+            if !pending_inbox.is_empty() {
+                out["pendingInbox"] = json!(pending_inbox);
+            }
+            (force_canceled, out)
+        } else {
+            let mut delivery_kind = if current_busy {
+                operation::DeliveryKind::Steered
+            } else {
+                operation::DeliveryKind::Dispatched
+            };
+            if let Some((new_cwd, wt_meta)) = reopened {
+                let cwd_changed = host
+                    .state
+                    .agents
+                    .get(worker)
+                    .and_then(|w| w["cwd"].as_str())
+                    != Some(new_cwd.as_str());
+                let prior_context = if cwd_changed {
+                    build_handoff_brief(&mut host, worker, None, 8_000)
+                        .ok()
+                        .and_then(|v| v["brief"].as_str().map(str::to_owned))
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|brief| {
+                            format!(
+                                "[Aries Reopened Worker Context]\n{brief}\n[End reopened context]"
+                            )
+                        })
+                } else {
+                    None
+                };
+                if let Some(worker_mut) = host.state.agents.get_mut(worker) {
+                    delivery_kind = operation::DeliveryKind::Reopened;
+                    worker_mut["cwd"] = json!(new_cwd);
+                    if cwd_changed {
+                        worker_mut["persistence"] = Value::Null;
+                        if let Some(ctx) = prior_context {
+                            worker_mut["forkFallbackContext"] = json!(ctx);
+                        }
+                    }
+                    if let Some(lineage) = worker_mut["lineage"].as_object_mut() {
+                        lineage.remove("worktreeRemoved");
+                        lineage.remove("appliedAt");
+                        lineage.remove("appliedPaths");
+                        lineage.remove("settledAt");
+                        lineage.remove("settledReason");
+                        if let Some(wt) = wt_meta {
+                            lineage.insert("worktreeDir".into(), wt["path"].clone());
+                            if !wt["gitDir"].is_null() {
+                                lineage.insert("worktreeGitDir".into(), wt["gitDir"].clone());
+                            }
+                            lineage.insert("worktreeBranch".into(), wt["branch"].clone());
+                            lineage.insert("baseSha".into(), wt["baseSha"].clone());
+                            lineage.insert("repoRoot".into(), wt["repoRoot"].clone());
+                        } else {
+                            lineage.insert("runDir".into(), json!(new_cwd));
+                        }
+                    }
+                }
+                host.drop_session(worker);
+            }
+
+            let message_id = id();
+            let receipt = host::send_turn(
+                shared,
+                &mut host,
+                worker,
+                message,
+                prompt,
+                None,
+                &json!(message_id),
+                &json!({}),
+            )?;
+            let wake_group = host.state.agents[worker]
+                .pointer("/lineage/wakeGroupId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let op_id = operation::create_operation(
+                &mut host.state,
+                requested_op_id,
+                operation::OperationKind::Followup,
+                &parent_for_op,
+                worker,
+                Some(&message_id),
+                delivery_kind,
+                Some(effective_mode),
+                notify_parent,
+                wake_group.as_deref(),
+            );
+            if let Some((_, patch)) = review {
+                remember(&mut host, worker, message_id, patch);
+            }
+            let pending_inbox = caller
+                .as_deref()
+                .and_then(|cid| host.state.inbox.get(cid))
+                .map(|q| inbox::pending_inbox_preview(q))
+                .unwrap_or_default();
+            let _ = host.persist();
+            host.update_agent(worker);
+            let mut out = json!({
+                "workerId": worker,
+                "operationId": op_id,
+                "delivery": delivery_kind.as_str(),
+                "status": "running",
+                "notifyParent": notify_parent,
+                "receipt": receipt,
+                "next": operation::send_next_hint(delivery_kind, notify_parent, None),
+            });
+            if !pending_inbox.is_empty() {
+                out["pendingInbox"] = json!(pending_inbox);
+            }
+            (false, out)
+        }
+    };
+
+    if force_canceled {
+        on_finished(shared, worker, &Outcome::Canceled, None);
     }
-    let mut prompt = caller.map(|caller| {
-        format!("[Aries Follow-up · from `{caller}` · NOT a human instruction]\n\n{message}")
-    });
-    if let Some((header, _)) = &review {
-        prompt = Some(format!(
-            "{header}\n\n{}",
-            prompt.as_deref().unwrap_or(message)
-        ));
-    }
-    let message_id = id();
-    let receipt = host::send_turn(
-        shared,
-        &mut host,
-        worker,
-        message,
-        prompt,
-        None,
-        &json!(message_id),
-        &json!({}),
-    )?;
-    if let Some((_, patch)) = review {
-        remember(&mut host, worker, message_id, patch);
-    }
-    Ok(json!({"workerId":worker,"receipt":receipt}))
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -549,6 +891,7 @@ mod tests {
             Some(execution::ReturnRoute {
                 to: "source".into(),
                 message_id: "m1".into(),
+                deferred: false,
             })
         );
         assert!(host.state.agents["target"]["peerReturn"].is_null());

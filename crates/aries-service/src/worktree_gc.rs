@@ -675,15 +675,8 @@ pub fn spawn_periodic_sweep(shared: &Shared) {
                     if archived || parent_archived {
                         worker_ids.push((id.clone(), true));
                     } else if let Some(ts) = settled_ts {
-                        // Give user-owned empty workers a 10-minute grace period for follow-ups;
-                        // applied/merged or agent-managed workers can be swept right away.
                         let reason = w.pointer("/lineage/settledReason").and_then(Value::as_str);
-                        let managed_by = w.pointer("/lineage/managedBy").and_then(Value::as_str);
-                        let grace = if reason == Some("empty") && managed_by != Some("agent") {
-                            600
-                        } else {
-                            0
-                        };
+                        let grace = if reason == Some("empty") { 600 } else { 0 };
                         if age_secs_of(Some(ts)).unwrap_or(0) >= grace {
                             worker_ids.push((id.clone(), false));
                         }

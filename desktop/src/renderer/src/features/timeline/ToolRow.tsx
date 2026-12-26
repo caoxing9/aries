@@ -18,6 +18,7 @@ import {
   Search,
   Sparkles,
   SquareTerminal,
+  Users,
   Workflow,
   Wrench,
   X,
@@ -26,7 +27,7 @@ import {
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { t, tf } from '@/i18n'
-import { type Agent, supervisedWorkersOf } from '@aries/core/model'
+import { type Agent, isSupervisedWorker, supervisedWorkersOf } from '@aries/core/model'
 import {
   childDistinctBadge,
   indexUnifiedChildren,
@@ -36,19 +37,21 @@ import {
 } from '@aries/core/subagents'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { client, notify, useApp } from '@/store/app'
+import { client, notify, openAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { openPathFromConversation } from '@/features/terminal/files'
+import { Mark } from '../composer/marks'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { useConversation } from '../conversation/store'
 import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
-import { openSubagentView } from '../orchestration/store'
+import { openSubagentView, openWorkerView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
-import { linesOf, targetShown } from '@aries/core/fold'
+import { isOrchestrationTool, linesOf, targetShown } from '@aries/core/fold'
 import { isCut, wholeTool, withoutMark } from '@aries/core/conversation'
 import { hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
+import { describeOrchestrationTool, orchestrationToolWorkerId } from './orchTool'
 import { openPageFromConversation, toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -577,6 +580,103 @@ function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; ex
   )
 }
 
+function OrchestrationToolRow({ tool, open, expandable }: { tool: Tool; open: boolean; expandable: boolean }) {
+  const ctx = useContext(TimelineActionsContext)
+  const providers = useApp((s) => s.providers)
+  const rawWorkerId = useMemo(() => orchestrationToolWorkerId(tool), [tool])
+  const targetAgent = useApp((s) => (rawWorkerId ? s.agents[rawWorkerId] : undefined))
+  const info = useMemo(
+    () => describeOrchestrationTool(tool, providers, targetAgent, t, tf),
+    [tool, providers, targetAgent],
+  )
+  const canOpenWorker = !!ctx && !ctx.readOnly && !!info.workerId && !!targetAgent && !targetAgent.archived
+  const running = tool.status === 'running'
+  const failed = tool.status === 'failed'
+  const stopped = tool.status === 'canceled'
+  const openTarget = () => {
+    if (!canOpenWorker || !info.workerId || !targetAgent) return
+    if (isSupervisedWorker(targetAgent)) openWorkerView(targetAgent.parentId ?? ctx.agentId, info.workerId)
+    else openAgent(info.workerId)
+  }
+  const primaryAction = canOpenWorker ? openTarget : expandable ? () => toggleTool(tool.callId) : undefined
+
+  return (
+    <div className="my-0.5" data-find-skip="" data-testid="orchestration-tool-card">
+      <div
+        className={cn(
+          'group/orch flex min-h-[32px] w-full items-center gap-1.5 rounded-xl border border-border/65 bg-card/75 px-2.5 py-1 backdrop-blur-sm transition-colors hover:border-border',
+          open && 'border-border bg-card/90',
+        )}
+      >
+        <button
+          type="button"
+          onClick={primaryAction}
+          aria-expanded={!canOpenWorker && expandable ? open : undefined}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            {running ? (
+              <LoaderCircle className="size-3.5 animate-spin text-primary" />
+            ) : failed ? (
+              <XCircle className="size-3.5 text-(--danger)" />
+            ) : stopped ? (
+              <CircleX className="size-3.5 text-muted-foreground/70" />
+            ) : (
+              <Check className="size-3.5 text-muted-foreground/70" />
+            )}
+          </span>
+          {info.providerId ? (
+            <span className="flex shrink-0 items-center">
+              <Mark provider={info.providerId} size={13} />
+            </span>
+          ) : (
+            <Users className="size-3.5 shrink-0 text-primary/80" />
+          )}
+          <span
+            className={cn(
+              'shrink-0 text-[12.5px] font-medium',
+              running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/90',
+            )}
+          >
+            {info.label}
+          </span>
+          {info.summary && (
+            <span
+              className={cn('min-w-0 flex-1 truncate text-[12px]', failed ? 'text-(--danger)/85' : 'text-(--fg-faint)')}
+              title={info.summary}
+            >
+              {info.summary}
+            </span>
+          )}
+          {canOpenWorker && (
+            <ArrowUpRight className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-65 transition-opacity group-hover/orch:text-primary group-hover/orch:opacity-100" />
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+          {failed && <span className="text-(--danger)">{t('Failed')}</span>}
+          {stopped && <span>{t('Stopped')}</span>}
+          {expandable && (
+            <button
+              type="button"
+              aria-label={t('Details')}
+              aria-expanded={open}
+              onClick={() => toggleTool(tool.callId)}
+              className="flex size-5 items-center justify-center rounded-md text-(--fg-faint) transition-colors hover:bg-(--hl) hover:text-foreground"
+            >
+              <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
+            </button>
+          )}
+        </div>
+      </div>
+      {open && expandable && (
+        <div className="mt-1 rounded-xl border border-border/50 bg-card/60 p-2.5">
+          <ToolBody tool={tool} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
   const hasTrackedSub = useConversation((s) => {
@@ -601,6 +701,7 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   }, [tool.callId, tool.status])
   if (hasTrackedSub) return <NativeSubAgentCardRow tool={tool} />
   if (tool.detailType === 'workflow') return <WorkflowRow tool={tool} open={open} expandable={expandable} />
+  if (isOrchestrationTool(tool)) return <OrchestrationToolRow tool={tool} open={open} expandable={expandable} />
   if (tool.status === 'completed' && isAriesTodoProposeTool(tool.name)) {
     const todoId = extractProposedTodoId(tool.detail?.output)
     if (todoId) {

@@ -29,6 +29,7 @@ import {
   describe,
   formatTurnMeta,
   isBottomTurnDuration,
+  isOrchestrationTool,
   isTrivialTurn,
   lastTurnStart,
   linesOf,
@@ -55,7 +56,7 @@ import {
 import type { ArtifactItem } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning, providerFamily } from '@aries/core/model'
+import { type Agent, isRunning, isSupervisedWorker, providerFamily } from '@aries/core/model'
 import {
   chatTime,
   compactionLabels,
@@ -98,6 +99,7 @@ import { session, useApp, useAppActive } from '@/lib/app'
 import { useScreenFocused } from '@/lib/focus'
 import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { describeOrchestrationTool, orchestrationToolWorkerId } from './orchTool'
 import { rewind, useChat } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -523,6 +525,80 @@ function ContinuesAt({ agentId }: { agentId: string }) {
       <Pressable accessibilityRole="button" hitSlop={8} onPress={() => session()?.cancelContinue(agentId)}>
         <Text className="text-xs font-medium text-primary">{t("Don't continue")}</Text>
       </Pressable>
+    </View>
+  )
+}
+
+function PeerMessageCard({
+  item,
+  agentId,
+  onAttach,
+}: {
+  item: Extract<Item, { kind: 'user' }>
+  agentId: string
+  onAttach: (text: string) => void
+}) {
+  const fromId = item.from?.agentId
+  const fromAgent = useApp((s) => (fromId ? s.agents[fromId] : undefined))
+  const providers = useApp((s) => s.providers)
+  const provider = item.from?.provider ?? fromAgent?.provider
+  const providerLabel = provider ? (providers.find((p) => p.id === provider)?.label ?? provider) : undefined
+  const fam = provider ? providerFamily(provider, providers) : ''
+  const senderTitle = item.from?.title || fromAgent?.title || t('another conversation')
+  const canOpen = !!fromId && !!fromAgent && !fromAgent.archived
+  const contextAt = item.text.indexOf(CONTEXT_MARK)
+  const body = (contextAt >= 0 ? item.text.slice(0, contextAt) : item.text).trim()
+  const actions: Record<string, () => void> = {
+    copy: () => void Clipboard.setStringAsync(body || item.text).then(() => notify('Copied')),
+    attach: () => onAttach(body || item.text),
+  }
+  const menuActions = [
+    { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
+    { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
+  ]
+  const headerInner = (
+    <>
+      {provider ? (
+        <ProviderMark family={fam} provider={provider} size={14} />
+      ) : (
+        <Icon sf="bubble.left.and.bubble.right" md="forum" size={14} color="primary" />
+      )}
+      <Text className="min-w-0 flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
+        {tf('Message from {}', senderTitle)}
+      </Text>
+      {!!providerLabel && (
+        <View className="rounded-full border border-border bg-background px-2 py-0.5">
+          <Text className="text-[10.5px] font-medium text-muted-foreground">{providerLabel}</Text>
+        </View>
+      )}
+      {canOpen && <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />}
+    </>
+  )
+  return (
+    <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
+      {canOpen ? (
+        <Pressable
+          onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: fromId } })}
+          className="flex-row items-center gap-2 border-b border-border/70 bg-secondary/50 px-3.5 py-2 active:bg-accent"
+        >
+          {headerInner}
+        </Pressable>
+      ) : (
+        <View className="flex-row items-center gap-2 border-b border-border/70 bg-secondary/50 px-3.5 py-2">
+          {headerInner}
+        </View>
+      )}
+      {!!body && (
+        <MenuView
+          shouldOpenOnLongPress
+          actions={menuActions}
+          onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
+        >
+          <View className="px-3.5 py-2.5">
+            <Markdown text={body} agentId={agentId} />
+          </View>
+        </MenuView>
+      )}
     </View>
   )
 }
@@ -1024,6 +1100,85 @@ function Thinking({ text, live, grouped }: { text: string; live: boolean; groupe
   )
 }
 
+function OrchestrationToolCard({
+  tool,
+  agentId,
+  index,
+  grouped,
+  subId,
+}: {
+  tool: Tool
+  agentId: string
+  index: number
+  grouped: boolean
+  subId?: string
+}) {
+  const providers = useApp((s) => s.providers)
+  const rawWorkerId = useMemo(() => orchestrationToolWorkerId(tool), [tool])
+  const targetAgent = useApp((s) => (rawWorkerId ? s.agents[rawWorkerId] : undefined))
+  const info = useMemo(
+    () => describeOrchestrationTool(tool, providers, targetAgent, t, tf),
+    [tool, providers, targetAgent],
+  )
+  const canOpenWorker = !subId && !!info.workerId && !!targetAgent && !targetAgent.archived
+  const fam = info.providerId ? providerFamily(info.providerId, providers) : ''
+  const running = tool.status === 'running'
+  const failed = tool.status === 'failed'
+  const canceled = tool.status === 'canceled'
+  const handlePress = () => {
+    if (canOpenWorker && info.workerId && targetAgent) {
+      if (isSupervisedWorker(targetAgent)) {
+        router.push({
+          pathname: '/worker',
+          params: { parentId: targetAgent.parentId ?? agentId, workerId: info.workerId },
+        })
+      } else {
+        router.push({ pathname: '/chat/[agentId]', params: { agentId: info.workerId } })
+      }
+      return
+    }
+    router.push({ pathname: '/tool', params: { agentId, index: String(index), ...(subId ? { subId } : {}) } })
+  }
+  return (
+    <Pressable
+      onPress={handlePress}
+      className={`my-1 gap-1 rounded-xl border border-border bg-card px-3 py-2 active:bg-accent ${grouped ? 'ml-6' : ''}`}
+    >
+      <View className="flex-row items-center gap-2">
+        {info.providerId ? (
+          <ProviderMark family={fam} provider={info.providerId} size={14} />
+        ) : (
+          <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
+        )}
+        <Text className="shrink-0 text-xs font-medium text-foreground" numberOfLines={1}>
+          {info.label}
+        </Text>
+        {!!info.summary && (
+          <Text className="min-w-0 flex-1 text-xs text-muted-foreground" numberOfLines={1}>
+            {info.summary}
+          </Text>
+        )}
+        {!info.summary && <View className="flex-1" />}
+        {running ? (
+          <WorkingMark size={12} />
+        ) : failed ? (
+          <Icon sf="exclamationmark.circle.fill" md="error" size={13} color="destructive" />
+        ) : canceled ? (
+          <Icon sf="minus.circle" md="cancel" size={13} color="muted-foreground" />
+        ) : (
+          <Icon sf="checkmark.circle" md="check-circle-outline" size={13} color="success" />
+        )}
+        <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />
+      </View>
+      {failed && !!tool.error && (
+        <Text className="text-[11px] text-destructive" numberOfLines={2}>
+          {tool.error}
+        </Text>
+      )}
+    </Pressable>
+  )
+}
+
 export function ToolRow({
   tool,
   agentId,
@@ -1096,6 +1251,10 @@ export function ToolRow({
         </View>
       )
     }
+  }
+
+  if (isOrchestrationTool(tool)) {
+    return <OrchestrationToolCard tool={tool} agentId={agentId} index={index} grouped={grouped} subId={subId} />
   }
 
   return (
@@ -1681,6 +1840,8 @@ export const RowView = memo(function RowView({
             <Text className="py-1.5 text-center text-xs text-muted-foreground">
               {t('Usage limit lifted · continued by itself')}
             </Text>
+          ) : item.source === 'peer' ? (
+            <PeerMessageCard item={item} agentId={agent.id} onAttach={onAttach} />
           ) : (
             <UserBubble item={item} agent={agent} onAttach={onAttach} />
           )

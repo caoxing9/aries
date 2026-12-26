@@ -433,6 +433,71 @@ function OrchestrationRunRow({
   )
 }
 
+function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  const fromId = item.from?.agentId
+  const fromAgent = useApp((s) => (fromId ? s.agents[fromId] : undefined))
+  const providers = useApp((s) => s.providers)
+  const provider = item.from?.provider ?? fromAgent?.provider
+  const providerLabel = provider ? (providers.find((p) => p.id === provider)?.label ?? provider) : undefined
+  const senderTitle = item.from?.title || fromAgent?.title || t('another conversation')
+  const canOpen = !!fromId && !!fromAgent && !fromAgent.archived
+  const at = item.text.indexOf(CONTEXT_MARK)
+  const body = (at >= 0 ? item.text.slice(0, at) : item.text).trim()
+  const time = sentAt(item.at)
+
+  return (
+    <div className="flex flex-col items-start py-0.5" data-testid="peer-message">
+      <div className="group/peer w-full max-w-[88%] overflow-hidden rounded-2xl border border-border/75 bg-card/80 shadow-xs backdrop-blur-md">
+        <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3.5 py-2 select-none">
+          {provider ? <Mark provider={provider} size={14} /> : <Bot className="size-3.5 shrink-0 text-primary/80" />}
+          {canOpen ? (
+            <button
+              type="button"
+              data-testid="sent-from"
+              onClick={() => openAgent(fromId)}
+              className="flex min-w-0 items-center gap-1.5 text-left text-[12px] font-medium text-foreground/90 transition-colors hover:text-primary"
+            >
+              <span className="truncate">{tf('Message from {}', senderTitle)}</span>
+              <ChevronRight className="size-3 shrink-0 opacity-60" />
+            </button>
+          ) : (
+            <span data-testid="sent-from" className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+              {tf('Message from {}', senderTitle)}
+            </span>
+          )}
+          {providerLabel && (
+            <span className="shrink-0 rounded-full border border-border/65 bg-background/70 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+              {providerLabel}
+            </span>
+          )}
+          <span className="flex-1" />
+          {time && <span className="text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
+          {body && (
+            <button
+              type="button"
+              aria-label={t('Copy message')}
+              title={t('Copy message')}
+              onClick={() => {
+                void navigator.clipboard.writeText(body)
+                notify(t('Copied'))
+              }}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/peer:opacity-100 hover:bg-(--hl) hover:text-foreground focus-visible:opacity-100"
+              data-find-skip=""
+            >
+              <Copy className="size-3" />
+            </button>
+          )}
+        </div>
+        {body && (
+          <div className="selectable px-3.5 py-2.5 text-(length:--message-size) leading-[calc(var(--message-leading)-0.1)] text-foreground">
+            <Markdown text={body} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>; cwd: string; agentId: string }) {
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
@@ -1046,6 +1111,8 @@ const RowView = memo(function RowView({
         <p className="text-center text-[12px] text-(--fg-faint) select-none">
           {t('Usage limit lifted · continued by itself')}
         </p>
+      ) : item.source === 'peer' ? (
+        <PeerMessageRow item={item} />
       ) : (
         <UserRow item={item} cwd={cwd} agentId={agentId} />
       )
@@ -1256,7 +1323,7 @@ export function Timeline(props: {
   const lastHumanUserIndex = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]
-      if (it.kind === 'user' && it.source !== 'orchestration') return i
+      if (it.kind === 'user' && it.source !== 'orchestration' && it.source !== 'peer' && it.source !== 'limit') return i
     }
     return -1
   }, [items])
@@ -1395,7 +1462,11 @@ export function Timeline(props: {
           const prev = rows[i - 1]
           const rowItem = row.kind === 'item' ? items[row.index] : undefined
           const kind = rowItem?.kind
-          const isHumanUser = rowItem?.kind === 'user' && rowItem.source !== 'orchestration'
+          const isHumanUser =
+            rowItem?.kind === 'user' &&
+            rowItem.source !== 'orchestration' &&
+            rowItem.source !== 'peer' &&
+            rowItem.source !== 'limit'
           const step =
             row.kind === 'group' ||
             row.kind === 'work' ||

@@ -637,6 +637,28 @@ export interface AgentExecution {
   detail?: string
 }
 
+export interface WorkerActivityTool {
+  name: string
+  status: string
+  target?: string
+}
+
+export interface WorkerActivity {
+  toolCallCount?: number
+  hasAssistantText?: boolean
+  runningTool?: WorkerActivityTool
+  lastTool?: WorkerActivityTool
+  silentSecs?: number
+}
+
+export interface WorkerFailure {
+  reason: string
+  retryable: boolean
+  detail: string
+  at?: string
+  resetAt?: string
+}
+
 export interface AgentWorkerState {
   phase?: string
   interruption?: { code?: string; message?: string }
@@ -647,6 +669,9 @@ export interface AgentWorkerState {
     settledReason?: string
   }
   capabilities?: { canRetrySamePolicy?: boolean; canChangeModeLive?: boolean }
+  activity?: WorkerActivity
+  lastFailure?: WorkerFailure
+  queuedFollowups?: number
 }
 
 export interface HabitSuggestion {
@@ -698,6 +723,9 @@ export interface Agent {
   orchStats?: AgentOrchStats
   execution?: AgentExecution
   workerState?: AgentWorkerState
+  activity?: WorkerActivity
+  lastFailure?: WorkerFailure
+  queuedFollowups?: number
 }
 
 function lineageOf(v: unknown): AgentLineage | undefined {
@@ -807,12 +835,68 @@ function executionOf(v: unknown): AgentExecution | undefined {
   }
 }
 
+function workerActivityToolOf(v: unknown, key: string): WorkerActivityTool | undefined {
+  const t = obj(v, key)
+  if (!t) return undefined
+  const name = str(t, 'name')
+  const status = str(t, 'status')
+  if (!name || !status) return undefined
+  const target = str(t, 'target')
+  return { name, status, ...(target ? { target } : {}) }
+}
+
+function workerActivityOf(v: unknown): WorkerActivity | undefined {
+  const a = obj(v, 'activity')
+  if (!a) return undefined
+  const toolCallCount = num(a, 'toolCallCount')
+  const hasAssistantText = bool(a, 'hasAssistantText')
+  const runningTool = workerActivityToolOf(a, 'runningTool')
+  const lastTool = workerActivityToolOf(a, 'lastTool')
+  const silentSecs = num(a, 'silentSecs')
+  if (
+    toolCallCount === undefined &&
+    hasAssistantText === undefined &&
+    !runningTool &&
+    !lastTool &&
+    silentSecs === undefined
+  )
+    return undefined
+  return {
+    ...(toolCallCount !== undefined ? { toolCallCount } : {}),
+    ...(hasAssistantText !== undefined ? { hasAssistantText } : {}),
+    ...(runningTool ? { runningTool } : {}),
+    ...(lastTool ? { lastTool } : {}),
+    ...(silentSecs !== undefined ? { silentSecs } : {}),
+  }
+}
+
+function workerFailureOf(v: unknown): WorkerFailure | undefined {
+  const f = obj(v, 'lastFailure')
+  if (!f) return undefined
+  const reason = str(f, 'reason')
+  if (!reason) return undefined
+  const detail = str(f, 'detail') ?? ''
+  const retryable = bool(f, 'retryable') ?? false
+  const at = str(f, 'at')
+  const resetAt = str(f, 'resetAt')
+  return {
+    reason,
+    retryable,
+    detail,
+    ...(at ? { at } : {}),
+    ...(resetAt ? { resetAt } : {}),
+  }
+}
+
 function workerStateOf(v: unknown): AgentWorkerState | undefined {
   const w = obj(v, 'workerState')
   if (!w) return undefined
   const interruption = obj(w, 'interruption')
   const deliverable = obj(w, 'deliverable')
   const capabilities = obj(w, 'capabilities')
+  const activity = workerActivityOf(w)
+  const lastFailure = workerFailureOf(w)
+  const queuedFollowups = num(w, 'queuedFollowups')
   return {
     phase: str(w, 'phase'),
     ...(interruption
@@ -836,6 +920,9 @@ function workerStateOf(v: unknown): AgentWorkerState | undefined {
           },
         }
       : {}),
+    ...(activity ? { activity } : {}),
+    ...(lastFailure ? { lastFailure } : {}),
+    ...(queuedFollowups ? { queuedFollowups } : {}),
   }
 }
 
@@ -856,6 +943,9 @@ export function agentOf(v: unknown): Agent | null {
   const orchStats = orchStatsOf(v)
   const execution = executionOf(v)
   const workerState = workerStateOf(v)
+  const activity = workerActivityOf(v)
+  const lastFailure = workerFailureOf(v)
+  const queuedFollowups = num(v, 'queuedFollowups')
   return {
     id,
     workspaceId: str(v, 'workspaceId'),
@@ -911,10 +1001,18 @@ export function agentOf(v: unknown): Agent | null {
     ...(orchStats ? { orchStats } : {}),
     ...(execution ? { execution } : {}),
     ...(workerState ? { workerState } : {}),
+    ...(activity ? { activity } : {}),
+    ...(lastFailure ? { lastFailure } : {}),
+    ...(queuedFollowups ? { queuedFollowups } : {}),
   }
 }
 
 export const isRunning = (a: Agent): boolean => a.status === 'running' || a.status === 'initializing'
+
+export const isWaitingOnWorkers = (a: Agent): boolean =>
+  !a.archived && ((a.waitingOnWorkers ?? 0) > 0 || a.execution?.phase === 'waiting')
+
+export const isBusyOrWaiting = (a: Agent): boolean => isRunning(a) || isWaitingOnWorkers(a)
 
 export type WorkerOutcome = 'running' | 'waiting' | 'interrupted' | 'failed' | 'canceled' | 'completed'
 
@@ -966,6 +1064,8 @@ export function workerOutcome(a: Agent): WorkerOutcome {
 export function workerExecutionReason(a: Agent): string | undefined {
   return (
     a.workerState?.interruption?.message?.trim() ||
+    a.workerState?.lastFailure?.detail?.trim() ||
+    a.lastFailure?.detail?.trim() ||
     a.execution?.detail?.trim() ||
     a.lineage?.interruptedReason?.trim() ||
     undefined
@@ -993,13 +1093,13 @@ export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
   if (!hasOutput) return false
   if (l.managedBy === 'agent') {
     const parentStranded = !!parent?.collaborationStopped || (parent?.status === 'error' && !parent.continueAt)
-    if (!l.userMention || parentStranded) return parentStranded
+    if (parentStranded) return true
     return (
       !parent ||
       parent.archived ||
       !l.notifyParent ||
       (parent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES ||
-      (!isRunning(parent) && !parent.pendingInboxCount && !parent.waitingOnWorkers)
+      (!isBusyOrWaiting(parent) && !parent.continueAt && !(parent.pendingInboxCount ?? 0))
     )
   }
   return true

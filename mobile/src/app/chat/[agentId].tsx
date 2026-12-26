@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { placeName } from '@aries/core/attention'
 import { clearLiveTurnStart, foldAs } from '@aries/core/fold'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isBusyOrWaiting, isRunning, isWaitingOnWorkers } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
 import { EdgeFade, Glass, GLASS } from '@/components/Glass'
@@ -368,6 +368,8 @@ const ChatTimeline = memo(function ChatTimeline({
   const timeline = useApp((s) => s.timelines[agentId])
   const items = timeline?.items ?? NO_ITEMS
   const running = isRunning(agent)
+  const waiting = isWaitingOnWorkers(agent)
+  const waitingCount = agent.waitingOnWorkers ?? 1
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const display = useToolDisplay()
   const turnDuration = useTurnDuration()
@@ -442,10 +444,22 @@ const ChatTimeline = memo(function ChatTimeline({
             <WorkingMark size={22} />
           </View>
         )}
+        {waiting && !running && (
+          <Pressable
+            onPress={() => router.push({ pathname: '/collab', params: { agentId } })}
+            className="my-1.5 flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
+          >
+            <WorkingMark size={14} />
+            <Text className="flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
+              {tf(waitingCount === 1 ? 'Waiting on {} sub-agent' : 'Waiting on {} sub-agents', waitingCount)}
+            </Text>
+            <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
+          </Pressable>
+        )}
         <BackgroundWorkLine agentId={agentId} />
       </>
     ),
-    [timeline?.refreshing, running, agentId],
+    [timeline?.refreshing, running, waiting, waitingCount, agentId],
   )
 
   if (timeline?.loading && items.length === 0) {
@@ -490,7 +504,7 @@ export default function Chat() {
   }, [agentId, draft])
   const agent = useApp((s) => s.agents[agentId])
   const activePending = useApp((s) => cachedBubbledPending(s.agents, agentId))
-  const running = agent ? isRunning(agent) : false
+  const active = agent ? isBusyOrWaiting(agent) : false
   const list = useRef<FlatList>(null)
   const [away, setAway] = useState(false)
   const awayRef = useRef(false)
@@ -587,7 +601,7 @@ export default function Chat() {
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>
           <ToLatest shown={away} onPress={scrollToLatest} />
-          <TaskDock agentId={agent.id} running={running} />
+          <TaskDock agentId={agent.id} running={active} />
           {activePending && (
             <View>
               {activePending.fromWorker && (

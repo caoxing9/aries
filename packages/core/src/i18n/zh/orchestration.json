@@ -109,7 +109,7 @@
   "Empty file": "空文件",
   "Follow up with {}…": "继续追问 {}…",
   "Forked from parent conversation": "已原生分叉自上游主对话",
-  "From conversation": "来自上游会话",
+  "From conversation": "来自会话",
   "From worker: {}": "来自子智能体：{}",
   "Goal, key decisions, constraints, and next steps…": "目标、关键决策、约束条件与下一步计划…",
   "Hand off context automatically, or expand the summary to trim off-track history.": "自动携带上下文交接；如果对话跑偏了，可以展开摘要精简或重写。",
@@ -344,5 +344,14 @@
   "Built-in · Read-only": "内置 · 只读",
   "In progress": "进行中",
   "No active sub-agents or shared notes": "暂无子智能体或共享资料",
-  "Could not load the messages": "消息加载失败"
+  "Could not load the messages": "消息加载失败",
+  "Waiting on sub-agents…": "正在等待子智能体完成…",
+  "Waiting on {} sub-agent": "正在等待 {} 个子智能体",
+  "Waiting on {} sub-agents": "正在等待 {} 个子智能体",
+  "Message from {}": "来自「{}」的消息",
+  "Delegating to {}": "委派给 {}",
+  "Waiting for sub-agents": "等待子智能体",
+  "Orchestration": "多智能体协作",
+  "Stop waiting": "停止等待",
+  "Unapplied changes": "有未应用的改动"
 }

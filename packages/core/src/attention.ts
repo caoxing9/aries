@@ -4,6 +4,7 @@ import {
   folderName,
   isMuted,
   isSupervisedWorker,
+  isWaitingOnWorkers,
   isWorkerActionableForApply,
   MAX_CONSECUTIVE_WORKER_FAILURES,
   type Permission,
@@ -17,6 +18,7 @@ export type Alert =
   | { kind: 'needs-you'; agent: Agent; permission: Permission }
 
 const working = (status: string) => status === 'running' || status === 'initializing'
+const active = (a: Agent) => working(a.status) || isWaitingOnWorkers(a)
 
 export function alertsBetween(before: Record<string, Agent>, after: Record<string, Agent>): Alert[] {
   const alerts: Alert[] = []
@@ -27,7 +29,7 @@ export function alertsBetween(before: Record<string, Agent>, after: Record<strin
     const permission = agent.pending.find((p) => !asked.has(p.id))
     if (permission) {
       alerts.push({ kind: 'needs-you', agent, permission })
-    } else if (!isSupervisedWorker(agent) && working(was.status) && !working(agent.status) && !agent.pending.length) {
+    } else if (!isSupervisedWorker(agent) && active(was) && !active(agent) && !agent.pending.length) {
       const failed = agent.status === 'error' && !agent.continueAt
       if (!failed && isMuted(agent, after)) continue
       if (agent.status === 'error') alerts.push({ kind: failed ? 'failed' : 'limited', agent })
@@ -89,6 +91,13 @@ export function isCollaborationPaused(a: Agent): boolean {
 
 const summaryCache = new WeakMap<Record<string, Agent>, GlobalAttentionSummary>()
 
+function isUserOwnedDeliverable(a: Agent, parent?: Agent): boolean {
+  if (a.workerState?.deliverable) return a.workerState.deliverable.owner === 'user'
+  if (a.lineage?.managedBy !== 'agent') return true
+  const parentStranded = !!parent?.collaborationStopped || (parent?.status === 'error' && !parent.continueAt)
+  return parentStranded || !!a.lineage.userMention
+}
+
 export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAttentionSummary {
   const cached = summaryCache.get(agents)
   if (cached) return cached
@@ -108,7 +117,12 @@ export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAtt
     if (failed || interrupted || paused) {
       problems.push(a)
     }
-    if (isSupervisedWorker(a) && a.status === 'idle' && isWorkerActionableForApply(a, parent)) {
+    if (
+      isSupervisedWorker(a) &&
+      a.status === 'idle' &&
+      isWorkerActionableForApply(a, parent) &&
+      isUserOwnedDeliverable(a, parent)
+    ) {
       readyWorkers.push(a)
     }
   }

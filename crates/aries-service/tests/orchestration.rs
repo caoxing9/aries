@@ -8222,3 +8222,1383 @@ async fn writes_to_a_mentioned_conversation(collaboration: bool) {
     let said = fs::read_to_string(home.join("codex.log")).unwrap();
     assert!(said.contains("goes back to it by itself"), "{said}");
 }
+
+#[tokio::test]
+async fn empty_round1_worktree_stays_reusable_and_cleaned_worker_reopens_on_followup() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-reopen\"}}}}}}" ;;
+            esac ;;
+        *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-reopen\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                reply="Mock Title"
+            elif printf '%s' "$line" | grep -q "POLISH_REOPENED"; then
+                printf 'polish-body\n' > polish.txt
+                reply="POLISH_DONE"
+            elif printf '%s' "$line" | grep -q "IMPLEMENT_NOW"; then
+                printf 'impl-body\n' > impl.txt
+                reply="IMPL_DONE"
+            elif printf '%s' "$line" | grep -q "RESEARCH_ONLY"; then
+                reply="RESEARCH_DONE"
+            else
+                reply="Codex ok"
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say "{{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"$reply\"}}}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Lead setup"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "notifyParent": false,
+            "label": "research-then-edit",
+            "prompt": "RESEARCH_ONLY"
+        }),
+    )
+    .await;
+    assert_eq!(spawned["type"], "agent.worker.spawn.response", "{spawned}");
+    let worker_id = spawned["payload"]["workerId"].as_str().unwrap().to_owned();
+    assert!(spawned["payload"]["operationId"].is_string());
+    assert_eq!(spawned["payload"]["delivery"], "dispatched");
+    assert!(spawned["payload"]["next"].is_string());
+    wait_turn_done(&mut sock, &worker_id).await;
+
+    let after_r1 = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_id}),
+    )
+    .await;
+    let wt_dir_1 = after_r1["payload"]["agent"]["lineage"]["worktreeDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        Path::new(&wt_dir_1).exists(),
+        "empty Round-1 worktree must remain reusable for follow-up: {after_r1}"
+    );
+    assert_ne!(
+        after_r1["payload"]["agent"]["lineage"]["worktreeRemoved"],
+        json!(true)
+    );
+
+    let r2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.send.request",
+            "token": token,
+            "workerId": worker_id,
+            "text": "IMPLEMENT_NOW"
+        }),
+    )
+    .await;
+    assert_eq!(r2["type"], "agent.worker.send.response", "{r2}");
+    assert_eq!(r2["payload"]["delivery"], "dispatched");
+    wait_turn_done(&mut sock, &worker_id).await;
+    assert!(Path::new(&wt_dir_1).join("impl.txt").exists());
+    let settle_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let fetched = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_request", "agentId": worker_id}),
+        )
+        .await;
+        if fetched["payload"]["agent"]["lineage"]["settling"] != json!(true)
+            && fetched["payload"]["agent"]["status"] == "idle"
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < settle_deadline, "{fetched}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let applied = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.apply.request",
+            "token": token,
+            "workerId": worker_id,
+            "removeWorktree": true
+        }),
+    )
+    .await;
+    assert_eq!(applied["type"], "agent.worker.apply.response", "{applied}");
+    assert!(repo_dir.join("impl.txt").exists());
+    assert!(!Path::new(&wt_dir_1).exists());
+
+    let r3 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.send.request",
+            "token": token,
+            "workerId": worker_id,
+            "text": "POLISH_REOPENED"
+        }),
+    )
+    .await;
+    assert_eq!(r3["type"], "agent.worker.send.response", "{r3}");
+    assert_eq!(r3["payload"]["delivery"], "reopened");
+    assert!(r3["payload"]["next"].as_str().unwrap().contains("Reopened"));
+    wait_turn_done(&mut sock, &worker_id).await;
+
+    let after_r3 = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_id}),
+    )
+    .await;
+    let wt_dir_2 = after_r3["payload"]["agent"]["lineage"]["worktreeDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(Path::new(&wt_dir_2).join("polish.txt").exists());
+    let codex_received = fs::read_to_string(&codex_log).unwrap();
+    assert!(
+        codex_received.contains("Aries Reopened Worker Context"),
+        "reopened worker should receive prior context brief: {codex_received}"
+    );
+
+    let read_r3 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.read.request",
+            "token": token,
+            "workerId": worker_id
+        }),
+    )
+    .await;
+    assert_eq!(read_r3["payload"]["lastReply"], "POLISH_DONE");
+}
+
+#[tokio::test]
+async fn busy_worker_followup_queues_drains_and_upgrades_non_notifying_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    let turn1_started = dir.path().join("turn1.started");
+    let turn1_release = dir.path().join("turn1.release");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{log}"
+STARTED="{started}"
+RELEASE="{release}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-queue\"}}}}}}" ;;
+            esac ;;
+        *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-queue\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t0\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t0"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m0","text":"Mock Title"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t0","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "TURN1_HOLD"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                touch "$STARTED"
+                i=0
+                while [ ! -f "$RELEASE" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"TURN1_REPLY"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "TURN2_FOLLOWUP"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t2\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t2"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m2","text":"TURN2_REPLY"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t2","status":"completed"}}}}}}'
+            elif printf '%s' "$line" | grep -q "TURN3_EMPTY_SILENT"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t3\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t3"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t3","status":"completed"}}}}}}'
+            fi ;;
+    esac
+done
+"#,
+            log = codex_log.display(),
+            started = turn1_started.display(),
+            release = turn1_release.display(),
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Queue test"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "reviewer",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "queued-worker",
+            "prompt": "TURN1_HOLD"
+        }),
+    )
+    .await;
+    let worker_id = spawned["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !turn1_started.exists() {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let queued = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.send.request",
+            "token": token,
+            "workerId": worker_id,
+            "text": "TURN2_FOLLOWUP"
+        }),
+    )
+    .await;
+    assert_eq!(queued["type"], "agent.worker.send.response", "{queued}");
+    assert_eq!(queued["payload"]["delivery"], "queued");
+    assert_eq!(queued["payload"]["queuedPosition"], 1);
+    let op2 = queued["payload"]["operationId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let listed = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.list.request",
+            "token": token,
+            "workerIds": [worker_id],
+            "operationId": op2
+        }),
+    )
+    .await;
+    assert_eq!(listed["payload"]["summary"][0]["queuedFollowups"], 1);
+    assert_eq!(listed["payload"]["summary"][0]["notifyParent"], true);
+    assert_eq!(listed["payload"]["operation"]["phase"], "queued");
+
+    fs::write(&turn1_release, "go").unwrap();
+
+    let wake_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("TURN2_REPLY") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < wake_deadline,
+            "parent should receive drained TURN2_REPLY automatically: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let read2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.read.request",
+            "token": token,
+            "workerId": worker_id
+        }),
+    )
+    .await;
+    assert_eq!(read2["payload"]["lastReply"], "TURN2_REPLY");
+
+    let t3 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.send.request",
+            "token": token,
+            "workerId": worker_id,
+            "text": "TURN3_EMPTY_SILENT"
+        }),
+    )
+    .await;
+    assert_eq!(t3["type"], "agent.worker.send.response", "{t3}");
+    wait_turn_done(&mut sock, &worker_id).await;
+
+    let read3 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.read.request",
+            "token": token,
+            "workerId": worker_id
+        }),
+    )
+    .await;
+    assert_eq!(
+        read3["payload"]["lastReply"], "",
+        "empty latest turn must never bleed prior TURN2_REPLY: {read3}"
+    );
+}
+
+#[tokio::test]
+async fn peer_return_route_defers_while_target_awaits_own_subtree_and_delivers_final_synthesis() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let home = svc.0.path();
+    let claude_log = home.join("claude.log");
+    let sub_started = home.join("peer-sub.started");
+    let sub_release = home.join("peer-sub.release");
+
+    install_mock_claude(home, &claude_log);
+    install(
+        home,
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+SUB_STARTED="{started}"
+SUB_RELEASE="{release}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-peer\"}}}}}}" ;;
+            esac ;;
+        *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-peer\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                reply="Mock Title"
+            elif printf '%s' "$line" | grep -q "PEER_DELEGATE_TASK"; then
+                aries delegate --to codex --isolation readonly --label peer-sub "PEER_SUB_HOLD" >/dev/null
+                reply="B_INTERIM_DISPATCHED"
+            elif printf '%s' "$line" | grep -q "PEER_SUB_HOLD"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                touch "$SUB_STARTED"
+                i=0
+                while [ ! -f "$SUB_RELEASE" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"SUB_FINDING_99"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+                continue
+            elif printf '%s' "$line" | grep -q "SUB_FINDING_99"; then
+                reply="B_FINAL_SYNTH_99"
+            else
+                reply="Peer baseline ready"
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say "{{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"$reply\"}}}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            started = sub_started.display(),
+            release = sub_release.display(),
+        ),
+    );
+
+    svc.start();
+    let mut sock = svc.connect().await;
+    let b = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo.path().display().to_string()},
+            "agent": {"config": {"provider": "codex", "modeId": "auto"}, "initialPrompt": "Init B"}
+        }),
+    )
+    .await["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &b).await;
+
+    let a = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo.path().display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": format!("Coordinate with B\n\n--- The conversation \"B\" (codex in /x), which this message refers to:\nAries conversation id: {b}\n---")
+            }
+        }),
+    )
+    .await["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &a).await;
+
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let a_token = state_json["agents"][&a]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let sent = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.send.request",
+            "token": a_token,
+            "workerId": b,
+            "text": "PEER_DELEGATE_TASK"
+        }),
+    )
+    .await;
+    assert_eq!(sent["type"], "agent.worker.send.response", "{sent}");
+    assert!(sent["payload"]["operationId"].is_string());
+
+    let start_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    while !sub_started.exists() {
+        assert!(tokio::time::Instant::now() < start_deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    wait_turn_done(&mut sock, &b).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let tl_before = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_timeline_request", "agentId": a}),
+    )
+    .await;
+    let peer_before: Vec<&Value> = tl_before["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["item"]["type"] == "user_message" && e["item"]["source"] == "peer")
+        .collect();
+    assert!(
+        peer_before.is_empty(),
+        "peer return route must defer while B awaits its own subtree: {peer_before:?}"
+    );
+
+    fs::write(&sub_release, "go").unwrap();
+
+    let end_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let final_peer = loop {
+        let tl = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_timeline_request", "agentId": a}),
+        )
+        .await;
+        if let Some(found) = tl["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["item"]["type"] == "user_message" && e["item"]["source"] == "peer")
+        {
+            break found["item"].clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < end_deadline,
+            "expected final synthesized peer reply at A"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(final_peer["text"], "B_FINAL_SYNTH_99");
+}
+
+#[tokio::test]
+async fn cohort_waiting_on_human_permission_unblocks_completed_sibling_with_approval_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-human\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"id":701'*'"decision"'*)
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m2","text":"APPROVED_OK"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+        *'"method":"turn/start"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            if printf '%s' "$line" | grep -q "ASK_SIBLING"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                say '{{"id":701,"method":"item/commandExecution/requestApproval","params":{{"command":"git push origin main","cwd":"/repo","reason":"Needs approval"}}}}'
+                continue
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"FAST_OK"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Cohort human wait"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let w_ask = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "modeId": "auto-review",
+            "wakeGroupId": "grp-human",
+            "label": "needs-human",
+            "notifyParent": true,
+            "prompt": "ASK_SIBLING"
+        }),
+    )
+    .await["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let perm_id = loop {
+        let fetched = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_request", "agentId": w_ask}),
+        )
+        .await;
+        if let Some(pid) = fetched["payload"]["agent"]["pendingPermissions"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|p| p["id"].as_str())
+        {
+            break pid.to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    let _w_fast = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "reviewer",
+            "isolation": "readonly",
+            "wakeGroupId": "grp-human",
+            "label": "fast-done",
+            "notifyParent": true,
+            "prompt": "FAST_SIBLING"
+        }),
+    )
+    .await["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let listed = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.list.request",
+            "token": token,
+            "workerIds": [w_ask]
+        }),
+    )
+    .await;
+    assert_eq!(listed["payload"]["summary"][0]["phase"], "waiting_human");
+    assert_eq!(
+        listed["payload"]["summary"][0]["waitingOnHuman"]["count"],
+        1
+    );
+    assert!(
+        listed["payload"]["summary"][0]["next"]
+            .as_str()
+            .unwrap()
+            .contains("user approval")
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("FAST_OK") && log.contains("Siblings Still Waiting on User Approval") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "fast sibling must unblock parent with approval notice while sibling waits on human: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    sock.send(Message::text(
+        json!({
+            "type": "session",
+            "message": {
+                "type": "agent_permission_response",
+                "agentId": w_ask,
+                "requestId": perm_id,
+                "response": {"behavior": "allow"}
+            }
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("APPROVED_OK") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline2,
+            "parent should receive APPROVED_OK after user approves waiting sibling: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn read_supports_offset_paging_tool_evidence_and_mid_turn_inbox_piggyback() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    let parent_hold = dir.path().join("parent.hold");
+    let parent_started = dir.path().join("parent.started");
+
+    install(
+        dir.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+LOG="{log}"
+HOLD="{hold}"
+STARTED="{started}"
+say() {{ printf '%s\n' "$1"; }}
+say '{{"type":"system","subtype":"init","session_id":"c-piggy"}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{}}}}}}"
+            ;;
+        *'"type":"user"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            if printf '%s' "$line" | grep -q "HOLD_PARENT_TURN"; then
+                touch "$STARTED"
+                i=0
+                while [ ! -f "$HOLD" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Parent released."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-piggy"}}'
+            else
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Parent ready."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-piggy"}}'
+            fi ;;
+    esac
+done
+"#,
+            log = claude_log.display(),
+            hold = parent_hold.display(),
+            started = parent_started.display(),
+        ),
+    );
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ev\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            pad=$(printf 'Z%.0s' $(seq 1 1200))
+            reply="HEAD_PAGE_${{pad}}_TAIL_PAGE"
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"commandExecution","id":"cmd1","status":"completed","command":"cargo test","cwd":"/repo","exitCode":0,"aggregatedOutput":"all passed"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"fileChange","id":"fc1","status":"completed","changes":[{{"path":"src/lib.rs","kind":{{"type":"update"}},"diff":"--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n"}}]}}}}}}'
+            say "{{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"$reply\"}}}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Initial turn"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let _ = ask(
+        &mut sock,
+        json!({
+            "type": "send_agent_message_request",
+            "agentId": parent_id,
+            "text": "HOLD_PARENT_TURN"
+        }),
+    )
+    .await;
+    let hold_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !parent_started.exists() {
+        assert!(tokio::time::Instant::now() < hold_deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let worker_id = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "reviewer",
+            "isolation": "readonly",
+            "notifyParent": true,
+            "label": "evidence-worker",
+            "prompt": "TOOL_AND_LONG"
+        }),
+    )
+    .await["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &worker_id).await;
+
+    let inbox_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let listed = loop {
+        let res = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.list.request",
+                "token": token,
+                "workerIds": [worker_id]
+            }),
+        )
+        .await;
+        if res["payload"]["pendingInbox"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            break res;
+        }
+        assert!(tokio::time::Instant::now() < inbox_deadline, "{res}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(listed["payload"]["pendingInbox"][0]["workerId"], worker_id);
+    assert_eq!(listed["payload"]["summary"][0]["unreadCompleted"], true);
+
+    let page1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.read.request",
+            "token": token,
+            "workerId": worker_id,
+            "offset": 0,
+            "maxChars": 512
+        }),
+    )
+    .await;
+    assert_eq!(page1["payload"]["replyTruncated"], true);
+    assert_eq!(page1["payload"]["nextOffset"], 512);
+    assert!(page1["payload"]["pendingInbox"].is_null());
+    assert_eq!(page1["payload"]["toolSummary"]["totalCalls"], 2);
+    assert_eq!(page1["payload"]["toolSummary"]["failedCalls"], 0);
+    assert_eq!(
+        page1["payload"]["toolSummary"]["editedFiles"],
+        json!(["src/lib.rs"])
+    );
+    assert_eq!(
+        page1["payload"]["toolSummary"]["commands"][0]["command"],
+        "cargo test"
+    );
+
+    let p1_text = page1["payload"]["lastReply"].as_str().unwrap().to_owned();
+    let page2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.read.request",
+            "token": token,
+            "workerId": worker_id,
+            "offset": 512,
+            "maxChars": 2048
+        }),
+    )
+    .await;
+    assert_eq!(page2["payload"]["replyTruncated"], false);
+    assert!(page2["payload"]["nextOffset"].is_null());
+    let combined = format!(
+        "{p1_text}{}",
+        page2["payload"]["lastReply"].as_str().unwrap()
+    );
+    assert!(combined.starts_with("HEAD_PAGE_"));
+    assert!(combined.ends_with("_TAIL_PAGE"));
+    assert_eq!(
+        combined.chars().count(),
+        page1["payload"]["replyTotalChars"].as_u64().unwrap() as usize
+    );
+
+    fs::write(&parent_hold, "go").unwrap();
+    wait_turn_done(&mut sock, &parent_id).await;
+}
+
+#[tokio::test]
+async fn blocking_wait_returns_worker_result_and_consumes_inbox_without_double_wake() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-wait\"}}}}}}" ;;
+            esac ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t-title\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t-title"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"mt","text":"Wait Title"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t-title","status":"completed"}}}}}}'
+                continue
+            fi
+            printf '%s\n' "$line" >> "$LOG"
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            sleep 0.3
+            printf 'wait-output\n' > wait_file.txt
+            say '{{"method":"item/completed","params":{{"item":{{"type":"commandExecution","id":"cmd1","status":"completed","command":"echo checked","cwd":"/repo","exitCode":0,"aggregatedOutput":"checked"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"WAIT_RESULT_OK"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Init wait test"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let worker_id = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "notifyParent": true,
+            "label": "wait-worker",
+            "prompt": "Create wait_file.txt"
+        }),
+    )
+    .await["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let waited = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.wait.request",
+            "token": token,
+            "workerIds": [worker_id],
+            "timeoutSecs": 15
+        }),
+    )
+    .await;
+    let payload = &waited["payload"];
+    assert_eq!(payload["timedOut"], false);
+    assert_eq!(payload["waitingOnHuman"], json!([]));
+    assert_eq!(payload["stillRunning"], json!([]));
+    assert!(payload["pendingInbox"].is_null());
+    let completed = payload["completed"].as_array().unwrap();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0]["workerId"], worker_id);
+    assert_eq!(completed[0]["lastReply"], "WAIT_RESULT_OK");
+    assert_eq!(completed[0]["toolSummary"]["totalCalls"], 1);
+    assert!(
+        completed[0]["diffStat"]["files"]
+            .as_array()
+            .is_some_and(|files| files.iter().any(|f| f == "wait_file.txt")),
+        "{completed:?}"
+    );
+    assert!(
+        payload["next"].as_str().unwrap().contains("apply"),
+        "{payload}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let parent_log = fs::read_to_string(&claude_log).unwrap_or_default();
+    assert!(
+        !parent_log.contains("Aries Worker Results") && !parent_log.contains("WAIT_RESULT_OK"),
+        "wait must consume inbox without double-waking parent: {parent_log}"
+    );
+}
+
+#[tokio::test]
+async fn blocking_wait_returns_immediately_when_worker_needs_human_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-wait-ask\"}}}}}}" ;;
+            esac ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t-title\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t-title"}}}}}}'
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"mt","text":"Ask Title"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t-title","status":"completed"}}}}}}'
+                continue
+            fi
+            printf '%s\n' "$line" >> "$LOG"
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            sleep 0.2
+            say '{{"id":801,"method":"item/commandExecution/requestApproval","params":{{"command":"git push origin main","cwd":"/repo","reason":"Needs approval"}}}}' ;;
+    esac
+done
+"#,
+            codex_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Init wait ask test"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let worker_id = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "modeId": "auto-review",
+            "notifyParent": true,
+            "label": "approval-worker",
+            "prompt": "ASK_APPROVAL"
+        }),
+    )
+    .await["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let started = std::time::Instant::now();
+    let waited = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.wait.request",
+            "token": token,
+            "workerIds": [worker_id],
+            "timeoutSecs": 60
+        }),
+    )
+    .await;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "wait should return immediately on human approval instead of hanging: {elapsed:?}"
+    );
+    let payload = &waited["payload"];
+    assert_eq!(payload["timedOut"], false);
+    assert_eq!(payload["completed"], json!([]));
+    let waiting = payload["waitingOnHuman"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0]["workerId"], worker_id);
+    assert_eq!(waiting[0]["phase"], "waiting_human");
+    assert!(
+        payload["next"].as_str().unwrap().contains("approval"),
+        "{payload}"
+    );
+}
+
+#[tokio::test]
+async fn unapplied_agent_worktree_becomes_actionable_when_parent_finishes_without_applying() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    let wake_started = dir.path().join("wake.started");
+    let wake_release = dir.path().join("wake.release");
+    install(
+        dir.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+LOG="{log}"
+STARTED="{started}"
+RELEASE="{release}"
+say() {{ printf '%s\n' "$1"; }}
+say '{{"type":"system","subtype":"init","session_id":"c-unapplied"}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{}}}}}}"
+            ;;
+        *'"type":"user"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            if printf '%s' "$line" | grep -q "Aries Worker Results"; then
+                touch "$STARTED"
+                i=0
+                while [ ! -f "$RELEASE" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Summarized without applying."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-unapplied"}}'
+            else
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Parent ready."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-unapplied"}}'
+            fi ;;
+    esac
+done
+"#,
+            log = claude_log.display(),
+            started = wake_started.display(),
+            release = wake_release.display(),
+        ),
+    );
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Init unapplied test"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token = state_json["agents"][&parent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let worker_id = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "notifyParent": true,
+            "label": "unapplied-worker",
+            "prompt": "Edit worker1"
+        }),
+    )
+    .await["payload"]["workerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let start_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    while !wake_started.exists() {
+        assert!(tokio::time::Instant::now() < start_deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let log_during = fs::read_to_string(&claude_log).unwrap_or_default();
+    assert!(
+        log_during.contains("Unapplied changes exist in isolated worker worktree(s)"),
+        "wake envelope must remind parent about unapplied worktree changes: {log_during}"
+    );
+
+    let during = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_id}),
+    )
+    .await;
+    assert_eq!(
+        during["payload"]["agent"]["workerState"]["deliverable"]["owner"],
+        "agent"
+    );
+    assert_eq!(
+        during["payload"]["agent"]["workerState"]["deliverable"]["actionable"],
+        false
+    );
+
+    fs::write(&wake_release, "go").unwrap();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    let after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_id}),
+    )
+    .await;
+    assert_eq!(
+        after["payload"]["agent"]["workerState"]["deliverable"]["kind"],
+        "worktree"
+    );
+    assert_eq!(
+        after["payload"]["agent"]["workerState"]["deliverable"]["owner"],
+        "agent"
+    );
+    assert_eq!(
+        after["payload"]["agent"]["workerState"]["deliverable"]["actionable"],
+        true
+    );
+
+    let applied = ask(
+        &mut sock,
+        json!({"type": "agent.worker.apply.request", "workerId": worker_id}),
+    )
+    .await;
+    assert_eq!(applied["payload"]["applied"], true);
+    assert!(repo_dir.join("worker1.txt").is_file());
+    let settled = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_id}),
+    )
+    .await;
+    assert_eq!(
+        settled["payload"]["agent"]["workerState"]["deliverable"]["actionable"],
+        false
+    );
+}

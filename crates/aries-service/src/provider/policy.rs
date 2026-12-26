@@ -1479,6 +1479,7 @@ fn is_aries_orch_argv(argv: &[String]) -> bool {
                     | "list"
                     | "read"
                     | "send"
+                    | "wait"
                     | "cancel"
                     | "diff"
                     | "artifacts"
