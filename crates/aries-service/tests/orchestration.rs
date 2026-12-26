@@ -8246,6 +8246,7 @@ while IFS= read -r line; do
     case "$line" in
         *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
         *'"method":"thread/start"'*)
+            printf '%s\n' "$line" >> "$LOG"
             case "$line" in
                 *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
                 *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-reopen\"}}}}}}" ;;
