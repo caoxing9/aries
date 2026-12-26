@@ -4364,6 +4364,74 @@ done
     );
 }
 
+/// Restored, a conversation's thread is taken out of Codex's archive by
+/// another Codex while its own opens it: that may land right after the
+/// thread was refused as archived, with nothing left to take out.
+#[tokio::test]
+async fn a_codex_thread_unarchived_by_another_while_it_opens_is_carried_on() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-1\"}}}" ;;
+        *'"method":"thread/resume"'*)
+            if [ -e in-archive ]; then
+                rm in-archive
+                say "{\"id\":$id,\"error\":{\"code\":-32600,\"message\":\"session session-1 is archived.\"}}"
+            else
+                say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-1\"}}}"
+            fi ;;
+        *'"method":"thread/unarchive"'*)
+            say "{\"id\":$id,\"error\":{\"code\":-32600,\"message\":\"no archived rollout found\"}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"t1"}}}'
+            say '{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"reply"}}}'
+            say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}' ;;
+        *) [ -n "$id" ] && say "{\"id\":$id,\"result\":{}}" ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let made = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"one"}}),
+    )
+    .await;
+    let agent = &made["payload"]["agent"]["id"];
+    finished(&mut socket).await;
+    ask(
+        &mut socket,
+        json!({"type":"archive_agent_request","agentId":agent}),
+    )
+    .await;
+    let marker = service.0.path().join("in-archive");
+    fs::write(&marker, "").unwrap();
+    ask(
+        &mut socket,
+        json!({"type":"refresh_agent_request","agentId":agent,"restore":true}),
+    )
+    .await;
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"two"}),
+    )
+    .await;
+    finished(&mut socket).await;
+    assert!(!marker.exists(), "the thread was never refused as archived");
+    service.cli("stop");
+}
+
 #[tokio::test]
 async fn grok_experiments_set_compaction_and_use_its_acp_suggestion() {
     let service = Service(tempfile::tempdir().unwrap());
