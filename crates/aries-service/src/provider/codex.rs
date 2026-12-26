@@ -971,15 +971,14 @@ impl Codex {
                         // Archived in Codex (by its own app, or by Aries
                         // before the conversation was restored and the
                         // taking out has not landed yet): a conversation
-                        // carried on is not archived.
-                        Err(error) => {
-                            if self
+                        // carried on is not archived. The taking out may
+                        // land between the two calls, and this one is then
+                        // refused as there is nothing left to take out:
+                        // whether the thread opens is for resuming to say.
+                        Err(_) => {
+                            let _ = self
                                 .call("thread/unarchive", json!({"threadId":thread}))
-                                .await
-                                .is_err()
-                            {
-                                return Err(error);
-                            }
+                                .await;
                             self.call("thread/resume", params).await?
                         }
                     };
