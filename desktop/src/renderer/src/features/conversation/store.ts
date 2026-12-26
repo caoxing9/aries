@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isBusyOrWaiting, isRunning } from '@aries/core/model'
 import { type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { clearEmptyPictures, notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
@@ -578,7 +578,8 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
   clearAttachments(key)
   const running = isRunning(agent)
-  if (running && behavior === 'queue' && agent.pending.length === 0) {
+  const busy = isBusyOrWaiting(agent)
+  if (busy && behavior === 'queue' && agent.pending.length === 0) {
     set((s) => ({
       queues: {
         ...s.queues,
@@ -618,7 +619,7 @@ function flushQueues(): void {
   for (const [agentId, list] of Object.entries(queues)) {
     const agent = agents[agentId]
     if (!list.length || !agent || held[agentId] || flushing.has(agentId)) continue
-    if (isRunning(agent) || agent.pending.length > 0) continue
+    if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
     const [next, rest] = takeNext(list)
     if (!next) continue
     flushing.add(agentId)

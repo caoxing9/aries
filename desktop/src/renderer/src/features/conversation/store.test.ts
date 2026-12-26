@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@aries/core/model'
 import { client, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { findPictures, picturesKey, useTimelineUi } from '../timeline/store'
 import { scrollFindRangeIntoView } from './Find'
 import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
@@ -11,6 +12,7 @@ import {
   loadCommands,
   mergeSubTimelineItems,
   pruneSentCache,
+  sendFromComposer,
   type Sent,
   useConversation,
   watchElsewhere,
@@ -662,6 +664,74 @@ describe('MessageActions selection tracking and clipping', () => {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
       Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
       Object.defineProperty(globalThis, 'Range', { configurable: true, value: prevRange })
+    }
+  })
+})
+
+describe('waiting on workers queueing', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useConversation.setState({ queues: {}, held: {}, sendNextAs: null })
+  })
+
+  const makeAgent = (patch: Partial<Agent> = {}): Agent => ({
+    id: 'parent-1',
+    provider: 'claude',
+    cwd: '/repo',
+    title: 'Parent',
+    status: 'idle',
+    archived: false,
+    pinned: false,
+    requiresAttention: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    lastUserMessageAt: '2026-01-01T00:00:00Z',
+    modes: [],
+    pending: [],
+    ...patch,
+  })
+
+  it('queues under queue mode while waiting on workers and flushes only after workers and synthesis finish', async () => {
+    const request = vi.spyOn(client, 'request').mockResolvedValue({})
+    const prevBehavior = useSettings.getState().sendBehavior
+    useSettings.setState({ sendBehavior: 'queue' })
+    const waiting = makeAgent({ status: 'idle', waitingOnWorkers: 2 })
+    useApp.setState({ agents: { [waiting.id]: waiting } })
+    try {
+      expect(sendFromComposer(waiting, 'Next step after workers')).toBe(true)
+      expect(useConversation.getState().queues[waiting.id]).toHaveLength(1)
+      expect(request).not.toHaveBeenCalled()
+
+      useApp.setState({ agents: { [waiting.id]: makeAgent({ status: 'running', waitingOnWorkers: 0 }) } })
+      expect(useConversation.getState().queues[waiting.id]).toHaveLength(1)
+      expect(request).not.toHaveBeenCalled()
+
+      useApp.setState({ agents: { [waiting.id]: makeAgent({ status: 'idle', waitingOnWorkers: 0 }) } })
+      await vi.waitFor(() => expect(useConversation.getState().queues[waiting.id]).toEqual([]))
+      expect(request).toHaveBeenCalledWith(
+        'send_agent_message_request',
+        expect.objectContaining({ agentId: waiting.id, text: 'Next step after workers' }),
+      )
+    } finally {
+      useSettings.setState({ sendBehavior: prevBehavior })
+    }
+  })
+
+  it('sends immediately without activeTurnBehavior hint when parent is idle-waiting under steer mode', async () => {
+    const request = vi.spyOn(client, 'request').mockResolvedValue({})
+    const prevBehavior = useSettings.getState().sendBehavior
+    useSettings.setState({ sendBehavior: 'steer' })
+    const waiting = makeAgent({ status: 'idle', waitingOnWorkers: 1 })
+    useApp.setState({ agents: { [waiting.id]: waiting } })
+    try {
+      expect(sendFromComposer(waiting, 'Start now')).toBe(true)
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+      const payload = request.mock.calls[0]?.[1] as Record<string, unknown>
+      expect(payload.agentId).toBe(waiting.id)
+      expect(payload.text).toBe('Start now')
+      expect(payload.activeTurnBehavior).toBeUndefined()
+    } finally {
+      useSettings.setState({ sendBehavior: prevBehavior })
     }
   })
 })

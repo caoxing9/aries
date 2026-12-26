@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from '@aries/core/fold'
-import type { Agent } from '@aries/core/model'
+import type { Agent, Provider } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { HtmlPreviewPool } from './Cards'
+import { describeOrchestrationTool, orchestrationToolWorkerId } from './orchTool'
 import {
   areRowPropsEqual,
   createStickScheduler,
@@ -208,5 +209,97 @@ describe('HtmlPreviewPool', () => {
 
     pool.release(ids[0])
     expect(pool.size()).toBe(2)
+  })
+})
+
+describe('describeOrchestrationTool', () => {
+  const providers: Provider[] = [
+    { id: 'codex', label: 'Codex', status: 'ready', enabled: true, models: [], modes: [] },
+    { id: 'claude', label: 'Claude', status: 'ready', enabled: true, models: [], modes: [] },
+  ]
+  const translate = (s: string) => s
+  const format = (en: string, ...args: (string | number)[]) => {
+    let i = 0
+    return en.replace(/\{\}/g, () => String(args[i++] ?? ''))
+  }
+
+  it('extracts delegate metadata and workerId even when output appends mid-turn inbox notes', () => {
+    const tool: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'c1',
+      name: 'mcp__aries_orch__aries_orch',
+      detailType: 'unknown',
+      status: 'completed',
+      summary: '',
+      detail: {
+        type: 'unknown',
+        input: { action: 'delegate', to: 'codex:gpt-5.4', label: 'Codex Review', prompt: 'Check diff' },
+        output:
+          '{\n  "workerId": "w-101",\n  "provider": "codex",\n  "label": "Codex Review"\n}\n\nNote: 1 pending item.',
+      },
+    }
+    expect(orchestrationToolWorkerId(tool)).toBe('w-101')
+    expect(describeOrchestrationTool(tool, providers, undefined, translate, format)).toEqual({
+      action: 'delegate',
+      label: 'Delegating to Codex',
+      summary: 'Codex Review',
+      providerId: 'codex',
+      workerId: 'w-101',
+    })
+  })
+
+  it('formats wait, status, send, and shell orchestration calls cleanly', () => {
+    const waitTool: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'c2',
+      name: 'aries_orch',
+      detailType: 'unknown',
+      status: 'running',
+      summary: '',
+      detail: {
+        type: 'unknown',
+        input: { action: 'wait' },
+        output: { content: [{ type: 'text', text: '{"workers":[{"workerId":"w-1","status":"running"}]}' }] },
+      },
+    }
+    expect(describeOrchestrationTool(waitTool, providers, undefined, translate, format)).toEqual({
+      action: 'wait',
+      label: 'Waiting for sub-agents',
+      summary: '1 worker',
+      providerId: undefined,
+      workerId: undefined,
+    })
+
+    const shellDelegate: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'c3',
+      name: 'Bash',
+      detailType: 'shell',
+      status: 'completed',
+      summary: 'aries-service delegate --to codex --label "Review pass" "Audit"',
+      detail: {
+        type: 'shell',
+        command: 'aries-service delegate --to codex --label "Review pass" "Audit"',
+      },
+    }
+    expect(describeOrchestrationTool(shellDelegate, providers, undefined, translate, format)).toEqual({
+      action: 'delegate',
+      label: 'Delegating to Codex',
+      summary: 'Review pass',
+      providerId: 'codex',
+      workerId: undefined,
+    })
+
+    const shellApply: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'c4',
+      name: 'Bash',
+      detailType: 'shell',
+      status: 'completed',
+      summary: 'aries worker apply w-55',
+      detail: { type: 'shell', command: 'aries worker apply w-55' },
+    }
+    expect(orchestrationToolWorkerId(shellApply)).toBe('w-55')
+    expect(describeOrchestrationTool(shellApply, providers, undefined, translate, format).label).toBe('Apply changes')
   })
 })

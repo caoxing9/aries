@@ -254,16 +254,14 @@ try {
   })
 
   await step(
-    'live delegated reviewer shows in main conversation + Summary and wakes parent automatically',
+    'live delegated reviewer shows in main conversation in default sidebar-tree mode + Summary and wakes parent automatically',
     async () => {
-      await page.getByRole('button', { name: 'Organize sidebar' }).click()
-      await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
-      await page.getByRole('menuitem', { name: 'In conversation' }).click()
       const box = composer()
       await box.fill('DELEGATE_LIVE_REVIEW')
       await box.press('Enter')
       const liveWorkers = page.getByTestId('live-workers')
       await liveWorkers.waitFor({ timeout: 20_000 })
+      await liveWorkers.getByTestId('waiting-on-workers-header').waitFor({ timeout: 10_000 })
       await liveWorkers.getByText('Codex Review').first().waitFor({ timeout: 10_000 })
       const trigger = page.getByTestId('session-inspector-trigger')
       await trigger.click()
@@ -453,22 +451,40 @@ try {
     },
   )
 
-  await step('Needs you (Decisions) global inbox page', async () => {
-    await page
-      .getByRole('button', { name: /Needs you/i })
-      .first()
-      .click()
-    const decisionsPage = page.getByTestId('decisions-page')
-    await decisionsPage.waitFor({ timeout: 10_000 })
-    await decisionsPage
-      .getByText(/Edit user-worker-2/i)
-      .first()
-      .waitFor({ timeout: 10_000 })
-    if ((await decisionsPage.getByText(/^w2$/).count()) > 0) {
-      throw new Error('agent-managed worker w2 should not appear in Needs you')
-    }
-    await shot('needs-you-page')
-  })
+  await step(
+    'Needs you (Decisions) global inbox page + unapplied agent worker remains manually applyable',
+    async () => {
+      await page
+        .getByRole('button', { name: /Needs you/i })
+        .first()
+        .click()
+      const decisionsPage = page.getByTestId('decisions-page')
+      await decisionsPage.waitFor({ timeout: 10_000 })
+      await decisionsPage
+        .getByText(/Edit user-worker-2/i)
+        .first()
+        .waitFor({ timeout: 10_000 })
+      if ((await decisionsPage.getByText(/^w2$/).count()) > 0) {
+        throw new Error('agent-managed worker w2 should not appear in Needs you')
+      }
+      await shot('needs-you-page')
+
+      await page.getByText('Design the cache layer').first().click()
+      await page.getByTestId('sidebar-worker-tree').getByText('w2', { exact: true }).first().click()
+      const panel = page.getByTestId('workers-panel')
+      await panel.getByText('Implemented worker2.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
+      const applyBtn = panel.getByRole('button', { name: 'Apply changes' })
+      await applyBtn.waitFor({ timeout: 10_000 })
+      await shot('unapplied-agent-worker-actionable')
+      await applyBtn.click()
+      await page.waitForTimeout(800)
+      if (!existsSync(join(t.project, 'worker2.txt'))) {
+        throw new Error('worker2.txt was not applied when clicking Apply changes on unapplied agent worker w2')
+      }
+      const content2 = readFileSync(join(t.project, 'worker2.txt'), 'utf8')
+      if (content2.trim() !== 'from-worker-2') throw new Error(`unexpected worker2.txt content: ${content2}`)
+    },
+  )
 
   if (t.errors.length) {
     throw new Error(`Console/page errors detected:\n${t.errors.join('\n')}`)

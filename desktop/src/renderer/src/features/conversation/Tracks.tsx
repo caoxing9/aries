@@ -26,7 +26,9 @@ import { t, tf, useZh } from '@/i18n'
 import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import {
   type Agent,
+  isBusyOrWaiting,
   isRunning,
+  isWaitingOnWorkers,
   isWorkerActionableForApply,
   supervisedWorkersOf,
   workerOutcome,
@@ -111,7 +113,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
     setAllTodos(false)
     setConfirmDiscard(false)
   }, [agent.id])
-  const running = isRunning(agent)
+  const running = isBusyOrWaiting(agent)
   const display = useSettings((s) => s.orchestrationDisplay)
   const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const paused = isCollaborationPaused(agent)
@@ -504,7 +506,7 @@ function LiveChildRow({ child, parentProvider }: { child: UnifiedChild; parentPr
 
   return (
     <div
-      className="group/lw -mx-2 flex h-[30px] items-center gap-2 rounded-lg px-2 transition-colors hover:bg-(--hl)"
+      className="group/lw -mx-1.5 flex h-[30px] items-center gap-2 rounded-lg px-1.5 transition-colors hover:bg-(--hl)"
       data-testid="live-worker-row"
     >
       <button
@@ -574,7 +576,6 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const background = useConversation((s) => s.background[agent.id] ?? NO_WORK)
   const work = useMemo(() => backgroundWork(background, NO_SUBS), [background])
-  const display = useSettings((s) => s.orchestrationDisplay)
   const activeChildren = useMemo(
     () =>
       summarizeUnifiedChildren(agent.id, agent, managedWorkers, subs).all.filter(
@@ -582,17 +583,22 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
       ),
     [agent, managedWorkers, subs],
   )
-  const inlineLiveChildren = display === 'inline' && activeChildren.length === 1 ? activeChildren : []
+  const parentRunning = isRunning(agent)
+  const waitingOnWorkers = isWaitingOnWorkers(agent)
+  const showLiveWorkers = activeChildren.length > 0 || waitingOnWorkers
+  const showWaitingHeader = waitingOnWorkers && !parentRunning
+  const waitingCount = activeChildren.length || agent.waitingOnWorkers || 1
   const activeNotifyingWorkers = managedWorkers.filter((w) => isRunning(w) && w.lineage?.notifyParent).length
   const pendingInbox = agent.pendingInboxCount ?? 0
   const paused = isCollaborationPaused(agent)
-  const showPendingInbox = pendingInbox > 0 && activeNotifyingWorkers === 0 && !isRunning(agent) && !paused
+  const showPendingInbox =
+    pendingInbox > 0 && activeNotifyingWorkers === 0 && !parentRunning && !paused && !waitingOnWorkers
   const [details, setDetails] = useState(false)
   const now = Date.now()
   for (const p of work?.pieces ?? []) recordFirstSeen(p.id, now)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
   useSecondTick(!!only)
-  if (!work && inlineLiveChildren.length === 0 && !showPendingInbox) return null
+  if (!work && !showLiveWorkers && !showPendingInbox) return null
   const commandsOnly = work ? work.pieces.every((p) => p.kind === 'command') : false
   const schedulesOnly = work ? work.pieces.every((p) => p.kind === 'schedule') : false
   const Icon = commandsOnly ? SquareTerminal : schedulesOnly ? Clock : CircleDashed
@@ -605,9 +611,33 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
     'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
   return (
     <div className="flex flex-col gap-2 px-6 pt-1 pb-2" data-find-skip="" data-testid="background-work">
-      {inlineLiveChildren.length > 0 && (
-        <div className="flex flex-col" data-testid="live-workers">
-          {inlineLiveChildren.map((c) => (
+      {showLiveWorkers && (
+        <div
+          className="flex flex-col rounded-2xl border border-border/75 bg-card/80 px-3 py-2 shadow-xs backdrop-blur-md"
+          data-testid="live-workers"
+        >
+          {showWaitingHeader && (
+            <div
+              className={cn(
+                'flex items-center gap-2',
+                activeChildren.length > 0 && 'mb-1 border-b border-border/50 pb-1.5',
+              )}
+              data-testid="waiting-on-workers-header"
+            >
+              <Spark size={12} />
+              <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground/90">
+                {tf(waitingCount === 1 ? 'Waiting on {} sub-agent' : 'Waiting on {} sub-agents', waitingCount)}
+              </span>
+              <button
+                type="button"
+                onClick={() => stopAgent(agent.id)}
+                className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {t('Stop waiting')}
+              </button>
+            </div>
+          )}
+          {activeChildren.map((c) => (
             <LiveChildRow key={childKey(c)} child={c} parentProvider={agent.provider} />
           ))}
         </div>

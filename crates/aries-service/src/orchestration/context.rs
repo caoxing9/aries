@@ -368,6 +368,7 @@ pub(super) fn build_context_brief_inner(
         .unwrap_or("Conversation")
         .to_owned();
     let status = record["status"].as_str().unwrap_or("idle").to_owned();
+    let active_subagents = super::active_workers_compaction_summary(&host.state, agent_id);
     let timeline = host.timeline(agent_id)?;
 
     let mut first_user = None;
@@ -513,6 +514,12 @@ pub(super) fn build_context_brief_inner(
         brief.push_str(&format!("\n## {heading}\n```\n"));
         brief.push_str(excerpt);
         brief.push_str("\n```\n");
+    }
+
+    if let Some(subagents) = active_subagents {
+        brief.push('\n');
+        brief.push_str(&subagents);
+        brief.push('\n');
     }
 
     if handoff_footer {

@@ -2765,6 +2765,30 @@ fn session_open_params(
     params
 }
 
+fn fallback_prompt_prefix(
+    supports_append_prompt: bool,
+    append_system_prompt: Option<&str>,
+    fallback_context: Option<&str>,
+) -> Option<String> {
+    if supports_append_prompt {
+        None
+    } else {
+        super::join_instructions(append_system_prompt, fallback_context)
+    }
+}
+
+fn resume_fallback_prompt_prefix(
+    supports_append_prompt: bool,
+    append_system_prompt: Option<&str>,
+    earlier: Option<&str>,
+) -> Option<String> {
+    if supports_append_prompt {
+        earlier.map(str::to_owned)
+    } else {
+        super::join_instructions(append_system_prompt, earlier)
+    }
+}
+
 /// Whether a permission Antigravity asks in `AccessPolicy::Standard` is
 /// answered here without asking the person (delegates to the unified
 /// [`super::policy`] engine).
@@ -5302,20 +5326,11 @@ impl Antigravity {
             } else {
                 append_prompt.clone()
             };
-            let fallback_prefix = if supports_append_prompt {
-                None
-            } else if matches!(
-                self.start.access_policy,
-                super::AccessPolicy::ReadOnly | super::AccessPolicy::IsolatedDir { .. }
-            ) || fallback_context.is_some()
-            {
-                super::join_instructions(
-                    self.start.append_system_prompt.as_deref(),
-                    fallback_context.as_deref(),
-                )
-            } else {
-                None
-            };
+            let fallback_prefix = fallback_prompt_prefix(
+                supports_append_prompt,
+                self.start.append_system_prompt.as_deref(),
+                fallback_context.as_deref(),
+            );
             let extra_dirs = if supports_additional_dirs {
                 extra_dirs_all.clone()
             } else {
@@ -5372,20 +5387,11 @@ impl Antigravity {
                                         "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
                                     )
                                 });
-                            let resume_prefix = if supports_append_prompt {
-                                earlier
-                            } else if matches!(
-                                self.start.access_policy,
-                                super::AccessPolicy::ReadOnly
-                                    | super::AccessPolicy::IsolatedDir { .. }
-                            ) {
-                                super::join_instructions(
-                                    self.start.append_system_prompt.as_deref(),
-                                    earlier.as_deref(),
-                                )
-                            } else {
-                                earlier
-                            };
+                            let resume_prefix = resume_fallback_prompt_prefix(
+                                supports_append_prompt,
+                                self.start.append_system_prompt.as_deref(),
+                                earlier.as_deref(),
+                            );
                             self.call("session/new", fresh_plain).await?.map(|result| {
                                 (
                                     result["sessionId"].as_str().unwrap_or_default().to_owned(),
@@ -7727,6 +7733,36 @@ mod tests {
         assert_eq!(
             with_both["additionalDirectories"],
             json!(["/extra/a", "/extra/b"])
+        );
+    }
+
+    #[test]
+    fn fallback_prompt_prefixes_preserve_root_system_prompt_when_meta_append_unavailable() {
+        assert_eq!(
+            fallback_prompt_prefix(true, Some("root hint"), Some("brief")),
+            None
+        );
+        assert_eq!(
+            fallback_prompt_prefix(false, Some("  root hint  "), None).as_deref(),
+            Some("root hint")
+        );
+        assert_eq!(
+            fallback_prompt_prefix(false, Some("root hint"), Some("brief")).as_deref(),
+            Some("root hint\n\nbrief")
+        );
+        assert_eq!(fallback_prompt_prefix(false, Some("   "), None), None);
+
+        assert_eq!(
+            resume_fallback_prompt_prefix(true, Some("root hint"), Some("earlier")).as_deref(),
+            Some("earlier")
+        );
+        assert_eq!(
+            resume_fallback_prompt_prefix(false, Some("root hint"), None).as_deref(),
+            Some("root hint")
+        );
+        assert_eq!(
+            resume_fallback_prompt_prefix(false, Some("root hint"), Some("earlier")).as_deref(),
+            Some("root hint\n\nearlier")
         );
     }
 

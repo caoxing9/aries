@@ -658,19 +658,8 @@ impl Acp {
                 }
                 params
             };
-            let fallback_context = self.start.fork_fallback_context.clone();
-            let gemini_prefix = if matches!(
-                self.start.access_policy,
-                super::AccessPolicy::ReadOnly | super::AccessPolicy::IsolatedDir { .. }
-            ) || fallback_context.is_some()
-            {
-                super::join_instructions(
-                    self.start.append_system_prompt.as_deref(),
-                    fallback_context.as_deref(),
-                )
-            } else {
-                None
-            };
+            let has_fallback_context = self.start.fork_fallback_context.is_some();
+            let gemini_prefix = initial_prompt_prefix(&self.start);
             let mcp_servers = super::acp_orch_mcp_servers(&self.start);
             let mut signed = false;
             loop {
@@ -702,18 +691,8 @@ impl Acp {
                                             "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
                                         )
                                     });
-                                let resume_prefix = if matches!(
-                                    self.start.access_policy,
-                                    super::AccessPolicy::ReadOnly
-                                        | super::AccessPolicy::IsolatedDir { .. }
-                                ) {
-                                    super::join_instructions(
-                                        self.start.append_system_prompt.as_deref(),
-                                        earlier.as_deref(),
-                                    )
-                                } else {
-                                    earlier
-                                };
+                                let resume_prefix =
+                                    resume_fallback_prompt_prefix(&self.start, earlier.as_deref());
                                 self.call(
                                     "session/new",
                                     with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
@@ -751,7 +730,7 @@ impl Acp {
                                     eprintln!(
                                         "gemini: session/fork from {parent} failed ({said}); falling back to portable context"
                                     );
-                                    let mode = fallback_context.is_some().then_some("brief");
+                                    let mode = has_fallback_context.then_some("brief");
                                     self.call(
                                         "session/new",
                                         with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
@@ -772,7 +751,7 @@ impl Acp {
                                 Err(error) => Err(error),
                             }
                         } else {
-                            let mode = fallback_context.is_some().then_some("brief");
+                            let mode = has_fallback_context.then_some("brief");
                             self.call(
                                 "session/new",
                                 with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
@@ -880,20 +859,12 @@ impl Acp {
                 .pointer("/agentCapabilities/sessionCapabilities/resume")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
             let mcp_servers = super::acp_orch_mcp_servers(&self.start);
-            let fallback = self.start.fork_fallback_context.clone();
-            let told = if matches!(
-                self.start.access_policy,
-                super::AccessPolicy::ReadOnly | super::AccessPolicy::IsolatedDir { .. }
-            ) || fallback.is_some()
-            {
-                super::join_instructions(
-                    self.start.append_system_prompt.as_deref(),
-                    fallback.as_deref(),
-                )
-            } else {
-                None
-            };
-            let mode = fallback.is_some().then_some("brief");
+            let told = initial_prompt_prefix(&self.start);
+            let mode = self
+                .start
+                .fork_fallback_context
+                .is_some()
+                .then_some("brief");
             let params = json!({"cwd":cwd,"mcpServers":mcp_servers});
             if let Some(session) = wanted.filter(|_| resumes) {
                 let mut resume = params.clone();
@@ -970,7 +941,7 @@ impl Acp {
                 .pointer("/agentCapabilities/sessionCapabilities/fork")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
             let mcp_servers = super::acp_orch_mcp_servers(&self.start);
-            let mut params = json!({"cwd":cwd,"mcpServers":mcp_servers,
+            let params = json!({"cwd":cwd,"mcpServers":mcp_servers,
                 "_meta":grok::session_meta(&self.grok_client, &self.start.mode)});
             let (session, opened, context_mode) = if let Some(session) = self.session.clone() {
                 if initialized["agentCapabilities"]["loadSession"] != true {
@@ -978,8 +949,8 @@ impl Acp {
                         "This Grok Build CLI cannot reload the conversation",
                     ));
                 }
-                params["sessionId"] = json!(session);
-                let opened = self.grok_call("session/load", params).await?;
+                let load_params = grok_load_params(params, &session, &self.start);
+                let opened = self.grok_call("session/load", load_params).await?;
                 (session, opened, None)
             } else if let Some(parent) = self.start.fork_from.clone().filter(|_| supports_fork) {
                 let mut fork_params = params.clone();
@@ -997,13 +968,8 @@ impl Acp {
                             "grok: session/fork from {parent} failed ({error}); falling back to portable context"
                         );
                         let has_brief = self.start.fork_fallback_context.is_some();
-                        if let Some(rules) = super::join_instructions(
-                            self.start.append_system_prompt.as_deref(),
-                            self.start.fork_fallback_context.as_deref(),
-                        ) {
-                            params["_meta"]["rules"] = json!(rules);
-                        }
-                        let opened = self.grok_call("session/new", params).await?;
+                        let new_params = grok_new_params(params, &self.start);
+                        let opened = self.grok_call("session/new", new_params).await?;
                         let session = opened["sessionId"]
                             .as_str()
                             .filter(|id| !id.is_empty())
@@ -1013,13 +979,8 @@ impl Acp {
                 }
             } else {
                 let has_brief = self.start.fork_fallback_context.is_some();
-                if let Some(rules) = super::join_instructions(
-                    self.start.append_system_prompt.as_deref(),
-                    self.start.fork_fallback_context.as_deref(),
-                ) {
-                    params["_meta"]["rules"] = json!(rules);
-                }
-                let opened = self.grok_call("session/new", params).await?;
+                let new_params = grok_new_params(params, &self.start);
+                let opened = self.grok_call("session/new", new_params).await?;
                 let session = opened["sessionId"]
                     .as_str()
                     .filter(|id| !id.is_empty())
@@ -1838,6 +1799,42 @@ impl Acp {
     }
 }
 
+fn initial_prompt_prefix(start: &Start) -> Option<String> {
+    super::join_instructions(
+        start.append_system_prompt.as_deref(),
+        start.fork_fallback_context.as_deref(),
+    )
+}
+
+fn resume_fallback_prompt_prefix(start: &Start, earlier: Option<&str>) -> Option<String> {
+    super::join_instructions(start.append_system_prompt.as_deref(), earlier)
+}
+
+fn attach_grok_rules(
+    params: &mut Value,
+    append_system_prompt: Option<&str>,
+    fallback_context: Option<&str>,
+) {
+    if let Some(rules) = super::join_instructions(append_system_prompt, fallback_context) {
+        params["_meta"]["rules"] = json!(rules);
+    }
+}
+
+fn grok_load_params(mut params: Value, session: &str, start: &Start) -> Value {
+    params["sessionId"] = json!(session);
+    attach_grok_rules(&mut params, start.append_system_prompt.as_deref(), None);
+    params
+}
+
+fn grok_new_params(mut params: Value, start: &Start) -> Value {
+    attach_grok_rules(
+        &mut params,
+        start.append_system_prompt.as_deref(),
+        start.fork_fallback_context.as_deref(),
+    );
+    params
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2006,5 +2003,96 @@ mod tests {
         assert_eq!(write["detail"]["filePath"], "/w/new.txt");
         assert_eq!(write["detail"]["content"], "hello\nworld\n");
         assert_eq!(write["detail"]["addedLines"], 2);
+    }
+
+    fn test_start(family: &'static str) -> Start {
+        Start {
+            family,
+            cwd: "/repo".into(),
+            settings: json!({}),
+            session: None,
+            model: None,
+            thinking: None,
+            mode: "default".into(),
+            cost: 0.0,
+            env: Vec::new(),
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: None,
+            additional_directories: Vec::new(),
+            features: json!({}),
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: super::super::AccessPolicy::Standard,
+            orchestration: super::super::OrchestrationContext::default(),
+        }
+    }
+
+    #[test]
+    fn gemini_and_dsh_preserve_root_system_prompt_on_initial_and_resume_fallback() {
+        for family in ["gemini", "dsh"] {
+            let mut start = test_start(family);
+            start.append_system_prompt = Some("  orchestration skill hint  ".into());
+
+            assert_eq!(
+                initial_prompt_prefix(&start).as_deref(),
+                Some("orchestration skill hint")
+            );
+            assert_eq!(
+                resume_fallback_prompt_prefix(&start, None).as_deref(),
+                Some("orchestration skill hint")
+            );
+            assert_eq!(
+                resume_fallback_prompt_prefix(
+                    &start,
+                    Some("<earlier_conversation>hi</earlier_conversation>")
+                )
+                .as_deref(),
+                Some("orchestration skill hint\n\n<earlier_conversation>hi</earlier_conversation>")
+            );
+
+            start.fork_fallback_context = Some("portable brief".into());
+            assert_eq!(
+                initial_prompt_prefix(&start).as_deref(),
+                Some("orchestration skill hint\n\nportable brief")
+            );
+
+            start.append_system_prompt = Some("   ".into());
+            start.fork_fallback_context = None;
+            assert_eq!(initial_prompt_prefix(&start), None);
+            assert_eq!(
+                resume_fallback_prompt_prefix(&start, Some("earlier only")).as_deref(),
+                Some("earlier only")
+            );
+        }
+    }
+
+    #[test]
+    fn grok_load_and_new_params_preserve_system_prompt_rules() {
+        let mut start = test_start("grok");
+        start.append_system_prompt = Some("  root orchestration rules  ".into());
+        start.fork_fallback_context = Some("portable brief".into());
+
+        let base = json!({
+            "cwd": "/repo",
+            "mcpServers": [],
+            "_meta": grok::session_meta("aries:test", "auto"),
+        });
+
+        let loaded = grok_load_params(base.clone(), "sess-42", &start);
+        assert_eq!(loaded["sessionId"], "sess-42");
+        assert_eq!(loaded["_meta"]["rules"], "root orchestration rules");
+        assert_eq!(loaded["_meta"]["autoMode"], true);
+
+        let created = grok_new_params(base.clone(), &start);
+        assert_eq!(
+            created["_meta"]["rules"],
+            "root orchestration rules\n\nportable brief"
+        );
+
+        start.append_system_prompt = Some("   ".into());
+        let loaded_empty = grok_load_params(base, "sess-42", &start);
+        assert_eq!(loaded_empty["sessionId"], "sess-42");
+        assert!(loaded_empty["_meta"].get("rules").is_none());
     }
 }

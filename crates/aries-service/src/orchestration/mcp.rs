@@ -1,34 +1,36 @@
 use super::router::agent_route_or_default;
 use super::*;
 
-/// Compact tool schema for `aries mcp-orch`, strictly < 850 bytes so ACP hosts
-/// that drop large tool schemas (e.g. Antigravity) always accept it cleanly.
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider: targets=providers/models; delegate; no scripts; native otherwise.",
+        "description": "Cross-provider async: targets=models; follow next; no scripts; native.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["targets", "route", "delegate", "status", "send", "read", "diff", "artifacts", "apply", "cleanup", "cancel", "board"]},
+                "action": {"type": "string", "enum": ["targets", "route", "delegate", "status", "wait", "send", "read", "diff", "artifacts", "apply", "cleanup", "cancel", "board"]},
                 "to": {"type": "string"},
                 "route": {"type": "object"},
                 "prompt": {"type": "string"},
-                "effort": {"type": "string"},
+                "effort": {},
                 "workerId": {"type": "string"},
+                "workerIds": {},
                 "role": {"type": "string", "enum": ["worker", "reviewer"]},
                 "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                 "context": {"type": "string"},
                 "notifyParent": {"type": "boolean"},
-                "group": {"type": "string"},
+                "group": {},
+                "all": {},
                 "label": {},
+                "mode": {},
+                "offset": {},
                 "full": {"type": "boolean"},
                 "force": {"type": "boolean"},
-                "op": {"type": "string"},
-                "itemId": {"type": "string"},
+                "op": {},
+                "itemId": {},
                 "title": {},
                 "kind": {},
-                "path": {"type": "string"}
+                "path": {}
             },
             "required": ["action"]
         }
@@ -94,18 +96,33 @@ pub(crate) fn mcp_call_request(token: &str, args: &Value) -> Result<Value, Strin
             "type": "agent.worker.list.request",
             "token": token,
             "workerIds": args["workerId"].as_str().map(|id| json!([id])).unwrap_or(Value::Null),
+            "operationId": args["operationId"],
+        })),
+        "wait" => Ok(json!({
+            "type": "agent.worker.wait.request",
+            "token": token,
+            "workerId": args["workerId"],
+            "workerIds": args["workerIds"],
+            "wakeGroupId": if args["wakeGroupId"].is_string() { args["wakeGroupId"].clone() } else { args["group"].clone() },
+            "timeoutSecs": args["timeoutSecs"],
+            "all": args["all"],
         })),
         "send" => Ok(json!({
             "type": "agent.worker.send.request",
             "token": token,
             "workerId": args["workerId"],
             "text": if args["prompt"].is_string() { args["prompt"].clone() } else { args["text"].clone() },
+            "deliveryMode": if args["deliveryMode"].is_string() { args["deliveryMode"].clone() } else { args["mode"].clone() },
+            "operationId": args["operationId"],
         })),
         "read" => Ok(json!({
             "type": "agent.worker.read.request",
             "token": token,
             "workerId": args["workerId"],
             "full": args["full"],
+            "offset": args["offset"],
+            "maxChars": args["maxChars"],
+            "operationId": args["operationId"],
         })),
         "diff" => Ok(json!({
             "type": "agent.worker.diff.request",
@@ -317,13 +334,19 @@ pub async fn run_mcp_stdio(
                 };
                 match rpc {
                     Ok(req) => match crate::request_service(home, req).await {
-                        Ok(answer) => json!({
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": {
-                                "content": [{"type": "text", "text": serde_json::to_string_pretty(&answer).unwrap_or_default()}]
-                            }
-                        }),
+                        Ok(answer) => {
+                            let rendered = format_mcp_tool_answer(
+                                args["action"].as_str().unwrap_or_default(),
+                                &answer,
+                            );
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "result": {
+                                    "content": [{"type": "text", "text": rendered}]
+                                }
+                            })
+                        }
                         Err(err) => json!({
                             "jsonrpc": "2.0",
                             "id": req_id,
@@ -353,4 +376,58 @@ pub async fn run_mcp_stdio(
         stdout.flush()?;
     }
     Ok(())
+}
+
+pub(crate) fn format_mcp_tool_answer(action: &str, answer: &Value) -> String {
+    let pending = answer["pendingInbox"].as_array();
+    let compact = match action {
+        "status" if answer["summary"].is_array() => {
+            let mut out = json!({
+                "parentAgentId": answer["parentAgentId"],
+                "workers": answer["summary"],
+            });
+            if answer["operation"].is_object() {
+                out["operation"] = answer["operation"].clone();
+            }
+            if let Some(items) = pending.filter(|list| !list.is_empty()) {
+                out["pendingInbox"] = json!(items);
+            }
+            out
+        }
+        "delegate" | "spawn" if answer["workerId"].is_string() => {
+            let mut out = json!({
+                "workerId": answer["workerId"],
+                "operationId": answer["operationId"],
+                "provider": answer.pointer("/agent/provider"),
+                "model": answer.pointer("/agent/model"),
+                "role": answer.pointer("/agent/lineage/role"),
+                "label": answer.pointer("/agent/lineage/label"),
+                "isolation": answer["isolation"],
+                "status": answer.pointer("/agent/status"),
+                "notifyParent": answer["notifyParent"],
+                "delivery": answer["delivery"],
+                "remainingDepth": answer["remainingDepth"],
+                "next": answer["next"],
+            });
+            if let Some(reason) = answer["routeReason"].as_str() {
+                out["routeReason"] = json!(reason);
+            }
+            if answer["usedFallback"] == true {
+                out["usedFallback"] = json!(true);
+            }
+            if let Some(items) = pending.filter(|list| !list.is_empty()) {
+                out["pendingInbox"] = json!(items);
+            }
+            out
+        }
+        _ => answer.clone(),
+    };
+    let mut text = serde_json::to_string_pretty(&compact).unwrap_or_default();
+    if let Some(items) = pending
+        && let Some(note) = inbox::format_mid_turn_inbox_note(items)
+    {
+        text.push_str("\n\n");
+        text.push_str(&note);
+    }
+    text
 }

@@ -26,6 +26,7 @@ fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
             "route",
             "delegate",
             "status",
+            "wait",
             "send",
             "read",
             "diff",
@@ -1824,4 +1825,431 @@ fn agent_requests_never_reach_manual_only_accounts() {
     let routed = json!({"strategy": "different_family"});
     assert_eq!(resolve(None, Some(&routed), true).unwrap(), "codex");
     assert_eq!(resolve(Some("gpt-shared"), None, true).unwrap(), "codex");
+}
+
+#[test]
+fn mcp_call_request_forwards_delivery_mode_and_read_offset() {
+    let sent = mcp_call_request(
+        "tok-1",
+        &json!({
+            "action": "send",
+            "workerId": "w-1",
+            "prompt": "follow up",
+            "mode": "steer",
+            "operationId": "op-123"
+        }),
+    )
+    .unwrap();
+    assert_eq!(sent["type"], "agent.worker.send.request");
+    assert_eq!(sent["workerId"], "w-1");
+    assert_eq!(sent["text"], "follow up");
+    assert_eq!(sent["deliveryMode"], "steer");
+    assert_eq!(sent["operationId"], "op-123");
+
+    let read = mcp_call_request(
+        "tok-1",
+        &json!({
+            "action": "read",
+            "workerId": "w-1",
+            "offset": 4096,
+            "maxChars": 2048,
+            "operationId": "op-123"
+        }),
+    )
+    .unwrap();
+    assert_eq!(read["type"], "agent.worker.read.request");
+    assert_eq!(read["offset"], 4096);
+    assert_eq!(read["maxChars"], 2048);
+    assert_eq!(read["operationId"], "op-123");
+}
+
+#[test]
+fn mcp_format_tool_answer_compacts_status_and_piggybacks_mid_turn_inbox() {
+    let status_answer = json!({
+        "parentAgentId": "p1",
+        "workers": [{"id": "w1", "giant": "payload"}],
+        "summary": [{"workerId": "w1", "phase": "running", "next": "End your turn"}],
+        "pendingInbox": [{
+            "kind": "worker",
+            "workerId": "w2",
+            "label": "reviewer",
+            "status": "completed",
+            "preview": "LGTM with 1 minor nit"
+        }]
+    });
+    let rendered = mcp::format_mcp_tool_answer("status", &status_answer);
+    assert!(!rendered.contains("giant"), "{rendered}");
+    assert!(rendered.contains("reviewer"), "{rendered}");
+    assert!(rendered.contains("[Aries Inbox ·"), "{rendered}");
+    assert!(rendered.contains("LGTM with 1 minor nit"), "{rendered}");
+}
+
+#[test]
+fn worker_status_projection_exposes_waiting_human_failure_and_next_guidance() {
+    let mut state = State::default();
+    let op_id = operation::create_operation(
+        &mut state,
+        Some("op-w1".into()),
+        operation::OperationKind::Delegate,
+        "parent-1",
+        "worker-1",
+        Some("m1"),
+        operation::DeliveryKind::Dispatched,
+        None,
+        true,
+        None,
+    );
+    state.worker_queues.insert(
+        "worker-1".into(),
+        vec![json!({"operationId": "op-q1", "text": "next"})],
+    );
+
+    let waiting_worker = json!({
+        "id": "worker-1",
+        "provider": "codex",
+        "model": "gpt-5.4",
+        "status": "running",
+        "pendingPermissions": [{"id": "perm-1", "name": "shell"}],
+        "lineage": {"label": "backend", "role": "worker", "isolation": "worktree", "notifyParent": true},
+        "execution": {"phase": "running"}
+    });
+    let proj = operation::worker_status_projection(
+        &state,
+        Some("parent-1"),
+        &waiting_worker,
+        Some(json!({"toolCallCount": 3})),
+        Some(12),
+    );
+    assert_eq!(proj["phase"], "waiting_human");
+    assert_eq!(proj["operationId"], op_id);
+    assert_eq!(proj["queuedFollowups"], 1);
+    assert_eq!(proj["waitingOnHuman"]["count"], 1);
+    assert_eq!(proj["waitingOnHuman"]["tools"], json!(["shell"]));
+    assert_eq!(proj["activity"]["silentSecs"], 12);
+    assert!(proj["next"].as_str().unwrap().contains("user approval"));
+
+    let fail = operation::FailureInfo {
+        reason: operation::FailureReason::UsageLimit,
+        retryable: true,
+        detail: "Quota exceeded".into(),
+        reset_at: Some("2026-12-26T12:00:00Z".into()),
+    };
+    operation::finish_operation(
+        &mut state,
+        "op-w1",
+        operation::OperationPhase::Failed,
+        Some(&fail),
+        "",
+        0,
+        false,
+        None,
+        None,
+        None,
+    );
+    let failed_worker = json!({
+        "id": "worker-1",
+        "provider": "codex",
+        "model": "gpt-5.4",
+        "status": "error",
+        "pendingPermissions": [],
+        "lineage": {"label": "backend", "role": "worker", "isolation": "worktree", "notifyParent": true},
+        "execution": {"phase": "failed"}
+    });
+    let fail_proj =
+        operation::worker_status_projection(&state, Some("parent-1"), &failed_worker, None, None);
+    assert_eq!(fail_proj["lastFailure"]["reason"], "usage_limit");
+    assert_eq!(fail_proj["lastFailure"]["retryable"], true);
+    assert_eq!(fail_proj["lastFailure"]["resetAt"], "2026-12-26T12:00:00Z");
+    assert!(fail_proj["next"].as_str().unwrap().contains("usage limit"));
+}
+
+#[test]
+fn mcp_schema_includes_wait_under_850_bytes_and_forwards_wait_request() {
+    let schema = mcp_tool_schema();
+    let serialized = serde_json::to_string(&schema).unwrap();
+    assert!(
+        serialized.len() < 850,
+        "mcp_tool_schema exceeded 850 bytes with wait: {} bytes",
+        serialized.len()
+    );
+    let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(actions.contains(&"wait"));
+
+    let req = mcp_call_request(
+        "tok-wait",
+        &json!({
+            "action": "wait",
+            "workerId": "w-1",
+            "workerIds": ["w-1", "w-2"],
+            "group": "grp-a",
+            "timeoutSecs": 45,
+            "all": false
+        }),
+    )
+    .unwrap();
+    assert_eq!(req["type"], "agent.worker.wait.request");
+    assert_eq!(req["token"], "tok-wait");
+    assert_eq!(req["workerId"], "w-1");
+    assert_eq!(req["workerIds"], json!(["w-1", "w-2"]));
+    assert_eq!(req["wakeGroupId"], "grp-a");
+    assert_eq!(req["timeoutSecs"], 45);
+    assert_eq!(req["all"], false);
+}
+
+#[test]
+fn active_workers_compaction_summary_lists_running_waiting_and_unread_children() {
+    let mut state = State::default();
+    state
+        .agents
+        .insert("parent".into(), json!({"id": "parent", "status": "idle"}));
+    state.agents.insert(
+        "w-run".into(),
+        json!({
+            "id": "w-run",
+            "parentAgentId": "parent",
+            "provider": "codex",
+            "status": "running",
+            "createdAt": "2026-12-26T00:00:01Z",
+            "lineage": {"parentAgentId": "parent", "label": "impl", "visibility": "supervised"},
+            "execution": {"phase": "running"}
+        }),
+    );
+    state.agents.insert(
+        "w-human".into(),
+        json!({
+            "id": "w-human",
+            "parentAgentId": "parent",
+            "provider": "gemini",
+            "status": "running",
+            "createdAt": "2026-12-26T00:00:02Z",
+            "pendingPermissions": [{"id": "p1", "name": "Bash"}],
+            "lineage": {"parentAgentId": "parent", "label": "deploy", "visibility": "supervised"}
+        }),
+    );
+    state.agents.insert(
+        "w-unread".into(),
+        json!({
+            "id": "w-unread",
+            "parentAgentId": "parent",
+            "provider": "claude",
+            "status": "idle",
+            "createdAt": "2026-12-26T00:00:03Z",
+            "lineage": {"parentAgentId": "parent", "label": "review", "visibility": "supervised"}
+        }),
+    );
+    state.agents.insert(
+        "w-done".into(),
+        json!({
+            "id": "w-done",
+            "parentAgentId": "parent",
+            "provider": "codex",
+            "status": "idle",
+            "createdAt": "2026-12-26T00:00:04Z",
+            "lineage": {"parentAgentId": "parent", "label": "old", "visibility": "supervised"}
+        }),
+    );
+    state.inbox.insert(
+        "parent".into(),
+        vec![json!({"kind": "worker", "workerId": "w-unread", "status": "completed"})],
+    );
+
+    let summary =
+        active_workers_compaction_summary(&state, "parent").expect("expected compaction summary");
+    assert!(summary.starts_with("<active_subagents>"));
+    assert!(summary.ends_with("</active_subagents>"));
+    assert!(summary.contains("workerId=w-run"));
+    assert!(summary.contains("workerId=w-human"));
+    assert!(summary.contains("waitingOnHuman=true"));
+    assert!(summary.contains("tools=Bash"));
+    assert!(summary.contains("workerId=w-unread"));
+    assert!(summary.contains("phase=unread_completed"));
+    assert!(!summary.contains("workerId=w-done"));
+}
+
+#[test]
+fn queue_error_brake_cancels_queued_followups_after_failure_or_user_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::config::update(
+        dir.path(),
+        &json!({"providers": {"codex": {"enabled": false}}}),
+    )
+    .unwrap();
+    let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+    host.state.agents.insert(
+        "w-fail".into(),
+        json!({
+            "id": "w-fail",
+            "provider": "codex",
+            "cwd": dir.path().display().to_string(),
+            "status": "error",
+            "archivedAt": Value::Null,
+            "lineage": {"parentAgentId": "parent", "visibility": "supervised"},
+            "execution": {"version": 1, "phase": "failed"}
+        }),
+    );
+    let op_fail = operation::create_operation(
+        &mut host.state,
+        Some("op-q-fail".into()),
+        operation::OperationKind::Followup,
+        "parent",
+        "w-fail",
+        None,
+        operation::DeliveryKind::Queued,
+        Some(operation::DeliveryMode::Queue),
+        true,
+        None,
+    );
+    host.state.worker_queues.insert(
+        "w-fail".into(),
+        vec![json!({"operationId": op_fail, "text": "follow up"})],
+    );
+
+    host.state.agents.insert(
+        "w-cancel".into(),
+        json!({
+            "id": "w-cancel",
+            "provider": "codex",
+            "cwd": dir.path().display().to_string(),
+            "status": "idle",
+            "archivedAt": Value::Null,
+            "lineage": {"parentAgentId": "parent", "visibility": "supervised"},
+            "execution": {"version": 1, "phase": "canceled"}
+        }),
+    );
+    let op_cancel = operation::create_operation(
+        &mut host.state,
+        Some("op-q-cancel".into()),
+        operation::OperationKind::Followup,
+        "parent",
+        "w-cancel",
+        None,
+        operation::DeliveryKind::Queued,
+        Some(operation::DeliveryMode::Queue),
+        true,
+        None,
+    );
+    host.state.worker_queues.insert(
+        "w-cancel".into(),
+        vec![json!({"operationId": op_cancel, "text": "queued after cancel"})],
+    );
+
+    host.state.agents.insert(
+        "w-interrupt".into(),
+        json!({
+            "id": "w-interrupt",
+            "provider": "codex",
+            "cwd": dir.path().display().to_string(),
+            "status": "idle",
+            "archivedAt": Value::Null,
+            "lineage": {"parentAgentId": "parent", "visibility": "supervised"},
+            "execution": {"version": 1, "phase": "canceled"}
+        }),
+    );
+    let op_interrupt = operation::create_operation(
+        &mut host.state,
+        Some("op-q-interrupt".into()),
+        operation::OperationKind::Followup,
+        "parent",
+        "w-interrupt",
+        None,
+        operation::DeliveryKind::Queued,
+        Some(operation::DeliveryMode::Interrupt),
+        true,
+        None,
+    );
+    host.state.worker_queues.insert(
+        "w-interrupt".into(),
+        vec![json!({"operationId": op_interrupt, "text": "replacement turn"})],
+    );
+
+    let shared: Shared = std::rc::Rc::new(std::cell::RefCell::new(host));
+    lifecycle::drain_worker_queue(&shared, "w-fail");
+    lifecycle::drain_worker_queue(&shared, "w-cancel");
+    lifecycle::drain_worker_queue(&shared, "w-interrupt");
+
+    let host = shared.borrow();
+    assert!(!host.state.worker_queues.contains_key("w-fail"));
+    assert_eq!(host.state.operations["op-q-fail"]["phase"], "canceled");
+    assert!(!host.state.worker_queues.contains_key("w-cancel"));
+    assert_eq!(host.state.operations["op-q-cancel"]["phase"], "canceled");
+    assert!(!host.state.worker_queues.contains_key("w-interrupt"));
+    assert_eq!(host.state.operations["op-q-interrupt"]["phase"], "failed");
+}
+
+#[test]
+fn inbox_wake_retry_cap_hands_off_deliverables_and_clears_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::config::update(
+        dir.path(),
+        &json!({"providers": {"codex": {"enabled": false}}}),
+    )
+    .unwrap();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent".into(),
+        json!({
+            "id": "parent",
+            "provider": "codex",
+            "cwd": dir.path().display().to_string(),
+            "status": "idle",
+            "archivedAt": Value::Null,
+            "pendingPermissions": []
+        }),
+    );
+    state.agents.insert(
+        "w1".into(),
+        json!({
+            "id": "w1",
+            "parentAgentId": "parent",
+            "provider": "codex",
+            "status": "idle",
+            "archivedAt": Value::Null,
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "supervised",
+                "isolation": "worktree",
+                "managedBy": "agent",
+                "diffStat": {"files": ["a.rs"], "additions": 3, "deletions": 0}
+            },
+            "execution": {"version": 1, "phase": "completed", "owner": "agent"}
+        }),
+    );
+    state.inbox.insert(
+        "parent".into(),
+        vec![json!({
+            "kind": "worker",
+            "workerId": "w1",
+            "provider": "codex",
+            "label": "w1",
+            "status": "completed",
+            "managedBy": "agent",
+            "diffStat": {"files": ["a.rs"], "additions": 3, "deletions": 0},
+            "reply": "done"
+        })],
+    );
+    let host = Host::new(dir.path().to_path_buf(), state).unwrap();
+    let shared: Shared = std::rc::Rc::new(std::cell::RefCell::new(host));
+    for _ in 0..lifecycle::MAX_INBOX_WAKE_RETRIES {
+        maybe_flush_inbox(&shared, "parent");
+    }
+
+    let mut host = shared.borrow_mut();
+    assert!(!host.inbox_retry.contains_key("parent"));
+    assert!(!host.state.inbox.contains_key("parent"));
+    assert_eq!(host.state.agents["parent"]["requiresAttention"], true);
+    assert_eq!(host.state.agents["parent"]["attentionReason"], "error");
+    assert_eq!(host.state.agents["w1"]["lineage"]["managedBy"], "user");
+    assert_eq!(host.state.agents["w1"]["execution"]["owner"], "user");
+    let tl = host.timeline("parent").unwrap();
+    assert!(tl.items().any(|item| {
+        item["type"] == "notification"
+            && item["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("failed attempts"))
+    }));
 }

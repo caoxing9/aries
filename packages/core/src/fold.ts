@@ -125,9 +125,11 @@ const isTool = (i: Item | undefined): i is Tool => i?.kind === 'tool'
 const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
 
 const isHumanTurnStart = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
-  i?.kind === 'user' && i.source !== 'orchestration'
+  i?.kind === 'user' && i.source !== 'orchestration' && i.source !== 'peer' && i.source !== 'limit'
 const isOrchDelivery = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
   i?.kind === 'user' && i.source === 'orchestration'
+const isInjectedUserItem = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
+  i?.kind === 'user' && (i.source === 'orchestration' || i.source === 'peer' || i.source === 'limit')
 
 export interface OrchRunSummary {
   workers: OrchestrationDeliveryWorker[]
@@ -138,98 +140,6 @@ export interface OrchRunSummary {
   recoveredInterruptedCount: number
   unrecoveredInterruptedCount: number
   failedCount: number
-}
-
-function isWhitespaceCode(code: number): boolean {
-  return (
-    code === 32 ||
-    (code >= 9 && code <= 13) ||
-    code === 0xa0 ||
-    code === 0x1680 ||
-    (code >= 0x2000 && code <= 0x200a) ||
-    code === 0x2028 ||
-    code === 0x2029 ||
-    code === 0x202f ||
-    code === 0x205f ||
-    code === 0x3000 ||
-    code === 0xfeff
-  )
-}
-
-function stripTrailingParenGroup(label: string): string {
-  let end = label.length
-  while (end > 0 && isWhitespaceCode(label.charCodeAt(end - 1))) end--
-  if (end === 0 || label.charCodeAt(end - 1) !== 41) return label
-  for (let i = end - 2; i >= 0; i--) {
-    const code = label.charCodeAt(i)
-    if (code === 41) return label
-    if (code === 40) {
-      let cut = i
-      while (cut > 0 && isWhitespaceCode(label.charCodeAt(cut - 1))) cut--
-      return label.slice(0, cut)
-    }
-  }
-  return label
-}
-
-function baseTaskLabel(label: string): string {
-  return stripTrailingParenGroup(label).replace(/\s+/g, ' ').trim().toLowerCase()
-}
-
-interface RoleGroupTags {
-  count: number
-  any: boolean
-  onlyRole: Set<string>
-  onlyGroup: Set<string>
-  bothRole: Set<string>
-  bothGroup: Set<string>
-  bothExact: Set<string>
-}
-
-function createRoleGroupTags(): RoleGroupTags {
-  return {
-    count: 0,
-    any: false,
-    onlyRole: new Set(),
-    onlyGroup: new Set(),
-    bothRole: new Set(),
-    bothGroup: new Set(),
-    bothExact: new Set(),
-  }
-}
-
-function addRoleGroupTag(tags: RoleGroupTags, role: string, group: string): void {
-  tags.count++
-  if (!role && !group) {
-    tags.any = true
-  } else if (role && !group) {
-    tags.onlyRole.add(role)
-  } else if (!role && group) {
-    tags.onlyGroup.add(group)
-  } else {
-    tags.bothRole.add(role)
-    tags.bothGroup.add(group)
-    tags.bothExact.add(`${role}\0${group}`)
-  }
-}
-
-function matchesRoleGroupTag(tags: RoleGroupTags | null, role: string, group: string): boolean {
-  if (!tags || tags.count === 0) return false
-  if (!role && !group) return true
-  if (tags.any) return true
-  if (role && !group) return tags.onlyGroup.size > 0 || tags.onlyRole.has(role) || tags.bothRole.has(role)
-  if (!role && group) return tags.onlyRole.size > 0 || tags.onlyGroup.has(group) || tags.bothGroup.has(group)
-  return tags.onlyRole.has(role) || tags.onlyGroup.has(group) || tags.bothExact.has(`${role}\0${group}`)
-}
-
-interface WordTrieNode {
-  children: Map<string, WordTrieNode>
-  prefix: RoleGroupTags | null
-  terminal: RoleGroupTags | null
-}
-
-function createWordTrieNode(): WordTrieNode {
-  return { children: new Map(), prefix: null, terminal: null }
 }
 
 const orchSummaryCache = new WeakMap<Item, { run: Item[]; summary: OrchRunSummary }>()
@@ -250,10 +160,12 @@ export function summarizeOrchRun(items: Item[], start: number, end: number): Orc
   }
   const workers: OrchestrationDeliveryWorker[] = []
   const seenKey = new Map<string, number>()
+  const earlierInterruptedIds = new Set<string>()
   for (let i = start; i < end; i++) {
     const it = items[i]
     if (!isOrchDelivery(it)) continue
     for (const w of parseOrchestrationDelivery(it)) {
+      if (w.workerId && w.status === 'interrupted') earlierInterruptedIds.add(w.workerId)
       const key = w.workerId ? `id:${w.workerId}` : `lbl:${w.label}:${w.provider}:${i}`
       const existing = seenKey.get(key)
       if (existing !== undefined) {
@@ -294,60 +206,17 @@ export function summarizeOrchRun(items: Item[], start: number, end: number): Orc
   let interruptedCount = 0
   let recoveredInterruptedCount = 0
   let failedCount = 0
-  const completedIds = new Set<string>()
-  const trieRoot = createWordTrieNode()
 
-  for (let i = workers.length - 1; i >= 0; i--) {
+  for (let i = 0; i < workers.length; i++) {
     const w = workers[i]
     if (w.status === 'completed') {
       completedCount++
-      if (w.workerId) completedIds.add(w.workerId)
-      const base = baseTaskLabel(w.label)
-      if (base.length > 0) {
-        const words = base.split(' ')
-        const role = w.role ?? ''
-        const group = w.group ?? ''
-        let node = trieRoot
-        for (let j = 0; j < words.length; j++) {
-          const word = words[j]
-          let next = node.children.get(word)
-          if (!next) {
-            next = createWordTrieNode()
-            node.children.set(word, next)
-          }
-          node = next
-          if (!node.prefix) node.prefix = createRoleGroupTags()
-          addRoleGroupTag(node.prefix, role, group)
-        }
-        if (!node.terminal) node.terminal = createRoleGroupTags()
-        addRoleGroupTag(node.terminal, role, group)
+      if (w.workerId && earlierInterruptedIds.has(w.workerId)) {
+        interruptedCount++
+        recoveredInterruptedCount++
       }
     } else if (w.status === 'interrupted') {
       interruptedCount++
-      let recovered = !!(w.workerId && completedIds.has(w.workerId))
-      if (!recovered && completedCount > 0) {
-        const base = baseTaskLabel(w.label)
-        if (base.length > 0) {
-          const words = base.split(' ')
-          const role = w.role ?? ''
-          const group = w.group ?? ''
-          let node: WordTrieNode | undefined = trieRoot
-          for (let j = 0; j < words.length; j++) {
-            node = node.children.get(words[j])
-            if (!node) break
-            if (j < words.length - 1) {
-              if (matchesRoleGroupTag(node.terminal, role, group)) {
-                recovered = true
-                break
-              }
-            } else if (matchesRoleGroupTag(node.prefix, role, group)) {
-              recovered = true
-              break
-            }
-          }
-        }
-      }
-      if (recovered) recoveredInterruptedCount++
     } else if (w.status === 'failed') {
       failedCount++
     }
@@ -640,9 +509,10 @@ export function resolveLiveTurnStart(
   return startedAt
 }
 
-function hasWorkInRange(items: Item[], from: number, to: number): boolean {
+function hasBlockingWorkAfter(items: Item[], from: number, to: number): boolean {
   for (let i = from; i < to; i++) {
-    if (work(items[i])) return true
+    const it = items[i]
+    if (work(it) && !isCompletedOrchSettleTool(it)) return true
   }
   return false
 }
@@ -671,24 +541,30 @@ function turn(
 
   const deliveries: number[] = []
   const thoughts: number[] = []
+  let lastInjected = -1
   let steps = 0
   let broke = false
   for (let i = body; i < end; i++) {
     const it = items[i]
-    if (isOrchDelivery(it)) deliveries.push(i)
-    else if (it.kind === 'reasoning' && it.text.trim()) thoughts.push(i)
-    else if (it.kind === 'tool') {
+    if (isOrchDelivery(it)) {
+      deliveries.push(i)
+      lastInjected = i
+    } else if (isInjectedUserItem(it)) {
+      lastInjected = i
+    } else if (it.kind === 'reasoning' && it.text.trim()) {
+      thoughts.push(i)
+    } else if (it.kind === 'tool') {
       steps++
       if (!live && it.status === 'canceled') broke = true
     } else if (!live && it.kind === 'error') {
       broke = true
     }
   }
-  const replyFloor = deliveries.length > 0 ? deliveries[deliveries.length - 1] + 1 : body
+  const replyFloor = lastInjected >= 0 ? lastInjected + 1 : body
   let finalReply: number | undefined
   for (let i = end - 1; i >= replyFloor; i--) {
     if (items[i].kind === 'assistant') {
-      if (!hasWorkInRange(items, i + 1, end)) finalReply = i
+      if (!hasBlockingWorkAfter(items, i + 1, end)) finalReply = i
       break
     }
   }
@@ -779,7 +655,13 @@ function turn(
     } else {
       for (let i = body; i < orchEnd; i++) {
         const k = items[i].kind
-        if (k === 'error' || k === 'compaction' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i))) {
+        if (
+          k === 'error' ||
+          k === 'notice' ||
+          k === 'compaction' ||
+          k === 'handoff' ||
+          (k === 'todo' && !hiddenTodo(i))
+        ) {
           rows.push(makeItemRow(items, i, false, false))
         }
       }
@@ -881,6 +763,87 @@ const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoni
 const isSubAgentTool = (i: Item | undefined) =>
   i?.kind === 'tool' && (i.detailType === 'sub_agent' || i.detailType === 'workflow')
 
+const ORCH_QUIET_ACTIONS = new Set([
+  'targets',
+  'route',
+  'status',
+  'read',
+  'diff',
+  'artifacts',
+  'cleanup',
+  'cancel',
+  'board',
+  'board_list',
+  'board_read',
+  'board_publish',
+  'board_update',
+  'board_delete',
+])
+const ORCH_SETTLE_ACTIONS = new Set(['apply', 'cleanup'])
+const ORCH_SHELL_CMD_RE =
+  /(?:^|&&|\|\||[;\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)*(?:"[^"\n]*\/aries(?:-service)?"|'[^'\n]*\/aries(?:-service)?'|(?:[^\s"'`;&|]*\/)?aries(?:-service)?)\s+(?:delegate|worker\s+wait)(?:\s|$)/
+const ORCH_SETTLE_SHELL_RE =
+  /(?:^|&&|\|\||[;\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)*(?:"[^"\n]*\/aries(?:-service)?"|'[^'\n]*\/aries(?:-service)?'|(?:[^\s"'`;&|]*\/)?aries(?:-service)?)\s+worker\s+(?:apply|cleanup)(?:\s|$)/
+
+function orchestrationToolAction(detail: Record<string, unknown>): string | undefined {
+  if (typeof detail.action === 'string' && detail.action.trim()) return detail.action.trim().toLowerCase()
+  for (const key of ['input', 'arguments'] as const) {
+    const raw = detail[key]
+    if (!raw) continue
+    if (typeof raw === 'object' && !Array.isArray(raw)) {
+      const act = (raw as Record<string, unknown>).action
+      if (typeof act === 'string' && act.trim()) return act.trim().toLowerCase()
+    } else if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const act = (parsed as Record<string, unknown>).action
+          if (typeof act === 'string' && act.trim()) return act.trim().toLowerCase()
+        }
+      } catch {
+        const m = /"action"\s*:\s*"([^"]+)"/.exec(raw)
+        if (m && m[1].trim()) return m[1].trim().toLowerCase()
+      }
+    }
+  }
+  return undefined
+}
+
+function isAriesOrchMcpTool(item: Tool): boolean {
+  const name = item.name.toLowerCase()
+  return name.includes('aries_orch') || name.includes('aries-orch')
+}
+
+function shellCommandOf(item: Tool): string {
+  return typeof item.detail.command === 'string' && item.detail.command ? item.detail.command : item.summary
+}
+
+export function isOrchestrationTool(item: Item): boolean {
+  if (item.kind !== 'tool') return false
+  if (isAriesOrchMcpTool(item)) {
+    const action = orchestrationToolAction(item.detail)
+    return action === undefined || !ORCH_QUIET_ACTIONS.has(action)
+  }
+  if (item.detailType === 'shell' || item.detail.type === 'shell') {
+    return ORCH_SHELL_CMD_RE.test(shellCommandOf(item))
+  }
+  return false
+}
+
+function isCompletedOrchSettleTool(item: Item): boolean {
+  if (item.kind !== 'tool' || item.status !== 'completed') return false
+  if (isAriesOrchMcpTool(item)) {
+    const action = orchestrationToolAction(item.detail)
+    return action !== undefined && ORCH_SETTLE_ACTIONS.has(action)
+  }
+  if (item.detailType === 'shell' || item.detail.type === 'shell') {
+    return ORCH_SETTLE_SHELL_RE.test(shellCommandOf(item))
+  }
+  return false
+}
+
+const isSurfacedTool = (i: Item | undefined) => isSubAgentTool(i) || (i !== undefined && isOrchestrationTool(i))
+
 type CardKind = 'changes' | 'made' | 'artifacts'
 
 interface TurnCardCache {
@@ -938,7 +901,7 @@ function quietRange(
   rows: Row[],
 ): void {
   let i = from
-  const quietRun = (idx: number) => (work(items[idx]) && !isSubAgentTool(items[idx])) || hiddenTodo(idx)
+  const quietRun = (idx: number) => (work(items[idx]) && !isSurfacedTool(items[idx])) || hiddenTodo(idx)
   while (i < to) {
     if (!quietRun(i)) {
       rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenTodo)))
@@ -971,7 +934,7 @@ function quietRange(
         for (let index = i; index < end; index++) {
           if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
         }
-    } else if (hasReasoning && end < to && isSubAgentTool(items[end])) {
+    } else if (hasReasoning && end < to && isSurfacedTool(items[end])) {
       const firstId = stableItemId(items[i])
       const id = firstId ? `th:${firstId}` : `th:#${i}`
       const open = readChoice(id) ?? false

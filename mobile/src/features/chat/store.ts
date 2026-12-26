@@ -22,7 +22,7 @@ import {
   upsertSubagent,
 } from '@aries/core/conversation'
 import { spaced } from '@aries/core/dictation'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isBusyOrWaiting, isRunning } from '@aries/core/model'
 import type { Session } from '@aries/core/session'
 import { uuid } from '@aries/core/session'
 import { CONTEXT_MARK, conversationContext } from '@aries/core/text'
@@ -475,7 +475,8 @@ export function sendFromComposer(agent: Agent): boolean {
   clearAttachments(key)
   setDraft(key, '', 0)
   const running = isRunning(agent)
-  if (running && behavior === 'queue' && agent.pending.length === 0) {
+  const busy = isBusyOrWaiting(agent)
+  if (busy && behavior === 'queue' && agent.pending.length === 0) {
     set((s) => ({
       queues: {
         ...s.queues,
@@ -573,7 +574,7 @@ function flushQueues(): void {
   for (const [agentId, list] of Object.entries(queues)) {
     const agent = agents[agentId]
     if (!list.length || !agent || flushing.has(agentId)) continue
-    if (isRunning(agent) || agent.pending.length > 0) continue
+    if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
     const [next, rest] = takeNext(list)
     if (!next) continue
     flushing.add(agentId)

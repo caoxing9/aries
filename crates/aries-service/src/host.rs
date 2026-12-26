@@ -374,6 +374,9 @@ pub struct Host {
     pub(crate) inbox_retry: HashMap<String, (u32, Instant)>,
     pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
     pub(crate) settling_workers: HashSet<String>,
+    pub(crate) worker_notify: Rc<Notify>,
+    pub(crate) active_waiters: HashMap<String, usize>,
+    compacted_agents: HashSet<String>,
     pub(crate) review_patches:
         std::collections::VecDeque<(String, String, crate::git::ReviewPatch)>,
     last_keepalive: Instant,
@@ -1387,6 +1390,7 @@ impl Host {
                 }
             }
         }
+        crate::orchestration::operation::fail_active_operations_on_restart(&mut state);
         state.inbox.retain(|parent_id, items| {
             !items.is_empty()
                 && state
@@ -1460,6 +1464,9 @@ impl Host {
             inbox_retry: HashMap::new(),
             pending_worker_spawns: HashMap::new(),
             settling_workers: HashSet::new(),
+            worker_notify: Rc::new(Notify::new()),
+            active_waiters: HashMap::new(),
+            compacted_agents: HashSet::new(),
             review_patches: Default::default(),
             last_keepalive: Instant::now(),
             worktree_sweep_running: false,
@@ -1682,6 +1689,10 @@ impl Host {
         let _ = self
             .events
             .send(EventFrame::new(&self.state, kind, payload));
+    }
+
+    pub(crate) fn notify_worker_waiters(&self) {
+        self.worker_notify.notify_waiters();
     }
 
     pub(crate) fn has_live_session(&self, id: &str) -> bool {
@@ -3001,6 +3012,7 @@ impl Host {
             "agent_stream",
             json!({"agentId":agent,"event":{"type":event}}),
         );
+        self.notify_worker_waiters();
         Some(reply)
     }
 
@@ -3072,6 +3084,9 @@ impl Host {
                 }
                 if live_activity {
                     self.touch_timeout_base(agent);
+                }
+                if item["type"] == "compaction" && item["status"] == "completed" {
+                    self.compacted_agents.insert(agent.to_owned());
                 }
                 if let Err(error) = self.append(agent, item) {
                     eprintln!("Saving a timeline item: {error}");
@@ -3694,6 +3709,7 @@ fn handle_event(shared: &Shared, agent: &str, generation: u64, event: Event) {
             let due = request["autoResolveAt"].as_i64();
             let id = request["id"].as_str().unwrap_or_default().to_owned();
             shared.borrow_mut().heard(agent, Event::Asked(request));
+            crate::orchestration::on_permission_asked(shared, agent);
             if let Some(due) = due {
                 let_go_unanswered(shared, agent, generation, id, due);
             }
@@ -3958,13 +3974,18 @@ fn session(
         base_prompt.as_deref(),
         todo_on.then(crate::todo::prompt_hint),
     );
-    let append_system_prompt =
-        provider::join_instructions(base_prompt.as_deref(), worker_instructions.as_deref());
     let session_id = agent
         .pointer("/persistence/sessionId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let active_subagents = session_id.as_ref().and_then(|_| {
+        crate::orchestration::active_workers_compaction_summary(&host.state, agent_id)
+    });
+    let base_prompt =
+        provider::join_instructions(base_prompt.as_deref(), active_subagents.as_deref());
+    let append_system_prompt =
+        provider::join_instructions(base_prompt.as_deref(), worker_instructions.as_deref());
     let fork_from = session_id.is_none().then(|| field("forkFrom")).flatten();
     let fork_fallback_context = session_id
         .is_none()
@@ -4123,6 +4144,15 @@ pub(crate) fn send_turn(
         (None, Some(handoff)) => format!("{handoff}\n\n{prompt}"),
         (None, None) => prompt.to_owned(),
     };
+    let is_compact_cmd =
+        prompt.trim_start().starts_with("/compact") || prompt.trim_start().starts_with("/compress");
+    if !is_compact_cmd
+        && host.compacted_agents.remove(agent_id)
+        && let Some(subagents) =
+            crate::orchestration::active_workers_compaction_summary(&host.state, agent_id)
+    {
+        provider_prompt = format!("{subagents}\n\n{provider_prompt}");
+    }
     for attachment in input["attachments"].as_array().into_iter().flatten() {
         let path =
             std::fs::canonicalize(text(attachment, "path")?).map_err(|error| error.to_string())?;
@@ -4212,6 +4242,7 @@ pub(crate) fn send_turn(
     host.persist().map_err(|error| error.to_string())?;
     host.update_agent(agent_id);
     if !running {
+        crate::orchestration::refresh_unapplied_direct_workers(host, agent_id);
         host.publish(
             "agent_stream",
             json!({"agentId":agent_id,"event":{"type":"turn_started"}}),
@@ -5277,6 +5308,7 @@ fn archive_workspace_agents(
             && agent["archivedAt"].is_null()
     }) {
         host.settling_workers.remove(agent_id);
+        host.compacted_agents.remove(agent_id);
         agent["archivedAt"] = at.clone();
         agent["status"] = json!("idle");
         agent["pendingPermissions"] = json!([]);
@@ -5288,6 +5320,7 @@ fn archive_workspace_agents(
         host.drop_session(agent_id);
         archived_children.extend(crate::orchestration::on_parent_archive(host, agent_id));
     }
+    host.notify_worker_waiters();
     (changed, archived_children)
 }
 
@@ -5523,6 +5556,13 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
                 count += 1;
             }
+            if let Some(subagents) =
+                crate::orchestration::active_workers_compaction_summary(&host.state, agent_id)
+            {
+                words.push('\n');
+                words.push_str(&subagents);
+                words.push('\n');
+            }
             let uploads = host.home.join("uploads");
             std::fs::create_dir_all(&uploads).map_err(|error| error.to_string())?;
             let name = format!("{}.md", id());
@@ -5733,6 +5773,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                         .filter(|p| !p.is_empty())
                         .map(str::to_owned);
                     host.settling_workers.remove(agent_id);
+                    host.compacted_agents.remove(agent_id);
                     crate::orchestration::execution::clear_settling(agent);
                     agent["archivedAt"] = now();
                     agent["status"] = json!("idle");
@@ -5852,6 +5893,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 if host.state.agents[agent_id]["lineage"].is_object() {
                     archived_workers_cleanup.push(agent_id.to_owned());
                 }
+                host.notify_worker_waiters();
                 if let Some(parent_id) = archived_parent {
                     flush_parents.push(parent_id);
                 }
@@ -6398,6 +6440,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             let _ = host.persist();
             host.update_agent(&agent);
+            host.notify_worker_waiters();
             json!({"agentId":agent})
         }
         // A conversation that waits for a usage limit to lift stays stopped.

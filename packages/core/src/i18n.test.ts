@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { setZh, tn, zhTable } from './i18n'
+import { setZh, t, tf, tn, zhTable } from './i18n'
 
 function referenceTn(en: string): string {
   const table = zhTable()
@@ -66,5 +66,19 @@ describe('i18n tn optimization parity', () => {
 
     setZh(false)
     expect(tn('Could not load: File')).toBe('Could not load: File')
+  })
+
+  it('translates orchestration UI strings into Chinese using 智能体/子智能体 terminology', () => {
+    setZh(true)
+    expect(t('Waiting on sub-agents…')).toBe('正在等待子智能体完成…')
+    expect(tf('Waiting on {} sub-agent', 1)).toBe('正在等待 1 个子智能体')
+    expect(tf('Waiting on {} sub-agents', 3)).toBe('正在等待 3 个子智能体')
+    expect(t('From conversation')).toBe('来自会话')
+    expect(tf('Message from {}', 'Backend')).toBe('来自「Backend」的消息')
+    expect(tf('Delegating to {}', 'Codex')).toBe('委派给 Codex')
+    expect(t('Waiting for sub-agents')).toBe('等待子智能体')
+    expect(t('Orchestration')).toBe('多智能体协作')
+    expect(t('Stop waiting')).toBe('停止等待')
+    expect(t('Unapplied changes')).toBe('有未应用的改动')
   })
 })

@@ -163,6 +163,7 @@ impl Ownership {
 pub(crate) struct ReturnRoute {
     pub(crate) to: String,
     pub(crate) message_id: String,
+    pub(crate) deferred: bool,
 }
 
 impl ExecutionReason {
@@ -236,9 +237,7 @@ impl ExecutionState {
             phase,
             attempt: 0,
             recovery_attempts: 0,
-            recovery_limit: if matches!(profile, ExecutionProfile::ReadOnly)
-                && matches!(intent, TaskIntent::Review | TaskIntent::Consult)
-            {
+            recovery_limit: if matches!(profile, ExecutionProfile::ReadOnly) {
                 DEFAULT_RECOVERY_LIMIT
             } else {
                 0
@@ -286,6 +285,10 @@ impl ExecutionState {
                 Some(ReturnRoute {
                     to: route.get("to")?.as_str()?.to_owned(),
                     message_id: route.get("messageId")?.as_str()?.to_owned(),
+                    deferred: route
+                        .get("deferred")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                 })
             });
             if state.return_route.is_none() {
@@ -293,6 +296,7 @@ impl ExecutionState {
                     Some(ReturnRoute {
                         to: route.get("to")?.as_str()?.to_owned(),
                         message_id: route.get("messageId")?.as_str()?.to_owned(),
+                        deferred: false,
                     })
                 });
             }
@@ -305,6 +309,7 @@ impl ExecutionState {
             Some(ReturnRoute {
                 to: route.get("to")?.as_str()?.to_owned(),
                 message_id: route.get("messageId")?.as_str()?.to_owned(),
+                deferred: false,
             })
         });
         if let Some(outcome) = lineage.and_then(|v| v["outcome"].as_str()) {
@@ -345,6 +350,7 @@ impl ExecutionState {
             "returnRoute": self.return_route.as_ref().map(|route| json!({
                 "to": route.to,
                 "messageId": route.message_id,
+                "deferred": route.deferred,
             })),
         })
     }
@@ -386,7 +392,6 @@ impl ExecutionState {
     fn can_recover(&self, kind: InterruptionKind) -> bool {
         matches!(kind, InterruptionKind::PolicyDenied)
             && matches!(self.profile, ExecutionProfile::ReadOnly)
-            && matches!(self.intent, TaskIntent::Review | TaskIntent::Consult)
             && self.recovery_attempts < self.recovery_limit
     }
 
@@ -430,31 +435,31 @@ pub(crate) fn worker_projection_with_index(
     if lineage["visibility"].as_str() != Some("supervised") {
         return None;
     }
-    let parent = lineage["parentAgentId"]
-        .as_str()
-        .and_then(|parent_id| state.agents.get(parent_id));
+    let parent_id = lineage["parentAgentId"].as_str().unwrap_or_default();
+    let parent = state.agents.get(parent_id);
     let parent_stranded = parent.is_some_and(|parent| {
         parent["collaborationStopped"] == true
             || (parent["status"] == "error" && parent["continueAt"].is_null())
     });
     let user_mention_escalated = user_mention_escalated_with_index(agent, state, index);
-    worker_projection_with_context(agent, parent_stranded, user_mention_escalated)
+    let parent_idle_settled = !matches!(agent["status"].as_str(), Some("running" | "initializing"))
+        && lineage["settling"].as_bool() != Some(true)
+        && parent.is_none_or(|parent| {
+            !matches!(parent["status"].as_str(), Some("running" | "initializing"))
+        })
+        && state.inbox.get(parent_id).is_none_or(Vec::is_empty)
+        && index.active_notifying_workers(state, parent_id) == 0;
+    worker_projection_with_context(
+        agent,
+        parent_stranded,
+        user_mention_escalated,
+        parent_idle_settled,
+    )
 }
 
 pub(crate) fn worker_projection(agent: &Value, state: &crate::state::State) -> Option<Value> {
-    let lineage = agent.get("lineage").filter(|value| value.is_object())?;
-    if lineage["visibility"].as_str() != Some("supervised") {
-        return None;
-    }
-    let parent = lineage["parentAgentId"]
-        .as_str()
-        .and_then(|parent_id| state.agents.get(parent_id));
-    let parent_stranded = parent.is_some_and(|parent| {
-        parent["collaborationStopped"] == true
-            || (parent["status"] == "error" && parent["continueAt"].is_null())
-    });
-    let user_mention_escalated = user_mention_escalated(agent, state);
-    worker_projection_with_context(agent, parent_stranded, user_mention_escalated)
+    let index = super::AgentIndex::build(state);
+    worker_projection_with_index(agent, state, &index)
 }
 
 pub(crate) fn user_mention_escalated_with_index(
@@ -480,21 +485,11 @@ pub(crate) fn user_mention_escalated_with_index(
         })
 }
 
-pub(crate) fn user_mention_escalated(agent: &Value, state: &crate::state::State) -> bool {
-    let Some(lineage) = agent.get("lineage").filter(|value| value.is_object()) else {
-        return false;
-    };
-    if lineage["userMention"] != true {
-        return false;
-    }
-    let index = super::AgentIndex::build(state);
-    user_mention_escalated_with_index(agent, state, &index)
-}
-
 pub(crate) fn worker_projection_with_context(
     agent: &Value,
     parent_stranded: bool,
     user_mention_escalated: bool,
+    parent_idle_settled: bool,
 ) -> Option<Value> {
     let lineage = agent.get("lineage").filter(|value| value.is_object())?;
     if lineage["visibility"].as_str() != Some("supervised") {
@@ -535,7 +530,7 @@ pub(crate) fn worker_projection_with_context(
     let actionable = terminal
         && !settled
         && kind != "none"
-        && (owner == "user" || parent_stranded || user_mention_escalated);
+        && (owner == "user" || parent_stranded || user_mention_escalated || parent_idle_settled);
     let interruption = execution.reason.and_then(|reason| {
         matches!(
             reason,
@@ -686,10 +681,19 @@ pub(crate) fn set_return_route(agent: &mut Value, to: &str, message_id: &str) {
     state.return_route = Some(ReturnRoute {
         to: to.to_owned(),
         message_id: message_id.to_owned(),
+        deferred: false,
     });
     agent["execution"] = state.to_value();
     if let Some(obj) = agent.as_object_mut() {
         obj.remove("peerReturn");
+    }
+}
+
+pub(crate) fn mark_return_route_deferred(agent: &mut Value) {
+    let mut state = ExecutionState::from_agent(agent);
+    if let Some(ref mut route) = state.return_route {
+        route.deferred = true;
+        agent["execution"] = state.to_value();
     }
 }
 
@@ -816,7 +820,7 @@ mod tests {
         let mut state = crate::state::State::default();
         state
             .agents
-            .insert("parent".into(), json!({"id":"parent", "status":"idle"}));
+            .insert("parent".into(), json!({"id":"parent", "status":"running"}));
         let worker = json!({
             "id": "worker",
             "status": "idle",
@@ -839,9 +843,40 @@ mod tests {
                 "reason": "completed"
             }
         });
-        let view = worker_projection(&worker, &state).expect("worker projection");
-        assert_eq!(view["deliverable"]["owner"], "agent");
-        assert_eq!(view["deliverable"]["actionable"], false);
+        let while_running = worker_projection(&worker, &state).expect("running parent projection");
+        assert_eq!(while_running["deliverable"]["owner"], "agent");
+        assert_eq!(while_running["deliverable"]["actionable"], false);
+
+        state.agents.get_mut("parent").unwrap()["status"] = json!("idle");
+        state
+            .inbox
+            .insert("parent".into(), vec![json!({"workerId": "worker"})]);
+        let while_inbox = worker_projection(&worker, &state).expect("inbox pending projection");
+        assert_eq!(while_inbox["deliverable"]["owner"], "agent");
+        assert_eq!(while_inbox["deliverable"]["actionable"], false);
+
+        state.inbox.remove("parent");
+        state.agents.insert(
+            "sibling".into(),
+            json!({
+                "id": "sibling",
+                "status": "running",
+                "archivedAt": Value::Null,
+                "lineage": {
+                    "parentAgentId": "parent",
+                    "visibility": "supervised",
+                    "notifyParent": true
+                }
+            }),
+        );
+        let while_waiting = worker_projection(&worker, &state).expect("waiting sibling projection");
+        assert_eq!(while_waiting["deliverable"]["owner"], "agent");
+        assert_eq!(while_waiting["deliverable"]["actionable"], false);
+
+        state.agents.get_mut("sibling").unwrap()["status"] = json!("idle");
+        let after_parent_idle = worker_projection(&worker, &state).expect("idle parent projection");
+        assert_eq!(after_parent_idle["deliverable"]["owner"], "agent");
+        assert_eq!(after_parent_idle["deliverable"]["actionable"], true);
 
         state.agents.get_mut("parent").unwrap()["collaborationStopped"] = json!(true);
         let stranded = worker_projection(&worker, &state).expect("stranded projection");
