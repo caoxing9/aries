@@ -1114,6 +1114,102 @@ describe('fold', () => {
     expect(isOrchestrationTool(mcp('9', 'aries_orch', { type: 'unknown', input: { action: 'targets' } }))).toBe(false)
     expect(isOrchestrationTool(mcp('10', 'aries_orch', { type: 'unknown', input: { action: 'read' } }))).toBe(false)
     expect(isOrchestrationTool(mcp('11', 'aries_orch', { type: 'unknown', input: { action: 'cleanup' } }))).toBe(false)
+    expect(
+      isOrchestrationTool(mcp('12', 'MCP Tool aries_orch', { type: 'unknown', input: { action: 'targets' } })),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool(mcp('13', 'MCP Tool aries_orch', { type: 'unknown', input: { action: 'delegate' } })),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        mcp('13b', 'MCP Tool aries_orch/aries_orch', { type: 'unknown', input: { action: 'delegate' } }),
+      ),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        mcp('14', 'MCP Tool aries_orch', {
+          type: 'unknown',
+          input: { ServerName: 'aries_orch', ToolName: 'aries_orch', Arguments: '{"action":"targets"}' },
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool(
+        tool('r1', 'read', 'completed', '/home/.aries/service/skills/aries-orchestration/SKILL.md', {
+          filePath: '/home/.aries/service/skills/aries-orchestration/SKILL.md',
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool({
+        kind: 'tool',
+        callId: 'r2',
+        name: 'File ../../../../.aries/service/skills/aries-orchestration/SKILL.md',
+        detailType: 'read',
+        status: 'completed',
+        summary: '/home/.aries/service/skills/aries-orchestration/SKILL.md',
+        detail: { type: 'read', filePath: '/home/.aries/service/skills/aries-orchestration/SKILL.md' },
+      }),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool({
+        kind: 'tool',
+        callId: 's-rg-orch',
+        name: 'rg "aries_orch" crates/',
+        detailType: 'shell',
+        status: 'completed',
+        summary: 'rg "aries_orch" crates/',
+        detail: { type: 'shell', command: 'rg "aries_orch" crates/' },
+      }),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool({
+        kind: 'tool',
+        callId: 's-cat-orch',
+        name: 'cat skills/aries-orch',
+        detailType: 'shell',
+        status: 'completed',
+        summary: 'cat skills/aries-orch',
+        detail: { type: 'shell', command: 'cat skills/aries-orch' },
+      }),
+    ).toBe(false)
+    for (const [id, output] of [
+      ['legacy-targets', '{"providers":[]}'],
+      ['legacy-cleanup', '{"workerId":"w1","cleaned":true}'],
+      ['legacy-diff', '{"workerId":"w1","fromDirty":true,"baseSha":"abc","files":[],"diffTooLarge":false}'],
+      ['legacy-route', '{"provider":"codex","family":"codex","candidates":[]}'],
+      ['legacy-board-list', '{"boardId":"root","sharedDir":"/b","items":[]}'],
+      ['legacy-board-read', '{"boardId":"root","item":{"id":"n1"},"content":"hello"}'],
+      ['legacy-board-publish', '{"boardId":"root","item":{"id":"n1"}}'],
+      ['legacy-board-delete', '{"boardId":"root","deletedIds":["n1"],"deletedCount":1}'],
+    ] as const) {
+      expect(
+        isOrchestrationTool({
+          kind: 'tool',
+          callId: id,
+          name: 'MCP Tool aries_orch',
+          detailType: 'shell',
+          status: 'completed',
+          summary: 'MCP Tool aries_orch',
+          detail: { type: 'shell', command: 'MCP Tool aries_orch', output },
+        }),
+      ).toBe(false)
+    }
+    expect(
+      isOrchestrationTool({
+        kind: 'tool',
+        callId: 'legacy-delegate',
+        name: 'MCP Tool aries_orch',
+        detailType: 'shell',
+        status: 'completed',
+        summary: 'MCP Tool aries_orch',
+        detail: {
+          type: 'shell',
+          command: 'MCP Tool aries_orch',
+          output: '{"workerId":"w1","isolation":"worktree","agent":{"id":"w1","provider":"codex"}}',
+        },
+      }),
+    ).toBe(true)
 
     expect(
       isOrchestrationTool(
@@ -1220,6 +1316,31 @@ describe('fold', () => {
     ]
     const failedTrailingRows = foldAs(failedTrailingApply, false, {}, 'quiet')
     expect(failedTrailingRows[1]).toMatchObject({ kind: 'orch', open: true })
+
+    const legacyTrailingCleanup: Item[] = [
+      ...trailingCleanupOrch.slice(0, 4),
+      {
+        kind: 'tool',
+        callId: 'c-legacy-apply',
+        name: 'MCP Tool aries_orch',
+        detailType: 'shell',
+        status: 'completed',
+        summary: 'MCP Tool aries_orch',
+        detail: { type: 'shell', command: 'MCP Tool aries_orch', output: '{"workerId":"w2","applied":true}' },
+      },
+      {
+        kind: 'tool',
+        callId: 'c-legacy-clean',
+        name: 'MCP Tool aries_orch',
+        detailType: 'shell',
+        status: 'completed',
+        summary: 'MCP Tool aries_orch',
+        detail: { type: 'shell', command: 'MCP Tool aries_orch', output: '{"workerId":"w2","cleaned":true}' },
+      },
+    ]
+    const legacySettledRows = foldAs(legacyTrailingCleanup, false, {}, 'quiet')
+    expect(legacySettledRows[1]).toMatchObject({ kind: 'orch', open: false })
+    expect(legacySettledRows[2]).toMatchObject({ kind: 'item', index: 3, turnEnd: true })
   })
 
   it('prefers deduplicated stableItemId over duplicate messageId for time, turn-meta, thought, and orch keys', () => {

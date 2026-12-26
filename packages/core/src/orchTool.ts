@@ -1,5 +1,5 @@
-import type { Agent, Provider } from '@aries/core/model'
-import type { Item } from '@aries/core/timeline'
+import type { Agent, Provider } from './model'
+import type { Item } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 type Json = Record<string, unknown>
@@ -33,7 +33,20 @@ function asJsonObject(value: unknown): Json | undefined {
   return undefined
 }
 
-function extractOutputObject(output: unknown): Json | undefined {
+function unwrapMcpWrapper(obj: Json): Json {
+  const isWrapper = ('ServerName' in obj || 'server_name' in obj) && ('ToolName' in obj || 'tool_name' in obj)
+  if (!isWrapper) return obj
+  const inner = asJsonObject(obj.Arguments) ?? asJsonObject(obj.arguments)
+  return inner ?? obj
+}
+
+export function extractOrchestrationInputObject(detail: Json): Json | undefined {
+  const raw =
+    asJsonObject(detail.input) ?? asJsonObject(detail.arguments) ?? (str(detail, 'action') ? detail : undefined)
+  return raw ? unwrapMcpWrapper(raw) : undefined
+}
+
+export function extractOrchestrationOutputObject(output: unknown): Json | undefined {
   if (!output) return undefined
   if (typeof output === 'string') {
     const direct = parseJsonObject(output)
@@ -42,23 +55,82 @@ function extractOutputObject(output: unknown): Json | undefined {
     if (end > 0) return parseJsonObject(output.slice(0, end + 2))
     return undefined
   }
-  if (typeof output === 'object' && !Array.isArray(output)) {
-    const obj = output as Json
-    if (Array.isArray(obj.content)) {
-      for (const part of obj.content) {
-        if (part && typeof part === 'object' && typeof (part as Json).text === 'string') {
-          const parsed = extractOutputObject((part as Json).text)
-          if (parsed) return parsed
-        }
+  if (Array.isArray(output)) {
+    for (const part of output) {
+      if (part && typeof part === 'object' && typeof (part as Json).text === 'string') {
+        const parsed = extractOrchestrationOutputObject((part as Json).text)
+        if (parsed) return parsed
       }
     }
+    return undefined
+  }
+  if (typeof output === 'object') {
+    const obj = output as Json
+    if (Array.isArray(obj.content)) {
+      const parsed = extractOrchestrationOutputObject(obj.content)
+      if (parsed) return parsed
+    }
     if (typeof obj.text === 'string') {
-      const parsed = extractOutputObject(obj.text)
+      const parsed = extractOrchestrationOutputObject(obj.text)
       if (parsed) return parsed
     }
     return obj
   }
   return undefined
+}
+
+export function inferOrchestrationActionFromOutput(outputObj: Json | undefined): string | undefined {
+  if (!outputObj) return undefined
+  if (outputObj.applied === true) return 'apply'
+  if (outputObj.cleaned === true) return 'cleanup'
+  if (outputObj.canceled === true) return 'cancel'
+  if (Array.isArray(outputObj.providers)) return 'targets'
+  if (
+    typeof outputObj.timedOut === 'boolean' &&
+    (Array.isArray(outputObj.completed) ||
+      Array.isArray(outputObj.stillRunning) ||
+      Array.isArray(outputObj.waitingOnHuman))
+  ) {
+    return 'wait'
+  }
+  if (Array.isArray(outputObj.workers)) return 'status'
+  if (Array.isArray(outputObj.candidates) && typeof outputObj.provider === 'string') return 'route'
+  if (typeof outputObj.workerId === 'string') {
+    if (
+      typeof outputObj.patch === 'string' ||
+      (typeof outputObj.baseSha === 'string' && Array.isArray(outputObj.files))
+    ) {
+      return 'diff'
+    }
+    if (typeof outputObj.runDir === 'string' && Array.isArray(outputObj.artifacts)) return 'artifacts'
+    if (Array.isArray(outputObj.messages)) return 'read'
+    if (typeof outputObj.isolation === 'string' || !!asJsonObject(outputObj.agent)) return 'delegate'
+    if (typeof outputObj.delivery === 'string') return 'send'
+  }
+  if (typeof outputObj.boardId === 'string') {
+    if (Array.isArray(outputObj.items)) return 'board_list'
+    if (Array.isArray(outputObj.deletedIds) || typeof outputObj.deletedCount === 'number') return 'board_delete'
+    if (!!asJsonObject(outputObj.item) && typeof outputObj.content === 'string') return 'board_read'
+    if (asJsonObject(outputObj.item)) return 'board_publish'
+  }
+  return undefined
+}
+
+function partialActionFromRawString(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const m = /"action"\s*:\s*"([^"]+)"/.exec(raw)
+  return m && m[1].trim() ? m[1].trim().toLowerCase() : undefined
+}
+
+export function orchestrationToolAction(detail: Json): string | undefined {
+  const inputObj = extractOrchestrationInputObject(detail)
+  const fromInput = str(inputObj, 'action')?.trim().toLowerCase()
+  if (fromInput) return fromInput
+  for (const key of ['input', 'arguments'] as const) {
+    const partial = partialActionFromRawString(detail[key])
+    if (partial) return partial
+  }
+  return inferOrchestrationActionFromOutput(extractOrchestrationOutputObject(detail.output))
 }
 
 function parseShellFlag(cmd: string, flag: string): string | undefined {
@@ -94,10 +166,6 @@ function parseShellCommand(cmd: string): {
   }
 }
 
-function inputObjectOf(detail: Json): Json | undefined {
-  return asJsonObject(detail.input) ?? asJsonObject(detail.arguments) ?? (str(detail, 'action') ? detail : undefined)
-}
-
 function isShellDetail(tool: Tool): boolean {
   return tool.detailType === 'shell' || tool.detail.type === 'shell'
 }
@@ -113,8 +181,8 @@ function clipSnippet(raw: string | undefined, max = 72): string {
 }
 
 export function orchestrationToolWorkerId(tool: Tool): string | undefined {
-  const inputObj = inputObjectOf(tool.detail)
-  const outputObj = extractOutputObject(tool.detail.output)
+  const inputObj = extractOrchestrationInputObject(tool.detail)
+  const outputObj = extractOrchestrationOutputObject(tool.detail.output)
   const direct = str(inputObj, 'workerId') ?? str(outputObj, 'workerId') ?? str(asJsonObject(outputObj?.agent), 'id')
   if (direct) return direct
   if (isShellDetail(tool)) {
@@ -131,12 +199,12 @@ export function describeOrchestrationTool(
   translate: (en: string) => string,
   format: (en: string, ...args: (string | number)[]) => string,
 ): OrchestrationToolInfo {
-  const inputObj = inputObjectOf(tool.detail)
-  const outputObj = extractOutputObject(tool.detail.output)
+  const inputObj = extractOrchestrationInputObject(tool.detail)
+  const outputObj = extractOrchestrationOutputObject(tool.detail.output)
   const shellInfo = isShellDetail(tool)
     ? parseShellCommand(str(tool.detail, 'command') ?? tool.summary)
     : { action: '' }
-  const action = (str(inputObj, 'action')?.trim().toLowerCase() || shellInfo.action || '').toLowerCase()
+  const action = (orchestrationToolAction(tool.detail) || shellInfo.action || '').toLowerCase()
   const workerId =
     str(inputObj, 'workerId') ??
     str(outputObj, 'workerId') ??
@@ -158,14 +226,17 @@ export function describeOrchestrationTool(
     shellInfo.label
   const promptSnippet = clipSnippet(str(inputObj, 'prompt') ?? str(inputObj, 'text'))
   const workersArr = Array.isArray(outputObj?.workers) ? outputObj.workers : undefined
+  const waitBucketCount =
+    (Array.isArray(outputObj?.completed) ? outputObj.completed.length : 0) +
+    (Array.isArray(outputObj?.waitingOnHuman) ? outputObj.waitingOnHuman.length : 0) +
+    (Array.isArray(outputObj?.stillRunning) ? outputObj.stillRunning.length : 0)
+  const workersCount = workersArr?.length ?? waitBucketCount
   const hasRunningWorker =
     workersArr?.some((w) => {
       const s = str(asJsonObject(w), 'status')
       return s === 'running' || s === 'initializing'
     }) ?? false
-  const workersCountText = workersArr?.length
-    ? format(workersArr.length === 1 ? '{} worker' : '{} workers', workersArr.length)
-    : ''
+  const workersCountText = workersCount ? format(workersCount === 1 ? '{} worker' : '{} workers', workersCount) : ''
 
   switch (action) {
     case 'delegate':

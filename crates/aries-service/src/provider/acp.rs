@@ -318,6 +318,125 @@ fn artifact_metadata(input: &Value) -> Option<Value> {
     }))
 }
 
+pub(super) fn merge_call_update(target: &mut Value, update: &Value) {
+    let (Some(dst), Some(src)) = (target.as_object_mut(), update.as_object()) else {
+        return;
+    };
+    for (key, value) in src {
+        if value.is_null() || key == "sessionUpdate" {
+            continue;
+        }
+        if key == "rawInput"
+            && value.as_object().is_some_and(serde_json::Map::is_empty)
+            && dst.get("rawInput").is_some_and(|existing| {
+                !existing.is_null() && existing.as_object().is_none_or(|m| !m.is_empty())
+            })
+        {
+            continue;
+        }
+        if key == "_meta"
+            && let (Some(dst_meta), Some(src_meta)) = (
+                dst.get_mut("_meta").and_then(Value::as_object_mut),
+                value.as_object(),
+            )
+        {
+            for (meta_key, meta_value) in src_meta {
+                if !meta_value.is_null() {
+                    dst_meta.insert(meta_key.clone(), meta_value.clone());
+                }
+            }
+            continue;
+        }
+        dst.insert(key.clone(), value.clone());
+    }
+}
+
+fn has_shell_command(input: &Value) -> bool {
+    input["command"].as_str().is_some_and(|s| !s.is_empty())
+        || input["CommandLine"].as_str().is_some_and(|s| !s.is_empty())
+        || input["command_line"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        || input["commandLine"].as_str().is_some_and(|s| !s.is_empty())
+}
+
+fn is_mcp_wrapper_object(obj: &serde_json::Map<String, Value>) -> bool {
+    let has_server = obj.get("ServerName").is_some_and(Value::is_string)
+        || obj.get("server_name").is_some_and(Value::is_string);
+    let has_tool = obj.get("ToolName").is_some_and(Value::is_string)
+        || obj.get("tool_name").is_some_and(Value::is_string);
+    has_server && has_tool
+}
+
+pub(super) fn is_mcp_call(call: &Value) -> bool {
+    if call["_meta"]["is_mcp_tool_call"] == true {
+        return true;
+    }
+    let input = &call["rawInput"];
+    if has_shell_command(input) {
+        return false;
+    }
+    let title = call["title"].as_str().unwrap_or_default().trim();
+    title.starts_with("MCP Tool ") || input.as_object().is_some_and(is_mcp_wrapper_object)
+}
+
+fn mcp_input(input: &Value) -> Value {
+    let parsed_string = input
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object);
+    let candidate = parsed_string.as_ref().unwrap_or(input);
+    if let Some(obj) = candidate.as_object()
+        && is_mcp_wrapper_object(obj)
+        && let Some(raw_args) = obj.get("Arguments").or_else(|| obj.get("arguments"))
+    {
+        if raw_args.is_object() {
+            return raw_args.clone();
+        }
+        if let Some(text) = raw_args.as_str()
+            && let Ok(parsed) = serde_json::from_str::<Value>(text)
+            && parsed.is_object()
+        {
+            return parsed;
+        }
+    }
+    candidate.clone()
+}
+
+fn is_generic_mcp_wrapper_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    trimmed.is_empty()
+        || trimmed == "call_mcp_tool"
+        || trimmed == "default_api:call_mcp_tool"
+        || trimmed == "Run call_mcp_tool"
+        || trimmed == "MCP Tool call_mcp_tool"
+}
+
+fn mcp_display_name(title: &str, input: &Value) -> Option<String> {
+    if !is_generic_mcp_wrapper_title(title) {
+        return None;
+    }
+    let parsed_string = input
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object);
+    let candidate = parsed_string.as_ref().unwrap_or(input);
+    let server = candidate["ServerName"]
+        .as_str()
+        .or_else(|| candidate["server_name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tool = candidate["ToolName"]
+        .as_str()
+        .or_else(|| candidate["tool_name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some(match server {
+        Some(server) => format!("{server}/{tool}"),
+        None => tool.to_owned(),
+    })
+}
+
 /// A call as the timeline shows it: by what kind of thing it does, with
 /// what it was given and what came of it.
 pub(super) fn row(id: &str, call: &Value) -> Value {
@@ -336,125 +455,136 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
         .flatten()
         .filter(|block| block["type"] == "diff")
         .collect();
-    let (name, mut detail) = match call["kind"].as_str() {
-        Some("execute") => {
-            let command = input["command"]
-                .as_str()
-                .or_else(|| input["CommandLine"].as_str())
-                .or_else(|| input["command_line"].as_str())
-                .or_else(|| input["commandLine"].as_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(title);
-            let cwd = input["dir_path"]
-                .as_str()
-                .or_else(|| input["directory"].as_str())
-                .or_else(|| input["Cwd"].as_str())
-                .or_else(|| input["cwd"].as_str())
-                .filter(|s| !s.is_empty());
-            (
-                "shell",
-                json!({"type":"shell","command":command,"cwd":cwd,
-                    "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
-            )
-        }
-        Some("read") => (
-            "read",
-            json!({"type":"read","filePath":path.unwrap_or(title)}),
-        ),
-        Some("edit" | "write" | "delete" | "move") => match diffs.as_slice() {
-            [block] if block["oldText"].is_null() => (
-                "write",
-                diff::write_detail(
-                    block["path"].clone(),
-                    block["newText"].as_str().unwrap_or_default(),
-                ),
-            ),
-            [block] => (
-                "edit",
-                diff::edit_from_texts(
-                    block["path"].clone(),
-                    block["oldText"].as_str().unwrap_or_default(),
-                    block["newText"].as_str().unwrap_or_default(),
-                ),
-            ),
-            many if !many.is_empty() => {
-                let first_path = many[0]["path"].clone();
-                let multi_path = many.iter().skip(1).any(|block| block["path"] != first_path);
-                let mut combined = String::new();
-                let mut total_added = 0u64;
-                let mut total_removed = 0u64;
-                for block in many {
-                    let old = block["oldText"].as_str().unwrap_or_default();
-                    let new = block["newText"].as_str().unwrap_or_default();
-                    let (chunk, added, removed) = diff::unified_diff(old, new);
-                    total_added += added;
-                    total_removed += removed;
-                    if !chunk.is_empty() {
-                        if multi_path && let Some(p) = block["path"].as_str() {
-                            combined.push_str(&format!("--- a/{p}\n+++ b/{p}\n"));
-                        }
-                        combined.push_str(&chunk);
-                    }
-                }
+    let mcp = is_mcp_call(call);
+    let (name, mut detail) = if mcp {
+        (
+            "tool",
+            json!({"type":"unknown","input":mcp_input(input),
+                "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
+        )
+    } else {
+        match call["kind"].as_str() {
+            Some("execute") => {
+                let command = input["command"]
+                    .as_str()
+                    .or_else(|| input["CommandLine"].as_str())
+                    .or_else(|| input["command_line"].as_str())
+                    .or_else(|| input["commandLine"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(title);
+                let cwd = input["dir_path"]
+                    .as_str()
+                    .or_else(|| input["directory"].as_str())
+                    .or_else(|| input["Cwd"].as_str())
+                    .or_else(|| input["cwd"].as_str())
+                    .filter(|s| !s.is_empty());
                 (
-                    "edit",
-                    json!({
-                        "type": "edit",
-                        "filePath": first_path,
-                        "unifiedDiff": diff::clip(&combined),
-                        "addedLines": total_added,
-                        "removedLines": total_removed,
-                    }),
+                    "shell",
+                    json!({"type":"shell","command":command,"cwd":cwd,
+                    "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
                 )
             }
-            _ => {
-                let target = input["Target"]
-                    .as_str()
-                    .or_else(|| input["old_string"].as_str());
-                let replacement = input["Replacement"]
-                    .as_str()
-                    .or_else(|| input["new_string"].as_str());
-                let content = input["Content"]
-                    .as_str()
-                    .or_else(|| input["content"].as_str());
-                let file_path = json!(path.unwrap_or(title));
-                if let (Some(old), Some(new)) = (target, replacement) {
-                    ("edit", diff::edit_from_texts(file_path, old, new))
-                } else if call["kind"] != "delete"
-                    && let Some(text) = content
-                {
-                    ("write", diff::write_detail(file_path, text))
-                } else {
-                    ("edit", json!({"type":"edit","filePath":file_path}))
+            Some("read") => (
+                "read",
+                json!({"type":"read","filePath":path.unwrap_or(title)}),
+            ),
+            Some("edit" | "write" | "delete" | "move") => match diffs.as_slice() {
+                [block] if block["oldText"].is_null() => (
+                    "write",
+                    diff::write_detail(
+                        block["path"].clone(),
+                        block["newText"].as_str().unwrap_or_default(),
+                    ),
+                ),
+                [block] => (
+                    "edit",
+                    diff::edit_from_texts(
+                        block["path"].clone(),
+                        block["oldText"].as_str().unwrap_or_default(),
+                        block["newText"].as_str().unwrap_or_default(),
+                    ),
+                ),
+                many if !many.is_empty() => {
+                    let first_path = many[0]["path"].clone();
+                    let multi_path = many.iter().skip(1).any(|block| block["path"] != first_path);
+                    let mut combined = String::new();
+                    let mut total_added = 0u64;
+                    let mut total_removed = 0u64;
+                    for block in many {
+                        let old = block["oldText"].as_str().unwrap_or_default();
+                        let new = block["newText"].as_str().unwrap_or_default();
+                        let (chunk, added, removed) = diff::unified_diff(old, new);
+                        total_added += added;
+                        total_removed += removed;
+                        if !chunk.is_empty() {
+                            if multi_path && let Some(p) = block["path"].as_str() {
+                                combined.push_str(&format!("--- a/{p}\n+++ b/{p}\n"));
+                            }
+                            combined.push_str(&chunk);
+                        }
+                    }
+                    (
+                        "edit",
+                        json!({
+                            "type": "edit",
+                            "filePath": first_path,
+                            "unifiedDiff": diff::clip(&combined),
+                            "addedLines": total_added,
+                            "removedLines": total_removed,
+                        }),
+                    )
                 }
-            }
-        },
-        Some("search") => (
-            "search",
-            json!({"type":"search","query":input["pattern"]
+                _ => {
+                    let target = input["Target"]
+                        .as_str()
+                        .or_else(|| input["old_string"].as_str());
+                    let replacement = input["Replacement"]
+                        .as_str()
+                        .or_else(|| input["new_string"].as_str());
+                    let content = input["Content"]
+                        .as_str()
+                        .or_else(|| input["content"].as_str());
+                    let file_path = json!(path.unwrap_or(title));
+                    if let (Some(old), Some(new)) = (target, replacement) {
+                        ("edit", diff::edit_from_texts(file_path, old, new))
+                    } else if call["kind"] != "delete"
+                        && let Some(text) = content
+                    {
+                        ("write", diff::write_detail(file_path, text))
+                    } else {
+                        ("edit", json!({"type":"edit","filePath":file_path}))
+                    }
+                }
+            },
+            Some("search") => (
+                "search",
+                json!({"type":"search","query":input["pattern"]
                 .as_str()
                 .or_else(|| input["query"].as_str())
                 .or_else(|| input["Pattern"].as_str())
                 .or_else(|| input["Query"].as_str())
                 .unwrap_or(title)}),
-        ),
-        Some("fetch") => (
-            "fetch",
-            json!({"type":"fetch","url":input["url"].as_str().or(input["prompt"].as_str()).unwrap_or(title)}),
-        ),
-        _ => (
-            "tool",
-            json!({"type":"unknown","input":input,
+            ),
+            Some("fetch") => (
+                "fetch",
+                json!({"type":"fetch","url":input["url"].as_str().or(input["prompt"].as_str()).unwrap_or(title)}),
+            ),
+            _ => (
+                "tool",
+                json!({"type":"unknown","input":input,
                 "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
-        ),
+            ),
+        }
     };
     if matches!(detail["type"].as_str(), Some("write" | "edit"))
         && let Some(artifact) = artifact_metadata(input)
     {
         detail["artifact"] = artifact;
     }
-    // Named by what Gemini called it, where it said.
-    let name = if title.is_empty() { name } else { title };
+    let resolved_mcp_name = mcp.then(|| mcp_display_name(title, input)).flatten();
+    let name = resolved_mcp_name
+        .as_deref()
+        .unwrap_or(if title.is_empty() { name } else { title });
     let failed = call["status"] == "failed";
     tool(
         id,
@@ -1547,13 +1677,7 @@ impl Acp {
         let id = call["toolCallId"].as_str().unwrap_or_default();
         // What is known of the call: its update laid over it.
         let mut known = self.calls.get(id).cloned().unwrap_or_else(|| json!({}));
-        if let (Some(known), Some(update)) = (known.as_object_mut(), call.as_object()) {
-            for (key, value) in update {
-                if !value.is_null() {
-                    known.insert(key.clone(), value.clone());
-                }
-            }
-        }
+        merge_call_update(&mut known, call);
         // Normalize Grok tool metadata (e.g., `glob`/`list_dir` -> `kind: "search"`)
         // BEFORE running the unified permission policy so searches aren't misclassified.
         let known = match self.start.family {
@@ -1678,13 +1802,7 @@ impl Acp {
                     if kind == "tool_call" {
                         *call = json!({});
                     }
-                    if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
-                        for (key, value) in update {
-                            if !value.is_null() && key != "sessionUpdate" {
-                                call.insert(key.clone(), value.clone());
-                            }
-                        }
-                    }
+                    merge_call_update(call, update);
                     matches!(
                         call["status"].as_str(),
                         Some("completed" | "failed" | "cancelled" | "canceled")
@@ -2094,5 +2212,105 @@ mod tests {
         let loaded_empty = grok_load_params(base, "sess-42", &start);
         assert_eq!(loaded_empty["sessionId"], "sess-42");
         assert!(loaded_empty["_meta"].get("rules").is_none());
+    }
+
+    #[test]
+    fn mcp_tool_calls_with_execute_kind_preserve_input_and_avoid_shell_projection() {
+        let direct = row(
+            "m1",
+            &json!({
+                "title": "MCP Tool aries_orch",
+                "kind": "execute",
+                "status": "completed",
+                "_meta": {"is_mcp_tool_call": true},
+                "rawInput": {"action": "delegate", "to": "codex", "label": "pr6-wave1a"},
+                "content": [{"type": "content", "content": {"type": "text", "text": "{\"workerId\":\"w1\"}"}}]
+            }),
+        );
+        assert_eq!(direct["name"], "MCP Tool aries_orch");
+        assert_eq!(direct["detail"]["type"], "unknown");
+        assert_eq!(direct["detail"]["input"]["action"], "delegate");
+        assert_eq!(direct["detail"]["input"]["to"], "codex");
+        assert_eq!(direct["detail"]["input"]["label"], "pr6-wave1a");
+        assert_eq!(direct["detail"]["output"], "{\"workerId\":\"w1\"}");
+
+        let wrapped = row(
+            "m2",
+            &json!({
+                "title": "call_mcp_tool",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": {
+                    "ServerName": "aries_orch",
+                    "ToolName": "aries_orch",
+                    "Arguments": "{\"action\":\"targets\"}"
+                },
+                "content": [{"type": "content", "content": {"type": "text", "text": "{\"providers\":[]}"}}]
+            }),
+        );
+        assert_eq!(wrapped["name"], "aries_orch/aries_orch");
+        assert_eq!(wrapped["detail"]["type"], "unknown");
+        assert_eq!(wrapped["detail"]["input"]["action"], "targets");
+
+        let by_title = row(
+            "m3",
+            &json!({
+                "title": "MCP Tool aries_orch",
+                "kind": "execute",
+                "status": "running",
+                "rawInput": {"action": "wait", "workerId": "w1"}
+            }),
+        );
+        assert_eq!(by_title["detail"]["type"], "unknown");
+        assert_eq!(by_title["detail"]["input"]["action"], "wait");
+
+        let shell = row(
+            "s1",
+            &json!({
+                "title": "MCP Tool echo",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": {"CommandLine": "echo hi"}
+            }),
+        );
+        assert_eq!(shell["detail"]["type"], "shell");
+        assert_eq!(shell["detail"]["command"], "echo hi");
+
+        let mut merged = json!({
+            "title": "MCP Tool aries_orch",
+            "kind": "execute",
+            "status": "in_progress",
+            "_meta": {"is_mcp_tool_call": true},
+            "rawInput": {"action": "delegate", "to": "codex", "label": "wave-1"}
+        });
+        merge_call_update(
+            &mut merged,
+            &json!({
+                "sessionUpdate": "tool_call_update",
+                "status": "completed",
+                "_meta": {"latencyMs": 42},
+                "rawInput": {},
+                "content": [{"type": "content", "content": {"type": "text", "text": "{\"workerId\":\"w9\"}"}}]
+            }),
+        );
+        let projected = row("m4", &merged);
+        assert_eq!(projected["detail"]["type"], "unknown");
+        assert_eq!(projected["detail"]["input"]["action"], "delegate");
+        assert_eq!(projected["detail"]["input"]["label"], "wave-1");
+        assert_eq!(merged["_meta"]["is_mcp_tool_call"], true);
+        assert_eq!(merged["_meta"]["latencyMs"], 42);
+
+        let string_wrapped = row(
+            "m5",
+            &json!({
+                "title": "default_api:call_mcp_tool",
+                "kind": "execute",
+                "status": "completed",
+                "_meta": {"is_mcp_tool_call": true},
+                "rawInput": "{\"ServerName\":\"aries_orch\",\"ToolName\":\"aries_orch\",\"Arguments\":\"{\\\"action\\\":\\\"targets\\\"}\"}"
+            }),
+        );
+        assert_eq!(string_wrapped["name"], "aries_orch/aries_orch");
+        assert_eq!(string_wrapped["detail"]["input"]["action"], "targets");
     }
 }

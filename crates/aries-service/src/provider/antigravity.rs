@@ -1234,9 +1234,11 @@ fn session_mcp_servers(
 /// (never persisted to profile config or exposed in `list_mcp_servers`).
 fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: bool) -> Vec<Value> {
     let mut out = session_mcp_servers(&start.settings, &start.cwd, supports_http, supports_sse);
-    if let Some(orch) = super::acp_orch_mcp_server(start)
-        && !out.iter().any(|s| s["name"] == "aries_orch")
-    {
+    if let Some(orch) = super::acp_orch_mcp_server(start) {
+        out.retain(|s| {
+            let name = s["name"].as_str().unwrap_or_default();
+            name != "aries_orch" && name != "aries-orch"
+        });
         out.push(orch);
     }
     if let Some(memory) = super::acp_memory_mcp_server(start)
@@ -1337,13 +1339,7 @@ impl SessionReplay {
                     if kind == "tool_call" {
                         *call = json!({});
                     }
-                    if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
-                        for (k, v) in update {
-                            if !v.is_null() && k != "sessionUpdate" {
-                                call.insert(k.clone(), v.clone());
-                            }
-                        }
-                    }
+                    super::acp::merge_call_update(call, update);
                     is_terminal_call_status(call["status"].as_str())
                 };
                 let owned_snapshot = if done { self.calls.remove(&id) } else { None };
@@ -6177,13 +6173,7 @@ impl Antigravity {
             .or_else(|| self.child_calls.get(id))
             .cloned()
             .unwrap_or_else(|| json!({}));
-        if let (Some(known), Some(update)) = (known.as_object_mut(), call.as_object()) {
-            for (key, value) in update {
-                if !value.is_null() {
-                    known.insert(key.clone(), value.clone());
-                }
-            }
-        }
+        super::acp::merge_call_update(&mut known, call);
         let options = params["options"].clone();
         let question = id.starts_with("interaction_") || is_ask_question(&known);
         let shown = row(id, &known);
@@ -6367,13 +6357,7 @@ impl Antigravity {
                     if kind == "tool_call" {
                         *entry = json!({});
                     }
-                    if let (Some(map), Some(upd)) = (entry.as_object_mut(), update.as_object()) {
-                        for (key, value) in upd {
-                            if !value.is_null() && key != "sessionUpdate" {
-                                map.insert(key.clone(), value.clone());
-                            }
-                        }
-                    }
+                    super::acp::merge_call_update(entry, update);
                     if is_terminal_call_status(entry["status"].as_str()) {
                         self.child_calls.remove(&id);
                     }
@@ -6390,13 +6374,7 @@ impl Antigravity {
                     if kind == "tool_call" {
                         *call = json!({});
                     }
-                    if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
-                        for (key, value) in update {
-                            if !value.is_null() && key != "sessionUpdate" {
-                                call.insert(key.clone(), value.clone());
-                            }
-                        }
-                    }
+                    super::acp::merge_call_update(call, update);
                     is_terminal_call_status(call["status"].as_str())
                 };
                 let call_snapshot = if done {

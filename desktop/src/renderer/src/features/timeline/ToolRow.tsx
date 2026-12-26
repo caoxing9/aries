@@ -51,7 +51,7 @@ import { isCut, wholeTool, withoutMark } from '@aries/core/conversation'
 import { hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
-import { describeOrchestrationTool, orchestrationToolWorkerId } from './orchTool'
+import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
 import { openPageFromConversation, toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
