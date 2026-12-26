@@ -8489,3 +8489,87 @@ async fn worktree_auto_archive_after_merge_storage_and_safe_cleanup() {
 
     service.cli("stop");
 }
+
+#[tokio::test]
+async fn daemon_start_scrubs_ephemeral_provider_tmpdir_and_session_env() {
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    let repo = scratch.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    git(&repo, &["add", "base.txt"]);
+    git(&repo, &["commit", "-m", "init"]);
+    fs::write(repo.join("dirty.txt"), "wip\n").unwrap();
+
+    let env_log = scratch.path().join("child-env.txt");
+    let fake_claude = format!(
+        "#!/bin/sh\nprintf 'TMPDIR=%s\\nGEMINI_HOME=%s\\nBROWSER=%s\\nANTIGRAVITY_AGENT=%s\\nARIES_AGENT_TOKEN=%s\\n' \"${{TMPDIR:-}}\" \"${{GEMINI_HOME:-}}\" \"${{BROWSER:-}}\" \"${{ANTIGRAVITY_AGENT:-}}\" \"${{ARIES_AGENT_TOKEN:-}}\" > \"{}\"\nwhile IFS= read -r line; do\n  echo '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-scrub\",\"model\":\"claude-sonnet-4-6\"}}'\n  echo '{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"s-scrub\",\"result\":\"ok\",\"total_cost_usd\":0.0}}'\n  exit 0\ndone\n",
+        env_log.display()
+    );
+    install(home, "claude", &fake_claude);
+
+    let profile = scratch.path().join(".aries/providers/antigravity/parker");
+    let ephemeral_run = profile.join("runs/bcecf67b-2406-46fc-a8aa-f69899f88552");
+    let browser = profile.join("browser");
+    fs::create_dir_all(&ephemeral_run).unwrap();
+    fs::write(&browser, "#!/bin/sh\nexit 0\n").unwrap();
+
+    service.cli_with_env(
+        "start",
+        &[
+            ("TMPDIR", ephemeral_run.to_str().unwrap()),
+            ("GEMINI_HOME", profile.to_str().unwrap()),
+            ("BROWSER", browser.to_str().unwrap()),
+            ("ANTIGRAVITY_AGENT", "1"),
+            ("ARIES_AGENT_TOKEN", "leaked-agent-token"),
+        ],
+    );
+
+    fs::remove_dir_all(&ephemeral_run).unwrap();
+
+    let mut socket = service.connect(true).await;
+    let created = ask(
+        &mut socket,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": fs::canonicalize(&repo).unwrap()},
+            "agent": {"config": {"provider": "claude"}, "initialPrompt": "hi"}
+        }),
+    )
+    .await;
+    assert_eq!(created["type"], "workspace.create.response", "{created}");
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    finished(&mut socket).await;
+
+    let captured = fs::read_to_string(&env_log).unwrap();
+    assert!(
+        !captured.contains("bcecf67b-2406-46fc-a8aa-f69899f88552"),
+        "{captured}"
+    );
+    assert!(captured.contains("GEMINI_HOME=\n"), "{captured}");
+    assert!(captured.contains("BROWSER=\n"), "{captured}");
+    assert!(captured.contains("ANTIGRAVITY_AGENT=\n"), "{captured}");
+    assert!(!captured.contains("leaked-agent-token"), "{captured}");
+
+    let spawned = ask(
+        &mut socket,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "claude",
+            "isolation": "worktree",
+            "prompt": "check dirty snapshot"
+        }),
+    )
+    .await;
+    assert_eq!(spawned["type"], "agent.worker.spawn.response", "{spawned}");
+
+    service.cli("stop");
+}

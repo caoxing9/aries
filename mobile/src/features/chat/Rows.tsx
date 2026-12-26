@@ -99,7 +99,7 @@ import { session, useApp, useAppActive } from '@/lib/app'
 import { useScreenFocused } from '@/lib/focus'
 import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { describeOrchestrationTool, orchestrationToolWorkerId } from './orchTool'
+import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
 import { rewind, useChat } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>

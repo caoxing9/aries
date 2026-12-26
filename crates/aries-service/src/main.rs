@@ -2581,7 +2581,16 @@ async fn automation(home: &Path, action: &str, args: &[String]) -> Result<(), Er
 }
 
 fn main() -> Result<(), Error> {
-    // Before the runtime: nothing else reads the environment yet.
+    let args: Vec<_> = environment::args().skip(1).collect();
+    if matches!(
+        (
+            args.first().map(String::as_str),
+            args.get(1).map(String::as_str)
+        ),
+        (Some("daemon"), Some("run" | "start"))
+    ) {
+        env::scrub_daemon();
+    }
     env::scrub();
     platform::ensure_home();
     tokio::runtime::Builder::new_current_thread()

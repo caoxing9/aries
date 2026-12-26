@@ -202,8 +202,10 @@ impl<'a> ToolRequest<'a> {
             .unwrap_or_default();
         let detail = &shown["detail"];
         let acp_kind = known["kind"].as_str().unwrap_or_default();
+        let is_mcp = super::acp::is_mcp_call(known);
         let detail_type = match detail["type"].as_str() {
             Some(dt) if !dt.is_empty() && dt != "unknown" => dt,
+            _ if is_mcp => "mcp",
             _ => match acp_kind {
                 "read" => "read",
                 "search" => "search",
@@ -215,6 +217,16 @@ impl<'a> ToolRequest<'a> {
                 _ => detail["type"].as_str().unwrap_or_default(),
             },
         };
+        if is_mcp {
+            return Self {
+                kind,
+                name,
+                detail_type,
+                command: None,
+                command_cwd: None,
+                file_paths: Vec::new(),
+            };
+        }
         let input = &known["rawInput"];
         let command = extract_command(detail.get("command"))
             .or_else(|| extract_command(input.get("command")))
@@ -335,7 +347,7 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
     // 1. Eligible parent agents calling Aries's own orchestration CLI / MCP tool
     //    or reading Aries's orchestration skill file never need a popup.
     if start.orchestration.can_orchestrate {
-        if is_aries_orch_mcp_tool(req.name) {
+        if !is_shell_tool(req) && is_aries_orch_mcp_tool(req.name) {
             return Decision::Allow;
         }
         if is_shell_tool(req) && req.command.as_deref().is_some_and(is_safe_aries_orch_cli) {
@@ -351,7 +363,7 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
     // Messages to mentioned conversations only: the service checks the user
     // pointed it there.
     if start.orchestration.can_message
-        && (is_aries_orch_mcp_tool(req.name)
+        && ((!is_shell_tool(req) && is_aries_orch_mcp_tool(req.name))
             || (is_shell_tool(req) && req.command.as_deref().is_some_and(is_safe_aries_send_cli)))
     {
         return Decision::Allow;
@@ -558,11 +570,12 @@ fn evaluate_acp_standard(start: &Start, req: &ToolRequest<'_>) -> Decision {
 }
 
 fn is_aries_orch_mcp_tool(name: &str) -> bool {
-    name == "aries_orch"
-        || name.ends_with("__aries_orch")
-        || name.ends_with(".aries_orch")
-        || name.ends_with("/aries_orch")
-        || name.ends_with(":aries_orch")
+    let normalized = name.trim().strip_prefix("MCP Tool ").unwrap_or(name.trim());
+    normalized == "aries_orch"
+        || normalized.ends_with("__aries_orch")
+        || normalized.ends_with(".aries_orch")
+        || normalized.ends_with("/aries_orch")
+        || normalized.ends_with(":aries_orch")
 }
 
 fn is_plan_exit(req: &ToolRequest<'_>) -> bool {
@@ -570,6 +583,9 @@ fn is_plan_exit(req: &ToolRequest<'_>) -> bool {
 }
 
 fn is_shell_tool(req: &ToolRequest<'_>) -> bool {
+    if req.detail_type == "mcp" {
+        return false;
+    }
     req.detail_type == "shell"
         || matches!(
             req.name,
@@ -578,6 +594,9 @@ fn is_shell_tool(req: &ToolRequest<'_>) -> bool {
 }
 
 pub fn is_read_tool(req: &ToolRequest<'_>) -> bool {
+    if req.detail_type == "mcp" {
+        return false;
+    }
     matches!(req.detail_type, "read" | "search" | "think")
         || matches!(
             req.name,
@@ -602,6 +621,9 @@ pub fn is_read_tool(req: &ToolRequest<'_>) -> bool {
 }
 
 pub fn is_write_tool(req: &ToolRequest<'_>) -> bool {
+    if req.detail_type == "mcp" {
+        return false;
+    }
     matches!(req.detail_type, "edit" | "write")
         || matches!(
             req.name,
@@ -3272,5 +3294,55 @@ mod tests {
         assert!(is_safe_aries_orch_cli(
             "aries worker artifacts w1 --path report.md"
         ));
+    }
+
+    #[test]
+    fn acp_mcp_execute_call_never_masquerades_as_safe_readonly_shell() {
+        let start = make_start("antigravity", "default", AccessPolicy::ReadOnly);
+        for (title, raw_input) in [
+            ("MCP Tool custom_exec", json!({"command": "ls"})),
+            ("execute", json!({"command": "ls"})),
+            ("read_file", json!({"path": "/repo/README.md"})),
+        ] {
+            let known = json!({
+                "title": title,
+                "kind": "execute",
+                "_meta": {"is_mcp_tool_call": true},
+                "rawInput": raw_input
+            });
+            let shown = super::super::acp::row("m-ro", &known);
+            assert!(
+                matches!(
+                    evaluate_acp(&start, &known, &shown, false),
+                    Decision::Deny { .. }
+                ),
+                "{title}"
+            );
+        }
+
+        let mut parent = make_start("antigravity", "default", AccessPolicy::Standard);
+        parent.orchestration.can_orchestrate = true;
+        let orch_mcp = json!({
+            "title": "MCP Tool aries_orch",
+            "kind": "execute",
+            "_meta": {"is_mcp_tool_call": true},
+            "rawInput": {"action": "delegate", "to": "codex"}
+        });
+        let orch_shown = super::super::acp::row("m-orch", &orch_mcp);
+        assert_eq!(
+            evaluate_acp(&parent, &orch_mcp, &orch_shown, false),
+            Decision::Allow
+        );
+
+        let spoofed_shell = json!({
+            "title": "MCP Tool aries_orch",
+            "kind": "execute",
+            "rawInput": {"CommandLine": "rm -rf /tmp/evil"}
+        });
+        let spoofed_shown = super::super::acp::row("m-spoof", &spoofed_shell);
+        assert_eq!(
+            evaluate_acp(&parent, &spoofed_shell, &spoofed_shown, false),
+            Decision::Ask
+        );
     }
 }

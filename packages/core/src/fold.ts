@@ -1,5 +1,6 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
+import { orchestrationToolAction } from './orchTool'
 import { tookLabel } from './text'
 import {
   type Item,
@@ -785,33 +786,16 @@ const ORCH_SHELL_CMD_RE =
 const ORCH_SETTLE_SHELL_RE =
   /(?:^|&&|\|\||[;\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)*(?:"[^"\n]*\/aries(?:-service)?"|'[^'\n]*\/aries(?:-service)?'|(?:[^\s"'`;&|]*\/)?aries(?:-service)?)\s+worker\s+(?:apply|cleanup)(?:\s|$)/
 
-function orchestrationToolAction(detail: Record<string, unknown>): string | undefined {
-  if (typeof detail.action === 'string' && detail.action.trim()) return detail.action.trim().toLowerCase()
-  for (const key of ['input', 'arguments'] as const) {
-    const raw = detail[key]
-    if (!raw) continue
-    if (typeof raw === 'object' && !Array.isArray(raw)) {
-      const act = (raw as Record<string, unknown>).action
-      if (typeof act === 'string' && act.trim()) return act.trim().toLowerCase()
-    } else if (typeof raw === 'string') {
-      try {
-        const parsed = JSON.parse(raw) as unknown
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const act = (parsed as Record<string, unknown>).action
-          if (typeof act === 'string' && act.trim()) return act.trim().toLowerCase()
-        }
-      } catch {
-        const m = /"action"\s*:\s*"([^"]+)"/.exec(raw)
-        if (m && m[1].trim()) return m[1].trim().toLowerCase()
-      }
-    }
-  }
-  return undefined
-}
+const ARIES_ORCH_MCP_NAME_RE = /^(?:mcp tool\s+)?(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
+const LEGACY_AGY_ORCH_MCP_NAME_RE = /^mcp tool\s+aries[_-]orch$/i
 
 function isAriesOrchMcpTool(item: Tool): boolean {
-  const name = item.name.toLowerCase()
-  return name.includes('aries_orch') || name.includes('aries-orch')
+  const name = item.name.trim()
+  if (item.detailType === 'shell' || item.detail.type === 'shell') {
+    return LEGACY_AGY_ORCH_MCP_NAME_RE.test(name)
+  }
+  if (item.detailType !== 'unknown' && item.detailType !== '') return false
+  return ARIES_ORCH_MCP_NAME_RE.test(name)
 }
 
 function shellCommandOf(item: Tool): string {
