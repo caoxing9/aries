@@ -232,13 +232,21 @@ fn rows(item: &Value) -> Vec<Value> {
             json!({"type":"search","query":item["query"],"toolName":"web_search"}),
             None,
         )],
-        Some("collabAgentToolCall") => vec![tool(
-            id,
-            "agent",
-            status(item),
-            json!({"type":"sub_agent","description":item["prompt"],"log":""}),
-            None,
-        )],
+        Some("collabAgentToolCall") => {
+            let receivers: Vec<&str> = item["receiverThreadIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let mut detail = json!({"type":"sub_agent","description":item["prompt"],"log":""});
+            if !receivers.is_empty() {
+                detail["subagentIds"] = json!(receivers);
+            }
+            vec![tool(id, "agent", status(item), detail, None)]
+        }
         _ => vec![],
     }
 }
@@ -2318,6 +2326,34 @@ mod tests {
             )
         );
         assert!(rows(&json!({"type":"userMessage","id":"u"})).is_empty());
+
+        let collab = rows(&json!({
+            "type": "collabAgentToolCall",
+            "id": "col-1",
+            "status": "completed",
+            "prompt": "Audit parser edge cases",
+            "receiverThreadIds": ["thr_1", "", "  ", "thr_2"]
+        }));
+        assert_eq!(collab.len(), 1);
+        assert_eq!(
+            collab[0]["detail"],
+            json!({
+                "type": "sub_agent",
+                "description": "Audit parser edge cases",
+                "log": "",
+                "subagentIds": ["thr_1", "thr_2"]
+            })
+        );
+
+        let collab_empty = rows(&json!({
+            "type": "collabAgentToolCall",
+            "id": "col-2",
+            "status": "inProgress",
+            "prompt": "Starting worker",
+            "receiverThreadIds": ["", "   "]
+        }));
+        assert_eq!(collab_empty.len(), 1);
+        assert!(collab_empty[0]["detail"].get("subagentIds").is_none());
     }
 
     #[test]

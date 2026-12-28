@@ -861,24 +861,18 @@ pub fn resolve_worktree_git_dir(worktree_dir: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]
-struct ShellStatement {
-    pipeline: Vec<ShellSegment>,
-    /// True if statement ended with a heredoc that was safely validated.
-    heredoc_safe: bool,
+pub(crate) struct ShellStatement {
+    pub(crate) pipeline: Vec<ShellSegment>,
+    pub(crate) heredoc_safe: bool,
 }
 
 #[derive(Debug)]
-struct ShellSegment {
-    /// Leading `KEY=VALUE` environment assignments before the command binary.
-    env_vars: Vec<String>,
-    /// Command tokens (binary + arguments, quotes stripped).
-    argv: Vec<String>,
-    /// Redirection targets `(operator, target_path)`.
-    redirects: Vec<(String, String)>,
-    /// True if unquoted or double-quoted `$(...)` / backtick expansion appeared.
-    has_unsafe_expansion: bool,
-    /// True if unquoted or double-quoted `$VAR` / `${VAR}` parameter expansion appeared.
-    has_var_expansion: bool,
+pub(crate) struct ShellSegment {
+    pub(crate) env_vars: Vec<String>,
+    pub(crate) argv: Vec<String>,
+    pub(crate) redirects: Vec<(String, String)>,
+    pub(crate) has_unsafe_expansion: bool,
+    pub(crate) has_var_expansion: bool,
 }
 
 /// If `argv` is a standard shell wrapper (`sh -c ...`, `/bin/zsh -lc ...`,
@@ -996,7 +990,7 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
 
     while i < chars.len() {
         let c = chars[i];
-        if c == '\r' || c == ' ' || c == '\t' {
+        if c != '\n' && c.is_ascii_whitespace() {
             i += 1;
             continue;
         }
@@ -1132,6 +1126,7 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
                     out.push(Tok::Redir(op));
                     continue;
                 }
+                let word_start = i;
                 let mut word = String::new();
                 let mut unsafe_exp = false;
                 let mut var_exp = false;
@@ -1232,6 +1227,9 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
                         }
                     }
                 }
+                if i == word_start {
+                    return None;
+                }
                 out.push(Tok::Word {
                     text: word,
                     unsafe_exp,
@@ -1250,7 +1248,7 @@ fn tokenize_shell(input: &str) -> Option<Vec<Tok>> {
 
 /// Parses a shell command string (automatically unwrapping `zsh -lc "..."` /
 /// `bash -c "..."` wrappers) into structured statements & pipelines.
-fn parse_shell_statements(raw: &str) -> Option<Vec<ShellStatement>> {
+pub(crate) fn parse_shell_statements(raw: &str) -> Option<Vec<ShellStatement>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -3344,5 +3342,12 @@ mod tests {
             evaluate_acp(&parent, &spoofed_shell, &spoofed_shown, false),
             Decision::Ask
         );
+    }
+
+    #[test]
+    fn parse_shell_statements_terminates_on_form_feed_whitespace() {
+        let stmts = parse_shell_statements("echo \x0c hi").unwrap();
+        assert_eq!(stmts.len(), 1);
+        assert_eq!(stmts[0].pipeline[0].argv, vec!["echo", "hi"]);
     }
 }

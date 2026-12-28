@@ -23,7 +23,7 @@ import { closeWorkerView } from '../orchestration/store'
 import { StatusDot } from '../StatusDot'
 import { Timeline } from '../timeline/Timeline'
 import { TimelineActionsContext } from './MessageActions'
-import { loadSubTimeline, stopBackground, useConversation } from './store'
+import { loadSubTimeline, stopBackground, subTimelineKey, useConversation } from './store'
 
 const POLL_MS = 2000
 const NO_SUBS: Subagent[] = []
@@ -57,7 +57,8 @@ export function SubagentView({
   const panelActive = useLayout((s) => !embedded || (s.explorerOpen && s.right === 'workers'))
   const visible = active && panelActive
   const sub = siblingSubs.find((x) => x.id === id)
-  const state = useConversation((s) => s.subTimelines[id])
+  const tlKey = subTimelineKey(parentId, id)
+  const state = useConversation((s) => s.subTimelines[tlKey])
   const running = sub?.status === 'running'
   const seq = useMemo(
     () => indexUnifiedChildren(siblingWorkers, siblingSubs).get(`native:${id}`),
@@ -66,8 +67,8 @@ export function SubagentView({
 
   useEffect(() => {
     if (!visible) return
-    if (!useConversation.getState().subTimelines[id]) void loadSubTimeline(parentId, id)
-  }, [parentId, id, visible])
+    if (!useConversation.getState().subTimelines[tlKey]) void loadSubTimeline(parentId, id)
+  }, [parentId, id, tlKey, visible])
 
   useEffect(() => {
     if (!running || !visible) return

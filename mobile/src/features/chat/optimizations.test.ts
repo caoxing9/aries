@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { foldAs } from '@aries/core/fold'
+import { foldAs, type Row } from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { batchDiffLines } from './diffBlocks'
@@ -154,6 +154,134 @@ describe('stabilizeTimelineRows', () => {
     expect(second.entries[liveIdx].liveRevision).toBe('1:perm-1:approval:Run bash:2026-01-01T00:00:05Z')
     expect(second.entries[liveMetaIdx]).not.toBe(first.entries[liveMetaIdx])
     expect(second.entries[userIdx]).toBe(first.entries[userIdx])
+  })
+
+  it('stabilizes and invalidates unified subagents rows when slice items or indices change', () => {
+    const userItem: Item = { kind: 'user', text: 'delegate work', at: '2026-01-01T00:00:00Z' }
+    const nativeTool: Item = {
+      kind: 'tool',
+      callId: 'call-native-1',
+      name: 'Agent',
+      summary: 'Explore codebase',
+      status: 'completed',
+      detailType: 'sub_agent',
+      detail: { type: 'sub_agent', subAgentType: 'Explore', description: 'Explore codebase' },
+      at: '2026-01-01T00:00:01Z',
+    }
+    const orchTool: Item = {
+      kind: 'tool',
+      callId: 'call-orch-1',
+      name: 'aries_orch',
+      summary: 'delegate',
+      status: 'completed',
+      detailType: 'unknown',
+      detail: {
+        type: 'unknown',
+        action: 'delegate',
+        output: JSON.stringify({ workerId: 'w-1', label: 'Reviewer', provider: 'codex', status: 'completed' }),
+      },
+      at: '2026-01-01T00:00:02Z',
+    }
+    const deliveryItem: Item = {
+      kind: 'user',
+      source: 'orchestration',
+      text: 'Delivered',
+      orchestration: {
+        workers: [{ workerId: 'w-1', label: 'Reviewer', provider: 'codex', status: 'completed' }],
+      },
+      at: '2026-01-01T00:00:03Z',
+    }
+    const replyItem: Item = { kind: 'assistant', text: 'All done', at: '2026-01-01T00:00:04Z' }
+    const baseItems: Item[] = [userItem, nativeTool, orchTool, deliveryItem, replyItem]
+
+    const folded = foldAs(baseItems, false, {}, 'quiet', { dockedSubagents: true })
+    const foldedSub = folded.find((r): r is Extract<Row, { kind: 'subagents' }> => r.kind === 'subagents')
+    expect(foldedSub).toBeDefined()
+
+    const subRow: Extract<Row, { kind: 'subagents' }> = {
+      ...foldedSub!,
+      deliveries: [3],
+      orchToolIndices: [2],
+      nativeToolIndices: [1],
+    }
+
+    const first = stabilizeTimelineRows(new Map(), [], [subRow], baseItems, false)
+
+    const tailUser: Item = { kind: 'user', text: 'follow up', at: '2026-01-01T00:01:00Z' }
+    const sameSliceItems: Item[] = [...baseItems, tailUser]
+    const clonedSubRow: Extract<Row, { kind: 'subagents' }> = {
+      ...subRow,
+      deliveries: [...subRow.deliveries],
+      orchToolIndices: [...subRow.orchToolIndices],
+      nativeToolIndices: [...subRow.nativeToolIndices],
+    }
+    const unchanged = stabilizeTimelineRows(first.byKey, baseItems, [clonedSubRow], sameSliceItems, false)
+    expect(unchanged.entries[0]).toBe(first.entries[0])
+
+    const toggledOpen = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [{ ...clonedSubRow, open: !clonedSubRow.open }],
+      sameSliceItems,
+      false,
+    )
+    expect(toggledOpen.entries[0]).not.toBe(unchanged.entries[0])
+
+    const changedStart = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [{ ...clonedSubRow, start: clonedSubRow.start + 1 }],
+      sameSliceItems,
+      false,
+    )
+    expect(changedStart.entries[0]).not.toBe(unchanged.entries[0])
+
+    const changedEnd = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [{ ...clonedSubRow, end: clonedSubRow.end - 1 }],
+      sameSliceItems,
+      false,
+    )
+    expect(changedEnd.entries[0]).not.toBe(unchanged.entries[0])
+
+    const changedDeliveries = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [{ ...clonedSubRow, deliveries: [3, 4] }],
+      sameSliceItems,
+      false,
+    )
+    expect(changedDeliveries.entries[0]).not.toBe(unchanged.entries[0])
+
+    const changedOrchToolIndices = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [{ ...clonedSubRow, orchToolIndices: [] }],
+      sameSliceItems,
+      false,
+    )
+    expect(changedOrchToolIndices.entries[0]).not.toBe(unchanged.entries[0])
+
+    const changedNativeToolIndices = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [{ ...clonedSubRow, nativeToolIndices: [2] }],
+      sameSliceItems,
+      false,
+    )
+    expect(changedNativeToolIndices.entries[0]).not.toBe(unchanged.entries[0])
+
+    const updatedReply: Item = { ...replyItem, text: 'Updated reply' }
+    const mutatedSliceItems: Item[] = [userItem, nativeTool, orchTool, deliveryItem, updatedReply, tailUser]
+    const invalidatedSlice = stabilizeTimelineRows(
+      unchanged.byKey,
+      sameSliceItems,
+      [clonedSubRow],
+      mutatedSliceItems,
+      false,
+    )
+    expect(invalidatedSlice.entries[0]).not.toBe(unchanged.entries[0])
   })
 })
 

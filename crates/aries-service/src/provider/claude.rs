@@ -332,17 +332,46 @@ pub(crate) fn detail(name: &str, input: &Value) -> Value {
 
 /// `detail` with what the call came back with: `text` as the model got
 /// it, `result` as Claude Code describes it to a program.
-pub(crate) fn answered(mut detail: Value, text: &str, result: &Value, failed: bool) -> Value {
+fn raw_shell_output(text: &str, result: &Value) -> String {
+    let output = match (result["stdout"].as_str(), result["stderr"].as_str()) {
+        (Some(out), Some(err)) if !err.is_empty() && !out.is_empty() => {
+            format!("{out}\n{err}")
+        }
+        (Some(out), Some(err)) => format!("{out}{err}"),
+        _ => text.to_owned(),
+    };
+    if output.is_empty() {
+        text.to_owned()
+    } else {
+        output
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn answered(detail: Value, text: &str, result: &Value, failed: bool) -> Value {
+    answered_named("", detail, text, result, failed)
+}
+
+pub(crate) fn answered_named(
+    name: &str,
+    mut detail: Value,
+    text: &str,
+    result: &Value,
+    failed: bool,
+) -> Value {
+    let status = if failed { "failed" } else { "completed" };
     match detail["type"].as_str() {
         Some("shell") => {
-            let output = match (result["stdout"].as_str(), result["stderr"].as_str()) {
-                (Some(out), Some(err)) if !err.is_empty() && !out.is_empty() => {
-                    format!("{out}\n{err}")
-                }
-                (Some(out), Some(err)) => format!("{out}{err}"),
-                _ => text.to_owned(),
-            };
-            detail["output"] = json!(clip(if output.is_empty() { text } else { &output }));
+            let raw = raw_shell_output(text, result);
+            if raw.len() > diff::KEPT {
+                crate::orchestration::brief::attach_orch_metadata_from_raw(
+                    name,
+                    status,
+                    &mut detail,
+                    &Value::String(raw.clone()),
+                );
+            }
+            detail["output"] = json!(clip(&raw));
             if failed
                 && let Some(code) = text
                     .strip_prefix("Exit code ")
@@ -392,7 +421,17 @@ pub(crate) fn answered(mut detail: Value, text: &str, result: &Value, failed: bo
             }
         }
         Some("fetch") => detail["result"] = json!(clip(result["result"].as_str().unwrap_or(text))),
-        Some("unknown") => detail["output"] = json!(clip(text)),
+        Some("unknown") => {
+            if text.len() > diff::KEPT {
+                crate::orchestration::brief::attach_orch_metadata_from_raw(
+                    name,
+                    status,
+                    &mut detail,
+                    &Value::String(text.to_owned()),
+                );
+            }
+            detail["output"] = json!(clip(text));
+        }
         _ => {}
     }
     detail
@@ -1423,7 +1462,8 @@ impl Claude {
                     failed,
                 );
             }
-            let detail = answered(
+            let detail = answered_named(
+                &name,
                 detail(&name, &input),
                 &text,
                 &event["tool_use_result"],
@@ -2303,6 +2343,92 @@ exec sleep 30"#,
         let long = "é".repeat(diff::KEPT);
         let cut = clip(&long);
         assert!(cut.len() <= diff::KEPT + 3 && cut.ends_with('…'));
+    }
+
+    #[test]
+    fn answered_named_preserves_orch_workers_before_60kb_clip() {
+        let huge = serde_json::to_string(&json!({
+            "completed": [
+                {
+                    "workerId": "w-claude-1",
+                    "label": "First",
+                    "provider": "codex",
+                    "status": "idle",
+                    "phase": "completed",
+                    "lastReply": "a".repeat(diff::KEPT + 10_000)
+                },
+                {
+                    "workerId": "w-claude-2",
+                    "label": "Second",
+                    "provider": "antigravity",
+                    "status": "idle",
+                    "phase": "completed",
+                    "lastReply": "done"
+                }
+            ]
+        }))
+        .unwrap();
+        assert!(huge.len() > diff::KEPT);
+
+        let mcp_detail = answered_named(
+            "mcp__aries_orch__aries_orch",
+            detail("mcp__aries_orch__aries_orch", &json!({"action": "wait"})),
+            &huge,
+            &Value::Null,
+            false,
+        );
+        assert!(mcp_detail["output"].as_str().unwrap().ends_with('…'));
+        assert_eq!(
+            mcp_detail["orchWorkers"],
+            json!([
+                {
+                    "workerId": "w-claude-1",
+                    "label": "First",
+                    "provider": "codex",
+                    "status": "idle",
+                    "phase": "completed",
+                    "sourceAction": "wait",
+                    "hasOutcome": true
+                },
+                {
+                    "workerId": "w-claude-2",
+                    "label": "Second",
+                    "provider": "antigravity",
+                    "status": "idle",
+                    "phase": "completed",
+                    "sourceAction": "wait",
+                    "hasOutcome": true
+                }
+            ])
+        );
+
+        let shell_detail = answered_named(
+            "Bash",
+            detail(
+                "Bash",
+                &json!({"command": "aries worker wait w-claude-1 w-claude-2 --json"}),
+            ),
+            "",
+            &json!({"stdout": huge, "stderr": ""}),
+            false,
+        );
+        assert!(shell_detail["output"].as_str().unwrap().ends_with('…'));
+        assert_eq!(shell_detail["orchWorkers"].as_array().unwrap().len(), 2);
+
+        let err_payload = serde_json::to_string(&json!({
+            "isError": true,
+            "content": [{"type": "text", "text": "e".repeat(diff::KEPT + 5000)}]
+        }))
+        .unwrap();
+        let err_detail = answered_named(
+            "mcp__aries_orch__aries_orch",
+            detail("mcp__aries_orch__aries_orch", &json!({"action": "wait"})),
+            &err_payload,
+            &Value::Null,
+            false,
+        );
+        assert_eq!(err_detail["outputIsError"], json!(true));
+        assert!(err_detail.get("orchWorkers").is_none());
     }
 
     #[test]

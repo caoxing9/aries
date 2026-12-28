@@ -14,7 +14,7 @@
 //! for, or listed, that this service was not already given.
 
 use crate::provider::{
-    claude::{answered, detail, said},
+    claude::{answered_named, detail, said},
     tool,
 };
 use serde_json::{Value, json};
@@ -168,7 +168,8 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                             }
                             let text = said(&block["content"]);
                             let failed = block["is_error"] == true;
-                            let detail = answered(
+                            let detail = answered_named(
+                                &name,
                                 detail(&name, &input),
                                 &text,
                                 &entry["toolUseResult"],

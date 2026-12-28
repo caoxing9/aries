@@ -12,6 +12,15 @@ export interface TimelineRowEntry {
 
 export const rowEntryKey = (entry: TimelineRowEntry): string => entry.key
 
+export function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
 function sameRow(a: Row, b: Row): boolean {
   if (a.kind === 'live' || b.kind === 'live') return false
   if (a === b) return true
@@ -51,8 +60,11 @@ function sameRow(a: Row, b: Row): boolean {
       return (
         a.id === nb.id &&
         a.open === nb.open &&
-        a.indices.length === nb.indices.length &&
-        a.indices.every((idx, k) => idx === nb.indices[k])
+        a.start === nb.start &&
+        a.end === nb.end &&
+        sameNumbers(a.deliveries, nb.deliveries) &&
+        sameNumbers(a.orchToolIndices, nb.orchToolIndices) &&
+        sameNumbers(a.nativeToolIndices, nb.nativeToolIndices)
       )
     }
     case 'changes':
@@ -87,12 +99,11 @@ function rowSliceUnchanged(row: Row, prevItems: readonly Item[], items: readonly
     case 'work':
       return sameSlice(prevItems, items, row.group.start, row.group.end)
     case 'orch':
+    case 'subagents':
     case 'changes':
     case 'made':
     case 'artifacts':
       return sameSlice(prevItems, items, row.start, row.end)
-    case 'subagents':
-      return row.indices.every((idx) => prevItems[idx] === items[idx])
     case 'item':
       return !row.turnMeta || sameSlice(prevItems, items, row.turnMeta.start, row.turnMeta.end)
   }

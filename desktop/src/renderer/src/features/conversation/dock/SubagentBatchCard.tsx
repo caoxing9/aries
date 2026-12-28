@@ -27,10 +27,10 @@ const FANOUT_PREVIEW = 4
 const MAX_FIRST_SEEN = 200
 const subFirstSeen = new Map<string, number>()
 
-function recordSubFirstSeen(id: string, now: number): number {
-  const existing = subFirstSeen.get(id)
+function recordSubFirstSeen(key: string, now: number): number {
+  const existing = subFirstSeen.get(key)
   if (existing !== undefined) return existing
-  subFirstSeen.set(id, now)
+  subFirstSeen.set(key, now)
   if (subFirstSeen.size > MAX_FIRST_SEEN) {
     const oldest = subFirstSeen.keys().next().value
     if (oldest !== undefined) subFirstSeen.delete(oldest)
@@ -74,11 +74,12 @@ function LiveChildRow({
       ? openWorker?.parentId === parent.id && openWorker.workerId === child.id
       : openSub?.parentId === parent.id && openSub.id === child.id
 
+  const subSeenKey = sub ? `${parent.id}:${sub.id}` : ''
   const now = Date.now()
-  const subStartedAt = sub && running ? recordSubFirstSeen(sub.id, now) : undefined
+  const subStartedAt = sub && running ? recordSubFirstSeen(subSeenKey, now) : undefined
   useEffect(() => {
-    if (sub && !running) subFirstSeen.delete(sub.id)
-  }, [sub, running])
+    if (sub && !running) subFirstSeen.delete(subSeenKey)
+  }, [sub, running, subSeenKey])
   const [, tick] = useState(0)
   useEffect(() => {
     if (!running || !sub) return
@@ -216,7 +217,7 @@ function CollapsibleBody({ open, children }: { open: boolean; children: React.Re
 }
 
 export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: CommandDockModel }) {
-  const { dock, inlineWorkerApproval } = model
+  const { dock, phase, waveKey, inlineWorkerApproval } = model
   const [collapsed, setCollapsed] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const waitingElapsed = useElapsed(dock.waitingOnWorkers, agent.lastUserMessageAt || agent.updatedAt)
@@ -224,7 +225,7 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
   useEffect(() => {
     setCollapsed(false)
     setShowAll(false)
-  }, [agent.id])
+  }, [agent.id, waveKey])
 
   if (dock.totalActiveCount === 0 && !dock.waitingOnWorkers) return null
 
@@ -234,6 +235,7 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
         className="px-6 pt-1 pb-2"
         data-find-skip=""
         data-testid="subagent-batch-card"
+        data-phase={phase}
         data-waiting={dock.waitingOnWorkers || undefined}
       >
         <div className="overflow-hidden rounded-[14px] border border-border bg-card p-1 shadow-2xs">
@@ -250,6 +252,7 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
         className="px-6 pt-1 pb-2"
         data-find-skip=""
         data-testid="subagent-batch-card"
+        data-phase={phase}
         data-waiting={dock.waitingOnWorkers || undefined}
       >
         <div className="flex h-9 items-center gap-2 rounded-[14px] border border-border bg-card px-3 text-[12.5px] shadow-2xs">
@@ -267,6 +270,14 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
   const isFanout = dock.crownMode === 'fanout'
   const visibleRows = isFanout && !showAll ? dock.active.slice(0, FANOUT_PREVIEW) : dock.active
   const hiddenCount = dock.active.length - visibleRows.length
+
+  let failedCount = 0
+  let interruptedCount = 0
+  for (const c of dock.active) {
+    const out = childOutcome(c)
+    if (out === 'failed') failedCount++
+    else if (out === 'interrupted') interruptedCount++
+  }
 
   const leading = isFanout ? (
     <DockProgressRing done={dock.doneInActiveCount} total={dock.totalActiveCount} />
@@ -286,17 +297,26 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
     </span>
   )
 
+  const synthesizing = phase === 'synthesizing'
+  const activeCount = dock.runningCount + dock.waitingCount
   const primaryText = dock.waitingOnWorkers
     ? tf(waitingCount === 1 ? 'Waiting on {} sub-agent' : 'Waiting on {} sub-agents', waitingCount)
-    : tf('Sub-agents · {} running', dock.runningCount + dock.waitingCount || dock.totalActiveCount)
+    : synthesizing || activeCount === 0
+      ? tf('Sub-agents · {} done', dock.totalActiveCount)
+      : tf('Sub-agents · {} running', activeCount)
 
-  const detailText = isFanout ? tf('{}/{} done', dock.doneInActiveCount, dock.totalActiveCount) : ''
+  const detailParts: string[] = []
+  if (isFanout && !synthesizing) detailParts.push(tf('{}/{} done', dock.doneInActiveCount, dock.totalActiveCount))
+  if (failedCount > 0) detailParts.push(tf('{} failed', failedCount))
+  if (interruptedCount > 0) detailParts.push(tf('{} interrupted', interruptedCount))
+  const detailText = detailParts.join(' · ')
 
   return (
     <div
       className="px-6 pt-1 pb-2"
       data-find-skip=""
       data-testid="subagent-batch-card"
+      data-phase={phase}
       data-waiting={dock.waitingOnWorkers || undefined}
     >
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-2xs">
@@ -311,6 +331,8 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
           )}
         >
           {leading}
+          {failedCount > 0 && <XCircle className="size-3.5 shrink-0 text-(--danger)" />}
+          {failedCount === 0 && interruptedCount > 0 && <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />}
           <span className={cn('shrink-0 font-medium', dock.waitingOnWorkers ? 'light-sweep-text' : 'text-foreground')}>
             {primaryText}
           </span>
@@ -436,12 +458,74 @@ export interface SettledBatchEntry {
   onOpen?: () => void
 }
 
+function SettledEntryRow({ entry }: { entry: SettledBatchEntry }) {
+  const statusLabel =
+    entry.status === 'failed'
+      ? t('Failed')
+      : entry.status === 'interrupted'
+        ? t('Interrupted')
+        : entry.status === 'canceled'
+          ? t('Stopped')
+          : t('Finished')
+  const inner = (
+    <>
+      {entry.originNode}
+      <span className="max-w-[260px] shrink-0 truncate text-[12.5px] font-medium text-foreground">
+        {entry.titleNode}
+      </span>
+      {entry.detail && (
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate text-[12px]',
+            entry.status === 'failed'
+              ? 'text-(--danger)/85'
+              : entry.status === 'interrupted'
+                ? 'text-(--warn)'
+                : 'text-(--fg-faint)',
+          )}
+          title={entry.detail}
+        >
+          {entry.detail}
+        </span>
+      )}
+      {!entry.detail && <span className="flex-1" />}
+      <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-(--fg-faint) tabular-nums">
+        {((entry.additions ?? 0) > 0 || (entry.deletions ?? 0) > 0) && (
+          <span className="font-mono text-[11px]">
+            {(entry.additions ?? 0) > 0 && <span className="text-(--ok)">+{entry.additions}</span>}
+            {(entry.deletions ?? 0) > 0 && <span className="ml-1 text-(--danger)">−{entry.deletions}</span>}
+          </span>
+        )}
+        <span
+          className={cn(
+            entry.status === 'failed' && 'font-medium text-(--danger)',
+            entry.status === 'interrupted' && 'font-medium text-(--warn)',
+          )}
+        >
+          {statusLabel}
+        </span>
+        {entry.onOpen && <ChevronRight className="size-3.5 text-(--fg-faint)" />}
+      </span>
+    </>
+  )
+  const cls = 'flex min-h-[34px] w-full items-center gap-2 rounded-[9px] px-2.5 py-1 text-left transition-colors'
+  return entry.onOpen ? (
+    <button type="button" data-testid="settled-child-row" onClick={entry.onOpen} className={cn(cls, 'hover:bg-(--hl)')}>
+      {inner}
+    </button>
+  ) : (
+    <div data-testid="settled-child-row" className={cls}>
+      {inner}
+    </div>
+  )
+}
+
 export function SettledSubagentBatchCard({
   agentId,
   foldId,
   open,
   entries,
-  testId = 'settled-subagent-batch',
+  testId = 'orchestration-run-row',
 }: {
   agentId: string
   foldId: string
@@ -449,7 +533,23 @@ export function SettledSubagentBatchCard({
   entries: SettledBatchEntry[]
   testId?: string
 }) {
+  const [showAll, setShowAll] = useState(false)
+
+  useEffect(() => {
+    setShowAll(false)
+  }, [agentId, foldId])
+
   if (!entries.length) return null
+
+  if (entries.length === 1) {
+    return (
+      <div className="my-1.5" data-find-skip="" data-testid={testId} data-mode="single">
+        <div className="overflow-hidden rounded-[14px] border border-border bg-card p-1 shadow-2xs">
+          <SettledEntryRow entry={entries[0]} />
+        </div>
+      </div>
+    )
+  }
 
   let failedCount = 0
   let interruptedCount = 0
@@ -458,13 +558,28 @@ export function SettledSubagentBatchCard({
     else if (e.status === 'interrupted') interruptedCount++
   }
 
+  const isFanout = entries.length >= 5
+  const visibleEntries = isFanout && !showAll ? entries.slice(0, FANOUT_PREVIEW) : entries
+  const hiddenCount = entries.length - visibleEntries.length
+
   const heading = tf('Sub-agents · {} done', entries.length)
+  const statusParts: string[] = []
+  if (failedCount > 0) statusParts.push(tf('{} failed', failedCount))
+  if (interruptedCount > 0) statusParts.push(tf('{} interrupted', interruptedCount))
+  const statusSummary = statusParts.join(' · ')
 
   return (
-    <div className="my-1.5" data-find-skip="" data-testid={testId}>
+    <div
+      className="my-1.5"
+      data-find-skip=""
+      data-testid={testId}
+      data-mode={isFanout ? 'fanout' : 'group'}
+      data-open={open || undefined}
+    >
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-2xs">
         <button
           type="button"
+          data-testid="subagent-batch-toggle"
           aria-expanded={open}
           onClick={() => setFold(agentId, foldId, !open)}
           className={cn(
@@ -488,7 +603,8 @@ export function SettledSubagentBatchCard({
           {failedCount > 0 && <XCircle className="size-3.5 shrink-0 text-(--danger)" />}
           {failedCount === 0 && interruptedCount > 0 && <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />}
           <span className="shrink-0 font-medium text-foreground/90">{heading}</span>
-          <span className="flex-1" />
+          {statusSummary && <span className="min-w-0 flex-1 truncate text-muted-foreground">{statusSummary}</span>}
+          {!statusSummary && <span className="flex-1" />}
           <ChevronDown
             className={cn(
               'size-3.5 shrink-0 text-(--fg-faint) transition-transform duration-200 ease-out',
@@ -499,68 +615,25 @@ export function SettledSubagentBatchCard({
 
         <CollapsibleBody open={open}>
           <div className="space-y-0.5 p-1.5">
-            {entries.map((entry) => {
-              const statusLabel =
-                entry.status === 'failed'
-                  ? t('Failed')
-                  : entry.status === 'interrupted'
-                    ? t('Interrupted')
-                    : entry.status === 'canceled'
-                      ? t('Stopped')
-                      : t('Finished')
-              const inner = (
-                <>
-                  {entry.originNode}
-                  <span className="max-w-[260px] shrink-0 truncate text-[12.5px] font-medium text-foreground">
-                    {entry.titleNode}
-                  </span>
-                  {entry.detail && (
-                    <span
-                      className={cn(
-                        'min-w-0 flex-1 truncate text-[12px]',
-                        entry.status === 'failed'
-                          ? 'text-(--danger)/85'
-                          : entry.status === 'interrupted'
-                            ? 'text-(--warn)'
-                            : 'text-(--fg-faint)',
-                      )}
-                      title={entry.detail}
-                    >
-                      {entry.detail}
-                    </span>
+            {visibleEntries.map((entry) => (
+              <SettledEntryRow key={entry.key} entry={entry} />
+            ))}
+            {isFanout && (
+              <button
+                type="button"
+                data-testid="subagent-batch-expand-all"
+                onClick={() => setShowAll((v) => !v)}
+                className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
+              >
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 text-(--fg-faint) transition-transform duration-200 ease-out',
+                    showAll && 'rotate-180',
                   )}
-                  {!entry.detail && <span className="flex-1" />}
-                  <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-(--fg-faint) tabular-nums">
-                    {((entry.additions ?? 0) > 0 || (entry.deletions ?? 0) > 0) && (
-                      <span className="font-mono text-[11px]">
-                        {(entry.additions ?? 0) > 0 && <span className="text-(--ok)">+{entry.additions}</span>}
-                        {(entry.deletions ?? 0) > 0 && <span className="ml-1 text-(--danger)">−{entry.deletions}</span>}
-                      </span>
-                    )}
-                    <span
-                      className={cn(
-                        entry.status === 'failed' && 'font-medium text-(--danger)',
-                        entry.status === 'interrupted' && 'font-medium text-(--warn)',
-                      )}
-                    >
-                      {statusLabel}
-                    </span>
-                    {entry.onOpen && <ChevronRight className="size-3.5 text-(--fg-faint)" />}
-                  </span>
-                </>
-              )
-              const cls =
-                'flex min-h-[34px] w-full items-center gap-2 rounded-[9px] px-2.5 py-1 text-left transition-colors'
-              return entry.onOpen ? (
-                <button key={entry.key} type="button" onClick={entry.onOpen} className={cn(cls, 'hover:bg-(--hl)')}>
-                  {inner}
-                </button>
-              ) : (
-                <div key={entry.key} className={cls}>
-                  {inner}
-                </div>
-              )
-            })}
+                />
+                <span>{showAll ? t('Show fewer') : tf('Show {} more sub-agents', hiddenCount)}</span>
+              </button>
+            )}
           </div>
         </CollapsibleBody>
       </div>

@@ -656,21 +656,33 @@ function pruneRemovedAgents(agents: Record<string, Agent>, prevAgents: Record<st
   const [attachments, attChanged] = dropRecord(state.attachments)
   let subTimelines = state.subTimelines
   let subTlChanged = false
-  if (subChanged) {
-    const removedSubs = new Set<string>()
-    for (const id of removed) {
-      for (const sub of state.subagents[id] ?? []) removedSubs.add(sub.id)
+  const removedSubs = new Set<string>()
+  for (const id of removed) {
+    subagentLoadGen.delete(id)
+    subagentPendingUpserts.delete(id)
+    backgroundLoadGen.delete(id)
+    for (const sub of state.subagents[id] ?? []) {
+      removedSubs.add(sub.id)
+      removedSubs.add(subTimelineKey(id, sub.id))
     }
-    if (removedSubs.size > 0) {
-      for (const subId of removedSubs) {
-        if (subId in subTimelines) {
-          if (!subTlChanged) {
-            subTimelines = { ...subTimelines }
-            subTlChanged = true
-          }
-          delete subTimelines[subId]
-        }
+  }
+  for (const key of Array.from(subTimelineLoadGen.keys())) {
+    const sep = key.indexOf(':')
+    const prefix = sep > 0 ? key.slice(0, sep) : ''
+    if (removedSubs.has(key) || (prefix && removed.has(prefix))) {
+      subTimelineLoadGen.delete(key)
+      subTimelineInFlight.delete(key)
+    }
+  }
+  for (const key of Object.keys(subTimelines)) {
+    const sep = key.indexOf(':')
+    const prefix = sep > 0 ? key.slice(0, sep) : ''
+    if (removedSubs.has(key) || (prefix && removed.has(prefix))) {
+      if (!subTlChanged) {
+        subTimelines = { ...subTimelines }
+        subTlChanged = true
       }
+      delete subTimelines[key]
     }
   }
   const dropOpenSub = !!state.openSub && removed.has(state.openSub.parentId)
@@ -852,20 +864,44 @@ export async function fork(agent: Agent): Promise<void> {
   }
 }
 
+export const subTimelineKey = (parentId: string, id: string): string => `${parentId}:${id}`
+
+const subagentLoadGen = new Map<string, number>()
+const subagentPendingUpserts = new Map<string, Map<string, Subagent>>()
+const backgroundLoadGen = new Map<string, number>()
+const subTimelineLoadGen = new Map<string, number>()
+const subTimelineInFlight = new Set<string>()
+
 export function loadAgentWork(agentId: string): void {
+  const gen = (subagentLoadGen.get(agentId) ?? 0) + 1
+  subagentLoadGen.set(agentId, gen)
+  const pending = new Map<string, Subagent>()
+  subagentPendingUpserts.set(agentId, pending)
   client
     .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
     .then((p) => {
-      const list = uniqueBy(
+      if (subagentLoadGen.get(agentId) !== gen) return
+      subagentPendingUpserts.delete(agentId)
+      let list = uniqueBy(
         Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [],
         (s) => s.id,
       )
+      for (const liveSub of pending.values()) {
+        list = upsertSubagent(list, liveSub)
+      }
       set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
     })
-    .catch(() => {})
+    .catch(() => {
+      if (subagentLoadGen.get(agentId) === gen) subagentPendingUpserts.delete(agentId)
+    })
+  const bgGen = (backgroundLoadGen.get(agentId) ?? 0) + 1
+  backgroundLoadGen.set(agentId, bgGen)
   client
     .request('agent.background_work.list.request', { agentId })
-    .then((p) => set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(p) } })))
+    .then((p) => {
+      if (backgroundLoadGen.get(agentId) !== bgGen) return
+      set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(p) } }))
+    })
     .catch(() => {})
 }
 
@@ -873,13 +909,17 @@ onServiceEvent('agent.provider_subagents.update', (payload) => {
   if (payload.kind !== 'upsert') return
   const sub = subagentOf(payload.subagent)
   if (!sub?.parentId) return
+  subagentPendingUpserts.get(sub.parentId)?.set(sub.id, sub)
   set((s) => ({ subagents: { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) } }))
-  if (get().openSub?.id === sub.id) void loadSubTimeline(sub.parentId, sub.id, true)
+  const open = get().openSub
+  if (open?.parentId === sub.parentId && open.id === sub.id) void loadSubTimeline(sub.parentId, sub.id, true)
 })
 
 onServiceEvent('agent.background_work.update', (payload) => {
   const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
-  if (agentId) set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(payload) } }))
+  if (!agentId) return
+  backgroundLoadGen.set(agentId, (backgroundLoadGen.get(agentId) ?? 0) + 1)
+  set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(payload) } }))
 })
 
 export function stopBackground(agentId: string, itemId: string, stopToken: string): void {
@@ -899,14 +939,21 @@ export function closeSubagent(): void {
 }
 
 export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
+  const key = subTimelineKey(parentId, id)
+  if (quiet && subTimelineInFlight.has(key)) return
+  const gen = (subTimelineLoadGen.get(key) ?? 0) + 1
+  subTimelineLoadGen.set(key, gen)
+  subTimelineInFlight.add(key)
+  const keepKeyOf = (open: { parentId: string; id: string } | null) =>
+    open ? subTimelineKey(open.parentId, open.id) : undefined
   if (!quiet)
     set((s) => {
-      const { [id]: existing, ...rest } = s.subTimelines
+      const { [key]: existing, ...rest } = s.subTimelines
       return {
         subTimelines: capRecord(
-          { ...rest, [id]: { items: existing?.items ?? [], loading: true } },
+          { ...rest, [key]: { items: existing?.items ?? [], loading: true } },
           MAX_SUB_TIMELINES,
-          s.openSub?.id,
+          keepKeyOf(s.openSub),
         ),
       }
     })
@@ -917,28 +964,32 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
       direction: 'tail',
       limit: 300,
     })
+    if (subTimelineLoadGen.get(key) !== gen) return
     const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
     const items = mergeSubTimelineItems(settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)))
     set((s) => {
-      const { [id]: _old, ...rest } = s.subTimelines
+      const { [key]: _old, ...rest } = s.subTimelines
       return {
-        subTimelines: capRecord({ ...rest, [id]: { items, loading: false } }, MAX_SUB_TIMELINES, s.openSub?.id),
+        subTimelines: capRecord({ ...rest, [key]: { items, loading: false } }, MAX_SUB_TIMELINES, keepKeyOf(s.openSub)),
       }
     })
   } catch (error) {
+    if (subTimelineLoadGen.get(key) !== gen) return
     set((s) => {
-      const { [id]: existing, ...rest } = s.subTimelines
+      const { [key]: existing, ...rest } = s.subTimelines
       return {
         subTimelines: capRecord(
           {
             ...rest,
-            [id]: { items: existing?.items ?? [], loading: false, error: (error as Error).message },
+            [key]: { items: existing?.items ?? [], loading: false, error: (error as Error).message },
           },
           MAX_SUB_TIMELINES,
-          s.openSub?.id,
+          keepKeyOf(s.openSub),
         ),
       }
     })
+  } finally {
+    if (subTimelineLoadGen.get(key) === gen) subTimelineInFlight.delete(key)
   }
 }
 

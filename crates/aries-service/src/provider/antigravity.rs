@@ -4693,6 +4693,7 @@ impl Antigravity {
                     .as_str()
                     .map(|s| first_line_trimmed(s, 140))
                     .filter(|s| !s.is_empty());
+                let mut sub_ids: Vec<String> = Vec::with_capacity(workers.len());
                 for (wname, wtask) in &workers {
                     let sub_id = self.swarm_roster.get(wname).cloned().unwrap_or_else(|| {
                         if workers.len() == 1 {
@@ -4701,6 +4702,9 @@ impl Antigravity {
                             format!("{id}:{wname}")
                         }
                     });
+                    if !sub_ids.contains(&sub_id) {
+                        sub_ids.push(sub_id.clone());
+                    }
                     let sub_title = format!("@{wname}");
                     let mut parts = vec!["swarm".to_owned()];
                     if let Some(m) = model {
@@ -4737,18 +4741,16 @@ impl Antigravity {
                     (true, Some(b)) => b,
                     (true, None) => "Add swarm worker".to_owned(),
                 };
-                super::tool(
-                    id,
-                    "Swarm",
-                    status,
-                    json!({
-                        "type": "sub_agent",
-                        "subAgentType": "swarm",
-                        "description": desc,
-                        "log": "",
-                    }),
-                    err,
-                )
+                let mut detail = json!({
+                    "type": "sub_agent",
+                    "subAgentType": "swarm",
+                    "description": desc,
+                    "log": "",
+                });
+                if !sub_ids.is_empty() {
+                    detail["subagentIds"] = json!(sub_ids);
+                }
+                super::tool(id, "Swarm", status, detail, err)
             }
             "kill" => {
                 let name = input["name"]
@@ -7654,6 +7656,10 @@ mod tests {
         assert_eq!(
             items.borrow().last().unwrap()["detail"]["type"],
             "sub_agent"
+        );
+        assert_eq!(
+            items.borrow().last().unwrap()["detail"]["subagentIds"],
+            json!(["call_sw1:fix-1", "call_sw1:fix-2"])
         );
         assert_eq!(
             agent.subagents["call_sw1:fix-1"].conversation_id.as_deref(),

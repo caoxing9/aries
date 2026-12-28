@@ -52,6 +52,7 @@ import { hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/cor
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
 import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
+import { isOrchToolFailed } from '@aries/core/turnSubagents'
 import { openPageFromConversation, toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -515,7 +516,7 @@ const WORKFLOW_ORIGIN = { nativeKind: 'workflow' as const, badge: 'Workflow' }
 
 function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; expandable: boolean }) {
   const running = tool.status === 'running'
-  const failed = tool.status === 'failed'
+  const failed = isOrchToolFailed(tool)
   const stopped = tool.status === 'canceled'
   const title = str(tool.detail, 'description') || tool.summary || t('Workflow')
   const scriptPath = str(tool.detail, 'scriptPath')
@@ -591,7 +592,7 @@ function OrchestrationToolRow({ tool, open, expandable }: { tool: Tool; open: bo
   )
   const canOpenWorker = !!ctx && !ctx.readOnly && !!info.workerId && !!targetAgent && !targetAgent.archived
   const running = tool.status === 'running'
-  const failed = tool.status === 'failed'
+  const failed = isOrchToolFailed(tool)
   const stopped = tool.status === 'canceled'
   const openTarget = () => {
     if (!canOpenWorker || !info.workerId || !targetAgent) return
@@ -781,7 +782,7 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         )}
         {tool.status === 'running' ? (
           <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-        ) : tool.status === 'failed' ? (
+        ) : isOrchToolFailed(tool) ? (
           <X className="size-3.5 shrink-0 text-(--fg-faint)" />
         ) : tool.status === 'canceled' ? (
           <CircleX className="size-3.5 shrink-0 text-(--fg-faint)" />

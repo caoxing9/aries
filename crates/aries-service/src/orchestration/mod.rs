@@ -141,6 +141,7 @@ fn is_safe_id(s: &str) -> bool {
 }
 
 mod board;
+pub(crate) mod brief;
 mod context;
 pub(crate) mod delivery;
 pub(crate) mod execution;

@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
 import { nativeOrigin, workerOrigin } from '@aries/core/subagents'
+import { isOrchToolFailed } from '@aries/core/turnSubagents'
 import {
   describe,
   formatTurnMeta,
@@ -101,6 +102,7 @@ import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
 import { rewind, useChat } from './store'
+import { sameNumbers } from './timelineRows'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -1123,7 +1125,7 @@ function OrchestrationToolCard({
   const canOpenWorker = !subId && !!info.workerId && !!targetAgent && !targetAgent.archived
   const fam = info.providerId ? providerFamily(info.providerId, providers) : ''
   const running = tool.status === 'running'
-  const failed = tool.status === 'failed'
+  const failed = isOrchToolFailed(tool)
   const canceled = tool.status === 'canceled'
   const handlePress = () => {
     if (canOpenWorker && info.workerId && targetAgent) {
@@ -1271,7 +1273,7 @@ export function ToolRow({
       </Text>
       {tool.status === 'running' ? (
         <Dots />
-      ) : tool.status === 'failed' ? (
+      ) : isOrchToolFailed(tool) ? (
         <Icon sf="xmark" md="close" size={12} color="destructive" />
       ) : (
         <Lines added={added} removed={removed} />
@@ -1642,8 +1644,12 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       return (
         prev.row.id === n.id &&
         prev.row.open === n.open &&
-        prev.row.indices.length === n.indices.length &&
-        prev.row.indices.every((idx, k) => idx === n.indices[k] && prev.items[idx] === next.items[idx])
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        sameNumbers(prev.row.deliveries, n.deliveries) &&
+        sameNumbers(prev.row.orchToolIndices, n.orchToolIndices) &&
+        sameNumbers(prev.row.nativeToolIndices, n.nativeToolIndices) &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
       )
     }
     case 'changes':

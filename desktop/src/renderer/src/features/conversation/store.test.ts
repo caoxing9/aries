@@ -9,10 +9,13 @@ import {
   capRecord,
   commandsKey,
   keepSent,
+  loadAgentWork,
   loadCommands,
+  loadSubTimeline,
   mergeSubTimelineItems,
   pruneSentCache,
   sendFromComposer,
+  subTimelineKey,
   type Sent,
   useConversation,
   watchElsewhere,
@@ -68,6 +71,24 @@ describe('loadCommands', () => {
     answers[1].reject(new Error('timed out'))
     await new Promise((done) => setTimeout(done, 0))
     expect(listed(key)).toEqual([compact])
+  })
+
+  it('ignores stale loadAgentWork snapshots superseded by newer loads', async () => {
+    const { answers } = held()
+    loadAgentWork('a-race')
+    loadAgentWork('a-race')
+    answers[2].resolve({
+      subagents: [{ id: 's-new', parentAgentId: 'a-race', title: 'New', status: 'completed' }],
+    })
+    answers[3].resolve({ items: [] })
+    await vi.waitFor(() => expect(useConversation.getState().subagents['a-race']?.map((s) => s.id)).toEqual(['s-new']))
+
+    answers[0].resolve({
+      subagents: [{ id: 's-stale', parentAgentId: 'a-race', title: 'Stale', status: 'running' }],
+    })
+    answers[1].resolve({ items: [] })
+    await new Promise((done) => setTimeout(done, 0))
+    expect(useConversation.getState().subagents['a-race']?.map((s) => s.id)).toEqual(['s-new'])
   })
 })
 
@@ -192,8 +213,8 @@ describe('sub-timeline merging & cache bounds', () => {
         },
         subTimelines: {
           ...s.subTimelines,
-          'sub-1': { items: [], loading: false },
-          'sub-2': { items: [], loading: false },
+          [subTimelineKey('a1', 'sub-1')]: { items: [], loading: false },
+          [subTimelineKey('a2', 'sub-2')]: { items: [], loading: false },
         },
         background: { ...s.background, a1: [], a2: [] },
         commands: { ...s.commands, a1: [], a2: [] },
@@ -203,14 +224,14 @@ describe('sub-timeline merging & cache bounds', () => {
       useApp.setState({ agents: { a2: mk('a2') } })
       const st = useConversation.getState()
       expect(st.subagents.a1).toBeUndefined()
-      expect(st.subTimelines['sub-1']).toBeUndefined()
+      expect(st.subTimelines[subTimelineKey('a1', 'sub-1')]).toBeUndefined()
       expect(st.background.a1).toBeUndefined()
       expect(st.commands.a1).toBeUndefined()
       expect(st.queues.a1).toBeUndefined()
       expect(st.sent['msg-1']).toBeUndefined()
       expect(st.sent['msg-8']).toBeUndefined()
       expect(st.subagents.a2).toHaveLength(1)
-      expect(st.subTimelines['sub-2']).toBeDefined()
+      expect(st.subTimelines[subTimelineKey('a2', 'sub-2')]).toBeDefined()
     } finally {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
     }
@@ -733,5 +754,70 @@ describe('waiting on workers queueing', () => {
     } finally {
       useSettings.setState({ sendBehavior: prevBehavior })
     }
+  })
+
+  it('drops in-flight loadAgentWork and stale loadSubTimeline responses after removal or newer refreshes', async () => {
+    const mk = (id: string): Agent => makeAgent({ id })
+    let resolveSubs!: (v: Record<string, unknown>) => void
+    let resolveBg!: (v: Record<string, unknown>) => void
+    let resolveSubTl1!: (v: Record<string, unknown>) => void
+    let resolveSubTl2!: (v: Record<string, unknown>) => void
+    let subTlCalls = 0
+    vi.spyOn(client, 'request').mockImplementation((type) => {
+      if (type === 'agent.provider_subagents.list.request') {
+        return new Promise((r) => {
+          resolveSubs = r
+        })
+      }
+      if (type === 'agent.background_work.list.request') {
+        return new Promise((r) => {
+          resolveBg = r
+        })
+      }
+      if (type === 'agent.provider_subagents.timeline.get.request') {
+        subTlCalls += 1
+        if (subTlCalls === 1) {
+          return new Promise((r) => {
+            resolveSubTl1 = r
+          })
+        }
+        return new Promise((r) => {
+          resolveSubTl2 = r
+        })
+      }
+      return Promise.resolve({})
+    })
+
+    useApp.setState({ agents: { gone: mk('gone'), live: mk('live') } })
+    useConversation.setState({ subagents: {}, background: {}, subTimelines: {} })
+
+    loadAgentWork('gone')
+    useApp.setState({ agents: { live: mk('live') } })
+
+    resolveSubs({
+      subagents: [{ id: 's1', parentAgentId: 'gone', title: 'Stale', status: 'completed' }],
+    })
+    resolveBg({ items: [{ id: 'bg1', kind: 'shell', status: 'running', summary: 'stale' }] })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(useConversation.getState().subagents.gone).toBeUndefined()
+    expect(useConversation.getState().background.gone).toBeUndefined()
+
+    const pQuiet1 = loadSubTimeline('live', 'sub-1', true)
+    const pQuietCoalesced = loadSubTimeline('live', 'sub-1', true)
+    await pQuietCoalesced
+    expect(subTlCalls).toBe(1)
+
+    const pExplicit = loadSubTimeline('live', 'sub-1', false)
+    expect(subTlCalls).toBe(2)
+    resolveSubTl2({ rows: [{ item: { type: 'assistant_message', text: 'fresh' } }] })
+    await pExplicit
+    resolveSubTl1({ rows: [{ item: { type: 'assistant_message', text: 'stale' } }] })
+    await pQuiet1
+
+    const items = useConversation.getState().subTimelines[subTimelineKey('live', 'sub-1')]?.items ?? []
+    expect(items).toHaveLength(1)
+    expect(items[0]?.kind === 'assistant' && items[0].text).toBe('fresh')
   })
 })

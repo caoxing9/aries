@@ -1,6 +1,6 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
-import { orchestrationToolAction } from './orchTool'
+import { orchestrationToolAction, shellOrchestrationActions } from './orchTool'
 import { tookLabel } from './text'
 import {
   type Item,
@@ -9,6 +9,12 @@ import {
   stableItemId,
   visibleInlineTodos,
 } from './timeline'
+import {
+  collectTurnSubagentEvidence,
+  isDockedSubagentToolItem,
+  isOrchToolCall,
+  isOrchToolFailed,
+} from './turnSubagents'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -84,7 +90,11 @@ export type Row =
   | {
       kind: 'subagents'
       id: string
-      indices: number[]
+      start: number
+      end: number
+      deliveries: number[]
+      orchToolIndices: number[]
+      nativeToolIndices: number[]
       open: boolean
     }
   | { kind: 'changes'; start: number; end: number; id: string }
@@ -126,6 +136,7 @@ export type ToolDisplay = 'quiet' | 'stream'
 export interface FoldOptions {
   dockedTodos?: boolean
   dockedSubagents?: boolean
+  liveSubagents?: boolean
   turnDuration?: TurnDurationPlacement
   settling?: boolean
 }
@@ -138,7 +149,7 @@ const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
 const isHumanTurnStart = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
   i?.kind === 'user' && i.source !== 'orchestration' && i.source !== 'peer' && i.source !== 'limit'
 const isOrchDelivery = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
-  i?.kind === 'user' && i.source === 'orchestration'
+  i?.kind === 'user' && i.source === 'orchestration' && parseOrchestrationDelivery(i).length > 0
 const isInjectedUserItem = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
   i?.kind === 'user' && (i.source === 'orchestration' || i.source === 'peer' || i.source === 'limit')
 
@@ -255,6 +266,7 @@ interface CachedTurn {
   end: number
   isLast: boolean
   settling: boolean
+  liveSubagents: boolean
   items: Item[]
   todoSig: string
   hasRunningTool: boolean
@@ -281,6 +293,14 @@ function cloneRow(r: Row): Row {
   if (r.kind === 'turn-meta') return { ...r, meta: { ...r.meta } }
   if (r.kind === 'item') return r.turnMeta ? { ...r, turnMeta: { ...r.turnMeta } } : { ...r }
   if (r.kind === 'orch') return { ...r, deliveries: r.deliveries.slice() }
+  if (r.kind === 'subagents') {
+    return {
+      ...r,
+      deliveries: r.deliveries.slice(),
+      orchToolIndices: r.orchToolIndices.slice(),
+      nativeToolIndices: r.nativeToolIndices.slice(),
+    }
+  }
   return { ...r }
 }
 
@@ -313,11 +333,12 @@ export function foldAs(
   }
   const inlineTodos = hasAnyTodo ? visibleInlineTodos(items, options?.dockedTodos === true) : null
   const dockedSubagents = options?.dockedSubagents === true
+  const liveSubagents = options?.liveSubagents === true
   const hiddenTodo = inlineTodos
     ? (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
     : () => false
   const hiddenItem = dockedSubagents
-    ? (idx: number): boolean => hiddenTodo(idx) || isDockedSubagentTool(items[idx])
+    ? (idx: number): boolean => hiddenTodo(idx) || isDockedSubagentTool(items[idx]) || isOrchDelivery(items[idx])
     : hiddenTodo
   const placement: TurnDurationPlacement = options?.turnDuration ?? 'bottom-left'
   const settling = options?.settling === true
@@ -329,6 +350,7 @@ export function foldAs(
     while (end < items.length && !isHumanTurnStart(items[end])) end++
     const isLast = end === items.length
     const turnSettling = isLast && settling
+    const turnLiveSubagents = isLast && liveSubagents
     const leadItem = items[start]
     let todoSig = ''
     if (inlineTodos) {
@@ -344,6 +366,7 @@ export function foldAs(
       cached.end === end &&
       cached.isLast === isLast &&
       cached.settling === turnSettling &&
+      cached.liveSubagents === turnLiveSubagents &&
       cached.todoSig === todoSig &&
       (cached.hasRunningTool || isLast ? cached.running === running : true) &&
       sameTurnItems(cached.items, items, start, end) &&
@@ -391,7 +414,7 @@ export function foldAs(
       }
     }
 
-    const shouldCache = !isLast || !running
+    const shouldCache = !isLast || (!running && !turnLiveSubagents)
     if (shouldCache) {
       const recorded: [string, boolean | undefined][] = []
       const readChoice = (id: string): boolean | undefined => {
@@ -400,7 +423,20 @@ export function foldAs(
         return val
       }
       const turnRows: Row[] = []
-      turn(items, start, end, running, settling, readChoice, display, hiddenItem, dockedSubagents, placement, turnRows)
+      turn(
+        items,
+        start,
+        end,
+        running,
+        settling,
+        turnLiveSubagents,
+        readChoice,
+        display,
+        hiddenItem,
+        dockedSubagents,
+        placement,
+        turnRows,
+      )
       for (let r = 0; r < turnRows.length; r++) rows.push(cloneRow(turnRows[r]))
       let modeMap = byMode
       if (!modeMap) {
@@ -412,6 +448,7 @@ export function foldAs(
         end,
         isLast,
         settling: turnSettling,
+        liveSubagents: turnLiveSubagents,
         items: items.slice(start, end),
         todoSig,
         hasRunningTool,
@@ -424,7 +461,20 @@ export function foldAs(
       })
     } else {
       const readChoice = (id: string): boolean | undefined => choice[id]
-      turn(items, start, end, running, settling, readChoice, display, hiddenItem, dockedSubagents, placement, rows)
+      turn(
+        items,
+        start,
+        end,
+        running,
+        settling,
+        turnLiveSubagents,
+        readChoice,
+        display,
+        hiddenItem,
+        dockedSubagents,
+        placement,
+        rows,
+      )
     }
 
     if (maxMs !== undefined && (prevActivityMs === undefined || maxMs > prevActivityMs)) prevActivityMs = maxMs
@@ -539,6 +589,7 @@ function turn(
   end: number,
   running: boolean,
   settling: boolean,
+  turnLiveSubagents: boolean,
   readChoice: (id: string) => boolean | undefined,
   display: ToolDisplay,
   hiddenItem: (idx: number) => boolean,
@@ -557,8 +608,6 @@ function turn(
   const took = live ? undefined : turnDuration(items, start, end)
 
   const deliveries: number[] = []
-  const nativeSubagents: number[] = []
-  let hasRunningNativeSubagent = false
   const thoughts: number[] = []
   let lastInjected = -1
   let steps = 0
@@ -573,16 +622,13 @@ function turn(
     } else if (it.kind === 'reasoning' && it.text.trim()) {
       thoughts.push(i)
     } else if (it.kind === 'tool') {
-      if (dockedSubagents && it.detailType === 'sub_agent') {
-        nativeSubagents.push(i)
-        if (it.status === 'running') hasRunningNativeSubagent = true
-      }
       if (!dockedSubagents || !isDockedSubagentTool(it)) steps++
       if (!live && it.status === 'canceled') broke = true
     } else if (!live && it.kind === 'error') {
       broke = true
     }
   }
+  const subEvidence = dockedSubagents ? collectTurnSubagentEvidence(items, start, body, end) : null
   const replyFloor = lastInjected >= 0 ? lastInjected + 1 : body
   let finalReply: number | undefined
   for (let i = end - 1; i >= replyFloor; i--) {
@@ -612,28 +658,52 @@ function turn(
 
   const turnRowsStart = rows.length
   const attachBottomMeta = () => {
-    if (topPlacement) return
     if (meta.reply !== undefined) {
       for (let i = rows.length - 1; i >= turnRowsStart; i--) {
         const r = rows[i]
         if (r.kind === 'item' && r.index === meta.reply) {
-          r.turnMeta = meta
+          if (!topPlacement) r.turnMeta = meta
+          if (!live && dockedSubagents) r.turnEnd = true
           return
         }
       }
     }
-    if (!live && isBottomTurnDuration(placement) && hasHumanLead && (took !== undefined || steps > 0)) {
+    if (
+      !topPlacement &&
+      !live &&
+      isBottomTurnDuration(placement) &&
+      hasHumanLead &&
+      (took !== undefined || steps > 0)
+    ) {
       rows.push({ kind: 'turn-meta', meta, position: 'bottom' })
     }
   }
 
-  const emitCompletedNativeSubagents = () => {
-    if (!dockedSubagents || live || hasRunningNativeSubagent || nativeSubagents.length === 0) return
+  const emitSettledSubagents = () => {
+    if (
+      !dockedSubagents ||
+      live ||
+      turnLiveSubagents ||
+      !subEvidence ||
+      subEvidence.hasRunningTool ||
+      !subEvidence.hasAny
+    ) {
+      return
+    }
     const subId = stableTurnKey('sub', items, start)
-    rows.push({ kind: 'subagents', id: subId, indices: nativeSubagents, open: readChoice(subId) ?? false })
+    rows.push({
+      kind: 'subagents',
+      id: subId,
+      start: body,
+      end,
+      deliveries: subEvidence.deliveries,
+      orchToolIndices: subEvidence.orchToolIndices,
+      nativeToolIndices: subEvidence.nativeToolIndices,
+      open: readChoice(subId) ?? false,
+    })
   }
 
-  if (deliveries.length > 0) {
+  if (deliveries.length > 0 && !dockedSubagents) {
     const orchEnd = !live && finalReply !== undefined ? finalReply : end
     const summary = summarizeOrchRun(items, body, orchEnd)
     const lead = items[start]
@@ -652,50 +722,6 @@ function turn(
             : bodyId
               ? `orch:${bodyId}`
               : `orch:#${body}`
-    if (dockedSubagents) {
-      const hiddenWithDelivery = (idx: number): boolean => hiddenItem(idx) || isOrchDelivery(items[idx])
-      if (live) {
-        if (display === 'quiet') {
-          quietRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
-        } else {
-          foldRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
-        }
-        attachBottomMeta()
-        return
-      }
-      if (finalReply !== undefined) {
-        if (display === 'quiet') {
-          quietRange(items, body, finalReply, running, readChoice, hiddenWithDelivery, true, rows)
-        } else {
-          foldRange(items, body, finalReply, running, readChoice, hiddenWithDelivery, true, rows)
-        }
-        rows.push(makeItemRow(items, finalReply, false, true))
-        if (display === 'quiet') {
-          quietRange(items, finalReply + 1, end, running, readChoice, hiddenWithDelivery, true, rows)
-        } else {
-          foldRange(items, finalReply + 1, end, running, readChoice, hiddenWithDelivery, true, rows)
-        }
-      } else if (display === 'quiet') {
-        quietRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
-      } else {
-        foldRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
-      }
-      rows.push({
-        kind: 'orch',
-        start: body,
-        end: orchEnd,
-        id,
-        live: false,
-        open: readChoice(id) ?? false,
-        workerCount: summary.workers.length,
-        problemCount: summary.problemCount,
-        deliveries,
-      })
-      emitCompletedNativeSubagents()
-      attachBottomMeta()
-      if (!settlingTurn) cards(items, body, end, rows)
-      return
-    }
     const defaultOpen = live || finalReply === undefined
     const open = readChoice(id) ?? defaultOpen
     rows.push({
@@ -778,7 +804,7 @@ function turn(
       }
       rows.splice(at, 0, ...extra)
     }
-    emitCompletedNativeSubagents()
+    emitSettledSubagents()
     attachBottomMeta()
     if (!live && !settlingTurn) cards(items, body, end, rows)
     return
@@ -794,8 +820,9 @@ function turn(
   }
   if (first < 0) {
     foldRange(items, body, end, running, readChoice, hiddenItem, dockedSubagents, rows)
-    emitCompletedNativeSubagents()
+    emitSettledSubagents()
     attachBottomMeta()
+    if (!live && !settlingTurn) cards(items, body, end, rows)
     return
   }
   const firstItem = items[first]
@@ -833,7 +860,7 @@ function turn(
       foldRange(items, finalReply + 1, end, running, readChoice, hiddenItem, dockedSubagents, rows)
     }
   }
-  emitCompletedNativeSubagents()
+  emitSettledSubagents()
   attachBottomMeta()
   if (!live && !settlingTurn) cards(items, body, end, rows)
 }
@@ -842,28 +869,7 @@ const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoni
 const isSubAgentTool = (i: Item | undefined) =>
   i?.kind === 'tool' && (i.detailType === 'sub_agent' || i.detailType === 'workflow')
 
-const ORCH_QUIET_ACTIONS = new Set([
-  'targets',
-  'route',
-  'status',
-  'read',
-  'diff',
-  'artifacts',
-  'cleanup',
-  'cancel',
-  'board',
-  'board_list',
-  'board_read',
-  'board_publish',
-  'board_update',
-  'board_delete',
-])
 const ORCH_SETTLE_ACTIONS = new Set(['apply', 'cleanup'])
-const ORCH_SHELL_CMD_RE =
-  /(?:^|&&|\|\||[;\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)*(?:"[^"\n]*\/aries(?:-service)?"|'[^'\n]*\/aries(?:-service)?'|(?:[^\s"'`;&|]*\/)?aries(?:-service)?)\s+(?:delegate|worker\s+wait)(?:\s|$)/
-const ORCH_SETTLE_SHELL_RE =
-  /(?:^|&&|\|\||[;\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)*(?:"[^"\n]*\/aries(?:-service)?"|'[^'\n]*\/aries(?:-service)?'|(?:[^\s"'`;&|]*\/)?aries(?:-service)?)\s+worker\s+(?:apply|cleanup)(?:\s|$)/
-
 const ARIES_ORCH_MCP_NAME_RE = /^(?:mcp tool\s+)?(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
 const LEGACY_AGY_ORCH_MCP_NAME_RE = /^mcp tool\s+aries[_-]orch$/i
 
@@ -872,7 +878,7 @@ function isAriesOrchMcpTool(item: Tool): boolean {
   if (item.detailType === 'shell' || item.detail.type === 'shell') {
     return LEGACY_AGY_ORCH_MCP_NAME_RE.test(name)
   }
-  if (item.detailType !== 'unknown' && item.detailType !== '') return false
+  if (item.detailType !== 'unknown' && item.detailType !== '' && item.detailType !== 'mcp') return false
   return ARIES_ORCH_MCP_NAME_RE.test(name)
 }
 
@@ -881,15 +887,7 @@ function shellCommandOf(item: Tool): string {
 }
 
 export function isOrchestrationTool(item: Item): boolean {
-  if (item.kind !== 'tool') return false
-  if (isAriesOrchMcpTool(item)) {
-    const action = orchestrationToolAction(item.detail)
-    return action === undefined || !ORCH_QUIET_ACTIONS.has(action)
-  }
-  if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return ORCH_SHELL_CMD_RE.test(shellCommandOf(item))
-  }
-  return false
+  return isOrchToolCall(item)
 }
 
 function isCompletedOrchSettleTool(item: Item): boolean {
@@ -899,13 +897,12 @@ function isCompletedOrchSettleTool(item: Item): boolean {
     return action !== undefined && ORCH_SETTLE_ACTIONS.has(action)
   }
   if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return ORCH_SETTLE_SHELL_RE.test(shellCommandOf(item))
+    return shellOrchestrationActions(shellCommandOf(item)).some((action) => ORCH_SETTLE_ACTIONS.has(action))
   }
   return false
 }
 
-export const isDockedSubagentTool = (i: Item | undefined): boolean =>
-  i?.kind === 'tool' && (i.detailType === 'sub_agent' || (i.status !== 'failed' && isOrchestrationTool(i)))
+export const isDockedSubagentTool = (i: Item | undefined): boolean => isDockedSubagentToolItem(i)
 
 const isSurfacedTool = (i: Item | undefined) => isSubAgentTool(i) || (i !== undefined && isOrchestrationTool(i))
 
@@ -1139,12 +1136,13 @@ export interface Tally {
   stopped: boolean
 }
 
-export function tally(run: Item[]): Tally {
+export function tally(run: Item[], excludeDockedSubagents = false): Tally {
+  const visible = excludeDockedSubagents ? run.filter((i) => !isDockedSubagentTool(i)) : run
   return {
-    calls: run.filter((i) => i.kind === 'tool').length,
-    messages: run.filter((i) => i.kind === 'assistant').length,
-    failed: summarize(run).failed,
-    stopped: run.some((i) => i.kind === 'tool' && i.status === 'canceled'),
+    calls: visible.filter((i) => i.kind === 'tool').length,
+    messages: visible.filter((i) => i.kind === 'assistant').length,
+    failed: summarize(run, excludeDockedSubagents).failed,
+    stopped: visible.some((i) => i.kind === 'tool' && i.status === 'canceled'),
   }
 }
 
@@ -1580,7 +1578,7 @@ export function summarize(run: Item[], excludeDockedSubagents = false): Summary 
         else s.other++
     }
     if (item.status === 'running') s.running++
-    else if (item.status === 'failed') s.failed++
+    else if (item.status === 'failed' || isOrchToolFailed(item)) s.failed++
     else if (item.status !== 'canceled' && item.error !== undefined) s.failed++
   })
   s.edited = edited.size
@@ -1651,8 +1649,13 @@ export function turnDuration(items: Item[], start: number, end: number): number 
   return to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined
 }
 
-export function workTally(items: Item[], start: number, end: number): [Tally, number | undefined] {
-  const tl = tally(items.slice(start, end))
+export function workTally(
+  items: Item[],
+  start: number,
+  end: number,
+  excludeDockedSubagents = false,
+): [Tally, number | undefined] {
+  const tl = tally(items.slice(start, end), excludeDockedSubagents)
   const from = start > 0 ? msOf(atOf(items[start - 1])) : undefined
   let to: number | undefined
   for (let i = start; i <= end && i < items.length; i++) {

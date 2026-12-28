@@ -192,8 +192,18 @@ fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Resu
         .map(|q| inbox::pending_inbox_preview(q))
         .unwrap_or_default();
     let _ = host.persist();
+    Ok(peer_send_response(target, &op_id, receipt, pending_inbox))
+}
+
+fn peer_send_response(
+    target: &str,
+    op_id: &str,
+    receipt: Value,
+    pending_inbox: Vec<Value>,
+) -> Value {
     let mut out = json!({
         "workerId": target,
+        "peer": true,
         "operationId": op_id,
         "delivery": operation::DeliveryKind::Dispatched.as_str(),
         "receipt": receipt,
@@ -202,7 +212,7 @@ fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Resu
     if !pending_inbox.is_empty() {
         out["pendingInbox"] = json!(pending_inbox);
     }
-    Ok(out)
+    out
 }
 
 /// The last message `agent` was sent, and whether the user sent it.
@@ -895,5 +905,25 @@ mod tests {
             })
         );
         assert!(host.state.agents["target"]["peerReturn"].is_null());
+    }
+
+    #[test]
+    fn peer_send_response_marks_peer_flag_and_is_excluded_from_brief_orch_workers() {
+        let out = peer_send_response("peer-conv-1", "op-peer-1", json!({"seq": 1}), Vec::new());
+        assert_eq!(out["peer"], json!(true));
+        assert_eq!(out["workerId"], json!("peer-conv-1"));
+
+        let item = json!({
+            "type": "tool_call",
+            "callId": "call-peer-send",
+            "name": "aries_orch.aries_orch",
+            "status": "completed",
+            "detail": {
+                "type": "unknown",
+                "input": {"action": "send", "workerId": "peer-conv-1"},
+                "output": out
+            }
+        });
+        assert!(crate::orchestration::brief::extract_brief_orch_workers(&item).is_empty());
     }
 }

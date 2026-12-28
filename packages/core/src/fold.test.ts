@@ -1580,13 +1580,25 @@ describe('fold', () => {
       { kind: 'assistant', text: 'All done.', at: '2026-12-28T05:12:00Z' },
     ]
     const liveDocked = foldAs(withDelivery.slice(0, 3), true, {}, 'quiet', { dockedSubagents: true })
-    expect(liveDocked.some((r) => r.kind === 'orch')).toBe(false)
+    expect(liveDocked.some((r) => r.kind === 'orch' || r.kind === 'subagents')).toBe(false)
     expect(liveDocked.filter((r) => r.kind === 'item')).toHaveLength(1)
 
     const settledDocked = foldAs(withDelivery, false, {}, 'quiet', { dockedSubagents: true })
-    expect(settledDocked.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'orch'])
-    const orchRow = settledDocked.find((r) => r.kind === 'orch')
-    expect(orchRow?.kind === 'orch' && orchRow.open).toBe(false)
+    expect(settledDocked.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
+    const settledOrchRow = settledDocked.find((r) => r.kind === 'subagents')
+    expect(settledOrchRow?.kind === 'subagents' && settledOrchRow.open).toBe(false)
+    expect(settledOrchRow?.kind === 'subagents' && settledOrchRow.deliveries).toEqual([2])
+
+    const suppressedWhileLive = foldAs(withDelivery, false, {}, 'quiet', {
+      dockedSubagents: true,
+      liveSubagents: true,
+    })
+    expect(suppressedWhileLive.some((r) => r.kind === 'subagents')).toBe(false)
+    const unsuppressedAfterSettling = foldAs(withDelivery, false, {}, 'quiet', {
+      dockedSubagents: true,
+      liveSubagents: false,
+    })
+    expect(unsuppressedAfterSettling.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
 
     const completedNative: Item[] = [
       { kind: 'user', text: 'scan layers', messageId: 'u3', at: '2026-12-28T05:20:00Z' },
@@ -1598,7 +1610,7 @@ describe('fold', () => {
     const settledNative = foldAs(completedNative, false, {}, 'quiet', { dockedSubagents: true })
     expect(settledNative.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'item', 'subagents'])
     const subRow = settledNative.find((r) => r.kind === 'subagents')
-    expect(subRow?.kind === 'subagents' && subRow.indices).toEqual([2, 3])
+    expect(subRow?.kind === 'subagents' && subRow.nativeToolIndices).toEqual([2, 3])
 
     const mixedTurn: Item[] = [
       { kind: 'user', text: 'mixed run', messageId: 'u4', at: '2026-12-28T05:30:00Z' },
@@ -1610,7 +1622,7 @@ describe('fold', () => {
         status: 'completed',
         summary: 'delegate',
         detailType: 'unknown',
-        detail: { action: 'delegate', to: 'codex' },
+        detail: { action: 'delegate', to: 'codex', output: '{"workerId":"w2","provider":"codex"}' },
       },
       {
         kind: 'user',
@@ -1623,7 +1635,45 @@ describe('fold', () => {
       { kind: 'assistant', text: 'Both native and delegated finished.', at: '2026-12-28T05:31:00Z' },
     ]
     const settledMixed = foldAs(mixedTurn, false, {}, 'quiet', { dockedSubagents: true })
-    expect(settledMixed.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'orch', 'subagents'])
+    expect(settledMixed.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
+    const mixedRow = settledMixed.find((r) => r.kind === 'subagents')
+    expect(mixedRow?.kind === 'subagents' && mixedRow.deliveries).toEqual([3])
+    expect(mixedRow?.kind === 'subagents' && mixedRow.orchToolIndices).toEqual([2])
+    expect(mixedRow?.kind === 'subagents' && mixedRow.nativeToolIndices).toEqual([1])
+
+    const syncWaitTurn: Item[] = [
+      { kind: 'user', text: 'sync review', messageId: 'u4b', at: '2026-12-28T05:35:00Z' },
+      {
+        kind: 'tool',
+        callId: 'o-del-1',
+        name: 'aries_orch',
+        status: 'completed',
+        summary: 'delegate',
+        detailType: 'unknown',
+        detail: {
+          input: { action: 'delegate', to: 'codex', label: 'Sync Codex' },
+          output: '{"workerId":"w-sync-1","provider":"codex","label":"Sync Codex"}',
+        },
+      },
+      {
+        kind: 'tool',
+        callId: 'o-wait-1',
+        name: 'aries_orch',
+        status: 'completed',
+        summary: 'wait',
+        detailType: 'unknown',
+        detail: {
+          input: { action: 'wait', workerIds: ['w-sync-1'] },
+          output: '{"completed":[{"workerId":"w-sync-1","label":"Sync Codex","provider":"codex","phase":"completed"}]}',
+        },
+      },
+      { kind: 'assistant', text: 'Sync review done.', at: '2026-12-28T05:36:00Z' },
+    ]
+    const settledSync = foldAs(syncWaitTurn, false, {}, 'quiet', { dockedSubagents: true })
+    expect(settledSync.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
+    const syncRow = settledSync.find((r) => r.kind === 'subagents')
+    expect(syncRow?.kind === 'subagents' && syncRow.orchToolIndices).toEqual([1, 2])
+    expect(syncRow?.kind === 'subagents' && syncRow.deliveries).toEqual([])
 
     const failedOrchTurn: Item[] = [
       { kind: 'user', text: 'delegate bad', messageId: 'u5', at: '2026-12-28T05:40:00Z' },
@@ -1640,5 +1690,18 @@ describe('fold', () => {
     ]
     const failedRows = foldAs(failedOrchTurn, false, {}, 'quiet', { dockedSubagents: true })
     expect(failedRows.some((r) => r.kind === 'item' && r.index === 1)).toBe(true)
+
+    const recoveryOnlyTurn: Item[] = [
+      { kind: 'user', text: 'run safe', messageId: 'u6', at: '2026-12-28T05:45:00Z' },
+      {
+        kind: 'user',
+        text: 'Policy denied command, retry read-only.',
+        source: 'orchestration',
+        orchestration: { kind: 'execution_recovery', workers: [] },
+      },
+      { kind: 'assistant', text: 'Retried safely.', at: '2026-12-28T05:46:00Z' },
+    ]
+    const recoveryRows = foldAs(recoveryOnlyTurn, false, {}, 'quiet', { dockedSubagents: true })
+    expect(recoveryRows.some((r) => r.kind === 'subagents' || r.kind === 'orch')).toBe(false)
   })
 })

@@ -88,6 +88,28 @@ describe('Timeline areRowPropsEqual', () => {
       const mutated = [u0, assistantItem('changed'), u2, a3v2]
       expect(areRowPropsEqual(baseProps(row, items1), baseProps(row, mutated))).toBe(false)
     }
+
+    const subRow: Row = {
+      kind: 'subagents',
+      id: 'sub:0',
+      start: 0,
+      end: 2,
+      deliveries: [],
+      orchToolIndices: [],
+      nativeToolIndices: [1],
+      open: false,
+    }
+    expect(areRowPropsEqual(baseProps(subRow, items1), baseProps(subRow, items2))).toBe(true)
+    expect(
+      areRowPropsEqual(
+        { ...baseProps(subRow, items1), activeChildKeys: new Set(['native:s1']) },
+        { ...baseProps(subRow, items1), activeChildKeys: new Set() },
+      ),
+    ).toBe(false)
+    expect(areRowPropsEqual(baseProps(subRow, items1), baseProps({ ...subRow, open: true }, items1))).toBe(false)
+    expect(areRowPropsEqual(baseProps(subRow, items1), baseProps({ ...subRow, orchToolIndices: [0] }, items1))).toBe(
+      false,
+    )
   })
 })
 
@@ -159,6 +181,36 @@ describe('Timeline settled prefix and title lookup helpers', () => {
     ).toBe(true)
     expect(isRowBeforeSplit({ kind: 'made', start: 0, end: 4, id: 'm0' }, 4)).toBe(true)
     expect(isRowBeforeSplit({ kind: 'made', start: 4, end: 6, id: 'm1' }, 4)).toBe(false)
+    expect(
+      isRowBeforeSplit(
+        {
+          kind: 'subagents',
+          id: 'sub:0',
+          start: 1,
+          end: 4,
+          deliveries: [],
+          orchToolIndices: [1],
+          nativeToolIndices: [2],
+          open: false,
+        },
+        4,
+      ),
+    ).toBe(true)
+    expect(
+      isRowBeforeSplit(
+        {
+          kind: 'subagents',
+          id: 'sub:4',
+          start: 5,
+          end: 7,
+          deliveries: [],
+          orchToolIndices: [],
+          nativeToolIndices: [5],
+          open: false,
+        },
+        4,
+      ),
+    ).toBe(false)
     expect(isRowBeforeSplit({ kind: 'live' }, 4)).toBe(false)
   })
 

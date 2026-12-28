@@ -85,6 +85,7 @@ export interface OrchestrationDeliveryWorker {
 }
 
 export interface OrchestrationDeliveryMeta {
+  kind?: string
   workers: OrchestrationDeliveryWorker[]
 }
 
@@ -887,8 +888,11 @@ export function mergeTimelineTail(
 
 function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined {
   if (!v || typeof v !== 'object') return undefined
+  const kind = str(v, 'kind')?.trim() || undefined
   const raw = (v as Json).workers
-  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return kind ? { kind, workers: [] } : undefined
+  }
   const workers: OrchestrationDeliveryWorker[] = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
@@ -964,13 +968,16 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
         : {}),
     })
   }
-  return workers.length ? { workers } : undefined
+  return workers.length ? { ...(kind ? { kind } : {}), workers } : kind ? { kind, workers: [] } : undefined
 }
 
 export function parseOrchestrationDelivery(
   item: Pick<Extract<Item, { kind: 'user' }>, 'text' | 'orchestration'>,
 ): OrchestrationDeliveryWorker[] {
-  if (item.orchestration?.workers?.length) return item.orchestration.workers
+  if (item.orchestration) {
+    if (item.orchestration.workers.length) return item.orchestration.workers
+    if (item.orchestration.kind) return []
+  }
   const lines = item.text
     .split('\n')
     .map((l) => l.trim())

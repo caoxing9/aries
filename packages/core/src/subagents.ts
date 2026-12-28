@@ -323,7 +323,8 @@ export function childOutcome(child: UnifiedChild): WorkerOutcome {
 }
 
 export function isChildRunning(child: UnifiedChild): boolean {
-  return child.kind === 'worker' ? isRunning(child.worker) : child.subagent.status === 'running'
+  const out = childOutcome(child)
+  return out === 'running' || (out === 'waiting' && !isChildWaiting(child))
 }
 
 export function isChildWaiting(child: UnifiedChild): boolean {

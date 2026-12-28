@@ -3,13 +3,33 @@ import { useShallow } from 'zustand/react/shallow'
 import { isCollaborationPaused } from '@aries/core/attention'
 import type { Subagent } from '@aries/core/conversation'
 import { type Agent, isRunning, type Permission, questionsOf, supervisedWorkersOf } from '@aries/core/model'
-import { projectSubagentDock, type SubagentDockModel } from '@aries/core/subagents'
-import { activeTodos, type TodoLine } from '@aries/core/timeline'
+import type { SubagentDockModel } from '@aries/core/subagents'
+import { activeTodos, type Item, type TodoLine } from '@aries/core/timeline'
+import {
+  extractLastTurnEvidence,
+  projectConversationSubagents,
+  sameTurnSubagentEvidence,
+  type SubagentDockPhase,
+  type TurnSubagentEvidence,
+} from '@aries/core/turnSubagents'
 import { useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { useConversation } from '../store'
 
 const NO_SUBS: Subagent[] = []
+const EMPTY_EVIDENCE: TurnSubagentEvidence = {
+  start: 0,
+  body: 0,
+  end: 0,
+  turnKey: 'empty',
+  deliveries: [],
+  orchToolIndices: [],
+  nativeToolIndices: [],
+  workerObservations: [],
+  nativeObservations: [],
+  hasRunningTool: false,
+  hasAny: false,
+}
 
 export interface InlineWorkerApproval {
   worker: Agent
@@ -18,6 +38,12 @@ export interface InlineWorkerApproval {
 
 export interface CommandDockModel {
   dock: SubagentDockModel
+  phase: SubagentDockPhase
+  suppressLastTurnSettled: boolean
+  activeChildKeys: ReadonlySet<string>
+  liveDockChildKeys: ReadonlySet<string>
+  lastTurnChildKeys: ReadonlySet<string>
+  waveKey: string
   todos: TodoLine[] | null
   inlineWorkerApproval: InlineWorkerApproval | null
   paused: boolean
@@ -34,6 +60,14 @@ function canInlineWorkerApproval(permission: Permission): boolean {
   if (typeof permission.input?.plan === 'string' && permission.input.plan.trim()) return false
   if (permission.detailType === 'edit' || permission.detailType === 'write') return false
   return true
+}
+
+function humanTurnStartAtOf(items: readonly Item[] | undefined, start: number): string | undefined {
+  const lead = items?.[start]
+  if (lead?.kind === 'user' && lead.source !== 'orchestration' && lead.source !== 'peer' && lead.source !== 'limit') {
+    return lead.at
+  }
+  return undefined
 }
 
 export function useCommandDockModel(agent: Agent, dockedWorkerId?: string): CommandDockModel {
@@ -62,10 +96,45 @@ export function useCommandDockModel(agent: Agent, dockedWorkerId?: string): Comm
   )
   const todos = useApp(selectTodos)
 
-  const dock = useMemo(
-    () => projectSubagentDock(agent.id, agent, workers, subs, { sortOrder }),
-    [agent, workers, subs, sortOrder],
+  const evidenceCache = useRef<{
+    items: readonly Item[] | undefined
+    result: { evidence: TurnSubagentEvidence; humanTurnStartAt?: string }
+  }>({
+    items: undefined,
+    result: { evidence: EMPTY_EVIDENCE, humanTurnStartAt: undefined },
+  })
+  const selectLastTurnEvidence = useCallback(
+    (s: ReturnType<typeof useApp.getState>) => {
+      const items = s.timelines[agent.id]?.items
+      if (items === evidenceCache.current.items) return evidenceCache.current.result
+      const evidence = items?.length ? extractLastTurnEvidence(items) : EMPTY_EVIDENCE
+      const humanTurnStartAt = humanTurnStartAtOf(items, evidence.start)
+      const prev = evidenceCache.current.result
+      if (sameTurnSubagentEvidence(prev.evidence, evidence) && prev.humanTurnStartAt === humanTurnStartAt) {
+        evidenceCache.current.items = items
+        return prev
+      }
+      const next = { evidence, humanTurnStartAt }
+      evidenceCache.current = { items, result: next }
+      return next
+    },
+    [agent.id],
   )
+  const { evidence: lastTurnEvidence, humanTurnStartAt } = useApp(selectLastTurnEvidence)
+
+  const running = isRunning(agent)
+
+  const plan = useMemo(
+    () =>
+      projectConversationSubagents(agent.id, agent, workers, subs, lastTurnEvidence, {
+        sortOrder,
+        running,
+        humanTurnStartAt,
+      }),
+    [agent, workers, subs, lastTurnEvidence, sortOrder, running, humanTurnStartAt],
+  )
+
+  const { dock } = plan
 
   const inlineWorkerApproval = useMemo<InlineWorkerApproval | null>(() => {
     if (agent.pending.length > 0) return null
@@ -84,12 +153,18 @@ export function useCommandDockModel(agent: Agent, dockedWorkerId?: string): Comm
   const pendingInbox = agent.pendingInboxCount ?? 0
   const activeNotifyingWorkers = workers.filter((w) => isRunning(w) && w.lineage?.notifyParent).length
   const showPendingInbox =
-    pendingInbox > 0 && activeNotifyingWorkers === 0 && !isRunning(agent) && !paused && !dock.waitingOnWorkers
+    pendingInbox > 0 && activeNotifyingWorkers === 0 && !running && !paused && !dock.waitingOnWorkers
 
   const visible = !!todos || paused || showPendingInbox
 
   return {
     dock,
+    phase: plan.phase,
+    suppressLastTurnSettled: plan.suppressLastTurnSettled,
+    activeChildKeys: plan.activeChildKeys,
+    liveDockChildKeys: plan.liveDockChildKeys,
+    lastTurnChildKeys: plan.lastTurnChildKeys,
+    waveKey: plan.waveKey,
     todos,
     inlineWorkerApproval,
     paused,
