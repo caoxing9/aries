@@ -1,20 +1,17 @@
-import { ChevronLeft, ChevronRight, Columns2, LoaderCircle, Users } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Columns2, Users } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
 import { type Subagent } from '@aries/core/conversation'
-import { type Agent, isRunning, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { type Agent, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import {
   childDistinctBadge,
-  childDotStatus,
   childKey,
   childOrigin,
   type ChildRef,
   formatChildName,
   indexUnifiedChildren,
-  isChildRunning,
-  isChildWaiting,
   nativeAsChild,
   resolvePanelSelectedChild,
   sameChildRef,
@@ -27,9 +24,9 @@ import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { useSettings } from '@/store/settings'
+import { CalmDot, childCalmTone } from '../conversation/dock'
 import { useConversation } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
-import { StatusDot } from '../StatusDot'
 import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark, resolveChildFormatContext } from './ChildOrigin'
 import { openChildView, openWorkersCompare, useOrchestration, WORKERS_PANEL_ID } from './store'
 import { WorkerView } from './WorkerView'
@@ -52,23 +49,21 @@ function WorkersTabLabel() {
   const seqMap = useMemo(() => indexUnifiedChildren(siblingWorkers, siblingSubs), [siblingWorkers, siblingSubs])
 
   if (openSub && sub) {
-    const activeRun = sub.status === 'running'
     const child = nativeAsChild(openSub.parentId, sub, parent?.provider ?? '', seqMap.get(`native:${sub.id}`))
     const label = formatChildName(resolveChildFormatContext(child, providers), nameFormat, t)
     return (
       <span className="inline-flex max-w-44 items-center gap-1.5 truncate">
-        {activeRun && <LoaderCircle className="size-3 shrink-0 animate-spin text-primary" />}
+        <CalmDot tone={childCalmTone(child)} />
         <span className="truncate">{label}</span>
       </span>
     )
   }
   if (!worker || worker.archived) return <>{t('Sub-agent')}</>
-  const activeRun = isRunning(worker) && worker.pending.length === 0
   const child = workerAsChild(openWorker?.parentId ?? '', worker, seqMap.get(`worker:${worker.id}`))
   const label = formatChildName(resolveChildFormatContext(child, providers), nameFormat, t)
   return (
     <span className="inline-flex max-w-44 items-center gap-1.5 truncate">
-      {activeRun && <LoaderCircle className="size-3 shrink-0 animate-spin text-primary" />}
+      <CalmDot tone={childCalmTone(child)} />
       <span className="truncate">{label}</span>
     </span>
   )
@@ -117,7 +112,6 @@ function CompactSiblingSwitcher({
         <DropdownMenuContent align="end" sideOffset={4} className="w-72 p-1">
           {siblings.map((c) => {
             const active = sameChildRef(selected, { kind: c.kind, parentId: c.parentId, id: c.id })
-            const running = isChildRunning(c) && !isChildWaiting(c)
             const diff = c.kind === 'worker' ? c.worker.lineage?.diffStat : undefined
             const origin = childOrigin(c, parentProvider)
             const badge = childDistinctBadge(c, parentProvider, nameFormat)
@@ -128,11 +122,7 @@ function CompactSiblingSwitcher({
                 className={cn('flex items-center gap-2 px-2 py-1.5 text-[12.5px]', active && 'bg-accent font-medium')}
               >
                 <span className="flex size-3.5 shrink-0 items-center justify-center">
-                  {running ? (
-                    <LoaderCircle className="size-3 animate-spin text-primary" />
-                  ) : (
-                    <StatusDot status={childDotStatus(c)} />
-                  )}
+                  <CalmDot tone={childCalmTone(c)} />
                 </span>
                 <ChildOriginMark origin={origin} provider={c.provider} size={13} />
                 <ChildDisplayTitle child={c} className="flex-1" />

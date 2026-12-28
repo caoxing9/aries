@@ -3,6 +3,7 @@ import {
   type Agent,
   groupWorkersByPhase,
   isRunning,
+  isWaitingOnWorkers,
   isWorkerActionableForApply,
   type WorkerOutcome,
   workerOutcome,
@@ -653,6 +654,160 @@ export function selectInlineTrayChildren(summary: UnifiedChildrenSummary, showCo
   const visible =
     children.length > 0 && (children.length > 1 || children.some((c) => !isChildRunning(c) && !isChildWaiting(c)))
   return { children, visible }
+}
+
+export type DockCrownMode = 'hidden' | 'settled' | 'single' | 'group' | 'fanout'
+
+export interface DockCompletedGroup {
+  bucket: 'recent' | 'earlier'
+  items: UnifiedChild[]
+}
+
+export interface SubagentDockModel {
+  active: UnifiedChild[]
+  completed: UnifiedChild[]
+  completedGroups: DockCompletedGroup[]
+  waitingChild?: UnifiedChild
+  runningCount: number
+  waitingCount: number
+  doneInActiveCount: number
+  totalActiveCount: number
+  completedCount: number
+  waitingOnWorkers: boolean
+  crownMode: DockCrownMode
+  hasSubagents: boolean
+}
+
+const DOCK_RECENT_WINDOW_MS = 15 * 60 * 1000
+const DOCK_FANOUT_THRESHOLD = 5
+
+function childUpdatedMs(child: UnifiedChild): number | undefined {
+  if (child.kind !== 'worker') return undefined
+  const raw = child.worker.updatedAt || child.worker.createdAt
+  if (!raw) return undefined
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+function belongsToCurrentActiveWave(
+  child: UnifiedChild,
+  activeWakeGroups: Set<string>,
+  turnFloorMs: number | undefined,
+): boolean {
+  if (child.kind === 'worker') {
+    const gid = child.worker.lineage?.wakeGroupId?.trim()
+    if (gid && activeWakeGroups.has(gid)) return true
+    if (turnFloorMs !== undefined) {
+      const ms = childUpdatedMs(child)
+      if (ms !== undefined && ms >= turnFloorMs) return true
+    }
+    return false
+  }
+  return false
+}
+
+export function projectSubagentDock(
+  parentId: string,
+  parent: Agent | undefined,
+  workers: readonly Agent[],
+  subagents: readonly Subagent[],
+  opts?: { sortOrder?: SubtaskSortOrder; nowMs?: number },
+): SubagentDockModel {
+  const sortOrder = opts?.sortOrder ?? DEFAULT_SUBTASK_SORT_ORDER
+  const nowMs = opts?.nowMs ?? Date.now()
+  const summary = summarizeUnifiedChildren(parentId, parent, workers, subagents, sortOrder)
+  const waitingOnWorkers = !!parent && isWaitingOnWorkers(parent) && !isRunning(parent)
+
+  const liveSet = new Set<string>()
+  const activeWakeGroups = new Set<string>()
+  let hasRunningOrWaiting = false
+  for (const c of summary.all) {
+    if (isChildRunning(c) || isChildWaiting(c)) {
+      liveSet.add(childKey(c))
+      hasRunningOrWaiting = true
+      if (c.kind === 'worker') {
+        const gid = c.worker.lineage?.wakeGroupId?.trim()
+        if (gid) activeWakeGroups.add(gid)
+      }
+    }
+  }
+
+  const rawTurnFloor = parent?.lastUserMessageAt ? Date.parse(parent.lastUserMessageAt) : NaN
+  const turnFloorMs = Number.isFinite(rawTurnFloor) ? rawTurnFloor : undefined
+
+  const active: UnifiedChild[] = []
+  const completed: UnifiedChild[] = []
+  for (const c of summary.all) {
+    const key = childKey(c)
+    if (liveSet.has(key) || (hasRunningOrWaiting && belongsToCurrentActiveWave(c, activeWakeGroups, turnFloorMs))) {
+      active.push(c)
+    } else {
+      completed.push(c)
+    }
+  }
+
+  const orderedCompleted = [...completed].sort((a, b) => compareBySeq(a, b, 'desc'))
+  const recent: UnifiedChild[] = []
+  const earlier: UnifiedChild[] = []
+  let untimedRecent = 0
+  for (const c of orderedCompleted) {
+    const ms = childUpdatedMs(c)
+    if (ms !== undefined) {
+      if (nowMs - ms <= DOCK_RECENT_WINDOW_MS) recent.push(c)
+      else earlier.push(c)
+    } else if (untimedRecent < 3) {
+      recent.push(c)
+      untimedRecent++
+    } else {
+      earlier.push(c)
+    }
+  }
+  const completedGroups: DockCompletedGroup[] = []
+  if (recent.length) completedGroups.push({ bucket: 'recent', items: recent })
+  if (earlier.length) completedGroups.push({ bucket: 'earlier', items: earlier })
+
+  let waitingChild: UnifiedChild | undefined
+  let runningCount = 0
+  let waitingCount = 0
+  let doneInActiveCount = 0
+
+  for (const c of active) {
+    if (isChildWaiting(c)) {
+      waitingCount++
+      if (!waitingChild) waitingChild = c
+    } else if (isChildRunning(c)) {
+      runningCount++
+    } else {
+      doneInActiveCount++
+    }
+  }
+
+  const totalActiveCount = active.length
+  const completedCount = completed.length
+  const hasSubagents = totalActiveCount > 0 || completedCount > 0 || waitingOnWorkers
+
+  let crownMode: DockCrownMode = 'hidden'
+  if (hasSubagents) {
+    if (totalActiveCount >= DOCK_FANOUT_THRESHOLD) crownMode = 'fanout'
+    else if (totalActiveCount === 1 && !waitingOnWorkers) crownMode = 'single'
+    else if (totalActiveCount > 0 || waitingOnWorkers) crownMode = 'group'
+    else crownMode = 'settled'
+  }
+
+  return {
+    active,
+    completed: orderedCompleted,
+    completedGroups,
+    waitingChild,
+    runningCount,
+    waitingCount,
+    doneInActiveCount,
+    totalActiveCount,
+    completedCount,
+    waitingOnWorkers,
+    crownMode,
+    hasSubagents,
+  }
 }
 
 export interface CollabHeaderSelection {

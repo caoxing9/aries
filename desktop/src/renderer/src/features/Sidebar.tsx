@@ -1792,6 +1792,16 @@ export const ConversationRow = memo(function ConversationRow({
               waitingCount={tree.waitingCount}
               onExpand={() => setUserExpanded(true)}
             />
+          ) : !showTree && tree.runningCount + tree.waitingCount > 0 ? (
+            <span
+              className={cn(
+                'mr-1.5 shrink-0 text-[11px] tabular-nums',
+                tree.waitingCount > 0 ? 'font-semibold text-(--warn)' : 'text-(--fg-faint)',
+              )}
+              data-testid="sidebar-subagent-count"
+            >
+              {tree.runningCount + tree.waitingCount}
+            </span>
           ) : undefined
         }
         actions={
@@ -1903,6 +1913,16 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
               waitingCount={tree.waitingCount}
               onExpand={() => setUserExpanded(true)}
             />
+          ) : !showTree && tree && tree.runningCount + tree.waitingCount > 0 ? (
+            <span
+              className={cn(
+                'mr-1.5 shrink-0 text-[11px] tabular-nums',
+                tree.waitingCount > 0 ? 'font-semibold text-(--warn)' : 'text-(--fg-faint)',
+              )}
+              data-testid="sidebar-subagent-count"
+            >
+              {tree.runningCount + tree.waitingCount}
+            </span>
           ) : undefined
         }
         actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}

@@ -1522,4 +1522,82 @@ describe('fold', () => {
     expect(new Set(mergedKeys).size).toBe(mergedKeys.length)
     expect(mergedKeys.slice(-tailKeysBefore.length)).toEqual(tailKeysBefore)
   })
+
+  it('hides native sub-agents and orchestration tools from timeline when dockedSubagents is enabled', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'refactor channels', messageId: 'u1', at: '2026-12-28T05:00:00Z' },
+      tool('c1', 'shell', 'completed', 'git status'),
+      tool('c2', 'read', 'completed', 'src/index.ts'),
+      tool('s1', 'sub_agent', 'running', 'Wave 1A Storage'),
+      tool('s2', 'sub_agent', 'running', 'Wave 1B Transport'),
+      {
+        kind: 'tool',
+        callId: 'o1',
+        name: 'aries_orch',
+        status: 'completed',
+        summary: 'delegate',
+        detailType: 'unknown',
+        detail: { action: 'delegate', to: 'codex' },
+      },
+      { kind: 'assistant', text: 'Parallelizing wave 1.', at: '2026-12-28T05:01:00Z' },
+    ]
+
+    const defaultRows = foldAs(items, true, {}, 'quiet')
+    expect(defaultRows.some((r) => r.kind === 'item' && items[r.index]?.kind === 'tool')).toBe(true)
+
+    const dockedRows = foldAs(items, true, {}, 'quiet', { dockedSubagents: true })
+    expect(dockedRows.filter((r) => r.kind === 'item').map((r) => items[r.index].kind)).toEqual(['user', 'assistant'])
+    const groupRow = dockedRows.find((r) => r.kind === 'group')
+    expect(groupRow?.kind).toBe('group')
+    if (groupRow?.kind === 'group') {
+      expect(groupRow.group.dockedSubagents).toBe(true)
+      const [summary] = workSummary(items, groupRow.group.start, groupRow.group.end, groupRow.group.dockedSubagents)
+      expect(summary.commands).toBe(1)
+      expect(summary.read).toBe(1)
+      expect(summary.agents).toBe(0)
+      expect(summary.other).toBe(0)
+    }
+
+    const withDelivery: Item[] = [
+      { kind: 'user', text: 'review', messageId: 'u2', at: '2026-12-28T05:10:00Z' },
+      {
+        kind: 'tool',
+        callId: 'o2',
+        name: 'aries_orch',
+        status: 'completed',
+        summary: 'delegate',
+        detailType: 'unknown',
+        detail: { action: 'delegate', to: 'codex' },
+      },
+      {
+        kind: 'user',
+        text: 'delivered',
+        source: 'orchestration',
+        orchestration: {
+          workers: [{ workerId: 'w1', label: 'Codex Review', provider: 'codex', status: 'completed' }],
+        },
+      },
+      { kind: 'assistant', text: 'All done.', at: '2026-12-28T05:12:00Z' },
+    ]
+    const liveDocked = foldAs(withDelivery.slice(0, 3), true, {}, 'quiet', { dockedSubagents: true })
+    expect(liveDocked.some((r) => r.kind === 'orch')).toBe(false)
+    expect(liveDocked.filter((r) => r.kind === 'item')).toHaveLength(1)
+
+    const settledDocked = foldAs(withDelivery, false, {}, 'quiet', { dockedSubagents: true })
+    expect(settledDocked.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'orch'])
+    const orchRow = settledDocked.find((r) => r.kind === 'orch')
+    expect(orchRow?.kind === 'orch' && orchRow.open).toBe(false)
+
+    const completedNative: Item[] = [
+      { kind: 'user', text: 'scan layers', messageId: 'u3', at: '2026-12-28T05:20:00Z' },
+      tool('c3', 'shell', 'completed', 'git status'),
+      tool('s3', 'sub_agent', 'completed', 'Wave 1A Storage'),
+      tool('s4', 'sub_agent', 'completed', 'Wave 1B Transport'),
+      { kind: 'assistant', text: 'Both waves finished.', at: '2026-12-28T05:22:00Z' },
+    ]
+    const settledNative = foldAs(completedNative, false, {}, 'quiet', { dockedSubagents: true })
+    expect(settledNative.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'item', 'subagents'])
+    const subRow = settledNative.find((r) => r.kind === 'subagents')
+    expect(subRow?.kind === 'subagents' && subRow.indices).toEqual([2, 3])
+  })
 })

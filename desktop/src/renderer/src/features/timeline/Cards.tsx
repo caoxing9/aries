@@ -116,7 +116,7 @@ function KindIcon({ name, size = 14 }: { name: string; size?: number }) {
 
 export function WorkLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
   const [tl] = workTally(items, group.start, group.end)
-  const [summary, added, removed] = workSummary(items, group.start, group.end)
+  const [summary, added, removed] = workSummary(items, group.start, group.end, group.dockedSubagents)
   let words: string
   if (tl.calls > 0) {
     words = describe(summary)
@@ -155,7 +155,7 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
 }
 
 export function GroupLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
-  const [summary, added, removed] = workSummary(items, group.start, group.end)
+  const [summary, added, removed] = workSummary(items, group.start, group.end, group.dockedSubagents)
   return (
     <button
       type="button"

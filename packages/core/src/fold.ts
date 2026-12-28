@@ -45,6 +45,7 @@ export interface Group {
   id: string
   live: boolean
   open: boolean
+  dockedSubagents?: boolean
 }
 
 export type Row =
@@ -80,6 +81,12 @@ export type Row =
       problemCount: number
       deliveries: number[]
     }
+  | {
+      kind: 'subagents'
+      id: string
+      indices: number[]
+      open: boolean
+    }
   | { kind: 'changes'; start: number; end: number; id: string }
   | { kind: 'made'; start: number; end: number; id: string }
   | { kind: 'artifacts'; start: number; end: number; id: string }
@@ -101,6 +108,8 @@ export function rowKey(row: Row): string {
       return row.group.id
     case 'orch':
       return `o:${row.id}`
+    case 'subagents':
+      return `sa:${row.id}`
     case 'changes':
       return `c:${row.id}`
     case 'made':
@@ -116,6 +125,7 @@ export type ToolDisplay = 'quiet' | 'stream'
 
 export interface FoldOptions {
   dockedTodos?: boolean
+  dockedSubagents?: boolean
   turnDuration?: TurnDurationPlacement
   settling?: boolean
 }
@@ -302,12 +312,16 @@ export function foldAs(
     }
   }
   const inlineTodos = hasAnyTodo ? visibleInlineTodos(items, options?.dockedTodos === true) : null
+  const dockedSubagents = options?.dockedSubagents === true
   const hiddenTodo = inlineTodos
     ? (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
     : () => false
+  const hiddenItem = dockedSubagents
+    ? (idx: number): boolean => hiddenTodo(idx) || isDockedSubagentTool(items[idx])
+    : hiddenTodo
   const placement: TurnDurationPlacement = options?.turnDuration ?? 'bottom-left'
   const settling = options?.settling === true
-  const modeKey = `${display}|${placement}`
+  const modeKey = `${display}|${placement}|${dockedSubagents ? 1 : 0}`
   let start = 0
   let prevActivityMs: number | undefined
   while (start < items.length) {
@@ -386,7 +400,7 @@ export function foldAs(
         return val
       }
       const turnRows: Row[] = []
-      turn(items, start, end, running, settling, readChoice, display, hiddenTodo, placement, turnRows)
+      turn(items, start, end, running, settling, readChoice, display, hiddenItem, dockedSubagents, placement, turnRows)
       for (let r = 0; r < turnRows.length; r++) rows.push(cloneRow(turnRows[r]))
       let modeMap = byMode
       if (!modeMap) {
@@ -410,7 +424,7 @@ export function foldAs(
       })
     } else {
       const readChoice = (id: string): boolean | undefined => choice[id]
-      turn(items, start, end, running, settling, readChoice, display, hiddenTodo, placement, rows)
+      turn(items, start, end, running, settling, readChoice, display, hiddenItem, dockedSubagents, placement, rows)
     }
 
     if (maxMs !== undefined && (prevActivityMs === undefined || maxMs > prevActivityMs)) prevActivityMs = maxMs
@@ -510,9 +524,10 @@ export function resolveLiveTurnStart(
   return startedAt
 }
 
-function hasBlockingWorkAfter(items: Item[], from: number, to: number): boolean {
+function hasBlockingWorkAfter(items: Item[], from: number, to: number, dockedSubagents = false): boolean {
   for (let i = from; i < to; i++) {
     const it = items[i]
+    if (dockedSubagents && isDockedSubagentTool(it)) continue
     if (work(it) && !isCompletedOrchSettleTool(it)) return true
   }
   return false
@@ -526,7 +541,8 @@ function turn(
   settling: boolean,
   readChoice: (id: string) => boolean | undefined,
   display: ToolDisplay,
-  hiddenTodo: (idx: number) => boolean,
+  hiddenItem: (idx: number) => boolean,
+  dockedSubagents: boolean,
   placement: TurnDurationPlacement,
   rows: Row[],
 ): void {
@@ -541,6 +557,8 @@ function turn(
   const took = live ? undefined : turnDuration(items, start, end)
 
   const deliveries: number[] = []
+  const nativeSubagents: number[] = []
+  let hasRunningNativeSubagent = false
   const thoughts: number[] = []
   let lastInjected = -1
   let steps = 0
@@ -555,7 +573,11 @@ function turn(
     } else if (it.kind === 'reasoning' && it.text.trim()) {
       thoughts.push(i)
     } else if (it.kind === 'tool') {
-      steps++
+      if (dockedSubagents && it.detailType === 'sub_agent') {
+        nativeSubagents.push(i)
+        if (it.status === 'running') hasRunningNativeSubagent = true
+      }
+      if (!dockedSubagents || !isDockedSubagentTool(it)) steps++
       if (!live && it.status === 'canceled') broke = true
     } else if (!live && it.kind === 'error') {
       broke = true
@@ -565,11 +587,11 @@ function turn(
   let finalReply: number | undefined
   for (let i = end - 1; i >= replyFloor; i--) {
     if (items[i].kind === 'assistant') {
-      if (!hasBlockingWorkAfter(items, i + 1, end)) finalReply = i
+      if (!hasBlockingWorkAfter(items, i + 1, end, dockedSubagents)) finalReply = i
       break
     }
   }
-  const hasWork = steps > 0 || thoughts.length > 0 || deliveries.length > 0
+  const hasWork = steps > 0 || thoughts.length > 0 || (!dockedSubagents && deliveries.length > 0)
   const meta: TurnMeta = {
     id: stableTurnKey('tm', items, start),
     start,
@@ -624,6 +646,49 @@ function turn(
             : bodyId
               ? `orch:${bodyId}`
               : `orch:#${body}`
+    if (dockedSubagents) {
+      const hiddenWithDelivery = (idx: number): boolean => hiddenItem(idx) || isOrchDelivery(items[idx])
+      if (live) {
+        if (display === 'quiet') {
+          quietRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
+        } else {
+          foldRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
+        }
+        attachBottomMeta()
+        return
+      }
+      if (finalReply !== undefined) {
+        if (display === 'quiet') {
+          quietRange(items, body, finalReply, running, readChoice, hiddenWithDelivery, true, rows)
+        } else {
+          foldRange(items, body, finalReply, running, readChoice, hiddenWithDelivery, true, rows)
+        }
+        rows.push(makeItemRow(items, finalReply, false, true))
+        if (display === 'quiet') {
+          quietRange(items, finalReply + 1, end, running, readChoice, hiddenWithDelivery, true, rows)
+        } else {
+          foldRange(items, finalReply + 1, end, running, readChoice, hiddenWithDelivery, true, rows)
+        }
+      } else if (display === 'quiet') {
+        quietRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
+      } else {
+        foldRange(items, body, end, running, readChoice, hiddenWithDelivery, true, rows)
+      }
+      rows.push({
+        kind: 'orch',
+        start: body,
+        end: orchEnd,
+        id,
+        live: false,
+        open: readChoice(id) ?? false,
+        workerCount: summary.workers.length,
+        problemCount: summary.problemCount,
+        deliveries,
+      })
+      attachBottomMeta()
+      if (!settlingTurn) cards(items, body, end, rows)
+      return
+    }
     const defaultOpen = live || finalReply === undefined
     const open = readChoice(id) ?? defaultOpen
     rows.push({
@@ -640,9 +705,9 @@ function turn(
     if (open) {
       const before = rows.length
       if (display === 'quiet') {
-        quietRange(items, body, orchEnd, running, readChoice, hiddenTodo, rows)
+        quietRange(items, body, orchEnd, running, readChoice, hiddenItem, false, rows)
       } else {
-        foldRange(items, body, orchEnd, running, readChoice, hiddenTodo, rows)
+        foldRange(items, body, orchEnd, running, readChoice, hiddenItem, false, rows)
       }
       for (let i = before; i < rows.length; i++) {
         const r = rows[i]
@@ -661,7 +726,7 @@ function turn(
           k === 'notice' ||
           k === 'compaction' ||
           k === 'handoff' ||
-          (k === 'todo' && !hiddenTodo(i))
+          (k === 'todo' && !hiddenItem(i))
         ) {
           rows.push(makeItemRow(items, i, false, false))
         }
@@ -670,9 +735,9 @@ function turn(
     if (!live && finalReply !== undefined) {
       rows.push(makeItemRow(items, finalReply, false, true))
       if (display === 'quiet') {
-        quietRange(items, finalReply + 1, end, running, readChoice, hiddenTodo, rows)
+        quietRange(items, finalReply + 1, end, running, readChoice, hiddenItem, false, rows)
       } else {
-        foldRange(items, finalReply + 1, end, running, readChoice, hiddenTodo, rows)
+        foldRange(items, finalReply + 1, end, running, readChoice, hiddenItem, false, rows)
       }
     }
     attachBottomMeta()
@@ -680,9 +745,15 @@ function turn(
     return
   }
 
+  const emitCompletedNativeSubagents = () => {
+    if (!dockedSubagents || live || hasRunningNativeSubagent || nativeSubagents.length === 0) return
+    const subId = stableTurnKey('sub', items, start)
+    rows.push({ kind: 'subagents', id: subId, indices: nativeSubagents, open: readChoice(subId) ?? false })
+  }
+
   if (display === 'quiet') {
     const before = rows.length
-    quietRange(items, body, end, running, readChoice, hiddenTodo, rows)
+    quietRange(items, body, end, running, readChoice, hiddenItem, dockedSubagents, rows)
     let hasDisclosure = false
     for (let k = before; k < rows.length; k++) {
       const kind = rows[k].kind
@@ -706,6 +777,7 @@ function turn(
       }
       rows.splice(at, 0, ...extra)
     }
+    emitCompletedNativeSubagents()
     attachBottomMeta()
     if (!live && !settlingTurn) cards(items, body, end, rows)
     return
@@ -714,13 +786,14 @@ function turn(
   const workEnd = finalReply ?? end
   let first = -1
   for (let i = body; i < workEnd; i++) {
-    if (work(items[i])) {
+    if (work(items[i]) && !hiddenItem(i)) {
       first = i
       break
     }
   }
   if (first < 0) {
-    foldRange(items, body, end, running, readChoice, hiddenTodo, rows)
+    foldRange(items, body, end, running, readChoice, hiddenItem, dockedSubagents, rows)
+    emitCompletedNativeSubagents()
     attachBottomMeta()
     return
   }
@@ -729,13 +802,16 @@ function turn(
   const id =
     firstItem.kind === 'tool' && firstItem.callId ? `w:${firstItem.callId}` : firstId ? `w:${firstId}` : `w:#${first}`
   if (live || settlingTurn || broke) {
-    foldRange(items, body, end, running, readChoice, hiddenTodo, rows)
+    foldRange(items, body, end, running, readChoice, hiddenItem, dockedSubagents, rows)
   } else {
     const open = readChoice(id) ?? false
-    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
+    rows.push({
+      kind: 'work',
+      group: { start: body, end: workEnd, id, live, open, ...(dockedSubagents ? { dockedSubagents: true } : {}) },
+    })
     if (open) {
       for (let index = body; index < workEnd; index++) {
-        if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
+        if (!hiddenItem(index)) rows.push(makeItemRow(items, index, true, false))
       }
     } else {
       for (let i = body; i < workEnd; i++) {
@@ -746,16 +822,17 @@ function turn(
           k === 'compaction' ||
           k === 'retry' ||
           k === 'handoff' ||
-          (k === 'todo' && !hiddenTodo(i))
+          (k === 'todo' && !hiddenItem(i))
         )
           rows.push(makeItemRow(items, i, false, false))
       }
     }
     if (finalReply !== undefined) {
-      rows.push(makeItemRow(items, finalReply, false, turnEnd(items, finalReply, hiddenTodo)))
-      foldRange(items, finalReply + 1, end, running, readChoice, hiddenTodo, rows)
+      rows.push(makeItemRow(items, finalReply, false, turnEnd(items, finalReply, hiddenItem)))
+      foldRange(items, finalReply + 1, end, running, readChoice, hiddenItem, dockedSubagents, rows)
     }
   }
+  emitCompletedNativeSubagents()
   attachBottomMeta()
   if (!live && !settlingTurn) cards(items, body, end, rows)
 }
@@ -826,6 +903,9 @@ function isCompletedOrchSettleTool(item: Item): boolean {
   return false
 }
 
+export const isDockedSubagentTool = (i: Item | undefined): boolean =>
+  i?.kind === 'tool' && (i.detailType === 'sub_agent' || isOrchestrationTool(i))
+
 const isSurfacedTool = (i: Item | undefined) => isSubAgentTool(i) || (i !== undefined && isOrchestrationTool(i))
 
 type CardKind = 'changes' | 'made' | 'artifacts'
@@ -881,14 +961,16 @@ function quietRange(
   to: number,
   running: boolean,
   readChoice: (id: string) => boolean | undefined,
-  hiddenTodo: (idx: number) => boolean,
+  hiddenItem: (idx: number) => boolean,
+  dockedSubagents: boolean,
   rows: Row[],
 ): void {
   let i = from
-  const quietRun = (idx: number) => (work(items[idx]) && !isSurfacedTool(items[idx])) || hiddenTodo(idx)
+  const surfaced = (idx: number) => !hiddenItem(idx) && isSurfacedTool(items[idx])
+  const quietRun = (idx: number) => hiddenItem(idx) || (work(items[idx]) && !surfaced(idx))
   while (i < to) {
     if (!quietRun(i)) {
-      rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenTodo)))
+      rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenItem)))
       i++
       continue
     }
@@ -899,12 +981,14 @@ function quietRange(
     let firstCallId: string | undefined
     while (end < to && quietRun(end)) {
       const it = items[end]
-      if (isTool(it)) {
-        hasTool = true
-        if (!firstCallId && it.callId) firstCallId = it.callId
-        if (it.status === 'running') hasRunning = true
-      } else if (it.kind === 'reasoning') {
-        hasReasoning = true
+      if (!hiddenItem(end)) {
+        if (isTool(it)) {
+          hasTool = true
+          if (!firstCallId && it.callId) firstCallId = it.callId
+          if (it.status === 'running') hasRunning = true
+        } else if (it.kind === 'reasoning') {
+          hasReasoning = true
+        }
       }
       end++
     }
@@ -913,12 +997,15 @@ function quietRange(
       const id = firstCallId ?? firstId ?? `#${i}`
       const live = running && (end === items.length || hasRunning)
       const open = readChoice(id) ?? false
-      rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
+      rows.push({
+        kind: 'group',
+        group: { start: i, end, id, live, open, ...(dockedSubagents ? { dockedSubagents: true } : {}) },
+      })
       if (open)
         for (let index = i; index < end; index++) {
-          if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
+          if (!hiddenItem(index)) rows.push(makeItemRow(items, index, true, false))
         }
-    } else if (hasReasoning && end < to && isSurfacedTool(items[end])) {
+    } else if (hasReasoning && end < to && surfaced(end)) {
       const firstId = stableItemId(items[i])
       const id = firstId ? `th:${firstId}` : `th:#${i}`
       const open = readChoice(id) ?? false
@@ -939,30 +1026,32 @@ function foldRange(
   to: number,
   running: boolean,
   readChoice: (id: string) => boolean | undefined,
-  hiddenTodo: (idx: number) => boolean,
+  hiddenItem: (idx: number) => boolean,
+  dockedSubagents: boolean,
   rows: Row[],
 ): void {
   let i = from
   while (i < to) {
-    if (hiddenTodo(i)) {
+    if (hiddenItem(i)) {
       i++
       continue
     }
     let end = i
     let tools = 0
-    while (end < to && (isTool(items[end]) || hiddenTodo(end))) {
-      if (isTool(items[end])) tools++
+    while (end < to && (isTool(items[end]) || hiddenItem(end))) {
+      if (isTool(items[end]) && !hiddenItem(end)) tools++
       end++
     }
-    while (end > i && hiddenTodo(end - 1)) end--
+    while (end > i && hiddenItem(end - 1)) end--
     if (tools < GROUP_MIN) {
-      rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenTodo)))
+      rows.push(makeItemRow(items, i, false, turnEnd(items, i, hiddenItem)))
       i++
       continue
     }
     let firstCallId: string | undefined
     let hasRunning = false
     for (let k = i; k < end; k++) {
+      if (hiddenItem(k)) continue
       const it = items[k]
       if (isTool(it)) {
         if (!firstCallId && it.callId) firstCallId = it.callId
@@ -973,14 +1062,18 @@ function foldRange(
     const id = firstCallId ?? firstId ?? `#${i}`
     const live = running && (end === items.length || hasRunning)
     const open = readChoice(id) ?? false
-    rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
+    rows.push({
+      kind: 'group',
+      group: { start: i, end, id, live, open, ...(dockedSubagents ? { dockedSubagents: true } : {}) },
+    })
     if (open) {
       for (let index = i; index < end; index++) {
-        if (!hiddenTodo(index)) rows.push(makeItemRow(items, index, true, false))
+        if (!hiddenItem(index)) rows.push(makeItemRow(items, index, true, false))
       }
     } else if (live) {
       for (let index = i; index < end; index++)
-        if (statusOf(items[index]) === 'running') rows.push(makeItemRow(items, index, true, false))
+        if (!hiddenItem(index) && statusOf(items[index]) === 'running')
+          rows.push(makeItemRow(items, index, true, false))
     }
     i = end
   }
@@ -1435,7 +1528,7 @@ export interface Summary {
   failed: number
 }
 
-export function summarize(run: Item[]): Summary {
+export function summarize(run: Item[], excludeDockedSubagents = false): Summary {
   const s: Summary = {
     commands: 0,
     edited: 0,
@@ -1453,6 +1546,7 @@ export function summarize(run: Item[]): Summary {
   const read = new Set<string>()
   run.forEach((item, n) => {
     if (item.kind !== 'tool') return
+    if (excludeDockedSubagents && isDockedSubagentTool(item)) return
     const file = item.summary || `#${n}`
     switch (item.detailType) {
       case 'shell':
@@ -1567,10 +1661,15 @@ export function workTally(items: Item[], start: number, end: number): [Tally, nu
   return [tl, from !== undefined && to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined]
 }
 
-export function workSummary(items: Item[], start: number, end: number): [Summary, number, number] {
+export function workSummary(
+  items: Item[],
+  start: number,
+  end: number,
+  excludeDockedSubagents = false,
+): [Summary, number, number] {
   const run = items.slice(start, end)
   const [a, r] = changes(run).reduce(([a, r], c) => [a + c.added, r + c.removed], [0, 0])
-  return [summarize(run), a, r]
+  return [summarize(run, excludeDockedSubagents), a, r]
 }
 
 export function turnStart(items: Item[], index: number): number {

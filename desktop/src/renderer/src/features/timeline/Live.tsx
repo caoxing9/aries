@@ -34,11 +34,13 @@ export function LiveRow({
   items,
   inline = false,
   placement = 'bottom-left',
+  dockedSubagents = false,
 }: {
   agent: Agent
   items: Item[]
   inline?: boolean
   placement?: TurnDurationPlacement
+  dockedSubagents?: boolean
 }) {
   const showClock = isBottomTurnDuration(placement)
   const clockRight = placement === 'bottom-right'
@@ -48,7 +50,7 @@ export function LiveRow({
     if (!showClock) return
     return subscribeTick(() => tick((n) => n + 1))
   }, [showClock])
-  const doing = nowDoing(agent, items)
+  const doing = nowDoing(agent, items, { dockedSubagents })
   const waiting = agent.pending.length > 0
   const thought = turnThought(items).trim()
   const now = Date.now()

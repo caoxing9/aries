@@ -52,7 +52,14 @@ import {
   useConversation,
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
-import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
+import {
+  closeCommandDock,
+  CommandDock,
+  LiveSubagentBatchCard,
+  useCommandDock,
+  useCommandDockModel,
+} from '../conversation/dock'
+import { BackgroundWorkLine, ElsewhereBar, JumpToEnd } from '../conversation/Tracks'
 import {
   closeWorkerView,
   dispatchMentionedModels,
@@ -96,6 +103,15 @@ export function AgentView({ agent }: { agent: Agent }) {
     for (const w of workers) scope[w.id] = w
     return bubbledPendingOf(scope, agent.id, dockedWorkerId)
   }, [workers, agent, dockedWorkerId])
+  const dockModel = useCommandDockModel(agent, dockedWorkerId)
+  const cardPending =
+    bubbled[0] &&
+    (!bubbled[0].fromWorker ||
+      !dockModel.inlineWorkerApproval ||
+      bubbled[0].agent.id !== dockModel.inlineWorkerApproval.worker.id ||
+      bubbled[0].permission.id !== dockModel.inlineWorkerApproval.permission.id)
+      ? bubbled[0]
+      : undefined
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const waiting = isWaitingOnWorkers(agent)
@@ -118,6 +134,7 @@ export function AgentView({ agent }: { agent: Agent }) {
 
   useEffect(() => onConnected(() => loadAgentWork(agent.id)), [agent.id])
   useEffect(() => {
+    closeCommandDock()
     const open = useConversation.getState().openSub
     const w = useOrchestration.getState().openWorker
     if ((open && open.parentId !== agent.id) || (w && w.parentId !== agent.id)) closeWorkerView()
@@ -128,6 +145,11 @@ export function AgentView({ agent }: { agent: Agent }) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         setFinding(true)
+        return
+      }
+      if (e.key === 'Escape' && useCommandDock.getState().stepsOpen) {
+        e.preventDefault()
+        closeCommandDock()
       }
     }
     const onFind = () => setFinding(true)
@@ -137,7 +159,7 @@ export function AgentView({ agent }: { agent: Agent }) {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener(FIND_EVENT, onFind)
     }
-  }, [])
+  }, [agent.id])
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     const allProviders = useApp.getState().providers
@@ -236,14 +258,20 @@ export function AgentView({ agent }: { agent: Agent }) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <TimelineActionsContext.Provider value={actions}>
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 flex-1 flex-col" onMouseDown={closeCommandDock}>
           <Timeline
             agentId={agent.id}
             running={running}
             scrollRef={scroller}
             onFarFromEnd={setFar}
             dockedTodos
-            footer={<BackgroundWorkLine agent={agent} />}
+            dockedSubagents
+            footer={
+              <>
+                <LiveSubagentBatchCard agent={agent} model={dockModel} />
+                <BackgroundWorkLine agent={agent} />
+              </>
+            }
           />
           <FindBar
             open={finding}
@@ -270,25 +298,22 @@ export function AgentView({ agent }: { agent: Agent }) {
           shown={far}
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         />
-        <WorkTracks agent={agent} />
-        {bubbled[0] && (
+        {cardPending && (
           <PermissionCard
-            key={`${bubbled[0].agent.id}:${bubbled[0].permission.id}`}
-            agentId={bubbled[0].agent.id}
-            permission={bubbled[0].permission}
+            key={`${cardPending.agent.id}:${cardPending.permission.id}`}
+            agentId={cardPending.agent.id}
+            permission={cardPending.permission}
             source={
-              bubbled[0].fromWorker
+              cardPending.fromWorker
                 ? {
-                    label: bubbled[0].agent.lineage?.label || bubbled[0].agent.title,
-                    provider: bubbled[0].agent.provider,
-                    model: bubbled[0].agent.model,
+                    label: cardPending.agent.lineage?.label || cardPending.agent.title,
+                    provider: cardPending.agent.provider,
+                    model: cardPending.agent.model,
                   }
                 : undefined
             }
           />
         )}
-        <QueueTrack agent={agent} />
-        <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} model={agent.model} />
         <HabitSuggestionsBar key={agent.id} agent={agent} hidden={active || dispatching || bubbled.length > 0} />
         <Composer
@@ -302,12 +327,25 @@ export function AgentView({ agent }: { agent: Agent }) {
             return submit(out)
           }}
           onStop={stop}
-          onEscape={() => escapeComposer(agent)}
+          onEscape={() => {
+            if (useCommandDock.getState().stepsOpen) {
+              closeCommandDock()
+              return true
+            }
+            return escapeComposer(agent)
+          }}
           onSendQueued={() => steerFirstQueued(agent.id)}
           running={active}
           busy={dispatching}
           autoFocus
           suggestion={agent.promptSuggestion}
+          crown={
+            <>
+              <ElsewhereBar agent={agent} />
+              <CommandDock agent={agent} model={dockModel} />
+              <QueueTrack agent={agent} />
+            </>
+          }
           inside={
             <>
               <ComposerQuotes agentId={agent.id} />

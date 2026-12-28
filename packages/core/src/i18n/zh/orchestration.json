@@ -353,5 +353,11 @@
   "Waiting for sub-agents": "等待子智能体",
   "Orchestration": "多智能体协作",
   "Stop waiting": "停止等待",
-  "Unapplied changes": "有未应用的改动"
+  "Unapplied changes": "有未应用的改动",
+  "Sub-agents · {} running": "子智能体 · {} 运行中",
+  "Sub-agents · {} done": "子智能体 · {} 已完成",
+  "{} needs approval": "{} 需要审批",
+  "{}/{} done": "{}/{} 已完成",
+  "Show {} more sub-agents": "展开其余 {} 个子智能体",
+  "Show fewer": "收起部分项"
 }

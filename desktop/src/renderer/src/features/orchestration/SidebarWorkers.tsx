@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils'
 import { openAgent, stopAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
-import { stopBackground, useConversation } from '../conversation/store'
+import { useConversation } from '../conversation/store'
 import { Spark, StatusMark } from '../shell/StatusMark'
 import { useElapsed, workerActivitySummary } from './activity'
 import { applyWorkerChanges, cleanupWorker, openSubagentView, openWorkerView, useOrchestration } from './store'
@@ -460,11 +460,9 @@ function SidebarWorkerRow({
                     child={child}
                     className={cn(
                       'flex-1 text-[12.5px] transition-colors',
-                      activeRun
-                        ? 'light-sweep-text font-medium'
-                        : selected
-                          ? 'font-medium text-foreground'
-                          : 'text-foreground/75 group-hover:text-foreground',
+                      activeRun || selected
+                        ? 'font-medium text-foreground'
+                        : 'text-foreground/75 group-hover:text-foreground',
                     )}
                   />
                   {!activeRun && canApply && diff ? (
@@ -610,11 +608,9 @@ function SidebarNativeSubagentRow({
                 child={child}
                 className={cn(
                   'flex-1 text-[12.5px] transition-colors',
-                  activeRun
-                    ? 'light-sweep-text font-medium'
-                    : selected
-                      ? 'font-medium text-foreground'
-                      : 'text-foreground/75 group-hover:text-foreground',
+                  activeRun || selected
+                    ? 'font-medium text-foreground'
+                    : 'text-foreground/75 group-hover:text-foreground',
                 )}
               />
             </button>
@@ -626,19 +622,8 @@ function SidebarNativeSubagentRow({
             </div>
           </TooltipContent>
         </Tooltip>
-        {activeRun && sub.stopToken && (
-          <button
-            type="button"
-            title={t('Stop sub-agent')}
-            aria-label={t('Stop sub-agent')}
-            onClick={() => stopBackground(parentId, sub.id, sub.stopToken!)}
-            className="hidden size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/[0.08] hover:text-(--danger) group-hover:flex"
-          >
-            <Square className="size-2.5 fill-current" />
-          </button>
-        )}
         {(activeRun || failed) && (
-          <span className="pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-hover:max-w-0 group-hover:opacity-0">
+          <span className="pointer-events-none flex shrink-0 items-center">
             <StatusMark status={activeRun ? 'running' : 'failed'} className="mr-0.5" />
           </span>
         )}

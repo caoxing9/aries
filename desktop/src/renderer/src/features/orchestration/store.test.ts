@@ -537,13 +537,13 @@ describe('dismissProblem & dismissAllProblems', () => {
     expect(useLayout.getState().explorerTabs).not.toContain(WORKERS_PANEL_ID)
   })
 
-  it('defaults to sidebar-tree with showCompletedSubtasks, maxVisible=5 (clamped 1..15), asc order, and built-in naming format', () => {
-    expect(defaultSettings.orchestrationDisplay).toBe('sidebar-tree')
+  it('defaults to inline docked bar with showCompletedSubtasks, maxVisible=5 (clamped 1..15), asc order, and built-in naming format', () => {
+    expect(defaultSettings.orchestrationDisplay).toBe('inline')
     expect(defaultSettings.showCompletedSubtasks).toBe(true)
     expect(defaultSettings.sidebarTreeMaxVisible).toBe(5)
     expect(defaultSettings.subtaskSortOrder).toBe('asc')
     expect(defaultSettings.subtaskNameFormat).toBe('#{n} {role} · {title}')
-    expect(useSettings.getState().orchestrationDisplay).toBe('sidebar-tree')
+    expect(useSettings.getState().orchestrationDisplay).toBe('inline')
     expect(useSettings.getState().showCompletedSubtasks).toBe(true)
     expect(useSettings.getState().sidebarTreeMaxVisible).toBe(5)
     expect(useSettings.getState().subtaskSortOrder).toBe('asc')

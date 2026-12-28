@@ -31,6 +31,7 @@ export function Composer({
   controls,
   left,
   above,
+  crown,
   inside,
   autoFocus,
 }: {
@@ -47,6 +48,7 @@ export function Composer({
   controls?: ReactNode
   left?: ReactNode
   above?: ReactNode
+  crown?: ReactNode
   inside?: ReactNode
   autoFocus?: boolean
 }) {
@@ -225,13 +227,13 @@ export function Composer({
       <div
         data-testid="composer-card"
         className={cn(
-          'rounded-(--composer-radius) border bg-card px-2 py-2 shadow-sm transition-colors',
+          'overflow-hidden rounded-(--composer-radius) border bg-card shadow-sm transition-colors',
           dropping ? 'border-primary' : 'border-border',
         )}
         onMouseDown={(e) => {
           if (
             (e.target as HTMLElement).closest(
-              'button, .cm-content, input, textarea, [data-testid="composer-quote-editor"]',
+              'button, .cm-content, input, textarea, [data-testid="composer-quote-editor"], [data-testid="command-dock"], [data-testid="queue"], [data-testid="elsewhere"]',
             )
           )
             return
@@ -239,88 +241,94 @@ export function Composer({
           viewRef.current?.focus()
         }}
       >
-        {inside}
-        <div className={cn('flex w-full items-end gap-1', stacked && 'flex-wrap')} data-stacked={stacked || undefined}>
-          <button
-            type="button"
-            aria-label={t('Attach')}
-            title={t('Attach')}
-            onClick={() => file.current?.click()}
-            className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent/70"
-          >
-            <Plus className="size-[18px]" strokeWidth={1.8} />
-          </button>
-          <input
-            ref={file}
-            type="file"
-            multiple
-            hidden
-            data-testid="attach-input"
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? [])
-              e.target.value = ''
-              attachFiles(key, files)
-            }}
-          />
+        {crown}
+        <div className="px-2 py-2">
+          {inside}
           <div
-            className={cn(
-              'relative mx-1 flex min-h-7 min-w-0 flex-1 flex-col justify-center',
-              stacked && 'order-first mb-1 basis-full',
-            )}
+            className={cn('flex w-full items-end gap-1', stacked && 'flex-wrap')}
+            data-stacked={stacked || undefined}
           >
-            <div
-              ref={host}
-              className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')}
+            <button
+              type="button"
+              aria-label={t('Attach')}
+              title={t('Attach')}
+              onClick={() => file.current?.click()}
+              className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent/70"
+            >
+              <Plus className="size-[18px]" strokeWidth={1.8} />
+            </button>
+            <input
+              ref={file}
+              type="file"
+              multiple
+              hidden
+              data-testid="attach-input"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? [])
+                e.target.value = ''
+                attachFiles(key, files)
+              }}
             />
-            {offered && (
+            <div
+              className={cn(
+                'relative mx-1 flex min-h-7 min-w-0 flex-1 flex-col justify-center',
+                stacked && 'order-first mb-1 basis-full',
+              )}
+            >
+              <div
+                ref={host}
+                className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')}
+              />
+              {offered && (
+                <button
+                  type="button"
+                  aria-label={t('Use the suggestion')}
+                  onClick={() => latest.current.take() && viewRef.current?.focus()}
+                  className="absolute top-[3px] right-0 flex h-[22px] items-center rounded-sm bg-foreground/[0.06] px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-foreground/10"
+                >
+                  Tab
+                </button>
+              )}
+            </div>
+            {stacked && <div className="flex-1" />}
+            <DictationStatus />
+            <button
+              type="button"
+              aria-label={dictating ? t('Stop dictating') : t('Dictate')}
+              title={dictating ? t('Stop dictating') : t('Dictate')}
+              disabled={transcribing}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => dictate(key)}
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center rounded-full disabled:opacity-40',
+                dictating
+                  ? 'bg-primary/[0.16] text-primary hover:bg-primary/[0.22]'
+                  : 'text-muted-foreground hover:bg-accent/70',
+              )}
+            >
+              <Mic className={cn('size-4', dictating && '[&>rect]:fill-current')} />
+            </button>
+            {running && !empty && onSubmitAs && (
+              <SendAs
+                onSend={(b) => {
+                  const o = message()
+                  if (!o || busy) return
+                  send(o, (m) => onSubmitAs(m, b))
+                }}
+              />
+            )}
+            {running && empty && onStop && (
               <button
                 type="button"
-                aria-label={t('Use the suggestion')}
-                onClick={() => latest.current.take() && viewRef.current?.focus()}
-                className="absolute top-[3px] right-0 flex h-[22px] items-center rounded-sm bg-foreground/[0.06] px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-foreground/10"
+                aria-label={t('Stop')}
+                title={t('Stop')}
+                onClick={onStop}
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent/70"
               >
-                Tab
+                <span className="size-[13px] rounded-[3px] bg-foreground" />
               </button>
             )}
           </div>
-          {stacked && <div className="flex-1" />}
-          <DictationStatus />
-          <button
-            type="button"
-            aria-label={dictating ? t('Stop dictating') : t('Dictate')}
-            title={dictating ? t('Stop dictating') : t('Dictate')}
-            disabled={transcribing}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => dictate(key)}
-            className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-full disabled:opacity-40',
-              dictating
-                ? 'bg-primary/[0.16] text-primary hover:bg-primary/[0.22]'
-                : 'text-muted-foreground hover:bg-accent/70',
-            )}
-          >
-            <Mic className={cn('size-4', dictating && '[&>rect]:fill-current')} />
-          </button>
-          {running && !empty && onSubmitAs && (
-            <SendAs
-              onSend={(b) => {
-                const o = message()
-                if (!o || busy) return
-                send(o, (m) => onSubmitAs(m, b))
-              }}
-            />
-          )}
-          {running && empty && onStop && (
-            <button
-              type="button"
-              aria-label={t('Stop')}
-              title={t('Stop')}
-              onClick={onStop}
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent/70"
-            >
-              <span className="size-[13px] rounded-[3px] bg-foreground" />
-            </button>
-          )}
         </div>
       </div>
       {(left || controls) && (

@@ -1,5 +1,5 @@
 import { computerTool, computerVerb } from './computer'
-import { targetShown } from './fold'
+import { isDockedSubagentTool, targetShown } from './fold'
 import { t } from './i18n'
 import type { Agent } from './model'
 import type { Item } from './timeline'
@@ -41,7 +41,11 @@ export function hasBody(tool: Tool): boolean {
   )
 }
 
-export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: string; detail: string } {
+export function nowDoing(
+  agent: Agent,
+  items: Item[],
+  opts?: { dockedSubagents?: boolean },
+): { kind: string; word: string; detail: string } {
   const p = agent.pending[0]
   if (p)
     return {
@@ -53,6 +57,7 @@ export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: str
     const it = items[i]
     if (it.kind === 'user') break
     if (it.kind === 'tool' && it.status === 'running') {
+      if (opts?.dockedSubagents && isDockedSubagentTool(it)) continue
       const what = it.summary.trim()
         ? targetShown(it.detailType, it.summary)
         : it.detailType === 'unknown'

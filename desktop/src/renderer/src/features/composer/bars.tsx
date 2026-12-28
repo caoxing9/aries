@@ -100,7 +100,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
       ? tf('Queued · {}, sent one by one as each turn ends', queue.length)
       : t('Queued · sent when this turn ends')
   return (
-    <div className="mb-2 rounded-[14px] border bg-card px-3 pt-1.5 pb-1" data-testid="queue">
+    <div className="border-b border-border/75 bg-card px-3 pt-1.5 pb-1" data-testid="queue">
       {many ? (
         <button
           type="button"

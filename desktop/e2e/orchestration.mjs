@@ -254,15 +254,19 @@ try {
   })
 
   await step(
-    'live delegated reviewer shows in main conversation in default sidebar-tree mode + Summary and wakes parent automatically',
+    'live delegated reviewer shows in command dock crown + Summary and wakes parent automatically',
     async () => {
       const box = composer()
       await box.fill('DELEGATE_LIVE_REVIEW')
       await box.press('Enter')
-      const liveWorkers = page.getByTestId('live-workers')
-      await liveWorkers.waitFor({ timeout: 20_000 })
-      await liveWorkers.getByTestId('waiting-on-workers-header').waitFor({ timeout: 10_000 })
-      await liveWorkers.getByText('Codex Review').first().waitFor({ timeout: 10_000 })
+      const batchCard = page.getByTestId('subagent-batch-card')
+      await batchCard.waitFor({ timeout: 20_000 })
+      await page.waitForFunction(
+        () => document.querySelector('[data-testid="subagent-batch-card"]')?.hasAttribute('data-waiting') === true,
+        undefined,
+        { timeout: 10_000 },
+      )
+      await batchCard.getByText('Codex Review').first().waitFor({ timeout: 10_000 })
       const trigger = page.getByTestId('session-inspector-trigger')
       await trigger.click()
       const inspector = page.getByTestId('session-inspector')
@@ -272,11 +276,15 @@ try {
       await trigger.click()
       await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
       await page.getByText('Received reviewer callback automatically').first().waitFor({ timeout: 30_000 })
-      await liveWorkers.waitFor({ state: 'hidden', timeout: 10_000 })
+      await page.waitForFunction(
+        () => !document.querySelector('[data-testid="subagent-batch-card"]')?.hasAttribute('data-waiting'),
+        undefined,
+        { timeout: 10_000 },
+      )
     },
   )
 
-  await step('cross-provider cohort delegation + folded run + agent worker apply + side-pane view', async () => {
+  await step('cross-provider cohort delegation + settled citation + agent worker apply + side-pane view', async () => {
     const box = composer()
     await box.fill('DELEGATE_COHORT')
     await box.press('Enter')
@@ -288,20 +296,9 @@ try {
     if (content.trim() !== 'from-worker-1') throw new Error(`unexpected worker1.txt content: ${content}`)
     const runRow = page.getByTestId('orchestration-run-row').last()
     await runRow.waitFor({ timeout: 15_000 })
-    await page.waitForFunction(
-      () => {
-        const els = document.querySelectorAll('[data-testid="orchestration-run-row"]')
-        const last = els[els.length - 1]
-        return !!last && !last.hasAttribute('data-open')
-      },
-      undefined,
-      { timeout: 10_000 },
-    )
     await runRow.locator('button').first().click()
-    const delivery = page.getByTestId('orchestration-delivery').last()
-    await delivery.waitFor({ timeout: 10_000 })
     await shot('delegation-folded-run')
-    await delivery.getByRole('button', { name: /w1/ }).first().click()
+    await runRow.getByRole('button', { name: /w1/ }).first().click()
     const panel = page.getByTestId('workers-panel')
     await panel.getByText('Implemented worker1.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
     await panel.getByTestId('worker-status-bar').waitFor({ timeout: 10_000 })
